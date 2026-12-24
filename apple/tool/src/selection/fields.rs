@@ -1,5 +1,6 @@
-use super::{literal_string, native};
+use super::{handles, literal_string, native};
 use exact_core_plan::{node_bindings, BindingKey};
+use exact_kernel_style::style::sides::is_padding;
 use exact_plan::{BindingsRow, EventKind, NodesRow, Plan};
 use exact_schema::{NodeType, PropId};
 
@@ -31,10 +32,8 @@ pub(crate) fn field_insets(plan: &Plan) -> bool {
 }
 
 pub(super) fn content_insets(plan: &Plan, kind: NodeType) -> bool {
-    use exact_schema::StyleId::*;
-    let padding = [PaddingTop, PaddingRight, PaddingBottom, PaddingLeft];
     bindings_for(plan, kind)
-        .any(|b| super::border_width(&b) || padding.iter().any(|&edge| b.is_style(edge)))
+        .any(|b| super::border_width(&b) || b.style_id().is_some_and(is_padding))
 }
 
 fn bindings_for(plan: &Plan, kind: NodeType) -> impl Iterator<Item = BindingsRow> + '_ {
@@ -48,20 +47,30 @@ fn field_property(plan: &Plan, prop: PropId, matches: impl Fn(&BindingsRow) -> b
     bindings_for(plan, NodeType::TextInput).any(|b| b.is_prop(prop) && matches(&b))
 }
 
-pub fn textarea(plan: &Plan) -> bool {
-    field_property(plan, PropId::SemanticTag, |b| {
-        literal_string(plan, b.expr).is_none_or(|tag| tag.eq_ignore_ascii_case("textarea"))
+pub(super) fn textareas(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
+    inputs(plan).filter(|node| {
+        node_bindings(plan, node).any(|b| {
+            b.is_prop(PropId::SemanticTag)
+                && literal_string(plan, b.expr)
+                    .is_none_or(|tag| tag.eq_ignore_ascii_case("textarea"))
+        })
     })
 }
 
+pub fn textarea(plan: &Plan) -> bool {
+    textareas(plan).next().is_some()
+}
+
 pub fn search_field(plan: &Plan) -> bool {
-    field_property(plan, PropId::Type, |b| {
-        let mut search = false;
-        let closed = exact_core_plan::closed_words(plan, b, |ty| {
-            search |= ty.eq_ignore_ascii_case("search");
-        });
-        search || !closed
-    })
+    field_property(plan, PropId::Type, |b| can_have_type(plan, b, "search"))
+}
+
+fn can_have_type(plan: &Plan, b: &BindingsRow, wanted: &str) -> bool {
+    let mut found = false;
+    let closed = exact_core_plan::closed_words(plan, b, |ty| {
+        found |= ty.eq_ignore_ascii_case(wanted);
+    });
+    found || !closed
 }
 
 fn markdown_fields(plan: &Plan) -> impl Iterator<Item = exact_plan::NodesRow> + '_ {
@@ -82,17 +91,17 @@ pub(crate) fn markdown_menu(plan: &Plan) -> bool {
         let prop = |id| crate::admit::last_prop(plan, &node, id);
         let literal = |b| exact_core_plan::literal_value(plan, &b);
         let blocked = |id| prop(id).and_then(literal) == Some(Value::Bool(true));
-        if blocked(PropId::Disabled) || blocked(PropId::Inert) {
-            return false;
-        }
+        return_if!(blocked(PropId::Disabled) || blocked(PropId::Inert) => false);
         if let Some(b) = prop(PropId::Editable) {
             // Contract lowers readonly to editable = !readonly.
             let readonly = [Op::Bool as u8, 1, Op::Not as u8, Op::Return as u8];
             return literal(b) != Some(Value::Bool(false)) && plan.code_at(b.expr) != readonly;
         }
-        node.handlers
-            .iter()
-            .any(|id| matches!(plan.handler(id).event, EventKind::Input | EventKind::Change))
+        handles(plan, &node, EventKind::Input)
+            || handles(plan, &node, EventKind::Change)
+            || handles(plan, &node, EventKind::Compositionend)
+            || prop(PropId::Value)
+                .is_none_or(|b| exact_plan::is_literal(plan, &plan.code_at(b.expr)))
     })
 }
 
@@ -109,35 +118,53 @@ pub(super) fn inputs(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
         .filter(|node| node.node_type == NodeType::TextInput as u8)
 }
 
-pub(crate) fn handles(plan: &Plan, node: &NodesRow, event: EventKind) -> bool {
-    node.handlers
-        .iter()
-        .any(|id| plan.handler(id).event == event)
-}
-
 /// A field with a value and only an input handler already uses the ordinary editor.
 pub(crate) fn field_policy(plan: &Plan) -> bool {
     let observes_focus =
         focus_listener(plan, EventKind::Focus) || focus_listener(plan, EventKind::Blur);
     inputs(plan).any(|node| {
-        if observes_focus || node.handlers.len != 1 || !handles(plan, &node, EventKind::Input) {
-            return true;
-        }
-        let mut has_value = false;
-        for b in super::node_props(plan, &node) {
-            match PropId::from_wire(b.id) {
-                Some(PropId::Value) => has_value = true,
-                Some(PropId::Editable) => return true,
-                Some(PropId::Type) if field_type_may_be_secure(plan, b.expr) => return true,
-                _ => {}
-            }
-        }
-        !has_value
+        observes_focus
+            || node.handlers.len != 1
+            || !handles(plan, &node, EventKind::Input)
+            || !super::has_prop(plan, &node, PropId::Value)
+            || super::node_props(plan, &node).any(|b| {
+                b.is_prop(PropId::Editable)
+                    || b.is_prop(PropId::Type) && field_type_may_be_secure(plan, b.expr)
+            })
     })
 }
 
 fn field_type_may_be_secure(plan: &Plan, expr: exact_plan::Code) -> bool {
     literal_string(plan, expr).is_none_or(|value| value.eq_ignore_ascii_case("password"))
+}
+
+fn line_fields(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
+    inputs(plan).filter(|node| {
+        !node_bindings(plan, node).any(|b| {
+            b.is_prop(PropId::SemanticTag) && literal_string(plan, b.expr) == Some("textarea")
+        })
+    })
+}
+
+/// Whether a field of one line has neither a bezel nor a focus ring.
+pub fn bare_field(plan: &Plan) -> bool {
+    let bare = |b: BindingsRow| {
+        b.is_style(exact_schema::StyleId::Appearance)
+            && literal_string(plan, b.expr) == Some("none")
+    };
+    exact_core_plan::uses_focus_ring_override(plan)
+        && line_fields(plan).any(|node| {
+            exact_core_plan::suppress_focus_ring::<{ u32::MAX }>(plan, &node)
+                && node_bindings(plan, &node).any(bare)
+        })
+}
+
+/// Whether a field of one line can be a password field.
+pub fn password_field(plan: &Plan) -> bool {
+    line_fields(plan).any(|node| {
+        node_bindings(plan, &node)
+            .any(|b| b.is_prop(PropId::Type) && can_have_type(plan, &b, "password"))
+    })
 }
 
 pub(crate) fn secure_field_text(plan: &Plan) -> bool {

@@ -16,6 +16,7 @@ fn seeded_resource_inventory_refuses_replaced_files_and_unrelated_providers() {
                         data,
                         uncompressed_len: data.len(),
                         method: 0,
+                        crc: 0,
                     })
                     .unwrap();
             }
@@ -35,6 +36,30 @@ fn seeded_resource_inventory_refuses_replaced_files_and_unrelated_providers() {
         .verify(Some(&receipt), Some(b"other"))
         .is_err());
     assert!(record(b"table", Some(b"view")).verify(None, None).is_err());
+}
+
+#[test]
+fn seeded_only_raw_resources_go_without_a_known_extension() {
+    for (name, admitted) in [
+        ("res/raw/registration", true),
+        ("res/raw-pt/registration.binarypb", true),
+        ("res/raw/classes.dex", false),
+        ("res/raw/info.other.binarypb", false),
+        ("res/raw-/info", false),
+        ("res/layout/card", false),
+        ("res/layout/xml", false),
+        ("res/layout/card.binarypb", false),
+    ] {
+        let entry = verify::Entry {
+            name,
+            data: b"value",
+            uncompressed_len: 5,
+            method: 0,
+            crc: 0,
+        };
+        let recorded = Receipt::default().record(&entry);
+        assert_eq!(recorded.is_ok(), admitted, "{name}: {recorded:?}");
+    }
 }
 
 #[test]

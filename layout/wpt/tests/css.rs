@@ -36,6 +36,14 @@ impl Selectors {
         Self::parse_inner(source, false)
     }
 
+    pub fn check_replay(&self) -> Result<(), String> {
+        // Inlining the cascade can add, remove or rewrite style attributes.
+        if self.reads_style {
+            return Err("style selector".into());
+        }
+        Ok(())
+    }
+
     /// The first check can append a classless div with ID "log". Each
     /// selector must end in a class or a different ID so later checks
     /// visit the same elements. The reading also adds classes for ::before.
@@ -129,7 +137,8 @@ impl Selectors {
             let parsed = Selector::parse(base).map_err(|_| format!("selector {part}"))?;
             parts.push((subject, parsed, specificity));
         }
-        static STYLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\[\s*style\b").unwrap());
+        static STYLE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(?i)\[\s*style[^\w-]").unwrap());
         Ok(Self {
             parts,
             reads_style: STYLE.is_match(source),
@@ -181,7 +190,7 @@ impl Selectors {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct RawDeclaration {
     expanded: Vec<(String, String)>,
     important: bool,
@@ -295,9 +304,33 @@ fn declarations(input: &mut Parser<'_>) -> Result<Vec<RawDeclaration>, String> {
         .collect()
 }
 
+#[derive(Clone)]
 pub struct Rule(Selectors, Result<Vec<RawDeclaration>, String>);
 
 impl Rule {
+    pub fn class_list(&self) -> bool {
+        self.0.class_list()
+    }
+
+    pub fn scoped_to_classes(&self) -> bool {
+        use scraper::selector::ToCss;
+        !self.reads_attributes()
+            && self.0.parts.iter().all(|(subject, selector, _)| {
+                *subject == Subject::Element && selector.to_css_string().starts_with('.')
+            })
+    }
+
+    // A class change on one template must leave every other template alone.
+    pub fn template_classes(&self) -> bool {
+        use scraper::selector::ToCss;
+        static LOCAL: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(&format!(r"^\.{IDENT}(?: \.{IDENT})?$")).unwrap());
+        self.0.parts.iter().all(|(subject, selector, _)| {
+            matches!(subject, Subject::Element | Subject::Before)
+                && LOCAL.is_match(&selector.to_css_string())
+        })
+    }
+
     pub fn styles_first_line(&self) -> bool {
         self.0
             .parts
@@ -542,6 +575,16 @@ impl Cascade {
         let Some(overrides) = overrides else {
             return Ok(self.physical(writing));
         };
+        // CSSOM can move a physical shorthand past a logical longhand.
+        // The reading has already resolved the logical edges.
+        if overrides.contains_key("border-width")
+            && self.winners.keys().any(|name| {
+                (name.starts_with("border-block-") || name.starts_with("border-inline-"))
+                    && name.ends_with("-width")
+            })
+        {
+            return Err("script".into());
+        }
         let mut winners = self.physical_winners(writing);
         let mut rules = BTreeMap::new();
         for (prop, value) in overrides {

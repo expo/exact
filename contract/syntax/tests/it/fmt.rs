@@ -1,6 +1,9 @@
 //! Source preservation is independent of AST equivalence: the AST discards
 //! comments, and numbers lose their spelling.
-use contract_syntax::{fmt::format, Lexer, TokenKind};
+use contract_syntax::{
+    fmt::{format, format_canonical},
+    Lexer, TokenKind,
+};
 
 fn trivia(src: &str) -> Vec<String> {
     let tokens = Lexer::tokenize(src, 1).unwrap();
@@ -287,6 +290,25 @@ test "é test":
 }
 
 #[test]
+fn formatting_and_migration_report_reserved_screenshot_names_as_written() {
+    for name in ["or", "and", "not"] {
+        let source = format!(
+            r#"fn check() -> bool = true && true
+test "read":
+  remember screenshot "stage" at 0 0 size 1 1 as {name} // original
+"#
+        );
+        let error = format_canonical(&source).unwrap_err();
+        assert!(error.message.contains(&format!("`{name}` is reserved")));
+        let legacy = source.replace("&&", "and");
+        assert_eq!(
+            contract_syntax::migrate::migrate(&legacy).unwrap_err(),
+            [error]
+        );
+    }
+}
+
+#[test]
 fn numeric_path_indices_stay_tight() {
     let src = "test \"indexed path\"\n  expect state nav.tabs.0.stack.3.name == \"home\"\n  expect state matrix.0.1 == \"x\"\n  expect state rows.1.0 == 3\n  clock until state rows.0.ready == true within 1000\n";
     assert_eq!(preserved(src), src);
@@ -325,6 +347,22 @@ fn typed_states_keep_their_types_in_components_and_members() {
             formatted.visit_spans(&mut |span| *span = Span::default());
             assert_eq!(before, formatted);
         }
+    }
+}
+
+/// A named enum resolves to the type `enum<…>` spells, but it is one name:
+/// a later `>` or `=` keeps its spaces.
+#[test]
+fn a_named_enum_type_spaces_like_any_name() {
+    for (ty, value) in [
+        ("Sort", "\"a\""),
+        ("Sort[]", "[]"),
+        ("option<Sort>", "none"),
+    ] {
+        let src = format!(
+            "enum Sort = \"a\" | \"b\"\ncomponent App:\n  state s: {ty} = {value}\n  state n = 2\n  derive big = n > 1\n  action pick(v: Sort):\n    n = 1\n  view:\n    text (big ? \"y\" : \"n\")\n"
+        );
+        assert_eq!(preserved(&src), src);
     }
 }
 
@@ -447,6 +485,89 @@ fn a_provide_section_spaces_like_bindings() {
 }
 
 #[test]
+fn only_component_provides_shorten_matching_names() {
+    let src = r#"component App:
+  state coins = 3
+  provide:
+    coins=coins // current balance
+    balance = coins
+    bonus = bonus + 1
+    total = (
+      total
+    )
+    gems = gems; points = points
+    /- hidden = hidden
+  action reset:
+    coins = coins
+  view:
+    Wallet(coins=coins)
+
+preview "Wallet":
+  provide:
+    coins = coins
+  Wallet(coins=coins)
+"#;
+    let expected = src
+        .replace("coins=coins //", "coins //")
+        .replace("gems = gems; points = points", "gems; points");
+    assert_provides(src, &expected);
+}
+
+#[test]
+fn slot_bindings_shorten_in_both_modes_and_gain_a_colon_in_canonical_mode() {
+    let src =
+        "component Wallet:\n  state coins = 3\n  slot\n    coins = coins\n  view:\n    children\n";
+    let short = src.replace("coins = coins", "coins");
+    assert_eq!(format(src).unwrap(), short);
+    assert_eq!(
+        format_canonical(src).unwrap(),
+        short.replace("slot", "slot:")
+    );
+}
+
+#[test]
+fn provides_shorten_in_one_pass_when_the_root_is_declared_last() {
+    let src = r#"app Root uses []
+
+component Child:
+  state a = 1
+  provide:
+    a = a
+  view:
+    text "child"
+
+component Root:
+  state b = 2
+  provide:
+    b = b
+  view:
+    Child()
+"#;
+    let expected = src.replace("a = a", "a").replace("b = b", "b");
+    assert_provides(src, &expected);
+}
+
+#[test]
+fn provides_preserve_a_mutation_outcome_read() {
+    let src = r#"component App:
+  mutation saved as shape string
+  provide:
+    saved = saved.ok // keep
+  view:
+    text "hello"
+"#;
+    assert_provides(src, src);
+}
+
+fn assert_provides(src: &str, expected: &str) {
+    for print in [format, contract_syntax::fmt::format_canonical] {
+        let formatted = print(src).unwrap();
+        assert_eq!(formatted, expected);
+        assert_eq!(print(&formatted).unwrap(), formatted);
+    }
+}
+
+#[test]
 fn an_elements_tag_keeps_its_space_before_a_parenthesized_positional() {
     // `text (on ? "yes" : "no")` is a tag and its expression, not a call `text(…)`;
     // a call inside a positional stays tight.
@@ -490,6 +611,44 @@ fn midi_hex_bytes_stay_whole() {
 fn separated_negations_stay_separate() {
     let src = "component A\n  derive x = - -3\n  view\n    text x\n";
     assert!(preserved(src).contains("- -3"));
+}
+
+#[test]
+fn route_detents_wrap_at_the_platform_name() {
+    use contract_syntax::fmt::format_canonical;
+    let src = r#"routes nav:
+  collection "/projects/recently-opened/applications/settings" modal android.detents="48%,large" detents="370,large"
+"#;
+    let formatted = preserved(src);
+    assert!(
+        formatted.contains("\n    android.detents=\"48%,large\"\n    detents=\"370,large\""),
+        "{formatted}"
+    );
+    assert_eq!(format_canonical(src).unwrap(), formatted);
+    assert_eq!(format_canonical(&formatted).unwrap(), formatted);
+}
+
+#[test]
+fn route_detents_keep_the_block_colon_on_the_header() {
+    let src = r#"routes nav:
+  chooser "/projects/recently-opened/applications/settings" modal detents="370,large" android.detents="48%,large":
+    ?edit: bool = false
+"#;
+    assert_eq!(preserved(src), src);
+}
+
+#[test]
+fn route_detents_wrap_only_fields_after_the_screen_component() {
+    let src = r#"routes nav:
+  chooser "/projects/recently-opened/applications/settings" modal detents="370,large" Chooser android.detents="48%,large"
+"#;
+    assert_eq!(
+        preserved(src),
+        r#"routes nav:
+  chooser "/projects/recently-opened/applications/settings" modal detents="370,large" Chooser
+    android.detents="48%,large"
+"#
+    );
 }
 
 #[test]
@@ -654,7 +813,7 @@ component Detail:
 
 #[test]
 fn llp1223_cst_formatter_and_canonical() {
-    use contract_syntax::fmt::{format, format_canonical, semantic_eq};
+    use contract_syntax::fmt::semantic_eq;
     use contract_syntax::parse;
 
     let slate_src = r#"app App uses [routes]
@@ -798,6 +957,41 @@ component App(ready: bool, a: string, b: string):
 }
 
 #[test]
+fn canonical_format_keeps_a_json_answer_on_its_line() {
+    let source = concat!(
+        "answer fetch \"https://a.test/x\" method GET with 200 {\"title\":\"Breakfast\"}\n",
+        "answer call \"save\" with {\"ok\":true}\n",
+        "answer source \"load\" with {\"count\":1}\n\n",
+        "test \"it loads\":\n",
+        "  request POST \"/items\" {\"title\":\"Milk\"} as grace expect 201\n",
+        "  tap \"reload\"\n",
+    );
+    let canonical = format_canonical(source).unwrap();
+    assert_eq!(
+        canonical,
+        source
+            .replace("{\"title\":\"Breakfast\"}", "{ \"title\": \"Breakfast\" }")
+            .replace("{\"ok\":true}", "{ \"ok\": true }")
+            .replace("{\"count\":1}", "{ \"count\": 1 }")
+            .replace("{\"title\":\"Milk\"}", "{ \"title\": \"Milk\" }")
+    );
+    assert_eq!(format_canonical(&canonical).unwrap(), canonical);
+
+    let spaced = source
+        .replace("answer fetch ", "answer  fetch")
+        .replace("request POST ", "request   POST ");
+    assert_eq!(format_canonical(&spaced).unwrap(), canonical);
+
+    let route =
+        "routes nav\n  answer \"/a\"\n    child \"/c\"\n\ncomponent App\n  view\n    text \"hi\"\n";
+    let formatted_route = format_canonical(route).unwrap();
+    assert!(
+        formatted_route.contains("answer \"/a\":"),
+        "{formatted_route}"
+    );
+}
+
+#[test]
 fn platform_attribute_keeps_its_full_name() {
     let source = "component App\n  view\n    exact-map apple.mapType=\"satellite\"\n";
     let duplicate = source.replace("satellite\"", "satellite\" apple.mapType=\"standard\"");
@@ -819,4 +1013,31 @@ fn platform_attribute_keeps_its_full_name() {
         "apple.mapType".len() as u32
     );
     assert_eq!(formatted, source);
+}
+
+#[test]
+fn an_optional_header_slot_keeps_its_mark_on_its_name() {
+    // `@footer?: view`, as docs/site/pages/contract-grammar.md and LLP 1218.000 write it.
+    let body = ":\n  slot\n  view:\n    column:\n      children\n      @footer\n";
+    for header in [
+        "component Card(title: string, @footer?: view)",
+        "component Card(@footer?: view, title: string)",
+        "component Card(title: string, @footer?)",
+        "component Card(@footer?, title: string)",
+        "component Card(title: string, @head?: view, @footer?: view)",
+    ] {
+        let src = format!("{header}{body}");
+        assert_eq!(format(&src).unwrap(), src, "fmt");
+        assert_eq!(format_canonical(&src).unwrap(), src, "fmt --canonical");
+        let spaced = src.replace("?", " ?");
+        assert_eq!(format(&spaced).unwrap(), src, "fmt tightens {spaced:?}");
+    }
+    // A header written over several lines keeps the mark on the name there too.
+    let lines =
+        format!("component Card(\n  title: string,\n  @header?: view,\n  @footer?: view\n){body}");
+    assert_eq!(format(&lines).unwrap(), lines);
+    assert_eq!(format(&lines.replace("?", " ?")).unwrap(), lines);
+    // An optional type keeps its own `?` as before.
+    let typed = format!("component Card(title: string?, @footer?: view){body}");
+    assert_eq!(format(&typed).unwrap(), typed);
 }

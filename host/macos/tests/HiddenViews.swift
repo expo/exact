@@ -163,7 +163,12 @@ private func checkInheritedState(_ host: SessionView, _ revNum: inout UInt64) {
     precondition(!top.acceptsFirstResponder && !top.isAccessibilityEnabled())
     let hit = scroller.hitTest(point)
     precondition((hit === top) != blocked && hit !== action, "click passed a disabled button")
+    let blank = NSPoint(x: 120, y: 50)
+    precondition((scroller.hitTest(blank) == nil) == blocked, "scroll hit ignored inertness")
     if !blocked {
+      scroller.axHidden = true
+      precondition(scroller.hitTest(blank) != nil, "accessibility hiding blocked scroll input")
+      scroller.axHidden = false
       top.pointerEventsNone = true
       precondition(scroller.hitTest(point) === action, "pointer opt-out blocked the lower button")
       top.pointerEventsNone = false
@@ -306,7 +311,12 @@ func checkInertTabs(_ host: SessionView, _ number: inout UInt64) {
       defer { rounded.removeFromSuperview() }
       host.window!.layoutIfNeeded()
       precondition(mounted.role == .valueSelection && mounted.font == rounded.font, "\(labels)")
-      precondition(mounted.intrinsicContentSize.width == CGFloat(widths.reduce(0, +)))
+      for i in widths.indices {
+        precondition(mounted.width(forSegment: i) == CGFloat(widths[i]), "segment width changed")
+      }
+      precondition(mounted.frame.width == CGFloat(widths.reduce(0, +)))
+      precondition(
+        mounted.intrinsicContentSize == rounded.intrinsicContentSize, "rounded size changed")
       precondition(
         mounted.frame == mounted.superview!.bounds && mounted.selectedSegment == selected)
       let pixels = captureRGBA(mounted)

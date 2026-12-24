@@ -18,6 +18,7 @@ pub use predicates::{
 #[cfg(test)]
 mod tests;
 
+use codegen::names::{self, Position};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -190,6 +191,10 @@ impl ResourceKey {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum TypeRef {
+    /// A Contract identifier with a string carrier on the wire.
+    Id {
+        entity: String,
+    },
     Unit,
     Bool,
     Int {
@@ -276,6 +281,9 @@ pub struct OperationDecl {
     pub name: String,
     pub slice: String,
     pub affinity: ExecutionAffinity,
+    /// A resource may repeat this one-shot operation when its arguments change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
     /// Owner threads may never synchronously call a `Main`-affinity operation (LLP 1172.008 E2).
     #[serde(default)]
     pub sync_from_owner: bool,
@@ -327,6 +335,8 @@ pub struct PublishedValueDecl {
 pub struct StreamDecl {
     pub name: String,
     pub slice: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<FieldDecl>,
     pub item: TypeRef,
     pub contract: StreamContract,
     #[serde(default)]
@@ -426,6 +436,28 @@ pub enum BundleContribution {
     AndroidPermission {
         name: String,
     },
+    AndroidFeature {
+        name: String,
+        required: bool,
+    },
+    AndroidQueryAction {
+        name: String,
+    },
+    AndroidQueryPackage {
+        name: String,
+    },
+    AndroidMetadata {
+        name: String,
+        value: String,
+    },
+    AndroidActivity {
+        name: String,
+        config_changes: Option<String>,
+        launch_mode: Option<String>,
+        theme: Option<String>,
+    },
+    AndroidSupportsRtl,
+    AndroidComponent(android::Component),
     AndroidForegroundService {
         service_type: String,
     },
@@ -619,6 +651,7 @@ impl ModuleSchema {
         self.validate_published_and_streams(&type_names, &slice_names, &mut errors);
         self.validate_views(&type_names, &slice_names, &mut errors);
         self.validate_activation_roots(&slice_names, &mut errors);
+        names::bindings(self, &mut errors);
         if errors.is_empty() {
             Ok(())
         } else {
@@ -643,15 +676,30 @@ impl ModuleSchema {
 
     fn validate_types(&self, errors: &mut Vec<SchemaError>) -> BTreeSet<&str> {
         let mut names = BTreeSet::new();
-        for e in &self.enums {
-            if !is_ident(&e.name) || !names.insert(e.name.as_str()) {
+        let enums = self
+            .enums
+            .iter()
+            .map(|e| (e.name.as_str(), "enum", "module.schema.enum"));
+        let shapes = self
+            .shapes
+            .iter()
+            .map(|s| (s.name.as_str(), "shape", "module.schema.shape"));
+        let scopes = names::type_scopes(self);
+        for (name, kind, code) in enums.chain(shapes) {
+            let path = || format!("{kind}s.{name}");
+            for &scope in &scopes {
+                names::check(name, scope, path, errors);
+            }
+            if !is_ident(name) || !names.insert(name) {
                 errors.push(SchemaError {
-                    code: "module.schema.enum",
-                    path: format!("enums.{}", e.name),
-                    message: "enum name must be a unique identifier".into(),
-                    fix: "rename the enum to a unique PascalCase identifier".into(),
+                    code,
+                    path: path(),
+                    message: format!("{kind} name must be a unique identifier"),
+                    fix: format!("rename the {kind} to a unique PascalCase identifier"),
                 });
             }
+        }
+        for e in &self.enums {
             if e.members.is_empty() {
                 errors.push(SchemaError {
                     code: "module.schema.enum-empty",
@@ -660,46 +708,16 @@ impl ModuleSchema {
                     fix: "add at least one variant to members".into(),
                 });
             }
-            let mut seen = BTreeSet::new();
-            for m in &e.members {
-                if m.is_empty() || !seen.insert(m.as_str()) {
-                    errors.push(SchemaError {
-                        code: "module.schema.enum-member",
-                        path: format!("enums.{}.{m}", e.name),
-                        message: "enum member must be non-empty and unique".into(),
-                        fix: "remove duplicate or empty enum members".into(),
-                    });
-                }
-            }
+            names::variants(e, errors);
         }
         for s in &self.shapes {
-            if !is_ident(&s.name) || !names.insert(s.name.as_str()) {
-                errors.push(SchemaError {
-                    code: "module.schema.shape",
-                    path: format!("shapes.{}", s.name),
-                    message: "shape name must be a unique identifier".into(),
-                    fix: "rename the shape to a unique PascalCase identifier".into(),
-                });
-            }
-        }
-        for s in &self.shapes {
-            let mut fseen = BTreeSet::new();
-            for field in &s.fields {
-                if !is_ident(&field.name) || !fseen.insert(field.name.as_str()) {
-                    errors.push(SchemaError {
-                        code: "module.schema.field",
-                        path: format!("shapes.{}.{}", s.name, field.name),
-                        message: "field name must be a unique identifier".into(),
-                        fix: "use unique camelCase or snake_case field identifiers".into(),
-                    });
-                }
-                validate_type_ref(
-                    &field.ty,
-                    &names,
-                    &|| format!("shapes.{}.{}", s.name, field.name),
-                    errors,
-                );
-            }
+            names::fields(
+                &s.fields,
+                Position::Field,
+                &names,
+                |field| format!("shapes.{}.{field}", s.name),
+                errors,
+            );
         }
         names
     }
@@ -878,6 +896,20 @@ impl ModuleSchema {
                     fix: "reference a declared slice in [[slices]]".into(),
                 });
             }
+            if op.read_only
+                && (self.kind != ModuleKind::AppLocal
+                    || op.result == TypeRef::Unit
+                    || op.requires_user_activation
+                    || op.requires_foreground
+                    || op.durable.is_some())
+            {
+                errors.push(SchemaError {
+                    code: "module.schema.read",
+                    path: format!("operations.{}", op.name),
+                    message: "a read must be a repeatable local call with a non-unit result".into(),
+                    fix: "return a value or declare an async or present operation".into(),
+                });
+            }
             if op.affinity == ExecutionAffinity::Main && op.sync_from_owner {
                 errors.push(SchemaError {
                     code: "module.schema.sync-main-call",
@@ -896,14 +928,13 @@ impl ModuleSchema {
                     });
                 }
             }
-            for arg in &op.args {
-                validate_type_ref(
-                    &arg.ty,
-                    type_names,
-                    &|| format!("operations.{}.args.{}", op.name, arg.name),
-                    errors,
-                );
-            }
+            names::fields(
+                &op.args,
+                Position::Argument,
+                type_names,
+                |field| format!("operations.{}.args.{field}", op.name),
+                errors,
+            );
             validate_type_ref(
                 &op.result,
                 type_names,
@@ -922,19 +953,13 @@ impl ModuleSchema {
                         fix: "set budget_ms > 0".into(),
                     });
                 }
-                for arg in &cb.args {
-                    validate_type_ref(
-                        &arg.ty,
-                        type_names,
-                        &|| {
-                            format!(
-                                "operations.{}.callbacks.{}.args.{}",
-                                op.name, cb.name, arg.name
-                            )
-                        },
-                        errors,
-                    );
-                }
+                names::fields(
+                    &cb.args,
+                    Position::Argument,
+                    type_names,
+                    |field| format!("operations.{}.callbacks.{}.args.{field}", op.name, cb.name),
+                    errors,
+                );
                 validate_type_ref(
                     &cb.result,
                     type_names,
@@ -1007,6 +1032,12 @@ impl ModuleSchema {
     ) {
         let mut pseen = BTreeSet::new();
         for pv in &self.published_values {
+            names::check(
+                &pv.name,
+                Position::Value,
+                || format!("published_values.{}", pv.name),
+                errors,
+            );
             if !is_ident(&pv.name) || !pseen.insert(pv.name.as_str()) {
                 errors.push(SchemaError {
                     code: "module.schema.published",
@@ -1068,6 +1099,13 @@ impl ModuleSchema {
                 }
                 _ => {}
             }
+            names::fields(
+                &st.args,
+                Position::Argument,
+                type_names,
+                |field| format!("streams.{}.args.{field}", st.name),
+                errors,
+            );
             validate_type_ref(
                 &st.item,
                 type_names,
@@ -1102,14 +1140,13 @@ impl ModuleSchema {
                     fix: "reference a declared slice".into(),
                 });
             }
-            for prop in &v.props {
-                validate_type_ref(
-                    &prop.ty,
-                    type_names,
-                    &|| format!("views.{}.props.{}", v.name, prop.name),
-                    errors,
-                );
-            }
+            names::fields(
+                &v.props,
+                Position::Property,
+                type_names,
+                |field| format!("views.{}.props.{field}", v.name),
+                errors,
+            );
             let mut cseen = BTreeSet::new();
             for cmd in &v.commands {
                 if !is_ident(&cmd.name) || !cseen.insert(cmd.name.as_str()) {
@@ -1120,14 +1157,13 @@ impl ModuleSchema {
                         fix: "rename duplicate command".into(),
                     });
                 }
-                for arg in &cmd.args {
-                    validate_type_ref(
-                        &arg.ty,
-                        type_names,
-                        &|| format!("views.{}.commands.{}.args.{}", v.name, cmd.name, arg.name),
-                        errors,
-                    );
-                }
+                names::fields(
+                    &cmd.args,
+                    Position::CommandArgument,
+                    type_names,
+                    |field| format!("views.{}.commands.{}.args.{field}", v.name, cmd.name),
+                    errors,
+                );
             }
             let mut eseen = BTreeSet::new();
             for ev in &v.events {
@@ -1246,6 +1282,14 @@ fn validate_type_ref(
         }
         TypeRef::Option { inner } => validate_type_ref(inner, known, path, errors),
         TypeRef::List { item, .. } => validate_type_ref(item, known, path, errors),
+        TypeRef::Id { entity } if !is_ident(entity) => {
+            errors.push(SchemaError {
+                code: "module.schema.invalid-id",
+                path: path(),
+                message: format!("invalid Id entity {entity:?}"),
+                fix: "use an identifier as the Id entity".into(),
+            });
+        }
         TypeRef::Named { name } if !known.contains(name.as_str()) => {
             errors.push(SchemaError {
                 code: "module.schema.unknown-type",
@@ -1265,7 +1309,8 @@ fn is_slug(s: &str) -> bool {
         && s.as_bytes()[0].is_ascii_lowercase()
 }
 
-fn is_ident(s: &str) -> bool {
+/// A module identifier starts with an ASCII letter and continues with letters, digits or underscores.
+pub fn is_ident(s: &str) -> bool {
     !s.is_empty()
         && s.as_bytes()[0].is_ascii_alphabetic()
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')

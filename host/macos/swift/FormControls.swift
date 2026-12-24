@@ -1,19 +1,29 @@
 import AppKit
 
-func postMacControlValue(
+@discardableResult func postMacControlValue(
   host: SessionView?, nodeId: UInt32, value: String, emitChange: Bool = true
-) {
+) -> Bool {
   guard let host, let session = host.session, let snapshot = host.snapshot,
     let node = snapshot.node(nodeId)
-  else { return }
+  else { return false }
   let target = ExactSceneTarget(
     revision: snapshot.header.revision, node: nodeId, generation: node.generation)
-  _ = postAppNativeEvent(session, target, SceneNativeEvent.controlinput.rawValue, value, snapshot)
-  if emitChange {
-    _ = postAppNativeEvent(
-      session, target, SceneNativeEvent.controlchange.rawValue, value, snapshot)
-  }
+  let input = postAppNativeEvent(
+    session, target, SceneNativeEvent.controlinput.rawValue, value, snapshot)
+  let change =
+    !emitChange
+    || postAppNativeEventWithRequest(
+      session, target, SceneNativeEvent.controlchange.rawValue,
+      macTracksSelectPicks ? UInt64(node.kind) : 0, value, snapshot)
   host.take()
+  return input && change
+}
+
+extension Snapshot {
+  func formChecked(_ id: UInt32, flags: UInt32) -> Bool {
+    let authored: ExactSceneAuthored? = row(id, .authored)
+    return flags & 1 != 0 || (authored?.state ?? 0) & macFormCheckedMask != 0
+  }
 }
 
 @MainActor protocol MacFormControl: NSView {
@@ -27,7 +37,7 @@ func postMacControlValue(
 
 class MacFormView: NSView, MacFormControl {
   private(set) var nodeId: UInt32
-  private weak var host: SessionView?
+  fileprivate weak var host: SessionView?
   let control: NSControl
   private var syncing = false
   private var lastAx: (String, String)?
@@ -83,17 +93,15 @@ class MacFormView: NSView, MacFormControl {
 
   private func applyValue(_ snapshot: Snapshot, _ id: UInt32) {
     if let select = self as? SceneSelectView {
-      select.updateChoices(snapshot)
+      if host?.selectPicks.contains(id) == false { select.updateChoices(snapshot) }
       return
     }
     let row: ExactSceneFormControl? = snapshot.row(id, .formcontrol)
     let flags = row?.flags ?? 0
     if let range = self as? SceneRangeView {
-      range.updateBounds(flags & 4 != 0 ? row : nil)
-      return
+      return range.updateBounds(flags & 4 != 0 ? row : nil)
     }
-    let authored: ExactSceneAuthored? = snapshot.row(id, .authored)
-    let checked = flags & 1 != 0 || (authored?.state ?? 0) & macFormCheckedMask != 0
+    let checked = snapshot.formChecked(id, flags: flags)
     if let box = self as? SceneCheckboxView {
       box.updateState(checked, mixed: flags & 2 != 0)
     } else if let view = self as? SceneSwitchView {
@@ -113,6 +121,12 @@ final class SceneSelectView: MacFormView {
   private struct Choice: Equatable {
     let title: String, value: String
     let enabled: Bool
+
+    func hasValue(_ key: String) -> Bool { value.utf8.elementsEqual(key.utf8) }
+
+    static func == (lhs: Choice, rhs: Choice) -> Bool {
+      lhs.enabled == rhs.enabled && lhs.title == rhs.title && lhs.hasValue(rhs.value)
+    }
   }
 
   private var choices: [Choice] = []
@@ -128,7 +142,7 @@ final class SceneSelectView: MacFormView {
     popup.removeAllItems()
   }
 
-  fileprivate func updateChoices(_ snapshot: Snapshot) {
+  func updateChoices(_ snapshot: Snapshot) {
     func option(_ id: UInt32) -> Choice? {
       guard let node = snapshot.node(id) else { return nil }
       let title = snapshot.text(id)
@@ -152,7 +166,7 @@ final class SceneSelectView: MacFormView {
       }
     }
     let value = snapshot.text(nodeId)
-    if let index = choices.firstIndex(where: { $0.value == value })
+    if let index = choices.firstIndex(where: { $0.hasValue(value) })
       ?? choices.firstIndex(where: { $0.enabled }) ?? choices.indices.first,
       popup.indexOfSelectedItem != index
     {
@@ -162,7 +176,7 @@ final class SceneSelectView: MacFormView {
 
   func selectValueFromScript(_ value: String) -> Bool {
     guard popup.isEnabled,
-      let index = choices.firstIndex(where: { $0.enabled && $0.value == value })
+      let index = choices.firstIndex(where: { $0.enabled && $0.hasValue(value) })
     else { return false }
     popup.selectItem(at: index)
     selectionChanged()
@@ -172,6 +186,7 @@ final class SceneSelectView: MacFormView {
   @objc private func selectionChanged() {
     let index = popup.indexOfSelectedItem
     guard popup.isEnabled, choices.indices.contains(index), choices[index].enabled else { return }
+    host?.selectPicks.insert(nodeId)
     send(choices[index].value)
   }
 }

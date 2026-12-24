@@ -39,9 +39,7 @@ impl BuilderIdentity {
             .envs(PROCESS_START_ENV)
             .output()
             .map_err(|e| format!("cannot inspect the host builder: {e}; restore ps"))?;
-        if output.status.code() == Some(1) {
-            return Ok(false);
-        }
+        return_if!(output.status.code() == Some(1) => Ok(false));
         let unreadable = "cannot inspect the host builder; check ps";
         reject_if!(!output.status.success() => unreadable.into());
         let record = std::str::from_utf8(&output.stdout).map_err(|_| unreadable)?;
@@ -155,9 +153,7 @@ fn claim_host_build_with(
         std::thread::sleep(remaining.min(Duration::from_millis(100)));
     }
     let lock = BuilderLock(lock);
-    if host.exists() {
-        return Ok(None);
-    }
+    return_if!(host.exists() => Ok(None));
     let holder = pending.join(BUILDER_HOLDER);
     match fs::read(&holder) {
         Ok(record) => {
@@ -173,7 +169,7 @@ fn claim_host_build_with(
     let pid = std::process::id();
     let process = process_identity(pid)?.ok_or("cannot identify the host builder; check ps")?;
     let owner = BuilderIdentity { pid, process };
-    let record = serde_json::to_vec(&owner).map_err(|e| e.to_string())?;
+    let record = serde_json::to_vec(&owner)?;
     match fs::remove_dir_all(&pending) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -202,11 +198,11 @@ fn workspace(work: &Path) -> Result<()> {
 }
 
 pub(super) fn prepare_for(
-    kind: ResidentKind,
+    recipe: Recipe,
     mut stage: impl FnMut(&str) -> Result<()>,
 ) -> Result<Prepared> {
     let workspace_root = root();
-    let recipe = Recipe::new(kind);
+    let kind = recipe.kind;
     let env: BTreeMap<_, _> = std::env::vars_os().collect();
     let read =
         catalogue::ReadFiles::with_cargo_home(&workspace_root, cargo_home(&workspace_root, &env));
@@ -222,33 +218,21 @@ pub(super) fn prepare_for(
     })?;
     let selection = recipe.selection(sdk, recipe.ordinary_swift_selection());
     let cache = cache()?;
-    fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&cache)?;
     let host = cache.join(&key);
     let building = if host.exists() {
         None
     } else {
-        reject_if!(kind == ResidentKind::Core && super::catalogue::declared("cache:apple-resident") =>
+        reject_if!(kind == ResidentKind::Core && !recipe.live && super::catalogue::declared("cache:apple-resident") =>
             Failure::environment(format!("resident simulator host {key} was not published; rerun the resident_host publisher")));
         claim_host_build(&host, &key)?
     };
     let Some(building) = building else {
         let validate_started = Instant::now();
         validate(&host, &key)?;
-        let elapsed = validate_started.elapsed().as_millis() as u64;
-        let steps = [
-            step(
-                ARCHIVE,
-                BuildStatus::Reused,
-                format!("restored from catalogue cache {key}"),
-                Some(0),
-            ),
-            step(
-                LINK,
-                BuildStatus::Reused,
-                format!("restored from catalogue cache {key}"),
-                Some(elapsed),
-            ),
-        ];
+        let reason = format!("restored from catalogue cache {key}");
+        let steps = [(ARCHIVE, Instant::now()), (LINK, validate_started)]
+            .map(|(name, started)| step(name, BuildStatus::Reused, &reason, started));
         return Ok(Prepared {
             host,
             key,
@@ -274,10 +258,10 @@ pub(super) fn prepare_for(
     );
     rust_args.extend(strings(&[
         "--config",
-        &format!("build.rustflags={}", recipe.rust_flags(true, true)),
+        &format!("build.rustflags={}", recipe.rust_flags(true, None)),
     ]));
-    if kind == ResidentKind::Calls {
-        rust_args.extend(strings(&["--features", "app-calls"]));
+    if let Some(features) = recipe.rust_features() {
+        rust_args.extend(strings(&["--features", features]));
     }
     let archive_started = Instant::now();
     let frozen_home = read.freeze_cargo_home(&work)?;
@@ -289,33 +273,26 @@ pub(super) fn prepare_for(
         &work,
         frozen_home.as_deref(),
     )?;
-    let archive_step = if fresh {
-        step(
-            ARCHIVE,
+    let (status, reason) = if fresh {
+        (
             BuildStatus::Reused,
             "Cargo reported the selected archive fresh",
-            Some(archive_started.elapsed().as_millis() as u64),
         )
     } else {
-        step(
-            ARCHIVE,
+        (
             BuildStatus::Rebuilt,
             "Cargo reported the selected archive out of date or absent",
-            Some(archive_started.elapsed().as_millis() as u64),
         )
     };
+    let archive_step = step(ARCHIVE, status, reason, archive_started);
     let link_started = Instant::now();
     let mut swift = String::new();
     let product = app_product_at(
-        Options {
-            simulator: true,
-            development: true,
-            reference: false,
-        },
+        Options::development(true),
         ("host", &root().join("apple/development/app.contract")),
+        recipe.live,
         false,
-        false,
-        Some(("host", &work, kind)),
+        Some(("host", &work, &recipe)),
         BuildAction::RecordSwift {
             selection: &mut swift,
             archive: Some(&archive),
@@ -325,22 +302,17 @@ pub(super) fn prepare_for(
     reject_if!(selection["swift flag selection"] != swift =>
         "resident Swift arguments differ from its build record: compiled {swift:?}, recorded {:?}",
         selection["swift flag selection"]);
-    let link = step(
-        LINK,
-        BuildStatus::Rebuilt,
-        format!("no prebuilt host at catalogue key {key}"),
-        Some(link_started.elapsed().as_millis() as u64),
-    );
+    let reason = format!("no prebuilt host at catalogue key {key}");
+    let link = step(LINK, BuildStatus::Rebuilt, reason, link_started);
     for file in ["hello.plan", "hello.sites", "hello.selections"] {
-        fs::remove_file(product.bundle.join(file)).map_err(|e| e.to_string())?;
+        fs::remove_file(product.bundle.join(file))?;
     }
     resident::copy(&product.bundle, &pending.join("Hello.app"))?;
-    fs::copy(work.join("link.map"), pending.join("link.map")).map_err(|e| e.to_string())?;
+    fs::copy(work.join("link.map"), pending.join("link.map"))?;
     fs::write(
         pending.join(CHECKSUM),
-        digest(&fs::read(&product.executable).map_err(|e| e.to_string())?),
-    )
-    .map_err(|e| e.to_string())?;
+        digest(&fs::read(&product.executable)?),
+    )?;
     commit_inputs(inputs, &key, &read, || {
         Ok(recipe.key(|file| fs::read(file))?.key)
     })?;
@@ -373,7 +345,7 @@ fn commit_inputs(
 fn validate(host: &Path, key: &str) -> Result<()> {
     let expected = fs::read_to_string(host.join(CHECKSUM))
         .map_err(|e| format!("prebuilt host {key}: {e}; remove this cache entry and rebuild"))?;
-    let actual = digest(&fs::read(host.join("Hello.app/Hello")).map_err(|e| e.to_string())?);
+    let actual = digest(&fs::read(host.join("Hello.app/Hello"))?);
     reject_if!(expected != actual =>
         "prebuilt host {key} is corrupt; remove this cache entry and rebuild");
     Ok(())

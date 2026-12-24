@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "number_tokens.rs"]
+mod number_tokens;
+
 #[cfg(exact_native)]
 #[test]
 fn rotation_guard_selects_only_the_matching_keyed_arrow() {
@@ -95,6 +98,145 @@ fn grouped_button_uses_both_colours_when_disabled_depends_on_trim() {
             (role.light, role.dark),
             "{name}"
         );
+    }
+}
+
+#[test]
+fn identical_filter_arms_need_no_guard_calls() {
+    const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/blur-identical.with.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/blur-identical.plan"
+    )))
+    .unwrap();
+    assert_eq!(LINKS.selection() & GUARD_CALLS, 0);
+    let uikit = Links {
+        native: Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST),
+        ..LINKS
+    };
+    let gaps = uikit
+        .admit_linked::<{ LINKS.data.is_some() }, { LINKS.selection() }>(&plan)
+        .unwrap()
+        .missing;
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+#[test]
+fn the_blur_guard_follows_keyed_labels_across_remounts() {
+    const WITH: Links = include!(concat!(env!("OUT_DIR"), "/blur-query.with.rs"));
+    const PLAIN: Links = include!(concat!(env!("OUT_DIR"), "/blur-query.without.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(env!("OUT_DIR"), "/blur-query.plan"))).unwrap();
+    assert_eq!(plan.component_uses.len(), 2);
+    assert_eq!(WITH.selection() ^ PLAIN.selection(), GUARD_CALLS);
+    let uikit = Links {
+        native: Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST),
+        ..WITH
+    };
+    assert!(PLAIN.styles.unwrap().display_scope.is_none());
+    // Both bodies are linked. Only the empty prefix fits beside two names.
+    let mut oversized = plan.clone();
+    let prefix = plan
+        .derives
+        .iter()
+        .position(|d| plan.str(d.name) == "prefix")
+        .unwrap();
+    let names = plan
+        .slots
+        .iter()
+        .find(|s| plan.str(s.name) == "names")
+        .unwrap();
+    oversized.derives[prefix].body = names.init;
+    let oversized = Plan::decode(&oversized.encode()).unwrap();
+    let gaps = uikit
+        .admit_linked::<{ WITH.data.is_some() }, { WITH.selection() }>(&oversized)
+        .unwrap()
+        .missing;
+    assert_eq!(gaps, [("style-binding.computed".into(), 1)].into());
+    const NONE: &exact_core_plan::StyleUnit = &exact_core_plan::StyleUnit {
+        display_scope: None,
+        ..*WITH.styles.unwrap()
+    };
+    const DISPLAY: &exact_core_plan::StyleUnit = &exact_core_plan::StyleUnit {
+        display_scope: Some(exact_core_plan::display_in_scope::<false>),
+        ..*NONE
+    };
+    for (styles, valid) in [
+        (WITH.styles.unwrap(), true),
+        (NONE, false),
+        (DISPLAY, false),
+    ] {
+        let entry = Links {
+            styles: Some(styles),
+            ..uikit
+        };
+        let gaps = entry
+            .admit_linked::<{ WITH.data.is_some() }, { WITH.selection() }>(&plan)
+            .unwrap()
+            .missing;
+        if valid {
+            assert!(gaps.is_empty(), "{gaps:?}");
+        } else {
+            assert_eq!(gaps.get("style-binding.computed"), Some(&2), "{gaps:?}");
+        }
+    }
+    let missing = uikit
+        .admit_linked::<{ WITH.data.is_some() }, { WITH.selection() & !GUARD_CALLS }>(&plan)
+        .unwrap()
+        .missing;
+    assert_eq!(
+        missing.get("style-binding.computed"),
+        Some(&2),
+        "{missing:?}"
+    );
+    #[cfg(exact_native)]
+    {
+        let mut inputs = measured();
+        inputs.column = StyleColumn::Ios;
+        let mut engine = CoreEngine::<
+            { WITH.data.is_some() },
+            { edits(&WITH) },
+            { routes(&WITH) },
+            { WITH.selection() },
+        >::product(&plan, 1, inputs, uikit)
+        .unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        for (press, radii) in [
+            (None, Some([4., 0., 0., 0.])),
+            (Some("swap"), Some([0., 4., 0., 0.])),
+            (Some("change"), Some([0., 0., 0., 3.])),
+            (Some("toggle"), None),
+            (Some("change"), None),
+            (Some("toggle"), Some([0., 4., 0., 0.])),
+        ] {
+            let keys = |engine: &mut _| ["Lake", "Peak"].map(|name| find(engine, name));
+            let before = (press == Some("swap")).then(|| keys(&mut engine));
+            if let Some(id) = press {
+                let node = find(&mut engine, id);
+                assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+            }
+            drain_scene(&mut engine, &mut scene);
+            if let Some(before) = before {
+                assert_eq!(keys(&mut engine), before);
+            }
+            for (i, name) in ["Lake", "Peak", "Fixed", "Live"].into_iter().enumerate() {
+                let q = Question::Find {
+                    test_id: name.into(),
+                };
+                let Answered::Node(node) = engine.sync(q).unwrap() else {
+                    panic!("missing result for {name}")
+                };
+                let actual = node.map(|id| {
+                    scene
+                        .row::<exact_scene::ForegroundBlur>(id)
+                        .unwrap()
+                        .0
+                        .radius
+                });
+                assert_eq!(actual, radii.map(|r| r[i]), "{name} after {press:?}");
+            }
+        }
     }
 }
 

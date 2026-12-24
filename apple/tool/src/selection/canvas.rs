@@ -19,9 +19,7 @@ pub(crate) fn app_drawers_requested(plan: &Plan, app: &Path, compile_only: bool)
 }
 
 pub(crate) fn app_canvas(plan: &Plan, app: &Path, compile_only: bool) -> Result<Vec<String>> {
-    if !app_drawers_requested(plan, app, compile_only) {
-        return Ok(Vec::new());
-    }
+    return_if!(!app_drawers_requested(plan, app, compile_only) => Ok(Vec::new()));
     canvas(plan, app)
 }
 
@@ -100,8 +98,7 @@ fn canvas_selection(
         let output = tool_command(worker)
             .current_dir(app)
             .arg("--drawers")
-            .output()
-            .map_err(|error| error.to_string())?;
+            .output()?;
         reject_if!(!output.status.success() =>
             String::from_utf8_lossy(&output.stderr).into_owned().into());
         serde_json::from_slice(&output.stdout).map_err(|error| {

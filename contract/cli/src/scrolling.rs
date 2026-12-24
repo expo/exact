@@ -6,18 +6,32 @@ use exact_plan::Plan;
 
 /// The engine and presenter selected by a named target check.
 pub fn target_links(host: &str, plan: &Plan) -> (Links, AdmissionHost) {
-    let column = if host == "ios" {
-        StyleColumn::Ios
-    } else {
-        StyleColumn::Web
+    const IMAGES: Links = exact_core_link::dynamic_images(StyleColumn::Web);
+    const ANDROID: exact_core_plan::StyleUnit = exact_core_plan::StyleUnit {
+        parse: exact_core_link::ANDROID_STYLES.styles.unwrap().parse,
+        ..*IMAGES.styles.unwrap()
     };
-    let links = exact_core_link::dynamic_images(column)
+    let links = match host {
+        "ios" => exact_core_link::ios_target(),
+        "android" => Links {
+            styles: Some(&ANDROID),
+            ..IMAGES
+        },
+        _ => IMAGES,
+    };
+    let links = links
         .with_wakelock(matches!(host, "ios" | "macos" | "android"))
         .with_orientationlock(host == "ios")
         .with_clipboard_writer(exact_core_plan::clipboard_writer_required(plan));
     match host {
-        "macos" => (links, AdmissionHost::AppKit),
-        "ios" => (links, AdmissionHost::UIKit),
+        "macos" => (
+            exact_core_link::split_readers(links, false),
+            AdmissionHost::AppKit,
+        ),
+        "ios" => (
+            exact_core_link::split_readers(links, false),
+            AdmissionHost::UIKit,
+        ),
         "android" => (
             exact_core_link::android_accounts(links, plan),
             AdmissionHost::AndroidHybrid,
@@ -27,9 +41,8 @@ pub fn target_links(host: &str, plan: &Plan) -> (Links, AdmissionHost) {
 }
 
 impl SourceMap {
-    /// Only the node kind changes. Compare whole-plan findings after each substitution
-    /// because an affected list or positioned child can be the site of the refusal.
-    /// Each accepted change preserves the original findings, including their sites.
+    /// Try each box in plan order. When an inspector reports only counts,
+    /// two substitutions can trade one refusal for another.
     pub fn select_scroll_views<E: Eq>(&self, plan: &mut Plan, inspect: impl Fn(&Plan) -> E) {
         let ids = &self.parts().0.scroll_boxes;
         if ids.is_empty() {
@@ -45,15 +58,21 @@ impl SourceMap {
         }
     }
 
-    /// Run engine admission and the target's presentation checks together.
+    /// Compare whole-plan findings and sites, including those on dependent lists
+    /// and positioned children. Use `select_scroll_views` if a later substitution
+    /// can hide an earlier presenter refusal.
     pub fn select_native_scroll_views<E: Eq>(
         &self,
         plan: &mut Plan,
         host: &str,
         presenter: impl Fn(&Plan, bool) -> E,
     ) {
-        self.select_scroll_views(plan, |p| {
-            let (links, target) = target_links(host, p);
+        let ids = &self.parts().0.scroll_boxes;
+        if ids.is_empty() {
+            return;
+        }
+        let (links, target) = target_links(host, plan);
+        let inspect = |p: &Plan| {
             let mut sites = Vec::new();
             let missing = links
                 .admit_on(target, p, |id, key| sites.push((id, key.to_owned())))
@@ -65,6 +84,34 @@ impl SourceMap {
                     .collect::<Vec<_>>()
             });
             (missing, sites, android, presenter(p, linked))
-        });
+        };
+        let original = inspect(plan);
+        admit_scroll_batch(plan, ids, &original, &inspect);
+    }
+}
+
+fn admit_scroll_batch<E: Eq>(
+    plan: &mut Plan,
+    ids: &[exact_plan::NodesId],
+    original: &E,
+    inspect: &impl Fn(&Plan) -> E,
+) {
+    set_node_types(plan, ids, NodeType::ScrollView);
+    if inspect(plan) == *original {
+        return;
+    }
+    set_node_types(plan, ids, NodeType::View);
+    if ids.len() == 1 {
+        return;
+    }
+    let (left, right) = ids.split_at(ids.len() / 2);
+    admit_scroll_batch(plan, left, original, inspect);
+    admit_scroll_batch(plan, right, original, inspect);
+}
+
+fn set_node_types(plan: &mut Plan, ids: &[exact_plan::NodesId], kind: NodeType) {
+    let nodes = plan.nodes.to_mut();
+    for id in ids {
+        nodes[id.0 as usize].node_type = kind as u8;
     }
 }

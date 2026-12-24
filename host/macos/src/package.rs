@@ -49,10 +49,8 @@ impl ReleaseOptions<'_> {
         } else {
             json!(self.host_pack)
         };
-        result["dsym_archive"] = json!(product
-            .dsym_archive
-            .as_ref()
-            .map(|p| p.display().to_string()));
+        let display = |p: &PathBuf| p.display().to_string();
+        result["dsym_archive"] = json!(product.dsym_archive.as_ref().map(display));
         result["hardened_runtime"] =
             json!(package.map_or(product.hardened_runtime, |p| p.hardened_runtime));
         if let Some(package) = package {
@@ -62,7 +60,7 @@ impl ReleaseOptions<'_> {
             summary.push_str(&format!(" + {dmg}"));
         }
         if let Some(path) = &product.entitlements_path {
-            result["entitlements_path"] = json!(path.display().to_string());
+            result["entitlements_path"] = json!(display(path));
             result["steps"] = json!([APPLE_SIGN_IN_PROFILE]);
             summary.push_str(&format!(" + {}\n{APPLE_SIGN_IN_PROFILE}", path.display()));
         }
@@ -106,9 +104,75 @@ pub(super) fn checked(cmd: &mut Command, op: &str) -> Result<Output, String> {
     Ok(output)
 }
 
+fn verification(path: &Path) -> Command {
+    let mut verify = Command::new("/usr/bin/codesign");
+    verify.args(["--verify", "--deep", "--strict"]).arg(path);
+    verify
+}
+
+pub(super) const MCP_RELAY: &str = "Helpers/exact-mcp";
+
+pub(super) fn sign_app(
+    bundle: &Path,
+    identifier: &str,
+    helper: Option<&Path>,
+    identity: Option<&str>,
+    entitlements: Option<&Path>,
+) -> Result<(), String> {
+    sign_bundle(
+        bundle,
+        identifier,
+        helper,
+        identity,
+        entitlements,
+        |cmd, op| checked(cmd, op).map(|_| ()),
+    )
+}
+
 pub(super) fn verify(path: &Path) -> Result<(), String> {
-    run_tool!("codesign", "--verify", "--deep", "--strict", path =>
-        "verify signature with codesign")?;
+    checked(&mut verification(path), "verify signature with codesign")?;
+    Ok(())
+}
+
+pub(super) fn sign_bundle(
+    bundle: &Path,
+    identifier: &str,
+    helper: Option<&Path>,
+    identity: Option<&str>,
+    entitlements: Option<&Path>,
+    mut run: impl FnMut(&mut Command, &str) -> Result<(), String>,
+) -> Result<(), String> {
+    let signer = || {
+        let mut cmd = Command::new("/usr/bin/codesign");
+        cmd.args(["--force", "--sign", identity.unwrap_or("-")]);
+        if identity.is_some() {
+            cmd.args(["--options", "runtime", "--timestamp"]);
+        }
+        cmd
+    };
+    let contents = bundle.join("Contents");
+    let relay = contents.join(MCP_RELAY);
+    reject_if!(contents.is_symlink() || contents.join("Helpers").is_symlink() || relay.is_symlink() =>
+        "build a fresh app with a regular helper inside Contents/Helpers");
+    if relay.try_exists().map_err(|e| e.to_string())? {
+        run(signer().arg(relay), "sign macOS MCP relay")?;
+    }
+    if let Some(path) = helper {
+        let mut child = signer();
+        child
+            .arg("--identifier")
+            .arg(format!("{identifier}.helper"));
+        run(child.arg(path), "sign Mac helper")?;
+    }
+    let mut parent = signer();
+    if let Some(plist) = entitlements {
+        parent.arg("--entitlements").arg(plist);
+    }
+    run(parent.arg(bundle), "codesign failed")?;
+    if let Some(path) = helper {
+        run(&mut verification(path), "verify Mac helper signature")?;
+    }
+    run(&mut verification(bundle), "verify signature with codesign")?;
     Ok(())
 }
 
@@ -202,9 +266,8 @@ pub(super) fn stage_image(
 ) -> Result<MacosPackage, String> {
     reject_if!(!cfg!(target_os = "macos") =>
         "packaging a macOS .dmg requires macOS");
-    if product.entitlements_path.is_some() && identity.is_some() {
-        return Err(crate::build::BuildError::AppleSignIn.to_string());
-    }
+    reject_if!(product.entitlements_path.is_some() && identity.is_some() =>
+        crate::build::BuildError::AppleSignIn.to_string());
     let stem = product
         .bundle
         .file_stem()
@@ -222,10 +285,16 @@ pub(super) fn stage_image(
         verify(&staged_app)?;
     }
     if let Some(id) = identity.filter(|_| !product.hardened_runtime) {
-        run_tool!("codesign", "--force", "--options", "runtime", "--timestamp",
-            "--sign", id, &staged_app =>
-            "sign staged app")?;
-        verify(&staged_app)?;
+        let contents = staged_app.join("Contents");
+        let helpers = contents.join("Helpers");
+        // Only the build knows which executable the app declared.
+        let declared = helpers.try_exists().map_err(|e| e.to_string())?
+            && fs::read_dir(&helpers)
+                .map_err(|e| e.to_string())?
+                .any(|entry| entry.map_or(true, |e| e.path() != contents.join(MCP_RELAY)));
+        reject_if!(declared =>
+            "sign the app and helper together with exact build macos --release --profile direct --sign-identity");
+        sign_app(&staged_app, &product.identifier, None, Some(id), None)?;
     }
     #[cfg(unix)]
     std::os::unix::fs::symlink("/Applications", stage.join("Applications"))
@@ -237,11 +306,8 @@ pub(super) fn stage_image(
     let raw = tmp.path().join(".source.dmg");
     let hdiutil = |args: &[&str], paths: &[&Path]| {
         let mut cmd = Command::new("/usr/bin/hdiutil");
-        run_disk_image(
-            cmd.args(args).args(paths),
-            tmp.path(),
-            Duration::from_secs(120),
-        )
+        cmd.args(args).args(paths);
+        run_disk_image(&mut cmd, tmp.path(), Duration::from_secs(120))
     };
     let hybrid = ["makehybrid", "-hfs", "-hfs-volume-name", stem, "-o"];
     hdiutil(&hybrid, &[&raw, &stage])?;

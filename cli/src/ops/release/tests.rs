@@ -17,7 +17,8 @@ fn android_host_pack_requires_plain_contract_during_admission() {
         let mut args = ["build", "android", "--plan"].map(String::from).to_vec();
         let check = |args: &[String]| {
             let (_, request) = crate::parse::parse(&crate::grammar(), args, root).unwrap();
-            crate::ops::check::check_source(&request, "app.contract", false, None).findings
+            let (out, _) = crate::ops::check::check_source(&request, "app.contract", false, None);
+            out.findings
         };
         let ordinary = check(&args);
         assert!(ordinary.is_empty(), "{ordinary:?}");
@@ -62,9 +63,9 @@ component Badge
 component Clock
   state running = true
   task pulse when running and true
-    every(1000, tick)
+    every(1000, tick, wait=idle)
   task stop mount
-    after(5000, tick)
+    after(5000, tick, wait=idle)
   action tick
     running = false
   view
@@ -117,24 +118,15 @@ fn web_bundle_skips_size_measurement() {
 }
 
 #[test]
-fn macos_sdk_accepts_a_versioned_xcode_bundle_or_its_developer_directory() {
-    let tmp = tempfile::tempdir().unwrap();
-    let bundle = tmp.path().join("Xcode-Beta.app");
-    let developer = bundle.join("Contents/Developer");
-    let sdks = developer.join("Platforms/MacOSX.platform/Developer/SDKs");
-    std::fs::create_dir_all(&sdks).unwrap();
-    assert!(!has_macos_sdk(&bundle));
-    std::fs::create_dir(sdks.join("MacOSX.sdk")).unwrap();
-    assert!(has_macos_sdk(&bundle) && has_macos_sdk(&developer));
-}
-
-#[test]
 fn xcode_selection_reason_fits_its_source_and_the_installed_xcode() {
-    use DeveloperSource::*;
+    use super::xcode::xcode_selection_reason;
+    use exact_apple_tool::developer_dir::{Source::*, XCODE};
+    let [macos, ios] =
+        [ReleasePlatform::Macos, ReleasePlatform::Ios].map(|platform| xcode_sdk(platform).unwrap());
     let tools = Path::new("/Library/Developer/CommandLineTools");
     for source in [Environment, XcodeSelect] {
         for xcode_ready in [true, false] {
-            let text = xcode_selection_reason(tools, source, xcode_ready);
+            let text = xcode_selection_reason(ios, tools, source, xcode_ready);
             assert!(text.contains(&format!("selects {tools:?}.")), "{text}");
             // DEVELOPER_DIR overrides any xcode-select choice for the process.
             assert_eq!(text.contains("sudo xcode-select -s"), source == XcodeSelect);
@@ -142,37 +134,20 @@ fn xcode_selection_reason_fits_its_source_and_the_installed_xcode() {
             assert_eq!(text.contains("Install Xcode"), !xcode_ready, "{text}");
         }
     }
-    let text = xcode_selection_reason(Path::new(XCODE), Default, false);
-    assert!(text.contains("none is selected and \"/Applications/Xcode.app\" has no macOS SDK"));
-    assert!(
-        text.contains("Install Xcode if this Mac has none"),
-        "{text}"
-    );
-    let text = xcode_selection_reason(Path::new("/tmp/a\nb"), Environment, true);
+    for (sdk, name) in [(macos, "macOS"), (ios, "iOS")] {
+        let text = xcode_selection_reason(sdk, Path::new(XCODE), Default, false);
+        let found = format!("none is selected and \"{XCODE}\" has no {name} SDK");
+        assert!(text.contains(&found), "{text}");
+        assert!(
+            text.contains("Install Xcode if this Mac has none"),
+            "{text}"
+        );
+    }
+    let text = xcode_selection_reason(macos, Path::new("/tmp/a\nb"), Environment, true);
     assert!(
         !text.contains('\n') && text.contains(r#""/tmp/a\nb""#),
         "{text}"
     );
-}
-
-#[cfg(unix)]
-#[test]
-fn developer_dir_follows_the_variable_then_the_xcode_select_link() {
-    use DeveloperSource::*;
-    let tmp = tempfile::tempdir().unwrap();
-    let (link, tools) = (tmp.path().join("link"), tmp.path().join("CommandLineTools"));
-    let chosen = |variable: Option<&str>| select_developer_dir(variable.map(Into::into), &link);
-    assert_eq!(chosen(None), (XCODE.into(), Default));
-    // A dangling link still names the directory it selects.
-    std::os::unix::fs::symlink(&tools, &link).unwrap();
-    for variable in [None, Some("")] {
-        let (dir, source) = chosen(variable);
-        assert_eq!((dir.as_path(), source), (link.as_path(), XcodeSelect));
-        assert_eq!(shown_developer_dir(dir, source), tools);
-    }
-    let (dir, source) = chosen(Some(link.to_str().unwrap()));
-    assert_eq!(source, Environment);
-    assert_eq!(shown_developer_dir(dir, source), link);
 }
 
 pub(super) fn development_driver(cwd: &Path) -> impl Fn() -> std::process::Command + 'static {
@@ -210,4 +185,163 @@ fn seeded_development_publication() {
         writeln!(input, "{}", json!(result)).unwrap();
     }
     assert!(fixture.wait().unwrap().success() && published);
+}
+
+#[test]
+fn windows_hello_build_output_is_ignored() {
+    let status = std::process::Command::new("git")
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/hello"))
+        .args(["check-ignore", "--no-index", "--quiet"])
+        .arg(Path::new(windows::DEFAULT_OUT).join("Hello.exe"))
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "the default Hello.exe would appear in git status"
+    );
+}
+
+fn windows_hello() -> (tempfile::TempDir, PathBuf) {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("apps/hello");
+    let host = root.path().join("host/windows");
+    std::fs::create_dir_all(&host).unwrap();
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(host.join("hello.rs"), "").unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        include_str!("../../../../apps/hello/app.json"),
+    )
+    .unwrap();
+    (root, app)
+}
+
+#[test]
+fn seeded_windows_publication_keeps_the_last_verified_app() {
+    let (root, app) = windows_hello();
+    let source = app.join("app.contract");
+    let hello = include_str!("../../../../apps/hello/app.contract");
+    std::fs::write(&source, hello).unwrap();
+    let current = windows::input(root.path(), &app).unwrap();
+    let out = app.join("out");
+    let exe = out.join("Hello.exe");
+    std::fs::create_dir(&out).unwrap();
+    std::fs::write(&exe, b"previous").unwrap();
+    let publish = |admitted: &[u8]| {
+        windows::publish_exe(root.path(), &app, &out, b"candidate", &current, admitted)
+    };
+    assert!(publish(b"stale").is_err());
+    assert_eq!(std::fs::read(&exe).unwrap(), b"previous");
+
+    std::fs::write(&source, hello.replace("Hello world", "Changed")).unwrap();
+    let error = publish(&current).err().expect("edited source");
+    assert!(
+        error.to_string().contains("app.contract changed"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read(&exe).unwrap(), b"previous");
+    std::fs::write(&source, hello).unwrap();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = std::fs::File::options()
+            .read(true)
+            .share_mode(1)
+            .open(&exe)
+            .unwrap();
+        assert!(publish(&current).is_err());
+        drop(held);
+        assert_eq!(std::fs::read(&exe).unwrap(), b"previous");
+    }
+    let artifact = publish(&current).unwrap();
+    assert_eq!(artifact.revision, exact_toolchain::digest(b"candidate"));
+    assert_eq!(std::fs::read(&exe).unwrap(), b"candidate");
+    assert_eq!(out.read_dir().unwrap().count(), 1);
+}
+
+#[test]
+fn seeded_windows_inputs_reject_another_app_and_unsupported_resources() {
+    let (root, app) = windows_hello();
+    let input = |path: &Path| windows::input(root.path(), path);
+    assert!(input(root.path()).is_err());
+    let manifest = include_str!("../../../../apps/hello/app.json");
+    let source = app.join("app.contract");
+    std::fs::write(&source, "invalid").unwrap();
+    assert!(input(&app).unwrap_err().contains("app.contract:"));
+    let clicks = "component Hello:\n  state n = 0\n  action add(e: MouseEvent):\n    n = e.detail\n  view:\n    button aria-label=\"Add\" press=add:\n      text `${n}`\n";
+    std::fs::write(&source, clicks).unwrap();
+    contract::compile(clicks).unwrap();
+    assert!(input(&app).unwrap_err().contains("mouse-detail-target"));
+    let themed = r#"theme:
+  brand="oklch(0 0 0)"
+component Hello:
+  view:
+    text "Hello world" color="brand"
+"#;
+    std::fs::write(&source, themed).unwrap();
+    let plan = exact_plan::Plan::decode(&input(&app).unwrap()).unwrap();
+    assert_eq!(plan.str(plan.theme[0].value), "#000000ff");
+    std::fs::write(source, include_str!("../../../../apps/hello/app.contract")).unwrap();
+    assert!(!input(&app).unwrap().is_empty());
+    let mut store: serde_json::Value = serde_json::from_str(manifest).unwrap();
+    store["deploy"]["store"]["windows"] = json!("1");
+    std::fs::write(app.join("app.json"), store.to_string()).unwrap();
+    assert!(input(&app).unwrap_err().contains("app.json"));
+    std::fs::write(app.join("app.json"), manifest).unwrap();
+    std::fs::write(app.join("app.ts"), "").unwrap();
+    assert!(input(&app).is_err());
+}
+
+#[test]
+#[cfg(windows)]
+fn seeded_windows_verifier_keeps_the_admission_remedy() {
+    use std::os::windows::process::ExitStatusExt;
+    use std::process::{ExitStatus, Output};
+
+    let refusal = |stderr: &str| {
+        windows::verified_plan(Output {
+            status: ExitStatus::from_raw(7),
+            stdout: Vec::new(),
+            stderr: stderr.as_bytes().to_vec(),
+        })
+        .unwrap_err()
+    };
+    let remedy = "put one permanent head with only a title under the root view";
+    assert!(refusal(&format!("Error: \"{remedy}\"\r\n")).contains(remedy));
+    assert!(refusal(" \r\n").contains('7'));
+}
+
+#[test]
+fn a_failed_build_quotes_the_first_compiler_error() {
+    let rust = "error[E0599]: no variant named `Image` found for enum `Kind`\n   \
+                --> android/hybrid/src/lib.rs:872:15\n    |\n872 |     Kind::Image => {}";
+    let log = format!(
+        "warning: unused import\n --> src/lib.rs:1:5\n\n{rust}\n\n\
+         error: could not compile `exact-android` (lib) due to 1 previous error\n\
+         warning: unused dependency\n{}",
+        "  |\n".repeat(30)
+    );
+    assert_eq!(super::build_log::cause(&log), rust);
+
+    let kotlin =
+        "/app/Entry.kt:12:5: error: unresolved reference 'missing'.\n    missing()\n    ^^^^^^^";
+    let log = format!(
+        "/app/Entry.kt:3:5: warning: variable 'x' is never used\n    val x = 1\n{kotlin}\n\
+         /app/Entry.kt:14:5: error: unresolved reference 'other'."
+    );
+    assert_eq!(super::build_log::cause(&log), kotlin);
+}
+
+#[test]
+fn a_log_without_a_compiler_error_keeps_its_last_lines() {
+    let log: Vec<_> = (1..=40).map(|n| format!("step {n}: 0 errors")).collect();
+    assert_eq!(
+        super::build_log::cause(&log.join("\n")),
+        log[22..].join("\n")
+    );
+    assert_eq!(
+        super::build_log::cause("Missing zipalign"),
+        "Missing zipalign"
+    );
+    assert_eq!(super::build_log::cause(""), "");
 }

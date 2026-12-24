@@ -29,6 +29,32 @@ const FIELD: Target = Target {
     node: 2,
     generation: 3,
 };
+
+#[test]
+fn seeded_field_selection_only_invalidates_changed_endpoints() {
+    let mut editor = Editor {
+        target: FIELD,
+        session: 1,
+        sent: 0,
+        value: "aé".into(),
+        anchor: 3,
+        cursor: 3,
+        scroll: Default::default(),
+        history: Default::default(),
+        compose: Default::default(),
+        mark: None,
+        reset: false,
+        caret: Default::default(),
+    };
+    assert!(!editor.select(3, 3));
+    assert!(editor.select(1, 3));
+    assert!(!editor.select(1, 3));
+    assert!(editor.select(3, 1));
+    assert!(editor.select(3, 3));
+    assert!(!editor.select(3, 3));
+    let (a, c) = key_range(&editor.value, 3, 3, 0xffff, false, false, None);
+    assert!(!editor.select(a, c));
+}
 const REPLACEMENT: Target = Target {
     generation: 4,
     ..FIELD
@@ -220,4 +246,22 @@ fn seeded_visual_stops_keep_clusters_and_track_unpainted_input() {
     assert_eq!(key(5), (3, 3));
     assert_eq!(key(3), (4, 4));
     assert_eq!(line.text().as_str(), "old");
+}
+
+#[test]
+fn seeded_history_requires_an_unambiguous_shortcut() {
+    for (symbol, mask, redo) in [
+        ('z', 4, false),
+        ('Z', 5, true),
+        ('z', 5, true),
+        ('Y', 4, true),
+    ] {
+        assert_eq!(history_key(symbol as u32, mask), Some(redo));
+        for extra in [8, 64, 128] {
+            assert_eq!(history_key(symbol as u32, mask | extra), None);
+        }
+    }
+    for (symbol, mask) in [('z', 0), ('Z', 1), ('Y', 5), ('a', 4)] {
+        assert_eq!(history_key(symbol as u32, mask), None);
+    }
 }

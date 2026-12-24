@@ -1,165 +1,598 @@
-use super::{
-    gradle,
-    resources::{Archive, Resources},
-};
+mod approvals;
+use super::resources::Resources;
 use crate::Result;
-use exact_module_schema::{local, ModuleSchema};
-use serde::Deserialize;
+use approvals::{Approvals, APP};
+use exact_module_schema::{local, BundleContribution, ModuleSchema};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
 use std::path::Path;
 
 #[derive(Deserialize)]
-struct Pin {
-    module: String,
-    version: String,
-    digest: String,
-    via: String,
+pub(super) struct Pin {
+    key: String,
+    version: Option<String>,
+    pub(super) digest: String,
+    pub(super) via: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
+struct Artifact {
+    path: String,
+    module: Option<String>,
+    version: Option<String>,
+    digest: String,
+    via: String,
+    jars: BTreeMap<String, String>,
+}
+
+// Keep every import path, even when several providers share one physical JAR.
+#[derive(Default, Deserialize, Serialize)]
+struct Runtime {
+    artifacts: Vec<Artifact>,
+    classes: BTreeMap<String, Vec<String>>,
+}
+
+impl Runtime {
+    fn validate(
+        &self,
+        dir: &Path,
+        selected: &BTreeSet<BundleContribution>,
+        errors: &mut Vec<String>,
+    ) -> String {
+        let mut seen = BTreeSet::new();
+        let mut owners = BTreeMap::new();
+        for artifact in &self.artifacts {
+            for (member, digest) in &artifact.jars {
+                if !seen.insert(digest) {
+                    continue;
+                }
+                for class in &self.classes[digest] {
+                    if let Some((first, path, _)) =
+                        owners.insert(class, (&artifact.via, member, digest))
+                    {
+                        errors.push(format!("duplicate Android class {class} in {first} ({path}) and {} ({member}). Use one shared JAR or mark the host runtime compileOnly.", artifact.via));
+                    }
+                }
+            }
+        }
+        let mut keep = String::new();
+        let mut constructors = BTreeMap::<_, Vec<String>>::new();
+        let mut retain = |kind: &str, name: &String| {
+            if let Some(&(via, member, digest)) = owners.get(name) {
+                if matches!(kind, "provider" | "receiver" | "initializer") {
+                    constructors
+                        .entry((via, member, digest))
+                        .or_default()
+                        .push(name.clone());
+                }
+            } else {
+                errors.push(format!("Missing Android {kind} {name}. Supply its class in a selected library or remove its declaration."));
+            }
+            keep.push_str(&format!("-keep class {name} {{ public <init>(); }}\n"));
+        };
+        for item in selected {
+            match item {
+                BundleContribution::AndroidActivity { name, .. } => retain("activity", name),
+                BundleContribution::AndroidComponent(c) if c.element != "activity-alias" => {
+                    retain(&c.element, &c.name);
+                    if c.element == "provider" && c.name == approvals::STARTUP {
+                        for (name, value) in &c.metadata {
+                            if value == "androidx.startup" {
+                                retain("initializer", name);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        for ((via, member, digest), names) in constructors {
+            let jar = std::fs::read(dir.join(format!("{digest}.jar")));
+            let entries = jar
+                .as_deref()
+                .ok()
+                .and_then(|data| crate::verify::library_entries(data).ok());
+            for name in names {
+                let path = name.replace('.', "/");
+                let mut bytes = Vec::new();
+                let valid = entries
+                    .as_ref()
+                    .and_then(|jar| jar.get(format!("{path}.class").as_str()))
+                    .and_then(|entry| entry.extract(&mut bytes).ok())
+                    .and_then(|_| public_constructor(&bytes, &path));
+                if valid != Some(true) {
+                    errors.push(format!("{via} ({member}): supply a valid class with a public no-argument constructor for {name}."));
+                }
+            }
+        }
+        keep
+    }
+}
+
+// JVMS 4.1, 4.4 and 4.6. Only a method declared on this concrete class
+// counts. A constant pool can also name constructors of unrelated classes.
+fn public_constructor(mut data: &[u8], class: &str) -> Option<bool> {
+    fn index(data: &mut &[u8]) -> Option<usize> {
+        Some(u16::from_be_bytes(data.split_off(..2)?.try_into().ok()?) as usize)
+    }
+    if data.split_off(..4)? != b"\xca\xfe\xba\xbe" {
+        return None;
+    }
+    data.split_off(..4)?;
+    let count = index(&mut data)?;
+    let mut utf8 = vec![&[][..]; count];
+    let mut classes = BTreeMap::new();
+    let mut i = 1;
+    while i < count {
+        match *data.split_off_first()? {
+            1 => {
+                let len = index(&mut data)?;
+                utf8[i] = data.split_off(..len)?;
+            }
+            7 => {
+                classes.insert(i, index(&mut data)?);
+            }
+            tag => {
+                let len = match tag {
+                    3 | 4 | 9..=12 | 17 | 18 => 4,
+                    5 | 6 => {
+                        i += 1;
+                        8
+                    }
+                    8 | 16 | 19 | 20 => 2,
+                    15 => 3,
+                    _ => return None,
+                };
+                data.split_off(..len)?;
+            }
+        }
+        i += 1;
+    }
+    let flags = index(&mut data)?;
+    let name = classes.get(&index(&mut data)?)?;
+    if flags & 0x601 != 1 || *utf8.get(*name)? != class.as_bytes() {
+        return Some(false);
+    }
+    index(&mut data)?; // superclass
+    let interfaces = index(&mut data)?;
+    data.split_off(..2 * interfaces)?;
+    for methods in [false, true] {
+        for _ in 0..index(&mut data)? {
+            let access = index(&mut data)?;
+            let name = *utf8.get(index(&mut data)?)?;
+            let descriptor = *utf8.get(index(&mut data)?)?;
+            if methods && access & 1 != 0 && name == b"<init>" && descriptor == b"()V" {
+                return Some(true);
+            }
+            for _ in 0..index(&mut data)? {
+                index(&mut data)?;
+                let len = u32::from_be_bytes(data.split_off(..4)?.try_into().ok()?);
+                data.split_off(..len as usize)?;
+            }
+        }
+    }
+    Some(false)
+}
+
+#[derive(Default, Deserialize)]
 struct Contribution {
-    requests: BTreeSet<(String, String)>,
+    runtime: Runtime,
+    manifests: Vec<Manifest>,
     refusals: Vec<String>,
     pins: Vec<Pin>,
-    archives: Vec<Archive>,
+    notices: Vec<String>,
 }
 
 #[derive(Default)]
 pub(super) struct Libraries {
+    approvals: Approvals,
+    runtime: Runtime,
     pins: BTreeMap<String, Pin>,
+    seen_notices: BTreeSet<String>,
+    pub(super) notices: Vec<u8>,
     pub(super) resources: Resources,
     pub(super) refusals: Vec<String>,
 }
 
 impl Libraries {
     fn merge(&mut self, package: &str, mut pin: Pin) -> Result<()> {
-        pin.via = format!(
-            "{package} -> {} ({} sha256 {})",
-            pin.via, pin.version, pin.digest
-        );
-        if let Some(first) = self.pins.get(&pin.module) {
+        let key = &pin.key;
+        pin.via = format!("{package} -> {}", pin.via);
+        // Maven coordinates pin a version and digest. A resource namespace pins only the archive.
+        let (pins, subject) = if let Some(version) = &pin.version {
+            pin.via
+                .push_str(&format!(" ({version} sha256 {})", pin.digest));
+            (&mut self.pins, format!("SDK pins for {key}:"))
+        } else {
+            (&mut self.resources.0, format!("namespace {key} in"))
+        };
+        if let Some(first) = pins.get(key) {
             if first.version != pin.version || first.digest != pin.digest {
-                return Err(format!(
-                    "conflicting Android SDK pins for {}: {} and {}",
-                    pin.module, first.via, pin.via
-                ));
+                let (a, b) = (&first.via, &pin.via);
+                bail!("conflicting Android {subject} {a} and {b}");
             }
         } else {
-            self.pins.insert(pin.module.clone(), pin);
+            pins.insert(key.clone(), pin);
         }
         Ok(())
     }
 
-    /// Only validated library files reach the resource compiler and DEX graph.
-    pub(super) fn stage(
+    pub(super) fn check(&mut self, package: &str) -> Result<()> {
+        self.approvals.check(package, &mut self.refusals);
+        self.report()
+    }
+
+    fn report(&self) -> Result<()> {
+        self.refusals
+            .is_empty()
+            .then_some(())
+            .ok_or_else(|| self.refusals.join("\n"))
+    }
+
+    pub(super) fn for_app(app: &Path, routes: &BTreeMap<String, String>) -> Result<Self> {
+        let mut libs = Self::default();
+        if let Some(xml) = local::android_manifest(app)? {
+            libs.approvals.protocols.extend(routes.keys().cloned());
+            let mut requests = Requests::new();
+            manifest(
+                (APP.into(), xml, None),
+                0,
+                &mut requests,
+                &mut libs.refusals,
+                &mut libs.approvals,
+            );
+            match local::approved_android_permissions(app, "app", &requests) {
+                Ok(names) => libs.approvals.selected.extend(
+                    names
+                        .into_iter()
+                        .map(|name| BundleContribution::AndroidPermission { name }),
+                ),
+                Err(error) => libs.refusals.push(error),
+            }
+        }
+        Ok(libs)
+    }
+
+    pub(super) fn publish(
+        &mut self,
+        dir: &Path,
+    ) -> Result<(Vec<BundleContribution>, Option<String>)> {
+        let package = self
+            .approvals
+            .has_components()
+            .then(crate::hybrid_verify::build_package);
+        let resolved = package.as_ref().and_then(|value| value.as_deref().ok());
+        self.approvals
+            .check(resolved.unwrap_or("${applicationId}"), &mut self.refusals);
+        let keep = self
+            .runtime
+            .validate(dir, &self.approvals.selected, &mut self.refusals);
+        self.report()?;
+        if !keep.is_empty() {
+            super::write(dir, "activities.pro", &keep)?;
+        }
+        if !self.runtime.artifacts.is_empty() {
+            let bytes = serde_json::to_vec(&self.runtime).map_err(|e| e.to_string())?;
+            std::fs::write(dir.join("ExactLibraries.json"), bytes).map_err(|e| e.to_string())?;
+        }
+        Ok((
+            std::mem::take(&mut self.approvals.selected)
+                .into_iter()
+                .collect(),
+            package.transpose()?,
+        ))
+    }
+
+    /// With no output directory, read only manifests already supplied by the app.
+    pub(super) fn inspect(
         &mut self,
         app: &Path,
         module: &Path,
-        out: &Path,
+        out: Option<&Path>,
         schema: &mut ModuleSchema,
+        min_sdk: u32,
     ) -> Result<Vec<String>> {
         let id = &schema.package_id;
         let android = module.join("android");
         let sdk = android.join("SDK");
         let inputs = local::inputs(app, id)?;
+        let artifact = |ext: &std::ffi::OsStr| ext != "kt" && (out.is_some() || ext != "jar");
         let artifacts: Vec<_> = inputs
             .iter()
-            .filter(|p| {
-                p.parent() == Some(android.as_path()) && p.extension().is_some_and(|s| s != "kt")
-            })
+            .filter(|p| p.parent() == Some(&android) && p.extension().is_some_and(artifact))
             .collect();
         let has_sdk = inputs.iter().any(|p| p.starts_with(&sdk));
-        if artifacts.is_empty() && !has_sdk {
-            return Ok(Vec::new());
+        self.approvals.pending_sdk |= has_sdk && out.is_none();
+        let has_binary = has_sdk
+            || artifacts
+                .iter()
+                .any(|p| !p.ends_with("AndroidManifest.xml"));
+        let mut result = Contribution::default();
+        if let Some(dir) = out.filter(|_| has_binary) {
+            let scratch = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
+            if has_sdk {
+                super::gradle::resolve(&sdk, &inputs, scratch.path())
+                    .map_err(|e| format!("{id}: {e}"))?;
+            }
+            let mut stage = std::process::Command::new("python3");
+            stage
+                .args(["-I", "-c", STAGE])
+                .arg(scratch.path())
+                .arg(KOTLIN)
+                .arg(self.pins.get(KOTLIN).map_or("", |p| &p.digest))
+                .args(artifacts);
+            let bytes = super::output(&mut stage, id)?;
+            result = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            for digest in result.notices {
+                let entry = scratch.path().join(&digest);
+                if self.seen_notices.insert(digest) {
+                    std::fs::File::open(entry)
+                        .and_then(|mut file| file.read_to_end(&mut self.notices))
+                        .map_err(|e| format!("{id} license text: {e}"))?;
+                }
+            }
+        } else {
+            for path in artifacts {
+                let name = path.file_name().unwrap().to_string_lossy();
+                let data = std::fs::read(path).map_err(|e| format!("{id} -> {name}: {e}"))?;
+                if name.ends_with(".aar") {
+                    let source = format!("{name}!/AndroidManifest.xml");
+                    match crate::verify::aar_manifest(&data) {
+                        Ok(xml) => result.manifests.push((
+                            source,
+                            xml,
+                            Some(format!("{:x}", Sha256::digest(&data))),
+                        )),
+                        Err(e) => result.refusals.push(format!("{name}: {e}")),
+                    }
+                } else {
+                    result.manifests.push((name.into_owned(), data, None));
+                }
+            }
         }
-        let scratch = tempfile::tempdir_in(out).map_err(|e| e.to_string())?;
-        if has_sdk {
-            gradle::resolve(&sdk, &inputs, scratch.path()).map_err(|e| format!("{id}: {e}"))?;
+        let mut requests = Requests::new();
+        for input in result.manifests {
+            manifest(
+                input,
+                min_sdk,
+                &mut requests,
+                &mut result.refusals,
+                &mut self.approvals,
+            );
         }
-        let output = std::process::Command::new("python3")
-            .args(["-I", "-c", STAGE])
-            .arg(out)
-            .arg(scratch.path())
-            .args(artifacts)
-            .output()
-            .map_err(|e| e.to_string())?;
-        if !output.status.success() {
-            return Err(format!("{id}: {}", String::from_utf8_lossy(&output.stderr)));
-        }
-        let result: Contribution =
-            serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
         self.refusals
             .extend(result.refusals.into_iter().map(|r| format!("{id} -> {r}")));
+        self.runtime.classes.extend(result.runtime.classes);
+        for mut artifact in result.runtime.artifacts {
+            let owner = if artifact.via == "KOTLIN_STDLIB" {
+                "host"
+            } else {
+                id
+            };
+            if let Some(key) = &artifact.module {
+                let pin = Pin {
+                    key: key.clone(),
+                    version: artifact.version.clone(),
+                    digest: artifact.digest.clone(),
+                    via: artifact.via.clone(),
+                };
+                if let Err(e) = self.merge(owner, pin) {
+                    self.refusals.push(format!("{e}. Align the locked versions and checksums or use compileOnly for the host runtime."));
+                }
+            }
+            artifact.via = format!("{owner} -> {}", artifact.via);
+            self.runtime.artifacts.push(artifact);
+        }
         for pin in result.pins {
-            let conflict = self.merge(id, pin).err();
-            self.refusals.extend(conflict);
+            if let Err(e) = self.merge(id, pin) {
+                self.refusals.push(e);
+            }
         }
-        for archive in result.archives {
-            self.refusals.extend(self.resources.add(id, archive).err());
-        }
-        local::android_permissions(app, schema, &result.requests)
+        local::android_permissions(app, schema, &requests)
     }
 }
 
-// Inspect ZIP and XML with the same Python runtime as the Android builder.
+type Requests = BTreeSet<(String, String)>;
+
+type Manifest = (String, Vec<u8>, Option<String>);
+
+const ANDROID: &str = "http://schemas.android.com/apk/res/android";
+
+const TTS: &str = "android.intent.action.TTS_SERVICE";
+
+fn tts_query(intent: roxmltree::Node) -> bool {
+    let Some(action) = intent.first_element_child() else {
+        return false;
+    };
+    intent.tag_name() == "intent".into()
+        && intent.attributes().len() == 0
+        && action.tag_name() == "action".into()
+        && action.next_sibling_element().is_none()
+        && action.first_element_child().is_none()
+        && action.attributes().len() == 1
+        && action.attribute((ANDROID, "name")) == Some(TTS)
+}
+
+fn manifest(
+    input: Manifest,
+    api: u32,
+    requests: &mut Requests,
+    errors: &mut Vec<String>,
+    approvals: &mut Approvals,
+) {
+    let (source, data, archive) = input;
+    let mut refuse = |message: &str| {
+        let line = format!("{source}: {message}");
+        let unsafe_text = line.contains(char::is_control);
+        errors.push(if unsafe_text {
+            format!("{line:?}")
+        } else {
+            line
+        });
+    };
+    let utf16 = |decode: fn([u8; 2]) -> u16| {
+        let (units, tail) = data.as_chunks::<2>();
+        let units = units.iter().copied().map(decode).collect::<Vec<_>>();
+        String::from_utf16(&units).ok().filter(|_| tail.is_empty())
+    };
+    let text = match data.as_slice() {
+        [0xff, 0xfe, ..] | [b'<', 0, ..] => utf16(u16::from_le_bytes),
+        [0xfe, 0xff, ..] | [0, b'<', ..] => utf16(u16::from_be_bytes),
+        _ => String::from_utf8(data).ok(),
+    };
+    let Some(text) = text else {
+        return refuse("Invalid text encoding. Supply a valid Android manifest.");
+    };
+    let mut options = roxmltree::ParsingOptions::default();
+    options.allow_dtd = true;
+    let doc = match roxmltree::Document::parse_with_options(&text, options) {
+        Ok(doc) => doc,
+        Err(e) => return refuse(&format!("{e}. Supply a valid Android manifest.")),
+    };
+    let root = doc.root_element();
+    if root.tag_name() != "manifest".into() {
+        return refuse("expected a manifest root element. Supply a valid Android manifest.");
+    }
+    for attr in root.attributes() {
+        let key = match (attr.namespace(), attr.name()) {
+            (None, "package") | (Some(ANDROID), "versionCode" | "versionName") => continue,
+            (Some(ns), name) => format!("{{{ns}}}{name}"),
+            (None, name) => name.into(),
+        };
+        refuse(&format!(
+            "unsupported Android manifest attribute {key}. Remove the attribute."
+        ));
+    }
+    let mut check = |approvals: &mut Approvals, parent: &str, node: roxmltree::Node| {
+        if source == "AndroidManifest.xml" && !node.has_tag_name("uses-permission") {
+            // The provider itself speaks, so its query needs no library approval.
+            if parent == "queries/" && tts_query(node) {
+                approvals
+                    .selected
+                    .insert(BundleContribution::AndroidQueryAction { name: TTS.into() });
+                return Ok(());
+            }
+            let name = node.attribute((ANDROID, "name")).unwrap_or("");
+            return Err(format!("unsupported Android contribution {parent}{:?} {name}. Remove this element from the module manifest (LLP 1172.008.003 D2–D3).", node.tag_name()));
+        }
+        approvals.element(&source, archive.as_deref(), parent, node, requests)
+    };
+    for node in root.children().filter(roxmltree::Node::is_element) {
+        let tag = node.tag_name();
+        let attrs = node.attributes().len();
+        let empty = node.first_element_child().is_none();
+        match (tag.namespace(), tag.name()) {
+            (None, "uses-sdk") if source != APP => {
+                let min = node.attribute((ANDROID, "minSdkVersion"));
+                let library = source.ends_with("!/AndroidManifest.xml");
+                let target = library && node.has_attribute((ANDROID, "targetSdkVersion"));
+                if !empty || attrs != usize::from(min.is_some()) + usize::from(target) {
+                    refuse(if library {
+                        "unsupported uses-sdk declaration. Keep only android:minSdkVersion and android:targetSdkVersion."
+                    } else {
+                        "unsupported uses-sdk declaration. Keep only android:minSdkVersion."
+                    });
+                }
+                let raw = min.unwrap_or("1");
+                let value = raw.trim();
+                let digits = value.trim_start_matches(['+', '-']);
+                let number = value
+                    .replace('_', "")
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|_| digits.split('_').all(|part| !part.is_empty()));
+                match number {
+                    None => refuse(&format!("invalid minSdkVersion {raw}. Use a literal API level.")),
+                    Some(n) if n > i64::from(api) => refuse(&format!("requires API {n} but the app selects API {api}. Choose a compatible library or raise host.android.minSdkVersion if supported.")),
+                    _ => {}
+                }
+            }
+            (None, "application" | "queries") => {
+                let parent = if tag.name() == "application" {
+                    "application/"
+                } else {
+                    "queries/"
+                };
+                for attr in node.attributes() {
+                    if parent == "application/"
+                        && source != "AndroidManifest.xml"
+                        && attr.namespace() == Some(ANDROID)
+                        && attr.name() == "supportsRtl"
+                        && attr.value() == "true"
+                    {
+                        if let Err(error) = approvals.rtl(&source) {
+                            refuse(&error);
+                        }
+                    } else {
+                        refuse(&format!("unsupported Android contribution {tag:?}/{}. Remove this container attribute.", attr.name()));
+                    }
+                }
+                if parent == "queries/" && empty {
+                    refuse("Remove the empty queries element.");
+                }
+                for child in node.children().filter(roxmltree::Node::is_element) {
+                    if let Err(error) = check(approvals, parent, child) {
+                        refuse(&error);
+                    }
+                }
+            }
+            _ => {
+                if let Err(error) = check(approvals, "", node) {
+                    refuse(&error);
+                }
+            }
+        }
+    }
+}
+
+const KOTLIN: &str = "org.jetbrains.kotlin:kotlin-stdlib";
+
 const STAGE: &str = r#"
 from pathlib import Path
 import hashlib, io, json, os, re, sys, zipfile
 import xml.etree.ElementTree as ET
-from contextlib import suppress
 
-out, scratch = map(Path, sys.argv[1:3])
-requests = []
+scratch = Path(sys.argv[1])
+out = scratch.parent
+manifests = []
 refusals = []
 pins = []
-archives = []
-android = '{http://schemas.android.com/apk/res/android}'
+artifacts = []
+classes = {}
+kotlin, host = sys.argv[2:4]
+notices = []
 
 def refuse(source, problem, remedy):
     line = f'{source}: {problem}. {remedy}.'
     refusals.append(line if line.isprintable() else repr(line))
 
-def manifest(data, source):
-    try:
-        root = ET.fromstring(data)
-        if root.tag != 'manifest':
-            raise ValueError('expected a manifest root element')
-    except (ET.ParseError, ValueError, LookupError) as error:
-        refuse(source, str(error), 'Supply a valid Android manifest')
-        return ''
-    for attr in sorted(set(root.attrib) - {'package', android+'versionCode', android+'versionName'}):
-        refuse(source, 'unsupported Android manifest attribute ' + attr, 'Remove the attribute')
-    for node in root:
-        name = node.get(android+'name', '')
-        if not len(node) and node.tag == 'uses-permission' and set(node.attrib) == {android+'name'}:
-            if re.fullmatch('[a-zA-Z_][a-zA-Z_0-9.]+', name):
-                requests.append((name, source if source.isprintable() else repr(source)))
-            else:
-                refuse(source, 'invalid uses-permission name', 'Use a literal permission name')
-        elif not len(node) and node.tag == 'uses-sdk' and set(node.attrib) <= {android+'minSdkVersion'}:
-            minimum = node.get(android+'minSdkVersion', '1')
-            with suppress(ValueError):
-                if int(minimum) <= 29:
-                    continue
-            refuse(source, 'unsupported Android contribution uses-sdk ' + minimum, 'Use a library targeting minimum API 29 or lower')
-        elif len(node) or node.tag != 'application' or node.attrib:
-            label = (node.tag + ' ' + name).strip()
-            refuse(source, 'unsupported Android contribution ' + label, 'Use a library without this manifest declaration')
-    return root.get('package','')
+def notice(source, text):
+    digest = hashlib.sha256(text).hexdigest()
+    entry = scratch / digest
+    if not entry.exists():
+        notices.append(digest)
+        with entry.open('xb') as f:
+            f.writelines((source.encode(), b'\n', text, b'\n'))
 
-def resources(z, source, data, namespace):
+def resources(z, source, digest, xml):
     entries = [e for e in z.infolist() if e.filename.startswith('res/') and not e.is_dir()]
     if not entries:
         return
+    try:
+        namespace = ET.fromstring(xml).get('package', '')
+    except (ET.ParseError, ValueError, LookupError):
+        return
     if not re.fullmatch(r'[a-zA-Z_][a-zA-Z0-9_]*(?:[.][a-zA-Z_][a-zA-Z0-9_]*)+',namespace):
         refuse(source + '!/AndroidManifest.xml', 'expected an Android library package', 'Set a qualified package name')
-    digest = hashlib.sha256(data).hexdigest()
-    archives.append(dict(namespace=namespace,digest=digest,archive=source))
+    pins.append(dict(key=namespace, digest=digest, via=source))
     base = out / '.resources' / digest
     extract = not base.exists() and not refusals
     for e in entries:
         name = e.filename
-        if not re.fullmatch(r'res/(?:values|anim|animator|color|drawable|font|interpolator|layout|menu|mipmap|navigation|raw|transition|xml)(?:-[a-zA-Z0-9_+-]+)?/[a-zA-Z0-9_+-]+(?:[.]9)?[.](?:xml|png|jpg|jpeg|webp|gif|ttf|otf|json|txt|ogg|wav|mp3)', name):
+        if not (re.fullmatch(r'res/(?:values|anim|animator|color|drawable|font|interpolator|layout|menu|mipmap|navigation|raw|transition|xml)(?:-[a-zA-Z0-9_+-]+)?/[a-zA-Z0-9_+-]+(?:[.]9)?[.](?:xml|png|jpg|jpeg|webp|gif|ttf|otf|json|txt|ogg|wav|mp3)', name)
+                or re.fullmatch(r'res/raw(?:-[a-zA-Z0-9_+-]+)?/[a-zA-Z0-9_]+(?:[.]binarypb)?', name)):
             refuse(source + '!/' + name, 'unsupported Android resource path', 'Use a library with supported resource paths')
             continue
         if not extract:
@@ -169,10 +602,15 @@ def resources(z, source, data, namespace):
         with target.open('xb') as f:
             f.write(z.read(e))
 
-def stage(source, data, product=False, nested=False):
-    if source == 'AndroidManifest.xml':
-        return manifest(data, source)
-    if not nested and Path(source).suffix not in ('.jar', '.aar'):
+def library(source, data, via, module=None, version=None, digest=None, product=False):
+    jars = {}
+    digest = digest or hashlib.sha256(data).hexdigest()
+    artifacts.append(dict(path=source, module=module, version=version, via=via,
+                          digest=digest, jars=jars))
+    stage(source, data, jars, digest, product)
+
+def stage(source, data, jars, digest=None, product=False, member=None):
+    if not member and Path(source).suffix not in ('.jar', '.aar'):
         return refuse(source, 'unsupported Android runtime artifact', 'Supply a JAR or AAR')
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
@@ -181,28 +619,40 @@ def stage(source, data, product=False, nested=False):
     with archive as z:
         names = z.namelist()
         if source.endswith('.jar'):
-            if not any(n.endswith('.class') for n in names):
+            definitions = sorted(n[:-6].replace('/', '.') for n in names
+                                 if n.endswith('.class') and n != 'module-info.class'
+                                 and not n.startswith('META-INF/'))
+            if not definitions:
                 if product and all(n.startswith('META-INF/') for n in names):
                     return
                 return refuse(source, 'expected a compiled Android library', 'Supply a JAR with compiled classes')
-            target = out / (hashlib.sha256(data).hexdigest()+'.jar')
+            digest = digest or hashlib.sha256(data).hexdigest()
+            jars[member or source] = digest
+            classes[digest] = definitions
+            if digest == host:
+                return
+            target = out / (digest+'.jar')
             if not target.exists():
                 target.write_bytes(data)
             return
         if len(names) != len(set(names)) or 'AndroidManifest.xml' not in names:
             refuse(source, 'expected unique Android library entries and manifest', 'Supply a valid AAR with AndroidManifest.xml')
         else:
-            namespace = manifest(z.read('AndroidManifest.xml'), source + '!/AndroidManifest.xml')
-            resources(z, source, data, namespace)
+            xml = z.read('AndroidManifest.xml')
+            manifests.append((source + '!/AndroidManifest.xml', list(xml), digest))
+            resources(z, source, digest, xml)
         for entry in z.infolist():
             n = entry.filename
             if entry.is_dir() or n.startswith(('META-INF/', 'res/')) or not entry.file_size:
                 continue
-            if n in ('AndroidManifest.xml', 'R.txt', 'public.txt', 'lint.jar', 'annotations.zip'):
+            # The JSON file only tells where each license starts in the text.
+            if n in ('AndroidManifest.xml', 'R.txt', 'public.txt', 'lint.jar', 'annotations.zip', 'third_party_licenses.json'):
                 continue
             member = source + '!/' + n
-            if n == 'classes.jar' or n.startswith('libs/') and n.endswith('.jar'):
-                stage(member, z.read(entry), nested=True)
+            if n == 'third_party_licenses.txt':
+                notice(source, z.read(entry))
+            elif n == 'classes.jar' or n.startswith('libs/') and n.endswith('.jar'):
+                stage(member, z.read(entry), jars, member=n)
             else:
                 kind = 'consumer shrinker rules' if n == 'proguard.txt' else {
                     'jni': 'native shared objects', 'prefab': 'Prefab files', 'assets': 'embedded assets'
@@ -214,7 +664,7 @@ def locked(graph):
     if root.findtext('{*}configuration/{*}verify-metadata') != 'true' or root.find('{*}configuration/{*}trusted-artifacts/{*}trust') is not None:
         raise ValueError('enable verification of all Android SDK dependency metadata')
     hashes = {}
-    manifests = set()
+    metadata = set()
     for c in root.findall('{*}components/{*}component'):
         key = (c.get('group') + ':' + c.get('name'), c.get('version'))
         for artifact in c.findall('{*}artifact'):
@@ -224,29 +674,40 @@ def locked(graph):
                 continue
             hashes[key, name] = digest.get('value')
             if name.endswith(('.module','.pom')):
-                manifests.add(key)
+                metadata.add(key)
     for dep in graph['dependencies']:
         path = Path(dep['file'])
         data = path.read_bytes()
         digest = hashlib.sha256(data).hexdigest()
         key = (dep['module'], dep['version'])
-        if key not in manifests or hashes.get((key, path.name)) != digest:
+        if key not in metadata or hashes.get((key, path.name)) != digest:
             raise ValueError('expected locked SHA-256 for metadata and binary of ' + dep['via'])
-        pins.append(dict(dep, digest=digest))
-        if dep['module'] == 'org.jetbrains.kotlin:kotlin-stdlib':
-            runtime = os.environ.get('KOTLIN_STDLIB')
-            if not runtime or Path(runtime).read_bytes() != data:
-                raise ValueError(dep['via'] + ' conflicts with the app Kotlin runtime. Use compileOnly.')
-        else:
-            stage(path.name, data)
+        if dep['module'] == kotlin and not host:
+            raise ValueError(dep['via'] + ' requires KOTLIN_STDLIB. Supply the host runtime.')
+        library(path.name, data, dep['via'], *key, digest=digest)
     product = Path(graph['product'])
-    stage(product.name, product.read_bytes(), True)
+    library(product.name, product.read_bytes(), 'android/SDK/' + product.name, product=True)
 
-for path in map(Path,sys.argv[3:]):
-    stage(path.name, path.read_bytes())
+runtime = os.environ.get('KOTLIN_STDLIB')
+if runtime and not host:
+    if not Path(runtime).is_file():
+        sys.exit('Missing kotlin-stdlib.jar. Install Kotlin or set KOTLIN_STDLIB to the host runtime JAR.')
+    data = Path(runtime).read_bytes()
+    host = hashlib.sha256(data).hexdigest()
+    with zipfile.ZipFile(io.BytesIO(data)) as jar:
+        manifest = jar.read('META-INF/MANIFEST.MF').decode()
+        version = re.search(r'^Implementation-Version: (\S+)', manifest, re.M)
+    library('kotlin-stdlib.jar', data, 'KOTLIN_STDLIB', kotlin,
+            version.group(1).split('-release-')[0] if version else 'unknown', digest=host)
+for path in map(Path, sys.argv[4:]):
+    if path.name == 'AndroidManifest.xml':
+        manifests.append((path.name, list(path.read_bytes()), None))
+    else:
+        library(path.name, path.read_bytes(), 'android/' + path.name)
 if (scratch/'graph.json').is_file():
     locked(json.loads((scratch/'graph.json').read_text()))
-print(json.dumps(dict(requests=requests, refusals=refusals, pins=pins, archives=archives)))
+print(json.dumps(dict(manifests=manifests, refusals=refusals, pins=pins, notices=notices,
+                      runtime=dict(artifacts=artifacts, classes=classes))))
 "#;
 
 #[cfg(test)]

@@ -57,7 +57,38 @@ places content in their safe area and resizes the engine to that content rectang
 ## Styles and handles shared with web
 
 In a standalone iOS app, `overflow-wrap="anywhere"` selects Tier 2 for text
-measurement and drawing. A single `corner-shape="squircle"` or
+measurement and drawing. The development host measures and wraps it with the
+native label, so write a literal value on the outermost `text`.
+
+On a standalone selectable label, UIKit uses each run’s measured font. An
+emoji can use a fallback font without changing the text beside it. Copy
+preserves the displayed text after whitespace processing and adds no line
+breaks where the label wraps.
+
+```contract
+text "Copy this" user-select="text" font-family="monospace" overflow-wrap="anywhere"
+```
+
+With `anywhere`, a long token can shrink to a single character at minimum
+width. With `break-word`, the token can still wrap but contributes its
+unbroken width to the minimum.
+
+Use `visibility="hidden"` on a passive measurement box to keep its
+frame and the frames of its direct text children. Leave paint and
+transform styles off those nodes. They can add code to the app even
+though the hidden box draws nothing.
+
+For a recording halo, blur a solid, childless box. Give it a literal
+filter and one fixed radius for all four corners. A percentage can draw
+an ellipse on a rectangular box and is refused. Set margins and
+positioning on the parent. A parent with
+`overflow="hidden"` clips the blur.
+
+```contract
+column width=30 height=30 background-color="#ff0000" border-radius=15 filter="blur(10px)" aria-hidden=true
+```
+
+A single `corner-shape="squircle"` or
 `corner-shape="-exact-continuous"` uses UIKit’s continuous corner curve with
 the authored radius. Use `round` for circular arcs. The continuous curve
 approximates a CSS squircle.
@@ -137,7 +168,7 @@ the development feature.
 ```sh
 cargo test -p exact-apple-tool --test product_paths hello_on_the_core -- --ignored
 cargo test -p exact-apple-tool --test simulator core_hello:: -- --ignored
-env RUSTFLAGS='--cfg exact_core_product' \
+env RUSTFLAGS='--cfg exact_core_product --cfg exact_android_placement' \
   EXACT_CORE_LINKS="$PWD/target/skelios/device-hello-core-release/core-links.rs" \
   cargo test -p exact-apple-session --test core_product --target-dir target/core-product
 ```
@@ -151,12 +182,16 @@ the first frame, a text size change and ten cold launches. The third compares th
 styled Apple sessions on the Mac with the links a core build wrote. `core` and
 `core-seed` each refuse `reference`, which builds an app with no engine.
 
-To run the session checks with dynamic links, use the following command from
-the repository root. It also checks the opening revisions of Hello, Notes and
-both tab apps, and the initial Notes request.
+Run the dynamic-core session checks from the repository root. They cover resize,
+scene agreement, text measurement and the opening revisions of Hello, Notes
+and both tab apps. The test checks that Notes queues its HTTPS request.
+It does not send the request on a device.
+
+Both `core_product` test commands compile the Contract CLI, whose target checks
+need `AndroidHybrid`. Keep `exact_android_placement` local to those commands.
 
 ```sh
-RUSTFLAGS='--cfg exact_core_product --cfg exact_core_dynamic' \
+RUSTFLAGS='--cfg exact_core_product --cfg exact_core_dynamic --cfg exact_android_placement' \
   cargo test --locked -p exact-apple-session --features ibex-carrier --test core_product
 ```
 
@@ -319,6 +354,9 @@ node ID. Zero and `UInt32.max` remain node IDs. Reading order for
 text queries includes covered entries, while the accessibility order excludes them.
 `exact_session_error` consumes a reported refusal and lends its bytes until the
 next output, so a later quiet take cannot report it as a failed apply.
+Look for `Exact refused` in the app log. A development host also shows the
+diagnostic on screen. A release app keeps the current page visible. If the
+first page fails to open, it asks the user to open the app again.
 
 ## Interface gaps and later passes
 

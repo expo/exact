@@ -1,9 +1,93 @@
 use super::*;
-use exact_core::{scene_delta::StringProperty, SlotId};
 use exact_core_plan::host_facts::NATIVE_SHARE;
-use exact_plan::Value;
-use std::collections::BTreeMap;
 use HostCommand::*;
+
+/// Ordered host command delivered after revision apply (`LLP 1258.001` D3).
+/// A field name becomes a node only after the turn has projected its scene.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShareRequest<Id> {
+    pub origin: Option<u32>,
+    pub title: String,
+    pub text: String,
+    pub url: Option<String>,
+    pub pictures: Vec<Id>,
+    #[cfg(any(not(exact_core_product), exact_share_html))]
+    pub html: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextReplacement {
+    pub text: String,
+    pub range: Option<[u32; 2]>,
+    pub selection: ReplacementSelection,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum ReplacementSelection {
+    Preserve = 0,
+    Select = 1,
+    Start = 2,
+    End = 3,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostCommand<Id = u32, Target = u32> {
+    SetScheme(u8),
+    Focus(Id),
+    SelectText(Id),
+    ReplaceText(Id, Box<TextReplacement>),
+    TextRange(Id, Box<TextRange>),
+    RemoveAllRanges,
+    Blur,
+    /// The next modal in the same action must see the editor resigned.
+    #[cfg(any(exact_modal_blur, not(exact_core_product)))]
+    BlurBeforeModal(Id),
+    #[cfg(exact_field_commands)]
+    BlurField(Id),
+    FocusWindow,
+    HideWindow,
+    SetWindowOpacity(u32),
+    SetPageZoom(u64),
+    ExitFullscreen,
+    /// Top, right, bottom and left in layout units for the following aligned reveal.
+    RevealInsets(Target, [i32; 4]),
+    Reveal(Target, RevealPosition),
+    /// A refused request still occupies its place in the ordered drain.
+    Share(Option<Box<ShareRequest<Id>>>),
+    /// Named scroll view and signed x/y distances as finite float bits.
+    ScrollBy(Id, [u32; 2]),
+    /// The `id` of an audio and the bits of a finite second.
+    #[cfg(any(not(exact_core_product), exact_audio_reports))]
+    SeekAudio(Id, u64),
+    /// The authored URL. The host checks it, since only the host knows its schemes.
+    OpenUrl(String),
+    #[cfg(exact_mac_text_export)]
+    TextExport(u32, Box<(String, String)>),
+}
+
+pub use exact_scene::selection_payload::RangeMode;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextRange {
+    pub offsets: [u32; 2],
+    pub mode: RangeMode,
+    pub generation: u32,
+    pub revision: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RevealPosition {
+    Align { block: u8, inline: u8, smooth: bool },
+    Offset(u32),
+}
+
+pub(super) enum RevealTarget {
+    Element(String),
+    Row(SlotId),
+}
+
+pub(super) type PendingHostCommand = HostCommand<String, RevealTarget>;
 
 pub(super) struct CommandTarget {
     pub(super) node: u32,
@@ -63,6 +147,10 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
             ))
         }
         ("setRangeText", args) => Some(ReplaceText(id, replacement(args)?)),
+        #[cfg(any(not(exact_core_product), exact_audio_reports))]
+        ("fastSeek", [Value::Number(second)]) if second.is_finite() => {
+            Some(SeekAudio(id, second.to_bits()))
+        }
         ("scrollBy", [Value::Number(x), Value::Number(y)]) => {
             let delta = [*x as f32, *y as f32];
             delta
@@ -136,8 +224,33 @@ fn page_zoom(value: f64) -> u64 {
         .to_bits()
 }
 
+#[cfg(any(test, exact_mac_text_export))]
+fn text_export(args: &[Value]) -> Option<Box<(String, String)>> {
+    let [id, Value::Option(None), name, text] = args else {
+        return None;
+    };
+    id.as_str()?;
+    let (name, text) = (name.as_str()?, text.as_str()?);
+    let (stem, ext) = name.rsplit_once('.')?;
+    if name.len() > 255
+        || stem.trim().is_empty()
+        || name.starts_with('.')
+        || name
+            .chars()
+            .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
+        || !["txt", "md", "tsv", "json"]
+            .iter()
+            .any(|suffix| ext.eq_ignore_ascii_case(suffix))
+        || text.len() > 64 * 1024
+        || text.contains('\0')
+    {
+        return None;
+    }
+    Some(Box::new((name.to_owned(), text.to_owned())))
+}
+
 fn share(args: &[Value], origin: Option<u32>) -> Option<Box<ShareRequest<String>>> {
-    let [title, text, url, files] = args else {
+    let [title, text, url, files, ..] = args else {
         return None;
     };
     let pictures = match files {
@@ -161,6 +274,12 @@ fn share(args: &[Value], origin: Option<u32>) -> Option<Box<ShareRequest<String>
         text: text.as_str().unwrap_or_default().to_owned(),
         url: url.as_str().map(str::to_owned),
         pictures,
+        #[cfg(any(not(exact_core_product), exact_share_html))]
+        html: args
+            .get(4)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
     }))
 }
 
@@ -238,28 +357,51 @@ where
         if const { SELECT & exact_core_plan::HOST_COMMANDS == 0 } {
             return;
         }
+        let authored = self.authored_test();
         // The authored viewport settles element and keyed list reveals itself.
-        let reveal_targets = Self::HOST_REVEALS && !self.authored_test();
+        let reveal_targets = Self::HOST_REVEALS && !authored;
         let Some(session) = self.session.as_mut() else {
             return;
         };
         let appkit = cfg!(exact_host_appkit);
-        let apple = appkit || cfg!(target_os = "ios");
+        let apple = appkit || self.links.uikit_scene();
         let hostless_lists = reveal_targets && session.hostless_lists();
         let drained = session.drain_command_overloads(|name, n| match name {
-            "setScheme" | "focus" | "blur" => true,
+            #[cfg(any(exact_modal_blur, not(exact_core_product)))]
+            exact_core_plan::BLUR_BEFORE_MODAL => true,
+            "setScheme" | "blur" => true,
+            // The test viewport handles field focus but cannot present a window or a selection.
+            "focus" => n != 0 || !authored,
             "share" => NATIVE_SHARE,
-            "selectText" | "setRangeText" => apple,
-            "setSelectionRange" => appkit || (apple && n == 3),
+            #[cfg(exact_mac_text_export)]
+            "saveFile" => n == 4,
+            "selectText" | "setRangeText" => apple && !authored,
+            "setSelectionRange" => !authored && (appkit || (apple && n == 3)),
             "scrollBy" => apple && Self::HOST_REVEALS && n == 3,
+            #[cfg(any(not(exact_core_product), exact_audio_reports))]
+            "fastSeek" => apple && !appkit && !authored && n == 2,
             "scrollIntoView" => reveal_targets && !(hostless_lists && n == 7),
-            "openURL" => n == 1 && (apple || exact_core_plan::ANDROID_URL_BRIDGE),
+            "openURL" => {
+                n == 1
+                    && (apple || exact_core_plan::ANDROID_URL_BRIDGE || cfg!(feature = "web-links"))
+            }
             "removeAllRanges" => appkit,
             _ => appkit && exact_core_plan::appkit_command(name),
         });
         let session_id = self.view.scene.session();
         for (name, args) in drained {
             let command = match (name.as_str(), args.as_slice()) {
+                #[cfg(exact_mac_text_export)]
+                ("saveFile", args) => {
+                    let activation = core::mem::take(&mut self.window.export_activation);
+                    if activation == 0 || origin.is_none() {
+                        continue;
+                    }
+                    let Some(request) = text_export(args) else {
+                        continue;
+                    };
+                    TextExport(activation, request)
+                }
                 ("share", args) if NATIVE_SHARE => {
                     let numbers = &self.view.numbers;
                     let node = origin
@@ -285,8 +427,12 @@ where
                     }
                     SetScheme(scheme)
                 }
-                ("focus", []) if cfg!(exact_host_appkit) => FocusWindow,
+                ("focus", []) if appkit => FocusWindow,
                 ("removeAllRanges", []) => RemoveAllRanges,
+                #[cfg(any(exact_modal_blur, not(exact_core_product)))]
+                (exact_core_plan::BLUR_BEFORE_MODAL, [id]) => {
+                    BlurBeforeModal(id.as_str().expect("validated modal target").to_owned())
+                }
                 ("blur", args) if args.is_empty() || !cfg!(exact_field_commands) => Blur,
                 ("hideWindow", []) => HideWindow,
                 ("exitFullscreen", []) => ExitFullscreen,
@@ -420,6 +566,8 @@ where
                 }),
                 ReplaceText(id, edit) => node(&id).map(|n| ReplaceText(n, edit)),
                 ScrollBy(id, delta) => node(&id).map(|n| ScrollBy(n, delta)),
+                #[cfg(any(not(exact_core_product), exact_audio_reports))]
+                SeekAudio(id, second) => node(&id).map(|n| SeekAudio(n, second)),
                 RevealInsets(..) => {
                     unreachable!("insets resolve after projection")
                 }
@@ -452,11 +600,17 @@ where
                         text: r.text,
                         url: r.url,
                         pictures,
+                        #[cfg(any(not(exact_core_product), exact_share_html))]
+                        html: r.html,
                     }))
                 }))),
                 OpenUrl(url) => Some(OpenUrl(url)),
+                #[cfg(exact_mac_text_export)]
+                TextExport(token, request) => Some(TextExport(token, request)),
                 SetScheme(s) => Some(SetScheme(s)),
                 Blur => Some(Blur),
+                #[cfg(any(exact_modal_blur, not(exact_core_product)))]
+                BlurBeforeModal(id) => Some(node(&id).map_or(Blur, BlurBeforeModal)),
                 FocusWindow => Some(FocusWindow),
                 HideWindow => Some(HideWindow),
                 SetPageZoom(bits) => Some(SetPageZoom(bits)),

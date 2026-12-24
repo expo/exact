@@ -1,39 +1,9 @@
 import Foundation
 import UIKit
 
+typealias SceneAckHandler = (CFRunLoopObserver?, CFRunLoopActivity) -> Void
+
 enum SceneTable: UInt32 { case scrollextent = 9 }
-struct ExactSafeAreaInsets {
-  var top: Float = 0, right: Float = 0, bottom: Float = 0, left: Float = 0
-}
-struct ExactLayoutRegions {
-  var present = false
-  var edges:
-    (
-      (Float, Float, Float, Float), (Float, Float, Float, Float), (Float, Float, Float, Float),
-      (Float, Float, Float, Float), (Float, Float, Float, Float)
-    ) = ((0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0))
-}
-struct ExactSegmentRect { var x: Float = 0, y: Float = 0, width: Float = 0, height: Float = 0 }
-struct ExactViewportFold {
-  var posture: UInt8 = 0, cols: UInt8 = 1, rows: UInt8 = 1, separating = false
-  var hinge_x: Float = 0, hinge_w: Float = 0, hinge_y: Float = 0, hinge_h: Float = 0
-  var segment_count: UInt8 = 0
-  var segments: (ExactSegmentRect, ExactSegmentRect, ExactSegmentRect, ExactSegmentRect) = (
-    .init(), .init(), .init(), .init()
-  )
-}
-struct ExactViewportSample {
-  var width: Float = 0, height: Float = 0, font: Float = 16
-  var safe_area = ExactSafeAreaInsets()
-  var regions = ExactLayoutRegions()
-  var keyboard_height: Float = 0
-  var fold = ExactViewportFold()
-  var preferences: UInt32 = 0
-}
-struct ExactColumnRect {
-  var column: UInt32 = 0, x_px: Float = 0, width_px: Float = 0, visible = false
-}
-struct ExactNativeBand { var available: UInt8 = 0 }
 struct ExactScrollTerms {
   var overlap = ExactSafeAreaInsets(), keyboard = ExactSafeAreaInsets(),
     reach = ExactSafeAreaInsets()
@@ -59,8 +29,19 @@ final class Snapshot {
   var extents: [UInt32: CGSize] = [:]
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? { rows[id] as? T }
-  func scrollExtent(_ id: UInt32) -> CGSize { extents[id] ?? .zero }
+  var lastInset: CGFloat = 0
+  func scrollExtent(_ id: UInt32, inset: CGFloat) -> CGSize {
+    lastInset = inset
+    return extents[id] ?? .zero
+  }
 }
+
+final class BorderedPort: ViewportScroll {
+  var border: CGFloat = 6
+  var safe = UIEdgeInsets.zero
+  override var safeAreaInsets: UIEdgeInsets { safe }
+}
+@MainActor func scrollBorder(_ view: UIView?) -> CGFloat { (view as? BorderedPort)?.border ?? 0 }
 
 typealias ViewportScrollBase = UIScrollView
 
@@ -117,6 +98,7 @@ final class TrackingRootView: UIView {
 @MainActor func usesDocumentRegions(_ view: SessionView) -> Bool { view.readsRegions }
 
 final class SessionView: UIView {
+  func portBorder(_ scroll: UIScrollView) -> CGFloat { scrollBorder(scroll) }
   var readsRegions = true
   var session: UnsafeMutableRawPointer? = UnsafeMutableRawPointer.allocate(
     byteCount: 8, alignment: 8)
@@ -125,9 +107,11 @@ final class SessionView: UIView {
   var scrollInsets = ViewportScrollInsets()
   var viewport = CGSize.zero
   var rotatingFrom: CGSize?
-  var acknowledgement: UInt64?
+  var acknowledgement: CFRunLoopObserver?
+  var acknowledgeViewport: SceneAckHandler?
   var font: Float = 16
   var viewportInsets = UIEdgeInsets.zero
+  var resizingWindow = false
   var viewportUpdatePending = false
   let applyingFieldRevision = false
   var contentRect: CGRect { bounds }
@@ -362,6 +346,83 @@ struct ProbeMain {
     session.termsById[14] = ExactScrollTerms()
     session.applyReportedInsets()
     check(late.contentSize.width == 466, "clearing plain side inset did not restore port width")
+
+    // Insets reach the snapshot before it measures children on either side of the origin.
+    let card = BorderedPort(frame: CGRect(x: 6, y: 6, width: 138, height: 88))
+    card.tag = 15
+    card.safe = UIEdgeInsets(top: 18, left: 0, bottom: 16, right: 2)
+    session.addSubview(card)
+    session.views[15] = card
+    session.locateScrollInset(15, under: session)
+    snap.nodes[15] = ExactSceneNode(node: 15, width: 150, height: 100)
+    func fit(_ width: Float, _ height: Float, _ projected: CGSize) {
+      let row = ExactSceneScrollExtent(node: 15, width: width, height: height)
+      snap.rows[15] = row
+      snap.extents[15] = projected
+      ids = [15]
+      if width > 0 {
+        session.preGrowScrollExtents([row], frameSet: ids, scrolls: &ids) { port, _, size in
+          port.contentSize = size
+        }
+        check(card.contentSize.width == projected.width, "bordered pre-growth")
+      }
+      session.syncScrollExtents(&ids, removals: [ExactSceneRemoval](), snapshot: snap) { s, _, sz in
+        s.contentSize = sz
+      }
+      check(
+        snap.lastInset == 6 && card.contentSize == projected,
+        "bordered extent \(card.contentSize) expected \(projected)")
+    }
+    fit(0, 0, CGSize(width: 130, height: 85))
+    fit(512, 0, CGSize(width: 500, height: 85))
+    fit(0, 612, CGSize(width: 130, height: 600))
+    fit(0, 0, CGSize(width: 144, height: 85))
+
+    session.termsById[15] = ExactScrollTerms(
+      overlap: .init(top: 24, right: 4, bottom: 22, left: 6))
+    session.clearanceById[15] = ExactScrollClearance(
+      padding: .init(top: 24, right: 4, bottom: 12), credit: .init(top: 24, right: 4, bottom: 12))
+    session.applyReportedInsets()
+    check(
+      card.adjustedContentInset == UIEdgeInsets(top: 0, left: 0, bottom: 4, right: 0),
+      "bordered safe padding counted twice")
+    session.termsById[15]?.reach.bottom = 20
+    session.termsById[15]?.keyboard.bottom = 24
+    session.applyReportedInsets()
+    check(card.adjustedContentInset.bottom == 4, "keyboard within border moved the reader")
+    session.termsById[15]?.keyboard.bottom = 90
+    session.applyReportedInsets()
+    check(card.adjustedContentInset.bottom == 52, "bordered keyboard clearance counted twice")
+
+    let list = BorderedPort(frame: CGRect(x: 0, y: 0, width: 200, height: 140))
+    list.tag = 16
+    list.border = 0
+    list.safe = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20)
+    list.contentSize = CGSize(width: 200, height: 300)
+    session.addSubview(list)
+    session.views[16] = list
+    session.locateScrollInset(16, under: session)
+    session.termsById[16] = ExactScrollTerms(overlap: .init(right: 20, left: 20))
+    session.clearanceById[16] = ExactScrollClearance(credit: .init(right: 20, left: 20))
+    let rail = BorderedPort(frame: CGRect(x: 20, y: 0, width: 160, height: 80))
+    rail.tag = 17
+    rail.border = 0
+    rail.contentSize = CGSize(width: 480, height: 60)
+    list.addSubview(rail)
+    session.views[17] = rail
+    session.locateScrollInset(17, under: list)
+    session.termsById[17] = ExactScrollTerms()
+    session.applyReportedInsets()
+    check(rail.frame.width == 200, "strip did not extend")
+    rail.contentOffset.x = 100
+    var positions: [UInt32: ViewportScrollInsets.Position] = [:]
+    session.recordScrollFrame(17, rail, &positions)
+    rail.border = 6
+    let inset = CGRect(x: 26, y: 6, width: 148, height: 68)
+    rail.frame = rail.stripFrame(inset)
+    check(rail.frame == inset, "bordered strip mounted with stale sides")
+    session.applyReportedInsets(positions)
+    check(rail.frame == inset && rail.contentOffset.x == 120, "bordered strip moved the reader")
 
     print("SCROLL_WIDTH_AND_REGIONS_OK")
   }

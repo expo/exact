@@ -334,3 +334,140 @@ final class PanelPush {
     finish()
   }
 }
+
+extension NavigationChecks {
+  func checkHeadingMotion(
+    _ nav: UINavigationController, _ header: UIView, _ row: UIView, _ scroll: UIScrollView,
+    _ window: UIWindow, _ bar: CGFloat, advance: @escaping () -> Void
+  ) {
+    geometry[stage]["height"] = scroll.bounds.height
+    if stage == 9 {
+      let red = UIColor(red: 1, green: 0, blue: 0, alpha: 1)
+      check(header.layer.backgroundColor == red.cgColor, "heading missed list paint during resize")
+      return advance()
+    }
+    if stage > 6 {
+      // Binding rewrites the layer order even when the heading stays at the same edge.
+      check(header.layer.zPosition == 1001, "viewport resize rebound the pinned heading")
+      header.layer.zPosition = 1001
+      return advance()
+    }
+    guard stage >= 5, let page = nav.topViewController else { return advance() }
+    let changes: [CGFloat] = [8, 32, 56, 24, 0]
+    var samples: [[String: CGFloat]] = []
+    func move(_ i: Int) {
+      guard i < changes.count else {
+        geometry[stage]["motion"] = samples
+        if stage == 6 { header.layer.zPosition = 1001 }
+        return advance()
+      }
+      let top = changes[i]
+      page.additionalSafeAreaInsets.top = top
+      func read() {
+        let pinned = header.convert(header.bounds, to: window).minY
+        let safe = page.view.convert(page.view.safeAreaLayoutGuide.layoutFrame, to: window).minY
+        check(
+          header.window === window && row.window === window && scroll.window === window,
+          "detached heading, row or scroll")
+        check(
+          abs(pinned - safe) <= 0.5 && abs(safe - bar - top) <= 0.5,
+          "sample \(samples.count), heading \(pinned), safe \(safe), expected \(bar + top)")
+        samples.append([
+          "extra": top, "top": pinned, "safe": safe,
+          "inset": scroll.adjustedContentInset.top,
+          "marker": row.convert(row.bounds, to: window).minY,
+        ])
+      }
+      afterFrameCommit {
+        read()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+          read()
+          move(i + 1)
+        }
+      }
+    }
+    move(0)
+  }
+
+  func searchSwitch(_ h: SessionView, _ mode: String) {
+    Task { @MainActor in
+      defer {
+        if let failure = h.failure { check(false, failure.text ?? "native refusal") }
+        finish()
+      }
+      let pages = h.controllers.values
+      guard let window = h.window, let root = h.superview,
+        let page = pages.first(where: { $0.navigationItem.titleView?.window === window }),
+        let segments = page.navigationItem.titleView as? UISegmentedControl
+      else { return check(false, "missing title segments") }
+      let keyboard = WalkKeyboard()
+      weak var editor: UITextField?
+      @MainActor func height() -> CGFloat { dockedKeyboardFrame(in: root)?.height.rounded() ?? 0 }
+      @MainActor func closed() -> Bool {
+        keyboard.hides > 0 && height() == 0 && visible("Keyboard 0 pt", in: page, on: h)
+      }
+      @MainActor func table() -> UITableView? {
+        h.views.values.lazy.flatMap { $0.subviews }.compactMap { $0 as? UITableView }
+          .first { $0.isDescendant(of: page.view) }
+      }
+      @MainActor func typeSearch() {
+        guard let field = (table()?.tableHeaderView as? UISearchBar)?.searchTextField,
+          let point = visibleCentre(field)
+        else { return check(false, "missing search") }
+        check(window.hitTest(point, with: nil)?.isDescendant(of: field) == true, "hittable search")
+        field.becomeFirstResponder()
+        field.insertText("map")
+        check(field.text == "map" && field.isFirstResponder, "search accepts typing")
+        editor = field
+      }
+      @MainActor func record(_ summary: Bool) {
+        guard let scene = h.snapshot, let owner = scene.node(UInt32(page.view.tag)),
+          let target = h.chrome(owner.node)?.scroll
+        else { return check(false, "missing route") }
+        let followed = page.contentScrollView(for: .top)
+        geometry.append([
+          "owner": owner.node, "generation": owner.generation, "revision": scene.header.revision,
+          "target": target, "keyboard": height(), "focused": editor?.isFirstResponder == true,
+          "windowGuide": window.keyboardLayoutGuide.layoutFrame.height,
+        ])
+        check(page.navigationController?.topViewController === page, "same route controller")
+        if summary {
+          check(table() == nil && editor?.isFirstResponder != true, "focused table retired")
+          check(target != 0 && followed != nil && h.views[target] === followed, "follows summary")
+        } else {
+          check(target == 0 && followed != nil && followed === table(), "follows table")
+        }
+      }
+      @MainActor func select(_ index: Int) {
+        let point = CGPoint(
+          x: segments.bounds.width * (index == 1 ? 0.75 : 0.25), y: segments.bounds.midY)
+        let hit = window.hitTest(segments.convert(point, to: window), with: nil)
+        check(hit?.isDescendant(of: segments) == true && segments.isEnabled, "hittable segment")
+        segments.selectedSegmentIndex = index
+        segments.sendActions(for: .valueChanged)
+        stage += 1
+      }
+      typeSearch()
+      let shown = await waitUntil {
+        keyboard.shows > 0 && height() > 0
+          && visible("Keyboard \(Int(height())) pt", in: page, on: h)
+      }
+      guard shown else { return check(false, "missing software keyboard") }
+      if mode == "dismissed" {
+        editor?.resignFirstResponder()
+        check(await waitUntil { closed() }, "keyboard dismissed")
+      }
+      record(false)
+      check(editor?.isFirstResponder == (mode == "focused"), "focus at switch")
+      select(1)
+      check(await waitUntil { closed() && button("Count") != nil }, "missing summary")
+      record(true)
+      press("Count")
+      check(await waitUntil { visible("Count 1", in: page, on: h) }, "counter changed")
+      select(0)
+      check(await waitUntil { table() != nil }, "restored list")
+      record(false)
+      typeSearch()
+    }
+  }
+}

@@ -8,6 +8,7 @@ use crate::{
     call_with_rooted_args, decode_plan_bytes_args_to_vm, encode_js_reply_to_plan_bytes, exc_fault,
     is_callable, turn_host, JsValue, PumpStop, ReplyDecodeErr, TurnHost,
 };
+use exact_engine_api::{valid_call_failure_code, CallFailure, CallFailureKind};
 use exact_js_api::JsEngine;
 use exact_js_value::{from_json_text, to_json, PlanShapes, Shape};
 use exact_plan::{Plan, Value};
@@ -222,14 +223,22 @@ impl LocalCall {
     }
 
     pub fn complete(&mut self, id: u64, result: Result<Vec<u8>, String>) -> Result<(), String> {
+        self.complete_reply(id, result.map_err(Host::unavailable))
+    }
+
+    pub fn complete_reply(
+        &mut self,
+        id: u64,
+        result: Result<Vec<u8>, CallFailure>,
+    ) -> Result<(), String> {
         self.complete_observed(id, result, |_| {})
     }
 
-    /// resume with an observer of vm throw sites. the call never retains the observer.
+    /// Resume the call with a throw observer for this turn only.
     pub fn complete_observed(
         &mut self,
         id: u64,
-        result: Result<Vec<u8>, String>,
+        result: Result<Vec<u8>, CallFailure>,
         on_throw: impl FnOnce(&[ResolvedFrame]),
     ) -> Result<(), String> {
         let state = self.running.as_ref().ok_or("app call is no longer live")?;
@@ -271,22 +280,30 @@ impl IbexAppCarrier {
 }
 
 impl Host {
+    pub(crate) fn unavailable(message: String) -> CallFailure {
+        CallFailure::new(CallFailureKind::Unavailable, message)
+    }
+
     pub(crate) fn complete(
         &mut self,
         id: u64,
-        result: Result<Vec<u8>, String>,
+        result: Result<Vec<u8>, CallFailure>,
     ) -> Result<(), String> {
         let shape = self
             .pending
             .remove(&id)
             .ok_or("unknown or duplicate provider completion")?;
         let payload = result.and_then(|bytes| {
-            let v = Value::from_bytes(&bytes).map_err(|e| e.to_string())?;
-            to_json(&v, &shape).map(|j| j.to_string())
+            let v = Value::from_bytes(&bytes).map_err(|e| Self::unavailable(e.to_string()))?;
+            to_json(&v, &shape).map_err(Self::unavailable)
         });
         self.response = Some(match payload {
             Ok(json) => format!("{id}:+{json}"),
-            Err(msg) => format!("{id}:-{msg}"),
+            // The generated pump splits at the first space, which a validated code cannot contain.
+            Err(err) => match err.source_code.as_deref().and_then(valid_call_failure_code) {
+                Some(code) => format!("{id}:!{code} {}", err.message),
+                None => format!("{id}:-{}", err.message),
+            },
         });
         Ok(())
     }
@@ -462,7 +479,7 @@ impl Host {
             None,
         )
         .map_err(|e| match e {
-            ReplyDecodeErr::Shape(detail) => RuntimeFault::runtime_error(detail),
+            ReplyDecodeErr::Shape(why) => RuntimeFault::runtime_error(why.to_string()),
             ReplyDecodeErr::Fault(fault) => fault,
         })
     }
@@ -483,6 +500,7 @@ fn thrown(
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod immediate {
     use super::*;
+    use crate::carrier::refused_reply;
 
     // Match every request as it arrives. The enclosing promise can settle before
     // the next poll, so only delivery can wait for the pump.
@@ -497,7 +515,7 @@ mod immediate {
             let mut host = self.host.borrow_mut();
             if op == "poll" {
                 if let Some((id, answer)) = self.ready.pop_front() {
-                    host.complete(id, answer)?;
+                    host.complete(id, answer.map_err(Host::unavailable))?;
                 }
             }
             let reply = host.request(op, text)?;
@@ -538,7 +556,7 @@ mod immediate {
                     source,
                     crate::ArgsInput::ValidatedBytes(args),
                     Some(&signature),
-                    |_| Ok(Vec::new()),
+                    |why| Ok(refused_reply(signature.result.as_ref(), why)),
                     Some(&turn),
                     None,
                 )
@@ -678,6 +696,31 @@ mod tests {
         let host = job.host.clone();
         let _held = host.borrow_mut();
         assert!(job.pump(|_| {}).unwrap().is_some());
+    }
+
+    /// `exact test` runs every call of an app with an async local operation on this worker.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn a_wrong_reply_beside_immediate_local_replies_names_its_type() {
+        let source = "export function run(id: number): any { return `${id}`; }
+            export function __exactLocalPump() { return false; }";
+        let mut b = PlanBuilder::new(0, 0);
+        let num = b.primitive(TypeKind::Number);
+        b.source("run", &[num], num);
+        let worker = crate::IbexCarrierWorker::start_with_local_replies(
+            b.finish().unwrap().encode(),
+            compile_module("probe.ts", source).unwrap().bytes,
+            EngineConfig::default(),
+            "immediate",
+            |_| Err("no local operation is called".into()),
+        )
+        .unwrap();
+        let args = Value::list(vec![Value::Number(1.)]).to_bytes();
+        let why = Value::str("expected a number, got a string");
+        assert_eq!(
+            worker.call("run".into(), args),
+            Reply::Called(Ok(why.to_bytes()))
+        );
     }
 
     #[test]

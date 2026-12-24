@@ -1,12 +1,6 @@
 #![cfg(target_os = "macos")]
 
-//! iOS Simulator regression test for multiline `<text>` measurement with explicit `line-height`
-//! in `apple/swift/TextMeasureTypography.swift`.
-//!
-//! Verifies that `measureStyledText`'s `NSAttributedString.boundingRect` fast path matches
-//! `TypographyLabel.sizeThatFits` and rendered `TypographyLabel` line bands across wrapped
-//! multiline paragraphs, tall line heights, and tight line heights, paired with a W1 negative
-//! control seed that restores positive `baselineOffset` during measurement.
+//! Compare UIKit text measurement with the rendered label on an iOS simulator.
 
 use exact_apple_tool::simulator::{simctl, Simulator};
 use std::fs;
@@ -23,6 +17,10 @@ fn repo_root() -> PathBuf {
 }
 
 fn compile_swift(files: &[&Path], out_bin: &Path) {
+    compile_swift_with(&["TYPOGRAPHY", "NATIVE_HINTS"], files, out_bin);
+}
+
+fn compile_swift_with(flags: &[&str], files: &[&Path], out_bin: &Path) {
     let sdk_out = Command::new("xcrun")
         .args(["--sdk", "iphonesimulator", "--show-sdk-path"])
         .output()
@@ -43,11 +41,8 @@ fn compile_swift(files: &[&Path], out_bin: &Path) {
         format!("{arch}-apple-ios16.0-simulator"),
         "-swift-version".to_owned(),
         "5".to_owned(),
-        "-D".to_owned(),
-        "TYPOGRAPHY".to_owned(),
-        "-D".to_owned(),
-        "NATIVE_HINTS".to_owned(),
     ];
+    args.extend(flags.iter().map(|flag| format!("-D{flag}")));
     for file in files {
         if file.extension().is_some_and(|ext| ext == "h") {
             args.push("-import-objc-header".to_owned());
@@ -66,6 +61,9 @@ fn compile_swift(files: &[&Path], out_bin: &Path) {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[path = "line_gap.rs"]
+mod line_gap;
 
 const HARNESS: &str = r#"
 import CoreText
@@ -122,6 +120,7 @@ struct ExactSceneMeasureParagraph {
   var hyphens: UInt32 = 0
   var trim: UInt32 = 0
   var edge: UInt32 = 0
+  var field: UInt32 = 0
 }
 enum SceneKernelDirection: UInt32 { case ltr = 0, rtl = 1 }
 enum SceneKernelFontStyle: UInt32 { case normal = 0, italic = 1 }
@@ -140,7 +139,8 @@ enum SceneKernelTextBoxTrim: UInt32 { case none, trimstart, trimend, trimboth }
 enum SceneKernelTextBoxEdge: UInt32 {
   case auto, text, cap, ex, textalphabetic, capalphabetic, exalphabetic
 }
-enum SceneTable: UInt32 { case textstyle, font, fieldinsets }
+enum SceneTable: UInt32 { case textstyle, font, fieldinsets, cliprect }
+struct ExactSceneClipRect {}
 struct ExactSceneFieldInsets {
   var node: UInt32 = 1
   var top: Float = 8, right: Float = 0, bottom: Float = 8, left: Float = 0
@@ -156,8 +156,13 @@ struct ExactSceneNode { var kind: UInt32 = 0 }
 final class Snapshot {
   var style = ExactSceneTextStyle()
   var insets: ExactSceneFieldInsets?
+  var clip: ExactSceneClipRect?
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    table == .fieldinsets ? insets as? T : style as? T
+    switch table {
+    case .cliprect: return clip as? T
+    case .fieldinsets: return insets as? T
+    default: return style as? T
+    }
   }
   func text(_ id: UInt32) -> String { "" }
   func parent(_ id: UInt32) -> Int32 { -1 }
@@ -453,10 +458,10 @@ struct MultilineLineHeightMain {
     func checkHeight(_ label: UILabel, _ description: String) {
       let text = label.attributedText ?? NSAttributedString(
         string: label.text ?? "", attributes: [.font: label.font as Any])
-      let expected = inkBottom(label, scale)
+      let expected = inkEdge(label, scale)
       let selection = SelectionLayout(label, text).caret(0)
       label.bounds.size.height += 18
-      let actual = inkBottom(label, scale)
+      let actual = inkEdge(label, scale)
       check(expected > 0 && actual == expected,
         "extra height moved ink \(expected) to \(actual), \(description)")
       let caret = SelectionLayout(label, text).caret(0)
@@ -501,62 +506,101 @@ struct MultilineLineHeightMain {
     }
   }
 
-  static func naturalHeights() {
-    let heading = "Landmarks"
-    for size: Float in [17, 33] {
-      let font = UIFont.systemFont(ofSize: CGFloat(size))
-      for text in [heading, "A🧩Z", "Guest Anderson photographs extraordinary mountains near Yosemite"] {
-        let label = UILabel()
-        label.numberOfLines = 0
-        label.attributedText = NSAttributedString(string: text, attributes: [.font: font])
-        for width: Float in [137, 2200] {
-          let fit = label.sizeThatFits(CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude))
-          let measured = measure(text, fontSize: size, lineHeight: nil, width: width)
-          check(measured.height == Float(fit.height),
-            "natural height \(text) size \(size) width \(width) measured \(measured.height) native \(fit.height)")
-        }
-      }
-    }
-
-    // Reuse the same request across display changes, including a return to the first screen.
-    let font = UIFont.systemFont(ofSize: 17)
-    let raw = (heading as NSString).size(withAttributes: [.font: font]).height
-    for scale: CGFloat in [3, 2, 1, 3] {
-      UITraitCollection(displayScale: scale).performAsCurrent {
-        let measured = measure(heading, fontSize: 17, lineHeight: nil, width: 2200)
-        check(measured.height == Float(ceil(raw * scale) / scale), "natural height at scale \(scale)")
-      }
-    }
-  }
-
-  // Compare the last opaque row of the label with a Core Text line placed
-  // directly at the expected baseline. Both have the same raster scale.
-  static func inkBottom(_ label: UILabel, _ scale: CGFloat, baseline: CGFloat? = nil) -> CGFloat {
+  // Compare the label's ink with Core Text at the expected baseline or
+  // unrestricted UIKit drawing. Include the rows outside the line box.
+  static func inkEdge(_ label: UILabel, _ scale: CGFloat, baseline: CGFloat? = nil,
+    lastLine: String? = nil, top: Bool = false) -> CGFloat {
     let format = UIGraphicsImageRendererFormat()
     format.scale = scale
     format.preferredRange = .standard
-    let image = UIGraphicsImageRenderer(size: label.bounds.size, format: format).image { renderer in
+    var size = label.bounds.size
+    let above = top ? label.font.pointSize : 0
+    size.height += above
+    if lastLine != nil {
+      size.height += ceil(-label.font.descender)
+      label.layoutIfNeeded()
+      label.layer.displayIfNeeded()
+    }
+    let image = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+      renderer.cgContext.translateBy(x: 0, y: above)
       if let baseline {
         let context = renderer.cgContext
         context.translateBy(x: 0, y: baseline)
         context.scaleBy(x: 1, y: -1)
         context.textMatrix = .identity
         context.textPosition = .zero
-        let text = NSAttributedString(string: "H", attributes: [.font: label.font!])
+        let text = NSAttributedString(string: lastLine ?? "H", attributes: [.font: label.font!])
         CTLineDraw(CTLineCreateWithAttributedString(text), context)
+      } else if lastLine != nil {
+        label.layer.render(in: renderer.cgContext)
       } else {
         label.drawText(in: label.bounds)
       }
     }.cgImage!
     let data = image.dataProvider!.data!
     let bytes = CFDataGetBytePtr(data)!
-    for y in (0..<image.height).reversed() {
+    for index in 0..<image.height {
+      let y = top ? index : image.height - 1 - index
       let row = bytes + y * image.bytesPerRow
       if (0..<image.width).contains(where: { row[$0 * 4 + 3] >= 128 }) {
-        return CGFloat(y + 1) / scale
+        return top ? CGFloat(y) / scale - above : CGFloat(y + 1) / scale
       }
     }
     return 0
+  }
+
+  // Read the composited layer. Drawing text directly into a larger context
+  // misses clipping by the label's backing store.
+  static func descenders() {
+    let scale = UIScreen.main.scale
+    let host = SessionView()
+    let line = "gypsy right"
+    for label in [PlainTypographyLabel(), TypographyLabel()] as [UILabel] {
+      label.numberOfLines = 0
+      label.textColor = .black
+      label.contentScaleFactor = scale
+      check(type(of: label.layer) == type(of: UILabel().layer), "keep the native label layer")
+      for size: CGFloat in [48, 24] {
+        let font = UIFont.systemFont(ofSize: size)
+        label.font = font
+        for lines in 1...2 {
+          for height in [size, size + 16] {
+            let text = Array(repeating: line, count: lines).joined(separator: "\n")
+            label.bounds = CGRect(x: 0, y: 0, width: 300, height: CGFloat(lines) * height)
+            label.attributedText = NSAttributedString(string: text,
+              attributes: lineAttributes(font, height, .left))
+            let last = CGFloat(lines - 1) * height + typographyBaseline(font, height)
+            let expected = inkEdge(label, scale, baseline: last, lastLine: line)
+            let actual = inkEdge(label, scale, lastLine: line)
+            check(actual == expected && expected > last,
+              "descenders at \(size)/\(height) on line \(lines) end at \(actual), expected \(expected)")
+            if expected > label.bounds.height {
+              label.textColor = .clear
+              check(inkEdge(label, scale, lastLine: line) == 0, "stale descender color")
+              label.textColor = .black
+              host.snapshot?.clip = ExactSceneClipRect()
+              label.clipsToBounds = clipsTextInk(host, 1)
+              check(inkEdge(label, scale, lastLine: line) == label.bounds.height, "explicit clip")
+              host.snapshot?.clip = nil
+              label.clipsToBounds = clipsTextInk(host, 1)
+              check(inkEdge(label, scale, lastLine: line) == expected, "removed clip")
+            }
+          }
+        }
+      }
+      let font = UIFont.systemFont(ofSize: 48)
+      label.font = font
+      label.bounds = CGRect(x: 0, y: 0, width: 300, height: 48)
+      let attrs = lineAttributes(font, 48, .left)
+      let accent = "E\u{301}\u{302}"
+      label.attributedText = NSAttributedString(string: accent, attributes: attrs)
+      let top = inkEdge(label, scale, top: true)
+      check(top < 0 && inkEdge(label, scale, lastLine: accent, top: true) == top,
+        "stacked accents must match unrestricted drawing")
+      label.attributedText = NSAttributedString(string: "H", attributes: attrs)
+      label.layoutIfNeeded()
+      check(label.layer.sublayers?.isEmpty != false, "fitting ink needs no extra raster")
+    }
   }
 
   // Compare every line of a label with Core Text drawn on the nearest
@@ -582,8 +626,8 @@ struct MultilineLineHeightMain {
             label.numberOfLines = 0
             label.lineBreakMode = .byWordWrapping
             label.attributedText = NSAttributedString(string: text, attributes: attrs)
-            let drawn = inkBottom(label, scale)
-            let expected = inkBottom(label, scale, baseline: baseline)
+            let drawn = inkEdge(label, scale)
+            let expected = inkEdge(label, scale, baseline: baseline)
             check(expected > 0 && drawn == expected,
               "painted line \(lines) at \(size)/\(height) wrap \(wrap): \(drawn), expected \(expected)")
           }
@@ -593,8 +637,8 @@ struct MultilineLineHeightMain {
           let prefix = String(repeating: "H\n", count: lines - 1)
           label.attributedText = NSAttributedString(string: prefix + String(repeating: "H", count: 18),
             attributes: attrs)
-          let drawn = inkBottom(label, scale)
-          let expected = inkBottom(label, scale, baseline: baseline)
+          let drawn = inkEdge(label, scale)
+          let expected = inkEdge(label, scale, baseline: baseline)
           check(expected > 0 && drawn == expected,
             "truncated line \(lines) at \(size)/\(height): \(drawn), expected \(expected)")
         }
@@ -632,12 +676,12 @@ struct MultilineLineHeightMain {
             label.attributedText = label === native
               ? expected : NSAttributedString(string: "H", attributes: attributes)
             if label === native { continue }
-            let bottom = inkBottom(label, scale)
-            let reference = inkBottom(label, scale, baseline: above)
+            let bottom = inkEdge(label, scale)
+            let reference = inkEdge(label, scale, baseline: above)
             // The painted baseline follows the layout. An unadjusted
             // UILabel may differ by one physical pixel.
             check(bottom == reference && reference > 0
-              && abs(bottom - inkBottom(native, scale)) * scale <= 1.001,
+              && abs(bottom - inkEdge(native, scale)) * scale <= 1.001,
               "baseline ink height \(height) size \(size) scale \(scale) got \(bottom), expected \(reference)")
           }
           let offset = (attributes[.baselineOffset] as? NSNumber)?.doubleValue ?? .nan
@@ -676,7 +720,7 @@ struct MultilineLineHeightMain {
       "1234.", "a.", " ", "99m 10d"]
     let complex = ["o\u{308} x", "a\u{a0}b", "a\u{200b}b", "हिन्दी", "日本語", "中文",
       "สวัสดี", "مرحبا بكم", "🇯🇵 👨‍👩‍👧‍👦", "1.23", "abc-def", "a\tb", "a\nb", "a .", ".", "a/b", "12:45"]
-    let resources = TextMeasurementResources()
+    var breaks: CFStringTokenizer?
     for text in plain + complex {
       let value = NSMutableAttributedString(string: text, attributes: [.font: font])
       if text.hasPrefix("Message") {
@@ -694,25 +738,26 @@ struct MultilineLineHeightMain {
       }
       for wrap: UInt32 in [0, 1] {
         let calls = tokenizations
-        let actual = fittingWidth(-0.0, value, wrap, TextMeasurementResources())
+        var fresh: CFStringTokenizer?
+        let actual = fittingWidth(-0.0, value, wrap, &fresh)
         check(actual == layoutAdvance(widest), "line breaks for \(text)")
         if plain.contains(text) {
           check(calls == tokenizations, "simple words allocated a tokenizer")
         } else {
           check(calls + 1 == tokenizations, "native line breaks required for \(text)")
         }
-        check(fittingWidth(237.5, value, wrap, resources) == 237.5, "finite width changed")
-        check(fittingWidth(-0.0, value, wrap, resources) == actual, "reused stale breaks for \(text)")
+        check(fittingWidth(237.5, value, wrap, &breaks) == 237.5, "finite width changed")
+        check(fittingWidth(-0.0, value, wrap, &breaks) == actual, "reused stale breaks for \(text)")
       }
     }
-    let native = resources.breaks!
+    let native = breaks!
     check(CFStringTokenizerGoToTokenAtIndex(native, 0).isEmpty, "retained the last paragraph")
     let reuse = NSMutableAttributedString(string: "one two")
-    let narrow = fittingWidth(-0.0, reuse, 0, resources)
+    let narrow = fittingWidth(-0.0, reuse, 0, &breaks)
     reuse.mutableString.setString("one\u{a0}two")
-    check(fittingWidth(-0.0, reuse, 0, resources) > narrow, "retained stale breaks after editing")
+    check(fittingWidth(-0.0, reuse, 0, &breaks) > narrow, "retained stale breaks after editing")
     reuse.mutableString.setString("one two")
-    check(fittingWidth(-0.0, reuse, 0, resources) == narrow, "retained the edited string")
+    check(fittingWidth(-0.0, reuse, 0, &breaks) == narrow, "retained the edited string")
   }
 
   static func intrinsicWordReuse() {
@@ -837,6 +882,7 @@ struct MultilineLineHeightMain {
     fractionalAdvances()
     explicitBaselines()
     paintedBaselines()
+    descenders()
     tallerBoxes()
     naturalHeights()
     preformattedPath()
@@ -930,13 +976,16 @@ struct MultilineLineHeightMain {
 #[test]
 #[ignore = "uses a dedicated iOS simulator for UIKit measurement and pixel readback"]
 fn multiline_line_height_measurement_matches_rendered_label() {
-    let tm_src = fs::read_to_string(repo_root().join("apple/swift/TextMeasurement.swift")).unwrap();
+    let tm_src = ["TextMeasurement", "FittingWidth"]
+        .map(|name| {
+            fs::read_to_string(repo_root().join(format!("apple/swift/{name}.swift"))).unwrap()
+        })
+        .join("\n");
     // Observe the platform call only in the compiled test copy.
     assert_eq!(tm_src.matches("CFStringTokenizerCreate(").count(), 1);
     let tm_src = tm_src.replace("CFStringTokenizerCreate(", "countTokenization(");
     let tmt_src =
         fs::read_to_string(repo_root().join("apple/swift/TextMeasureTypography.swift")).unwrap();
-    let typo_src = fs::read_to_string(repo_root().join("apple/swift/Typography.swift")).unwrap();
     let ts_src = fs::read_to_string(repo_root().join("apple/swift/TextStyle.swift")).unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let tm_path = tmp.path().join("TextMeasurement.swift");
@@ -948,13 +997,18 @@ fn multiline_line_height_measurement_matches_rendered_label() {
 
     fs::write(&tm_path, &tm_src).unwrap();
     fs::write(&tmt_path, &tmt_src).unwrap();
-    let box_src = fs::read_to_string(repo_root().join("apple/swift/TextBox.swift")).unwrap();
-    let selection =
-        fs::read_to_string(repo_root().join("apple/swift/TextSelectionLayout.swift")).unwrap();
-    let typo_src = format!("{typo_src}\n{box_src}\n{selection}");
+    let typo_src: String = [
+        "swift/Typography",
+        "swift/TextBox",
+        "swift/TextSelectionLayout",
+        "fonts/LineHeight",
+    ]
+    .map(|name| fs::read_to_string(repo_root().join(format!("apple/{name}.swift"))).unwrap())
+    .join("\n");
     fs::write(&typo_path, &typo_src).unwrap();
     fs::write(&ts_path, &ts_src).unwrap();
-    fs::write(&harness_path, HARNESS).unwrap();
+    let harness = [HARNESS, include_str!("NaturalLines.swift")].concat();
+    fs::write(&harness_path, harness).unwrap();
     compile_swift(
         &[&tm_path, &tmt_path, &typo_path, &ts_path, &harness_path],
         &bin,
@@ -969,6 +1023,26 @@ fn multiline_line_height_measurement_matches_rendered_label() {
     );
 
     for (find, replace, failure_text) in [
+        (
+            "context.translateBy(x: 0, y: offset)",
+            "_ = offset",
+            "FAIL: baseline ink",
+        ),
+        (
+            "floor((height + font.ascender.rounded() + font.descender.rounded()) / 2)",
+            "(height + font.ascender + font.descender) / 2",
+            "FAIL: explicit line",
+        ),
+        (
+            "if bottom > bounds.maxY",
+            "if bottom < bounds.maxY",
+            "FAIL: descenders",
+        ),
+        (
+            "if top < bounds.minY",
+            "if top > bounds.minY",
+            "FAIL: stacked accents",
+        ),
         (
             "if fit > 0, content.height - fit > tolerance {",
             "if fit > 0, false {",
@@ -1001,32 +1075,6 @@ fn multiline_line_height_measurement_matches_rendered_label() {
         let failure = run(&changed).expect_err("text box regression").to_string();
         assert!(failure.contains(failure_text), "{failure}");
     }
-    let shifted = typo_src.replace("context.translateBy(x: 0, y: offset)", "_ = offset");
-    assert_ne!(shifted, typo_src);
-    fs::write(&typo_path, shifted).unwrap();
-    let unaligned = tmp.path().join("unaligned");
-    compile_swift(
-        &[&tm_path, &tmt_path, &typo_path, &ts_path, &harness_path],
-        &unaligned,
-    );
-    let failure = run(&unaligned).expect_err("unadjusted descent").to_string();
-    assert!(failure.contains("FAIL: baseline ink"), "{failure}");
-
-    let split_leading = typo_src.replace(
-        "floor((height + font.ascender.rounded() + font.descender.rounded()) / 2)",
-        "(height + font.ascender + font.descender) / 2",
-    );
-    assert_ne!(split_leading, typo_src);
-    let fractional = tmp.path().join("fractional");
-    fs::write(&typo_path, split_leading).unwrap();
-    compile_swift(
-        &[&tm_path, &tmt_path, &typo_path, &ts_path, &harness_path],
-        &fractional,
-    );
-    let failure = run(&fractional)
-        .expect_err("fractional half-leading must shift the first baseline")
-        .to_string();
-    assert!(failure.contains("FAIL: explicit line"), "{failure}");
     fs::write(&typo_path, &typo_src).unwrap();
 
     let admission = "else if (0..<text.length).allSatisfy";
@@ -1042,8 +1090,8 @@ fn multiline_line_height_measurement_matches_rendered_label() {
             "native line breaks required",
         ),
         (
-            "if let held = resources.breaks {",
-            "if let held = resources.breaks, false {",
+            "if let held = breaks {",
+            "if let held = breaks, false {",
             "different rows rebuilt the native tokenizer",
         ),
         (

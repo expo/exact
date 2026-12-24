@@ -449,6 +449,12 @@ fn bake_refuses_a_pressable_with_zero_area() {
     }
 }
 
+#[test]
+fn a_pressable_as_tall_as_a_percentage_fallback_has_an_area() {
+    let src = "component A\n  state n = 0\n  action go\n    n = 1\n  view\n    row height=44\n      button press=go width=44 height=\"env(viewport-segment-height 1 0, 50%)\" padding=0 border-width=0 aria-label=\"Go\"\n";
+    contract::bake(contract::compile(src).unwrap(), NoData).unwrap();
+}
+
 fn empty_controls_sized_by_flex(attrs: &str, width: f32) {
     for control in ["button press=go", "link href=\"/close\""] {
         for applied in [attrs, "class=Size"] {
@@ -496,7 +502,12 @@ fn empty_controls_can_take_their_size_from_logical_padding() {
         format!("component App\n  action go\n  view\n    column\n      {control} {attrs} aria-label=\"Close\"\n")
     };
     for control in ["button press=go", "link href=\"/close\""] {
-        for attrs in ["padding-inline=12", "padding-block=8"] {
+        for attrs in [
+            "padding-inline=12",
+            "padding-inline-start=12",
+            "padding-inline-end=12",
+            "padding-block=8",
+        ] {
             if let Err(e) = contract::compile(&source(control, attrs)) {
                 panic!("{control} {attrs}: {e}");
             }
@@ -956,6 +967,9 @@ fn the_style_hint_suggests_only_what_compiles() {
 #[test]
 fn the_style_hint_keeps_importance_for_properties_with_shared_rows() {
     for (a, b) in [
+        ("padding-inline: 8px", "padding-left: 4px"),
+        ("padding-inline-start: 8px", "padding-left: 4px"),
+        ("margin-inline-end: 4px", "margin-right: 8px"),
         ("border-color: red", "border-bottom-color: blue"),
         ("border-width: 2px", "border-top: 1px solid red"),
         ("border-top: 1px solid red", "border-color: blue"),
@@ -1037,16 +1051,16 @@ fn refusals_name_what_the_author_wrote_and_suggest_one_repair() {
         // inherited row has.
         (app("", "view alt=\"x\""), "lower-attr-tag", "`alt` belongs to `image`, not `view`; another element's accessible name is `aria-label`"),
         (app("", "view background-color=\"inherit\""), "lower-attr-value", "`background-color=\"inherit\"`: `background-color` does not inherit, and exact3 inherits only the rows CSS inherits; write the value"),
-        (app("", "text \"a\" color=\"bleu\""), "lower-attr-value", "`color=\"bleu\"` is not a valid `color`: a color is a CSS colour: hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `transparent`, or one in its own space: `color(display-p3 1 0 0)`, `oklch()`, `oklab()`, `lab()`, `lch()` (LLP 1100) — `light-dark(a, b)` of two, a role (`\"-exact-secondary-label\"`, `\"CanvasText\"`: LLP 1095, LLP 1081), or `-exact-platform-color(ios <name>Color, …, <fallback>)` written whole as a string literal"),
+        (app("", "text \"a\" color=\"bleu\""), "lower-attr-value", "`color=\"bleu\"` is not a valid `color`: a color is a CSS colour: hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `transparent`, or one in its own space: `color(display-p3 1 0 0)`, `oklch()`, `oklab()`, `lab()`, `lch()` — `light-dark(a, b)` of two, a role (`\"-exact-secondary-label\"`, `\"CanvasText\"`), or `-exact-platform-color(ios <name>Color, …, <fallback>)` written whole as a string literal"),
         // A colour CSS refuses is refused naming the rule it breaks.
         (app("", "text \"a\" color=\"rgb(255 0 0 0.5)\""), "lower-attr-value", "`color=\"rgb(255 0 0 0.5)\"` is not a valid `color`: the space-separated syntax puts a `/` before the alpha: `rgb(255 0 0 / 0.5)` (CSS Color 4 §4.1.1)"),
         (app("", "text \"a\" color=\"rgb(100%, 0, 0)\""), "lower-attr-value", "`color=\"rgb(100%, 0, 0)\"` is not a valid `color`: the comma-separated syntax takes three numbers or three percentages, not both: `rgb(255, 0, 0)` or `rgb(100%, 0%, 0%)` (CSS Color 4 §5.1)"),
         (app("", "text \"a\" color=\"hsl(none, 100%, 50%)\""), "lower-attr-value", "`color=\"hsl(none, 100%, 50%)\"` is not a valid `color`: the comma-separated syntax takes no `none`; the space-separated one does: `rgb(none 0 0)` (CSS Color 4 §4.1.2)"),
         (app("", "text \"a\" color=\"rgb(5. 0 0)\""), "lower-attr-value", "`color=\"rgb(5. 0 0)\"` is not a valid `color`: a number's `.` is followed by a digit, and its exponent's `e` by digits: `5` or `5.0`, not `5.` (CSS Syntax 3 §4.3.13)"),
         // A fault no rule names certainly keeps the general description.
-        (app("", "text \"a\" color=\"hsl(120px 100% 50%)\""), "lower-attr-value", "`color=\"hsl(120px 100% 50%)\"` is not a valid `color`: a color is a CSS colour: hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `transparent`, or one in its own space: `color(display-p3 1 0 0)`, `oklch()`, `oklab()`, `lab()`, `lch()` (LLP 1100) — `light-dark(a, b)` of two, a role (`\"-exact-secondary-label\"`, `\"CanvasText\"`: LLP 1095, LLP 1081), or `-exact-platform-color(ios <name>Color, …, <fallback>)` written whole as a string literal"),
+        (app("", "text \"a\" color=\"hsl(120px 100% 50%)\""), "lower-attr-value", "`color=\"hsl(120px 100% 50%)\"` is not a valid `color`: a color is a CSS colour: hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `transparent`, or one in its own space: `color(display-p3 1 0 0)`, `oklch()`, `oklab()`, `lab()`, `lch()` — `light-dark(a, b)` of two, a role (`\"-exact-secondary-label\"`, `\"CanvasText\"`), or `-exact-platform-color(ios <name>Color, …, <fallback>)` written whole as a string literal"),
         (app("", "text \"a\" color=\"rgb (255 0 0)\""), "lower-attr-value", "`color=\"rgb (255 0 0)\"` is not a valid `color`: a function's `(` follows its name with no space between: `rgb(…)`, not `rgb (…)` (CSS Syntax 3 §4.3.4)"),
-        (app("", "text \"a\" color=`-exact-platform-color(ios ${draft}Color, #000)`"), "lower-platform-color-literal", "`color`: write `-exact-platform-color(…)` whole, as a string literal (a branch of `?:` or `match` may be one); it is never built from a template, a concatenation or data, so the platform colours a plan names are fixed when it compiles (LLP 1095 D3)"),
+        (app("", "text \"a\" color=`-exact-platform-color(ios ${draft}Color, #000)`"), "lower-platform-color-literal", "`color`: write `-exact-platform-color(…)` whole, as a string literal (a branch of `?:` or `match` may be one); it is never built from a template, a concatenation or data, so the platform colours a plan names are fixed when it compiles"),
         // `14px` on a pixel row is CSS's (LLP 1102 §3.10); a negative font size is not.
         (app("", "text \"a\" font-size=\"-2px\""), "lower-attr-value", "`font-size=\"-2px\"` is not a valid `font-size`: expected a nonnegative length"),
         (app("", "image \"symbol:add\" font-size=\"min(auto, 24px)\""), "lower-attr-value", "`font-size=\"min(auto, 24px)\"` needs a length calculation. Use px, rem, viewport lengths or percentages inside calc(), min(), max() and clamp(), or cap a named text style with `min(-exact-title3, 24px)`."),
@@ -1096,10 +1110,8 @@ fn refusals_name_what_the_author_wrote_and_suggest_one_repair() {
     }
 }
 
-/// Prop defaults (`disabled: bool = false`) are admitted (LLP 1218.000 D1/D6),
-/// both when overridden and when omitted; `inject` defaults remain refused.
 #[test]
-fn a_prop_default_is_refused_naming_the_option_form() {
+fn a_prop_default_can_be_overridden_or_omitted() {
     let app = |props: &str, read: &str, pass: &str| {
         format!("component A\n  view\n    Toggle({pass})\ncomponent Toggle\n  props\n    {props}\n  view\n    button \"x\" disabled={read}\n")
     };
@@ -1112,12 +1124,66 @@ fn a_prop_default_is_refused_naming_the_option_form() {
     ))
     .unwrap();
     contract::compile(&app("disabled: bool", "disabled", "disabled=true")).unwrap();
-    let e = contract::compile(
-        "component A\n  provide\n    disabled = false\n  view\n    Toggle()\ncomponent Toggle\n  inject\n    disabled: bool = false\n  view\n    button \"x\" disabled=disabled\n",
-    )
-    .unwrap_err();
-    assert_eq!(e.id, "syntax-expected-newline");
-    assert!(e.message.contains("inject has no default"), "{e}");
+}
+
+#[test]
+fn inject_default_and_provider_are_checked_independently() {
+    let src = r#"component App:
+  provide:
+    compact = true
+  view:
+    Word()
+component Word:
+  inject:
+    compact: bool = false
+  view:
+    text "Word" padding=(compact ? 4 : 12)
+"#;
+    let bad = src.replace("false", "\"no\"");
+    for source in [bad.clone(), bad.replace("Word()", "text \"unused\"")] {
+        let e = contract::compile(&source).unwrap_err();
+        assert_eq!((e.id.as_str(), e.span.line), ("type-provide", 8), "{e}");
+        assert!(
+            e.message.contains("default") && e.message.contains("compact"),
+            "{e}"
+        );
+    }
+    let e = contract::compile(&src.replace("true", "\"yes\"")).unwrap_err();
+    assert_eq!((e.id.as_str(), e.span.line), ("type-provide", 3), "{e}");
+    assert!(e.message.contains("injects `bool`"), "{e}");
+    let e = contract::compile(&src.replace("false", "compact")).unwrap_err();
+    assert_eq!(e.id, "type-unknown-name");
+    assert!(e.message.contains("file-level"), "{e}");
+    let e = contract::compile(&src.replace("false", "?")).unwrap_err();
+    assert_eq!(e.id, "type-hole");
+    assert!(
+        e.message
+            .contains("inject default Word.compact): expected `bool`"),
+        "{e}"
+    );
+    let action = r#"component App:
+  state saved = false
+  action keep:
+    saved = true
+  provide:
+    save = keep
+  view:
+    Save()
+component Save:
+  inject:
+    save: action() = noop
+  view:
+    button "Save" press=save
+"#;
+    let e = contract::compile(action).unwrap_err();
+    assert_eq!((e.id.as_str(), e.span.line), ("type-provide", 11), "{e}");
+    assert!(e.message.contains("`save` takes no default"), "{e}");
+    let required = src
+        .replace("  provide:\n    compact = true\n", "")
+        .replace(" = false", "");
+    let e = contract::compile(&required).unwrap_err();
+    assert_eq!(e.id, "syntax-missing-provide");
+    assert!(e.message.contains("`compact = …`"), "{e}");
 }
 
 /// `style=`'s declarations come back as attributes that compile: a quote, a
@@ -1355,6 +1421,12 @@ fn a_refused_member_does_not_hide_the_other_passes_refusals() {
         found[0].2.contains("end the line at `case some(r)`"),
         "{}",
         found[0].2
+    );
+    let listed = source.replace("some(r) =>", "\"a\" | \"b\" =>");
+    let message = &compile_all("listed", &listed)[0].2;
+    assert!(
+        message.contains("end the line at `case \"a\" | \"b\"`"),
+        "{message}"
     );
     // A refused member's name is still its own: a call of it is no method's free form.
     let named = "component App\n  state n = \"\"\n  action trim(s: string)\n    n =\n  view\n    button \"go\" press=trim(\"x\")\n";

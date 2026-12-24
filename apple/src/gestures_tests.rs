@@ -1,5 +1,27 @@
 use super::*;
 
+#[path = "../../layout/api/tests/support/allocations.rs"]
+mod allocations;
+
+#[test]
+fn seeded_double_tap_reads_the_handling_nodes_last_lift() {
+    let mut s = AppleGestureSession::new();
+    s.register_dsl(5, "tap(taps=2)").unwrap();
+    for (time, x) in [(0., 99_f64), (0.1, 100.)] {
+        let lift = [7, 0, 0, 5, x.to_bits(), 42.5_f64.to_bits()];
+        let down = PointerSample::new(1, PointerPhase::Down, -30., 2., time);
+        let up = PointerSample::new(1, PointerPhase::Up, -29., 2., time + 0.03);
+        s.step_pointer(down, &[7, 5]).unwrap();
+        s.step_pointer(up, &lift).unwrap();
+    }
+    let commits = s.take_commits();
+    assert_eq!(commits.len(), 1);
+    assert_eq!(
+        (commits[0].node, commits[0].format_payload()),
+        (5, "100,42.5".into())
+    );
+}
+
 #[test]
 fn recycled_photo_starts_at_identity_and_only_live_releases_are_delivered() {
     let mut session = AppleGestureSession::new();
@@ -146,6 +168,13 @@ fn seeded_apple_hybrid_scroll_arbitration_and_haptics() {
             out[5].is_nan(),
             "non-height gesture must leave height slot NaN"
         );
+        for (code, x, y) in [(0, 12., -3.), (1, 1.5, 0.), (2, 7., 0.), (3, 0.4, 0.)] {
+            assert!(exact_gesture_observe_style(raw, 24, code, x, y, 0.));
+        }
+        assert!(!exact_gesture_observe_style(raw, 24, 5, 1., 0., 0.));
+        exact_gesture_sample_transform(raw, 24, 0., out.as_mut_ptr());
+        assert_eq!(&out[..5], &[12., -3., 1.5, 7., 0.4]);
+        assert!(out[5].is_nan());
         // Height-drag program observes Property::Height and springs out[5].
         let drawer = b"height-drag(min=0, max=160, detents=0 64 160)";
         let drawer_gid = exact_gesture_register_dsl(raw, 23, drawer.as_ptr(), drawer.len());
@@ -458,5 +487,92 @@ fn numeric_releases_match_the_wire_format_and_never_emit_a_partial_tuple() {
         let sent = with_commit_payload(&kind, |bytes| received = Some(bytes.to_vec()));
         assert_eq!(sent, expected.len() <= 256);
         assert_eq!(received.as_deref(), sent.then_some(expected.as_bytes()));
+    }
+}
+
+#[test]
+fn reorder_releases_lend_one_complete_payload_without_allocating() {
+    use exact_motion::gesture::{ReorderDropCommit, REORDER_DROP_MAX_PAYLOAD_BYTES};
+    let escaped = r#"["é\"\\\b\f\n\r\t\u0001",null,"L","L"]"#;
+    for extra in [0, 1] {
+        let pad = "a".repeat(REORDER_DROP_MAX_PAYLOAD_BYTES - escaped.len() + extra);
+        let kind = GestureCommitKind::ReorderDrop(Box::new(ReorderDropCommit {
+            item_key: format!("{pad}é\"\\\u{08}\u{0c}\n\r\t\u{01}"),
+            before_key: None,
+            from_list_id: "L".into(),
+            to_list_id: "L".into(),
+        }));
+        let expected = escaped.replace('é', &format!("{pad}é"));
+        let mut received = false;
+        let (sent, count, bytes, _) = allocations::measure(|| {
+            with_commit_payload(&kind, |payload| {
+                assert_eq!(payload, expected.as_bytes());
+                received = true;
+            })
+        });
+        assert_eq!((sent, received), (extra == 0, extra == 0));
+        assert_eq!(count, 0, "allocated {bytes} bytes");
+    }
+}
+
+#[test]
+fn reduced_motion_keeps_swipe_tracking_and_commits_but_finishes_the_return() {
+    use PointerPhase::*;
+    for (distance, explicit, end, commits, target) in [
+        (40., false, Up, vec![], 0.),
+        (90., false, Up, vec![9], 0.),
+        (-90., true, Up, vec![10], -110.),
+        (90., true, Cancel, vec![], 0.),
+    ] {
+        let dsl = if explicit {
+            "swipe(both, knee=64, commit=110)"
+        } else {
+            "swipe(both, knee=64)"
+        };
+        let mut normal = AppleGestureSession::new();
+        let mut reduced = AppleGestureSession::new();
+        let still = |s: &mut AppleGestureSession, value| unsafe {
+            exact_gesture_set_still(std::ptr::from_mut(s).cast(), value)
+        };
+        for (session, reduce) in [(&mut reduced, true), (&mut normal, false)] {
+            session.register_dsl(1, dsl).unwrap();
+            let step = |s: &mut AppleGestureSession, phase, dx, t| {
+                s.step_pointer(PointerSample::new(1, phase, dx, 0., t), &[1])
+                    .unwrap();
+            };
+            let slop = f64::signum(distance) * 12.;
+            step(session, Down, 0., 0.);
+            step(session, Move, slop, 0.01);
+            step(session, Move, slop * 2., 0.02);
+            if reduce {
+                still(session, true);
+            }
+            let x = distance + slop;
+            step(session, Move, x, 0.03);
+            let held = session.sample_transform(1, 0.03).0[0];
+            if distance == 40. {
+                assert_eq!(held, 40.);
+            } else {
+                assert!(held.abs() > 64. && held.abs() < 90.);
+            }
+            step(session, end, x, 0.031);
+            assert_eq!(
+                session
+                    .take_commits()
+                    .iter()
+                    .map(GestureCommit::wire_id)
+                    .collect::<Vec<_>>(),
+                commits
+            );
+        }
+        assert!(normal.sample_transform(1, 0.04).1);
+        still(&mut normal, true);
+        for session in [&mut reduced, &mut normal] {
+            let (pose, active) = session.sample_transform(1, 0.04);
+            assert_eq!((pose[0], active), (target, false));
+            still(session, false);
+            assert!(!session.sample_transform(1, 0.05).1);
+            assert!(session.take_commits().is_empty());
+        }
     }
 }

@@ -23,6 +23,8 @@ pub fn display_name(name: &str, display: Display) -> &'static str {
     match display {
         Display::None => "none",
         Display::Block if name == "caption" => "table-caption",
+        // List admission requires an unstyled li, whose outside marker stays in replay.
+        Display::Block if name == "li" => "list-item",
         Display::Block => "block",
         Display::FlowRoot => "flow-root",
         Display::Inline => "inline",
@@ -72,6 +74,7 @@ pub fn element_defaults(
     rules: &mut std::collections::BTreeMap<String, String>,
 ) -> Result<(), String> {
     let defaults: &[_] = match name {
+        "ul" => &[("margin-block", "1em"), ("padding-inline-start", "40px")],
         "hr" => &[
             ("margin-block", "0.5em"),
             ("margin-inline", "auto"),
@@ -80,6 +83,7 @@ pub fn element_defaults(
         ],
         "button" => &[("padding", "1px 6px"), ("border", "2px outset")],
         "input" => &[("padding", "1px 2px"), ("border", "2px inset")],
+        "iframe" => &[("border", "2px inset")],
         "select" => &[("border", "1px solid")],
         "textarea" => &[("padding", "2px"), ("border", "1px solid")],
         "legend" => &[("padding-inline", "2px")],
@@ -139,6 +143,9 @@ pub fn font_face(
     let weight = match weight {
         Some("bold" | "700") => 700,
         Some("normal" | "400") => 400,
+        // The user agent gives strong a relative weight of bolder.
+        _ if name == "strong" && inherited_weight >= 700 => 900,
+        _ if name == "strong" => 700,
         _ if heading(name).is_some() => 700,
         _ => inherited_weight,
     };
@@ -205,17 +212,6 @@ pub fn clear_name(value: ClearSide) -> &'static str {
     }
 }
 
-pub fn align_name(value: TextAlign) -> &'static str {
-    match value {
-        TextAlign::End => "end",
-        TextAlign::Left => "left",
-        TextAlign::Right => "right",
-        TextAlign::Center => "center",
-        TextAlign::Justify => "justify",
-        _ => "start",
-    }
-}
-
 pub fn bidi_name(value: UnicodeBidi) -> &'static str {
     match value {
         UnicodeBidi::Embed => "embed",
@@ -233,6 +229,7 @@ pub fn size_keyword(value: &str) -> Option<SizeKeyword> {
         "max-content" => Some(SizeKeyword::MaxContent),
         "fit-content" => Some(SizeKeyword::FitContent),
         "stretch" => Some(SizeKeyword::Stretch),
+        "content" => Some(SizeKeyword::Content),
         _ => None,
     }
 }

@@ -8,6 +8,8 @@ pub(crate) use alloc::collections::BTreeMap as FastMap;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 use exact_core::door::CapabilityRecord;
+#[cfg(exact_live_reads)]
+use exact_core::CoreVerdict;
 use exact_core::{CoreFault, Turn};
 use exact_core_eval::{QuestionSite, ResourcePart, Scope, Step, Trap};
 use exact_plan::{FetchesRow, Items, Plan, TypeKind, TypesId, Value};
@@ -79,6 +81,8 @@ impl Retired {
 }
 
 mod book;
+#[cfg(exact_live_reads)]
+pub mod feeds;
 pub mod host_facts;
 pub mod kept;
 mod members;
@@ -89,7 +93,7 @@ pub mod terminal_reload;
 pub mod terminal_surface;
 pub mod viewport;
 pub use book::{Book, MutationEffects, ResourceRows};
-pub use exact_core_eval::Demand;
+pub use exact_core_eval::{same, Demand};
 use mutations::MutationChanges;
 pub use mutations::{Due, Send};
 pub use pages::projection;
@@ -102,9 +106,15 @@ pub struct Failure(Cause);
 enum Cause {
     Report(Value),
     PageLimit,
+    Retired,
 }
 
 impl Failure {
+    /// A withdrawn mutation releases its pending slot without running either handler.
+    pub fn retired() -> Self {
+        Self(Cause::Retired)
+    }
+
     pub fn page_limit() -> Self {
         Self(Cause::PageLimit)
     }
@@ -123,10 +133,10 @@ impl Failure {
         ]))))
     }
 
-    fn report(&self) -> &Value {
+    fn report(&self) -> Option<&Value> {
         match &self.0 {
-            Cause::Report(value) => value,
-            Cause::PageLimit => unreachable!("a page limit traps before staging its failure"),
+            Cause::Report(value) => Some(value),
+            Cause::Retired | Cause::PageLimit => None,
         }
     }
 
@@ -135,7 +145,10 @@ impl Failure {
     }
 
     pub fn option(cause: Option<&Self>) -> Value {
-        cause.map_or(Value::NONE, |why| Value::some(why.report().clone()))
+        cause
+            .and_then(Self::report)
+            .cloned()
+            .map_or(Value::NONE, Value::some)
     }
 
     pub fn message(&self) -> Option<&str> {
@@ -167,35 +180,53 @@ pub type DataLink = fn(
     Option<terminal_surface::Project>,
     Option<host_facts::Project>,
 ) -> Result<Box<dyn Book>, String>;
-pub const SOURCES: DataLink = lower::<true, true, false, false, 0>;
-pub const READS: DataLink = lower::<false, false, false, false, 0>;
-pub const MEMBER_READS: DataLink = lower::<false, false, true, false, 0>;
-pub const HTTP_SENDS: DataLink = lower::<true, false, false, false, 0>;
+pub const SOURCES: DataLink = lower::<true, true, false, false, 0, 0, 0>;
+pub const READS: DataLink = lower::<false, false, false, false, 0, 0, 0>;
+pub const HTTP_SENDS: DataLink = lower::<true, false, false, false, 0, 0, 0>;
 
 /// Dynamic hosts choose once at mount. Generated products link a single book.
 pub const DYNAMIC: DataLink = |plan, code, fetch, readers, joins, viewport, terminal, host| {
     let link: DataLink = if plan.mutation_failures.is_empty() {
-        lower::<true, true, true, true, 0>
+        lower::<true, true, true, true, 0, 1, 1>
     } else {
-        lower::<true, true, true, true, 1>
+        lower::<true, true, true, true, 1, 1, 1>
     };
     link(plan, code, fetch, readers, joins, viewport, terminal, host)
 };
 
-pub const fn paginated(sends: bool, calls: bool, members: bool) -> DataLink {
-    match (sends, members) {
-        (false, false) => lower::<false, false, false, true, 0>,
-        (false, true) => lower::<false, false, true, true, 0>,
-        (true, _) => sends_link::<true, 0>(calls, members),
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Members {
+    None,
+    Http,
+    Calls,
 }
 
-pub const fn sends_link<const P: bool, const F: usize>(calls: bool, members: bool) -> DataLink {
-    match (calls, members) {
-        (false, false) => lower::<true, false, false, P, F>,
-        (false, true) => lower::<true, false, true, P, F>,
-        (true, false) => lower::<true, true, false, P, F>,
-        (true, true) => lower::<true, true, true, P, F>,
+pub const fn data_link<const P: bool, const F: usize>(
+    sends: bool,
+    calls: bool,
+    members: Members,
+) -> DataLink {
+    selected_link::<P, F, 0>(sends, calls, members)
+}
+
+pub const fn selected_link<const P: bool, const F: usize, const OWNERS: usize>(
+    sends: bool,
+    calls: bool,
+    members: Members,
+) -> DataLink {
+    const fn select<const S: bool, const C: bool, const P: bool, const F: usize, const O: usize>(
+        members: Members,
+    ) -> DataLink {
+        match members {
+            Members::None => lower::<S, C, false, P, F, 0, O>,
+            Members::Http => lower::<S, C, true, P, F, 0, O>,
+            Members::Calls => lower::<S, C, true, P, F, 1, O>,
+        }
+    }
+    match (sends, calls) {
+        (false, _) => select::<false, false, P, F, OWNERS>(members),
+        (true, false) => select::<true, false, P, F, OWNERS>(members),
+        (true, true) => select::<true, true, P, F, OWNERS>(members),
     }
 }
 
@@ -290,7 +321,7 @@ pub struct Issued {
     pub call: Call,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Default, PartialEq, Eq)]
 enum SampleKind {
     #[default]
     None,
@@ -299,6 +330,7 @@ enum SampleKind {
     HostFact,
     Poll(usize),
     Account,
+    Stream(core::cell::Cell<u64>),
 }
 
 struct Resource {
@@ -336,26 +368,18 @@ struct Asked {
     closed: bool,
     unmounted: bool,
     in_flight_http: Option<HttpRequest>,
-}
-
-impl Asked {
-    fn is_current(&self, now: &[Value], context: usize) -> bool {
-        !self.closed
-            && self.answered.as_deref().is_some_and(|ans| {
-                ans[..ans.len().saturating_sub(context)] == now[..now.len().saturating_sub(context)]
-            })
-    }
-    fn is_current_asked(&self, context: usize) -> bool {
-        !self.closed
-            && self
-                .asked
-                .as_ref()
-                .zip(self.answered.as_ref())
-                .is_some_and(|(a, b)| Items::ptr_eq(a, b) || self.is_current(a, context))
-    }
+    #[cfg(exact_rereads)]
+    reread: bool,
 }
 
 impl Resource {
+    fn stream<const CALLS: bool>(&self) -> Option<&core::cell::Cell<u64>> {
+        match &self.sample {
+            SampleKind::Stream(sequence) if CALLS => Some(sequence),
+            _ => None,
+        }
+    }
+
     fn family(&self) -> Option<&members::Family> {
         self.family.as_deref()?.downcast_ref()
     }
@@ -601,14 +625,27 @@ impl ListChange {
 /// is the stand-in carried here.
 pub enum Question {
     Sample(Value),
-    Baked { args: Items, value: Value },
+    Baked {
+        args: Items,
+        value: Value,
+    },
     Family(ListChange),
     Pages(ListChange),
     Close,
     Unmount(Value),
-    Reuse { args: Items },
-    Rejected { args: Items, cause: Failure },
-    Ask { args: Items, work: Work },
+    Reuse {
+        args: Items,
+    },
+    #[cfg(exact_rereads)]
+    Reread(Items),
+    Rejected {
+        args: Items,
+        cause: Failure,
+    },
+    Ask {
+        args: Items,
+        work: Work,
+    },
 }
 
 #[derive(Clone)]
@@ -623,6 +660,8 @@ impl Question {
     pub fn pending(&self) -> bool {
         match self {
             Self::Family(update) | Self::Pages(update) => update.pending,
+            #[cfg(exact_rereads)]
+            Self::Reread(_) => true,
             _ => matches!(self, Self::Ask { .. } | Self::Reuse { .. }),
         }
     }
@@ -674,12 +713,18 @@ struct Data<
     const MEMBERS: bool = true,
     const PAGINATED: bool = false,
     const F: usize = 0,
+    const W: usize = 0,
+    const OWNERS: usize = 0,
 > {
+    writes: members::Writes<W>,
+    observers: book::Observers<OWNERS>,
     pub resources: Vec<Resource>,
     viewport: Option<Box<Samples<viewport::Sample, viewport::Project>>>,
     terminal_surface: Option<Box<Samples<terminal_surface::Sample, terminal_surface::Project>>>,
     host_facts: Option<Box<Samples<host_facts::HostFacts, host_facts::Project>>>,
     polls: Option<Box<polls::Samples>>,
+    #[cfg(exact_live_reads)]
+    feeds: feeds::Feeds,
     local_slots: usize,
     failure_readers: Vec<usize>,
     mutation_by_slot: FastMap<exact_plan::SlotsId, usize>,
@@ -758,6 +803,8 @@ struct Prepared<const F: usize> {
     sends: Vec<(Capability, Target, Work)>,
     mutations: BTreeMap<usize, mutations::Mutation<F>>,
     refresh_writers: BTreeMap<usize, usize>,
+    #[cfg(exact_live_reads)]
+    write_settled: Option<bool>,
 }
 
 impl<const F: usize> Prepared<F> {
@@ -788,8 +835,22 @@ impl<
         const MEMBERS: bool,
         const PAGINATED: bool,
         const F: usize,
-    > Data<SENDS, CALLS, MEMBERS, PAGINATED, F>
+        const W: usize,
+        const OWNERS: usize,
+    > Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W, OWNERS>
 {
+    #[cfg(any(exact_rereads, exact_live_reads))]
+    fn reread(&self, plan: &Plan, index: usize, args: Items) -> Option<(Items, Work)> {
+        #[cfg(not(exact_core_no_std))]
+        let seal = self.account_seal();
+        #[cfg(exact_core_no_std)]
+        let seal = None;
+        match self.resources[index].request(plan, args, None, true, seal) {
+            Question::Ask { args, work } => Some((args, work)),
+            _ => None,
+        }
+    }
+
     /// The target of a live capability, from its issuing record.
     pub fn target(&self, cap: Capability) -> Option<Target> {
         self.live
@@ -830,22 +891,30 @@ impl<
                 families.push((index, update.payload));
                 continue;
             }
-            let (question, answered) = if let Question::Pages(update) = question {
-                if !PAGINATED {
-                    return Err(CoreFault::InvalidPlan);
+            let (question, answered) = match question {
+                Question::Pages(update) => {
+                    if !PAGINATED {
+                        return Err(CoreFault::InvalidPlan);
+                    }
+                    let Some(ask) = pages::prepare(
+                        index,
+                        &mut self.resources[index],
+                        update.payload,
+                        &mut prepared,
+                    )?
+                    else {
+                        continue;
+                    };
+                    ask
                 }
-                let Some(ask) = pages::prepare(
-                    index,
-                    &mut self.resources[index],
-                    update.payload,
-                    &mut prepared,
-                )?
-                else {
-                    continue;
-                };
-                ask
-            } else {
-                (question, false)
+                #[cfg(exact_rereads)]
+                Question::Reread(args) => {
+                    let (args, work) = self
+                        .reread(plan, index, args)
+                        .ok_or(CoreFault::InvalidPlan)?;
+                    (Question::Ask { args, work }, true)
+                }
+                _ => (question, false),
             };
             if let Some(cap) = self.resources[index]
                 .held
@@ -942,12 +1011,28 @@ impl<
         self.next = prepared.next;
         self.member_rows = prepared.member_rows;
         self.sent = prepared.sent;
+        #[cfg(exact_live_reads)]
+        if let Some(settled) = prepared.write_settled {
+            let rows = &self.resources;
+            self.feeds
+                .wrote(settled, |i| rows[i].held.active.is_some(), now);
+        }
         for q in prepared.changes {
+            #[cfg(exact_live_reads)]
+            self.feeds.settled(q.index, &q.question, now);
+            let row = &mut self.resources[q.index];
             if let Question::Reuse { args } = q.question {
-                self.resources[q.index].held.asked = Some(args);
+                row.held.reuse(args, row.context);
                 continue;
             }
-            let row = &mut self.resources[q.index];
+            #[cfg(exact_rereads)]
+            {
+                row.held.reread = false;
+            }
+            if let Some(sequence) = row.stream::<CALLS>() {
+                sequence.set(0);
+                row.held.answered = None;
+            }
             row.held.active = q.cap;
             row.held.in_flight_http = q.http;
             row.held.closed = matches!(&q.question, Question::Close | Question::Unmount(_));
@@ -965,8 +1050,10 @@ impl<
                 };
             }
             row.held.asked = match q.question {
+                #[cfg(exact_rereads)]
+                Question::Reread(_) => unreachable!("prepared follow-up"),
                 Question::Family(_) | Question::Pages(_) | Question::Reuse { .. } => {
-                    unreachable!("prepared list change")
+                    unreachable!("question handled during preparation")
                 }
                 Question::Sample(_) => {
                     row.held.answered = prepared.sample_args.clone();
@@ -1000,7 +1087,7 @@ impl<
                 pages::install(resource, change);
             } else if MEMBERS {
                 let family = resource.family_mut().expect("prepared family");
-                members::install(&mut family.live, change);
+                self.writes.install(index, &mut family.live, change);
             }
         }
         for ticket in prepared.cancelled {
@@ -1011,6 +1098,9 @@ impl<
         }
         if SENDS {
             for (index, mutation) in prepared.mutations {
+                if OWNERS != 0 && !mutation.needs_observer() {
+                    self.observers.remove(index);
+                }
                 self.install_row(index, mutation, now);
             }
         }
@@ -1040,6 +1130,8 @@ fn lower<
     const MEMBERS: bool,
     const PAGINATED: bool,
     const F: usize,
+    const W: usize,
+    const OWNERS: usize,
 >(
     plan: &Plan,
     lower: Lower,
@@ -1067,12 +1159,16 @@ fn lower<
         .rev()
         .map(|(i, s)| (s.name.0, i))
         .collect();
-    let poll_by_source: FastMap<u32, usize> = plan
+    // A local stream can have an argument named "poll".
+    let stream = |m: &exact_plan::ModulesRow| CALLS && plan.str(m.package).starts_with("local/");
+    let live_by_source: FastMap<u32, usize> = plan
         .modules
         .iter()
         .enumerate()
         .rev()
-        .filter(|(_, m)| m.live && !m.send && plan.str(m.substitute).contains("\"poll\""))
+        .filter(|(_, m)| {
+            m.live && !m.send && (stream(m) || plan.str(m.substitute).contains("\"poll\""))
+        })
         .map(|(i, m)| (plan.sources[m.source.0 as usize].name.0, i))
         .collect();
     let mut page_views = (PAGINATED && !plan.resource_pages.is_empty())
@@ -1106,14 +1202,15 @@ fn lower<
         let sampled_surface = source == "exactSurface" && terminal_surface.is_some();
         let sampled_host =
             !sampled_surface && host_facts.is_some() && host_facts::is_host_resource(source);
-        let sampled_poll = (!sampled_viewport && !sampled_surface && !sampled_host)
-            .then(|| poll_by_source.get(&row.source.0).map(|&i| &plan.modules[i]))
+        let live = (!sampled_viewport && !sampled_surface && !sampled_host)
+            .then(|| live_by_source.get(&row.source.0).map(|&i| &plan.modules[i]))
             .flatten();
+        let streamed = live.is_some_and(stream);
         let sampled = matches!(source, "exactGeometry" | "exactNativeChain")
             || sampled_viewport
             || sampled_surface
             || sampled_host
-            || sampled_poll.is_some();
+            || live.is_some() && !streamed;
         if sampled && pages.is_some() {
             return Err(format!("declare {name} over a request source"));
         }
@@ -1142,7 +1239,14 @@ fn lower<
             }
             Samples::register(&mut host_samples, index, facts, project);
             SampleKind::HostFact
-        } else if let Some(module) = sampled_poll {
+        } else if streamed {
+            if each.is_some() || pages.is_some() {
+                return Err(format!(
+                    "declare {name} over a stream without `pages` or `for`"
+                ));
+            }
+            SampleKind::Stream(Default::default())
+        } else if let Some(module) = live {
             if each.is_some() {
                 return Err(format!("declare a scalar polled resource for {name}"));
             }
@@ -1193,7 +1297,7 @@ fn lower<
             source: source.into(),
             ty,
             context: row.context as usize,
-            placeholder,
+            placeholder: plan.page_default(row, placeholder, false),
             baked,
             args: row
                 .args
@@ -1217,6 +1321,10 @@ fn lower<
                         .ok_or("bound the member stand-in")?;
                     Ok::<Box<dyn core::any::Any>, String>(Box::new(members::Family {
                         dependent_join: dependent_joins.binary_search(&index).is_ok(),
+                        visit_inputs: plan
+                            .visit_inputs
+                            .binary_search_by_key(&(index as u32), |v| v.resource.0)
+                            .is_ok(),
                         list: lower(&plan.code_at(list))?,
                         key: lower(&plan.code_at(key))?,
                         initial,
@@ -1238,11 +1346,31 @@ fn lower<
         });
     }
     let sends = if SENDS { &plan.mutations[..] } else { &[] };
-    Ok(Box::new(Data::<SENDS, CALLS, MEMBERS, PAGINATED, F> {
+    #[cfg(exact_live_reads)]
+    let mut feeds = feeds::Feeds::default();
+    #[cfg(exact_live_reads)]
+    for (index, row) in plan.resources.iter().enumerate() {
+        let source = source_by_name[&row.source.0] as u32;
+        if plan.is_live(exact_plan::SourcesId(source)) && row.each.len == 0 {
+            feeds.register(index);
+        }
+    }
+    Ok(Box::new(Data::<
+        SENDS,
+        CALLS,
+        MEMBERS,
+        PAGINATED,
+        F,
+        W,
+        OWNERS,
+    > {
+        observers: book::Observers::new(sends.iter().filter(|m| plan.slot(m.slot).owner.is_some())),
         viewport: samples,
         terminal_surface: term_samples,
         host_facts: host_samples,
         polls: poll_samples,
+        #[cfg(exact_live_reads)]
+        feeds,
         resources,
         local_slots: plan.slots.len(),
         failure_readers,

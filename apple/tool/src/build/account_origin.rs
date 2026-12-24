@@ -72,9 +72,7 @@ fn unsupported(plan: &exact_plan::Plan, ios: bool) -> Vec<&'static str> {
     use exact_plan::EventKind;
     let gestures =
         swift_hooks::needs_gesture_bridge(plan) || swift_hooks::plan_uses_gesture_commits(plan);
-    let dialogs = (!ios
-        && (selection::alerts(plan) || exact_core_plan::dialog_commands_required(plan)))
-        || exact_core_plan::back_guards_required(plan);
+    let dialogs = origin::unsupported_dialogs(plan, ios);
     let hover = plan.handlers.iter().any(|h| h.event == EventKind::Hover);
     [
         (!ios && gestures, "gestures, drag handles or reorder lists"),
@@ -86,6 +84,14 @@ fn unsupported(plan: &exact_plan::Plan, ios: bool) -> Vec<&'static str> {
         (
             selection::geometry_scroll(plan),
             "scroll geometry from `exactGeometry`",
+        ),
+        (
+            ios && selection::marked_input(plan),
+            "an input handler with an `InputEvent` parameter",
+        ),
+        (
+            ios && selection::composition_end(plan),
+            "a field's `compositionend` handler",
         ),
         (selection::field_submit(plan), "a field's `submit` handler"),
         (
@@ -154,10 +160,12 @@ pub(super) fn select_for(
     plan: &CollectionPlan,
     ios: bool,
 ) -> std::result::Result<Option<Account>, String> {
-    let name = &plan.declaration().name;
-    if plan.account_partition().is_none() {
-        return Ok(None);
+    // On iOS `Origin::select` reports each of these calls at the collection.
+    if !ios {
+        super::native_views::local::check_unbound_calls(plan.plan())?;
     }
+    let name = &plan.declaration().name;
+    return_if!(plan.account_partition().is_none() => Ok(None));
     let partition = format!("The collection `{name}` declares `partition account keep-sealed`");
     let manifest = contract::Manifest::read(dir)
         .map_err(|why| format!("{partition}, but app.json does not read: {why}. Fix app.json."))?;
@@ -179,12 +187,8 @@ pub(super) fn select_for(
 pub fn selected(dir: &Path) -> std::result::Result<Option<String>, String> {
     let compiled = contract::compile_path_ported_for_target(&dir.join("app.contract"), "ios")
         .map_err(|errors| format!("{errors:?}"))?;
-    let contract::PortCompiled::Collection(compiled) = compiled else {
-        return Ok(None);
-    };
-    if compiled.plan.account_partition().is_none() {
-        return Ok(None);
-    }
+    let_or_return!(contract::PortCompiled::Collection(compiled) = compiled => Ok(None));
+    return_if!(compiled.plan.account_partition().is_none() => Ok(None));
     origin::select_collection(
         &dir.join("app.contract"),
         origin::Target::Standalone(dir, false),
@@ -212,6 +216,7 @@ pub(super) fn startup(
     *header += "#include \"Origin.h\"\n";
     *header += C_HEADER;
     *header += "bool exact_account_view_back(void *);\n\
+        bool exact_account_view_traverse(void *, ExactSceneAcknowledgement, uint32_t, uint64_t, uint64_t);\n\
         bool exact_account_view_dismiss_modal(void *, uint64_t, uint32_t);\n\
         int32_t exact_account_view_set_modal_bounds(void *, uint32_t, float, float);\n\
         const uint8_t *exact_account_view_url(void *, size_t *);\n";
@@ -254,9 +259,8 @@ pub(super) fn link(
     origin: Option<&origin::Origin>,
     simulator: bool,
 ) -> Result<()> {
-    if origin.is_none_or(|origin| origin.account.is_none()) {
-        return super::auth::link(args, auth, simulator);
-    }
+    return_if!(origin.is_none_or(|origin| origin.account.is_none()) =>
+        super::auth::link(args, auth, simulator));
     args.extend(strings(&["-framework", "Security"]));
     args.extend(strings(&["-Xlinker", "-u", "-Xlinker", super::auth::START]));
     Ok(())

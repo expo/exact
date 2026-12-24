@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+mod keyboard_pages;
 
 pub const CLOCK: &str = include_str!("FoldClock.swift");
 pub const STRIPS: &str = concat!(
@@ -8,13 +9,32 @@ pub const STRIPS: &str = concat!(
     include_str!("../../../swift/Reveal.swift"),
     include_str!("../ScrollPositionScene.swift"),
     include_str!("InsetStrips.swift"),
+    include_str!("KeyboardPages.swift"),
     include_str!("CompactStrip.swift"),
 );
 
 pub fn viewport_seeds(
     compile: &dyn Fn(&str, &str, &str) -> PathBuf,
-) -> [(PathBuf, &'static str, bool); 86] {
+) -> [(PathBuf, &'static str, bool); 96] {
     [
+        (
+            "stale_indicator_band",
+            "if visible != indicators { next.visibleTracks = visible }",
+            "",
+            "stale side moved the indicator",
+        ),
+        (
+            "sheet_window_overlap",
+            "if scroll.window == nil, awaitingSheetBounds(route) { overlap = .init() }",
+            "",
+            "detached sheet borrowed the window overlap",
+        ),
+        (
+            "fixed_sheet_presenter",
+            "if previous != size { sampleSheetPresenter(self) }",
+            "sampleSheetPresenter(self)",
+            "viewport sampled an inactive or unchanged sheet",
+        ),
         ("split_bar_origin", "frameY = y.frameY", "frameY = x.frameY", "moving below the bar lost the reader"),
         ("wrong_bar_move", "abs(released - moved) < scroll.halfPixel", "true", "a partial bar move changed the reader"),
         ("lost_bar_offset", "shift.y = released", "shift.y = 0", "moving below the bar lost the reader"),
@@ -92,6 +112,36 @@ pub fn viewport_seeds(
             "pending scene replayed an old placement",
         ),
         (
+            "indicator_content",
+            "let trimExcess = policy?.mode != nil",
+            "let trimExcess = policy != nil",
+            "indicator changed content",
+        ),
+        (
+            "indicator_credit",
+            "trimExcess ? CGFloat(overlap)",
+            "policy != nil ? CGFloat(overlap)",
+            "indicator changed padding credit",
+        ),
+        (
+            "margin_adjustment",
+            "let trimExcess = policy?.mode != nil",
+            "let trimExcess = policy?.mode != nil || (policy?.content ?? .zero) != .zero",
+            "margin replaced native space",
+        ),
+        (
+            "inline_editor_footer",
+            "if position.bottom, reveal != nil,",
+            "if false, reveal != nil,",
+            "the list carried its footer above the keyboard",
+        ),
+        (
+            "inline_editor_old_column",
+            "position.offset.y = scroll.contentOffset.y",
+            "_ = scroll.contentOffset.y",
+            "the old column pushed the field above the keyboard",
+        ),
+        (
             "indicator_keyboard",
             "old.keyboard ? CGFloat(old.keyboardDepth) : nil, CGFloat(bottom)",
             "old.keyboard ? old.indicators.bottom : nil, indicators.bottom",
@@ -105,7 +155,7 @@ pub fn viewport_seeds(
         ),
         (
             "title_on_resize",
-            "previousTop != newValue.minY",
+            "previous.minY != newValue.minY",
             "true",
             "bottom clearance invalidated the large title",
         ),
@@ -249,7 +299,7 @@ pub fn viewport_seeds(
         ),
         (
             "reset_strip",
-            "strip.rememberStripReader(.init(strip))",
+            "strip.rememberStripReader(.init(strip, destination: destination))",
             "_ = strip",
             "sidebar resize expected 0.0 at 40.0 points of travel, got 21.0",
         ),
@@ -434,6 +484,18 @@ pub fn viewport_seeds(
             "local clearance 34.0 expected 7.0",
         ),
         (
+            "bar_follows_columns",
+            ", keepingX: live.offset.x",
+            "",
+            "the returning bar followed new columns",
+        ),
+        (
+            "bar_snaps_columns",
+            "prior, rebase: true, keepingX: live.offset.x",
+            ".init(horizontal: live, vertical: prior), rebase: true",
+            "the returning bar followed new columns",
+        ),
+        (
             "pixel_bar",
             "lost > scroll.halfPixel",
             "lost > 0.5",
@@ -541,7 +603,6 @@ pub fn animated_scroll_seeds(
     .map(|(name, old, new, expected)| (compile(name, old, new), expected, false))
 }
 
-/// Compile each W1 seeded mutation of `FoldHost.swift` and `ContentOwners.swift`.
 pub fn compile_seeds(
     tmp: &Path,
     fold_src: &str,
@@ -551,6 +612,18 @@ pub fn compile_seeds(
     compile: &dyn Fn(&Path, &Path),
 ) -> Vec<(PathBuf, &'static str, bool)> {
     let mut seeds = Vec::new();
+    let app_path = tmp.join("App.swift");
+    let app = fs::read_to_string(&app_path).unwrap();
+    let fallback = app.replace(
+        "guard let idx = sessions.firstIndex(where: { $0 === session }) else { return }",
+        "let idx = sessions.firstIndex(where: { $0 === session }) ?? 0",
+    );
+    assert_ne!(fallback, app);
+    let stolen = tmp.join("embedded_slot");
+    fs::write(&app_path, fallback).unwrap();
+    compile(fold_path, &stolen);
+    fs::write(&app_path, app).unwrap();
+    seeds.push((stolen, "screen took the embedded session's frame", false));
     for (name, old, new, expected, ios_27_1_only) in [
         (
             "s1_fold_host_all_readable",
@@ -589,8 +662,8 @@ pub fn compile_seeds(
         ),
         (
             "s1_fold_host_seed_paint_spring",
-            "layer.add(animation, forKey: key)",
-            "_ = animation",
+            "layer.add(spring(keyPath, from: from, duration: duration), forKey: key)",
+            "_ = spring(keyPath, from: from, duration: duration)",
             "FoldHost.applyLayout missed paint layer springs",
             true,
         ),
@@ -603,7 +676,7 @@ pub fn compile_seeds(
         ),
         (
             "s1_fold_host_seed_clear_unchanged_pos",
-            "    removeVerified(live, from: layer)\n    return ([:], from)",
+            "    removeVerified(owned, from: layer)\n    return ([:], from)",
             "    return ([:], from)",
             "FoldHost.applyLayout did not clear unchanged position spring",
             true,
@@ -729,28 +802,166 @@ pub fn compile_seeds(
             "page ran ahead of a pending display resize",
         ),
         (
+            "late_back",
+            "!postedPops.isEmpty,",
+            "false,",
+            "Back committed the previous page width",
+        ),
+        (
+            "early_sidebar",
+            "guard idle else { return }",
+            "if layout, resizingWindow { return report.deliver(content) }\n    guard idle else { return }",
+            "returning sidebar published before column placement",
+        ),
+        (
+            "old_columns",
+            "host.layoutEntries(containersOnly: true)",
+            "",
+            "detail used its old column at transition completion",
+        ),
+        (
             "late_owner",
-            "OwnerReport.forContent(content).deliver(content)",
-            "host.scheduleOwnerReport(content)",
+            "  OwnerReport.forContent(content).deliver(content)\n}",
+            "  host.scheduleOwnerReport(content)\n}",
             "rotation waited for the next turn",
         ),
         (
+            "late_sheet_width",
+            "nav.topViewController === page, settledSheet(nav)",
+            "nav.topViewController === page, settledSheet(nav), (nav.presentationController as? UISheetPresentationController)?.detents.count != 1",
+            "single-stop sheet width waited for the next turn",
+        ),
+        (
+            "late_sheet_height",
+            "nav.topViewController === page, settledSheet(nav)",
+            "nav.topViewController === page, settledSheet(nav), old.0.width != content.bounds.width || (nav.presentationController as? UISheetPresentationController)?.detents.count != 1",
+            "single-stop sheet height waited for the next turn",
+        ),
+        (
             "late_sheet_resize",
-            "sheet.detents.count > 1",
-            "sheet.detents.count > 2",
+            "nav.topViewController === page, settledSheet(nav)",
+            "false",
             "sheet resize waited for the next turn",
         ),
         (
             "early_sheet_insets",
-            "old != content.bounds.size",
-            "old == content.bounds.size",
-            "sheet reported insets against the old bounds",
+            "if layout, entry.modal_group",
+            "if entry.modal_group",
+            "sheet published the inset before layout",
+        ),
+        (
+            "late_sheet_insets",
+            "old != (content.bounds.size, content.safeAreaInsets)",
+            "old.0 != content.bounds.size",
+            "sheet missed an inset at fixed bounds",
+        ),
+        (
+            "repeated_sheet_layout",
+            "old != (content.bounds.size, content.safeAreaInsets)",
+            "old.0 == old.0",
+            "unchanged sheet layout reentered the session",
+        ),
+        (
+            "unacknowledged_sheet",
+            "acknowledgement == nil, !installing",
+            "!installing",
+            "sheet resize crossed a pending acknowledgement",
         ),
         (
             "late_sheet_ack",
             " || host.modals.resizingSheet",
             "",
             "sheet acknowledgement waited for the run loop",
+        ),
+        (
+            "deferred_sheet_viewport",
+            " || (host.modals.boundsUpdatePending && frontSheet(host) != nil)",
+            "",
+            "viewport blocked the next sheet layout",
+        ),
+        (
+            "idle_sheet_viewport",
+            "host.modals.boundsUpdatePending &&",
+            "true &&",
+            "unrelated viewport forced a sheet acknowledgement",
+        ),
+        (
+            "retired_sheet_viewport",
+            "entry.modal_group == group,",
+            "",
+            "viewport sampled an inactive or unchanged sheet",
+        ),
+        (
+            "detached_sheet_viewport",
+            "return settledSheet(nav) ? content : nil",
+            "return content",
+            "viewport sampled an inactive or unchanged sheet",
+        ),
+        (
+            "premature_sheet_presenter",
+            "last == (content.bounds.size, content.safeAreaInsets)",
+            "last.0 == content.bounds.size",
+            "viewport advanced a pending sheet inset",
+        ),
+        (
+            "late_sheet_presenter",
+            "host.scheduleOwnerReport(content, withParent: true)",
+            "host.scheduleOwnerReport(content)",
+            "viewport missed the front sheet sample",
+        ),
+        (
+            "repeat_sheet_publication",
+            "if withParent { return }",
+            "",
+            "viewport and sheet did not publish together",
+        ),
+        (
+            "late_presenting_page",
+            "sampleSheetPresenter(self)",
+            "()",
+            "presenter published before its child",
+        ),
+        (
+            "unrelated_presenting_page",
+            "presenter === controller || presenter === controller.navigationController",
+            "presenter === controller || controller.navigationController == nil",
+            "unrelated owner resampled the sheet",
+        ),
+        (
+            "unchanged_held_sheet",
+            "else if resizedSheet, frontSheet(self) === content",
+            "else if frontSheet(self) === content",
+            "unchanged sheet requested another update",
+        ),
+        (
+            "missed_held_sheet",
+            "modals.heldSheetLayout = content",
+            "modals.heldSheetLayout = nil",
+            "acknowledgement postponed the measured sheet",
+        ),
+        (
+            "duplicate_held_sheet",
+            "host.modals.heldSheetLayout = nil",
+            "()",
+            "sheet reused the same measurement twice",
+        ),
+        (
+            "detached_held_sheet",
+            "return frontSheet(host) === content",
+            "return true",
+            "acknowledgement accepted a detached sheet",
+        ),
+        (
+            "ignore_compact_height",
+            "nav.navigationBar.traitCollection.verticalSizeClass != .compact",
+            "true",
+            "compact height lost the inline gap",
+        ),
+        (
+            "ignore_prior_title",
+            "if mode == .automatic,",
+            "if false,",
+            "automatic title lost the inline gap",
         ),
         (
             "window_depth",
@@ -766,7 +977,15 @@ pub fn compile_seeds(
         compile(fold_path, &out);
         seeds.push((out, expected, false));
     }
+    keyboard_pages::compile_seeds(tmp, owners, fold_path, compile, &mut seeds);
     seeds
+}
+
+fn scroll_methods() -> String {
+    let source = include_str!("../../../swift/Applier.swift");
+    let start = source.find("  #if SCROLL || NOTES").unwrap();
+    let end = source.rfind("#if SCROLL && VIEWPORT").unwrap();
+    format!("extension SessionView {{\n{}", &source[start..end])
 }
 
 /// Compile the production `ApplierApply.swift` + `FoldHost.swift` mount/reversal probe and its
@@ -784,52 +1003,29 @@ pub fn compile_applier_probe(
     let probe_path = root.join("apple/tool/tests/navigation/FoldApplierProbe.swift");
     let links_path = tmp.join("FoldLinks.swift");
     fs::write(&applier_path, &applier_src).unwrap();
-    let applier = include_str!("../../../swift/Applier.swift");
-    let extents = &applier[applier.find("    func preGrowScrollExtents").unwrap()..];
-    let (extents, _) = extents.split_once("\n  #endif\n}").unwrap();
+    let extents = scroll_methods();
     let hooks = exact_apple_tool::build::emit_fold_hooks(true);
-    fs::write(
-        &links_path,
-        format!("{hooks}\nextension SessionView {{\n{extents}}}\n"),
-    )
-    .unwrap();
+    let style = include_str!("../../../swift/Style.swift");
+    let border = &style[style.find("  @MainActor func scrollBorder(").unwrap()..];
+    let (border, _) = border.split_once("\n#endif").unwrap();
+    fs::write(&links_path, format!("{hooks}\n{extents}\n{border}\n")).unwrap();
 
     let compile = |applier: &Path, probe: &Path, out: &Path| {
-        let files = [applier, fold_path, &links_path, &no_test_ids, probe];
-        let mut args = vec![
-            "--sdk".to_owned(),
-            "iphonesimulator".to_owned(),
-            "swiftc".to_owned(),
-            "-parse-as-library".to_owned(),
-            "-sdk".to_owned(),
-            sdk.to_owned(),
-            "-target".to_owned(),
-            triple.to_owned(),
-            "-swift-version".to_owned(),
-            "5".to_owned(),
-            "-D".to_owned(),
-            "SCROLL".to_owned(),
-            "-D".to_owned(),
-            "TYPOGRAPHY".to_owned(),
-            "-Xcc".to_owned(),
-            "-DNATIVE_HINTS".to_owned(),
-            "-I".to_owned(),
-            tmp.to_str().unwrap().to_owned(),
-            "-I".to_owned(),
-            root.join("apple/include").to_str().unwrap().to_owned(),
-            "-import-objc-header".to_owned(),
-            tmp.join("ProbeBridge.h").to_str().unwrap().to_owned(),
-        ];
-        let clock = probe_path.with_file_name("FoldClock.swift");
-        args.push(clock.to_str().unwrap().to_owned());
-        for file in files {
-            args.push(file.to_str().unwrap().to_owned());
-        }
-        args.push(tmp.join("stubs.o").to_str().unwrap().to_owned());
-        args.push("-o".to_owned());
-        args.push(out.to_str().unwrap().to_owned());
         let res = std::process::Command::new("xcrun")
-            .args(&args)
+            .args(["--sdk", "iphonesimulator", "swiftc", "-parse-as-library"])
+            .args(["-sdk", sdk, "-target", triple, "-swift-version", "5"])
+            .args(["-DSCROLL", "-DTYPOGRAPHY", "-Xcc", "-DNATIVE_HINTS"])
+            .arg("-I")
+            .arg(tmp)
+            .arg("-I")
+            .arg(root.join("apple/include"))
+            .arg("-import-objc-header")
+            .arg(tmp.join("ProbeBridge.h"))
+            .arg(probe_path.with_file_name("FoldClock.swift"))
+            .args([applier, fold_path, &links_path, &no_test_ids, probe])
+            .arg(tmp.join("stubs.o"))
+            .arg("-o")
+            .arg(out)
             .output()
             .expect("run swiftc");
         assert!(
@@ -844,6 +1040,24 @@ pub fn compile_applier_probe(
 
     let mut seeds = Vec::new();
     for (name, old, new, expected) in [
+        (
+            "border_change",
+            "if border != retainedBorder(id, whole: whole)",
+            "if false",
+            "border missed the port",
+        ),
+        (
+            "border_child",
+            "drawn.offsetBy(dx: -border, dy: -border)",
+            "drawn.offsetBy(dx: 0, dy: 0)",
+            "border missed a row",
+        ),
+        (
+            "material_border",
+            "let border = scrollBorder(parent)",
+            "let border = scrollBorder(resolved)",
+            "border missed a row",
+        ),
         (
             "leaf_rows_only",
             "sameChildren, let view = views[n.node]",
@@ -1123,9 +1337,7 @@ void exact_session_free(void *raw) { (void)raw; }
     );
 
     let links_path = tmp.join("FoldButtonHatchLinks.swift");
-    let applier = include_str!("../../../swift/Applier.swift");
-    let extents = &applier[applier.find("    func preGrowScrollExtents").unwrap()..];
-    let (extents, _) = extents.split_once("\n  #endif\n}").unwrap();
+    let extents = scroll_methods();
     let fold_hooks = exact_apple_tool::build::emit_fold_hooks(true);
     let hatch_hooks = exact_apple_tool::build::native_views::HATCH_HOOKS;
     fs::write(
@@ -1133,17 +1345,12 @@ void exact_session_free(void *raw) { (void)raw; }
         format!(
             "{fold_hooks}\n{hatch_hooks}\n\
              @MainActor @inline(__always) func materialFace(_ view: SessionView, _ id: UInt32) {{ view.syncMaterialFace(id) }}\n\
-             extension SessionView {{\n{extents}}}\n"
+             {extents}\n"
         ),
     )
     .unwrap();
 
-    let compile = |applier: &Path,
-                   button: &Path,
-                   native_app: &Path,
-                   glass: &Path,
-                   button_symbol: &Path,
-                   out: &Path| {
+    let compile = |applier: &Path, button: &Path, button_symbol: &Path, out: &Path| {
         let mut args = vec![
             "--sdk".to_owned(),
             "iphonesimulator".to_owned(),
@@ -1182,10 +1389,10 @@ void exact_session_free(void *raw) { (void)raw; }
             links_path.as_path(),
             no_test_ids.as_path(),
             button,
-            native_app,
+            native_app_path.as_path(),
             text_style_path.as_path(),
             button_symbol,
-            glass,
+            glass_path.as_path(),
             button_config_path.as_path(),
             app_modules_path.as_path(),
             native_providers_path.as_path(),
@@ -1211,14 +1418,7 @@ void exact_session_free(void *raw) { (void)raw; }
     };
 
     let base_bin = tmp.join("fold_button_hatch_probe");
-    compile(
-        &applier_path,
-        &button_path,
-        &native_app_path,
-        &glass_path,
-        &button_symbol_path,
-        &base_bin,
-    );
+    compile(&applier_path, &button_path, &button_symbol_path, &base_bin);
 
     let mut seeds = Vec::new();
     for (name, old, new, expected) in [
@@ -1230,8 +1430,8 @@ void exact_session_free(void *raw) { (void)raw; }
         ),
         (
             "fold_button_hatch_invalidate",
-            "    button.applySceneConfiguration(config)\n    invalidateHatchFace(self, id)",
-            "    button.applySceneConfiguration(config)",
+            "    invalidateHatchFace(self, id)",
+            "",
             "title change must re-layer hatch once",
         ),
     ] {
@@ -1243,14 +1443,7 @@ void exact_session_free(void *raw) { (void)raw; }
         let seed_path = tmp.join(format!("{name}.swift"));
         fs::write(&seed_path, button_src.replacen(old, new, 1)).unwrap();
         let out = tmp.join(name);
-        compile(
-            &applier_path,
-            &seed_path,
-            &native_app_path,
-            &glass_path,
-            &button_symbol_path,
-            &out,
-        );
+        compile(&applier_path, &seed_path, &button_symbol_path, &out);
         seeds.push((out, expected, false));
     }
 
@@ -1282,14 +1475,7 @@ void exact_session_free(void *raw) { (void)raw; }
         let seed_path = tmp.join(format!("{name}.swift"));
         fs::write(&seed_path, button_symbol_src.replacen(old, new, 1)).unwrap();
         let out = tmp.join(name);
-        compile(
-            &applier_path,
-            &button_path,
-            &native_app_path,
-            &glass_path,
-            &seed_path,
-            &out,
-        );
+        compile(&applier_path, &button_path, &seed_path, &out);
         seeds.push((out, expected, false));
     }
 
@@ -1303,14 +1489,7 @@ void exact_session_free(void *raw) { (void)raw; }
     let anim_seed = tmp.join("fold_button_bypass_fold_layout.swift");
     fs::write(&anim_seed, applier_src.replacen(anim_old, "do {", 1)).unwrap();
     let anim_out = tmp.join("fold_button_bypass_fold_layout");
-    compile(
-        &anim_seed,
-        &button_path,
-        &native_app_path,
-        &glass_path,
-        &button_symbol_path,
-        &anim_out,
-    );
+    compile(&anim_seed, &button_path, &button_symbol_path, &anim_out);
     seeds.push((
         anim_out,
         "stacked button never displayed intermediate presentation width during fold",

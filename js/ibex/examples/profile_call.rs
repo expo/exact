@@ -1,7 +1,7 @@
 //! record one compiled app call locally. provider replies come only from the supplied
 //! fixture, so measuring a purchase or message never performs the requested operation.
 
-use exact_engine_api::{CallFailureKind, Reply};
+use exact_engine_api::{CallFailure, CallFailureKind, Reply};
 use exact_js_api::EngineConfig;
 use exact_js_ibex::IbexAppCarrier;
 use exact_js_value::{from_json, PlanShapes};
@@ -156,7 +156,10 @@ fn record(plan: Plan, bytecode: Vec<u8>, input: Fixture) -> Result<Json, String>
                 }) if operation == op => {
                     call.complete_observed(
                         request.id,
-                        Err("provider rejected the request".into()),
+                        Err(CallFailure::new(
+                            CallFailureKind::Unavailable,
+                            "provider rejected the request",
+                        )),
                         &mut on_throw,
                     )?;
                     continue;

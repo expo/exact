@@ -5,7 +5,9 @@
 use super::*;
 use contract::resolved_use::{EnclosingArm, ResolvedNode, UseViews};
 use contract::{ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap};
-use exact_core::scene_delta::StringProperty;
+use exact_core::scene_delta::{StringProperty, TextNode};
+use exact_core::SlotId;
+use exact_core_plan::paint::Reader;
 use exact_plan::{ComponentUsesId, EventKind, Opcode, Plan, RegionKind, SlotsId};
 use exact_plan_observe as persist;
 use serde_json::Value as Json;
@@ -18,15 +20,29 @@ mod focus;
 mod menus;
 mod named;
 mod offline_images;
+mod unlaid;
 mod viewport;
+
+type Mount = (SlotId, u32);
+
+fn mount(row: &TextNode, style: &Reader<'_>) -> Mount {
+    let list_generation = style.list_generation(row.id);
+    (row.id, list_generation.unwrap_or(row.mount_generation))
+}
 
 /// One turn's detail, beside the turn of the same index.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Detail {
+    /// The cause omits secure text and cannot be replayed.
+    pub secure_input: bool,
     /// The test id of the node the input was aimed at.
     pub target: Option<String>,
     /// The action the node's handler for the input names.
     pub handler: Option<String>,
+    /// A change action that committed after input in the same turn.
+    pub change_handler: Option<String>,
+    /// A wired control accepted its current value without running either action.
+    pub repeated_control: bool,
     /// Each write's value before the turn, in the turn's order; none at launch.
     pub old: Vec<Option<String>>,
     /// The cause of a refused turn or a dropped command in an accepted turn.
@@ -100,7 +116,7 @@ impl Locations {
     }
 }
 
-type Admissions = [std::cell::OnceCell<Result<Admitted<true, { u32::MAX }>, String>>; 2];
+type Admissions = [std::cell::OnceCell<Result<Admitted<true, { u32::MAX }>, String>>; 3];
 
 /// An app compiled once: its plan and its development source map, from which
 /// [`CoreEngine::compiled`] builds each engine without recompiling.
@@ -208,7 +224,7 @@ impl Compiled {
 #[derive(Clone)]
 pub(super) struct DevState {
     pub(super) authored: bool,
-    focused: Option<focus::Mount>,
+    focused: Option<Mount>,
     autofocus: Option<Box<focus::Autofocus>>,
     pub(super) tracks_context: bool,
     pub(super) open_menu: Option<(exact_core::SlotId, u32)>,
@@ -420,6 +436,15 @@ impl CoreEngine {
                     .unwrap_or_else(|| verdict.fix().into()));
             }
             if fired == TIMER_FIRE_LIMIT {
+                if let Some((name, task, count)) = self
+                    .session
+                    .as_ref()
+                    .and_then(Session::pending_component_timer)
+                {
+                    return Err(format!(
+                        "The clock reached {TIMER_FIRE_LIMIT} fires with `{name}.{task}` still due ({count} mounted instances). Gate the task with `when` or stagger its deadlines."
+                    ));
+                }
                 return Err(format!(
                     "The clock step exceeded the limit of {TIMER_FIRE_LIMIT} timer fires. Split the advance into smaller `clock +N` steps."
                 ));
@@ -478,13 +503,21 @@ impl CoreEngine {
         let writer = app.clipboard_writer()?;
         let test = matches!(mode, Mode::Authored);
         let hostless = test && exact_core_plan::lists::uses_window(plan);
-        let index = usize::from(hostless);
-        let start = |column, native, cache: &Admissions| {
+        // A preview reports the styles that it cannot show, so its admission is its own.
+        let (tables, index) = match mode {
+            Mode::Preview => (&NativeTables::PREVIEW, 2),
+            _ => (&NativeTables::UNPAINTED, usize::from(hostless)),
+        };
+        let links = |column, native| {
             let mut links = exact_core_link::development(plan, column, accounts)
                 .with_clipboard_writer(writer)
                 .with_wakelock(true)
                 .with_orientationlock(!accounts);
             links.native = Some(native);
+            links
+        };
+        let start = |column, native, cache: &Admissions| {
+            let mut links = links(column, native);
             if let Some(regions) = &mut links.regions {
                 regions.hostless_lists = hostless;
             }
@@ -502,12 +535,13 @@ impl CoreEngine {
                     .clone()
             })
         };
-        let portable = start(StyleColumn::Web, &NativeTables::PREVIEW, &app.portable);
+        let portable = start(StyleColumn::Web, tables, &app.portable);
         // A failed boot after successful admission must remain visible to the verifier.
         let refused = matches!(mode, Mode::Verification) && app.preview_refused();
         let mut engine = match portable {
             Err(_) if test || refused => {
-                start(StyleColumn::Ios, &NativeTables::UIKIT_TEST, &app.native)?
+                start(StyleColumn::Ios, &NativeTables::UIKIT_TEST, &app.native)
+                    .map_err(|why| app.unlaid_styles(links(StyleColumn::Web, tables), why))?
             }
             result => result?,
         };
@@ -516,6 +550,10 @@ impl CoreEngine {
         if test {
             if engine.admitted.used().contains_key("prop.autofocus") {
                 dev.autofocus = Some(Box::default());
+            }
+            if !plan.mutations.is_empty() {
+                let launch = engine.admitted.development.get_or_insert_default();
+                launch.watch_sends = true;
             }
             dev.scroll_requests = authored_scroll::bound(plan).then(BTreeMap::new);
             #[cfg(exact_native)]
@@ -640,7 +678,15 @@ where
         let caret = text.encode_utf16().count();
         let value = Value::str(&text);
         use exact_core_plan::input_record;
-        let record = input_record(&value, false, [caret; 2], "none", input_type, Some(data));
+        let record = input_record(
+            &value,
+            false,
+            [caret; 2],
+            "none",
+            input_type,
+            Some(data),
+            false,
+        );
         self.deliver_action_args(id, kind, &[value, record], writes)
     }
 
@@ -658,17 +704,14 @@ where
         match (kind, control) {
             (Input, _) if authored && root && listens(Navigate) => Navigate,
             (Press, Some(Kind::Field)) if authored => Focus,
-            (Press, Some(Kind::Checkbox | Kind::Switch)) if self.hostless_input() => {
+            (Press, Some(Kind::Checkbox | Kind::Switch | Kind::Radio)) if self.hostless_input() => {
                 self.edit_kind(id).unwrap_or(kind)
             }
             _ => kind,
         }
     }
 
-    pub(super) fn dev_aim_input(
-        &self,
-        event: &Event,
-    ) -> Option<(Option<String>, Option<String>, Vec<(String, String)>)> {
+    pub(super) fn dev_aim_input(&self, event: &Event) -> Option<(Detail, Vec<(String, String)>)> {
         self.inspect.dev.as_ref()?;
         let session = self.session.as_ref()?;
         let (node, kind) = match event {
@@ -689,22 +732,25 @@ where
                 )
             }
             Event::Field { node, action } => (*node, crate::input::field_kind(action)),
+            Event::Key { node, .. } => (*node, EventKind::Key),
             Event::Enter { node } => (*node, EventKind::Submit),
             Event::ContextMenu { node } => (*node, EventKind::Contextmenu),
-            Event::Press { node } => (*node, EventKind::Press),
+            Event::Press { node } | Event::MousePress { node, .. } => (*node, EventKind::Press),
             Event::Pick { node, wire: None } => (*node, EventKind::Cancel),
             Event::Text { node, .. } | Event::Paste { node, .. } | Event::Pick { node, .. } => {
                 (*node, EventKind::Input)
             }
             #[cfg(exact_native)]
             Event::Submit { target } => (target.node, EventKind::Submit),
+            Event::Reveal { node } => (*node, EventKind::Scroll),
+            Event::Touch(touch) => (touch.node, viewport::pointer_kind(touch.phase)),
             Event::Scroll { node, .. } => (*node, EventKind::Reachend),
             _ => (0, EventKind::Press),
         };
-        let old = Self::snapshot_slots(&self.plan, session);
+        let old = self.snapshot_slots(session);
         let reader = session.reader();
         let Some(id) = reader.resolve(node) else {
-            return Some((None, None, old));
+            return Some((Detail::default(), old));
         };
         let target = reader
             .get(id)
@@ -714,25 +760,35 @@ where
             Event::Paste { .. } | Event::Pick { wire: Some(_), .. } => {
                 self.edit_kind(id).unwrap_or(kind)
             }
-            Event::Press { .. } => self.authored_kind(id, kind),
+            Event::Press { .. } | Event::MousePress { .. } => self.authored_kind(id, kind),
             _ => kind,
         };
         let handler = session
             .handler(id, kind)
             .map(|action| self.plan.str(self.plan.action(action).name).to_string());
-        Some((target, handler, old))
+        Some((
+            Detail {
+                target,
+                handler,
+                ..Detail::default()
+            },
+            old,
+        ))
     }
 
     pub(super) fn dev_snapshot_slots(&self) -> Option<Vec<(String, String)>> {
         self.inspect.dev.as_ref()?;
-        Some(Self::snapshot_slots(&self.plan, self.session.as_ref()?))
+        Some(self.snapshot_slots(self.session.as_ref()?))
     }
 
-    fn snapshot_slots(plan: &Plan, session: &Session<DATA, SELECT>) -> Vec<(String, String)> {
-        (0..plan.slots.len())
+    fn snapshot_slots(&self, session: &Session<DATA, SELECT>) -> Vec<(String, String)> {
+        (0..self.plan.slots.len())
             .filter_map(|i| {
                 let slot = SlotsId(i as u32);
-                let write = journal::write(plan, slot, session.slot(slot)?);
+                let mut write = journal::write(&self.plan, slot, session.slot(slot)?);
+                if let Some(passwords) = &self.log.passwords {
+                    passwords.hide_previous(&mut write);
+                }
                 Some((write.slot, write.value))
             })
             .collect()
@@ -758,8 +814,7 @@ where
 
     pub(super) fn describe_last_turn(
         &mut self,
-        target: Option<String>,
-        handler: Option<String>,
+        input: Detail,
         old_slots: Vec<(String, String)>,
         secure: bool,
     ) {
@@ -769,21 +824,31 @@ where
         let Some(detail) = dev.details.get_mut(&turn.index) else {
             return;
         };
-        detail.target = target;
-        detail.handler = handler;
-        let mask = cfg!(exact_native) && secure;
+        detail.target = input.target;
+        detail.handler = input.handler.filter(|_| turn.verdict != Verdict::Dropped);
+        detail.change_handler = input.change_handler;
+        detail.repeated_control = input.repeated_control;
+        detail.secure_input = secure;
         for (old, write) in detail.old.iter_mut().zip(&turn.writes) {
             if let Some((_, value)) = old_slots.iter().find(|(slot, _)| *slot == write.slot) {
-                *old = Some(if mask {
-                    "\"•••\"".into()
-                } else {
-                    value.clone()
-                });
+                let mut value = value.clone();
+                if let Some(passwords) = &self.log.passwords {
+                    passwords.hide(&mut value);
+                }
+                *old = Some(value);
             }
         }
-        if mask && detail.refusal.is_some() {
+        if secure && detail.refusal.is_some() {
             detail.refusal = Some("secure input was refused".into());
         }
+    }
+
+    /// Committed sends in the current launch, including those still queued.
+    pub fn sent(&self, source: exact_plan::StrId) -> (u64, &[exact_plan::Value]) {
+        self.session
+            .as_ref()
+            .and_then(|s| s.sent(source))
+            .unwrap_or_default()
     }
 
     /// Borrow the open engine's running plan and app directory for development reads.
@@ -807,7 +872,22 @@ where
         let Some(session) = &self.session else {
             return Ok(None);
         };
-        Self::walked(session, &self.view, self.inspect.dev.as_deref()).map(Some)
+        let mut tables = Self::walked(session, &self.view, self.inspect.dev.as_deref())?;
+        // Only inspection hides the value. The host needs the text for editing.
+        if self.admitted.used().contains_key("prop.type") {
+            for item in &tables.items {
+                if item.node.kind != Kind::Field as u32 {
+                    continue;
+                }
+                let node = item.node.node;
+                if let Some((_, text)) = tables.sides.texts.get_mut(&u64::from(node)) {
+                    if !text.is_empty() && self.secure_node(node) {
+                        input::MASKED.clone_into(text);
+                    }
+                }
+            }
+        }
+        Ok(Some(tables))
     }
 
     /// [`Self::walk`] for a caller that holds the session apart from the engine.
@@ -830,21 +910,19 @@ where
         Ok(projection.tables)
     }
 
-    fn read_scene(&self) -> Result<(&Session<DATA, SELECT>, exact_scene::Producer), String> {
+    fn read_scene(&self) -> Result<(&Session<DATA, SELECT>, exact_scene::Snapshot), String> {
         let session = self
             .session
             .as_ref()
             .ok_or("open the app before reading the screen")?;
-        let tables = Self::walked(session, &self.view, self.inspect.dev.as_deref())?;
-        let mut producer = exact_scene::Producer::new(1, 1)?;
-        producer.walked(tables)?;
-        Ok((session, producer))
+        let tables = self.walk()?.expect("open session");
+        let scene = exact_scene::Snapshot::for_reading(tables, self.selected_tab_orders())?;
+        Ok((session, scene))
     }
 
     /// The active screen's text, in the scene's reading order, for development sessions.
     pub fn screen(&self) -> Result<Vec<String>, String> {
-        let (_, producer) = self.read_scene()?;
-        let scene = producer.snapshot();
+        let (_, scene) = self.read_scene()?;
         Ok(scene
             .reading_order()
             .into_iter()
@@ -1172,19 +1250,8 @@ where
         name: String,
         value: String,
     ) -> Result<Answered, Verdict> {
-        let Some(dev) = self.inspect.dev.as_ref() else {
-            return Err(Verdict::AppRefused);
-        };
-        let entry = dev.directory.join("app.contract");
-        let development = dev.locations.uses.is_some();
-        let publish = |plan, map| self.publish_design(plan, map);
-        let edit = if development {
-            contract::forma_params::edit_design_token(&entry, &name, &value, publish)
-        } else {
-            contract::edit_design_token_for_verification(&entry, &name, &value, publish)
-        }
-        .map_err(|_| Verdict::AppRefused)?;
-        Ok(Answered::Texts(edit.changed_lines()))
+        self.replay_design_token(&mut contract::CompileSession::new(), &name, &value)
+            .map(Answered::Texts)
     }
 
     /// Replay a design token edit against an explicit [`contract::CompileSession`] (for
@@ -1195,15 +1262,21 @@ where
         name: &str,
         value: &str,
     ) -> Result<Vec<String>, Verdict> {
-        let Some(dev) = self.inspect.dev.as_ref() else {
-            return Err(Verdict::AppRefused);
-        };
+        let dev = self.inspect.dev.as_ref().ok_or(Verdict::AppRefused)?;
         let entry = dev.directory.join("app.contract");
-        let publish = |plan, map| self.publish_design(plan, map);
-        let edit = session
-            .edit_design_token(&entry, name, value, publish)
-            .map_err(|_| Verdict::AppRefused)?;
-        Ok(edit.changed_lines())
+        let verification = dev.locations.uses.is_none();
+        let target = self.plan.page_platform().map(str::to_owned);
+        session
+            .edit_design_token_for_target(
+                &entry,
+                name,
+                value,
+                target.as_deref(),
+                verification,
+                |plan, map| self.publish_design(plan, map),
+            )
+            .map(|edit| edit.changed_lines())
+            .map_err(|_| Verdict::AppRefused)
     }
 
     /// Whether the current request is extending the committed page chain.
@@ -1279,16 +1352,7 @@ fn subject_reads(
                 Opcode::LoadSlot => {
                     out.extend(plan.slots.get(at).map(|s| plan.str(s.name).to_string()))
                 }
-                Opcode::LoadResource
-                | Opcode::PendingResource
-                | Opcode::FailedResource
-                | Opcode::FailureResource
-                | Opcode::CurrentResource
-                | Opcode::HasMoreResource
-                | Opcode::CappedResource
-                | Opcode::PendingMoreResource
-                | Opcode::FailedMoreResource
-                | Opcode::FailureMoreResource => {
+                op if exact_core_eval::reads_resource(op) => {
                     out.extend(plan.resources.get(at).map(|r| plan.str(r.name).to_string()))
                 }
                 Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {

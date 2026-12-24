@@ -1,10 +1,14 @@
 //! Safe, confined filesystem helpers (`#![forbid(unsafe_code)]`, `O_NOFOLLOW` on Unix).
 
 use crate::StampError;
+use exact_toolchain_api::macho::{
+    confined, executable_bit, ios_resource, ios_signing_name, ios_template_source,
+};
+pub use exact_toolchain_api::macho::{ios_template_entry, reserved_ios_entry};
 use std::fmt::Display;
 use std::fs::{self, OpenOptions};
 use std::io::Read;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 fn io_err(op: &str, path: &Path, err: impl Display) -> StampError {
     StampError::new("stamp.io", format!("{op} `{}`: {err}", path.display()))
@@ -12,26 +16,40 @@ fn io_err(op: &str, path: &Path, err: impl Display) -> StampError {
 
 /// Checks every path prefix under `root` up to `rel` is free of symlinks.
 pub fn join_confined(root: &Path, rel: impl AsRef<Path>) -> Result<PathBuf, StampError> {
-    let rel = rel.as_ref();
+    resolve(root, rel.as_ref(), false)
+}
+
+// A case-insensitive lookup can find a different name. Compare the actual entries
+// for manifest inputs. Output paths need not exist yet.
+pub(crate) fn manifest_entry(root: &Path, rel: &str) -> Result<PathBuf, StampError> {
+    resolve(root, Path::new(rel), true)
+}
+
+fn resolve(root: &Path, rel: &Path, exact: bool) -> Result<PathBuf, StampError> {
+    let names = confined(rel).ok_or_else(|| {
+        StampError::new(
+            "stamp.path-escape",
+            format!("unsafe relative component in `{}`", rel.display()),
+        )
+    })?;
     let mut cur = root.to_path_buf();
-    for comp in rel.components() {
-        match comp {
-            Component::Normal(part) => {
-                cur.push(part);
-                if cur.is_symlink() {
-                    return Err(StampError::new(
-                        "stamp.symlink-refused",
-                        format!("symlink refused at `{}`", cur.display()),
-                    ));
-                }
-            }
-            Component::CurDir => {}
-            _ => {
-                return Err(StampError::new(
-                    "stamp.path-escape",
-                    format!("unsafe relative component in `{}`", rel.display()),
-                ));
-            }
+    for name in &names {
+        if exact
+            && !fs::read_dir(&cur)
+                .map_err(|e| io_err("read_dir", &cur, e))?
+                .any(|entry| entry.is_ok_and(|e| e.file_name() == name))
+        {
+            return Err(StampError::new(
+                "stamp.invalid-path",
+                format!("Match the spelling of `{}` to the host pack", rel.display()),
+            ));
+        }
+        cur.push(name);
+        if cur.is_symlink() {
+            return Err(StampError::new(
+                "stamp.symlink-refused",
+                format!("symlink refused at `{}`", cur.display()),
+            ));
         }
     }
     if cur == root {
@@ -99,22 +117,12 @@ pub fn write_file_mode(path: &Path, bytes: &[u8], executable: bool) -> Result<()
     Ok(())
 }
 
-/// A device link may list sibling frameworks. A reusable template lists no nested code.
-pub fn reserved_ios_entry(name: &std::ffi::OsStr) -> bool {
-    let name = name.to_string_lossy().to_ascii_lowercase();
-    matches!(
-        name.as_str(),
-        "_codesignature" | "coderesources" | "embedded.mobileprovision"
-    ) || [".app", ".appex", ".xpc", ".dylib", ".plugin", ".framework"]
-        .iter()
-        .any(|s| name.ends_with(s))
-}
-
-/// Leave the main executable to the caller, which holds the verified bytes.
+/// Refuses a template entry the catalogue refuses. Leaves the template's executable
+/// to the caller, which holds the verified bytes.
 pub(crate) fn copy_dir_confined(
     from: &Path,
     to: Option<&Path>,
-    executable: Option<&Path>,
+    template: Option<&crate::host_manifest::VerifiedHost>,
 ) -> Result<(), StampError> {
     if !metadata(from)?.is_dir() {
         return Err(StampError::new(
@@ -122,11 +130,11 @@ pub(crate) fn copy_dir_confined(
             format!("expected real directory at `{}`", from.display()),
         ));
     }
-    if let Some(dir) = to {
+    // Host archives contain files only. Create their parents when writing a file.
+    if let Some(dir) = to.filter(|_| template.is_none()) {
         fs::create_dir_all(dir).map_err(|e| io_err("mkdir", dir, e))?;
     }
     for entry in sorted_entries(from)? {
-        let name = entry.file_name();
         let src = entry.path();
         let refuse = || {
             StampError::new(
@@ -134,27 +142,38 @@ pub(crate) fn copy_dir_confined(
                 format!("Remove `{}` from the host template. Supply only the unsigned host executable and its resources.", src.display()),
             )
         };
-        if executable.is_some() && reserved_ios_entry(&name) {
-            return Err(refuse());
-        }
         let meta = metadata(&src)?;
-        if executable == Some(src.as_path()) {
-            continue;
-        }
-        let dst = to.map(|dir| dir.join(&name));
+        let output = if let Some(host) = template {
+            let inside = src.strip_prefix(&host.bundle_dir).unwrap_or(&src);
+            let output = ios_template_source(&src, inside, meta.is_dir(), host.device())
+                .ok_or_else(refuse)?;
+            if src == host.executable_path {
+                continue;
+            }
+            output
+        } else {
+            &src
+        };
+        let dst = to.map(|dir| {
+            let name = output.file_name().unwrap_or_default();
+            // A sibling resource may create the executable's parent first.
+            if !name.is_ascii() && template.is_some_and(|h| h.executable_path.starts_with(&src)) {
+                dir.join(ios_signing_name(name.to_str().unwrap()))
+            } else {
+                dir.join(name)
+            }
+        });
         if meta.is_dir() {
-            copy_dir_confined(&src, dst.as_deref(), executable)?;
+            copy_dir_confined(&src, dst.as_deref(), template)?;
         } else if meta.is_file() {
             let bytes = read_no_follow(&src)?;
-            #[cfg(unix)]
-            let exec = {
-                use std::os::unix::fs::PermissionsExt;
-                meta.permissions().mode() & 0o111 != 0
-            };
-            #[cfg(not(unix))]
-            let exec = false;
-            if executable.is_some() && (exec || !exact_toolchain_api::macho::ios_resource(&bytes)) {
+            let exec = executable_bit(&meta);
+            if template.is_some() && !ios_resource(&bytes, exec) {
                 return Err(refuse());
+            }
+            // Check the template plist like any resource. Assembly writes the app's own copy.
+            if template.is_some() && output == Path::new("Info.plist") {
+                continue;
             }
             if let Some(dst) = dst {
                 write_file_mode(&dst, &bytes, exec)?;

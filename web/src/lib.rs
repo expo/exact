@@ -8,6 +8,7 @@ mod address_check;
 pub(crate) mod admission;
 mod agent_manifest;
 mod press_haptic;
+mod press_keys;
 mod shortcuts;
 mod tooltip;
 pub use agent_manifest::{build_recorded_with_agent_manifest, build_with_agent_manifest};
@@ -23,12 +24,14 @@ pub(crate) mod binding_elide;
 pub(crate) mod bindings;
 mod build_entry;
 pub(crate) use build_entry::build_for;
+#[cfg(test)]
+use build_entry::compile_publication;
+use build_entry::compile_publication_warned;
 pub use build_entry::{
     build, build_dev, build_in_session, build_recorded, build_recorded_with_measure,
     build_recorded_with_test_hooks, build_unmeasured, build_with_cold_entries,
     build_with_page_drawer_for_lab, build_with_test_hooks, check, DevSession,
 };
-use build_entry::{compile_publication, compile_publication_warned};
 pub mod build_record;
 pub(crate) mod census;
 pub mod chunk_api;
@@ -50,6 +53,7 @@ mod list_window;
 #[doc(hidden)]
 pub use exact_session_host::edit_timing;
 pub(crate) mod expr;
+mod ground;
 mod grouped;
 pub(crate) mod head;
 mod height_drag;
@@ -57,6 +61,7 @@ pub(crate) mod img_dims;
 mod keyframes;
 pub(crate) mod leaf_updates;
 mod list_maximum;
+mod live_reads;
 mod live_replies;
 pub(crate) mod lowering;
 pub(crate) mod markup;
@@ -71,6 +76,7 @@ mod option_color;
 pub(crate) mod output;
 mod output_measure;
 pub use output_measure::Measure;
+mod page_scroll;
 mod paint_edit;
 mod paint_ranges;
 pub(crate) mod plan;
@@ -82,10 +88,12 @@ pub(crate) mod provenance;
 pub(crate) mod recorded;
 pub(crate) mod region_tx;
 pub(crate) mod regions;
+pub mod request;
 pub(crate) mod resource;
 mod resource_heading;
 pub(crate) mod route_documents;
 pub mod route_embed;
+pub(crate) mod route_loading;
 mod route_scroll;
 pub(crate) mod route_window;
 pub(crate) mod routes;
@@ -97,6 +105,7 @@ mod static_pages;
 mod tab_keys;
 pub(crate) mod test_hooks;
 mod texts;
+mod tint;
 pub(crate) mod tokens;
 pub(crate) mod turn_work;
 pub(crate) mod tx_lazy;
@@ -173,6 +182,7 @@ impl OpenStage {
 
 #[derive(Default)]
 pub(crate) struct Prepared {
+    server: Option<Box<request::Server>>,
     regions: Option<serde_json::Value>,
     reader_policies: Option<(serde_json::Value, Option<String>)>,
     /// Authored statuses of a publication without a route table, which would carry them.
@@ -185,6 +195,7 @@ pub(crate) struct Prepared {
     closure: serde_json::Value,
     control_needs: BTreeMap<String, control::Needs>,
     static_route_reasons: BTreeMap<String, native_route::Reason>,
+    route_loading: Option<route_loading::Loading>,
     long_list_hints: BTreeMap<String, list_hint::Hint>,
     warnings: Vec<Diagnostic>,
     layout_warnings: Vec<String>,
@@ -238,6 +249,7 @@ pub(crate) fn prepare_checked(
         ColdEntries::Automatic,
         drawing::Transport::Worker,
         checked,
+        None,
         &mut Path::canonicalize,
     )
 }
@@ -249,8 +261,73 @@ fn prepare_for(
     cold_entries: ColdEntries,
     drawing_transport: drawing::Transport,
     checked: Option<&Compiled>,
+    mut session: Option<&mut contract::CompileSession>,
     resolve: &mut ResolveInput,
 ) -> Result<Prepared, Vec<Diagnostic>> {
+    use diagnostic::{refusal, IO};
+    let app = options.app.canonicalize().map_err(|e| {
+        vec![refusal(
+            IO,
+            format!("Cannot open app: {e}"),
+            "Pass an existing app directory",
+        )]
+    })?;
+    if options
+        .fragment
+        .as_ref()
+        .is_some_and(|root| !static_pages::valid_root(root))
+    {
+        return Err(vec![refusal(
+            diagnostic::USAGE,
+            "The fragment root must be an element id using letters, digits, _ or -",
+            "Pass an id beginning with an ASCII letter or _",
+        )]);
+    }
+    // The deferred and full emitters and their diagnostics need the same source revision.
+    census.development = options.development;
+    let local;
+    let (source, layout_warnings) = if let Some(source) = checked {
+        (source, Vec::new())
+    } else {
+        let entry = app.join("app.contract");
+        let compiling = census.edit_only.then(edit_timing::start).flatten();
+        let (source, warnings) = compile_publication_warned(&entry, census, session.as_deref_mut())
+            .map_err(|errors| {
+                let session = session.as_deref().or(census.compile_session.as_ref());
+                errors
+                    .into_iter()
+                    .map(|e| diagnostic::compiler_refusal(e, &entry, &app, session))
+                    .collect::<Vec<_>>()
+            })?;
+        finish_edit(
+            compiling,
+            "compile source",
+            || json!({"nodes":source.0.nodes.len(),"bindings":source.0.bindings.len()}),
+        );
+        local = source;
+        (&local, warnings)
+    };
+    let mut lookup = |path: &Path| {
+        if let Some(session) = &mut session {
+            session.record_input_lookup(path);
+        }
+        resolve(path)
+    };
+    // Check references in arms excluded by the caller's arguments before emitting the pruned plan.
+    if let Some(unpruned) = source.1.unpruned() {
+        let mut census = census::Census::default();
+        census.check_only = true;
+        prepare_for(
+            options,
+            &mut census,
+            None,
+            cold_entries,
+            drawing_transport,
+            Some(unpruned),
+            None,
+            &mut lookup,
+        )?;
+    }
     let mut router_cache = plan::RouterCache::default();
     let mut prepare = |census: &mut census::Census, entries| {
         prepare_inner(
@@ -260,13 +337,17 @@ fn prepare_for(
             recording,
             entries,
             drawing_transport,
-            checked,
-            resolve,
+            &app,
+            source,
+            &mut lookup,
         )
     };
     let mut result = prepare(census, cold_entries);
-    if census.literal_regions
-        && (result.is_err() || census.regions.is_none() || !census.refusals.is_empty())
+    // A shell with no large route views keeps the ordinary cached script, byte for byte.
+    let unsplit_shell = result.is_ok() && census.shell_codec.is_some() && census.regions.is_none();
+    if unsplit_shell
+        || census.literal_regions
+            && (result.is_err() || census.regions.is_none() || !census.refusals.is_empty())
     {
         // The deferred draft has no publication effects. Re-emit through the
         // full session with a fresh census so a refusal cannot change its bytes.
@@ -278,6 +359,8 @@ fn prepare_for(
         } else {
             "The navigation bindings emitted no cold activation".into()
         };
+        census.check_only = previous.check_only;
+        census.prepare_requests = previous.prepare_requests;
         census.asset_cache = previous.asset_cache;
         census.app_bundle = previous.app_bundle;
         census.agent_manifest = previous.agent_manifest;
@@ -292,7 +375,7 @@ fn prepare_for(
             census.scan_route_patterns = previous.scan_route_patterns;
         }
         result = prepare(census, ColdEntries::Full);
-        if let Ok(prepared) = &mut result {
+        if let (Ok(prepared), false) = (&mut result, unsplit_shell) {
             prepared.warnings.push(Diagnostic::new(
                 diagnostic::REGION_FALLBACK,
                 format!("The full route session is published because the cold emission was refused. {reason}"),
@@ -300,7 +383,8 @@ fn prepare_for(
         }
     }
     match (result, census.refusals.is_empty()) {
-        (Ok(prepared), true) => {
+        (Ok(mut prepared), true) => {
+            prepared.layout_warnings = layout_warnings;
             if census.edit_only && !prepared.assets.is_empty() {
                 census.asset_cache = Some(std::sync::Arc::new(prepared.assets.clone()));
             }
@@ -312,15 +396,7 @@ fn prepare_for(
             Err(errors)
         }
         (result, false) => {
-            let app = options.app.canonicalize().unwrap();
-            let compiled;
-            let (plan, map) = if let Some(checked) = checked {
-                checked
-            } else {
-                compiled = compile_publication(&app.join("app.contract"), census)
-                    .expect("The emission plan already compiled");
-                &compiled
-            };
+            let (plan, map) = source;
             let mut errors = census.diagnostics(&plan::Plan::new(plan), map, &app);
             if let Err(d) = result {
                 errors.push(*d);
@@ -333,6 +409,19 @@ fn prepare_for(
     }
 }
 
+fn lower_plan(
+    plan: &mut exact_plan::Plan,
+    manifest: &contract::Manifest,
+    production: bool,
+) -> Result<(), Box<Diagnostic>> {
+    admission::auth::lower(plan, &manifest.json);
+    app_data::delivery(plan, manifest, production)?;
+    admission::authored_data(&manifest.json)?;
+    admission::omit_native_hatch_props(plan);
+    grouped::neutral(plan);
+    Ok(())
+}
+
 fn prepare_inner(
     options: &Build,
     census: &mut census::Census,
@@ -340,79 +429,18 @@ fn prepare_inner(
     recording: Option<&build_record::Recording<'_>>,
     cold_entries: ColdEntries,
     drawing_transport: drawing::Transport,
-    checked: Option<&Compiled>,
+    app: &Path,
+    (compiled, map): &Compiled,
     resolve: &mut ResolveInput,
 ) -> Result<Prepared, Box<Diagnostic>> {
+    use diagnostic::{input_error, invalid, refusal, INPUT, IO};
     census.development = options.development;
     census.fragment.clone_from(&options.fragment);
-    use diagnostic::{input_error, invalid, refusal, INPUT, IO};
-    let edit_measure = census.edit_only;
-    let timed = || edit_measure.then(edit_timing::start).flatten();
-    let app = options.app.canonicalize().map_err(|e| {
-        refusal(
-            IO,
-            format!("Cannot open app: {e}"),
-            "Pass an existing app directory",
-        )
-    })?;
     if let Some(root) = &options.fragment {
-        if !static_pages::valid_root(root) {
-            return Err(refusal(
-                diagnostic::USAGE,
-                "The fragment root must be an element id using letters, digits, _ or -",
-                "Pass an id beginning with an ASCII letter or _",
-            )
-            .into());
-        }
         census.fragment_mode = Some(format!("--exact-mode-{root}--"));
     }
-    let entry = app.join("app.contract");
-    let compiled_here;
-    let mut layout_warnings = Vec::new();
-    let (compiled, map) = if let Some(checked) = checked {
-        checked
-    } else {
-        let compiling = timed();
-        let (compiled, map, lw) = compile_publication_warned(&entry, census).map_err(|errors| {
-            let mut diagnostics = errors.into_iter().map(|error| {
-                diagnostic::compiler_refusal(error, &entry, &app, census.compile_session.as_ref())
-            });
-            census.additional_refusals.extend(&mut diagnostics);
-            Box::new(
-                census
-                    .additional_refusals
-                    .pop()
-                    .expect("compiler refused with a diagnostic"),
-            )
-        })?;
-
-        layout_warnings = lw;
-        finish_edit(
-            compiling,
-            "compile source",
-            || json!({"nodes":compiled.nodes.len(),"bindings":compiled.bindings.len()}),
-        );
-        compiled_here = (compiled, map);
-        &compiled_here
-    };
-    if let Some(unpruned) = map.unpruned() {
-        // The emitter checks references across arms, including those the
-        // caller's arguments exclude from the published document.
-        let mut checking = census::Census::default();
-        if let Err(mut refusals) = prepare_for(
-            options,
-            &mut checking,
-            None,
-            cold_entries,
-            drawing_transport,
-            Some(unpruned),
-            resolve,
-        ) {
-            let last = refusals.pop().expect("a refused preparation has a refusal");
-            census.additional_refusals.extend(refusals);
-            return Err(Box::new(last));
-        }
-    }
+    let edit_measure = census.edit_only;
+    let timed = || edit_measure.then(edit_timing::start).flatten();
     let reading = timed();
     OpenStage::Admit.report(options, census)?;
     let (admitted, manifest_bytes) = map
@@ -427,12 +455,6 @@ fn prepare_inner(
         .into());
     }
     let manifest = &admitted.json;
-    if !compiled.mutation_failures.is_empty() {
-        return Err(invalid(
-            "Static web cannot run a mutation's `on failed(e)` handler",
-            "For a web build, use `failed(m)` to display the latest failure and offer a retry button",
-        ));
-    }
     admission::authored_account(manifest)?;
     census.edit_scheme = match manifest["userInterfaceStyle"].as_str() {
         Some("light") => "light",
@@ -443,15 +465,17 @@ fn prepare_inner(
         .as_str()
         .filter(|v| !v.is_empty())
         .unwrap_or(&admitted.name);
-    let lang = match manifest.get("lang") {
-        None => "en",
-        Some(value) => value.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
-            refusal(
+    census.lang = match manifest.get("lang") {
+        None => None,
+        Some(serde_json::Value::String(tag)) if !tag.is_empty() => Some(tag.clone()),
+        Some(_) => {
+            return Err(refusal(
                 INPUT,
                 "Manifest lang must be a nonempty string",
                 "Set lang to the document language",
             )
-        })?,
+            .into());
+        }
     };
     census.title = title.into();
     finish_edit(
@@ -459,8 +483,8 @@ fn prepare_inner(
         "select admitted manifest",
         || json!({"bytes":manifest_bytes.len()}),
     );
-    admission::account_sources(compiled, map, &app, manifest)?;
-    let mut addresses = address_check::diagnostics(compiled, map, &app)
+    admission::account_sources(compiled, map, app, manifest)?;
+    let mut addresses = address_check::diagnostics(compiled, map, app)
         .map_err(input_error("Repair the plan expression or URL template"))?;
     if let Some(last) = addresses.pop() {
         census.additional_refusals = addresses;
@@ -468,11 +492,7 @@ fn prepare_inner(
     }
     let authored = compiled;
     let mut compiled = compiled.clone();
-    admission::auth::lower(&mut compiled, manifest);
-    app_data::delivery(&mut compiled, admitted, !options.development)?;
-    admission::authored_data(manifest)?;
-    admission::omit_native_hatch_props(&mut compiled);
-    grouped::neutral(&mut compiled);
+    lower_plan(&mut compiled, admitted, !options.development)?;
     let reading = timed();
     let compiled_text = map.compiled_sources().collect::<BTreeMap<_, _>>();
     // Reuse the SourceMap's already-loaded sources and design directly instead of
@@ -506,7 +526,7 @@ fn prepare_inner(
         .chain(compiled_text.keys().copied())
         .filter(|path| !non_app.contains(path))
     {
-        let name = provenance::input(&app, path)?;
+        let name = provenance::input(app, path)?;
         if editable
             && (path.extension().is_some_and(|ext| ext == "contract")
                 || Some(path) == selected_design)
@@ -522,8 +542,8 @@ fn prepare_inner(
             input.insert(bytes);
         }
     }
-    for path in provenance::web_watches(&app, &graph.consulted) {
-        let Some(name) = provenance::consulted_input(&app, path)? else {
+    for path in provenance::web_watches(app, &graph.consulted) {
+        let Some(name) = provenance::consulted_input(app, path)? else {
             continue;
         };
         if !compiled_text.contains_key(path.as_path()) {
@@ -545,7 +565,7 @@ fn prepare_inner(
         let grouped = grouped::pointer_checks(&compiled);
         census.pointer = viewport_pointer::lower(&mut compiled);
         if !options.development && census.embed.is_none() {
-            census.pointer.lower_sizes(&mut compiled);
+            census.pointer.lower_media_styles(&mut compiled);
         }
         grouped
     } else {
@@ -558,7 +578,7 @@ fn prepare_inner(
     let mut replies = live_replies::Replies::read(manifest, &readers_plan, map).map_err(
         input_error("Check the event_streams and web_live_markdown declarations in app.json"),
     )?;
-    let mut readers = markup::row::Readers::inspect(&readers_plan, map, &app, &mut replies)?;
+    let mut readers = markup::row::Readers::inspect(&readers_plan, map, app, &mut replies)?;
     let mut app_module = app_data::esm::AppModule::default();
     let mut app_source_maps = recording
         .filter(|r| r.app_source_maps)
@@ -569,7 +589,7 @@ fn prepare_inner(
             app_data::specialize(
                 plan,
                 map,
-                &app,
+                app,
                 manifest,
                 census.test_hooks,
                 resolve,
@@ -583,7 +603,7 @@ fn prepare_inner(
             Some(app_data::Input::TypeScript(modules, module)) => {
                 // bundle_local_esm already checks against the generated local module interfaces.
                 if !module.local_imports {
-                    type_warning = app_data::types::check(authored, map, &modules)?;
+                    type_warning = app_data::types::check(app, authored, map, &modules)?;
                 }
                 inputs.extend(modules);
                 app_module = module;
@@ -596,8 +616,11 @@ fn prepare_inner(
     let location_params = routes::location_params(&compiled);
     let location_rows = routes::location_rows(&compiled, &location_params);
     let locations = routes::CheckedLocations::new(&location_rows);
+    let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(&compiled);
     let mut plan = plan::Plan::new(&compiled);
-    readers.check_baked(&plan, &mut replies, map, &app)?;
+    let standalone = options.fragment.is_none() && census.embed.is_none();
+    plan.event_fields = Some(map.event_fields());
+    readers.check_baked(&plan, &mut replies, map, app)?;
     plan.facts.replies = replies;
     plan.locations = Some(&locations);
     #[cfg(test)]
@@ -627,10 +650,10 @@ fn prepare_inner(
                 .map_err(input_error("Choose a cookie-safe app base path"))?,
         });
     }
-    let standalone = options.fragment.is_none() && census.embed.is_none();
+    routes::slide::admit(&plan, standalone)?;
     let collected = assets::collect(
         &plan,
-        &app,
+        app,
         standalone.then_some(manifest),
         census.asset_cache.as_deref(),
         !census.edit_only,
@@ -653,7 +676,7 @@ fn prepare_inner(
         external_inputs.insert(format!("env:{name}"), value.as_bytes().to_vec());
     }
     let snapshot =
-        snapshot::Snapshot::read(manifest.get("web"), &app, &mut external_inputs, resolve)?;
+        snapshot::Snapshot::read(manifest.get("web"), app, &mut external_inputs, resolve)?;
     if plan.facts.replies.enabled()
         && (snapshot.is_some()
             || options.fragment.is_some()
@@ -669,7 +692,7 @@ fn prepare_inner(
         manifest.get("web_drawers"),
         &plan,
         map,
-        &app,
+        app,
         &mut external_inputs,
         &mut assets,
         drawing_transport,
@@ -683,43 +706,48 @@ fn prepare_inner(
         manifest,
         &mut plan,
         census,
-        &app,
+        app,
         &mut external_inputs,
         &mut assets,
         options.fragment.is_some() || snapshot.is_some(),
     )?;
-    modules::Modules::init(manifest, &mut plan, map, &app, census, &mut assets, resolve)?;
+    modules::Modules::init(manifest, &mut plan, map, app, census, &mut assets, resolve)?;
     for (file, bytes) in &assets {
         if let Some(path) = file.strip_prefix("exact-app-modules/") {
             external_inputs.insert(format!("modules/web/{path}"), bytes.clone());
         }
     }
+    census.modules.address(&mut assets);
+    plan.facts.modules = census.modules.clone();
     app_module.attach(&mut plan, &mut assets);
-    motion::Motion::init(&app, &mut plan, census, &mut assets, &mut external_inputs)
+    motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)
         .map_err(input_error(motion::WASM_FIX))?;
+    let motion_warning = motion::check(&plan, map, census);
     media::Media::init(&mut plan, census);
     texts::assets(&plan, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));
     inputs.extend(external_inputs);
     let literal_mode =
         !options.development && options.fragment.is_none() && window_mode::bare(&plan).is_some();
-    let style_candidate = resource::has_live_style(&plan);
-    let previews = preview::Previews::admit(&plan, manifest, map, &app, standalone)?;
-    let preview_head = previews.document_head(&mut assets);
-    let drag = height_drag::admit(&plan, map, &app, snapshot.is_some())?;
+    let turn_candidate = resource::has_live_style(&plan) || standalone && head::changing(&plan);
+    let previews = preview::Previews::admit(&plan, manifest, map, app, standalone)?;
+    let drag = height_drag::admit(&plan, map, app, snapshot.is_some())?;
     admission::admit(
         &plan,
         manifest,
         map,
-        &app,
+        app,
         snapshot.is_some(),
-        style_candidate || drag,
+        turn_candidate || drag,
         census,
     )?;
+    page_scroll::admit(&plan, census, standalone, snapshot.is_some());
+    let preview_head = previews.document_head(&census.frame_sizing, &mut assets);
     let control_mode_css = std::mem::take(&mut census.mode_css);
     let control_paired_paint = census.paired_paint;
     let base_live = (drag || resource::live(&plan, snapshot.is_some())) && !literal_mode;
-    grouped::admit(&plan, map, &app, census, &grouped_pointer);
+    grouped::admit(&plan, map, app, census, &grouped_pointer);
+    route_scroll::admit(&plan, census);
     let viewport_meta = projection::props::viewport_meta(&plan, options.fragment.is_some())
         .map_err(|(site, why)| {
             let mut diagnostic = refusal(
@@ -727,7 +755,7 @@ fn prepare_inner(
                 why,
                 "Give the standalone document one constant viewport policy",
             );
-            diagnostic.range = provenance::range(map, site, &app).ok();
+            diagnostic.range = provenance::range(map, site, app).ok();
             diagnostic
         });
     let mut digest = Sha256::new();
@@ -817,7 +845,7 @@ fn prepare_inner(
             build_record::Receipt::new(
                 options,
                 &hash,
-                app.clone(),
+                app.to_owned(),
                 inputs,
                 &collected.fingerprints,
                 app_data_wasm_sha256.as_deref(),
@@ -838,10 +866,14 @@ fn prepare_inner(
             Default::default(),
         )
     } else if routed {
-        let (routes, table, shells) = routes::documents(&plan, exact_paths)?;
+        let (routes, table, shells) = routes::documents(&plan, exact_paths, map.wrote_notfound())?;
         (routes, Some(table), shells)
     } else {
-        (routes::literal_documents(&plan)?, None, Default::default())
+        (
+            routes::literal_documents(&plan, map.wrote_notfound())?,
+            None,
+            Default::default(),
+        )
     };
     if let Some(table) = &mut route_table {
         head::populate_cold_urls(&plan, manifest, &mut routes, &shells, table)
@@ -869,7 +901,7 @@ fn prepare_inner(
                 "navigationSplit belongs on the stack's root visit pane and must appear in a cold document",
                 "Move the width to a pane that renders the stack's root visit",
             );
-            diagnostic.range = provenance::range(map, site, &app).ok();
+            diagnostic.range = provenance::range(map, site, app).ok();
             return Err(diagnostic.into());
         }
     }
@@ -899,11 +931,12 @@ fn prepare_inner(
         || json!({"nodes":plan.nodes.len(),"routes":routes.len()}),
     );
     let all_tabs = tab_keys::select(&plan);
-    plan.facts.authored_tab_keys.clone_from(&all_tabs.authored);
+    plan.facts.tab_keys.clone_from(&all_tabs);
     let client_shell = plan.facts.route_options.client_shell;
     // Live readers use a per-document policy. Split regions require a separate module policy.
-    let can_split = !client_shell && !plan.facts.replies.enabled();
-    let standalone = options.fragment.is_none() && census.embed.is_none();
+    let can_split = !matches!(cold_entries, ColdEntries::Full)
+        && !client_shell
+        && !plan.facts.replies.enabled();
     let cache_session =
         client_shell && standalone && !options.development && !plan.facts.replies.enabled();
     let full_documents =
@@ -932,16 +965,28 @@ fn prepare_inner(
         request_regions,
     ) && !uses_sdui
         && can_split;
-    census.tx_split = tx_split;
-    let release_single_session = tx_opt::release_single_session(&plan, options, census, tx_split);
     let account = admission::auth::declared(&plan);
-    census.data_regions = full_documents
+    let split_shell =
+        cache_session && snapshot.is_none() && !uses_sdui && !routes::split::selected(&plan);
+    census.data_regions = (full_documents || split_shell)
         && !account
         && drawing::Drawings::can_share_data(&plan)
         && routed
         && !(options.development || census.split_regions || tx_split || census.edit_only)
         && matches!(cold_entries, ColdEntries::Automatic)
         && regions::data_split::admitted(&plan, &routes, map);
+    let release = standalone && !client_shell && !options.development && !census.edit_only;
+    // A required route waives the weight only where nothing splits, so no app changes splitter.
+    census.weight_waived = release
+        && full_documents
+        && routed
+        && !plan.facts.route_options.separate.is_empty()
+        && !(census.split_regions || tx_split || census.data_regions)
+        && !(account || uses_sdui || height_drag::releases(&plan))
+        && region_tx::only_weight(&plan);
+    let tx_split = tx_split || census.weight_waived;
+    census.tx_split = tx_split;
+    let release_single_session = tx_opt::release_single_session(&plan, options, census, tx_split);
     census.shared_region_url = census.split_regions
         && request_regions
         && !census.edit_only
@@ -958,8 +1003,7 @@ fn prepare_inner(
     census.literal_regions = literal_regions;
     let baked_stack = census.split_regions && !regions::stack_views(&plan).is_empty();
     // Startup transports run before the document can fence a change of login.
-    census.route_launch =
-        !account && options.fragment.is_none() && census.embed.is_none() && snapshot.is_none();
+    census.route_launch = !account && standalone && snapshot.is_none();
     #[cfg(not(test))]
     let cache = true;
     #[cfg(test)]
@@ -975,7 +1019,7 @@ fn prepare_inner(
     let shared = route_documents::Shared {
         options,
         map,
-        app: &app,
+        app,
         routes: &routes,
         shells: &shells,
         all_tabs: &all_tabs,
@@ -985,7 +1029,6 @@ fn prepare_inner(
         app_head: &collected.head,
         fonts: &fonts,
         title,
-        lang,
         pointer_local_insets,
         edit_measure,
         client_shell,
@@ -994,7 +1037,7 @@ fn prepare_inner(
         drag,
         literal_mode,
         base_live,
-        style_candidate,
+        turn_candidate,
         development_view,
         snapshot_data,
         tx_split,
@@ -1040,7 +1083,14 @@ fn prepare_inner(
         mut region_scripts,
         long_list_hints,
         tx_docs,
+        colds,
+        local_sites,
     } = out;
+    for (selected, node) in local_sites.into_iter().zip(plan.nodes.iter()) {
+        if !selected {
+            census.unshown(&node);
+        }
+    }
     census.css_sheet.finalize_files(
         &document_files,
         &mut files,
@@ -1048,7 +1098,18 @@ fn prepare_inner(
         &mut activations,
         &mut census.boots,
     );
-    if cache_session {
+    census.cold_documents = colds;
+    route_documents::project_again(
+        &shared,
+        &plan,
+        census,
+        snapshot.as_ref(),
+        without_drawing.as_ref(),
+        &mut files,
+        &mut activations,
+    )?;
+    if cache_session && census.shell_codec.is_none() {
+        census.data_regions = false;
         output::cache_session(&mut files, &activations);
     }
     let document_statuses = head::apply_statuses(&mut files, statuses)
@@ -1076,7 +1137,8 @@ fn prepare_inner(
         let bytes = files.get_mut(file).expect("a published document exists");
         if let Some(script) = tabs_by_document.remove(file) {
             tab_scripted.insert(file.clone());
-            tab_keys::emit(bytes, options.fragment.as_deref(), script);
+            let range = import_map.get_mut(file).map(|(range, _)| range);
+            tab_keys::emit(bytes, options.fragment.as_deref(), script, range);
         }
         if options.fragment.is_none() {
             bytes.reserve_exact(output::DOCUMENT_END.len());
@@ -1092,7 +1154,7 @@ fn prepare_inner(
     let static_route_reasons = native_route::settle_reasons(
         &plan,
         map,
-        &app,
+        app,
         route_records,
         &split,
         &tab_scripted,
@@ -1108,7 +1170,8 @@ fn prepare_inner(
         files.entry("404.html".into()).or_insert_with(|| {
             let mut page = projection::Page::default();
             page.html.push_str("<h1>Not found</h1>");
-            (output::open_document("Not found", lang, &page, ("", "", ""), "", false)
+            let lang = census.lang.as_deref().unwrap_or("en");
+            (output::open_document("Not found", (lang, false), &page, ("", "", ""), "", false)
                 + output::DOCUMENT_END)
                 .into_bytes()
         });
@@ -1128,24 +1191,28 @@ fn prepare_inner(
                 .map_err(|e| refusal(diagnostic::IO, e.to_string(), "Rebuild the site"))?,
         );
     }
-    if style_candidate && snapshot.is_none() && !base_live && !census.live_style {
-        admission::admit_static(&plan, map, &app, census)?;
+    if turn_candidate && snapshot.is_none() && !base_live && !census.local_turn {
+        admission::admit_static(&plan, map, app, census)?;
+        head::settle_hidden(&plan, census);
     }
-    admission::images(&plan, map, &app, census);
+    admission::images(&plan, map, app, census);
+    if standalone && !census.unmapped_images.is_empty() {
+        assets::image_paths::check(&plan, routed, &files, census);
+    }
     if census.refusals.is_empty() {
-        census.finish(&plan, base_live || census.live_style)?;
+        census.finish(&plan, base_live || census.local_turn)?;
     }
     let mut ranges = provenance::NodeRanges::new(map);
     let mut warnings = collected.warnings;
     for site in readonly_sites {
-        warnings.push(control::readonly_diagnostic(ranges.range(site, &app).ok()));
+        warnings.push(control::readonly_diagnostic(ranges.range(site, app).ok()));
     }
     warnings.extend(type_warning);
     if census.refusals.is_empty() {
-        warnings.extend(motion::check_ignored(&plan, map, census));
+        warnings.extend(motion_warning);
     }
     if census.emitted_live && (options.development || routes::enabled(&plan)) {
-        warnings.extend(routes::kept_values_note(&plan, map, &app));
+        warnings.extend(routes::kept_values_note(&plan, map, app));
     }
     if let Some(canonical) = delivery_canonical {
         delivery::attach_prepared(canonical, &mut files);
@@ -1158,9 +1225,36 @@ fn prepare_inner(
     if let Some(refusal) = output::external_collision(paths, names) {
         return Err(refusal);
     }
+    // A refused projection has no finished files to read.
+    let route_loading = if release && census.refusals.is_empty() {
+        let split = census.split_regions || tx_split || census.data_regions;
+        let app_rules = [
+            (
+                account,
+                "Cookie sign-in needs every request on the page's first script",
+            ),
+            (uses_sdui, "The app has server-driven views"),
+            (snapshot.is_some(), "The build publishes web.snapshots"),
+        ];
+        let loading = route_loading::read(&plan, &routes, &files, map.wrote_notfound(), || {
+            route_loading::blocked(&plan, split, &app_rules)
+        })
+        .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the route table"))?;
+        if !census.check_only {
+            route_loading::require(&plan, map, app, loading.as_ref())?;
+        }
+        loading
+    } else {
+        None
+    };
     OpenStage::Publish.report(options, census)?;
     let lowering_witness = Some(witness::build_witness_for_files(&compiled, &files, &hash));
+    let server = census
+        .prepare_requests
+        .then(|| request::Server::from_publication(&plan, census, &shared, &files).map(Box::new))
+        .transpose()?;
     Ok(Prepared {
+        server,
         regions: census.regions.clone(),
         reader_policies: if plan.facts.replies.editor || !plan.facts.replies.sites.is_empty() {
             let docs = document_files.into_iter().collect::<Vec<_>>();
@@ -1176,9 +1270,10 @@ fn prepare_inner(
         closure: json!(census.emitted),
         control_needs,
         static_route_reasons,
+        route_loading,
         long_list_hints,
         warnings,
-        layout_warnings,
+        layout_warnings: Vec::new(),
         files,
         assets: collected.fingerprints,
         inputs_sha256: hash,
@@ -1210,3 +1305,8 @@ mod agent_manifest_tests;
 mod mode_census_tests;
 #[cfg(test)]
 mod motion_tests;
+
+#[cfg(test)]
+mod persist_tests;
+#[cfg(test)]
+mod swatch_tests;

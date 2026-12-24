@@ -3,27 +3,56 @@ use sha2::{Digest, Sha256};
 
 pub const EXPRESSION_RECORD: &str = "linked-expressions.json";
 
-/// The exact wire keys selected for this executable. Only builds with a
-/// bootstrap can serve as delivery evidence.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct LinkedExpressions<B = Vec<Vec<u8>>> {
+pub struct LinkedValues {
+    pub bodies: Vec<Vec<u8>>,
+    pub styles: Vec<String>,
+}
+
+impl LinkedValues {
+    pub fn collect(plan: &exact_plan::Plan, images: bool) -> std::result::Result<Self, String> {
+        let bodies = linked_bodies(plan, images)?;
+        let mut styles = std::collections::BTreeSet::new();
+        each_style(plan, |_, key| {
+            styles.insert(key);
+        })?;
+        Ok(Self {
+            bodies,
+            styles: styles.into_iter().collect(),
+        })
+    }
+}
+
+fn each_style(
+    plan: &exact_plan::Plan,
+    mut visit: impl FnMut(exact_plan::BindingsId, String),
+) -> std::result::Result<(), String> {
+    exact_core_link::each_uikit_style(plan, &mut |id, key| {
+        visit(id, format!("{:x}", Sha256::digest(key.as_bytes())));
+    })
+}
+
+/// Only builds with a bootstrap can serve as delivery evidence.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildRecord<L = LinkedValues> {
     pub version: u32,
     pub target: String,
     pub executable_sha256: String,
     pub bootstrap_sha256: Option<String>,
-    pub bodies: B,
+    pub links: L,
 }
 
-impl<B> LinkedExpressions<B> {
-    pub fn new(executable: &[u8], bootstrap: Option<&[u8]>, bodies: B) -> Self {
+impl<L> BuildRecord<L> {
+    pub fn new(executable: &[u8], bootstrap: Option<&[u8]>, links: L) -> Self {
         let digest = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
         Self {
-            version: 1,
+            version: 2,
             target: "ios-arm64".into(),
             executable_sha256: digest(executable),
             bootstrap_sha256: bootstrap.map(digest),
-            bodies,
+            links,
         }
     }
 }
@@ -41,7 +70,27 @@ pub fn linked_bodies(
     Ok(bodies.into_iter().map(|key| key.to_vec()).collect())
 }
 
-impl LinkedExpressions {
+impl BuildRecord {
+    /// One binding can lack several alternatives or metric columns.
+    pub fn each_missing_style(
+        &self,
+        plan: &exact_plan::Plan,
+        mut missing: impl FnMut(&'static str, u32),
+    ) -> std::result::Result<(), String> {
+        use exact_core_plan::BindingKey;
+        let mut last = None;
+        each_style(plan, |id, key| {
+            if last != Some(id) && self.links.styles.binary_search(&key).is_err() {
+                last = Some(id);
+                let row = plan.binding(id);
+                missing(
+                    row.style_id().map_or("style", |id| id.name()),
+                    row.expr.offset,
+                );
+            }
+        })
+    }
+
     /// Count repeated references separately and retain their offsets for diagnostics.
     pub fn each_missing(
         &self,
@@ -59,6 +108,7 @@ impl LinkedExpressions {
             |_| true,
             |offset, key| {
                 if self
+                    .links
                     .bodies
                     .binary_search_by(|b| b.as_slice().cmp(&key))
                     .is_err()
@@ -86,24 +136,24 @@ fn each_expression<'a>(
     }
 }
 
-pub(super) fn record_expressions(
+pub(super) fn record_links(
     product: &Product,
     bootstrap: Option<&[u8]>,
-    bodies: Option<&[Vec<u8>]>,
+    links: Option<&LinkedValues>,
 ) -> Result<()> {
     let path = product.bundle.with_file_name(EXPRESSION_RECORD);
-    let Some(bodies) = bodies else {
-        if path.try_exists().map_err(|e| e.to_string())? {
-            fs::remove_file(path).map_err(|e| e.to_string())?;
+    let Some(links) = links else {
+        if path.try_exists()? {
+            fs::remove_file(path)?;
         }
         return Ok(());
     };
-    let executable = fs::read(&product.executable).map_err(|e| e.to_string())?;
-    let record = LinkedExpressions::new(&executable, bootstrap, bodies);
+    let executable = fs::read(&product.executable)?;
+    let record = BuildRecord::new(&executable, bootstrap, links);
     let dir = path.parent().unwrap();
-    let temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    let temp = tempfile::NamedTempFile::new_in(dir)?;
     let mut writer = std::io::BufWriter::new(temp);
-    serde_json::to_writer(&mut writer, &record).map_err(|e| e.to_string())?;
+    serde_json::to_writer(&mut writer, &record)?;
     let temp = writer.into_inner().map_err(|e| e.to_string())?;
     temp.persist(path).map_err(|e| e.to_string())?;
     Ok(())
@@ -121,12 +171,9 @@ pub fn prepare(
     sources: &mut Vec<PathBuf>,
     packages: &native_views::local::Packages,
 ) -> Result<Option<Vec<u8>>> {
-    let Some(mut cfg) = read(app_dir)? else {
-        return Ok(None);
-    };
+    let_or_return!(Some(mut cfg) = read(app_dir)? => Ok(None));
     if let Some(bytes) = &packages.receipt {
-        let release: exact_module_schema::local::Release =
-            serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        let release: exact_module_schema::local::Release = serde_json::from_slice(bytes)?;
         cfg.linked_capabilities
             .extend(release.delivery_capabilities());
     }
@@ -140,9 +187,7 @@ pub fn prepare(
 
 fn read(app_dir: &Path) -> Result<Option<exact_delivery::DeliveryBootstrap>> {
     let path = app_dir.join("delivery.json");
-    if !path.is_file() {
-        return Ok(None);
-    }
+    return_if!(!path.is_file() => Ok(None));
     let file = path.display();
     let raw = fs::read(&path)
         .map_err(|e| format!("read {file}: {e}; supply a readable delivery.json"))?;
@@ -166,8 +211,7 @@ pub fn record_mac_host<'a>(
     plan: &[u8],
 ) -> Result<Vec<u8>> {
     use exact_delivery::{DeliveryBootstrap, MAC_HOST, MAC_PLAN};
-    let mut cfg: DeliveryBootstrap =
-        serde_json::from_slice(bootstrap).map_err(|e| e.to_string())?;
+    let mut cfg: DeliveryBootstrap = serde_json::from_slice(bootstrap)?;
     let caps = &mut cfg.linked_capabilities;
     if caps.iter().any(|cap| cap.starts_with("host.macos.")) {
         return Err("delivery.json cannot declare host.macos capabilities; the Mac build records the features it links".into());
@@ -251,11 +295,11 @@ pub(super) fn stage_bundle_assets(
 ) -> Result<()> {
     let exls = exact_loader::exls::encode_for_plan(plan);
     write_bundle(bundle, canonical, origin, plan, ibc, exls.as_deref())?;
-    fs::write(bundle.join("hello.plan"), plan).map_err(|e| e.to_string())?;
+    fs::write(bundle.join("hello.plan"), plan)?;
     for (name, bytes) in [("launch.exls", exls.as_deref()), ("app.ibc", ibc)] {
         let path = bundle.join(name);
         if let Some(bytes) = bytes {
-            fs::write(&path, bytes).map_err(|e| e.to_string())?;
+            fs::write(&path, bytes)?;
         } else if let Err(error) = fs::remove_file(&path) {
             reject_if!(error.kind() != std::io::ErrorKind::NotFound =>
                 "could not remove stale {name} ({error})");
@@ -290,10 +334,8 @@ pub fn record(
     ibc: Option<&[u8]>,
     exls: Option<&[u8]>,
 ) -> Result<()> {
-    let Some(canonical) = canonical else {
-        return Ok(());
-    };
-    fs::write(bundle.join("delivery.json"), canonical).map_err(|e| e.to_string())?;
+    let_or_return!(Some(canonical) = canonical => Ok(()));
+    fs::write(bundle.join("delivery.json"), canonical)?;
     let blob = |bytes: &[u8]| exact_delivery::Blob {
         sha256: Sha256::digest(bytes).into(),
         bytes: bytes.len() as u64,
@@ -306,7 +348,7 @@ pub fn record(
     }
     let assets =
         serde_json::to_vec(&map).map_err(|e| format!("serialize delivery-assets.json: {e}"))?;
-    fs::write(bundle.join("delivery-assets.json"), assets).map_err(|e| e.to_string().into())
+    fs::write(bundle.join("delivery-assets.json"), assets).map_err(Into::into)
 }
 
 /// Appends the delivery link unit beside the archive the app already selected, so delivery
@@ -327,12 +369,12 @@ pub fn target_archive(plan: &CoreArchivePlan) -> Result<PathBuf> {
 #[derive(Clone, Copy)]
 pub(super) struct AccountArchive<'a> {
     pub catalogue: &'a str,
-    pub paged: bool,
-    pub images: bool,
-    pub sources: bool,
-    pub files: bool,
-    pub clipboard: bool,
-    pub gestures: bool,
+    pub archive: crate::selection::OriginArchive,
+    pub origin: &'a origin::Origin,
+    pub button_hints: bool,
+    pub press_detail: bool,
+    pub popover_side: bool,
+    pub live_options: bool,
 }
 
 /// Builds the opt-in link unit `exact-apple-<unit>` (`delivery`, `auth` or `account-origin`)
@@ -344,10 +386,27 @@ pub(super) fn build_archive(
     account: Option<AccountArchive<'_>>,
     development: bool,
 ) -> Result<PathBuf> {
-    let root = root();
+    let (cargo, args) = archive_command(target, unit, account, development)?;
     let library = format!("exact_apple_{}", unit.replace('-', "_"));
+    core_product::run_archive(cargo, &args, &library)
+        .map_err(|e| format!("exact-apple-{unit} build failed for {target}: {e}").into())
+}
+
+pub(super) fn archive_command(
+    target: &str,
+    unit: &str,
+    account: Option<AccountArchive<'_>>,
+    development: bool,
+) -> Result<(std::process::Command, Vec<String>)> {
+    let root = root();
     let package = format!("exact-apple-{unit}");
-    let suffix = if development { "-development" } else { "" };
+    let suffix: String = selected([
+        (development, "-development"),
+        (account.is_some_and(|a| a.press_detail), "-press-detail"),
+        (account.is_some_and(|a| a.popover_side), "-popover-side"),
+        (account.is_some_and(|a| a.archive.localized), "-localized"),
+    ])
+    .collect();
     // The account archive publishes the scene. Its array IDs must match Scene.swift.
     let catalogue = account.map_or("rust", |a| a.catalogue);
     let name = format!("{catalogue}-{unit}{suffix}");
@@ -361,36 +420,38 @@ pub(super) fn build_archive(
     let directory = target_dir.to_str().ok_or("the archive path is not UTF-8")?;
     let mut args = rust_archive_in(target, directory, &package);
     let mut flags = Vec::new();
-    catalogue_flags(&mut flags, catalogue, account.is_some_and(|a| a.images));
-    if account.is_some_and(|a| a.clipboard) {
-        args.extend(strings(&[
-            "--features",
-            "exact-apple-session/clipboard-writer",
+    if let Some(account) = account {
+        let app = account.origin;
+        catalogue_flags(&mut flags, catalogue, app.account_images);
+        flags.extend(cfgs([
+            (account.button_hints, "exact_advisory"),
+            (account.press_detail, "exact_press_detail"),
+            (account.popover_side, "exact_popover_side"),
+            (account.live_options, "exact_live_options"),
+            (account.archive.localized, "exact_localized"),
         ]));
-    }
-    if account.is_some_and(|a| a.gestures) {
-        args.extend(strings(&["--features", "exact-apple-session/gestures"]));
-    }
-    if account.is_some_and(|a| a.files) {
-        args.extend(strings(&["--features", "account-files"]));
-    } else if account.is_some_and(|a| a.sources) {
-        args.extend(strings(&["--features", "app-sources"]));
+        let clipboard = app.account_clipboard;
+        for feature in selected([
+            (clipboard, "exact-apple-session/clipboard-writer"),
+            (app.account_gestures, "exact-apple-session/gestures"),
+            (app.account_files, "account-files"),
+            (app.account_sources && !app.account_files, "app-sources"),
+        ]) {
+            args.extend(strings(&["--features", feature]));
+        }
     }
     if development && !target.ends_with("-darwin") {
         flags.extend(["--cfg", IOS_DEVELOPMENT]);
     } else {
-        flags.extend_from_slice(macos_release_flags(target, development));
+        flags.extend_from_slice(release_size_flags(target, development));
     }
     push_rustflags(&mut args, &flags);
     args.push("--message-format=json".into());
     let mut cargo = catalogue::device_cargo(&root, &target_dir, &mut args)?;
     if let Some(account) = account {
-        origin_product::select_code(&mut cargo, account.paged);
+        origin_product::select_code(&mut cargo, account.archive);
     }
-    let output = catalogue::run_recipe_command(&root, cargo, "cargo", &args)
-        .map_err(|e| format!("{package} build failed for {target}: {e}"))?;
-    core_product::artifact_archive(&output, &library)
-        .ok_or_else(|| format!("Cargo did not report the {package} archive").into())
+    Ok((cargo, args))
 }
 
 #[cfg(test)]

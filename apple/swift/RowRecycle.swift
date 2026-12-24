@@ -58,6 +58,8 @@ extension SessionView {
     resetRecycledScrollEdge(self, id, view)
     resetRecycledRefreshHook(self, id, view)
     resetRecycledMotion(self, id, view)
+    if view.backgroundColor != nil { view.backgroundColor = nil }
+    if view.layer.backgroundColor != nil { view.layer.backgroundColor = nil }
     cancelFoldViewAnimations(self, view)
   }
   func poolRemovedView(_ id: UInt32, _ view: UIView) -> Bool {
@@ -69,7 +71,7 @@ extension SessionView {
     resetRecycledCommon(id, view)
     (view as? UIControl)?.isEnabled = true
     (view.isHidden, view.alpha) = (false, 1)
-    (view.layer.zPosition, view.layer.mask, view.layer.backgroundColor) = (0, nil, nil)
+    (view.layer.zPosition, view.layer.mask) = (0, nil)
     if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
     view.removeFromSuperview()
     pool.views[k, default: []].append(view)
@@ -158,7 +160,13 @@ extension SessionView {
         resetRecycledInput(old, view)
       }
       let keptLayer = detachRecycledLayer(old)
-      if let keptLayer { cancelFoldPaintTree(self, keptLayer) }
+      if let keptLayer {
+        cancelFoldPaintTree(self, keptLayer)
+        // An entering item sends no record of a transform or an opacity that it does not have.
+        if presentsTransforms(self) {
+          (keptLayer.transform, keptLayer.opacity) = (CATransform3DIdentity, 1)
+        }
+      }
       if keptView != nil || keptLayer != nil { detached.append((new, keptView, keptLayer)) }
     }
     return detached
@@ -199,6 +207,7 @@ private func hasActiveHatch(_: some UIView, _: UIView) -> Bool { false }
 private func resetRecycledMaterial(_: some UIView, _: UInt32, _: UIView) {}
 private func resetRecycledBoxShadow(_: some UIView, _: UInt32) {}
 private func resetRecycledTransform(_: some UIView, _: UInt32, _: UIView) {}
+private func presentsTransforms(_: some UIView) -> Bool { false }
 private func resetRecycledScrollEdge(_: some UIView, _: UInt32, _: UIView) {}
 private func resetRecycledRefreshHook(_: some UIView, _: UInt32, _: UIView) {}
 private func resetRecycledMotion(_: some UIView, _: UInt32, _: UIView) {}

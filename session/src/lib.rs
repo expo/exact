@@ -62,6 +62,7 @@ mod state;
 pub mod test_driver;
 mod test_faults;
 mod test_value;
+mod waiting;
 
 pub use carried::{
     built as built_carrier, AppCarriers, CarrierChannel, CarrierStarts, Carrying, Starts,
@@ -73,9 +74,11 @@ pub use start_deferred as start_web;
 use startup::{app_calls, start_chosen};
 pub use startup::{start_app, start_app_verifying, start_app_with_data, start_deferred};
 use test_driver::CompileMode;
-/// The verifier receives only the app directory and request so the walk cannot
-/// move the session's checkpoint (LLP 1172.025 A8).
-pub type Verifier = Arc<dyn Fn(&Path, api::VerifyRequest) -> api::OpenVerdict + Send + Sync>;
+use waiting::{admission_answer, missed, next_live_reading, Waiting};
+/// The verifier reads the app from disk and cannot move the session's checkpoint.
+/// A replacement or close sets the flag to stop it at the next step (LLP 1172.025 A8).
+pub type Verifier =
+    Arc<dyn Fn(&Path, api::VerifyRequest, Arc<AtomicBool>) -> api::OpenVerdict + Send + Sync>;
 
 /// A carrier bound to one app; `Hosts::carrier` uses the shared host launch type.
 pub type Launch = Box<dyn Fn(&Path) -> Result<Box<dyn exact_session_host::Host>, String> + Send>;
@@ -595,6 +598,14 @@ impl<E: Carries + Resolved + Provenance> SessionEngine for Local<E> {
     }
     fn settle(&mut self, faults: Option<&test_faults::Faults>) -> bool {
         ask(&mut self.state, &mut self.carried, &mut self.key, faults);
+        if let Some(faults) = faults {
+            if let Some(command) = self.state.engine.read_engine().unpresented_command() {
+                faults
+                    .lock()
+                    .unpresented_command
+                    .get_or_insert_with(|| command.to_owned());
+            }
+        }
         !self.state.waiting_for_calls()
     }
     fn close_board(&mut self) {
@@ -897,19 +908,6 @@ fn close_connection(seq: u64, mut out: UnixStream, stream: UnixStream, calls: &m
     }
 }
 
-/// A wait not yet satisfied: woken by each turn, or each record to a host, and refused
-/// when its bound passes.
-struct Waiting {
-    seq: u64,
-    /// The host it reads; `None` for the engine.
-    host: Option<String>,
-    /// Checked once since it arrived.
-    asked: bool,
-    until: api::Until,
-    by: Instant,
-    tell: mpsc::Sender<Reply>,
-}
-
 /// How long a reply waits for the carrier to answer the calls its request released.
 const HOLD: Duration = Duration::from_secs(30);
 
@@ -932,8 +930,12 @@ fn is_web(name: &str) -> bool {
     name.split('#').next() == Some("web")
 }
 
+fn is_ios(name: &str) -> bool {
+    name.split('#').next() == Some("ios")
+}
+
 fn work_checkpoint(local: &Option<Live>, hosts: &hosts::Running, host: &str) -> String {
-    if is_web(host) {
+    if is_web(host) || is_ios(host) {
         hosts.checkpoint(host)
     } else {
         engine_checkpoint(local)
@@ -959,7 +961,7 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
         result,
     };
     loop {
-        let soonest = (waiting.iter().map(|w| w.by))
+        let soonest = (waiting.iter().map(|w| w.next))
             .chain(held.iter().map(|h| h.by))
             .chain(handles.deadline())
             .min();
@@ -1020,11 +1022,20 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                 let host = handles::Handles::target(&op).expect("blocked host");
                 let _ = tell.send(reply(checkpoint(host), seq, err));
             }
-            Ok(Msg::Call(seq, Ok(Op::StartOpen { host, url }), tell)) => {
+            Ok(Msg::Call(
+                seq,
+                Ok(op @ (Op::StartOpen { .. } | Op::StartLiveOpen { .. })),
+                tell,
+            )) => {
+                let (host, url, live) = match op {
+                    Op::StartOpen { host, url } => (host, url, false),
+                    Op::StartLiveOpen { host, url } => (host, url, true),
+                    _ => unreachable!(),
+                };
                 let checkpoint = checkpoint(&host);
                 let owner = hosts.owner();
                 let result = handles
-                    .start(&mut hosts, host, url, owner)
+                    .start(&mut hosts, host, url, live, owner)
                     .map(api::Answer::Handle);
                 let _ = tell.send(reply(checkpoint, seq, result));
             }
@@ -1041,7 +1052,7 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                     state.wake(wake);
                 }
             }
-            Ok(Msg::Hosted(name, key)) => hosts.hear(&name, &key),
+            Ok(Msg::Hosted(name, key)) => hosts.hear(&name, &key, &mut waiting),
             Ok(Msg::CheckHostJournal(name, index, sample, tell)) => {
                 let _ = tell.send(hosts.check_host_journal(&name, index, &sample));
             }
@@ -1062,19 +1073,30 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                 let bound = Duration::from_millis(within_ms);
                 let by =
                     (within_ms <= api::LONGEST_WAIT_MS).then(|| Instant::now().checked_add(bound));
+                let mut next = Instant::now();
                 let admitted = match host.as_deref() {
                     Some(name) => hosts.admit_wait(name, &mut until),
-                    None => local.as_mut().expect("engine wait").admit_wait(&until),
+                    None => {
+                        let engine = local.as_mut().expect("engine wait");
+                        engine.admit_wait(&until).map(|()| None)
+                    }
                 };
                 let checkpoint = || {
                     host.as_deref()
                         .map_or_else(|| engine_checkpoint(&local), |h| hosts.checkpoint(h))
                 };
-                match (admitted, by.flatten()) {
-                    (Err(why), _) => {
-                        let _ = tell.send(reply(checkpoint(), seq, Err(why)));
+                let once = within_ms == 0;
+                let by = by.flatten();
+                let first = match (admitted, by) {
+                    (Err(why), _) => Some(Err(why)),
+                    (Ok(Some(first)), Some(by)) => admission_answer(first, once, by, &mut next),
+                    _ => None,
+                };
+                match (first, by) {
+                    (Some(answer), _) => {
+                        let _ = tell.send(reply(checkpoint(), seq, answer));
                     }
-                    (Ok(()), Some(by)) => {
+                    (None, Some(by)) => {
                         if let Some(faults) = &begun.test_faults {
                             local
                                 .as_mut()
@@ -1084,9 +1106,10 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                         waiting.push(Waiting {
                             seq,
                             host,
-                            asked: false,
+                            next,
                             until,
                             by,
+                            once,
                             tell,
                         });
                     }
@@ -1126,7 +1149,7 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                         Ok(api::Answer::Why(hosts.why_build(&subject).map(Box::new))),
                         subject
                             .strip_suffix("/publication")
-                            .filter(|h| is_web(h))
+                            .filter(|h| is_web(h) || is_ios(h))
                             .map(str::to_owned),
                     ),
                     Ok(Op::Selection {
@@ -1203,31 +1226,41 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                 if let Some(host) = w.host.as_deref() {
                     if let Some(busy) = handles.blocked_host(host) {
                         if w.by > now {
+                            w.next = w.by;
                             return true;
                         }
                         let _ = w.tell.send(reply(hosts.checkpoint(host), w.seq, Err(busy)));
                         return false;
                     }
                 }
-                if w.asked && !moved && w.by > now {
+                // A deferred reply can finish the last call without committing a turn.
+                let data_ready = quiet && matches!(w.until, api::Until::TestData);
+                if !moved && !data_ready && w.next > now {
                     return true;
                 }
-                w.asked = true;
+                let began = Instant::now();
                 let held = match &w.host {
                     None => match local.as_mut().expect("engine wait").holds(&w.until) {
                         Ok(seen) => hosts::Hold::Met(seen),
                         Err(last) => hosts::Hold::Pending(last),
                     },
-                    Some(host) => hosts.holds(host, &w.until),
+                    Some(host) => hosts.holds(host, &w.until, (!w.once).then_some(w.by)),
                 };
+                // On live time a reading that ends after the bound is the last one.
+                let live = w.host.as_deref().is_some_and(|host| hosts.live(host));
+                let now = if live { Instant::now() } else { now };
                 let answer = match held {
                     hosts::Hold::Met(seen) => Ok(api::Answer::Held(seen)),
                     hosts::Hold::Refused(refused) => Err(refused),
-                    hosts::Hold::Pending(last) if w.by <= now => {
-                        let message = format!("not within the bound; last seen: {last}");
-                        Err(Refused::new(Code::Missed, message))
+                    hosts::Hold::Pending(last) if w.by <= now => Err(missed(&last)),
+                    hosts::Hold::Pending(_) => {
+                        w.next = if live {
+                            next_live_reading(began, now, w.by)
+                        } else {
+                            w.by
+                        };
+                        return true;
                     }
-                    hosts::Hold::Pending(_) => return true,
                 };
                 let checkpoint = (w.host.as_deref())
                     .map_or_else(|| engine_checkpoint(&local), |h| hosts.checkpoint(h));
@@ -1324,9 +1357,12 @@ fn ask<E: Carries + Resolved + Provenance>(
                         return vec![];
                     }
                     let mut table = faults.lock();
-                    if table.deliver(Release::Call(&asked.source), |reply| {
-                        state.test_delivery(asked.ticket, reply)
+                    if table.deliver(Release::Call(&asked.source), |reply, fixture| {
+                        state.test_delivery(asked.ticket, reply, fixture)
                     }) {
+                        return vec![];
+                    }
+                    if table.hold_browser && asked.source == "openBrowser" && state.hold_browser(asked.ticket) {
                         return vec![];
                     }
                     table.carrier_asks += usize::from(carried.is_some());

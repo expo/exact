@@ -10,7 +10,7 @@ import UIKit
 #endif
 
 #if BACK_GUARDS
-  class GuardedNavigationController: UINavigationController {
+  class GuardedNavigationController: RouteStack {
     let outlet: UInt32
 
     init(outlet: UInt32) {
@@ -54,6 +54,11 @@ import UIKit
           interactiveContentPopGestureRecognizer, guarded: guarded || content.stack != nil)
       }
     }
+  }
+
+  // Changing Back does not lay out the navigation view, so the guard needs its own update.
+  @MainActor func refreshPopGuard(_ controller: UIViewController) {
+    (controller.navigationController as? GuardedNavigationController)?.updatePopGuard()
   }
 
   private final class PopGuard: NSObject, UIGestureRecognizerDelegate {
@@ -151,10 +156,17 @@ import UIKit
   var navigation: [UInt32: UINavigationController] = [:]
   var outlets: [UInt32: UInt32] = [:]
   var order: [UInt32] = []
+  var inspectorEdit: (body: UIView, root: UIView, finish: () -> Void)?
+
+  func holdsEditor(_ body: UIView, under root: UIView) -> Bool {
+    inspectorEdit?.body === body && inspectorEdit?.root === root
+  }
+
   var inspectorFills: (owner: ObjectIdentifier?, route: UInt32, scroll: UInt32) = (nil, 0, 0)
   var reportedBounds: [UInt32: CGSize] = [:]
   var boundsUpdatePending = false
   var resizingSheet = false
+  weak var heldSheetLayout: UIView?
   var dismissalOwners: [UInt32: (visit: UInt64, node: UInt32, generation: UInt32)] = [:]
 
   /// A fullscreen presentation detaches the presenter's view from its window.
@@ -172,6 +184,15 @@ import UIKit
 
   func group(of controller: UIViewController?) -> UInt32? {
     navigation.first { $0.value === controller }?.key
+  }
+
+  // An undimmed sheet can leave the presenter or a lower sheet interactive.
+  func reorderView(_ layer: CALayer?) -> UIView? {
+    guard let layer else { return nil }
+    return navigation.values.first { nav in
+      guard let view = nav.viewIfLoaded, view.window != nil, !view.isHidden else { return false }
+      return sequence(first: layer, next: \.superlayer).contains(view.layer) && !isRetiring(nav)
+    }?.viewIfLoaded
   }
 
   /// The topmost visible window-attached modal view across active, retiring, and displaced chains.
@@ -203,26 +224,34 @@ import UIKit
   /// dismissal while shouldProceed() still holds.
   private func dismissWhenReady(
     _ nav: UINavigationController, animated: Bool,
-    attemptsLeft: Int = modalRetryLimit,
     shouldProceed: @escaping @MainActor () -> Bool,
-    beforeSyncDismiss: (@MainActor () -> Void)? = nil,
     afterDismiss: @escaping @MainActor () -> Void
   ) {
-    guard shouldProceed() else { return }
-    var finished = false
-    let finishOnce: @MainActor () -> Void = {
-      guard !finished else { return }
-      finished = true
-      afterDismiss()
+    // A late completion from a refused attempt can follow the retry.
+    var pending: (@MainActor () -> Void)? = afterDismiss
+    attemptDismissal(
+      nav, animated: animated, attemptsLeft: modalRetryLimit,
+      shouldProceed: { pending != nil && shouldProceed() }
+    ) {
+      let action = pending
+      pending = nil
+      action?()
     }
+  }
+
+  private func attemptDismissal(
+    _ nav: UINavigationController, animated: Bool, attemptsLeft: Int,
+    shouldProceed: @escaping @MainActor () -> Bool,
+    finishOnce: @escaping @MainActor () -> Void
+  ) {
+    guard shouldProceed() else { return }
     guard let presenter = nav.presentingViewController else { return finishOnce() }
     let chain = Array(sequence(first: nav as UIViewController, next: \.presentedViewController))
     let step: @MainActor (Int) -> Void = { [weak self, weak nav] left in
-      guard let self, let nav, !finished, shouldProceed() else { return }
-      guard nav.presentingViewController != nil else { return finishOnce() }
-      self.dismissWhenReady(
+      guard let self, let nav else { return }
+      self.attemptDismissal(
         nav, animated: animated, attemptsLeft: left, shouldProceed: shouldProceed,
-        beforeSyncDismiss: beforeSyncDismiss, afterDismiss: afterDismiss)
+        finishOnce: finishOnce)
     }
     func waitAndRetry(_ coordinator: UIViewControllerTransitionCoordinator?) {
       waitForTransitionRetry(
@@ -230,17 +259,14 @@ import UIKit
         operation: "modal dismissal transition",
         onExhausted: {
           guard let presenter = nav.presentingViewController else { return finishOnce() }
-          if !nav.isBeingDismissed { beforeSyncDismiss?() }
           presenter.dismiss(animated: false, completion: finishOnce)
           if nav.presentingViewController != nil { finishOnce() }
         },
         retry: { step(attemptsLeft - 1) })
     }
     if presenter.isBeingPresented || chain.contains(where: \.isBeingPresented) {
-      let coordinator =
-        chain.compactMap(\.transitionCoordinator).first ?? presenter.transitionCoordinator
-      waitAndRetry(coordinator)
-      return
+      return waitAndRetry(
+        chain.compactMap(\.transitionCoordinator).first ?? presenter.transitionCoordinator)
     }
     if nav.isBeingDismissed {
       waitAndRetry(nav.transitionCoordinator ?? presenter.transitionCoordinator)
@@ -250,9 +276,8 @@ import UIKit
       child.isBeingDismissed
         || (child.modalPresentationStyle == .fullScreen && retiring.contains { $0 === child })
     }) {
-      waitAndRetry(
+      return waitAndRetry(
         chain.dropFirst().compactMap(\.transitionCoordinator).first ?? nav.transitionCoordinator)
-      return
     }
     let visibleView =
       chain.last(where: { $0.viewIfLoaded?.window != nil })?.viewIfLoaded ?? nav.viewIfLoaded
@@ -268,14 +293,11 @@ import UIKit
       }
       withAnimationsEnabled(animate) { childPresenter.dismiss(animated: animate) { retrySelf() } }
       if !animate && fullScreen.presentingViewController == nil {
-        retrySelf()
-      } else if fullScreen.presentingViewController != nil && !fullScreen.isBeingDismissed {
-        waitAndRetry(
-          fullScreen.transitionCoordinator ?? childPresenter.transitionCoordinator)
+        return retrySelf()
       }
-      return
+      guard fullScreen.presentingViewController != nil, !fullScreen.isBeingDismissed else { return }
+      return waitAndRetry(fullScreen.transitionCoordinator ?? childPresenter.transitionCoordinator)
     }
-    if !animate { beforeSyncDismiss?() }
     // Dismissing through the presenter removes the group as well as its children.
     withAnimationsEnabled(animate) {
       presenter.dismiss(animated: animate) { finishOnce() }
@@ -292,6 +314,7 @@ import UIKit
     let active = Array(navigation.values) + retiring + displaced.map(\.nav)
     (navigation, outlets, order, reportedBounds) = ([:], [:], [], [:])
     (retiring, displaced) = ([], [])
+    heldSheetLayout = nil
     (boundsUpdatePending, pendingAnimated, needsEntryReconcile) = (false, false, false)
     dismissDetached(active)
   }
@@ -344,15 +367,6 @@ import UIKit
         shouldProceed: { [weak self, weak nav] in
           guard let self, let nav else { return false }
           return self.group(of: nav) == nil && self.retiring.contains { $0 === nav }
-        },
-        beforeSyncDismiss: { [weak self, weak nav] in
-          guard let self, let nav else { return }
-          let subtree = Set(
-            sequence(first: nav as UIViewController, next: \.presentedViewController)
-              .map(ObjectIdentifier.init))
-          for retired in self.retiring where subtree.contains(ObjectIdentifier(retired)) {
-            retired.setViewControllers([], animated: false)
-          }
         },
         afterDismiss: {
           clearRetired(nav)
@@ -437,6 +451,9 @@ import UIKit
       if index >= kept {
         guard let host, presentModal(nav, from: host, animated: animated, retry: retry) else {
           stalled = true
+          func keep(_ group: UInt32) {
+            if !next.contains(group), navigation[group] != nil { next.append(group) }
+          }
           if nav.presentingViewController == nil {
             if registered != nil {
               navigation.removeValue(forKey: item.group)
@@ -446,13 +463,8 @@ import UIKit
             }
             nav.setViewControllers([], animated: false)
           }
-          for group in shown[kept...] where !next.contains(group) && navigation[group] != nil {
-            next.append(group)
-          }
-          for group in desired[index...].map(\.group)
-          where !next.contains(group) && navigation[group] != nil {
-            next.append(group)
-          }
+          shown[kept...].forEach(keep)
+          desired[index...].map(\.group).forEach(keep)
           break
         }
       }
@@ -485,18 +497,13 @@ import UIKit
       DispatchQueue.main.asyncAfter(deadline: .now() + modalRetryDelay) { [weak nav] in
         guard isActive() else { return }
         if let nav, let active = nav.transitionCoordinator, ObjectIdentifier(active) == coordId {
-          pollFallback()
-          return
+          return pollFallback()
         }
-        let cancelled: Bool
-        if let nav, let toVC, nav.topViewController === toVC,
-          fromVC.map({ from in !nav.viewControllers.contains(where: { $0 === from }) }) ?? true
-        {
-          cancelled = false
-        } else {
-          cancelled = true
+        guard let nav, let toVC, nav.topViewController === toVC else {
+          return completion(true, fromVC, toVC)
         }
-        completion(cancelled, fromVC, toVC)
+        let cancelled = fromVC.map { from in nav.viewControllers.contains { $0 === from } }
+        completion(cancelled ?? false, fromVC, toVC)
       }
     }
     pollFallback()

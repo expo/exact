@@ -572,7 +572,7 @@ private class ReporterSession : AutoCloseable {
     }
 }
 
-private fun ExactModuleContext.reporter() = sessionResource(ReporterSession::class.java, ::ReporterSession)
+private fun ExactModuleContext.reporter() = service(ReporterSession::class.java, ::ReporterSession)
 
 suspend fun beginTrace(
     context: ExactModuleContext, name: String, operation: String, parent: ReportTrace?, remote: ReportParent?,

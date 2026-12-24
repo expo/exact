@@ -166,7 +166,7 @@ extension MotionHost: AppleKeyframeTracks {
   // UIKit can defer an animation added below a detached navigation page.
   // In that state neither animation(forKey:) nor removal sees it. Replace
   // the queued track before it can replay on the next occupant of the layer.
-  func removeKeyframe(_ key: String, view: UIView?, paintLayer: CALayer?) {
+  func removeKeyframe(_ key: String, view: UIView?, paintLayer: KeyframePaint) {
     func cancel(_ layer: CALayer) {
       if view?.window == nil, layer.animation(forKey: key) == nil,
         let (_, path) = Self.parseKeyframeKey(key)
@@ -179,7 +179,7 @@ extension MotionHost: AppleKeyframeTracks {
       }
     }
     if let view { cancel(view.layer) }
-    if let paintLayer { cancel(paintLayer) }
+    cancelKeyframePaint(paintLayer, key, cancel)
   }
 
   // Removing a replacement before the transaction commits lets the deferred
@@ -228,12 +228,13 @@ extension MotionHost: AppleKeyframeTracks {
     if oldPose.opacity != nil && newPose.opacity == nil {
       let restAlpha = restingAlpha(for: id, on: session)
       view?.alpha = restAlpha
-      paintLayer?.opacity = Float(restAlpha)
+      independentLayer(paintLayer, beside: view)?.opacity = Float(restAlpha)
+      keyframeShadows(session, id).forEach { $0.opacity = Float(restAlpha) }
     }
     if oldPose.hasTransform && !newPose.hasTransform {
       let base = baseTransform(for: id, on: session)
       view?.layer.transform = base
-      paintLayer?.transform = base
+      independentLayer(paintLayer, beside: view)?.transform = base
       syncBoxShadowTransformHook(session, id, base)
     }
     if oldPose.background != nil && newPose.background == nil,
@@ -253,12 +254,13 @@ extension MotionHost: AppleKeyframeTracks {
     if let op = pose.opacity {
       let clamped = min(max(CGFloat(op), 0), 1)
       view?.alpha = clamped
-      paintLayer?.opacity = Float(clamped)
+      independentLayer(paintLayer, beside: view)?.opacity = Float(clamped)
+      keyframeShadows(session, id).forEach { $0.opacity = Float(clamped) }
     }
     if pose.hasTransform {
       let t = makeTransform(for: pose, restTransform: restTransform)
       view?.layer.transform = t
-      paintLayer?.transform = t
+      independentLayer(paintLayer, beside: view)?.transform = t
       syncBoxShadowTransformHook(session, id, t)
     }
     if let bg = pose.background, let bgLayer = paintLayer ?? view?.layer {
@@ -274,30 +276,9 @@ extension MotionHost: AppleKeyframeTracks {
       for: pose, restTransform: restingTransform(for: id, size: size, on: session))
     withoutMotionActions {
       view?.layer.transform = t
-      paintLayer?.transform = t
+      independentLayer(paintLayer, beside: view)?.transform = t
       syncBoxShadowTransformHook(session, id, t)
     }
-  }
-
-  func animatePressProp(
-    on layer: CALayer,
-    keyPath: String,
-    key: String,
-    from: Any,
-    to: Any,
-    duration: CFTimeInterval,
-    timing: CAMediaTimingFunction
-  ) {
-    if duration <= 0 {
-      layer.removeAnimation(forKey: key)
-      return
-    }
-    let anim = CABasicAnimation(keyPath: keyPath)
-    anim.fromValue = from
-    anim.toValue = to
-    anim.duration = duration
-    anim.timingFunction = timing
-    layer.add(anim, forKey: key)
   }
 
   // Siblings added after touch-up share the control's animation clock.
@@ -553,7 +534,7 @@ extension MotionHost: AppleKeyframeTracks {
     ) {
       let key = "exact.keyframe.\(idx).\(path)"
       for (li, target) in targets.enumerated() {
-        let now = cachedNows ? (li == 0 ? now0 : (li == 1 ? now1 : nil)) : nil
+        let now = cachedNows ? (li == 0 ? now0 : siblingTime(li, now1)) : nil
         let (anim, commit) = makeAppleKeyframe(
           spec, path, times, values, timings, target, effectiveDelay, isExit, now: now)
         if commit && li == 0 {
@@ -574,7 +555,8 @@ extension MotionHost: AppleKeyframeTracks {
     if mask & MotionWire.propTranslate != 0,
       let tr = buildTrack(
         spec: spec, reverse: rev, resting: basis.transform.offset,
-        extract: { $0.translation(in: basis.size) })
+        extract: { $0.translation(in: basis.size) },
+        lerp: { a, b, t in CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t) })
     {
       let animX = tr.values.contains { $0.x != basis.transform.offset.x }
       let animY = tr.values.contains { $0.y != basis.transform.offset.y } || !animX
@@ -605,11 +587,13 @@ extension MotionHost: AppleKeyframeTracks {
     }
     if mask & MotionWire.propBackground != 0,
       let tr = buildTrack(
-        spec: spec, reverse: rev, resting: restingBg ?? UIColor.clear.cgColor,
-        extract: { $0.background.map { packedCGColor(isDark ? $0.1 : $0.0) } })
+        spec: spec, reverse: rev,
+        resting: (isDark ? basis.background?.1 : basis.background?.0) ?? 0,
+        extract: { $0.background.map { isDark ? $0.1 : $0.0 } }, lerp: Self.lerpPackedRGBA)
     {
       attach(
-        "backgroundColor", times: tr.times, values: tr.values, timings: tr.timings,
+        "backgroundColor", times: tr.times, values: tr.values.map(packedCGColor),
+        timings: tr.timings,
         to: [bgLayer], cachedNows: layers.first === bgLayer)
     }
 
@@ -730,4 +714,8 @@ extension MotionHost: AppleKeyframeTracks {
     guard let p: ExactScenePaint = session.snapshot?.row(id, .paint) else { return nil }
     return resolvePackedColor(p.background_light, p.background_dark, for: view, on: session).cgColor
   }
+}
+
+@_transparent func independentLayer(_ paint: CALayer?, beside _: (some UIView)?) -> CALayer? {
+  paint
 }

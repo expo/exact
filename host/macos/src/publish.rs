@@ -1,5 +1,6 @@
 //! Publish prepared artifacts only after every requested signature and ticket passes.
 use super::{prebuilt::digest, BuildError, SigningConflict::*};
+use exact_apple_tool::reject_if;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -9,22 +10,21 @@ pub(super) fn template_workspace(
     workspace: &Path,
     output: &Path,
 ) -> Result<(PathBuf, PathBuf, fs::File), String> {
-    if let Some(root) = shared_root(workspace, output) {
-        if let Ok(shared) = locked_work(root.join("dynamic")) {
-            return Ok(shared);
-        }
-    }
-    locked_work(output.to_owned())
+    shared_root(workspace, output)
+        .and_then(|root| locked_work(root.join("dynamic")).ok())
+        .map_or_else(|| locked_work(output.to_owned()), Ok)
 }
 
-fn locked_work(root: PathBuf) -> Result<(PathBuf, PathBuf, fs::File), String> {
+pub(super) fn locked_work(root: PathBuf) -> Result<(PathBuf, PathBuf, fs::File), String> {
     let work = super::compiler_work_dir(&root)?;
+    let path = work.join(".mac-build.lock");
+    let failed = |e| format!("lock {}: {e}", path.display());
     let lock = fs::File::options()
         .create(true)
         .append(true)
-        .open(work.join(".mac-build.lock"))
-        .map_err(|e| format!("open build lock in {}: {e}", work.display()))?;
-    lock.lock().map_err(|e| e.to_string())?;
+        .open(&path)
+        .map_err(failed)?;
+    exact_native_cache::hold(&lock, &path).map_err(failed)?;
     Ok((root, work, lock))
 }
 
@@ -60,17 +60,16 @@ pub(super) fn native_workspace(
 }
 
 pub(super) fn directory_bytes(path: &Path) -> std::io::Result<u64> {
-    let mut total = 0;
-    for entry in fs::read_dir(path)? {
+    fs::read_dir(path)?.try_fold(0, |total, entry| {
         let entry = entry?;
         let meta = entry.metadata()?;
-        if meta.is_dir() {
-            total += directory_bytes(&entry.path())?;
+        let bytes = if meta.is_dir() {
+            directory_bytes(&entry.path())?
         } else {
-            total += meta.len();
-        }
-    }
-    Ok(total)
+            meta.len()
+        };
+        Ok(total + bytes)
+    })
 }
 
 pub(super) fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
@@ -140,9 +139,7 @@ pub(super) fn check_signing_input(
         (Ok(p), _) if p.is_file() => Plist("its digest record is invalid or unreadable"),
         _ => Plist("it cannot verify a regular plist file"),
     };
-    if external {
-        return Err(BuildError::EntitlementsConflict(prior, conflict));
-    }
+    reject_if!(external => BuildError::EntitlementsConflict(prior, conflict));
     Ok(None)
 }
 
@@ -153,10 +150,8 @@ pub(super) fn publish(
     let mut artifacts = artifacts.to_vec();
     let mut obsolete = None;
     let (work, receipt);
-    if let Some(&(app, out)) = artifacts
-        .iter()
-        .find(|(p, _)| p.extension().is_some_and(|ext| ext == "app"))
-    {
+    let app_bundle = |p: &Path| p.extension().is_some_and(|ext| ext == "app");
+    if let Some(&(app, out)) = artifacts.iter().find(|(p, _)| app_bundle(p)) {
         let file = signing_input(app);
         let external = artifacts.iter().any(|(path, _)| *path == file);
         let prior = out.join(file.file_name().unwrap());
@@ -174,11 +169,9 @@ pub(super) fn publish(
         if to.ends_with(super::prebuilt::DIRECTORY) {
             for entry in fs::read_dir(to).map_err(|e| e.to_string())? {
                 let entry = entry.map_err(|e| e.to_string())?;
-                if !entry.file_type().map_err(|e| e.to_string())?.is_file()
-                    || !matches!(entry.file_name().to_str(), Some("host.json" | "host.a"))
-                {
-                    return Err(format!("preserving unrelated files in {}", to.display()));
-                }
+                reject_if!(!entry.file_type().map_err(|e| e.to_string())?.is_file()
+                    || !matches!(entry.file_name().to_str(), Some("host.json" | "host.a")) =>
+                    "preserving unrelated files in {}", to.display());
             }
         }
         Ok(())

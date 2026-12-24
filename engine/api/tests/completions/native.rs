@@ -110,6 +110,9 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::Contextmenu
             | NativeEvent::ControlInput
             | NativeEvent::ControlChange
+            | NativeEvent::FileCancel
+            | NativeEvent::MarkedInput
+            | NativeEvent::CompositionEnd
             | NativeEvent::Load
             | NativeEvent::ImageError
             | NativeEvent::Message
@@ -118,6 +121,7 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::RangeReplacement
             | NativeEvent::IntrinsicSize
             | NativeEvent::Submit
+            | NativeEvent::Paste
             | NativeEvent::PointerDown
             | NativeEvent::PointerMove
             | NativeEvent::PointerUp
@@ -131,7 +135,13 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::LocalOver
             | NativeEvent::LocalLeave
             | NativeEvent::Refresh
-            | NativeEvent::ScrollDragStart => continue,
+            | NativeEvent::ScrollDragStart
+            | NativeEvent::Play
+            | NativeEvent::Pause
+            | NativeEvent::Ended
+            | NativeEvent::MediaError
+            | NativeEvent::TimeUpdate
+            | NativeEvent::DurationChange => continue,
             NativeEvent::Activate | NativeEvent::Navigate => ("action", "start"),
             NativeEvent::Close | NativeEvent::RequestClose => ("dialog", "start"),
             NativeEvent::Focus => ("field", "focused"),

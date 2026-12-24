@@ -9,6 +9,32 @@ fn expected(test: &TestDecl) -> Result<(&str, &str, Option<Body>), String> {
 }
 
 #[test]
+fn a_timer_requesting_a_native_edit_cannot_earn_a_held_claim() {
+    let dir = crate::replay::Dir(crate::replay::fresh().unwrap());
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  action replace:
+    setRangeText("draft", "New")
+  task change when true:
+    after(20, replace)
+  view:
+    input aria-label="Draft" id="draft" testId="draft"
+"#,
+    )
+    .unwrap();
+    let tests =
+        contract::tests("test \"replace\"\n  clock +20\n  expect tree has \"draft\"\n").unwrap();
+    let carrier = exact_session::built_carrier();
+    let app = super::TestApp::new(&dir.0, &carrier);
+    let claim = super::check(&tests[0], app, false, &super::Journal::default());
+    let super::Outcome::Unknown { obligation } = claim.outcome() else {
+        panic!("{claim}");
+    };
+    assert!(obligation.contains("line 2") && obligation.contains("setRangeText"), "{claim}");
+}
+
+#[test]
 fn enter_replays_the_named_field_only_as_a_complete_key() {
     use exact_session::api::Input;
     let input = Input::Enter { target: "search title".into() };
@@ -120,4 +146,150 @@ test "get null"
     assert!(!matches_request(method, url, None, &get(b"{}".to_vec())).unwrap());
     let (method, url, body) = expected(&tests[1]).unwrap();
     assert!(matches_request(method, url, body.as_ref(), &get(vec![])).unwrap());
+}
+
+#[test]
+fn seeded_unavailable_pointer_and_scroll_targets_replay_as_false() {
+    let dir = crate::replay::Dir(crate::replay::fresh().unwrap());
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  state visible = true
+  action hide(e: PointerEvent):
+    visible = false
+  view:
+    column:
+      view testId="disabled" disabled=true pointerdown=hide
+      text "Hidden" testId="hidden" display="none"
+      if visible:
+        view testId="retired" pointerdown=hide
+"#,
+    )
+    .unwrap();
+    let tests = contract::tests(
+        r#"test "disabled":
+  tap "disabled" drag 0 -80
+test "retired":
+  tap "retired" drag 0 -80
+test "hidden":
+  scroll "hidden"
+test "missing":
+  scroll "missing"
+"#,
+    )
+    .unwrap();
+    let carrier = exact_session::built_carrier();
+    let app = super::TestApp::new(&dir.0, &carrier);
+    for test in tests {
+        let claim = super::check(&test, app, false, &super::Journal::default());
+        assert!(matches!(claim.outcome(), super::Outcome::False { .. }), "{claim}");
+    }
+}
+
+#[test]
+fn burst_replays_a_stale_focus_copy_before_the_typescript_answer() {
+    let dir = crate::replay::Dir(crate::replay::fresh().unwrap());
+    let source = include_str!("../../tests/fixtures/burst/app.contract");
+    std::fs::write(dir.0.join("app.contract"), source.replace("&& current", "&& copied")).unwrap();
+    std::fs::write(dir.0.join("app.ts"), "export function leave(): boolean { return true; }")
+        .unwrap();
+    let tests = contract::tests(
+        r#"test "stale"
+  burst
+    type "search" key "Escape"
+    type "list" key "j"
+  expect no requests
+  expect state copied == true
+  expect state selected == 1
+"#,
+    )
+    .unwrap();
+    let carrier = exact_session::built_carrier();
+    let app = super::TestApp::new(&dir.0, &carrier);
+    let claim = super::check(&tests[0], app, false, &super::Journal::default());
+    let super::Outcome::False { counterexample, .. } = claim.outcome() else {
+        panic!("{claim}");
+    };
+    assert_eq!(claim.detail(), "state selected: expected == 1, got 0");
+    assert_eq!(
+        serde_json::json!(counterexample)["inputs"],
+        serde_json::json!([
+            "open /",
+            "key search \"Escape\"",
+            "key list \"j\"",
+            "deliver 1 called"
+        ])
+    );
+}
+
+#[test]
+fn burst_keys_need_a_handler_to_support_request_claims() {
+    let key = super::Input::Key { target: "list".into(), key: "j".into() };
+    assert!(super::require_handler(&key, &super::Handler::Absent).is_err());
+}
+
+#[test]
+fn request_assertions_accept_repeated_values_only_on_wired_controls() {
+    let dir = crate::replay::Dir(crate::replay::fresh().unwrap());
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  state level = 40
+  state color = "red"
+  action adjust(value: number):
+    level = value
+  action choose(value: string):
+    color = value
+  view:
+    column:
+      input type="range" value=level step=5 input=adjust aria-label="Volume" testId="volume"
+      input type="radio" value="red" checked=(color == "red") change=choose aria-label="Red" testId="red"
+      input aria-label="Title" testId="title"
+"#,
+    )
+    .unwrap();
+    let tests = contract::tests(
+        r#"test "unchanged":
+  type "volume" "42"
+  tap "red"
+  expect no requests
+test "focus only":
+  tap "title"
+  expect no requests
+"#,
+    )
+    .unwrap();
+    let carrier = exact_session::built_carrier();
+    let app = super::TestApp::new(&dir.0, &carrier);
+    let check = |test| super::check(test, app, false, &super::Journal::default());
+    let repeated = check(&tests[0]);
+    let focus = check(&tests[1]);
+    assert!(matches!(repeated.outcome(), super::Outcome::Held { .. }), "{repeated}");
+    let super::Outcome::Unknown { obligation } = focus.outcome() else {
+        panic!("{focus}");
+    };
+    assert!(obligation.contains("press title did not run its input handler"), "{focus}");
+}
+
+#[test]
+fn a_touch_reaches_an_action_that_reads_the_character_under_it() {
+    let dir = crate::replay::Dir(crate::replay::fresh().unwrap());
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  state start = 0
+  action inspect(e: PointerEvent):
+    start = e.characterRange?.start ?? -1
+  view:
+    text "生" testId="word" pointerdown=inspect
+"#,
+    )
+    .unwrap();
+    let tests =
+        contract::tests("test \"touch\":\n  tap \"word\" drag 0 -80\n  expect state start == -1\n")
+            .unwrap();
+    let carrier = exact_session::built_carrier();
+    let app = super::TestApp::new(&dir.0, &carrier);
+    let claim = super::check(&tests[0], app, false, &super::Journal::default());
+    assert!(matches!(claim.outcome(), super::Outcome::Held { .. }), "{claim}");
 }

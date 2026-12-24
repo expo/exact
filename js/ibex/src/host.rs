@@ -531,6 +531,8 @@ fn make_subtle_digest_cb() -> CapCallback {
             Sha::Sha384
         } else if alg_str.eq_ignore_ascii_case("SHA-512") {
             Sha::Sha512
+        } else if alg_str.eq_ignore_ascii_case("SHA-1") {
+            Sha::Sha1
         } else {
             let err_msg = format!(
                 "unsupported digest algorithm: {}",
@@ -574,7 +576,11 @@ pub(crate) fn prelude_callbacks(
         [
             make_get_random_values_cb(state.clone()),
             make_random_uuid_cb(state.clone()),
-            make_subtle_digest_cb(),
+            if exact_plan::IBEX_DIGEST {
+                make_subtle_digest_cb()
+            } else {
+                deny()
+            },
         ]
     } else {
         [deny(), deny(), deny()]
@@ -674,5 +680,11 @@ pub(crate) fn install_prelude_globals(
     // cannot bypass the 64 KiB capped `console` sink or write directly to host stdout.
     scope.vm().delete_global("print");
     scope.vm().print_sink = Some(Box::new(|_| {}));
+    exact_plan::link_ibex_url! {
+        crate::web_events::url::install(scope.vm()).map_err(|_| VmError::OutOfMemory)?;
+    }
+    exact_plan::link_ibex_normalize! {
+        ibex_vm::web_apis::normalize::install(scope.vm()).map_err(|_| VmError::OutOfMemory)?;
+    }
     Ok(slots)
 }

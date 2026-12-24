@@ -6,7 +6,8 @@ mod common;
 
 use common::*;
 use exact_game_native::{Display, Event, Next, Note, Seed, Side, World, VIEW};
-use exact_gpu_device::{Command as Do, Frame, Handle, Kind, PresentTarget, SurfaceId};
+use exact_gpu_device::SurfaceId;
+use exact_gpu_device::{Command as Do, Frame, Handle, Kind, PresentTarget, Presentation};
 use exact_gpu_wgpu::Presented;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
@@ -281,6 +282,7 @@ enum Acquire {
 fn on_panel(
     args: DriftArgs,
     acquires: &[Presented],
+    presents: &[(Presented, Presentation)],
     seed: Option<Seed>,
 ) -> Result<(Board, exact_game_native::Summary, u64), String> {
     let (gpu, board, notes, surfaces) = panel(0u32, seed);
@@ -288,6 +290,11 @@ fn on_panel(
     let period = Duration::from_millis(20);
     board.lock().unwrap().vsync = Some((time.now.clone(), period));
     board.lock().unwrap().acquires.extend(acquires);
+    for (outcome, answer) in presents.iter().cloned() {
+        let mut board = board.lock().unwrap();
+        board.outcomes.push_back(outcome);
+        board.answers.push_back(answer);
+    }
     let main = Main::new(time, (notes, surfaces), || 1);
     let renews = main.renews.clone();
     let options = drift(args);
@@ -329,7 +336,7 @@ fn acquires(case: Acquire, seed: Option<Seed>) -> Check {
             vec![Shown, Lost],
         ),
     };
-    let (board, summary, asked) = on_panel(args, &outcomes, seed)?;
+    let (board, summary, asked) = on_panel(args, &outcomes, &[], seed)?;
     ensure!(
         board.unheld == 0 && board.acquires.is_empty(),
         "{case:?}: {} presents acquired their own texture",
@@ -422,6 +429,38 @@ fn seeded_ticks_skipped_at_a_failed_acquire_are_refused() {
     );
 }
 
+// The fourth reply overtakes the third. Other replies arrive with a device
+// loss and after the last turn. Submission six has no accepted frame.
+#[test]
+fn a_timing_run_gives_each_frame_the_answer_to_its_own_present() -> Check {
+    use Presentation::{NotReported, PresentSkipped, Presented as At};
+    let mut acquires = vec![Presented::Shown; 12];
+    (acquires[4], acquires[8]) = (Presented::Again, Presented::Device);
+    let mut presents: Vec<_> = (1..=100).map(|at| (Presented::Shown, At { at })).collect();
+    (presents[0].1, presents[2].1) = (NotReported, PresentSkipped);
+    presents[3].1 = NotReported;
+    presents[5].0 = Presented::Again;
+    let (board, summary, _) = on_panel(DriftArgs::default(), &acquires, &presents, None)?;
+    accounted(&summary)?;
+    ensure!(
+        board.restores == 1
+            && skipped(&summary, "no texture acquired") == 1
+            && skipped(&summary, "not shown") == 1,
+        "the run lost {} devices and missed {:?}",
+        board.restores,
+        summary.skipped
+    );
+    ensure!(summary.frames > 12, "{} frames", summary.frames);
+    let told: Vec<_> = summary.times.iter().map(|t| t.outcome.clone()).collect();
+    presents.remove(5);
+    let wanted = presents.into_iter().map(|p| Some(p.1)).take(told.len());
+    ensure!(
+        told == wanted.collect::<Vec<_>>(),
+        "the frames were told {told:?}"
+    );
+    Ok(())
+}
+
 // A held run in a window draws again, after a present to a lost surface, only
 // once the surface made again has come, and its held ticks wait for it; it gives
 // up at a deadline on its own time, not after a count of tries.
@@ -477,4 +516,86 @@ fn seeded_a_held_run_that_draws_before_its_surface_comes_is_refused() {
         held_window(Some(Duration::from_millis(30)), seed).map(drop),
         "a surface being replaced",
     );
+}
+
+#[test]
+fn held_gpu_timings_follow_submissions_across_draws_and_captures() {
+    use exact_game_native::held::{self, Measurement::*};
+    use exact_gpu_device::{Reply, ReplyBody, SubmissionId};
+
+    let script = scratch("timings.script");
+    std::fs::write(&script, "0 draw 0.5\n".repeat(128)).unwrap();
+    let sample = |generation, id, pass, nanos| Reply {
+        generation,
+        submission: SubmissionId(id),
+        body: ReplyBody::PassTime { pass, nanos },
+    };
+    let run = |timed, replies| {
+        let (gpu, board, _notes, _surfaces) = panel((), None);
+        board.lock().unwrap().pass_times = replies;
+        let mut command = common::held(2);
+        command.size = Some([1.0, 1.0]);
+        command.input = Some(script.clone());
+        command.report = Some(script.with_extension("json"));
+        command.gpu_timings = timed;
+        #[cfg(debug_assertions)]
+        {
+            command.capture_at = vec![1, 2];
+        }
+        let (_send, events) = mpsc::channel();
+        let (_, drawn) = held::run_on(
+            &drift(DriftArgs::default()),
+            &command,
+            Some((Box::new(gpu), &events)),
+            &mut std::time::Instant::now(),
+        )
+        .unwrap();
+        let captures = if cfg!(debug_assertions) { 2 } else { 1 };
+        assert_eq!(board.lock().unwrap().readbacks, captures);
+        assert_eq!(drawn.frames.len(), 129);
+        #[cfg(debug_assertions)]
+        if timed {
+            let first =
+                std::fs::read_to_string(command.report.unwrap().with_added_extension("1")).unwrap();
+            assert_eq!(first.matches("\"gpu_timings\"").count(), 129);
+            assert!(first.contains("\"submission\":129,"));
+        }
+        drawn
+    };
+    let plain = run(false, None);
+    assert!(!held::json(&plain).contains("gpu_timings"));
+    let unsupported = run(true, None);
+    assert!(held::json(&unsupported).contains(r#""nanos":null,"status":"unsupported""#));
+    let drawn = run(
+        true,
+        Some(vec![
+            sample(1, 128, 0, Some(0)),
+            sample(2, 1, 0, Some(999)),
+            sample(1, 1, 1, Some(999)),
+            sample(1, 2, 0, None),
+            sample(1, 1, 0, Some(42)),
+            sample(1, 129, 0, Some(17)),
+        ]),
+    );
+    assert_eq!(drawn.frames, plain.frames);
+    assert_eq!(drawn.hash, plain.hash);
+    assert_eq!(drawn.picture, plain.picture);
+    let json = held::json(&drawn);
+    assert!(json.contains(r#""pass":0,"name":"color","nanos":42"#));
+    assert!(json.contains(r#""nanos":null,"status":"unavailable""#));
+    assert!(json.contains(r#""nanos":null,"status":"missing""#));
+    #[cfg(debug_assertions)]
+    std::fs::remove_file(script.with_extension("json.1")).unwrap();
+    std::fs::remove_file(&script).unwrap();
+    std::fs::remove_dir(script.parent().unwrap()).unwrap();
+    let times = drawn.gpu_timings.unwrap();
+    assert_eq!(times[0].passes[0].1, Nanos(42));
+    assert_eq!(times[1].passes[0].1, Unavailable);
+    assert_eq!(times[2].passes[0].1, Missing);
+    assert_eq!(times[127].passes[0].1, Nanos(0));
+    #[cfg(debug_assertions)]
+    {
+        assert_eq!(times[128].submission, 130);
+        assert_eq!(times[128].passes[0].1, Missing);
+    }
 }

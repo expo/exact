@@ -89,12 +89,14 @@ internal class ExactPresentationGate {
 
     fun cancelPermission(code: Int): Boolean = permission != null && take(code, permission)
 
-    fun release(ticket: Long): Boolean {
+    fun release(ticket: Long, finish: (Int) -> Unit): Boolean {
         if (owner != ticket || owner == 0L) return false
+        val activity = if (permission == null) pending else 0
         owner = 0
         buffered = null
         pending = 0
         permission = null
+        if (activity != 0) finish(activity)
         return true
     }
 }
@@ -524,18 +526,19 @@ class ExactModuleContext internal constructor(
     }
 
     private val cleanup = ArrayList<() -> Unit>()
-    private var resources: MutableMap<Class<*>, AutoCloseable>? = null
+    private var services: MutableMap<Class<*>, AutoCloseable>? = null
 
-    /** one resource per class and session. keep construction short and close on retirement. */
-    fun <T : AutoCloseable> sessionResource(type: Class<T>, create: () -> T): T {
+    /** Share a provider between calls and streams until the session closes. */
+    fun <T : AutoCloseable> service(type: Class<T>, create: () -> T): T {
         val owner = session ?: this
         synchronized(owner.cleanup) {
-            check(!closed && !owner.closed) { "Module context retired" }
-            val entries = owner.resources ?: HashMap<Class<*>, AutoCloseable>().also { owner.resources = it }
-            val value = entries.getOrPut(type) {
+            check(!closed && !owner.closed)
+            val map = owner.services ?: HashMap<Class<*>, AutoCloseable>().also { owner.services = it }
+            val service = map.getOrPut(type) {
                 create().also { owner.cleanup.add(it::close) }
             }
-            return checkNotNull(type.cast(value))
+            check(!closed) { "Call retired" }
+            return checkNotNull(type.cast(service))
         }
     }
 
@@ -550,10 +553,16 @@ class ExactModuleContext internal constructor(
         stop()
     }
 
+    internal fun retire() {
+        // A queued SDK callback can run before main reaches the cleanup work.
+        contextRef = null
+        postMain { close() }
+    }
+
     internal fun close() {
         val stops = synchronized(cleanup) {
             closed = true
-            resources = null
+            services = null
             cleanup.toList().also { cleanup.clear() }
         }
         finishSamples()

@@ -232,7 +232,7 @@ import Foundation
 import UIKit
 
 typealias LaunchAppDelegate = UIResponder
-typealias LaunchScreen = UIViewController
+typealias WindowScreen = UIViewController
 func prepareAppTransport(_ screen: ScreenController) {}
 func installAppTransport(_ screen: ScreenController, _ view: SessionView) {}
 func observeLaunchForeground(_ screen: ScreenController) {}
@@ -321,9 +321,6 @@ struct ProbeEntry {
 @MainActor func usesOwnerRegions(_ view: SessionView) -> Bool { true }
 @MainActor func acceptsOwner(_ view: SessionView, _ route: UInt32) -> Bool { route == 1 }
 func bindLinkDestination(_: SessionView, _: UIView) {}
-@MainActor func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView) {
-  if let c = content as? SceneContent { view.scheduleOwnerReport(c) }
-}
 @MainActor func refreshScrollTerms(_ view: SessionView, within owner: UIView? = nil) {
   view.refreshes += 1
   view.onOwnerRefresh?(probe_owner().safe_area.top)
@@ -355,8 +352,8 @@ struct ReorderClearance: Equatable { let edges: UIEdgeInsets }
 final class SessionView: UIView {
   var modals = ProbeSheets()
   var installing = false
+  var postedPops: [ObjectIdentifier: ObjectIdentifier] = [:]
   weak var pendingPushOwner: UIViewController?
-  func isPushing(_: UIViewController) -> Bool { false }
   var observed: CGRect?
   var scrollInsets = ViewportScrollInsets()
   var policy: ViewportScrollInsets.Policy?
@@ -384,8 +381,10 @@ final class SessionView: UIView {
   var rotatingFrom: CGSize?
   var applyingFieldRevision = false
   var viewportInsets = UIEdgeInsets.zero
+  var resizingWindow = false
   var viewportUpdatePending = false
-  var acknowledgement: UInt64?
+  var acknowledgement: CFRunLoopObserver?
+  var acknowledgeViewport: SceneAckHandler?
   var restoredPlacements: [CGSize] = []
   var contentRect: CGRect { bounds }
   var queries: [UInt32] = []
@@ -402,7 +401,6 @@ final class SessionView: UIView {
   }
   required init?(coder: NSCoder) { fatalError("unused") }
   deinit { session?.deallocate() }
-  func resize(_ frame: CGRect) -> Bool { true }
   func open(_ location: String, launching: Bool = false) {}
   func dispose() {}
   func exportWindowRestorationActivity() -> NSUserActivity? { nil }
@@ -657,14 +655,14 @@ struct FoldHostProbeMain {
     view.frame.size.height = 441
     view.scheduleViewportUpdate()
     view.applyingFieldRevision = true
-    view.publishPendingViewport(forKeyboard: true)
+    view.publishKeyboardResize()
     check(view.viewportUpdatePending, "resize lost during an edit")
     view.applyingFieldRevision = false
-    view.publishPendingViewport(forKeyboard: true)
+    view.publishKeyboardResize()
     check(probe_last_sample().height == 441 && !view.viewportUpdatePending, "delayed keyboard viewport")
     view.frame.size = CGSize(width: 950, height: 486)
     view.scheduleViewportUpdate()
-    view.publishPendingViewport(forKeyboard: true)
+    view.publishKeyboardResize()
     check(probe_last_sample().width == 951 && view.viewportUpdatePending, "published a transient width")
     view.frame = original
     view.publishPendingViewport()
@@ -755,6 +753,7 @@ struct FoldHostProbeMain {
     check(probe_owner_calls() == beforeNext + 2 && probe_owner().safe_area.top == 106,
       "expected two owner reports ending at 106, got \(probe_owner_calls() - beforeNext) at \(probe_owner().safe_area.top)")
 
+    returningPage()
     sheetInsets()
 
     let other = SceneContent(frame: CGRect(x:0,y:0,width:220,height:500))
@@ -767,12 +766,13 @@ struct FoldHostProbeMain {
     other.layoutIfNeeded()
     other.host = view
     let paired = probe_owner_calls()
+    let secondaryBefore = probe_second_calls()
     content.layoutSubviews()
     other.layoutSubviews()
     content.safeAreaInsetsDidChange()
     other.safeAreaInsetsDidChange()
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
-    check(probe_owner_calls() == paired + 1 && probe_second_calls() == 1,
+    check(probe_owner_calls() == paired + 1 && probe_second_calls() == secondaryBefore + 1,
       "one pane displaced another pane's report")
     other.host = nil
     other.removeFromSuperview()
@@ -1180,6 +1180,7 @@ struct FoldHostProbeMain {
     check(view.scrollInsets.applied.isEmpty && view.scrollInsets.routes.isEmpty,
       "outgoing list left a contribution on a reusable id")
     rotatingOwner()
+    keyboardPages()
     unchangedPlacement()
     movingScrollGroup()
     movingUnreportedGroup()
@@ -1206,9 +1207,9 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
             "final class AppDelegate",
             1,
         );
-    let fold_src = fs::read_to_string(root.join("apple/swift/FoldHost.swift")).unwrap();
+    let fold_src = fs::read_to_string(root.join("apple/fold/FoldHost.swift")).unwrap();
     let vp_src = fs::read_to_string(root.join("apple/swift/Viewport.swift")).unwrap();
-    let search = include_str!("../../swift/HeaderSearch.swift")
+    let search = include_str!("../../search/HeaderSearch.swift")
         .split_once("\n#if SCROLL && VIEWPORT\n")
         .unwrap()
         .1
@@ -1230,23 +1231,24 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
             .find("extension SessionView: UIScrollViewDelegate")
             .unwrap()];
     let hooks = include_str!("../src/build/window_hooks.rs");
-    let clip = &hooks[hooks.find("@MainActor func stripBacking").unwrap()
-        ..hooks.find("@MainActor func scrollPaddingHook").unwrap()];
+    let clip = &hooks[hooks.find("@MainActor func stripBacking").unwrap()..];
+    let clip = clip.split_once("\n\"#").unwrap().0;
     let completion = &reports[..reports.find("struct ScrollReport").unwrap()];
     let axis =
-        format!("typealias ReportingScrollBase = UIScrollView\ntypealias SceneContentBase = UIView\n{completion}\n{clip}\n{axis}");
+        format!("typealias ReportingScrollBase = UIScrollView\n\n{completion}\n{clip}\n{axis}");
     let backing = axis.replace("stripClipWidth(s as UIView, port.width)", "port.width");
     assert_ne!(backing, axis);
     let sheets = include_str!("navigation/SheetInsets.swift");
     let title = include_str!("navigation/TitleMotion.swift");
     let chain = concat!(
+        include_str!("navigation/BackTransition.swift"),
         include_str!("navigation/NativeChain.swift"),
-        include_str!("../../swift/KeyboardEdges.swift"),
+        include_str!("../../keyboard/KeyboardEdges.swift"),
         include_str!("../../swift/ScrollGeometry.swift"),
     );
     let anim = include_str!("navigation/FoldLayoutAnimation.swift");
-    let (geometry, _) = include_str!("../../swift/GestureBridge.swift")
-        .split_once("@MainActor\nprivate func resizeHeightDrag")
+    let (geometry, _) = include_str!("../../motion/ReorderGesture.swift")
+        .split_once("@MainActor\nclass ReorderGrip")
         .unwrap();
 
     let tmp = tempfile::tempdir().unwrap();
@@ -1269,7 +1271,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     let source = exact_apple_tool::build::fold_sdk_source(&sdk).unwrap();
     let hinge = source.ends_with("FoldHinge.swift");
     let sidebar = if hinge {
-        include_str!("../../swift/TabSidebar.swift")
+        include_str!("../../panes/TabSidebar.swift")
     } else {
         ""
     };
@@ -1290,7 +1292,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
                 &owner_path,
                 &root.join("apple/swift/SessionChain.swift"),
                 &root.join("apple/swift/NativeChain.swift"),
-                &root.join("apple/swift/AdjacentBar.swift"),
+                &root.join("apple/panes/AdjacentBar.swift"),
                 &root.join("apple/swift/ViewGeometry.swift"),
                 &root.join("apple/swift/ViewMargins.swift"),
                 &root.join("apple/swift/ControllerMargins.swift"),
@@ -1334,7 +1336,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     );
     let clipped_bin = viewport_seed(
         "clipped_strip",
-        "let sides = stripSides(port, lists)",
+        "let sides = stripSides(port, lists, page)",
         "let sides = UIEdgeInsets.zero",
     );
     let late_bin = viewport_seed("late_strip", "rememberStripReader(.init(self))", "");
@@ -1352,8 +1354,8 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     let cards = viewport_seed("cards", "position.right = false", "position.right = true");
     let follow_bin = viewport_seed(
         "follow_rows",
-        "position.bottom = false",
-        "position.bottom = true",
+        "if position.bottom && scroll.contentSize.height > height",
+        "if false && scroll.contentSize.height > height",
     );
     let stale_bin = viewport_seed(
         "stale_origin",
@@ -1466,7 +1468,7 @@ fn configured_hatched_buttons_stay_stable_across_fold_and_reversal() {
     let triple = sim_target();
     let tmp = tempfile::tempdir().unwrap();
     let _stubs_o = fold_seeds::prepare_fold_bridge(tmp.path(), &root, &sdk, &triple);
-    let fold_path = root.join("apple/swift/FoldHost.swift");
+    let fold_path = root.join("apple/fold/FoldHost.swift");
     let (probe_bin, seeds) =
         fold_seeds::compile_button_hatch_fold_probe(tmp.path(), &root, &sdk, &triple, &fold_path);
 
