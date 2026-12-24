@@ -392,8 +392,6 @@ pub unsafe extern "C" fn exact_app_modules_live(raw: *mut c_void, ticket: u64) -
     })
 }
 
-// Settle after a refused sample too when a timer due before it ran. A nested call
-// can complete without moving the engine. The answer says only what was accepted.
 unsafe fn update_modules(
     raw: *mut c_void,
     update: impl FnOnce(&mut Pending<Ticket>, &mut CoreEngine) -> bool,
@@ -402,12 +400,9 @@ unsafe fn update_modules(
     let settle = session.settler();
     let_or_return!(Some(pending) = session.modules.as_mut() => false);
     let_or_return!(Some(loaded) = session.engine.as_mut() => false);
-    let before = loaded.engine.next_turn_index();
-    let accepted = update(pending, &mut loaded.engine);
-    if accepted || before != loaded.engine.next_turn_index() {
-        settle(loaded);
-    }
-    accepted
+    return_if!(!update(pending, &mut loaded.engine) => false);
+    settle(loaded);
+    true
 }
 
 /// # Safety
@@ -423,19 +418,25 @@ pub unsafe extern "C" fn exact_app_modules_retire(raw: *mut c_void, ticket: u64)
 
 /// # Safety
 /// The caller exclusively owns this live session. The sample bytes remain
-/// readable until return and the provider does not reenter the engine.
+/// readable until return. The provider supplies a writable flag and does not reenter.
 #[no_mangle]
 pub unsafe extern "C" fn exact_app_modules_publish(
     raw: *mut c_void,
     ticket: u64,
     bytes: *const u8,
     length: usize,
+    needs_take: &mut bool,
 ) -> bool {
-    update_modules(raw, |pending, engine| {
-        !bytes.is_null()
+    let mut accepted = false;
+    *needs_take = update_modules(raw, |pending, engine| {
+        // A sample can commit without a turn. A timer can record a turn and cancel the sample.
+        let before = engine.next_turn_index();
+        accepted = !bytes.is_null()
             && pending.publish(engine, ticket, std::slice::from_raw_parts(bytes, length))
-                == Verdict::Accepted
-    })
+                == Verdict::Accepted;
+        accepted || before != engine.next_turn_index()
+    });
+    accepted
 }
 
 /// # Safety

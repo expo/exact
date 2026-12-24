@@ -374,6 +374,8 @@ fn live_samples_commit_in_order_and_retirement_revokes_the_producer() {
 component App:
   state shown = true
   resource last = samples() when shown as shape string else empty()
+  task limit mount:
+    after(2000, stop)
   action stop:
     shown = false
   view:
@@ -384,19 +386,7 @@ component App:
     )
     .unwrap();
     let plan = contract::compile_path(&app.join("app.contract")).unwrap();
-    let mut engine = CoreEngine::new(
-        plan,
-        4,
-        HostInputs {
-            viewport: DEFAULT_VIEWPORT,
-            platform: Box::new(Fixed),
-            column: StyleColumn::Web,
-        },
-    )
-    .unwrap();
-    engine.open("/").unwrap();
-    let mut snapshot = Snapshot::default();
-    present(&mut engine, &mut snapshot);
+    let (mut engine, mut snapshot) = boot_plan(&plan);
     let cap = &engine.take_calls().remove(0).capability;
     assert_ne!(
         engine.publish_module_value(cap, 1, Value::Bool(true)),
@@ -429,6 +419,14 @@ component App:
     assert_ne!(
         engine.publish_module_value(cap, 3, Value::str("retired")),
         Verdict::Accepted
+    );
+
+    let (mut engine, _) = boot_plan(&plan);
+    let cap = &engine.take_calls().remove(0).capability;
+    assert_eq!(engine.live_clock(Box::new(|| 2000.)), Verdict::Accepted);
+    assert_eq!(
+        engine.publish_module_value(cap, 1, Value::str("at cutoff")),
+        Verdict::Cancelled
     );
 }
 

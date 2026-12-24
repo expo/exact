@@ -761,23 +761,31 @@ component App:
     assert_eq!(target, b"local/scale.weight");
     let publish = |session: &mut _, at, body: &str| {
         clock.set(at);
-        unsafe {
-            exact_app_modules_publish(native::raw(session), ticket, body.as_ptr(), body.len())
-        }
+        let mut take = false;
+        let accepted = unsafe {
+            exact_app_modules_publish(
+                native::raw(session),
+                ticket,
+                body.as_ptr(),
+                body.len(),
+                &mut take,
+            )
+        };
+        (accepted, take)
     };
-    assert!(publish(&mut session, 1000., "1"));
+    assert_eq!(publish(&mut session, 1000., "1"), (true, true));
     let deadline = |session: &mut exact_apple_session::Session| {
         let engine = &session.engine().unwrap().engine;
         engine.deadline().map(|due| due.at_ms)
     };
     assert_eq!(deadline(&mut session), Some(3000.));
     let turns = session.engine().unwrap().next_turn_index();
-    assert!(!publish(&mut session, 1500., "\"heavy\""));
-    assert!(!publish(&mut session, 1500., ""));
+    assert_eq!(publish(&mut session, 1500., "\"heavy\""), (false, false));
+    assert_eq!(publish(&mut session, 1500., ""), (false, false));
     assert_eq!(session.engine().unwrap().next_turn_index(), turns);
-    assert!(publish(&mut session, 2000., "0"));
+    assert_eq!(publish(&mut session, 2000., "0"), (true, true));
     // The closing timer runs first. The sample is refused and the timer is still shown.
-    assert!(!publish(&mut session, 4600., "1"));
+    assert_eq!(publish(&mut session, 4600., "1"), (false, true));
     let engine = session.engine().unwrap();
     assert_eq!(engine.next_turn_index(), turns + 1);
     // Settling leaves only the newest record.
@@ -786,7 +794,7 @@ component App:
     let texts = &scene.tables().sides.texts;
     assert!(texts.values().any(|(_, s)| s == "closed"), "{texts:?}");
     assert_eq!(deadline(&mut session), None);
-    assert!(!publish(&mut session, 4700., "1"));
+    assert_eq!(publish(&mut session, 4700., "1"), (false, false));
 }
 
 #[cfg(feature = "app-modules")]

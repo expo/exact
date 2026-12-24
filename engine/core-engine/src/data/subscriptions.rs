@@ -36,8 +36,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// The first sample is numbered 1. A rejected proposal consumes no sequence.
     /// A new resource generation gets a fresh ticket, even for an identical source.
-    /// A timer due before the sample runs first and moves the turn index, also when the
-    /// sample is then refused.
+    /// A due timer advances the turn index and can cancel the stream before the sample lands.
     pub fn publish_module_value(
         &mut self,
         cap: &Capability,
@@ -65,7 +64,10 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let committed = session.publish_module_value(cap.record, value);
         session.set_change_key(None);
         if committed.is_err() {
-            return Verdict::CommitRefused;
+            return self
+                .check_reply_admitted(cap)
+                .err()
+                .unwrap_or(Verdict::CommitRefused);
         }
         self.module_samples.insert(index, (ticket, sequence));
         self.view.status.changed(false);
