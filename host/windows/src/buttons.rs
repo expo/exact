@@ -2,7 +2,11 @@
 use super::*;
 use display::{frame::Grid, paint::Control, Rect};
 #[cfg(feature = "global-shortcuts")]
-use exact_core_plan::{node_bindings, vocab::PropId, BindingKey, Mounts};
+use exact_core_plan::{
+    node_bindings,
+    vocab::{PropId, StyleId},
+    BindingKey, Mounts,
+};
 #[cfg(feature = "global-shortcuts")]
 use exact_plan::{NodesId, NodesRow};
 use exact_scene::{flag, state, Authored, Role};
@@ -133,9 +137,15 @@ pub(super) fn check_shortcut<C: Sources>(
         let flags = NodeType::from_wire(node.node_type)
             .and_then(|ty| exact_scene::kind_of_schema(ty, None))
             .map_or(0, |kind| kind.flags());
-        let hidden = prop(plan, &node, PropId::AccessibilityElementsHidden)
-            .and_then(|b| exact_core_plan::literal_value(plan, &b));
-        eligible::<C>(flags, hidden == Some(exact_plan::Value::Bool(true)))
+        let is = |b: Option<exact_plan::BindingsRow>, value: exact_plan::Value| {
+            b.and_then(|b| exact_core_plan::literal_value(plan, &b)) == Some(value)
+        };
+        let on = |id| is(prop(plan, &node, id), exact_plan::Value::Bool(true));
+        let display = node_bindings(plan, &node).filter(|b| b.is_style(StyleId::Display));
+        let hidden = on(PropId::AccessibilityElementsHidden)
+            || on(PropId::Inert)
+            || is(display.last(), "none".into());
+        eligible::<C>(flags, hidden)
     };
     if !plan.nodes.iter().enumerate().any(|(i, node)| {
         can_answer(plan, &node, key) && mounts.can_mount_through(NodesId(i as u32), allowed)

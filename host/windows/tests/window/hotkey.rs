@@ -127,6 +127,29 @@ component Panel:
 }
 
 #[test]
+fn seeded_a_button_that_nobody_can_reach_reserves_no_shortcut() {
+    let button = r#"      button "Add" press=add aria-keyshortcuts="PrintScreen""#;
+    for hides in ["aria-hidden", "inert"] {
+        command(&format!("{button} {hides}=true"), false);
+        command(&format!("      column {hides}=true:\n  {button}"), false);
+        command(&format!("{button} {hides}=false"), true);
+    }
+    command(&format!("{button} display=\"none\""), false);
+    command(
+        &format!("      column display=\"none\":\n  {button}"),
+        false,
+    );
+    // An action can still show these.
+    for hides in [
+        "aria-hidden=(count == 0)",
+        "inert=(count == 0 ? true : false)",
+        "display=(count == 0 ? \"none\" : \"flex\")",
+    ] {
+        open::<GRANTED>(&format!("{button} {hides}")).unwrap();
+    }
+}
+
+#[test]
 fn seeded_a_shortcut_uses_the_first_recognized_role() {
     let row = r#"      row height=32 role="link button" tabindex=0 press=add aria-label="Add" aria-keyshortcuts="PrintScreen""#;
     command(row, false);
