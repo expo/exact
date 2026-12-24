@@ -513,6 +513,7 @@ impl Active {
                 plan.multiple_handlers(),
                 false,
                 cold.sent(),
+                !plan.disabled_fieldsets().is_empty(),
             ));
         }
         let mut attribute_writer = "";
