@@ -47,7 +47,7 @@ pub(super) struct Selected {
     /// The manifest declares `background_tasks`: the app links `ExactBackgroundAdapter` and
     /// `apple/background/BackgroundHost.swift` (`LLP 1266.003`).
     pub(super) background_tasks: bool,
-    links: Option<String>,
+    pub(super) links: Option<String>,
     pub(super) bodies: Option<Vec<Vec<u8>>>,
 }
 
@@ -770,6 +770,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.slider_text, "exact_slider_text"),
             (plan.bound_path, "exact_bound_path"),
             (plan.date_picker, "exact_date_input"),
+            (plan.field_length, "exact_field_length"),
             (plan.orientationlock, "exact_orientationlock"),
             (plan.audio, "exact_audio"),
             (plan.wakelock, "exact_wakelock"),
@@ -807,6 +808,7 @@ fn dynamic_recipe(
         (true, "exact_bar_menus"),
         (true, "exact_arrangement"),
         (true, "exact_date_input"),
+        (true, "exact_field_length"),
         (true, "exact_wall_clock"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
         (ios, IOS_DEVELOPMENT),
@@ -902,6 +904,7 @@ pub struct CoreArchivePlan {
     pub mac_table: bool,
     pub selection_events: bool,
     pub composition: bool,
+    pub field_length: bool,
     pub mac_replacements: bool,
     pub mac_text_export: bool,
     pub mac_export_check: bool,
