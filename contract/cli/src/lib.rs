@@ -1398,9 +1398,14 @@ pub fn check_plan_target(
         }
     }
     if let Some(map) = map {
-        map.check_host_support(target)?;
+        map.check_host_support(target, plan)?;
     } else {
         map::check_saved_host_support(plan, target)?;
+        if target != "web" && has_mounted_reorder(plan) {
+            return Err(vec![
+                collection::grid_refusal(target, Span::default()).into()
+            ]);
+        }
     }
     module_targets::check_plan_target(plan, target, map, input)?;
     match map.and_then(SourceMap::unpruned) {
