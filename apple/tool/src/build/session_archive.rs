@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct SessionArchive {
     pub field_defaults: bool,
+    pub functions: bool,
     pub gestures: bool,
     pub ibex_carrier: bool,
     pub app_http: bool,
@@ -55,6 +56,7 @@ impl SessionArchive {
                 }) || app.join("delivery.json").is_file()
             }),
             field_defaults: !plan.declared_defaults().is_empty(),
+            functions: !plan.functions.is_empty(),
             gestures: swift_hooks::needs_gesture_bridge(plan),
             ibex_carrier,
             app_http: false,
@@ -95,9 +97,14 @@ impl SessionArchive {
             features.push(format!("{prefix}ibex-carrier"));
         }
 
-        let mut flags = super::session_readers(self.field_defaults);
+        let mut flags = super::session_readers(self.field_defaults, self.functions);
+        if self.functions {
+            dir.push_str("-functions");
+        }
         if self.field_defaults {
             dir.push_str("-defaults");
+        }
+        if self.field_defaults || self.functions {
             flags.extend_from_slice(super::release_size_flags(target, self.development));
         }
         catalogue_flags(&mut flags, catalogue, false);

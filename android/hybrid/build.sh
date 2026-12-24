@@ -143,16 +143,6 @@ nv_stage=""
 trap 'rm -rf "$stage" ${nv_stage:+"$nv_stage"}' EXIT
 mkdir -p "$stage/assets" "$stage/lib/arm64-v8a" "$stage/unstripped" "$stage/classes" "$stage/dex"
 
-# Fail-closed single-"world" app.json parsing + per-app world-table crate generation (LLP 1225.001 D2).
-host_tool exact-android-tool \
-    gen-world-table "$app_dir" "$stage/world-table" > "$stage/world-table.meta"
-
-world_crate=$(awk -F= '$1=="world_package"{print $2}' "$stage/world-table.meta")
-world_game=$(awk -F= '$1=="world_stem"{print $2}' "$stage/world-table.meta")
-if [ -n "$export_kit" ] && [ "$use_core:$world_game:$play_input:${CARGO_TARGET_DIR:-}" != "1:::" ]; then
-    echo "Export a core APK without worlds or Cargo target directory overrides." >&2
-    exit 2
-fi
 if [ -n "$play_input" ] && [ "$profile:$use_core:$allow_cleartext:$origin_set" != "release:1:0:0" ]; then
     echo "Play needs a core release without cleartext traffic or a local origin" >&2
     exit 2
@@ -234,63 +224,7 @@ ndk=$(ls -d "$sdk"/ndk/* | sort -V | tail -1)
 strip_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-strip"
 ar_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-ar"
 
-kotlinc="${KOTLINC:-/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/bin/kotlinc}"
-if [ ! -x "$kotlinc" ]; then
-    kotlinc="$HOME/.local/kotlinc/bin/kotlinc"
-    [ -x "$kotlinc" ] || kotlinc=$(command -v kotlinc || true)
-fi
-kotlin_compiler_jar=""
-kotlin_stdlib="${KOTLIN_STDLIB:-}"
-if [ ! -f "$kotlin_stdlib" ] && [ -x "$kotlinc" ]; then
-    real_kotlinc=$kotlinc
-    if [ -L "$kotlinc" ]; then
-        real_kotlinc=$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$kotlinc")
-    fi
-    kdir=$(CDPATH= cd -P -- "$(dirname -- "$real_kotlinc")/.." && pwd)
-    kotlin_stdlib="$kdir/lib/kotlin-stdlib.jar"
-    [ -f "$kotlin_stdlib" ] || kotlin_stdlib="$kdir/libexec/lib/kotlin-stdlib.jar"
-fi
-gradle_cache="$HOME/.gradle/caches/modules-2/files-2.1"
-if [ ! -x "$kotlinc" ] || [ ! -f "$kotlin_stdlib" ]; then
-    kotlin_cache="$gradle_cache/org.jetbrains.kotlin"
-    kotlin_jars() {
-        for file in "$kotlin_cache/$1"/*/*/"$1"-*.jar; do
-            dir=${file%/*/*}
-            [ -f "$file" ] && [ "${file##*/}" = "$1-${dir##*/}.jar" ] && printf '%s\n' "$file"
-        done | sort -Vr
-    }
-    # Another project may have cached a library too new for this compiler to read.
-    while IFS= read -r jar && [ -n "$jar" ]; do
-        release_dir=${jar%/*/*}
-        version=${release_dir##*/}
-        for lib in "$kotlin_stdlib" "$kotlin_cache/kotlin-stdlib/$version"/*/"kotlin-stdlib-$version.jar"; do
-            [ -f "$lib" ] || continue
-            kotlin_compiler_jar="$jar"
-            kotlin_stdlib="$lib"
-            break 2
-        done
-    done <<EOF
-$(kotlin_jars kotlin-compiler-embeddable)
-EOF
-fi
-kotlin_compiler_cp=""
-if [ -n "$kotlin_compiler_jar" ]; then
-    kotlin_compiler_cp="$kotlin_compiler_jar:$kotlin_stdlib"
-    # Some compilers depend on an older release of kotlin-reflect.
-    for reflect in "$kotlin_cache/kotlin-reflect/$version"/*/"kotlin-reflect-$version.jar"; do
-        [ -f "$reflect" ] && break
-    done
-    [ -f "$reflect" ] || reflect=$(kotlin_jars kotlin-reflect | head -1)
-    for extra in \
-        "$gradle_cache"/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm/*/*/kotlinx-coroutines-core-jvm-*.jar \
-        "$kotlin_cache/kotlin-script-runtime/$version"/*/"kotlin-script-runtime-$version.jar" \
-        "$reflect" \
-        "$gradle_cache"/org.jetbrains/annotations/*/*/annotations-*.jar; do
-        [ -f "$extra" ] || continue
-        case "$extra" in *-sources.jar|*-javadoc.jar) continue ;; esac
-        kotlin_compiler_cp="$kotlin_compiler_cp:$extra"
-    done
-fi
+. "$root/android/hybrid/kotlin.sh"
 # Packaging always needs these three tools. A host DEX built without R8 also needs d8.
 require_build_tools() {
     for sdk_tool in aapt2 zipalign apksigner "$@"; do
@@ -307,12 +241,20 @@ require_ndk() {
     fi
     exit 2
 }
-require_kotlin() {
-    { [ -n "$kotlin_compiler_jar" ] || [ -x "$kotlinc" ]; } && [ -f "$kotlin_stdlib" ] && return
-    echo "The Kotlin compiler or kotlin-stdlib.jar is missing; put kotlinc on PATH, or set KOTLINC and KOTLIN_STDLIB" >&2
-    exit 2
-}
 require_build_tools
+require_kotlin
+
+# Fail-closed single-"world" app.json parsing + per-app world-table crate generation (LLP 1225.001 D2).
+host_tool exact-android-tool \
+    gen-world-table "$app_dir" "$stage/world-table" > "$stage/world-table.meta"
+
+world_crate=$(awk -F= '$1=="world_package"{print $2}' "$stage/world-table.meta")
+world_game=$(awk -F= '$1=="world_stem"{print $2}' "$stage/world-table.meta")
+if [ -n "$export_kit" ] && [ "$use_core:$world_game:$play_input:${CARGO_TARGET_DIR:-}" != "1:::" ]; then
+    echo "Export a core APK without worlds or Cargo target directory overrides." >&2
+    exit 2
+fi
+
 r8_jar="${R8_JAR:-/Applications/Android Studio.app/Contents/plugins/android/lib/r8.jar}"
 if [ ! -f "$r8_jar" ] && [ -f "$sdk/cmdline-tools/latest/lib/r8.jar" ]; then
     r8_jar="$sdk/cmdline-tools/latest/lib/r8.jar"
@@ -1110,13 +1052,14 @@ compile_kotlin() {
     set -- -jvm-target 17 -no-stdlib -no-reflect "$@"
     if [ -n "$kotlin_compiler_jar" ]; then
         "$jvm" -cp "$kotlin_compiler_cp" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler "$@"
+    elif [ -f "$kotlinc" ] && [ ! -x "$kotlinc" ]; then
+        bash "$kotlinc" "$@"
     else
         "$kotlinc" "$@"
     fi
 }
 
 compile_host() {
-    require_kotlin
     if [ -n "$world_game" ]; then
         xargs -0 javac -source 17 -target 17 -cp "$android_jar" -d "$stage/classes" < "$stage/java-sources.list"
     fi
@@ -1208,7 +1151,6 @@ else
     fi
 
     if [ "$has_native_views$has_local_calls" != "00" ]; then
-        require_kotlin
         mkdir -p "$stage/app-module-classes"
         app_module_cp="$android_jar:$kotlin_stdlib:$nv_stage/exact-native-api.jar"
         for lib in "$nv_stage"/src/*.jar; do
