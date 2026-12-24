@@ -66,14 +66,14 @@ mkdir -p target/site
 
 Cargo puts the program in `target/debug/exact`. The option `-p exact-cli` selects the package, `--bin exact` selects the program and `--locked` keeps the dependency versions in `Cargo.lock`. For `mkdir`, `-p` creates any missing folders and leaves existing ones in place.
 
-Next, build the web pages. If you've already built this example, choose a new output name such as `counter2`. Use that name for the output folder, the JSON file and the folder you serve.
+Next, build the web pages. To build them again after an edit, run the same command.
 
 ```sh
 target/debug/exact --static-web build apps/web-fixture/counter --out target/site/counter --json > target/site/counter.json
 ```
 
 - `--static-web build` turns the app in `apps/web-fixture/counter` into files a browser can load.
-- `--out target/site/counter` names a new folder for those files.
+- `--out target/site/counter` names the folder for those files.
 - `--json` prints a build report. The shell's `>` saves it as `target/site/counter.json` beside the folder.
 
 Start the local server.
@@ -618,6 +618,10 @@ component Label(text: string):
 
 A bare name, as `dense` here, provides the value of that name. `name = expr` provides a computed value, and an action can be provided too.
 
+Write `dense: bool = false` under `inject:` to give `Label` 12 points of padding when no ancestor provides `dense`. This also works in a standalone preview. A supplied value always wins, including `false` or, for an optional type, `none`.
+
+Defaults can read only file-level names, just like prop defaults. The compiler checks the default even if every use has a provider. Without a default, every use needs a provider. Injected actions take no default.
+
 ### Slots
 
 A component that says `slot` takes the elements indented under its use, and shows them where its view says `children`. A layout is written once, and each screen fills it.
@@ -1074,10 +1078,11 @@ The middle line shows “Today” because `formatDay` compares `shown` with itse
 
 | Function | Result |
 | --- | --- |
-| `formatDate(ms, offset, style)` | The date. Styles: `"medium"`, `"month-year"`, `"month-day"` and `"iso"` (`2026-03-14`, a key for the day). |
+| `calendarDiff(from, to, unit)` | Count whole `"days"`, `"months"` or `"years"` between two day keys. The count is negative for an earlier end date. An invalid key gives `none`. |
+| `formatDate(msOrDayKey, offset, style)` | A timestamp uses the offset. A `YYYY-MM-DD` key keeps its day. Choose `"medium"`, `"month-year"`, `"month-day"` or `"iso"` (the day key). For a chart, `"weekday-narrow"` gives `T` and `"weekday"` gives `Thursday` for `2026-09-03` in en-US. |
 | `formatDay(then, now, offset, style)` | "Today", "Yesterday", "Tomorrow" or the date. Styles: `"day"`, `"day-time"`, `"list"` and `"section"`. |
 | `formatTime(ms, offset, style)` | The time of day. Styles: `"short"` and `"2-digit"`. |
-| `formatNumber(n, style, ...)` | `formatNumber(n, "decimal", 1)`, `formatNumber(n, "percent")`, `formatNumber(n, "compact")` or `formatNumber(n, "currency", "USD")`. |
+| `formatNumber(n, style, ...)` | `formatNumber(n, "decimal", 1)`, `formatNumber(n, "percent")`, `formatNumber(n, "compact")` or `formatNumber(n, "currency", "USD")`. Decimal and percent take an optional literal digit count from 0 to 100. In en-US, `formatNumber(249 / 250, "percent", 1)` gives `99.6%`. |
 
 ### Translated text
 
