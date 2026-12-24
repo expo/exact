@@ -8,84 +8,122 @@ func menuTarget(_ scene: Snapshot?, _ id: UInt32) -> UInt32? {
   return binding.target
 }
 
+private func materialMountTargetHook(_: some UIView, _ view: UIView) -> UIView { view }
+
 // UIKit grows a pull-down out of a UIButton and the glass around it. A bare button is a plain
-// control, so a clear UIButton covers it and takes its touches. A disabled control lets none through.
+// control, so a clear UIButton lies in it and takes its touches.
 final class ControlMenuButton: UIButton {
   fileprivate static let token = NSObject()
   fileprivate static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
+
+  static func of(_ view: UIView) -> ControlMenuButton? {
+    objc_getAssociatedObject(view, key) as? ControlMenuButton
+  }
+
+  private weak var control: UIControl?
+
+  // The control shows the press.
+  init(_ control: UIControl) {
+    self.control = control
+    super.init(frame: .zero)
+    isAccessibilityElement = false
+    autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    let down = UIAction { [weak control] _ in control?.sendActions(for: .touchDown) }
+    addAction(down, for: [.touchDown, .touchDragEnter])
+    let up = UIAction { [weak control] _ in control?.sendActions(for: .touchCancel) }
+    addAction(up, for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
+    objc_setAssociatedObject(control, Self.key, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+  required init?(coder: NSCoder) { nil }
+
+  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+    control.map { $0.point(inside: convert(point, to: $0), with: event) } ?? false
+  }
+
+  fileprivate func remove() {
+    removeFromSuperview()
+    if let control {
+      objc_setAssociatedObject(control, Self.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+  }
 }
 
-// The menu that UIKit asked for last, and the items it got.
+/// A touch anywhere in a bare button, also on an icon or in its hit slop, opens its menu.
 @MainActor
-private final class OpenMenu {
-  static let token = NSObject()
-  static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
-  weak var control: UIControl?
-  weak var button: UIButton?
-  var items: [UIMenuElement]
-  init(_ control: UIControl?, _ button: UIButton?, _ items: [UIMenuElement]) {
-    (self.control, self.button, self.items) = (control, button, items)
+func menuHit(_ view: UIView, _ hit: UIView?) -> UIView? {
+  guard let hit, view is UIControl else { return hit }
+  return ControlMenuButton.of(view) ?? hit
+}
+
+/// The menu that UIKit asked for last, and the choices it got.
+@MainActor
+final class OpenMenu {
+  private static let token = NSObject()
+  private static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
+
+  static func of(_ host: SessionView) -> OpenMenu? {
+    objc_getAssociatedObject(host, key) as? OpenMenu
+  }
+
+  private weak var control: UIControl?
+  fileprivate private(set) weak var button: UIButton?
+  private(set) var items: [UIMenuElement]
+
+  init(_ host: SessionView?, _ control: UIControl?, _ button: UIButton?) {
+    (self.control, self.button) = (control, button)
+    items = buttonMenuElements(host, control)
+    if let host {
+      objc_setAssociatedObject(host, Self.key, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+  }
+
+  /// Replacing equal choices would restart UIKit's animation, so the shown menu stays unless one
+  /// changed.
+  func refresh(_ host: SessionView?, _ shown: UIMenu) -> UIMenu {
+    let now = buttonMenuElements(host, control)
+    if sameMenuItems(now, items) { return shown }
+    items = now
+    return UIMenu(children: now)
   }
 }
 
 @MainActor
-func bindButtonMenu(
-  _ host: SessionView, _ view: UIView, _ node: ExactSceneNode?, in mount: UIView? = nil
-) {
+func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {
   guard let control = view as? UIControl else { return }
-  let cover = objc_getAssociatedObject(control, ControlMenuButton.key) as? ControlMenuButton
   guard let node, menuTarget(host.snapshot, node.node) != nil else {
     if let button = control as? SceneButton, button.showsMenuAsPrimaryAction {
       button.showsMenuAsPrimaryAction = false
       button.menu = nil
     }
-    if let cover {
-      cover.removeFromSuperview()
-      objc_setAssociatedObject(
-        control, ControlMenuButton.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    }
+    ControlMenuButton.of(control)?.remove()
     return
   }
-  let button = control as? SceneButton ?? cover ?? ControlMenuButton(type: .custom)
+  let button =
+    control as? SceneButton ?? ControlMenuButton.of(control) ?? ControlMenuButton(control)
   if button !== control {
-    let mount = mount ?? control
+    let mount = materialMountTargetHook(host, control)
     if button.superview !== mount {
       button.frame = mount.bounds
-      button.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-      button.isAccessibilityElement = false
       mount.addSubview(button)
-      objc_setAssociatedObject(
-        control, ControlMenuButton.key, button, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
   }
   if button.showsMenuAsPrimaryAction { return }
   let deferred = UIDeferredMenuElement.uncached {
     [weak host, weak control, weak button] complete in
-    let items = buttonMenuElements(host, control)
-    if let host {
-      objc_setAssociatedObject(
-        host, OpenMenu.key, OpenMenu(control, button, items), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    }
-    complete(items)
+    complete(OpenMenu(host, control, button).items)
   }
   button.menu = UIMenu(children: [deferred])
   button.showsMenuAsPrimaryAction = true
 }
 
-// UIKit calls back only while the menu is open. Replacing equal items would restart its
-// animation, so the shown menu stays unless an item changed.
+// UIKit calls back only while the menu is open.
 @MainActor
 func refreshButtonMenus(_ host: SessionView) {
-  guard let open = objc_getAssociatedObject(host, OpenMenu.key) as? OpenMenu else { return }
-  open.button?.contextMenuInteraction?.updateVisibleMenu { [weak host] shown in
-    let items = buttonMenuElements(host, open.control)
-    if sameMenuItems(items, open.items) { return shown }
-    open.items = items
-    return UIMenu(children: items)
-  }
+  guard let open = OpenMenu.of(host) else { return }
+  open.button?.contextMenuInteraction?.updateVisibleMenu { [weak host] in open.refresh(host, $0) }
 }
 
-func sameMenuItems(_ a: [UIMenuElement], _ b: [UIMenuElement]) -> Bool {
+private func sameMenuItems(_ a: [UIMenuElement], _ b: [UIMenuElement]) -> Bool {
   a.count == b.count
     && zip(a, b).allSatisfy { a, b in
       if let a = a as? UIMenu, let b = b as? UIMenu {
@@ -93,8 +131,8 @@ func sameMenuItems(_ a: [UIMenuElement], _ b: [UIMenuElement]) -> Bool {
       }
       guard let a = a as? UIAction, let b = b as? UIAction else { return false }
       return a.identifier == b.identifier && a.accessibilityLabel == b.accessibilityLabel
-        && (a.title, a.subtitle, a.image, a.attributes, a.state)
-          == (b.title, b.subtitle, b.image, b.attributes, b.state)
+        && (a.title, a.subtitle, a.attributes, a.state)
+          == (b.title, b.subtitle, b.attributes, b.state)
     }
 }
 
@@ -205,8 +243,8 @@ func menuElements(
     }
     let action = UIAction(
       title: title, subtitle: subtitle, image: image,
-      identifier: UIAction.Identifier("\(child).\(row.generation)"), attributes: attributes,
-      state: checked ? .on : .off
+      identifier: UIAction.Identifier("\(child).\(row.generation).\(symbol ?? "")"),
+      attributes: attributes, state: checked ? .on : .off
     ) {
       [weak host] _ in
       guard enabled, let host else { return }

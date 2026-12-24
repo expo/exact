@@ -117,6 +117,38 @@ fn a_page_button_with_its_own_face_opens_a_menu() {
 }
 
 #[test]
+fn a_navigation_bar_keeps_its_menu_buttons_native() {
+    let page = r#"component App:
+  state picked = false
+  action pick:
+    picked = true
+  view:
+    match path:
+      case "/":
+        column navigationKey="/"BAR:
+          header:
+            h1 "Trips"
+            button "Add"FACE popovertarget="picker"
+            column id="picker" popover="auto" role="menu":
+              button "Photo" press=pick popovertarget="picker" popovertargetaction="hide"
+          text "Lake"
+"#;
+    let inspect = inspect_app(SdkTarget::Simulator);
+    for (bar, face, stampable) in [
+        ("", "", true),
+        ("", " appearance=\"none\"", false),
+        (" navigationBar=\"none\"", " appearance=\"none\"", true),
+    ] {
+        let found = inspect(&page.replace("BAR", bar).replace("FACE", face));
+        assert_eq!(
+            found.stampable, stampable,
+            "{bar}{face} {:?}",
+            found.native_reasons
+        );
+    }
+}
+
+#[test]
 fn an_action_shows_and_hides_a_unique_popover_from_its_source() {
     let tooltip = r#"component App:
   action showA:

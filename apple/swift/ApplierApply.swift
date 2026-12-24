@@ -1091,7 +1091,7 @@ extension SessionView {
     videoFace(self, id)
     nativeViewFace(self, id)
     materialFace(self, id)
-    if let v = views[id] { bindButtonMenu(self, v, n, in: materialMountTargetHook(self, v)) }
+    if let view = views[id] { bindButtonMenu(self, view, n) }
     scrollEdgeFaceHook(self, id)
     refreshFaceHook(self, id)
     hatchFace(self, id)

@@ -540,8 +540,19 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             && standalone(plan, &n)
             && word(id, AccessibilityRole).as_deref() == Some("button")
     };
+    // The engine moves the buttons of a page's header into the navigation bar, which has
+    // native items only.
+    let in_bar = |id| {
+        let hidden = |route| {
+            prop(route, NavigationBar).is_some_and(|b| all_closed_words(plan, &b, |s| s == "none"))
+        };
+        route_of(id).is_some_and(|route| !hidden(route))
+            && mounts.ancestors(&plan.node(id)).iter().any(|&p| {
+                prop(p, SemanticTag).is_some_and(|b| !all_closed_words(plan, &b, |s| s != "header"))
+            })
+    };
     let opener = |id, root| {
-        (button(id) || bare_button(id))
+        (button(id) || bare_button(id) && !in_bar(id))
             && names(id, root)
             && !has(id, Popovertargetaction)
             && plan.node(id).handlers.len == 0
@@ -875,8 +886,7 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             .chain(shape.trailing)
             .flatten()
             .filter(|&id| {
-                button(id)
-                    && opener(id, root)
+                opener(id, root)
                     && word(id, AccessibilityRole).as_deref() == Some("button")
                     && (link_groups.is_empty()
                         || !mounts
