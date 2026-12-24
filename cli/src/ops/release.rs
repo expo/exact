@@ -440,8 +440,9 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
             format!("{prefix}: native binary required ({count} blocker(s))")
         };
         for reason in &classification.native_reasons {
-            if (reason.kind == "svg_bake_refused"
-                && reason.detail.contains(exact_vector::lower::SERIES_HINT))
+            if reason.kind == "video_unsupported"
+                || (reason.kind == "svg_bake_refused"
+                    && reason.detail.contains(exact_vector::lower::SERIES_HINT))
                 || (matches!(
                     reason.kind.as_str(),
                     "core_engine_unsupported" | "uikit_style_unsupported"

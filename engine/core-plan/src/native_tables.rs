@@ -1056,6 +1056,18 @@ pub(crate) fn check_video(
     }
 }
 
+/// Target checks and prebuilt hosts explain the same player restriction.
+pub fn video_repair(key: &str, host: &str) -> Option<alloc::string::String> {
+    let name = key.strip_prefix("video.")?;
+    Some(
+        if name == "disablepictureinpicture" && matches!(host, "ios" | "macos") {
+            "Remove `disablepictureinpicture` or set it to `true`. The player always disables picture in picture.".into()
+        } else {
+            alloc::format!("Remove `{name}` from the video.")
+        },
+    )
+}
+
 pub fn requests_playback_controls(plan: &Plan, binding: &BindingsRow) -> bool {
     binding.is_prop(crate::vocab::PropId::Controls)
         && crate::literal_value(plan, binding) != Some(exact_plan::Value::Bool(false))

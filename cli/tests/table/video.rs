@@ -99,22 +99,38 @@ fn web_video_checks_player_options_and_keeps_browser_attributes() {
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
 }
 
+const POSTER: super::Files = &[
+    (
+        "app.contract",
+        br#"component App:
+  view:
+    video src="https://example.com/movie.mp4" poster="https://example.com/cover.jpg" controls=true width=320 height=180
+"#,
+    ),
+    ("app.json", br#"{"app":{"id":"org.example.player","name":"Player"}}"#),
+];
+
+#[test]
+fn ios_video_stamp_checks_the_player_on_both_templates() {
+    for sdk in ["simulator", "device"] {
+        let (plan, _) = run(&format!("exact build ios --sdk {sdk} --plan"), POSTER);
+        assert_eq!(plan.exit_code, 0, "{:?}", plan.findings);
+        assert_eq!(plan.result["stampable"], false, "{sdk}");
+        let reasons = plan.result["native_reasons"].as_array().unwrap();
+        assert!(
+            reasons
+                .iter()
+                .any(|r| r["detail"].as_str().unwrap().contains("Remove `poster`")),
+            "{reasons:?}"
+        );
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_video_build_points_at_the_same_poster_as_check() {
-    let source = br#"component App:
-  view:
-    video src="https://example.com/movie.mp4" poster="https://example.com/cover.jpg" controls=true width=320 height=180
-"#;
-    let files: super::Files = &[
-        ("app.contract", source),
-        (
-            "app.json",
-            br#"{"app":{"id":"org.example.player","name":"Player"}}"#,
-        ),
-    ];
-    let (check, _) = run("exact check macos", files);
-    let (build, _) = run("exact build macos --unsigned", files);
+    let (check, _) = run("exact check macos", POSTER);
+    let (build, _) = run("exact build macos --unsigned", POSTER);
     assert_eq!(build.exit_code, 1, "{:?}", build.findings);
     let refused = super::finding(&build, "video.poster").unwrap();
     assert_eq!(refused.range, check.findings[0].range);

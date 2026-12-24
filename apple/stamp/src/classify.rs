@@ -936,7 +936,7 @@ fn classify_plan(
     }
     let column = template.parse_style_column()?;
     let links = exact_core_link::dynamic_window(column, template.has_image_reader());
-    // Only UIKit style values apply to the resident simulator's own engine.
+    // Both templates use the UIKit player and the same style values.
     let relevant = |key: &str| core || key.starts_with("value.style.");
     let mut style_sites = BTreeSet::new();
     let admission = links
@@ -946,7 +946,13 @@ fn classify_plan(
             }
         })
         .and_then(|mut report| {
-            report.missing.retain(|key, _| relevant(key));
+            report.missing.retain(|key, _| {
+                if let Some(repair) = exact_core_plan::native_tables::video_repair(key, "ios") {
+                    contract_reason(reasons, "video_unsupported", repair);
+                    return false;
+                }
+                relevant(key)
+            });
             exact_core_plan::require_supported::<
                 { exact_core_link::dynamic(exact_core_plan::StyleColumn::Web).selection() },
             >(&report)
