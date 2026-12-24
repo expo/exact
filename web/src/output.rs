@@ -90,10 +90,16 @@ pub(crate) fn hold_pages(plan: &Plan) -> &'static str {
          if(n.inert)n.style.cssText+=n._held;}}}",
     )
 }
-/// The box of a covered page: out of the flow and out of the scroll range, in the size that it had.
-pub(crate) const COVERED_BOX: &str = "position:fixed!important;\
-    width:var(--exact-page-w,revert-layer)!important;\
-    height:var(--exact-page-h,revert-layer)!important";
+/// The box of a covered page: out of the flow, in the size that it had.
+pub(crate) fn covered_box(covered: &str) -> String {
+    // `fixed` keeps it out of the scroll range as well. A page that the script has not measured
+    // keeps its own styles. A fallback of `revert-layer` would drop them.
+    format!(
+        ":where({covered}){{inset-inline:0}}{covered}{{position:fixed!important}}\
+         {covered}[style*=\"--exact-page\"]{{width:var(--exact-page-w)!important;\
+         height:var(--exact-page-h)!important}}"
+    )
+}
 // The patch has just written the page's styles again.
 const HOLD_SIZE: &str = "if(row.inert&&node._held)node.style.cssText+=node._held;";
 
@@ -179,11 +185,7 @@ pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
              {covered}{{clip-path:polygon(0 0)!important}}{panel}}}"
         );
         if page_in_flow(plan) {
-            // `fixed` keeps a covered page out of the scroll range as well. Until the script
-            // knows its size, it is as wide as the window and as high as its styles say.
-            css.push_str(&format!(
-                "@layer{{:where({covered}){{inset-inline:0}}{covered}{{{COVERED_BOX}}}}}"
-            ));
+            css.push_str(&format!("@layer{{{}}}", covered_box(covered)));
             if tabs {
                 css.push_str(&format!(
                     "@layer{{{inactive}{{position:fixed!important;clip-path:polygon(0 0)!important}}}}"
@@ -391,10 +393,20 @@ fn check_path(kind: &str, url: &str) -> Result<(), Box<Diagnostic>> {
         .contains('%')
         .then(|| exact_location::decode_url(root, false));
     let root = decoded.as_deref().unwrap_or(root);
+    // A script at the root has a digest between its name and its extension.
+    let parts: Vec<_> = root.split('.').collect();
+    let plain = match parts[..] {
+        [name, digest, extension]
+            if digest.len() == 12 && digest.bytes().all(|b| b.is_ascii_hexdigit()) =>
+        {
+            format!("{name}.{extension}")
+        }
+        _ => root.to_owned(),
+    };
     let suffix = if contract::WEB_OUTPUT_DIRECTORIES.contains(&root) {
         "/"
     } else if matches!(
-        root,
+        &*plain,
         "404.html"
             | "delivery.js"
             | "delivery.json"

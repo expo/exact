@@ -512,6 +512,10 @@ component App:
     for (url, prefix) in [
         ("/exact-pkg/old", "/exact-pkg/"),
         ("/routes.json", "/routes.json"),
+        (
+            "/exact-modules.0123456789ab.mjs",
+            "/exact-modules.0123456789ab.mjs",
+        ),
     ] {
         check(&format!(r#"redirect "{url}" -> home"#), url, prefix);
     }
@@ -1480,13 +1484,10 @@ component App:
 #[test]
 fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
     let shell = "routes nav:\n  tab home \"/\" render=build:\n    far \"/far\" render=build\n  tab other \"/other\" render=build\n  notfound render=build\ncomponent App:\n  action go:\n    nav = push(nav, \"/far\")\n  action leave:\n    nav = back(nav)\n  action pick(name: string):\n    nav = select(nav, name)\n  view:\n    column navigationKey=`${top(nav).id}`:\n      button \"Go\" press=go\n      button \"Leave\" press=leave\n";
-    let stack = |tag: &str, page: &str| {
-        format!("{shell}      {tag}:\n        for e in nav.stack key=e.id:\n          {page} navigationKey=`${{e.id}}`{}\n", if page.starts_with("tbody") {
-            ":\n            tr:\n              td:\n                text e.name"
-        } else {
-            ":\n            text e.name"
-        })
+    let stack = |page: &str| {
+        format!("{shell}      for e in stack(nav) key=e.id:\n        {page} navigationKey=`${{e.id}}`:\n          text e.name\n")
     };
+    let table = format!("{}    table navigationKey=`${{top(nav).id}}`:\n      for e in stack(nav) key=e.id:\n        tbody navigationKey=`${{e.id}}`:\n          tr:\n            td:\n              button e.name press=go\n", shell.split_once("    column navigationKey").unwrap().0);
     let literal = |style: &str| {
         format!("{shell}      column navigationKey=(top(nav).name == \"far\" ? \"0\" : `${{top(nav).id}}`){style}:\n        text \"Home\"\n      column navigationKey=(top(nav).name == \"far\" ? `${{top(nav).id}}` : \"far\") position=\"absolute\":\n        text \"Far\"\n")
     };
@@ -1494,12 +1495,15 @@ fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
         format!("{shell}      row role=\"tablist\":\n        button \"Home\" role=\"tab\" aria-controls=\"panel-home\" aria-selected=(nav.tab == \"home\") press=pick(\"home\")\n        button \"Other\" role=\"tab\" aria-controls=\"panel-other\" aria-selected=(nav.tab == \"other\") press=pick(\"other\")\n      for t in nav.tabs key=t.name:\n        column role=\"tabpanel\" id=`panel-${{t.name}}`{style}:\n          for e in t.stack key=e.id:\n            column navigationKey=`${{e.id}}` position=\"absolute\":\n              text e.name\n")
     };
     for (source, flows) in [
-        (stack("column", "column"), true),
-        (stack("column", "column position=\"relative\""), true),
-        (stack("column", "column position=\"absolute\""), false),
-        (stack("column", "column position=\"fixed\""), false),
-        (stack("table", "tbody"), false),
-        (stack("column", "column navigationSplit=280"), false),
+        (stack("column"), true),
+        (stack("column position=\"relative\""), true),
+        (stack("column position=\"absolute\""), false),
+        (stack("column position=\"fixed\""), false),
+        (table, false),
+        (
+            stack("column navigationSplit=(e.name == \"home\" ? \"280\" : \"none\")"),
+            false,
+        ),
         (literal(""), true),
         (literal(" position=\"absolute\""), false),
         (tabs(" position=\"absolute\""), false),

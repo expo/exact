@@ -5,17 +5,25 @@
         "clip-path": "polygon(0px 0px)",
         "display": "flex",
         "flex-direction": "column",
-        "position": "relative",
+        "height": "0px",
+        "inset-inline-end": "0px",
+        "inset-inline-start": "0px",
+        "position": "fixed",
         "transition-behavior": "normal",
-        "visibility": "hidden"
+        "visibility": "hidden",
+        "width": "800px"
       },
       "visit-homeDetail": {
         "clip-path": "polygon(0px 0px)",
         "display": "flex",
         "flex-direction": "column",
-        "position": "relative",
+        "height": "0px",
+        "inset-inline-end": "0px",
+        "inset-inline-start": "0px",
+        "position": "fixed",
         "transition-behavior": "normal",
-        "visibility": "hidden"
+        "visibility": "hidden",
+        "width": "800px"
       },
       "visit-homeMore": {
         "display": "flex",
@@ -41,17 +49,25 @@
         "clip-path": "polygon(0px 0px)",
         "display": "flex",
         "flex-direction": "column",
-        "position": "relative",
+        "height": "0px",
+        "inset-inline-end": "0px",
+        "inset-inline-start": "0px",
+        "position": "fixed",
         "transition-behavior": "normal",
-        "visibility": "hidden"
+        "visibility": "hidden",
+        "width": "800px"
       },
       "visit-homeDetail": {
         "clip-path": "polygon(0px 0px)",
         "display": "flex",
         "flex-direction": "column",
-        "position": "relative",
+        "height": "0px",
+        "inset-inline-end": "0px",
+        "inset-inline-start": "0px",
+        "position": "fixed",
         "transition-behavior": "normal",
-        "visibility": "hidden"
+        "visibility": "hidden",
+        "width": "800px"
       },
       "visit-homeMore": {
         "display": "flex",
@@ -64,9 +80,13 @@
         "clip-path": "polygon(0px 0px)",
         "display": "flex",
         "flex-direction": "column",
-        "position": "relative",
+        "height": "0px",
+        "inset-inline-end": "0px",
+        "inset-inline-start": "0px",
+        "position": "fixed",
         "transition-behavior": "normal",
-        "visibility": "hidden"
+        "visibility": "hidden",
+        "width": "800px"
       }
     },
     "script": [
@@ -81,17 +101,25 @@
         "clip-path": "polygon(0px 0px)",
         "display": "flex",
         "flex-direction": "column",
-        "position": "relative",
+        "height": "0px",
+        "inset-inline-end": "0px",
+        "inset-inline-start": "0px",
+        "position": "fixed",
         "transition-behavior": "normal",
-        "visibility": "hidden"
+        "visibility": "hidden",
+        "width": "800px"
       },
       "visit-homeDetail": {
         "clip-path": "polygon(0px 0px)",
         "display": "flex",
         "flex-direction": "column",
-        "position": "relative",
+        "height": "0px",
+        "inset-inline-end": "0px",
+        "inset-inline-start": "0px",
+        "position": "fixed",
         "transition-behavior": "normal",
-        "visibility": "hidden"
+        "visibility": "hidden",
+        "width": "800px"
       },
       "visit-homeMore": {
         "display": "flex",
@@ -117,17 +145,25 @@
         "clip-path": "polygon(0px 0px)",
         "display": "flex",
         "flex-direction": "column",
-        "position": "relative",
+        "height": "0px",
+        "inset-inline-end": "0px",
+        "inset-inline-start": "0px",
+        "position": "fixed",
         "transition-behavior": "normal",
-        "visibility": "hidden"
+        "visibility": "hidden",
+        "width": "800px"
       },
       "visit-homeDetail": {
         "clip-path": "polygon(0px 0px)",
         "display": "flex",
         "flex-direction": "column",
-        "position": "relative",
+        "height": "0px",
+        "inset-inline-end": "0px",
+        "inset-inline-start": "0px",
+        "position": "fixed",
         "transition-behavior": "normal",
-        "visibility": "hidden"
+        "visibility": "hidden",
+        "width": "800px"
       },
       "visit-homeMore": {
         "display": "flex",
@@ -140,9 +176,13 @@
         "clip-path": "polygon(0px 0px)",
         "display": "flex",
         "flex-direction": "column",
-        "position": "relative",
+        "height": "0px",
+        "inset-inline-end": "0px",
+        "inset-inline-start": "0px",
+        "position": "fixed",
         "transition-behavior": "normal",
-        "visibility": "hidden"
+        "visibility": "hidden",
+        "width": "800px"
       }
     },
     "script": [
@@ -179,10 +219,12 @@
         },
         "panel-other": {
           "background-color": "rgb(52, 86, 120)",
+          "clip-path": "polygon(0px 0px)",
           "display": "flex",
           "flex-direction": "column",
           "height": "64px",
           "pointer-events": "none",
+          "position": "fixed",
           "visibility": "visible"
         }
       }
@@ -202,9 +244,13 @@
           "display": "flex",
           "flex-direction": "column",
           "height": "64px",
+          "inset-inline-end": "0px",
+          "inset-inline-start": "0px",
           "pointer-events": "none",
+          "position": "fixed",
           "transition-behavior": "normal",
-          "visibility": "hidden"
+          "visibility": "hidden",
+          "width": "800px"
         }
       }
     }
@@ -221,10 +267,12 @@
         },
         "panel-other": {
           "background-color": "rgb(52, 86, 120)",
+          "clip-path": "polygon(0px 0px)",
           "display": "flex",
           "flex-direction": "column",
           "height": "64px",
           "pointer-events": "none",
+          "position": "fixed",
           "visibility": "visible"
         }
       }
@@ -244,9 +292,13 @@
           "display": "flex",
           "flex-direction": "column",
           "height": "64px",
+          "inset-inline-end": "0px",
+          "inset-inline-start": "0px",
           "pointer-events": "none",
+          "position": "fixed",
           "transition-behavior": "normal",
-          "visibility": "hidden"
+          "visibility": "hidden",
+          "width": "800px"
         }
       }
     }
