@@ -91,22 +91,12 @@ fn map_viewport_bounds_and_invalid_geometry() -> exact_apple_tool::Result<()> {
         has_exact_modules: false,
     };
     let camera = tempfile::tempdir()?;
-    let source = camera.path().join("app.contract");
-    std::fs::copy(app.join("app.json"), camera.path().join("app.json"))?;
-    std::fs::write(
-        &source,
-        r#"use Map, MapCenter from "@exact/maps"
-component App:
-  view:
-    map center=MapCenter(latitude=0, longitude=0) zoom=4 width=300 height=300
-"#,
-    )?;
-    let bare = contract::compile_path(&source).unwrap();
+    let bare = contract::compile_path(&app.join("camera.contract")).unwrap();
     let bare_ctx = local::Build {
         out: camera.path(),
         ..ctx
     };
-    local::macos(&bare, camera.path())?.attach(&bare_ctx, &mut vec![])?;
+    local::macos(&bare, &app)?.attach(&bare_ctx, &mut vec![])?;
     let bindings = std::fs::read_to_string(camera.path().join("ExactMapsBindings.swift"))?;
     assert!(!bindings.contains("MapPolyline"));
     local::macos(&plan, &app)?.attach(&ctx, &mut vec![])?;

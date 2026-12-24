@@ -1,0 +1,4 @@
+use Map, MapCenter from "@exact/maps"
+component App:
+  view:
+    map center=MapCenter(latitude=0, longitude=0) zoom=4 width=300 height=300
