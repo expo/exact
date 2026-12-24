@@ -116,27 +116,41 @@ private final class CheckPage: LocalWebviewAutomation_CheckPage {
   // Keep payloads in WebKit's argument dictionary. Only this isolated world
   // installs the listener and only the main document runs an action.
   private static let act = """
+    // WebKit gives a native script call transient activation. Dispatch form
+    // events in a separate task without passing that activation to handlers.
+    if (operation !== "read") {
+      await new Promise(resolve => {
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = () => { port1.close(); port2.close(); resolve(); };
+        port2.postMessage(null);
+      });
+      if (navigator.userActivation.isActive) return "Wait for user activation to end";
+    }
     if (location.href !== source) return "Page changed";
     if (!window.listening) {
       window.listening = true;
-      let start = performance.now(), count = 0;
+      const sent = [];
       window.addEventListener("message", event => {
         if (!event.isTrusted || event.source !== window || event.origin !== location.origin ||
             typeof event.data !== "string" || event.data.length > 512) return;
         const now = performance.now();
-        if (now - start >= 1000) { start = now; count = 0; }
-        if (++count <= 8) window.webkit.messageHandlers.labelNotice.postMessage(event.data);
+        if (sent.length === 8) {
+          if (now - sent[0] < 1000) return;
+          sent.shift();
+        }
+        sent.push(now);
+        window.webkit.messageHandlers.labelNotice.postMessage(event.data);
       });
     }
     const node = document.getElementById(id);
     if (operation === "type" && node instanceof HTMLInputElement && node.type === "text" &&
-        !node.readOnly && !node.disabled && node.autocomplete === "off") {
+        !node.readOnly && node.matches(":enabled") && node.autocomplete === "off") {
       node.value = value;
       node.dispatchEvent(new Event("input", { bubbles: true }));
       return "Typed";
     }
     if (operation === "click" && node instanceof HTMLButtonElement &&
-        node.type === "button" && !node.disabled) {
+        node.type === "button" && node.matches(":enabled")) {
       node.click();
       return "Clicked";
     }
