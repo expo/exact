@@ -874,10 +874,7 @@ where
                     None => (None, false),
                 };
                 #[cfg(exact_android_frames)]
-                if node == Some(Kind::WebView)
-                    && kind == NativeEvent::Load
-                    && !self.webview_source_matches(self.view.scene.session(), target, value)
-                {
+                if node == Some(Kind::WebView) && self.stale_document(kind, target, value) {
                     return Verdict::Dropped;
                 }
                 // An earlier timer can change the source or close a dialog in this turn.
