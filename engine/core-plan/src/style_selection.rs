@@ -320,7 +320,7 @@ pub fn paragraph_context_menu(p: &Plan, node: &NodesRow) -> bool {
 
 pub const PARAGRAPH_MENUS: bool = cfg!(any(not(exact_core_product), exact_mac_paragraph_menus));
 
-/// A fixed app menu replaces the text menu regardless of the handler's commands.
+/// A named popover can be unmounted. The text menu still needs a static decision.
 pub fn paragraph_menu_veto(p: &Plan, node: &NodesRow) -> Option<bool> {
     let Some(handler) = node
         .handlers
@@ -330,11 +330,6 @@ pub fn paragraph_menu_veto(p: &Plan, node: &NodesRow) -> Option<bool> {
     else {
         return Some(false);
     };
-    if node_bindings(p, node).any(|b| {
-        b.is_prop(PropId::ContextPopover) && b.direct_text(p).is_some_and(|id| !id.is_empty())
-    }) {
-        return Some(false);
-    }
     crate::wheel_consumption(p, handler.action)
 }
 

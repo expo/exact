@@ -57,11 +57,11 @@ extension ExactMacAppDelegate {
       precondition(sentence.writeSelection(to: board, types: sentence.writablePasteboardTypes))
       precondition(board.string(forType: .string) == "本")
     }
-    for name in ["plain", "system", "blocked"] {
+    for name in ["plain", "system", "blocked", "missing"] {
       let view = reader(name)
       view.setSelectedRange(NSRange(location: 0, length: 4))
       let menu = view.menu(for: click(view, 1))
-      if name == "blocked" {
+      if name == "blocked" || name == "missing" {
         precondition(menu == nil)
       } else {
         precondition(menu!.items.contains { $0.title.hasPrefix("Look Up") })
