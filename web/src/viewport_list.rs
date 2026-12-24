@@ -92,7 +92,7 @@ pub(crate) fn select<'a>(plan: &'a Plan, persisted: bool, baked: bool) -> &'a Ad
         }
         a.locals &= a.initialize;
         a.window = baked && a.structural;
-        a.restore_window = a.window && platforms && !plan.facts.route_blur.get();
+        a.restore_window = a.window && platforms;
         a
     })
 }
