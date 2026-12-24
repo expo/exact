@@ -2,7 +2,6 @@ package exact.android
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.RenderNode
 import exact.android.images.ImageStore
 import android.os.SystemClock
 import android.view.InputDevice
@@ -686,7 +685,7 @@ class ExactCanvasView(
             scene.prepareRings(width / density, height / density, onlyRoot, android.animation.ValueAnimator.areAnimatorsEnabled())
         ) postInvalidateOnAnimation()
         val pb = if (ExactPredictiveBack.ENABLED && onlyRoot == 0) predictiveBack else null
-        if (STATUS_BAR_STYLE && onlyRoot == 0 && pb?.inProgress != true) scene.applyStatus(this, primitives)
+        if (STATUS_BAR_STYLE && pb?.inProgress != true) scene.applyStatus(this, primitives)
         drawPbFrame = when {
             pb == null || !pb.isActive -> null
             pb.outgoingNodeId != 0 && outgoingHasRenderConflict(pb) -> {
@@ -838,7 +837,7 @@ class ExactCanvasView(
         if (shouldCache) {
             val rw = ceil(wPx).toInt().coerceAtLeast(1)
             val rh = ceil(hPx).toInt().coerceAtLeast(1)
-            val rn = node.renderNode ?: RenderNode("node-${node.id}").also { node.renderNode = it }
+            val rn = node.renderNode ?: node.newRecording()
             if (node.renderDirty || rn.width != rw || rn.height != rh || !rn.hasDisplayList()) {
                 rn.setPosition(0, 0, rw, rh)
                 val rec = rn.beginRecording(rw, rh)
@@ -854,7 +853,7 @@ class ExactCanvasView(
                 if (gt.rotateDeg != 0f) canvas.rotate(gt.rotateDeg, wPx * 0.5f, hPx * 0.5f)
                 if (gt.scale != 1f) canvas.scale(gt.scale, gt.scale, wPx * 0.5f, hPx * 0.5f)
                 if (gt.opacity < 0.999f) {
-                    canvas.saveLayerAlpha(0f, 0f, wPx, hPx, (gt.opacity * 255f).roundToInt().coerceIn(0, 255))
+                    primitives.saveLayer(canvas, scene, node, wPx, hPx, gt.opacity)
                 }
             } else {
                 canvas.translate(xPx.roundToInt().toFloat(), yPx.roundToInt().toFloat())
@@ -1006,7 +1005,9 @@ class ExactCanvasView(
             primitives.drawButtonCaption(canvas, scene, node, wPx, hPx, symbols, ink())
         }
         if (node.kind == KIND_TEXT && wPx > 0f) {
-            canvas.drawLabel(node, density, wPx, hPx, drawGlyphs = {
+            canvas.drawLabel(node, density, wPx, hPx, overflows = {
+                primitives.overflows(scene, node, it, ink())
+            }, drawGlyphs = {
                 scene.tier2.draw(canvas, scene, node, density, isDarkMode)
             }) { textWidth ->
                 when {
