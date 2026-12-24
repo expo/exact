@@ -15,14 +15,14 @@ use std::collections::HashSet;
 pub(crate) struct Locals {
     pub parsed: bool,
     pub constructor_reads: HashSet<usize>,
-    pub runtime_members: HashSet<usize>,
+    pub confined: bool,
     pub data_properties: HashSet<usize>,
     pub uses_intl: bool,
     pub native_intl: Option<super::Finding>,
     pub names: HashSet<(usize, usize)>,
     // Closing brackets of proven members and of arrays, which have no key.
     pub safe_brackets: HashSet<usize>,
-    // Erasing a type can make a receiver look like a declaration or block.
+    // Use the full parse even when a segment starts in the middle of a receiver.
     pub unproved_members: HashSet<usize>,
     // Ibex evaluates an asserted operand even in `typeof window!`.
     pub asserted_typeof: HashSet<usize>,
@@ -124,6 +124,7 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
     }
     let mut locals = Locals {
         parsed: true,
+        confined: matches!(scope, Scope::Confined),
         ..Default::default()
     };
     let typescript = parsed.program.source_type.is_typescript();
@@ -188,9 +189,7 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
                 ) && !(typescript && in_merged(&built.semantic, node.id()))
                 {
                     locals.safe_brackets.insert(member.span.end as usize);
-                } else if matches!(scope, Scope::Confined) {
-                    locals.runtime_members.insert(member.span.end as usize);
-                } else if typescript {
+                } else {
                     locals.unproved_members.insert(member.span.end as usize);
                 }
                 continue;
