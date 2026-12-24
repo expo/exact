@@ -2384,6 +2384,7 @@ grow = [
   [113, "Apps can select wrapping text, reserve hidden space beside navigation items, animate scroll offsets and blur solid indicators on UIKit."],
   [50, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
   [49, "Hostless tests catch a lost key when focus moves before a reply arrives."],
+  [23, "Android apps receive one load or error for the bitmap still requested after a timer, dialog change, file retry or scene recovery."],
 ]
 
 [[piece]]
@@ -3710,6 +3711,7 @@ grow = [
   [7, "Android content moves with the software keyboard frame by frame."],
   [15, "Android has no callback for a composition that ends without replacing text, so the field filter follows what the composition typed and trims only that when it ends."],
   [83, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
+  [18, "Android apps receive one load or error for the bitmap still requested after a timer, dialog change, file retry or scene recovery."],
 ]
 
 [[piece]]
