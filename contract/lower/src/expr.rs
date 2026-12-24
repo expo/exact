@@ -385,10 +385,8 @@ fn compile_member(
         return Ok(Ty::String);
     }
     let t = compile(l, asm, obj, scope, locals)?;
-    if field == "detail" && matches!(&t, Ty::Record(shape) if shape == "MouseEvent") {
-        if let Some(sites) = &mut l.sites {
-            sites.mouse_detail.get_or_insert(span);
-        }
+    if let (Ty::Record(shape), Some(sites)) = (&t, &mut l.sites) {
+        sites.read_event_field(shape, field, span, Some((obj, scope)));
     }
     let Some((index, ty)) = l.types.shapes.member(&t, field) else {
         let Ty::Record(shape) = t else {
@@ -564,6 +562,14 @@ fn compile_call(
     span: contract_syntax::Span,
     ValueScope(scope, locals, motion): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
+    if let (contract_syntax::LOCAL_ID_KEY, [key]) = (name, args) {
+        if compile(l, asm, key, scope, locals)? != Ty::String {
+            asm.call(Stdlib::ToString);
+        }
+        // Keep authored keys containing ':' or '%' inside their own segment.
+        asm.call(Stdlib::EncodeURIComponent);
+        return Ok(Ty::String);
+    }
     if let (crate::list_actions::PENDING, [Expr::Number(id, _)]) = (name, args) {
         asm.pending_mutation(exact_plan::MutationsId(*id as u32));
         return Ok(Ty::Bool);
@@ -855,6 +861,8 @@ fn compile_call(
         }
     }
     if f.localized() {
+        l.narrow_weekdays |= f == Stdlib::FormatDate
+            && matches!(args.get(2), Some(Expr::Str(s, _)) if s == "weekday-narrow");
         l.push_format_locale(asm)?;
     }
     asm.call(f);
@@ -923,6 +931,11 @@ fn compile_binary(
                 asm.call(Stdlib::ToString);
             }
             let tb = compile_value(l, asm, b, scope, locals, motion && op == BinOp::Add)?;
+            if matches!(op, BinOp::Eq | BinOp::Ne) {
+                if let Some(sites) = &mut l.sites {
+                    sites.compare_events(&ta, &tb, &l.types.shapes, a.span());
+                }
+            }
             if matches!(op, BinOp::Eq | BinOp::Ne)
                 && matches!(ta, Ty::Id(_, contract_syntax::IdCarrier::String))
                 && matches!(tb, Ty::Id(_, contract_syntax::IdCarrier::Number))
