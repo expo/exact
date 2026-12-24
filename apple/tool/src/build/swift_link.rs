@@ -688,7 +688,7 @@ pub(super) fn compile_and_link(
     if ctx.flags.field_change && per_app {
         args.extend(strings(&["-D", "FIELD_CHANGE"]));
     }
-    let app_swift = has_app_swift(packages, false);
+    let app_swift = ctx.own.has_app_swift();
     let restrict_exports =
         !development && !ctx.compile_only && !app_swift && ctx.app_worlds.is_empty();
     let mut exported_hooks = Vec::new();
@@ -897,7 +897,7 @@ pub fn compile_macos_release(
     Ok(link)
 }
 
-fn has_app_swift(packages: &native_views::local::Packages, launch: bool) -> bool {
+pub(super) fn has_app_swift(packages: &native_views::local::Packages, launch: bool) -> bool {
     launch || !packages.legacy.is_empty()
 }
 
@@ -910,7 +910,7 @@ pub(super) fn embedded_release_flags() -> &'static [&'static str] {
     ]
 }
 
-fn macos_release_swift_flags(app_swift: bool) -> Vec<String> {
+pub(super) fn macos_release_swift_flags(app_swift: bool) -> Vec<String> {
     let mut compile: Vec<_> =
         swift_args("-Xfrontend", ["-internalize-at-link", "-mergeable-traps"]).collect();
     // AppKit can look up an app view by class name when it starts observing it.
@@ -1077,8 +1077,7 @@ fn link_and_finalize(
         }
     }
     // The deferred registry entry is private to standalone app construction.
-    let exports_restricted =
-        !development && !has_app_swift(&ctx.own.packages, false) && ctx.app_worlds.is_empty();
+    let exports_restricted = !development && !ctx.own.has_app_swift() && ctx.app_worlds.is_empty();
     if !reference && ctx.resident.is_none() && !exports_restricted {
         args.extend(swift_args(
             "-Xlinker",
