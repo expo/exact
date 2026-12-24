@@ -253,12 +253,10 @@ final class MacRouteSheet: NSWindow {
       guard let host = self.host, !host.retired, let id = self.pages.last,
         host.routeOwners.pane(id.node, id.generation) === self.pane
       else { return }
-      if self.pages.count == 1 {
-        var size = self.pane.bounds.size
-        self.widthRequest.fit(self, self.pane, &size)
-        self.sizing.fit(self, self.pane, id, &size)
-        if size != self.pane.bounds.size { self.setContentSize(size) }
-      }
+      var size = self.pane.bounds.size
+      self.widthRequest.fit(self, self.pane, &size)
+      if self.pages.count == 1 { self.sizing.fit(self, self.pane, id, &size) }
+      if size != self.pane.bounds.size { self.setContentSize(size) }
       host.reportRoute(id, content: self.pane)
     }
   }

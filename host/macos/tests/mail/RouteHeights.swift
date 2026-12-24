@@ -42,17 +42,26 @@ extension ExactMacAppDelegate {
         host.bounds == document && sheet.sheetParent === window && host.routeSheets.front === sheet)
     }
     fit(240, top: 0, bottom: 0)
-    func presenterWidth(_ width: CGFloat, expected: CGFloat) {
+    func presenterWidth(_ width: CGFloat, expected: CGFloat, page: NSView = form) {
       window.setContentSize(CGSize(width: width, height: window.contentView!.frame.height))
-      until("form width \(expected) in \(width)") {
+      until("width \(expected) in \(width) on \(page === form ? "form" : "detail")") {
         host.bounds.width == width && pane.bounds.width == expected
-          && form.bounds.width == expected && !host.routeSheets.probePending
+          && page.window === sheet && page.bounds.width == expected
+          && !host.routeSheets.probePending
       }
     }
     precondition(document.width > 640)
     presenterWidth(document.width, expected: 640)
     presenterWidth(420, expected: 420)
     presenterWidth(document.width, expected: 640)
+    press("push")
+    until("detail in form") { view("detail")?.window === sheet && !host.routeSheets.probePending }
+    let detail = view("detail")!
+    presenterWidth(420, expected: 420, page: detail)
+    presenterWidth(document.width, expected: 640, page: detail)
+    press("pop")
+    until("return to form") { view("detail") == nil }
+    fit(240, top: 0, bottom: 0)
     pane.additionalSafeAreaInsets = .init(top: 9, left: 13, bottom: 17, right: 0)
     fit(240, top: 9, bottom: 17)
     press("edge")
