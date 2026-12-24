@@ -2295,6 +2295,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-regions",
  "exact-kernel-style",
+ "exact-list-index",
  "exact-motion",
  "exact-num",
  "exact-plan",
@@ -3135,6 +3136,10 @@ dependencies = [
  "sha2 0.10.9",
  "url",
 ]
+
+[[package]]
+name = "exact-list-index"
+version = "0.1.0"
 
 [[package]]
 name = "exact-loader"

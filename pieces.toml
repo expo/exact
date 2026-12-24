@@ -1698,7 +1698,7 @@ path = "engine"
 check = "cargo test -p exact-core-engine -p exact-engine-slice -p exact-core-route"
 seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
-ceiling = 63500
+ceiling = 62600
 grow = [
   [41, "Keep compact input on the live sidebar search source while preserving the selected route (LLP 1263.002 D1)."],
   [11, "Retain shown-target checks on primary press replay in the integrated engine (LLP 1231 D11, LLP 1197 D1)."],
@@ -5271,6 +5271,13 @@ check = "cargo test --manifest-path game/Cargo.toml -p chronobounce"
 seeded = "cargo test --manifest-path game/Cargo.toml -p chronobounce seeded_"
 interface = "game/fixtures/chronobounce/src/lib.rs"
 ceiling = 2000
+
+[[piece]]
+path = "engine/list-index"
+check = "cargo test -p exact-list-index"
+seeded = "cargo test -p exact-list-index seeded_measurement_for_a_replaced_row_is_refused"
+interface = "engine/list-index/src/lib.rs"
+ceiling = 900
 
 [[piece]]
 path = "engine/scroll-placement"
