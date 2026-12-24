@@ -165,7 +165,11 @@ final class AccessibilityChecks {
       return finish()
     }
     let item = items[0]
-    let hint: String? = ["Resumes your last session", "Starts a new session", nil][step]
+    let initial = "Resumes your last session"
+    let hint: String? = [initial, initial, "Starts a new session", nil][step]
+    if items[1].title != (step == 0 ? "Saved" : "Bookmarks") {
+      failures.append("wrong sibling title at step \(step)")
+    }
     var matches = item.accessibilityHint == hint
     if #available(iOS 18.0, *) {
       let tab = controller.tabs[0]
@@ -188,10 +192,10 @@ final class AccessibilityChecks {
     }
     records.append([
       "step": step, "hint": item.accessibilityHint ?? "", "badge": item.badgeValue ?? "",
-      "title": item.title ?? "", "identities": identity,
+      "title": item.title ?? "", "sibling": items[1].title ?? "", "identities": identity,
     ])
-    guard failures.isEmpty, step < 2 else { return finish() }
-    let id = step == 0 ? "filter-2" : "filter-3"
+    guard step < 3 else { return finish() }
+    let id = "filter-\(step + 1)"
     guard
       let button = host.views.values.first(where: { $0.accessibilityIdentifier == id })
         as? UIControl
