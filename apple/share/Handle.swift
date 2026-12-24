@@ -3,12 +3,9 @@ import UIKit
 extension Controller {
   func receive(_ text: String?, group: String) {
     guard let text, ShareInbox.accepts(text) else { return save(nil, group: group) }
-    var settled = false
-    let deadline = ContinuousClock.now + .seconds(10)
-    func finish(_ reply: (done: Bool, line: String)?) {
-      guard !settled else { return }
-      settled = true
-      guard let reply, ContinuousClock.now < deadline else {
+    let deadline = ShareDeadline()
+    func deliver(_ reply: ShareDeadline.Reply?) {
+      guard let reply else {
         return save(text, group: group)
       }
       spinner.stopAnimating()
@@ -26,19 +23,19 @@ extension Controller {
     }
     let timeout = Task {
       do {
-        try await Task.sleep(until: deadline, tolerance: .zero, clock: .continuous)
-        finish(nil)
+        try await Task.sleep(until: deadline.end, tolerance: .zero, clock: .continuous)
+        deadline.finish(nil, deliver)
       } catch is CancellationError {}
     }
     Task {
       let reply = await Task.detached { Self.invoke(text, deadline) }.value
       timeout.cancel()
-      finish(reply)
+      deadline.finish(reply, deliver)
     }
   }
 
   private nonisolated static func invoke(
-    _ text: String, _ deadline: ContinuousClock.Instant
+    _ text: String, _ deadline: ShareDeadline
   ) -> (Bool, String)? {
     guard let name = Bundle.main.object(forInfoDictionaryKey: "ExactShareHandler") as? String,
       let field = Bundle.main.object(forInfoDictionaryKey: "ExactShareField") as? String,
@@ -49,14 +46,12 @@ extension Controller {
     let capacity = 1024
     var message = [UInt8](repeating: 0, count: capacity)
     var input = text
-    // Leave time for the VM to unwind before the sheet's independent deadline.
-    let budget = ContinuousClock.now.duration(to: deadline) - .milliseconds(100)
-    guard budget >= .milliseconds(1) else { return nil }
+    guard let budget = deadline.budget() else { return nil }
     let length = code.withUnsafeBytes { bytes in
       input.withUTF8 { utf8 in
         exact_share_handle(
           bytes.bindMemory(to: UInt8.self).baseAddress, code.count, name, field, utf8.baseAddress,
-          utf8.count, UInt64(budget / .milliseconds(1)), &message, capacity, &done)
+          utf8.count, budget, &message, capacity, &done)
       }
     }
     guard length > 0 else { return nil }

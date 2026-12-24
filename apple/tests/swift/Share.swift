@@ -29,6 +29,17 @@ let sharePrefix = "/share?text="
 
 @main struct ShareTest {
   @MainActor static func main() async throws {
+    for offset in [-1, 0, 1] {
+      let deadline = ShareDeadline()
+      let now = deadline.end + .milliseconds(offset)
+      precondition(deadline.budget(at: now) == nil)
+      precondition(deadline.budget(at: deadline.end - .seconds(1)) == 900)
+      var results: [String?] = []
+      func record(_ reply: ShareDeadline.Reply?) { results.append(reply?.line) }
+      deadline.finish((true, "ok"), at: now, record)
+      deadline.finish(nil, record)
+      precondition(results == [offset < 0 ? "ok" : nil])
+    }
     let inbox = try ShareInbox.shared(shareGroup)
     func refuses(_ text: String, _ code: CocoaError.Code) throws {
       do {

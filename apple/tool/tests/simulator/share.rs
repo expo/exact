@@ -5,9 +5,12 @@ mod ui;
 
 #[test]
 #[ignore = "presents the system share sheet between two standalone apps"]
-fn a_text_share_survives_the_sender_and_opens_once() -> Result<()> {
+fn a_share_survives_the_sender_and_opens_once() -> Result<()> {
     let fixtures = root().join("apple/tool/tests/simulator/share");
-    let sender = build::build_simulator_app("sender", &fixtures.join("sender/app.contract"))?;
+    let build =
+        |name: &str| build::build_simulator_app(name, &fixtures.join(name).join("app.contract"));
+    let sender = build("sender")?;
+    let reader = build("reader")?;
     let app = tempfile::tempdir()?;
     let dir = app.path();
     for file in ["app.json", "app.contract"] {
@@ -18,13 +21,12 @@ fn a_text_share_survives_the_sender_and_opens_once() -> Result<()> {
     let league = build::build_simulator_app("league", &dir.join("app.contract"))?;
     assert!(!sender.bundle.join("PlugIns").exists());
     let mut device = Simulator::named_for_automation("share-text")?;
-    device.install(&league)?;
-    device.install(&sender)?;
-    let result = ui::run_xctest(
-        &device,
-        "testReceiveText",
-        include_str!("share/Observe.swift"),
-    );
+    for app in [&league, &reader, &sender] {
+        device.install(app)?;
+    }
+    let result = ["testReceiveText", "testReceiveLink"]
+        .into_iter()
+        .try_for_each(|test| ui::run_xctest(&device, test, include_str!("share/Observe.swift")));
     device.delete()?;
     result
 }
