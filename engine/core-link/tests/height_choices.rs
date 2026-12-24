@@ -187,8 +187,22 @@ fn only_returned_slots_select_line_height_writers() {
         .unwrap();
         exact_core_link::emit(&plan).unwrap()
     };
-    let guard = links("(second ? first : second) ? n * n : 1");
-    assert!(guard.contains("LineHeights::PLAIN_NO_WRITERS"));
-    let arm = links(r#"first ? (second ? saved : "20px") : "22px""#);
-    assert!(arm.contains("space.md"));
+    for expr in [
+        "(second ? first : second) ? n * n : 1",
+        r#"false ? saved : "20px""#,
+        r#"true ? "20px" : saved"#,
+    ] {
+        assert!(
+            links(expr).contains("LineHeights::PLAIN_NO_WRITERS"),
+            "{expr}"
+        );
+    }
+    for expr in [
+        r#"first ? (second ? saved : "20px") : "22px""#,
+        r#"true ? saved : "20px""#,
+        r#"false ? "20px" : saved"#,
+        r#"(first ? true : false) ? saved : "20px""#,
+    ] {
+        assert!(links(expr).contains("space.md"), "{expr}");
+    }
 }

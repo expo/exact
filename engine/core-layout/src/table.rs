@@ -210,8 +210,8 @@ impl CoreLayoutDriver {
             if self.table_context(s).is_some() {
                 return Some(s);
             }
-            if let Some(t) = self.tables.as_deref().and_then(|t| t.placed.get(&s)) {
-                return Some(t.table);
+            if let Some(table) = self.table_placing(s) {
+                return Some(table);
             }
             cur = self.nodes.find(&slot_key(s)).and_then(|m| m.parent);
         }
@@ -254,7 +254,7 @@ impl CoreLayoutDriver {
     fn mark_table_stale_for(&mut self, slot: SlotId) {
         let owner = self.nearest_table_owner(slot);
         let tables = self.tables.as_deref();
-        let placed = tables.and_then(|t| t.placed.get(&slot)).map(|p| p.table);
+        let placed = self.table_placing(slot);
         let formed = tables.is_some_and(|t| t.formed.contains_key(&slot));
         let stale = [owner, placed, formed.then_some(slot)];
         if stale.iter().any(Option::is_some) {
@@ -262,25 +262,25 @@ impl CoreLayoutDriver {
         }
     }
 
+    fn tracks_table_children(&self, slot: SlotId) -> bool {
+        self.nodes
+            .find(&slot_key(slot))
+            .is_some_and(|m| tracks_dom_children(m.kind))
+    }
+
     pub(crate) fn table_on_mount(&mut self, id: SlotId, parent: Option<SlotId>, kind: LayoutKind) {
-        let parent_tracks = parent.is_some_and(|p| {
-            self.nodes
-                .find(&slot_key(p))
-                .is_some_and(|m| tracks_dom_children(m.kind))
-        });
-        if !kind.is_table_part() && !parent_tracks {
+        let tracked = parent.filter(|&p| self.tracks_table_children(p));
+        if !kind.is_table_part() && tracked.is_none() {
             return;
         }
-        {
-            let tables = self.tables_mut();
-            if tracks_dom_children(kind) {
-                tables.dom_children.entry(id).or_default();
-            }
-            if let Some(p) = parent.filter(|_| parent_tracks) {
-                let list = tables.dom_children.entry(p).or_default();
-                if !list.contains(&id) {
-                    list.push(id);
-                }
+        let children = &mut self.tables_mut().dom_children;
+        if tracks_dom_children(kind) {
+            children.entry(id).or_default();
+        }
+        if let Some(p) = tracked {
+            let list = children.entry(p).or_default();
+            if !list.contains(&id) {
+                list.push(id);
             }
         }
         self.mark_stale_pair(id, parent);
@@ -301,20 +301,13 @@ impl CoreLayoutDriver {
         parent: SlotId,
         before: Option<SlotId>,
     ) -> bool {
-        let tracks = self
-            .nodes
-            .find(&slot_key(parent))
-            .is_some_and(|m| tracks_dom_children(m.kind));
-        if !tracks {
+        if !self.tracks_table_children(parent) {
             return false;
         }
-        {
-            let tables = self.tables_mut();
-            let list = tables.dom_children.entry(parent).or_default();
-            list.retain(|&c| c != id);
-            let at = before.and_then(|b| list.iter().position(|&c| c == b));
-            list.insert(at.unwrap_or(list.len()), id);
-        }
+        let list = self.tables_mut().dom_children.entry(parent).or_default();
+        list.retain(|&c| c != id);
+        let at = before.and_then(|b| list.iter().position(|&c| c == b));
+        list.insert(at.unwrap_or(list.len()), id);
         self.mark_table_stale_for(parent);
         true
     }
@@ -432,11 +425,7 @@ impl CoreLayoutDriver {
         parts: impl Iterator<Item = SlotId>,
     ) -> Result<(), CoreFault> {
         for slot in parts {
-            if self
-                .tables
-                .as_deref()
-                .is_some_and(|t| t.placed.contains_key(&slot))
-            {
+            if self.table_placing(slot).is_some() {
                 continue;
             }
             let Some(key) = self.key_of(slot) else {
