@@ -189,6 +189,7 @@ struct TabTitleMain {
       "https://xn--9ca.example/a.png", "https://a-b.example:443/~a_b-9?q",
       "https://example.org/%C3%A9", "https://example.org/a%2Eb?%41",
       "https://example.org/a", "https://example.org/%61",
+      "https://example.org/u/1?v=4&s=64", "https://example.org/!$&'()*+,;=:@/a?/b?c=d+e@f",
     ] {
       let spelling = URL(string: source)?.absoluteString
       check(spelling?.utf8.elementsEqual(source.utf8) == true, "URL changed: \(source)")

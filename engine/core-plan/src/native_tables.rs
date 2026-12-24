@@ -93,14 +93,13 @@ pub fn remote_tab_icon(src: &str) -> bool {
         return false;
     }
     let mut bytes = tail.bytes();
-    let mut query = false;
     while let Some(b) = bytes.next() {
-        match b {
-            b'?' if !query => query = true,
-            b'/' if !query => {}
-            b'%' if (0..2).all(|_| bytes.next().is_some_and(|c| c.is_ascii_hexdigit())) => {}
-            _ if b.is_ascii_alphanumeric() || b"-._~".contains(&b) => {}
-            _ => return false,
+        let kept = match b {
+            b'%' => (0..2).all(|_| bytes.next().is_some_and(|c| c.is_ascii_hexdigit())),
+            _ => b.is_ascii_alphanumeric() || b"/?-._~!$&'()*+,;=:@".contains(&b),
+        };
+        if !kept {
+            return false;
         }
     }
     true

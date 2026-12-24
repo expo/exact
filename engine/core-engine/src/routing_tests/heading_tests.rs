@@ -374,6 +374,8 @@ component App
         ("https://example.org/%C3%A9", true),
         ("https://example.org/a%2Eb?%41", true),
         ("https://a-b.example:443/~a_b-9?q", true),
+        ("https://example.org/u/1?v=4&s=64", true),
+        ("https://example.org/!$&'()*+,;=:@/a?/b?c=d+e@f", true),
         ("https://example.org/a#b", false),
         ("https://example.org/%", false),
         ("https://example.org/%0x", false),

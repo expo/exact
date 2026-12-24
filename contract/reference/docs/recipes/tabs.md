@@ -20,8 +20,8 @@ On iOS and iPadOS, standalone UIKit apps built with a per-app Core or
 Tier 2 archive and the native resident host can show a photo in a tab.
 Use a literal or bind the image source to a URL. Use lowercase `https://`,
 an ASCII host with nonempty dot-separated labels of letters, digits and
-interior hyphens, an optional numeric port, and only unreserved characters
-or percent escapes in path segments and query, with no user info or fragment.
+interior hyphens and an optional numeric port, with no user info or fragment.
+Write a character that an address cannot hold as a percent escape.
 For a round avatar, use `image avatar width=28 height=28 border-radius=14`.
 The slot crops the photo to fill and keeps its colours. Bundled PNGs still
 ignore the radius.
