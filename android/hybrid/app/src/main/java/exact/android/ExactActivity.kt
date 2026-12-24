@@ -201,8 +201,9 @@ open class ExactActivity : HapticActivity() {
             override fun onAuthFenceWake() {
                 owner.execute {
                     val h = sessionHandle
-                    if (h != 0L && (Native.syncAuthFence(h, nowMs()) || APP_SCHEME)) {
-                        drainOwner()
+                    if (h != 0L) {
+                        val changed = if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h)
+                        if (changed || APP_SCHEME) drainOwner()
                     }
                 }
             }
@@ -815,9 +816,8 @@ open class ExactActivity : HapticActivity() {
             val h = sessionHandle
             if (h != 0L) {
                 try {
-                    if (Native.syncAuthFence(h, nowMs())) {
-                        drainOwner()
-                    }
+                    val changed = if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h)
+                    if (changed) drainOwner()
                 } catch (_: UnsatisfiedLinkError) {
                 }
             }

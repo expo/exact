@@ -54,15 +54,18 @@ launch_jni!(Java_exact_android_WallClockNative_create(
         insets: super::safe_area(top, right, bottom, left),
         dark,
         measurer,
-        waker,
         #[cfg(exact_rust_sources)]
         sources,
     };
     if app == 0 {
-        super::create_with_kept_and_ibc_inner(env, plan, window)
+        super::create_with_kept_and_ibc_inner(
+            env, plan, window,
+            #[cfg(exact_rust_sources)]
+            waker,
+        )
     } else {
         super::window::create_in_app_with_kept_and_ibc_inner(
-            env, app, sid, primary, rooted, url, nav, window,
+            env, app, sid, primary, rooted, url, nav, window, waker,
         )
     }
 });

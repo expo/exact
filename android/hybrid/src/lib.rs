@@ -400,8 +400,6 @@ impl Session {
         url: &str,
         saved_nav: Option<&[u8]>,
     ) -> Result<Self, String> {
-        #[cfg(not(feature = "ibex-carrier"))]
-        core_engine::refuse_unlinked_ibc(&engine, &inputs)?;
         #[cfg(any(exact_wall_clock, not(exact_core_product)))]
         let wall_clock = wall_clock::launch_facts(&mut engine, inputs.wall_clock);
         #[cfg(exact_material_type)]
@@ -420,6 +418,13 @@ impl Session {
         }
         #[cfg(feature = "ibex-carrier")]
         let carrier = core_engine::open_ibc_carrier(&engine, inputs.ibc)?;
+        #[cfg(not(feature = "ibex-carrier"))]
+        core_engine::refuse_unlinked_ibc(
+            &engine,
+            inputs.ibc,
+            #[cfg(exact_rust_sources)]
+            inputs.rust_sources,
+        )?;
         #[cfg(exact_native)]
         if insets != SafeAreaInsets::default() {
             let _ = engine.resize_with_insets(viewport, insets);
@@ -653,24 +658,7 @@ impl Session {
         }
     }
 
-    /// Service the Android owner callback, including replies queued while idle.
-    pub fn owner_wake(&mut self, now_ms: u64) -> bool {
-        let changed = self.sync_auth_fence_at(now_ms);
-        #[cfg(exact_rust_sources)]
-        if !changed && self.provider.is_some() {
-            self.pump_loader(now_ms);
-            return true;
-        }
-        changed
-    }
-
     pub(crate) fn pump_loader(&mut self, now_ms: u64) {
-        self.service_loader(now_ms);
-        #[cfg(exact_rust_sources)]
-        self.dispatch_sources(now_ms);
-    }
-
-    fn service_loader(&mut self, now_ms: u64) {
         #[cfg(all(exact_native, exact_dialogs))]
         {
             self.dialogs.last_now_ms = self.dialogs.last_now_ms.max(now_ms);
@@ -695,6 +683,8 @@ impl Session {
             log_warning(turn_warning(&self.engine, index));
         }
         self.engine.forget_turns(end);
+        #[cfg(exact_rust_sources)]
+        self.dispatch_sources(now_ms);
     }
 
     /// Take newly issued HTTP requests queued by the loader since the previous call.

@@ -95,7 +95,7 @@ pub mod source_jni {
     pub use super::window::Java_exact_android_Native_createInApp;
     pub use super::{
         JBoolean, JByteArray, JClass, JDouble, JFloat, JLong, JNIEnv, JObject, JString,
-        JWindowFont, Java_exact_android_Native_createWithKept,
+        JWindowFont, Java_exact_android_RustSources_createStandalone,
     };
 }
 
@@ -592,10 +592,10 @@ macro_rules! create_jni {
     (window $name:ident $(, $ibc:ident)?) => {
         create_jni!(@entry $name, create_in_app_with_kept_and_ibc_inner,
             (app_handle: JLong, session_id: JLong, is_primary: JBoolean, rooted: JBoolean,
-             initial_url: JString, saved_nav: JByteArray), ($($ibc)?));
+             initial_url: JString, saved_nav: JByteArray), ($($ibc)?), waker);
     };
     (@entry $name:ident, $create:ident, ($($input:ident: $ty:ident),+),
-        ($($ibc:ident)?)) => {
+        ($($ibc:ident)?) $(, $wake:ident)?) => {
         launch_jni!($name(
             env: JNIEnv,
             _class: JClass,
@@ -611,7 +611,7 @@ macro_rules! create_jni {
             inset_left: JFloat,
             dark: JBoolean,
             measurer: JObject,
-            waker: JObject,
+            $($wake: JObject,)?
         ) with sources {
             $create(
                 env,
@@ -627,10 +627,10 @@ macro_rules! create_jni {
                     insets: safe_area(inset_top, inset_right, inset_bottom, inset_left),
                     dark,
                     measurer,
-                    waker,
                     #[cfg(exact_rust_sources)]
                     sources,
                 },
+                $($wake,)?
             )
         });
     };
@@ -640,7 +640,11 @@ macro_rules! create_jni {
 
 use create_jni;
 
+#[cfg(not(exact_rust_sources))]
 create_jni!(Java_exact_android_Native_createWithKept);
+#[cfg(exact_rust_sources)]
+create_jni!(@entry Java_exact_android_RustSources_createStandalone, create_with_kept_and_ibc_inner,
+    (plan_bytes: JByteArray), (), waker);
 #[cfg(feature = "ibex-carrier")]
 create_jni!(
     Java_exact_android_IbexNative_createWithKeptAndIbc,
@@ -667,7 +671,6 @@ struct WindowArgs {
     insets: SafeAreaInsets,
     dark: JBoolean,
     measurer: JObject,
-    waker: JObject,
     #[cfg(exact_rust_sources)]
     sources: crate::SourceRegistration,
 }
@@ -715,6 +718,7 @@ unsafe fn create_with_kept_and_ibc_inner(
     env: JNIEnv,
     plan_bytes: JByteArray,
     window: WindowArgs,
+    #[cfg(exact_rust_sources)] waker: JObject,
 ) -> JLong {
     let Some(plan) = read_byte_array(env, plan_bytes) else {
         return 0;
@@ -724,7 +728,7 @@ unsafe fn create_with_kept_and_ibc_inner(
     };
     let insets = window.insets;
     #[cfg(exact_rust_sources)]
-    let Some(wake) = window::owner_wake(env, window.waker) else {
+    let Some(wake) = window::owner_wake(env, waker) else {
         return 0;
     };
     #[cfg(exact_rust_sources)]
@@ -733,7 +737,7 @@ unsafe fn create_with_kept_and_ibc_inner(
         return 0;
     };
     #[cfg(exact_rust_sources)]
-    let inputs = inputs.with_linked_sources(sources, std::sync::Arc::new(wake));
+    let inputs = inputs.with_linked_sources(sources, wake);
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     let booted = {
         let (vm, measurer) = (measure.vm, measure.measurer);

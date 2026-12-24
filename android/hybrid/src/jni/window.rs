@@ -83,12 +83,13 @@ impl JniCallback {
     }
 }
 
-pub(super) unsafe fn owner_wake(env: JNIEnv, obj: JObject) -> Option<impl Fn() + Send + Sync> {
+#[cfg(exact_rust_sources)]
+pub(super) unsafe fn owner_wake(env: JNIEnv, obj: JObject) -> Option<crate::SourceWake> {
     let Some(callback) = JniCallback::new(env, obj, b"onAuthFenceWake\0", b"()V\0") else {
         throw_refusal(env, "provide an Android owner with onAuthFenceWake()");
         return None;
     };
-    Some(move || unsafe { callback.wake() })
+    Some(std::sync::Arc::new(move || unsafe { callback.wake() }))
 }
 
 impl Drop for JniCallback {
@@ -254,6 +255,7 @@ pub(super) unsafe fn create_in_app_with_kept_and_ibc_inner(
     initial_url: JString,
     saved_nav: JByteArray,
     window: WindowArgs,
+    wake_obj: JObject,
 ) -> JLong {
     if app_handle == 0 {
         return 0;
@@ -277,17 +279,24 @@ pub(super) unsafe fn create_in_app_with_kept_and_ibc_inner(
         return 0;
     };
     let insets = window.insets;
-    let Some(wake_fn) = owner_wake(env, window.waker) else {
-        return 0;
-    };
     #[cfg(exact_rust_sources)]
     let sources = window.sources;
     let Some((inputs, viewport, measure)) = window.read(env, &kept) else {
         return 0;
     };
+    #[cfg(not(exact_rust_sources))]
+    let wake_box = JniCallback::new(env, wake_obj, b"onAuthFenceWake\0", b"()V\0");
+    #[cfg(not(exact_rust_sources))]
+    let wake_fn = move || {
+        if let Some(ref w) = wake_box {
+            w.wake();
+        }
+    };
     #[cfg(exact_rust_sources)]
     let (inputs, wake_fn) = {
-        let wake = std::sync::Arc::new(wake_fn);
+        let Some(wake) = owner_wake(env, wake_obj) else {
+            return 0;
+        };
         (
             inputs.with_linked_sources(sources, wake.clone()),
             move || wake(),
@@ -358,6 +367,13 @@ session_jni!(Java_exact_android_Native_restoreNav(
 });
 
 session_jni!(Java_exact_android_Native_syncAuthFence(
+    _env, session: &mut Session
+) -> JBoolean, fallback(0) {
+    u8::from(session.sync_auth_fence())
+});
+
+#[cfg(exact_rust_sources)]
+session_jni!(Java_exact_android_RustSources_wake(
     _env, session: &mut Session, now_ms: JLong,
 ) -> JBoolean, fallback(0) {
     u8::from(session.owner_wake(now_ms.max(0) as u64))

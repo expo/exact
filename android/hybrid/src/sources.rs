@@ -2,7 +2,7 @@
 use crate::{BootInputs, Session};
 use exact_core_engine::{Capability, DataPath};
 use exact_engine_api::{Call, CallFailure, Engine, Reply, Ticket, Verdict};
-use std::collections::BTreeMap;
+use std::collections::{btree_map::Entry, BTreeMap};
 use std::sync::Arc;
 
 #[cfg(any(feature = "ibex-carrier", exact_local_calls))]
@@ -17,14 +17,16 @@ pub type SourceRegistration = (&'static [&'static str], SourceFactory);
 pub trait SourceSession {
     /// Release calls in issue order after servicing transport at the host's current time.
     fn take_source_calls(&mut self, now_ms: u64) -> Vec<Call<Capability>>;
-    /// Drain revoked tickets once. Late replies still pass through capability admission.
+    /// Drain revoked tickets once, excluding cancellations already returned by complete_source.
     fn take_source_cancels(&mut self) -> Vec<Ticket>;
     /// A registered provider can answer a call only on a later turn.
     fn complete_source(&mut self, cap: &Capability, result: SourceResult, now_ms: u64) -> Verdict;
 }
 
 /// Invoke once in the app's cdylib with the plan's ordered app source names.
-/// Build the app and host together with `--cfg exact_rust_sources`.
+/// Build the app and host together with `--cfg exact_rust_sources`. Compile
+/// `sources/RustSources.kt` in place of `RustSourcesStub.kt` in the Android host.
+/// If the app limits JNI exports, include `Java_exact_android_RustSources_*`.
 /// The factory returns a dispatcher that runs on the session owner. Drain
 /// cancellations and replies before sending new calls to a worker. Queue
 /// each result before calling `wake()` and stop the worker on drop.
@@ -43,7 +45,7 @@ macro_rules! register_rust_sources {
 #[macro_export]
 macro_rules! __exact_android_launchers {
     ($factory:ident) => {
-        $crate::Java_exact_android_Native_createWithKept!($factory);
+        $crate::Java_exact_android_RustSources_createStandalone!($factory);
         $crate::Java_exact_android_Native_createInApp!($factory);
         $crate::Java_exact_android_WallClockNative_create!($factory);
     };
@@ -96,24 +98,41 @@ pub(crate) struct SourceCalls {
 }
 
 impl Session {
-    pub(crate) fn dispatch_sources(&mut self, now_ms: u64) {
-        if let Some(mut provider) = self.provider.take() {
-            // Make the batch eligible for delivery only after the dispatcher has returned.
-            self.source_calls.dispatching = Some(Vec::new());
-            (provider.1)(self, now_ms);
-            let batch = self.source_calls.dispatching.take().unwrap();
-            self.source_calls
-                .issued
-                .extend(batch.into_iter().map(|cap| (cap.ticket(), cap)));
-            self.provider = Some(provider);
-        }
+    /// Check the auth fence before accepting any worker reply.
+    pub fn owner_wake(&mut self, now_ms: u64) -> bool {
+        self.sync_auth_fence_at(now_ms) || self.dispatch_sources(now_ms)
+    }
+
+    pub(crate) fn dispatch_sources(&mut self, now_ms: u64) -> bool {
+        // The dispatcher can pump HTTP work without reentering itself.
+        let Some(mut provider) = self.provider.take() else {
+            return false;
+        };
+        let progress = |s: &Session| {
+            (
+                s.engine.next_turn_index(),
+                s.transport.started.len(),
+                s.transport.aborted.len(),
+            )
+        };
+        let before = progress(self);
+        // Make the batch eligible for delivery only after the dispatcher has returned.
+        self.source_calls.dispatching = Some(Vec::new());
+        (provider.1)(self, now_ms);
+        let batch = self.source_calls.dispatching.take().unwrap();
+        let changed = !batch.is_empty() || progress(self) != before;
+        self.source_calls
+            .issued
+            .extend(batch.into_iter().map(|cap| (cap.ticket(), cap)));
+        self.provider = Some(provider);
+        changed
     }
 }
 
 impl SourceSession for Session {
     fn take_source_calls(&mut self, now_ms: u64) -> Vec<Call<Capability>> {
         self.drain_engine();
-        self.service_loader(now_ms);
+        self.pump_loader(now_ms);
         let mut calls = self.engine.released_calls();
         calls.retain(|call| self.engine.check_reply_admitted(&call.capability).is_ok());
         let caps = calls.iter().map(|c| c.capability.clone());
@@ -138,18 +157,22 @@ impl SourceSession for Session {
 
     fn complete_source(&mut self, cap: &Capability, result: SourceResult, now_ms: u64) -> Verdict {
         self.drain_engine();
-        if let Err(reason) = self.engine.check_reply_admitted(cap) {
-            return reason;
+        let admission = self.engine.check_reply_admitted(cap);
+        let Entry::Occupied(entry) = self.source_calls.issued.entry(cap.ticket()) else {
+            return admission.err().unwrap_or(Verdict::ReplyRefused);
+        };
+        let verdict = match admission {
+            Ok(()) => self.engine.deliver(cap, Reply::Called(result)),
+            Err(reason) => reason,
+        };
+        // Another session can have the same ticket. Retire only our own revoked call.
+        if self.engine.check_reply_admitted(entry.get()).is_err() {
+            entry.remove();
         }
-        if !self.source_calls.issued.contains_key(&cap.ticket()) {
-            return Verdict::ReplyRefused;
+        if admission.is_ok() {
+            self.drain_engine();
+            self.pump_loader(now_ms);
         }
-        let verdict = self.engine.deliver(cap, Reply::Called(result));
-        if self.engine.check_reply_admitted(cap).is_err() {
-            self.source_calls.issued.remove(&cap.ticket());
-        }
-        self.drain_engine();
-        self.service_loader(now_ms);
         verdict
     }
 }

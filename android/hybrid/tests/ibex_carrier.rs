@@ -574,6 +574,8 @@ export function greet(seed: string): { value: string } {
         let reqs1 = session.take_http_requests();
         assert_eq!(reqs1.len(), 1, "expected initial seed HTTP request");
         assert_eq!(reqs1[0].url, "https://api.example/seed");
+        #[cfg(exact_rust_sources)]
+        assert!(!session.owner_wake(1), "idle resume requested a drain");
 
         assert!(session.complete_http(
             reqs1[0].id,
@@ -591,6 +593,7 @@ export function greet(seed: string): { value: string } {
                 .unwrap();
             assert_ne!(worker, std::thread::current().id());
             assert!(session.owner_wake(15));
+            assert!(!session.owner_wake(16), "duplicate wake requested a drain");
         }
         let reqs2 = session.take_http_requests();
         assert_eq!(reqs2.len(), 1, "source reply must queue the detail request");
@@ -639,8 +642,15 @@ export function greet(seed: string): { value: string } {
             .err()
             .unwrap()
             .contains("sources differ"));
-        let mut session = open_linked(&plan, &["farewell", "greet"]).unwrap();
+        let open = || open_linked(&plan, &["farewell", "greet"]).unwrap();
+        let stale = open().take_source_calls(1).remove(0).capability;
+        let mut session = open();
         let [first, second]: [_; 2] = session.take_source_calls(1).try_into().unwrap();
+        assert_eq!(stale.ticket(), first.capability.ticket());
+        assert_eq!(
+            session.complete_source(&stale, Ok(Vec::new()), 2),
+            Verdict::StaleGeneration
+        );
         let mut answer =
             |call, value: Value| session.complete_source(call, Ok(value.to_bytes()), 2);
         assert_eq!(
@@ -674,6 +684,17 @@ export function greet(seed: string): { value: string } {
         assert_eq!(
             session.complete_source(&old.capability, Ok(Vec::new()), 4),
             exact_engine_api::Verdict::Cancelled
+        );
+        session.take_and_acknowledge_delta();
+        let (id, generation) = button_id_and_gen(session.snapshot());
+        assert!(session.press(session.snapshot().header.revision, id, generation, 5));
+        assert_eq!(
+            session.complete_source(&new.capability, Ok(Vec::new()), 6),
+            exact_engine_api::Verdict::Cancelled
+        );
+        assert!(
+            session.take_source_cancels().is_empty(),
+            "the worker already observed the cancellation on delivery"
         );
     }
 

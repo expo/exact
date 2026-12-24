@@ -37,7 +37,6 @@ object Native {
         insetLeft: Float,
         dark: Boolean,
         measurer: TextMeasurer,
-        waker: AuthFenceWaker,
     ): Long
     @JvmStatic external fun takeKept(handle: Long): ByteArray?
 
@@ -171,7 +170,7 @@ object Native {
     @JvmStatic external fun open(handle: Long, url: String, nowMs: Long): Boolean
     @JvmStatic external fun exportNav(handle: Long): ByteArray?
     @JvmStatic external fun restoreNav(handle: Long, bytes: ByteArray): Boolean
-    @JvmStatic external fun syncAuthFence(handle: Long, nowMs: Long): Boolean
+    @JvmStatic external fun syncAuthFence(handle: Long): Boolean
     @JvmStatic external fun takeWindowIntents(handle: Long): Array<String>?
     @JvmStatic external fun setFoldGeometry(
         handle: Long,
