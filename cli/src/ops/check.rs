@@ -53,17 +53,13 @@ fn check_standalone(
 }
 
 fn diag_id_for(error: &contract::CompileError) -> Id {
-    if error.is_warning() {
-        return match error.id.as_str() {
-            "lower-termination-bound" => ids::LOWER_TERMINATION_BOUND,
-            _ => ids::CHECK_WARNING,
-        };
-    }
-    match error.id.as_str() {
-        "analyze-read-after-assign" => ids::ANALYZE_READ_AFTER_ASSIGN,
-        "lower-control-unnamed" => ids::LOWER_CONTROL_UNNAMED,
-        "lower-control-image-unnamed" => ids::LOWER_CONTROL_IMAGE_UNNAMED,
-        "lower-press-not-control" => ids::LOWER_PRESS_NOT_CONTROL,
+    match (error.is_warning(), error.id.as_str()) {
+        (true, "lower-termination-bound") => ids::LOWER_TERMINATION_BOUND,
+        (true, _) => ids::CHECK_WARNING,
+        (false, "analyze-read-after-assign") => ids::ANALYZE_READ_AFTER_ASSIGN,
+        (false, "lower-control-unnamed") => ids::LOWER_CONTROL_UNNAMED,
+        (false, "lower-control-image-unnamed") => ids::LOWER_CONTROL_IMAGE_UNNAMED,
+        (false, "lower-press-not-control") => ids::LOWER_PRESS_NOT_CONTROL,
         _ => ids::CHECK_FINDING,
     }
 }
@@ -277,6 +273,8 @@ pub(super) fn check_source(
 
     let is_error = |d: &Diagnostic| d.severity == exact_diag::Severity::Error;
     let mut target_findings = Vec::new();
+    const FORMAT: &str = "command.format";
+    let mut linux_gap = None;
     let preview = request.host.is_none() && request.flag("strict");
     let host = request.host.or(preview.then_some("preview"));
     let admission_plan = host.and_then(|host| {
@@ -328,12 +326,16 @@ pub(super) fn check_source(
                     "windows" => Err(super::windows::COLLECTION.into()),
                     _ => Ok(()),
                 };
-                if let Err(message) = admission {
-                    let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
-                    finding.range =
-                        exact_apple_tool::build::collection_declaration_range(&coll.map);
-                    target_findings.push(finding);
-                    return None;
+                match admission {
+                    Ok(()) => {}
+                    Err(msg) if host == "linux" && msg.contains(FORMAT) => linux_gap = Some(msg),
+                    Err(message) => {
+                        let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
+                        finding.range =
+                            exact_apple_tool::build::collection_declaration_range(&coll.map);
+                        target_findings.push(finding);
+                        return None;
+                    }
                 }
                 Some((host, coll.plan.into_plan(), coll.map, true))
             }
@@ -365,6 +367,10 @@ pub(super) fn check_source(
         });
         lookup(span)
     };
+    let mut source_range = |file, span| {
+        let text = report.files.get(Path::to_string_lossy(file).as_ref())?;
+        locate(file, text.as_str(), span)
+    };
     for item in &report.diagnostics {
         let err = &item.error;
         if let Some(finding) = err.module_finding() {
@@ -385,8 +391,12 @@ pub(super) fn check_source(
             h["end_col"] = json!(err.span.end_col);
             holes.push(h);
         }
-        if let Some(text) = report.files.get(key.as_ref()) {
-            diag.range = locate(file, text.as_str(), err.span);
+        diag.range = source_range(file, err.span);
+        for related in &err.related {
+            let path = related.file.as_deref().unwrap_or(file);
+            if let Some(range) = source_range(path, related.span) {
+                diag = diag.related(range, &related.note);
+            }
         }
 
         if item.fixes.is_empty() && !is_generic {
@@ -585,8 +595,23 @@ pub(super) fn check_source(
                         }
                         regions = app.regions;
                     }
+                    Err(message) if message.contains(FORMAT) => linux_gap = Some(message),
                     Err(message) => refuse(message, None, None, Default::default()),
                 }
+            }
+            // The presenter reports all missing engine bindings together.
+            if linux_gap.is_some()
+                || exact_core_plan::any_command(&plan, |name, _| name == "format")
+            {
+                let hint = admit::FORMAT_REPAIR;
+                let reason = linux_gap.as_deref().unwrap_or("Linux cannot run `format`");
+                let message = format!("{reason}. {hint}");
+                refuse(
+                    message,
+                    Some(FORMAT.into()),
+                    Some(hint.into()),
+                    Default::default(),
+                );
             }
         } else if host == "windows" {
             for refusal in super::windows::check(app_dir, map, &plan) {

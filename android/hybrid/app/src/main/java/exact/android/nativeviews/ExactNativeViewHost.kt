@@ -110,7 +110,6 @@ internal class ExactNativeViewHost private constructor(
         canvasView.nativeViewPunchClipOut = ::applyCanvasPunchClipOut
         canvasView.hasVisibleNativeViewAt = ::hasVisibleNativeViewAt
         canvasView.edges.behind += ::staysBehind
-        canvasView.setOnGenericMotionListener { _, ev -> canvasView.handleNativeGenericMotion(ev) }
         try {
             val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
             accessibilityManager = am
@@ -664,7 +663,6 @@ internal class ExactNativeViewHost private constructor(
             canvasView.nativeViewPreLayerPunch = null
             canvasView.nativeViewPunchClipOut = null
             canvasView.hasVisibleNativeViewAt = null
-            canvasView.setOnGenericMotionListener(null)
             accessibilityManager?.removeAccessibilityStateChangeListener(accessibilityStateListener)
         } catch (t: Throwable) {
             android.util.Log.w("Exact", formatNativeViewErrorLog("host", "destroy", t))
