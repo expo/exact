@@ -121,6 +121,7 @@ const ACCEPTED: &[&str] = &[
     "row role=\"row\"",
     "row role=\"row\" press=go\n  text \"Open\"",
     "text \"▸\" aria-hidden=true press=go",
+    r#"text "▸" aria-hidden="true" press=go"#,
     "text \"Open\" role=q press=go",
     "box role=(on ? \"option\" : \"treeitem\") press=go\n  text \"Open\"",
     "text \"Open\" role=(on ? q : (on ? \"\" : \"none\")) press=go",
@@ -147,7 +148,7 @@ fn every_unnamed_control_is_refused_by_its_reason_and_every_name_is_seen() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!((REFUSED.len(), ACCEPTED.len()), (30, 25));
+    assert_eq!((REFUSED.len(), ACCEPTED.len()), (30, 26));
 }
 
 #[test]

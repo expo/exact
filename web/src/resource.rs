@@ -427,7 +427,8 @@ impl<'a> NodeContext<'a> {
         let (mut attrs, mut text, mut press, mut inert) =
             (vec![], None, "null".to_string(), String::new());
         part.live(plan, id, &mut attrs);
-        crate::projection::nodes::input_attributes(plan, node_id, tag, |name, value| {
+        let role = props::direct(plan, id, PropId::AccessibilityRole);
+        crate::projection::nodes::input_attributes(plan, node_id, tag, role, |name, value| {
             attrs.push(format!("'{name}':'{value}'"));
         });
         let mut editor = crate::live_replies::editor(plan, id, tag, &mut attrs);

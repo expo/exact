@@ -379,6 +379,7 @@ pub(crate) fn input_attributes(
     plan: &crate::plan::Plan,
     id: exact_plan::NodesId,
     tag: &str,
+    role: Option<&str>,
     mut emit: impl FnMut(&str, &str),
 ) {
     if tag == "iframe" {
@@ -390,8 +391,20 @@ pub(crate) fn input_attributes(
     if let Some(name) = crate::press_haptic::marker(plan, id, tag) {
         emit(name, "");
     }
-    if crate::press_keys::widget(plan, &plan.node(id)) {
-        emit("data-exact-press", "");
+    let site = id.0 as usize;
+    if crate::press_keys::widget(plan, &plan.node(id))
+        && (role.is_some() || !super::props::has_prop(plan, site, PropId::AccessibilityRole))
+    {
+        let applied = role.and_then(crate::press_keys::applied);
+        emit(
+            "data-exact-press",
+            if applied == Some("link") { "link" } else { "" },
+        );
+        if crate::press_keys::tab_stop(applied)
+            && !super::props::has_prop(plan, site, PropId::TabIndex)
+        {
+            emit("tabindex", "0");
+        }
     }
 }
 

@@ -1,4 +1,5 @@
 import {expect, test} from 'bun:test';
+import {join} from 'node:path';
 import {once} from './differential.mjs';
 
 const widgets = `component App:
@@ -12,7 +13,7 @@ const widgets = `component App:
   action move(key: string):
     if key == "ArrowDown":
       second = true
-      kind = "button"
+      kind = "custom button"
       focus("two")
     if key == "Enter":
       log = log + "K"
@@ -24,7 +25,7 @@ const widgets = `component App:
     column:
       box role="button" id="add" press=count:
         text "Add"
-      text "More" role="link" press=choose("L") id="more"
+      text "More" role="custom link" press=choose("L") id="more"
       column role="listbox" aria-label="Fruits" keydown=move:
         row role="option" id="one" tabindex=(second ? -1 : 0) press=choose("A"):
           text "Apple"
@@ -36,10 +37,14 @@ const widgets = `component App:
       text "Check" role="checkbox" id="check" press=choose("C")
       text "Unavailable" role="button" aria-disabled=true id="off" press=choose("D")
       text "Live" role=kind id="live" press=choose("V")
+      list listStyle="grouped":
+        section:
+          box role=(second ? "option link" : "button") id="wrapped" press=choose("W"):
+            text "Wrapped"
       text log testId="log"
 `;
 
-export function registerPressRoles(publish, visit) {
+export function registerPressRoles(publish, visit, build) {
   for (const dev of [false, true]) {
     test(`widget presses follow focused keys and respect authored handlers (dev=${dev})`, async () => {
       const html = publish('widget-keys-' + dev, widgets, dev);
@@ -53,6 +58,8 @@ export function registerPressRoles(publish, visit) {
         };
         const liveIndex = () => page.locator('#live').getAttribute('tabindex');
         expect(await liveIndex()).toBeNull();
+        const wrapped = page.locator('[data-exact-item] > #wrapped');
+        expect(await wrapped.getAttribute('tabindex')).toBe('0');
         await tab('add');
         await page.keyboard.down('Enter');
         await page.keyboard.down('Enter');
@@ -69,6 +76,7 @@ export function registerPressRoles(publish, visit) {
           await page.locator('#add').dispatchEvent('keydown', {key:'Enter', ...flags});
         }
         await tab('more');
+        if (dev) await page.locator('#more').evaluate(n => Object.defineProperty(n, 'role', {value:undefined}));
         await key('Space');
         expect(await log()).toBe('00');
         await key('Enter');
@@ -80,6 +88,7 @@ export function registerPressRoles(publish, visit) {
         await key('Enter');
         expect(await log()).toBe('00LKKB');
         expect(await liveIndex()).toBe('0');
+        expect(await wrapped.getAttribute('tabindex')).toBeNull();
         expect(await page.locator('#parent').getAttribute('tabindex')).toBeNull();
         await tab('edit');
         await key('Enter');
@@ -92,7 +101,7 @@ export function registerPressRoles(publish, visit) {
         await page.locator('#off').press('Enter');
         expect(await log()).toBe('00LKKBEEHTDD');
       });
-      const seeded = once(html, 'root.addEventListener("keydown",press)', '');
+      const seeded = once(html, 'root.addEventListener("keydown",press,{signal})', '');
       await visit(seeded, async (page, url) => {
         await page.goto(url.href);
         await page.locator('#add').press('Enter');
@@ -100,4 +109,73 @@ export function registerPressRoles(publish, visit) {
       });
     });
   }
+  test('widget presses stay inside each embed', async () => {
+    const {result, out} = build('press-embed', widgets, false, {}, ['--embed']);
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    const html = `<div></div><div></div><script type="module">
+      import {mount} from '/index.js';
+      document.querySelectorAll('div').forEach((host,i) => mount(host,{shadow:!!i}));
+    </script>`;
+    await visit(html, async (page, url) => {
+      await page.goto(url.href);
+      for (const host of await page.locator('body > div').all()) {
+        await host.getByText('Open', {exact:true}).press('Enter');
+        await host.getByRole('button', {name:'Add'}).press('Space');
+      }
+      expect(await page.getByTestId('log').allTextContents()).toEqual(['HT0','HT0']);
+    }, path => path === '/index.js' ? new Response(Bun.file(join(out, path))) : undefined);
+  });
+
+  test('widget presses use the opening session after a split route mounts', async () => {
+    const pad = Array.from({length:55}, (_,i) => `        text "Line ${i}"\n`).join('');
+    const {result, out} = build('press-split', `routes nav:
+  home "/"
+  other "/other"
+component App:
+  state log = ""
+  action follow(url: string):
+    nav = go(nav, url)
+  action key(k: string):
+    log = log + "K"
+  action pick:
+    log = log + "P"
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      text log testId="log"
+      if top(nav).name == "home":
+        row role="tablist" aria-label="Pages":
+          button "First" role="tab" press=pick
+          button "Last" role="tab" press=pick
+        input aria-label="Search" keydown=key
+        link "More" href="/other"
+${pad}      if top(nav).name == "other":
+        text "Next" role="button" testId="next" keydown=key press=pick
+${pad}`, false);
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    await visit(await Bun.file(join(out,'index.html')).text(), async (page, url) => {
+      await page.goto(url.href);
+      await page.getByText('More').click();
+      await page.getByTestId('next').press('Enter');
+      expect(await page.getByTestId('log').textContent()).toBe('KP');
+    }, path => path.startsWith('/regions/') ? new Response(Bun.file(join(out,path))) : undefined);
+  });
+
+  test('widget presses wake a large page on the first click', async () => {
+    const pad = Array.from({length:500}, (_,i) => `      text (on ? "Shown ${i}" : "Hidden ${i}")\n`).join('');
+    const html = publish('press-lazy', `component App:
+  state on = true
+  action toggle:
+    on = !on
+  view:
+    column:
+      text "▸" aria-hidden=true press=toggle
+      if on:
+        text "Active"
+${pad}`, false);
+    await visit(html, async (page, url) => {
+      await page.goto(url.href);
+      await page.getByText('▸').click();
+      expect(await page.getByText('Hidden 0', {exact:true}).count()).toBe(1);
+    });
+  });
 }

@@ -1050,24 +1050,29 @@ pub(crate) fn expression_scoped(
         retained()?
     };
     let value = value.as_str();
-    if id == PropId::AccessibilityRole && crate::grouped::part(plan, site).wrapper.is_some() {
+    if id == PropId::AccessibilityRole {
+        let wrapped = crate::grouped::part(plan, site).wrapper.is_some();
         match crate::plan::literal_string(plan, code) {
-            Some("listitem") => return Ok("...{}".into()),
-            None => return Ok(format!("role:(v=>v==='listitem'?null:v)({value})")),
+            Some("listitem") if wrapped => return Ok("...{}".into()),
+            None => {
+                let role = if wrapped {
+                    format!("(v=>v==='listitem'?null:v)({value})")
+                } else {
+                    value.to_owned()
+                };
+                if crate::press_keys::widget(plan, &plan.node(exact_plan::NodesId(site as u32))) {
+                    crate::expr::Helper::PressRole.require(plan);
+                    let index = !has_prop(plan, site, PropId::TabIndex);
+                    return Ok(format!("...$pressRole({role},{index})"));
+                }
+                if wrapped {
+                    return Ok(format!("role:{role}"));
+                }
+            }
             _ => {}
         }
     }
     let mut out = expression(plan, code, id, value, tag, ns)?;
-    if id == PropId::AccessibilityRole && crate::press_keys::auto_index(plan, site) {
-        match crate::plan::literal_string(plan, code) {
-            Some(role) if crate::press_keys::tab_stop(role) => out.push_str(",tabindex:0"),
-            Some(_) => {}
-            None => {
-                let stop = crate::press_keys::live_stop();
-                out = format!("...((role)=>({{role,tabindex:{stop}?0:null}}))({value})");
-            }
-        }
-    }
     if id == PropId::Destructive && tag == "button" && destructive::has_local_color(plan, site) {
         out.push_str(",'data-exact-own-ink':''");
     }

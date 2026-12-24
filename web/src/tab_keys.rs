@@ -257,8 +257,7 @@ fn install(script: Script, fragment: bool) -> String {
     let root = if fragment { "r" } else { "document" };
     let mut out = String::new();
     if script.press {
-        out.extend(include_str!("press-keys.js").lines().map(str::trim));
-        out.push_str(&format!("({root});"));
+        out.push_str(&crate::press_keys::install(root));
     }
     if script.menu {
         // The browser moves focus once the key's dispatch is over, when the event has no phase.

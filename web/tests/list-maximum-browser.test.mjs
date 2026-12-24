@@ -104,7 +104,7 @@ afterAll(async () => {
   if (work) rmSync(work, { recursive: true, force: true });
 });
 
-function build(name, source, dev, inputs = {}) {
+function build(name, source, dev, inputs = {}, flags = []) {
   const app = join(work, name);
   mkdirSync(app);
   writeFileSync(join(app, 'app.json'), '{"name":"Bounds","app":{"id":"dev.exact.bounds","name":"Bounds"}}');
@@ -115,7 +115,7 @@ function build(name, source, dev, inputs = {}) {
     writeFileSync(path, bytes);
   }
   const out = join(app, 'out');
-  const result = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json', ...(dev ? ['--dev'] : [])], { cwd: root });
+  const result = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json', ...flags, ...(dev ? ['--dev'] : [])], { cwd: root });
   return { result, out };
 }
 
@@ -221,7 +221,7 @@ component App:
 const read = (page, id) => page.getByTestId(id).textContent();
 
 registerPublications(build, visit, read, cli);
-registerPressRoles(publish, visit);
+registerPressRoles(publish, visit, build);
 routeSlides(build, visit, cli);
 registerSiblingPaths(build, visit, cli);
 unmatchedLinks(build, visit, read);

@@ -24,22 +24,40 @@ pub(crate) fn selected(plan: &Plan) -> bool {
     })
 }
 
+pub(crate) fn install(root: &str) -> String {
+    let mut out: String = include_str!("press-keys.js")
+        .lines()
+        .map(str::trim)
+        .collect();
+    out.push_str(&format!("({root});"));
+    out
+}
+
 const STOPS: &[&str] = &["button", "link", "checkbox", "switch"];
 
-pub(crate) fn tab_stop(role: &str) -> bool {
-    role.split_ascii_whitespace()
-        .find(|word| {
-            exact_kernel_style::ARIA_ROLES
-                .iter()
-                .any(|r| r.eq_ignore_ascii_case(word))
-        })
-        .is_some_and(|role| STOPS.iter().any(|stop| role.eq_ignore_ascii_case(stop)))
+pub(crate) fn applied(role: &str) -> Option<&'static str> {
+    role.split_ascii_whitespace().find_map(|word| {
+        exact_kernel_style::ARIA_ROLES
+            .iter()
+            .copied()
+            .find(|r| r.eq_ignore_ascii_case(word))
+    })
 }
 
 pub(crate) fn auto_index(plan: &Plan, site: usize) -> bool {
     !props::has_prop(plan, site, PropId::TabIndex) && widget(plan, &plan.node(NodesId(site as u32)))
 }
 
-pub(crate) fn live_stop() -> String {
-    format!(r"/^\s*({})(?:\s|$)/i.test(role)", STOPS.join("|"))
+pub(crate) fn tab_stop(role: Option<&str>) -> bool {
+    role.is_some_and(|r| STOPS.contains(&r))
+}
+
+// Only a live role needs the lookup table in the page.
+pub(crate) fn live_role() -> String {
+    format!(
+        "const $knownRole=/^({})$/i,$tabStop=/^({})$/;{}",
+        exact_kernel_style::ARIA_ROLES.join("|"),
+        STOPS.join("|"),
+        crate::expr::Helper::PressRole.source()
+    )
 }

@@ -913,7 +913,7 @@ fn runtime_for(
     // A short key handler stops propagation implicitly. A stopped key still
     // gets its default action unless the handler canceled it.
     if hooks.press_keys && (kinds.contains(&Key) || kinds.contains(&EventKind::Keycapture)) {
-        out.push_str("e=>{run(e);if(e.cancelBubble&&e.type==='keydown')(n.closest('[data-exact-tabs]')??n.getRootNode())._exactPress?.(e)}");
+        out.push_str("e=>{run(e);if(e.cancelBubble&&e.type==='keydown')(n.closest('[data-exact-tabs],[data-exact-inst]')??n.getRootNode())._exactPress?.(e)}");
     } else {
         out.push_str(choose(hooks.text_input, "run", "e=>{run(e)}"));
     }

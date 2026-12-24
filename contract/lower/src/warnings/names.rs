@@ -140,7 +140,10 @@ fn hidden_mark(tag: &str, attrs: &[Attr]) -> bool {
             .iter()
             .rev()
             .find(|a| a.name == "aria-hidden")
-            .is_some_and(|a| matches!(a.value, Expr::Bool(true, _)))
+            .is_some_and(|a| {
+                matches!(a.value, Expr::Bool(true, _))
+                    || matches!(&a.value, Expr::Str(s, _) if s == "true")
+            })
 }
 
 /// Whether a value is the empty string, or only white space, as written.
