@@ -31,10 +31,12 @@ Standalone macOS apps without collections can display a [map](#exactmaps)
 with MapKit and [translate text](#exacttranslation) on the device. On iOS,
 the app must also omit Canvas drawers and `worlds`.
 
+On **Windows**, Contract cannot call any standard package.
+
 For other device features, check the [built-ins](BUILTINS.md) or supply
-an [app-owned module](AUTHORING.md) for each target. Windows refuses all
-standard packages. The built-ins table omits Windows, so run
-`exact check windows` to find the built-ins it refuses.
+an [app-owned module](AUTHORING.md) for each target. The built-ins table
+omits Windows. Run `exact check windows` to find unsupported built-ins
+in your app.
 
 When `exact check ios` reports `modules.send`, it names each operation
 the host cannot run, even if you imported it under an alias. Adding a
@@ -203,9 +205,12 @@ scope a standard package grant to an origin.
 
 ### `@exact/clipboard`
 
-The web, iOS, Android, macOS and Linux accept `writeText` as a statement;
-Windows refuses it. Only the web also supports `readText` and `writeHtml`.
-The latter sanitizes the HTML, writes it with a plain-text copy and
+The web, iOS, Android, macOS and Linux accept `writeText` as a statement.
+Windows refuses it. Use the [`copyText` built-in](BUILTINS.md#copy-text)
+with the `clipboard.write` grant on Windows.
+
+Only the web supports `readText` and `writeHtml`.
+`writeHtml` sanitizes the HTML, writes it with a plain-text copy and
 returns the sanitized HTML. The HTML keeps `ruby`, `rt` and `rp` without
 their attributes. The plain text omits the contents of `rt` and `rp`, so
 `<ruby>日<rt>ひ</rt></ruby>` pastes as `日` into a plain-text field.
