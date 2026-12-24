@@ -10,6 +10,12 @@ export class Node {
   get isConnected(){return this===this.document.body||this.parentElement?.isConnected===true;}
   get value(){return this._value??'';}
   set value(v){if(v!==this._value){this._value=String(v);this.selectionStart=this.selectionEnd=this._value.length;this.selectionDirection='none';}}
+  get selectionEnd(){return this._end;}
+  set selectionEnd(end){
+    this._end=end;
+    // A browser collapses the selection when its end moves before its start.
+    if(this.selectionStart>end)this.selectionStart=end;
+  }
   get firstElementChild(){return this.children[0]??null;}
   get nextElementSibling(){const a=this.parentElement.children;return a[a.indexOf(this)+1]??null;}
   get textContent(){return this.children.length?this.children.map(n=>n.textContent).join(''):this.text??'';}

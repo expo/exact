@@ -875,10 +875,20 @@ fn p2_dynamic_asset_sources_ignores_unrelated_ui_text_literals() {
 
 #[test]
 fn p2_auth_js_expires_stale_leave_fence_and_caps_commit_refused_retries() {
+    let temp = tempfile::tempdir().unwrap();
+    let request = Build {
+        app: Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/auth-cookie"),
+        out: temp.path().join("site"),
+        development: false,
+        fragment: None,
+    };
+    let result = build(&request);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let page = fs::read_to_string(request.out.join("index.html")).unwrap();
+    let runtime =
+        &page[page.find("const accountApp=").unwrap()..page.find("function turn(").unwrap()];
     let script = r#"
-import { readFileSync } from "node:fs";
-
-const authJs = readFileSync("./web/src/auth.js", "utf8");
+const authJs = RUNTIME;
 function makeAuth({ turnResult = "Accepted", seed = [] } = {}) {
   const timers = [];
   let nextTimer = 1;
@@ -891,23 +901,14 @@ function makeAuth({ turnResult = "Accepted", seed = [] } = {}) {
     const t = timers.find(x => x.id === id);
     if (t) t.cleared = true;
   };
-  let fetchCount = 0;
   const forced = new Set();
-  const resources = [{ value: { state: "signed-out", subject: "", error: "" }, gate: () => true, decode: v => v }];
+  // Two account readers and two scoped reads in the cookie fixture.
+  const resources = Array.from({ length: 4 }, () => ({ value: null, gate: () => true, decode: v => v }));
   const mutations = [{ value: null, active: [], waiting: [], due: Infinity, next: Infinity, stalled: null }];
   class MockBC { constructor() {} postMessage() {} close() {} }
-  const src = authJs
-    .replace("/*account.app*/''", "'dev.exact.test'")
-    .replace("/*account.issuer*/''", "'https://issuer.test'")
-    .replace("/*account.session*/''", "'/auth/session'")
-    .replace("/*account.rows*/[]", "[0]")
-    .replace("/*account.scoped*/[]", "[]")
-    .replace("/*account.sign-in*/-1", "0")
-    .replace("/*account.sign-out*/-1", "1")
-    .replace(seed[0] ?? "/*no seed*/", seed[1]);
+  const src = authJs.replace(seed[0] ?? "/*no seed*/", seed[1]);
   if (seed.length && authJs.split(seed[0]).length !== 2) throw new Error("the seed's anchor");
   let curResult = turnResult;
-  let turnCalls = 0;
   const env = new Function(
     "r", "resources", "mutations", "forced", "turn", "land", "fetch",
     "BroadcastChannel", "addEventListener", "crypto", "setTimeout", "clearTimeout",
@@ -927,9 +928,9 @@ function makeAuth({ turnResult = "Accepted", seed = [] } = {}) {
      };`
   )(
     {}, resources, mutations, forced,
-    (fn) => { turnCalls++; fn(); return curResult; },
+    (fn) => { fn(); return curResult; },
     () => {},
-    async () => { fetchCount++; return { ok: true, json: async () => ({ state: "signed-out", subject: "", error: "" }) }; },
+    () => { throw new Error("unexpected session fetch"); },
     MockBC,
     () => {},
     { randomUUID: () => "tab-self", subtle: { digest: async () => new ArrayBuffer(32) } },
@@ -938,9 +939,7 @@ function makeAuth({ turnResult = "Accepted", seed = [] } = {}) {
   );
   return {
     env, timers, forced, resources,
-    getTurnCalls: () => turnCalls,
     setTurnResult: (r) => { curResult = r; },
-    getFetchCount: () => fetchCount,
   };
 }
 
@@ -1013,7 +1012,7 @@ for (const seed of [
   if (await yielded(seed) === "1,0,true,error") throw new Error("seed not refused: " + seed[0]);
 }
 "#;
-    run_bun(script);
+    run_bun(&script.replace("RUNTIME", &format!("{runtime:?}")));
 }
 
 /// A press that sends an account POST fences before its turn ends. When the turn is refused
@@ -1195,9 +1194,8 @@ component NotFound
         .expect("routeWinPolicies");
     let win_rest = &html[win_start..];
     let win_end = win_rest
-        .find("try{routeWinBc?.postMessage({type:'focus',key:name});}catch{}}")
-        .expect("end of routeOpenWindow")
-        + "try{routeWinBc?.postMessage({type:'focus',key:name});}catch{}}".len();
+        .find("function patch(parent,rows)")
+        .expect("end of window handlers");
     let win_code = &win_rest[..win_end];
 
     let script = format!(
@@ -1221,6 +1219,7 @@ const window = {{
   focus() {{}},
 }};
 const routeAuthGen = "0";
+let browserCommands = [];
 const routeURL = (raw) => ({{ row: {{ name: "item" }}, url: raw, fragment: "" }});
 function urlDecode(s) {{ return decodeURIComponent(s); }}
 function urlEncode(s) {{ return encodeURIComponent(s); }}
@@ -1231,6 +1230,10 @@ if (channels.length !== 1 || channels[0].closed) throw new Error("expected 1 ope
 
 // Open 3 distinct item windows, close the first two, then open a 4th: closed proxies must be pruned!
 routeOpenWindow("/items/1", true);
+if (opened.length || browserCommands.length !== 1) throw new Error("the turn must defer the first window");
+const [[deliver]] = browserCommands;
+browserCommands = null;
+deliver();
 routeOpenWindow("/items/2", true);
 routeOpenWindow("/items/3", true);
 if (routeWins.size !== 3) throw new Error(`expected 3 tracked windows, got ${{routeWins.size}}`);
