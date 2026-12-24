@@ -34,6 +34,7 @@ pub struct Host {
     hooks: SwiftHooks,
     links: LinkSelection,
     command_drain: bool,
+    layout_pan: bool,
 }
 
 /// Generated source for the host's build.
@@ -67,6 +68,11 @@ impl Host {
     /// The emitted source list covers `selectText` and `setRangeText`.
     pub fn command_drain(mut self) -> Self {
         self.command_drain = true;
+        self
+    }
+    /// Compile LayoutPan.swift with transforms and native hints.
+    pub fn layout_pan(mut self) -> Self {
+        self.layout_pan = true;
         self
     }
     capabilities! {(links)
@@ -103,7 +109,6 @@ impl Host {
         clock => "Wake the view for session deadlines.",
         alerts => "Use native alerts.",
         gestures => "Compile GestureBridge.swift with [native hints](Self::native_hints). Custom haptic resources require the product builder.",
-        layout_pan => "Sample pans in layout space. Requires [transforms](Self::transform).",
         gesture_commits => "Deliver commits through the [gesture bridge](Self::gestures).",
     }
 
@@ -117,6 +122,9 @@ impl Host {
     pub fn emit(mut self, plan: &Plan) -> Result<Bindings> {
         let missing = |reason| Err(Failure::check(reason));
         let hooks = &mut self.hooks;
+        if self.layout_pan {
+            hooks.layout_pan = swift_hooks::layout_pan(plan);
+        }
         if !hooks.gestures && (hooks.gesture_commits || swift_hooks::needs_gesture_bridge(plan)) {
             return missing("Link GestureBridge.swift and declare gestures() to receive gestures.");
         }
@@ -155,7 +163,7 @@ impl Host {
         let keys = selection::window_keys(plan) || selection::separator_keys(plan);
         let policy = selection::field_policy(plan);
         let receivers = [policy, submit, keys, hooks.hover, hooks.gesture_commits];
-        captured_inputs::emit_installers(header, swift, false, false, receivers);
+        captured_inputs::emit_installers(header, swift, carrier.prefix(), false, receivers);
         if hooks.test_identifiers {
             carrier.emit_identifiers(header, swift, false);
         }
@@ -173,7 +181,7 @@ impl Host {
         if self.command_drain {
             sharing::emit_drain(Some(carrier), false, files, header, swift);
         }
-        swift_hooks::window_hooks::no_menus(swift);
+        hooks.select_menus(swift, files, false, false, false);
         haptics::Patterns::default().link(None, hooks.gestures, header, swift, files);
 
         Ok(bindings)

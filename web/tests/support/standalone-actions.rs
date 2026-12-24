@@ -14,7 +14,10 @@ use core_engine::{TestEvent as Event, TestRunner as Runner};
 #[path = "standalone-apps.rs"]
 mod generated_apps;
 
-struct Case<'a> {
+#[path = "standalone-calls.rs"]
+mod calls;
+
+pub(super) struct Case<'a> {
     name: &'a str,
     source: &'a str,
     control: &'a str,
@@ -24,7 +27,7 @@ struct Case<'a> {
     reads: &'a [&'a str],
 }
 
-fn press<'a>(name: &'a str, source: &'a str, reads: &'a [&'a str]) -> Case<'a> {
+pub(super) fn press<'a>(name: &'a str, source: &'a str, reads: &'a [&'a str]) -> Case<'a> {
     Case {
         name,
         source,
@@ -63,7 +66,7 @@ fn view(runner: &Runner<()>, id: &str) -> u32 {
     runner.kernel().node_by_key(key).unwrap().id
 }
 
-fn read_case(scratch: &Path, case: Case<'_>) -> Value {
+pub(super) fn read_case(scratch: &Path, case: Case<'_>) -> Value {
     read_case_with(scratch, case, |plan| plan)
 }
 
@@ -410,17 +413,17 @@ fn refusal(error: &str) -> Value {
     json!({"reason": error})
 }
 
-fn compare_in_browser(case: Case<'_>) {
+pub(super) fn compare_in_browser(case: Case<'_>) {
     let scratch = tempfile::tempdir().unwrap();
     let record = read_case(scratch.path(), case);
     compare_records(scratch.path(), &[record]);
 }
 
-fn compare_records(scratch: &Path, records: &[Value]) {
+pub(super) fn compare_records(scratch: &Path, records: &[Value]) {
     drive_browser(scratch, &json!(records));
 }
 
-fn browser_command(scratch: &Path, records: &Value) -> Command {
+pub(super) fn browser_command(scratch: &Path, records: &Value) -> Command {
     let input = scratch.join("cases.json");
     fs::write(&input, serde_json::to_vec(records).unwrap()).unwrap();
     let browser = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/standalone-actions.mjs");
@@ -1077,6 +1080,7 @@ fn standalone_action_live_number_counter() {
         r#""decimal""#,
         r#""compact""#,
         r#""percent""#,
+        r#""percent", 1"#,
         r#""currency", "USD""#,
         r#""decimal", 2"#,
     ] {
@@ -1084,7 +1088,7 @@ fn standalone_action_live_number_counter() {
             label(&format!("{n} / (1000 - count)"), style, json!(""));
         }
     }
-    assert_eq!(ids.len(), 1 + 240 + 1 + 15);
+    assert_eq!(ids.len(), 1 + 244 + 1 + 18);
     let reads = ids.iter().map(String::as_str).collect::<Vec<_>>();
     let scratch = tempfile::tempdir().unwrap();
     let records = [("standalone", ""), ("routed", BUILD_ROUTE)].map(|(name, route)| {
@@ -1100,16 +1104,38 @@ fn standalone_action_live_number_counter() {
     );
 }
 
+fn compare_routes(source: &str, reads: &[&str]) {
+    use crate::expr_tests::days::BUILD_ROUTE;
+    let scratch = tempfile::tempdir().unwrap();
+    let records = [("standalone", ""), ("routed", BUILD_ROUTE)].map(|(name, route)| {
+        let source = format!("{route}{source}");
+        read_case(scratch.path(), press(name, &source, reads))
+    });
+    compare_records(scratch.path(), &records);
+}
+
+#[test]
+#[ignore = "Chrome compares startsWith, endsWith and isEmpty labels with the runner across a press."]
+fn standalone_action_updates_text_test_labels() {
+    compare_routes(
+        crate::bindings::tests::TEXT_BUTTON,
+        &["start", "end", "empty"],
+    );
+}
+
+#[test]
+#[ignore = "Chrome compares labels that start from constant expressions with the runner."]
+fn standalone_action_updates_state_from_a_constant_expression() {
+    compare_routes(crate::lowering::tests::CONSTANT_BUTTON, &["math", "text"]);
+}
+
 #[test]
 #[ignore = "Chrome compares both timestamp labels before and after a press in both publications."]
 fn standalone_action_updates_timestamp_bindings_with_and_without_a_route() {
-    use crate::expr_tests::days::{BUILD_ROUTE, TIMESTAMP_BUTTON};
-    let scratch = tempfile::tempdir().unwrap();
-    let records = [("standalone", ""), ("routed", BUILD_ROUTE)].map(|(name, route)| {
-        let source = format!("{route}{TIMESTAMP_BUTTON}");
-        read_case(scratch.path(), press(name, &source, &["time", "date"]))
-    });
-    compare_records(scratch.path(), &records);
+    compare_routes(
+        crate::expr_tests::days::TIMESTAMP_BUTTON,
+        &["time", "date", "weekday", "narrow"],
+    );
 }
 
 #[test]

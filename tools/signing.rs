@@ -1,5 +1,6 @@
 //! Offline reference signer for app delivery (LLP 1172.014 E5).
 use exact_delivery::{host::SignedUpdateMetadata, verify_head, DeliveryBootstrap, Schema};
+use exact_delivery::{BundleManifest, FEATURE_HOSTS};
 use exact_trust::*;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use std::fs;
@@ -45,6 +46,25 @@ fn envelope(key: &Ed25519KeyPair, payload: &str) -> String {
     )
 }
 
+fn parse_bootstrap(bytes: &[u8], now: u64) -> Result<(DeliveryBootstrap, RootMetadata)> {
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    {
+        Ok(DeliveryBootstrap::parse_and_validate_at(bytes, now)?)
+    }
+    #[cfg(all(test, not(any(target_os = "macos", target_os = "linux", windows))))]
+    {
+        // The app library exposes only the launch parser. Check the signing clock separately.
+        let (app, _) = DeliveryBootstrap::parse_for_launch(bytes)?;
+        let root = verify_root_self_signature(
+            app.root_text.as_bytes(),
+            (now > 0).then_some(now),
+            &RingEd25519Verifier,
+            Default::default(),
+        )?;
+        Ok((app, root))
+    }
+}
+
 pub(crate) fn keys(dir: &Path, config: &Path, now: u64) -> Result<()> {
     let mut config: serde_json::Value = serde_json::from_slice(&fs::read(config)?)?;
     if !config.is_object()
@@ -79,7 +99,7 @@ pub(crate) fn keys(dir: &Path, config: &Path, now: u64) -> Result<()> {
     };
     app.root_text = envelope(&key, &serialize_root(&root));
     let bytes = serde_json::to_vec_pretty(&app)?;
-    DeliveryBootstrap::parse_and_validate_at(&bytes, now)?;
+    parse_bootstrap(&bytes, now)?;
     let mut directory = fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut directory, 0o700);
@@ -105,7 +125,7 @@ pub(crate) fn sign(
     commit: &str,
     now: u64,
 ) -> Result<()> {
-    let (app, root) = DeliveryBootstrap::parse_and_validate_at(&fs::read(bootstrap)?, now)?;
+    let (app, root) = parse_bootstrap(&fs::read(bootstrap)?, now)?;
     let mut manifest = String::new();
     let limit = exact_delivery::host::METADATA_JSON_LIMIT;
     fs::File::open(path)?
@@ -116,6 +136,7 @@ pub(crate) fn sign(
             "manifest exceeds the metadata bound or differs from the approved digest".into(),
         );
     }
+    check_host_plan(&app, &manifest)?;
     let lock = fs::File::open(dir.join("targets.pk8"))?;
     lock.try_lock()?;
     let sequence = dir.join("sequence");
@@ -190,6 +211,28 @@ pub(crate) fn sign(
     save(&path.with_file_name("update.json"), &update)
 }
 
+/// A build's host features describe the plan it built (LLP 1172.014 E2).
+fn check_host_plan(app: &DeliveryBootstrap, manifest: &str) -> Result<()> {
+    let mut hosts = FEATURE_HOSTS.iter();
+    let Some(host) = hosts.find(|host| app.linked_capabilities.contains(host.name)) else {
+        return Ok(());
+    };
+    let (name, asset) = (host.name, host.asset);
+    let manifest: BundleManifest = serde_json::from_str(manifest)?;
+    if !manifest.linked_capabilities.contains(name) {
+        return Err(format!(
+            "copy linked_capabilities, with {name}, from the build of this {asset}"
+        )
+        .into());
+    }
+    let caps = manifest.linked_capabilities.iter();
+    let named = caps.filter(|cap| cap.starts_with(host.plan));
+    if !manifest.assets.contains_key(asset) || !named.eq(&host.plan_files(&manifest.assets)) {
+        return Err(format!("the host features describe another {asset} or a file built with it; copy linked_capabilities and assets from the build of this {asset}").into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,7 +282,7 @@ mod tests {
         fs::remove_file(dir.join("root.pk8"))?;
         issue(&digest)?;
         let update = fs::read(path.with_file_name("update.json"))?;
-        let (app, _) = DeliveryBootstrap::parse_and_validate_at(&fs::read(&bootstrap)?, now)?;
+        let (app, _) = parse_bootstrap(&fs::read(&bootstrap)?, now)?;
         let config = app.into_host_config(
             temp.path().join("store"),
             temp.path().to_owned(),
@@ -254,6 +297,90 @@ mod tests {
         assert_eq!(host.stage_metadata_json(&update, now)?.0.sequence, 1);
         fs::remove_file(path.with_file_name("update.json"))?;
         assert!(issue(&digest).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn an_update_names_the_plan_its_host_features_describe() -> Result<()> {
+        for (host, target) in FEATURE_HOSTS.iter().zip(["macos-arm64", "android-arm64"]) {
+            names_its_plan(host, target)?;
+        }
+        Ok(())
+    }
+
+    fn names_its_plan(host: &exact_delivery::FeatureHost, target: &str) -> Result<()> {
+        let (name, asset) = (host.name, host.asset);
+        let temp = tempfile::tempdir()?;
+        let config = temp.path().join("input.json");
+        let linked = format!(r#""{name}","{name}.field""#);
+        fs::write(
+            &config,
+            format!(
+                r#"{{"domain":"example.app","channel":"stable","origin":"https://example.com","target":"{target}","runtime_abi":1,"plan_format":7,"schema_version":1,"linked_capabilities":[{linked}]}}"#
+            ),
+        )?;
+        let now = 10000;
+        let dir = temp.path().join("private");
+        keys(&dir, &config, now)?;
+        let path = temp.path().join("manifest.json");
+        let plan = sha256_bytes(b"plan");
+        let bound = |digests: &[[u8; 32]]| {
+            let names = digests
+                .iter()
+                .map(|d| format!(r#","{}{}""#, host.plan, encode_hex(*d)));
+            let blob = format!(r#"{{"sha256":{:?},"bytes":4}}"#, plan.to_vec());
+            format!(
+                r#"{{"target":"{target}","runtime_abi":1,"plan_format":7,"grants":[],"linked_capabilities":[{linked}{}],"schema":{{"min_read":1,"max_read":1,"writes":1}},"assets":{{"{asset}":{blob}}}}}"#,
+                names.collect::<String>()
+            )
+        };
+        let mut seq = 0;
+        let update = path.with_file_name("update.json");
+        let mut issue = |manifest: String| {
+            fs::write(&path, &manifest)?;
+            seq += 1;
+            let digest = encode_hex(sha256_bytes(manifest.as_bytes()));
+            sign(
+                &dir.join("release"),
+                &dir.join("delivery.json"),
+                &path,
+                &digest,
+                seq,
+                "r",
+                now,
+            )
+        };
+        let other = sha256_bytes(b"other");
+        for refused in [&[][..], &[other], &[plan, other]] {
+            let error = issue(bound(refused)).unwrap_err().to_string();
+            assert!(error.contains(&format!("another {asset}")), "{error}");
+        }
+        let unlisted = bound(&[plan]).replace(&format!(r#""{name}","#), "");
+        let error = issue(unlisted).unwrap_err().to_string();
+        assert!(error.contains(&format!("with {name}")), "{error}");
+        issue(bound(&[plan]))?;
+        fs::remove_file(&update)?;
+        // The list also names each file built with the plan, so an older one is refused.
+        for file in host.files.iter().filter(|file| file.asset != asset) {
+            let named = format!(r#""{}{}#{}""#, host.plan, file.asset, encode_hex(plan));
+            let with = |cap: &str, digest: [u8; 32]| {
+                let blob = format!(
+                    r#""{}":{{"sha256":{:?},"bytes":4}}"#,
+                    file.asset,
+                    digest.to_vec()
+                );
+                bound(&[plan])
+                    .replace(r#"],"schema""#, &format!(r#"{cap}],"schema""#))
+                    .replace(r#""assets":{"#, &format!(r#""assets":{{{blob},"#))
+            };
+            let named = format!(",{named}");
+            for refused in [with("", plan), with(&named, other)] {
+                let error = issue(refused).unwrap_err().to_string();
+                assert!(error.contains("a file built with it"), "{error}");
+            }
+            issue(with(&named, plan))?;
+            fs::remove_file(&update)?;
+        }
         Ok(())
     }
 }

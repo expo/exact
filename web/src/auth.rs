@@ -2,8 +2,10 @@
 //! request runtime. A backend or a dedicated worker keeps tokens outside
 //! the page. Only pages with account operations link this runtime (P9).
 
+use crate::control_emission::choose;
 use crate::events::Template;
 use crate::plan::Plan;
+use crate::resource::{quote, sources};
 use exact_plan::{FetchPartsRange, FetchPartsRow, FetchesRow, StrId};
 
 /// The account sources, each with its method and the `auth.web` endpoint it asks.
@@ -45,11 +47,7 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan, manifest: &serde_json::Value) {
             start,
             len: plan.fetch_parts.len() as u32 - start,
         };
-        let origin = if web.origin.is_empty() {
-            "this page's origin"
-        } else {
-            &web.origin
-        };
+        let origin = choose(web.origin.is_empty(), "this page's origin", &web.origin);
         let row = FetchesRow {
             source: exact_plan::SourcesId(source as u32),
             method: intern(plan, method),
@@ -77,7 +75,7 @@ fn intern(plan: &mut exact_plan::Plan, text: &str) -> StrId {
 /// Such a page keeps no visit values on browser entries: a draft can contain an account
 /// answer, and an entry has no login generation to check it against on a later traversal
 /// (LLP 1172.007.000 I24).
-pub(crate) fn declared(plan: &Plan) -> bool {
+pub(crate) fn declared(plan: &exact_plan::Plan) -> bool {
     SOURCES
         .iter()
         .any(|(name, _)| plan.fetch_named(name).is_some())
@@ -175,29 +173,43 @@ pub(crate) fn runtime(
             scoped.push(i.to_string());
         }
     }
-    let fetch = |name| {
-        crate::resource::sources::fetch_index(plan, name)
-            .map_or_else(|| "-1".into(), |i| i.to_string())
-    };
-    let script = account_script(!plan.resource_pages.is_empty())?;
-    let script = crate::routes::select_template(&script, "public", web.pkce.is_some());
-    let script =
-        crate::routes::select_template(&script, "esm", crate::app_data::esm::enabled(plan));
-    let script = crate::routes::select_template(&script, "development", plan.facts.development);
-    let mut script = crate::routes::select_template(&script, "routed", plan.router.is_some());
+    let fetch =
+        |name| sources::fetch_index(plan, name).map_or_else(|| "-1".into(), |i| i.to_string());
+    let mut script = account_script(!plan.resource_pages.is_empty())?;
+    let settings = crate::web_persist::has_persisted_slots(plan);
+    let host = plan.facts.modules.account_sources;
+    let handlers = !plan.mutation_failures.is_empty();
+    for (feature, enabled) in [
+        ("public", web.pkce.is_some()),
+        ("esm", crate::app_data::esm::enabled(plan)),
+        ("settings", settings),
+        ("source-host", host),
+        ("partition", settings || host),
+        ("development", plan.facts.development),
+        ("routed", plan.router.is_some()),
+        ("observers", !plan.conditional_mutations().is_empty()),
+        ("handlers", handlers),
+        ("current", !sources::failures(plan).current.is_empty()),
+    ] {
+        script = crate::routes::select_template(&script, feature, enabled);
+    }
     for (from, to) in [
-        ("/*account.app*/''", crate::resource::quote(&plan.app_id)),
-        ("/*account.issuer*/''", crate::resource::quote(&web.issuer)),
-        (
-            "/*account.session*/''",
-            crate::resource::quote(&web.session),
-        ),
+        ("/*account.app*/''", quote(&plan.app_id)),
+        ("/*account.issuer*/''", quote(&web.issuer)),
+        ("/*account.session*/''", quote(&web.session)),
         ("/*account.rows*/[]", format!("[{}]", rows.join(","))),
         ("/*account.scoped*/[]", format!("[{}]", scoped.join(","))),
         ("/*account.sign-in*/-1", fetch("exactSignIn")),
         ("/*account.sign-out*/-1", fetch("exactSignOut")),
     ] {
         script = script.replacen(from, &to, 1);
+    }
+    if handlers || sources::queued(plan) {
+        // A request can fail during preparation, before it reaches accountSend.
+        template.after(
+            "function send(index,source,args){",
+            "if(accountHold)throw Error('login changed');",
+        )?;
     }
     if let Some(provider) = &web.pkce {
         let config = serde_json::json!({
@@ -210,7 +222,7 @@ pub(crate) fn runtime(
             "userInfo": provider.user_info_endpoint,
             "origin": web.origin,
         });
-        let quoted = crate::resource::quote(&config.to_string());
+        let quoted = quote(&config.to_string());
         let public = replace_once(
             include_str!("auth-public.js"),
             "/*public.client*/{}",
@@ -221,9 +233,9 @@ pub(crate) fn runtime(
     // The action can copy a private reply before it asks to change the login.
     // Discard that turn's buffered writes while keeping later navigation live.
     if plan.fetch_named("exactSignIn").is_some() || plan.fetch_named("exactSignOut").is_some() {
-        template.patch(
+        template.before(
             "for(const [i,v]of edits)applyWrite(i,v);",
-            "if(!accountLeaving(true))for(const [i,v]of edits)applyWrite(i,v);",
+            "if(!accountLeaving(true))",
         )?;
     }
     template.patch("credentials:'omit'", "credentials:'same-origin'")?;

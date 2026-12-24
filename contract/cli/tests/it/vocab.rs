@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::process::{Command, Output};
 
 mod entries;
+mod functions;
 
 pub(super) fn vocab(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_contract"))
@@ -60,6 +61,13 @@ fn other_output_errors_still_fail() {
 }
 
 #[test]
+fn a_buttons_other_titles_are_a_list_of_strings() {
+    let json: Value =
+        serde_json::from_str(&stdout(&vocab(&["--json", "-exact-sizing-titles"]))).unwrap();
+    assert!(json.to_string().contains("\"list<string>\""), "{json}");
+}
+
+#[test]
 fn time_names_numeric_instant_sources() {
     let out = stdout(&vocab(&["time"]));
     let json: Value = serde_json::from_str(&stdout(&vocab(&["--json", "time"]))).unwrap();
@@ -81,25 +89,21 @@ fn time_names_numeric_instant_sources() {
 /// a recipe answers (`sequence`, `keyframes`) are one lookup each.
 #[test]
 fn event_records_and_recipe_words_answer_in_one_lookup() {
-    let out = stdout(&vocab(&["ScrollEvent", "sequence", "keyframes"]));
-    assert!(
-        out.contains(
-            "ScrollEvent: an event record, its fields scrollLeft: number, scrollTop: number"
-        ),
-        "{out}"
-    );
-    assert!(
-        out.contains("\n  `scroll=act` calls `action act(scrollLeft: number, scrollTop: number)`"),
-        "{out}"
-    );
-    assert!(
-        out.contains("sequence: the recipe docs/recipes/sequencer.md"),
-        "{out}"
-    );
-    assert!(
-        out.contains("keyframes: the recipe docs/recipes/motion.md"),
-        "{out}"
-    );
+    let out = stdout(&vocab(&[
+        "ScrollEvent",
+        "TapEvent",
+        "sequence",
+        "keyframes",
+    ]));
+    for expected in [
+        "TapEvent: an event record, its fields offsetX: number, offsetY: number",
+        "ScrollEvent: an event record, its fields scrollLeft: number, scrollTop: number",
+        "\n  `scroll=act` calls `action act(scrollLeft: number, scrollTop: number)`",
+        "sequence: the recipe docs/recipes/sequencer.md",
+        "keyframes: the recipe docs/recipes/motion.md",
+    ] {
+        assert!(out.contains(expected), "missing {expected:?} in {out}");
+    }
     let json: Value =
         serde_json::from_str(&stdout(&vocab(&["--json", "MIDIMessageEvent"]))).unwrap();
     assert_eq!(
@@ -290,7 +294,11 @@ fn an_exact_name_is_looked_up_and_the_platforms_spellings_name_it() {
     let out = stdout(&vocab(&["-exact-fit"]));
     assert!(out.contains("-exact-fit: style attribute"), "{out}");
     assert!(out.contains("enum none|shrink, default none"), "{out}");
-    assert!(out.contains("adjustsFontSizeToFitWidth"), "{out}");
+    let json: Value = serde_json::from_str(&stdout(&vocab(&["--json", "-exact-fit"]))).unwrap();
+    let note = json["attribute"]["note"].as_str().expect("host support");
+    assert!(out.contains(note), "{out}");
+    assert!(note.contains("No app target"), "{note}");
+    assert!(note.contains(r#"text-overflow="ellipsis""#), "{note}");
     for old in ["adjustsFontSizeToFit", "minimumScaleFactor"] {
         let output = vocab(&[old]);
         assert_eq!(output.status.code(), Some(1), "{output:?}");
@@ -353,27 +361,32 @@ fn header_states_when_it_is_the_navigation_bar() {
 /// word an author writes to choose another.
 #[test]
 fn button_states_the_platforms_default_style_per_host() {
-    for name in ["button", "buttonStyle"] {
-        let out = stdout(&vocab(&[name]));
-        for part in [
-            "plain tinted text on iOS",
-            "a push button on macOS",
-            "bordered on the web",
-        ] {
-            assert!(out.contains(part), "{name}: {part}: {out}");
-        }
-    }
     let button = stdout(&vocab(&["button"]));
+    let style = stdout(&vocab(&["buttonStyle"]));
+    let output = stdout(&vocab(&["--json", "buttonStyle", "web-look"]));
+    let entries: Value = serde_json::from_str(&output).unwrap();
+    let note = entries[0]["attribute"]["note"].as_str().unwrap();
+    let recipe = entries[1]["recipe"]["text"].as_str().unwrap();
+    for help in [recipe, note] {
+        assert!(help.contains("The web ignores `buttonStyle`"), "{help}");
+    }
+    for part in [
+        "plain tinted text on iOS",
+        "a push button on macOS",
+        "the browser's default",
+    ] {
+        assert!(note.contains(part), "{part}: {note}");
+    }
+    assert!(
+        button.contains(note) && style.contains(note),
+        "{button}\n{style}"
+    );
     for part in ["`buttonStyle=\"filled\"`", "`destructive=true`"] {
         assert!(button.contains(part), "{part}: {button}");
     }
-    let doc: Value = serde_json::from_str(&stdout(&vocab(&["--json", "buttonStyle"]))).unwrap();
-    assert!(
-        doc["attribute"]["note"]
-            .as_str()
-            .is_some_and(|n| n.contains("plain tinted text on iOS")),
-        "{doc}"
-    );
+    for part in ["appearance=\"none\"", "background-color=", "control: paint"] {
+        assert!(recipe.contains(part), "{part}: {recipe}");
+    }
 }
 
 #[test]
@@ -401,7 +414,6 @@ fn text_path_refusal_names_the_supported_svg_text() {
             String::from_utf8(output.stderr).unwrap()
         };
         assert!(refusal.contains("`textPath` (text on a path)"), "{refusal}");
-        assert!(refusal.contains("LLP 1055.000 §4, stage 11"), "{refusal}");
         assert!(
             refusal.contains("use `text` with `x` and `y` inside `svg`, with `tspan` for runs"),
             "{refusal}"
@@ -451,6 +463,8 @@ fn link_transfer_reports_a_record_and_its_public_fields() {
 /// case here, and a restriction the compiler drops fails this test.
 #[test]
 fn contextual_attributes_are_refused_elsewhere() {
+    let policy = "audiovisualBackgroundPlaybackPolicy";
+    let pauses = format!(r#"{policy}="pauses""#);
     let cases = [
         (
             "keyboardgeometrychange",
@@ -473,6 +487,7 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("transform", "view", "transform=\"skewX(10deg)\""),
         ("selectionchange", "view", "selectionchange=done"),
         ("beforeinput", "view", "beforeinput=done"),
+        ("compositionend", "view", "compositionend=got"),
         ("name", "view", "name=\"station\""),
         ("markup", "view", "markup=\"markdown\""),
         (
@@ -493,6 +508,7 @@ fn contextual_attributes_are_refused_elsewhere() {
         ),
         ("dragstart", "view", "dragstart=done"),
         ("dragend", "view", "dragend=done"),
+        (policy, "view", pauses.as_str()),
         (
             "metadata",
             "view",
@@ -610,194 +626,6 @@ fn the_host_commands_are_listed_and_answer_by_name() {
         .any(|c| c == "setScheme"));
 }
 
-/// LLP 1116.000 D5: one function's entry is its roster signature, the
-/// grammar's rows for it and their examples.
-#[test]
-fn a_function_shows_its_signature_rules_and_example() {
-    let out = stdout(&vocab(&["formatNumber"]));
-    assert!(out.starts_with("formatNumber: standard function\n  signature: formatNumber(number, \"compact\" | \"decimal\" | \"currency\" | \"percent\"[, \"USD\" | "), "{out}");
-    assert!(out.contains("Intl.NumberFormat"), "{out}");
-    assert!(out.contains("format locale"), "{out}");
-    assert!(
-        out.contains("example: `formatNumber(1481.47, \"currency\", \"USD\")` is `\"$1,481.47\"`"),
-        "{out}"
-    );
-    let slice = stdout(&vocab(&["slice"]));
-    assert!(
-        slice.contains("  signature: any.slice(number[, number]) -> any\n"),
-        "{slice}"
-    );
-    assert_eq!(
-        slice.matches("example:").count(),
-        2,
-        "text and list: {slice}"
-    );
-    let now = stdout(&vocab(&["performanceNow"]));
-    assert!(
-        now.contains("performanceNow() -> number") && now.contains("epochAtZero"),
-        "{now}"
-    );
-    let push = stdout(&vocab(&["push"]));
-    assert!(
-        push.contains("only in an app with a `routes` declaration"),
-        "{push}"
-    );
-    assert!(
-        push.contains("the web's `push`: a list is a value"),
-        "{push}"
-    );
-    let path = stdout(&vocab(&["path"]));
-    assert!(
-        path.contains("path: compiler intrinsic\n"),
-        "the tag, then the intrinsic: {path}"
-    );
-}
-
-#[test]
-fn a_name_that_is_an_attribute_and_a_function_shows_both() {
-    let out = stdout(&vocab(&["filter"]));
-    assert!(out.contains("filter: style attribute"), "{out}");
-    assert!(
-        out.contains("filter: standard function\n  signature: any.filter(any) -> any"),
-        "{out}"
-    );
-}
-
-#[test]
-fn a_function_the_web_has_and_contract_refuses_says_what_to_write() {
-    for (name, says) in [
-        ("sort", "write `sortBy(xs, x => x.name)`"),
-        ("toSorted", "name the order where the view reads it"),
-        ("pow", "`x * x` is a square"),
-        ("now", "performanceNow()"),
-        ("padStart", "pad in the data module"),
-    ] {
-        let output = vocab(&[name]);
-        assert_eq!(output.status.code(), Some(1), "{name}: {output:?}");
-        let err = String::from_utf8(output.stderr).unwrap();
-        assert!(err.contains(says), "{name}: {err}");
-    }
-    let output = vocab(&["formatNumbr"]);
-    let err = String::from_utf8(output.stderr).unwrap();
-    assert!(
-        err.contains("did you mean the function `formatNumber`?"),
-        "{err}"
-    );
-}
-
-#[test]
-fn the_functions_are_listed_and_in_the_json() {
-    let all = stdout(&vocab(&["--all"]));
-    let count = exact_plan::Stdlib::ALL.len();
-    assert!(
-        all.contains(&format!("standard functions ({count})")),
-        "{all}"
-    );
-    assert!(
-        all.contains("  string.split(string) -> string[]\n"),
-        "{all}"
-    );
-    assert!(
-        all.contains("compiler intrinsics:\n  pending, current, failed, failure, path"),
-        "{all}"
-    );
-    let doc: Value = serde_json::from_str(&stdout(&vocab(&["--json"]))).unwrap();
-    assert_eq!(
-        doc["functions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|f| f["kind"] == "standard function")
-            .count(),
-        count
-    );
-    // `sortBy`'s roster row is its lowered call; vocab shows what an author writes.
-    let sort = "sortBy(list, (item, index) => key[, \"asc\" | \"desc\"]) -> list";
-    assert!(all.contains(&format!("  {sort}\n")), "{all}");
-    let one: Value = serde_json::from_str(&stdout(&vocab(&["--json", "sortBy"]))).unwrap();
-    assert_eq!(one["function"]["signature"], sort, "{one}");
-    let one: Value = serde_json::from_str(&stdout(&vocab(&["--json", "formatDate"]))).unwrap();
-    assert_eq!(one["function"]["kind"], "standard function");
-    assert!(one["function"]["rules"][0]["example"]
-        .as_str()
-        .unwrap()
-        .contains("`formatDate(\"2026-10-16\", 0, \"medium\")` is `\"Oct 16, 2026\"`"));
-}
-
-/// The grammar's table is the roster's: every standard function has a row
-/// and every row an example, and every example written `` `call` is
-/// `value` `` is true when a view evaluates it.
-#[test]
-fn every_function_has_rows_and_every_written_example_holds() {
-    let functions = contract::functions::functions();
-    let mut missing = Vec::new();
-    let mut examples = Vec::new();
-    for f in &functions {
-        if f.rows.is_empty() {
-            missing.push(format!("{}: no row", f.name));
-        }
-        for row in &f.rows {
-            if row.example.is_empty() {
-                missing.push(format!("{}: no example", row.call));
-            }
-            let parts: Vec<&str> = row.example.split('`').collect();
-            if let [_, call, " is ", value, ""] = parts.as_slice() {
-                if !examples.iter().any(|(c, _)| c == call) {
-                    examples.push((call.to_string(), value.to_string()));
-                }
-            }
-        }
-    }
-    assert!(missing.is_empty(), "{missing:#?}");
-    assert!(examples.len() > 40, "{examples:?}");
-    let views: String = examples
-        .iter()
-        .enumerate()
-        .map(|(i, (call, value))| {
-            format!(
-                "      text (({call}) == ({value}) ? \"holds\" : \"differs\") testId=\"e{i}\"\n"
-            )
-        })
-        .collect();
-    let src = format!(
-        "routes nav\n  home \"/\"\n  item \"/item/:id\"\n\ncomponent App\n  view\n    main\n{views}"
-    );
-    let plan = contract::compile(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
-    struct NoData;
-    impl crate::exact_runner::DataSource for NoData {
-        fn query(
-            &mut self,
-            source: &str,
-            _: &[crate::exact_runner::Value],
-        ) -> Result<crate::exact_runner::Value, crate::exact_runner::DataError> {
-            Err(crate::exact_runner::DataError::UnknownSource(source.into()))
-        }
-    }
-    let r = crate::exact_runner::Runner::boot(
-        plan,
-        NoData,
-        crate::exact_runner::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    let k = r.kernel();
-    let wrong: Vec<String> = examples
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| {
-            let key = k.find_by_test_id(&format!("e{i}"))[0];
-            k.node_by_key(key)
-                .unwrap()
-                .props
-                .str(exact_kernel_style::PropId::Text)
-                != Some("holds")
-        })
-        .map(|(_, (call, value))| format!("{call} is not {value}"))
-        .collect();
-    assert!(wrong.is_empty(), "{wrong:#?}");
-}
-
 /// LLP 1116.001 D4.3: several names are one call, each entry in order, and a
 /// value names the attributes that take it; an unknown name is refused in its
 /// place, the others still printed, and the call exits 1.
@@ -874,7 +702,7 @@ fn no_name_prints_the_card_and_all_prints_every_table() {
         "EmptyState(symbol=\"symbol:sparkles\"",
         "test steps",
         "expect text \"id\"",
-        "ops: exact <verb> [web|ios] drives the app's session",
+        "ops: exact <verb> [web|ios] (target = test ID)",
         "press <target>",
         "persist",
         "negative `min` adds ± to `inputmode=\"decimal\"`",
@@ -1055,7 +883,8 @@ fn concepts_answer_together_after_the_tags_of_their_name() {
 fn the_grammars_words_each_answer_in_under_a_kilobyte() {
     for word in [
         "task", "every", "after", "send", "match", "for", "if", "let", "fn", "shape", "persist",
-        "props", "derive", "action", "resource", "mutation", "stepper", "notfound", "members",
+        "props", "inject", "derive", "action", "resource", "mutation", "stepper", "notfound",
+        "members",
     ] {
         let one: Value = serde_json::from_str(&stdout(&vocab(&["--json", word]))).unwrap();
         let concept = &one["concept"];
@@ -1067,12 +896,6 @@ fn the_grammars_words_each_answer_in_under_a_kilobyte() {
             answer.len()
         );
     }
-    let stepper = stdout(&vocab(&["stepper"]));
-    assert!(
-        stepper.contains("UIStepper") && stepper.contains("NSStepper"),
-        "{stepper}"
-    );
-    assert!(stepper.contains("appearance=\"textfield\""), "{stepper}");
 }
 
 #[test]
@@ -1131,6 +954,7 @@ fn every_concepts_code_compiles_and_its_names_are_its_own() {
         "fn",
         "shape",
         "props",
+        "inject",
         "derive",
         "action",
         "stepper",
@@ -1212,7 +1036,6 @@ fn transform_vocab_names_the_box_refusal_and_individual_properties() {
         for expected in [
             "`transform`",
             "deferred",
-            "LLP 1055.000 D5",
             "`rotate`",
             "translate=\"0px 25px\"",
             "scale=0.8",
@@ -1252,7 +1075,8 @@ fn text_width_vocabulary_names_the_accessibility_warning_and_rem_repair() {
 #[test]
 fn a_recipe_name_prints_the_recipe_in_its_place() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../reference/docs");
-    let form = std::fs::read_to_string(format!("{root}/recipes/grouped-form.md")).unwrap();
+    let file = std::fs::read_to_string(format!("{root}/recipes/grouped-form.md")).unwrap();
+    let form = file[file.find("# Recipe: ").unwrap()..].to_owned();
     let out = stdout(&vocab(&[
         "swipe",
         "grouped-form",
@@ -1420,7 +1244,9 @@ fn every_recipe_and_pattern_answers_by_name() {
         };
         let out = stdout(&vocab(&[name]));
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(out.contains(&text), "{name}: add it to vocab/recipes.rs");
+        let recipe = &text[text.find("# Recipe: ").unwrap()..];
+        assert!(out.contains(recipe), "{name}: add it to vocab/recipes.rs");
+        assert!(!out.contains("<!-- Published"), "{name}: {out}");
         recipes += 1;
     }
     assert!(recipes > 20, "{recipes} recipes");

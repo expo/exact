@@ -45,6 +45,7 @@ pub trait IntoPlan {
 
 /// A decoded plan keeps its validation mask only while the plan is immutable.
 /// Extracting a bare PlanRef loses the proof, even if the caller shares it again.
+#[derive(Clone)]
 pub struct PlanInput(PlanRef, Option<u128>);
 
 impl PlanInput {
@@ -65,6 +66,17 @@ impl PlanInput {
     pub fn decode_mapped<const TABLES: u128>(bytes: &'static [u8]) -> Result<Self, PlanError> {
         let plan = Plan::decode_admitted_mapped::<TABLES>(bytes)?;
         Ok(Self(PlanRef::new(plan), Some(TABLES)))
+    }
+
+    /// Keep the validation proof unless a portable page needs a host binding.
+    pub fn for_page_target(mut self, target: &str) -> Result<Self, &'static str> {
+        if self.0.needs_page_target() {
+            PlanRef::make_mut(&mut self.0).bind_page_target(target)?;
+            self.1 = None;
+        } else {
+            self.0.check_page_target(target)?;
+        }
+        Ok(self)
     }
 
     /// Borrow the shared allocation. A copy-on-write edit detaches the caller.
@@ -154,12 +166,21 @@ pub struct Tables {
     pub components: bool,
     /// Resource pagination metadata, independent of code pool paging.
     pub paginated: bool,
+    /// Shared arithmetic functions.
+    #[cfg(exact_functions)]
+    pub functions: bool,
     /// Private failure actions for mutations.
     pub failures: bool,
     /// Fallback JSON members for failed HTTP requests.
     pub refusals: bool,
+    /// Sources whose answers are kept up to date.
+    #[cfg(exact_live_reads)]
+    pub lives: bool,
     /// Expressions read when gated or keyed one-shots arm.
     pub timer_delays: bool,
+    /// Declared scalar literals for omitted fields.
+    #[cfg(exact_field_defaults)]
+    pub field_defaults: bool,
 }
 
 /// Validate a view with the selected table groups and resource page policy.
@@ -185,11 +206,23 @@ impl Tables {
     /// Table IDs the wire reader may admit for this product.
     pub const fn mask(&self) -> u128 {
         let mut mask = Self::base(self.components, self.paginated);
+        #[cfg(exact_functions)]
+        if self.functions {
+            mask |= crate::table_id::FUNCTION_MASK;
+        }
         if self.failures {
             mask |= crate::table_id::FAILURE_MASK;
         }
         if self.refusals {
             mask |= crate::table_id::REFUSAL_MASK;
+        }
+        #[cfg(exact_live_reads)]
+        if self.lives {
+            mask |= crate::table_id::LIVE_MASK;
+        }
+        #[cfg(exact_field_defaults)]
+        if self.field_defaults {
+            mask |= crate::table_id::DEFAULT_MASK;
         }
         if self.timer_delays {
             mask |= crate::table_id::TIMER_MASK;
@@ -200,7 +233,7 @@ impl Tables {
     /// Choose a specialized entry so unused tables have no validation code.
     pub const fn validator(&self) -> Validator {
         use crate::table_id::{FAILURE_MASK, REFUSAL_MASK, TIMER_MASK};
-        macro_rules! select {
+        macro_rules! specialized {
             ($extra:expr) => {{
                 const BASE: u128 = Tables::base(false, false) | $extra;
                 const COMPONENT: u128 = Tables::base(true, false) | $extra;
@@ -214,13 +247,40 @@ impl Tables {
                 }
             }};
         }
-        macro_rules! failures {
+        macro_rules! select {
+            ($extra:expr) => {{
+                #[cfg(exact_field_defaults)]
+                if self.field_defaults {
+                    return specialized!($extra | crate::table_id::DEFAULT_MASK);
+                }
+                specialized!($extra)
+            }};
+        }
+        macro_rules! functions {
+            ($extra:expr) => {{
+                #[cfg(exact_functions)]
+                if self.functions {
+                    return select!($extra | crate::table_id::FUNCTION_MASK);
+                }
+                select!($extra)
+            }};
+        }
+        macro_rules! refusals {
             ($extra:expr) => {{
                 if self.refusals {
-                    select!($extra | REFUSAL_MASK)
+                    functions!($extra | REFUSAL_MASK)
                 } else {
-                    select!($extra)
+                    functions!($extra)
                 }
+            }};
+        }
+        macro_rules! failures {
+            ($extra:expr) => {{
+                #[cfg(exact_live_reads)]
+                if self.lives {
+                    return refusals!($extra | crate::table_id::LIVE_MASK);
+                }
+                refusals!($extra)
             }};
         }
         match (self.timer_delays && TIMER_MASK != 0, self.failures) {

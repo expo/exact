@@ -242,6 +242,60 @@ fn fixed_split_selects_only_its_list_and_authored_inertness() {
 }
 
 #[test]
+fn an_adaptive_list_keeps_focus_when_a_detail_opens() {
+    let source = include_str!("routes/declared-split.contract")
+        .replace(
+            r#"tab home "/" "#,
+            r#"tab home "/" split width=280 minWidth=600 "#,
+        )
+        .replace(
+            "navigationSplit=280",
+            r#"navigationSplit=(label == "initial" ? "none" : "collapsed")"#,
+        );
+    let (_, site) = build_site("adaptive-list", &source);
+    assert!(site.contains("[data-route-top=false]:not([data-route-list]) *"));
+    let release = "current=new Set(stack.map";
+    assert!(
+        !site.contains(release),
+        "one stack has no other list to release"
+    );
+
+    let tabs = r#"
+routes nav
+  tab one "/" split List width=240 minWidth=600 empty=Nothing
+    item "/item" List
+  tab two "/two" split List width=240 minWidth=600 empty=Nothing
+    thing "/thing" List
+  notfound NotFound
+component App
+  action two
+    nav = select(nav, "two")
+  view
+    main position="relative"
+      button "Two" press=two
+      outlet
+component List
+  view
+    text "List"
+component Nothing
+  view
+    text "Nothing"
+component NotFound
+  props
+    url: string
+  view
+    text url
+"#;
+    let (_, site) = build_site("empty-tabs", tabs);
+    assert!(site.contains(release));
+    assert!(
+        !site.contains("routeSplitAuthored"),
+        "a panel's own inertness covers no visit"
+    );
+    assert!(!site.contains("row.attrs.inert"));
+}
+
+#[test]
 fn declarative_split_emits_mobile_first_per_minwidth_foldable_rtl_and_empty_placeholder() {
     let split_app = r#"
 routes nav
@@ -323,11 +377,13 @@ component NotFound
     assert!(out.contains("routeSplits="));
     assert!(out.contains("routeFoldMedia=matchMedia('(horizontal-viewport-segments:2)')"));
     assert!(out.contains("routeSplitDeclCommit"));
+    assert!(!out.contains("routeSplitOpen"));
     assert!(out.contains(":not([data-route-list])"));
     // P9 (LLP 1212.002 D2): fixed split emits 0 B splitter code.
     assert!(!out.contains("routeSplitSyncRail"));
     assert!(!out.contains("data-route-split-rail"));
     assert!(!out.contains("routeSplitKeyPrefix"));
+    assert!(!out.contains("routeSplitRestore"));
 
     // Opt-in resizable split (`minPane=`/`maxPane=`) emits accessible patch()-safe splitter.
     let resizable_app = split_app.replace(
@@ -336,6 +392,7 @@ component NotFound
     );
     let (_d_res, out_res) = build_site("resizable-split", &resizable_app);
     assert!(out_res.contains("routeSplitSyncRail"));
+    assert!(out_res.contains("routeSplitRestore(node);if(row.text"));
     assert!(out_res.contains("routeSplitKeyPrefix='exact:pane:"));
     assert!(out_res.contains("role','separator'"));
     assert!(out_res.contains("setPointerCapture"));
@@ -501,6 +558,7 @@ component Folders
     goFolder: action
   view
     column
+      text (splitCollapsed(nav, "folders") ? "List" : "Shortcuts")
       link href="/folders/7"
         text "Folder 7"
       button press=goFolder
@@ -570,6 +628,7 @@ component NotFound
     assert!(mem_js.contains("export function mount(host,opts={})"));
     assert!(mem_js.contains("customElements.define(\"x-notes-embed\""));
     assert!(mem_js.contains("@container exact-split (min-width:600px)"));
+    assert!(mem_js.contains("routeSplitOpen"));
     assert!(mem_js.contains("@scope ([data-exact-app="));
     assert!(mem_js.contains("const doc=r.getRootNode()"));
     assert!(mem_js.contains("a&&r.contains(a)"));
@@ -750,7 +809,7 @@ component NotFound
               if (idx >= 0) this.parentElement.children.splice(idx, 1);
               this.parentElement = null;
             }},
-            querySelector() {{ return null; }},
+            matches() {{ return false; }},
             contains() {{ return false; }},
           }};
           return el;
@@ -770,16 +829,16 @@ component NotFound
             [3, 'note', '/folders/1/notes/2'],
           ],
         }};
-        const fNode = makeEl('div'); fNode.dataset.k = '[[0,"1:0"]]'; fNode.dataset.routeTop = 'false'; host.appendChild(fNode);
-        const nNode = makeEl('div'); nNode.dataset.k = '[[0,"2:0"]]'; nNode.dataset.routeTop = 'false'; host.appendChild(nNode);
-        const dNode = makeEl('div'); dNode.dataset.k = '[[0,"3:0"]]'; dNode.dataset.routeTop = 'true'; host.appendChild(dNode);
-
         const api = new Function('r', 'nav', 'routeRows', {rt} + `
-          return {{ routeSplitKeyPrefix, routeSplitNodes, routeSplitDeclCommit, routeSplitSaveW }};
+          return {{ routeSplitKeyPrefix, routeSplitRemember, routeSplitDeclCommit }};
         `)(r, nav, routeRows);
-        api.routeSplitNodes.set(fNode, {{ attrs: {{ 'data-route-top': 'false' }} }});
-        api.routeSplitNodes.set(nNode, {{ attrs: {{ 'data-route-top': 'false' }} }});
-        api.routeSplitNodes.set(dNode, {{ attrs: {{ 'data-route-top': 'true' }} }});
+        const [fNode, nNode, dNode] = nav.stack.map(([id]) => {{
+          const node = makeEl('div');
+          node.dataset.routeTop = String(id === nav.stack.at(-1)[0]);
+          host.appendChild(node);
+          api.routeSplitRemember(node, {{ attrs: {{ 'data-exact-visit': String(id) }} }});
+          return node;
+        }});
 
         store.set(api.routeSplitKeyPrefix + 'folders', '500');
         store.set(api.routeSplitKeyPrefix + 'notes', '500');
@@ -814,6 +873,8 @@ component NotFound
         if (store.get(api.routeSplitKeyPrefix + 'folders') !== '500' || store.get(api.routeSplitKeyPrefix + 'notes') !== '500') {{
           throw Error('container shrink overwrote persisted preferences');
         }}
+        sepFor('notes').dispatch('dblclick', {{}});
+        if (store.get(api.routeSplitKeyPrefix + 'notes') !== '200') throw Error('reset saved a width outside the separator range');
 
         // 3. Expand to 1,200 px and drag/keyboard-resize both separators aggressively.
         host.clientWidth = 1200;

@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [features]
+local-photos = ["dep:jpeg-decoder"]
 commands = []
 transfers = ["commands"]
 activities = ["query-clock", "dep:exact-plan-analysis"]
@@ -14,7 +15,7 @@ drawing-activities = ["activity-queries"]
 bundled-page = []
 page-activities = ["drawing-activities", "bundled-page"]
 activity-compiler = ["activity-queries", "dep:contract"]
-providers = []
+providers = ["dep:exact-module-schema"]
 facts = []
 signed-updates = ["facts", "dep:exact-delivery"]
 signed-live = ["facts", "exact-core-plan/gtk-live"]
@@ -32,6 +33,7 @@ exact-origin-state = { path = "../../../engine/origin-state", optional = true }
 exact-js-ibex = { path = "../../../js/ibex", optional = true }
 url = { version = "2", optional = true }
 exact-auth-oauth = { path = "../../../auth/oauth", optional = true }
+exact-module-schema = { path = "../../../modules/schema", optional = true }
 exact-motion = { path = "../../../motion" }
 exact-core-link = { path = "../../../engine/core-link" }
 exact-core-plan = { path = "../../../engine/core-plan" }
@@ -46,4 +48,5 @@ serde_json = "1"
 http = "1"
 png = "0.18"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "webp"]}
+jpeg-decoder = { version = "0.3.2", default-features = false, optional = true }
 sha2 = "0.10"

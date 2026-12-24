@@ -1,14 +1,19 @@
 use crate::{
+    control::submit,
+    control_emission::{optional, pick},
     css_sheet::Hoist,
     diagnostic::{refusal, STATIC},
-    provenance,
+    events::Template,
+    grouped, provenance,
 };
+use exact_core_engine::style_snapshot::SsrOccurrence::{Component, Fill, Row};
 use exact_core_engine::{project_static_snapshot_at, DevStyleSnapshot, SsrInstanceStep, SsrNode};
 use exact_diag::{Diagnostic, Range};
 use exact_kernel_style::{NodeType, PropId, StyleId};
-use exact_plan::{ArmsId, NodesId};
+use exact_plan::{ArmsId, NodesId, RegionKind::Each};
 use exact_plan_analysis::viewport_reads::Reads;
 use std::{collections::BTreeMap, path::Path};
+mod cold_outlet;
 #[cfg(test)]
 #[path = "length_writer_tests.rs"]
 mod length_writer_tests;
@@ -17,6 +22,8 @@ pub(crate) mod nodes;
 #[cfg(test)]
 #[path = "nodes_tests.rs"]
 mod nodes_tests;
+#[path = "painted_reads.rs"]
+mod painted_reads;
 #[path = "props.rs"]
 pub(crate) mod props;
 #[path = "styles.rs"]
@@ -25,8 +32,10 @@ pub(crate) mod styles;
 #[path = "styles_tests.rs"]
 mod styles_tests;
 pub(crate) use crate::sanitize::escape;
+use cold_outlet::{pattern_key_is_stable, ColdOutlet};
+use painted_reads::{mounted_live_style_choice, painted_viewport_reads};
 
-// The form owns submission. Its input keeps the authored position in the parent layout.
+// The input keeps its place in the parent layout unless its form is itself a split pane.
 pub(crate) const SUBMIT_FORM_STYLE: &str = "display:contents";
 
 #[derive(Default)]
@@ -37,20 +46,24 @@ pub(crate) struct Page {
     pub app_head: String,
     pub activation: String,
     pub activation_view: Option<std::ops::Range<usize>>,
-    /// A route module binds its root through `regionScript` instead of `document.currentScript`.
+    /// The data split passes the document root to the route module.
     pub activation_module: bool,
     pub edit_activation: Option<String>,
     pub region_edits: Vec<crate::regions::Edit>,
     pub(crate) region_draft: Option<crate::regions::Draft>,
+    /// Bytes of data and scripts between the rendered markup and the activation.
+    pub tail: usize,
     pub request_head: crate::routes::requests::Launch,
     pub initial_read: bool,
     pub boot: crate::tx_lazy::Boot,
     pub row_helpers: String,
     pub shape_data: String,
     pub control_needs: crate::control::Needs,
-    pub(crate) cold_control: Option<bool>,
+    /// Present after projection has established which controls are mounted.
+    pub(crate) cold_control: Option<()>,
     pub(crate) cold: crate::control::ColdControls,
     cold_unread: Vec<u32>,
+    disabled_fieldset: bool,
     selected_options: std::collections::BTreeSet<u32>,
     pub(crate) inline_press: bool,
     pub(crate) rebind_controls: bool,
@@ -58,22 +71,37 @@ pub(crate) struct Page {
     pub(crate) view_helpers: crate::expr::Helpers,
     pub viewport_activation: bool,
     pub(crate) has_inline_script: bool,
+    /// The script that measures a pinned header needs nothing from the app, so a page rendered for
+    /// a request can hold it.
+    pub(crate) measures_bar: bool,
     pub(crate) press_haptic: bool,
+    pub(crate) command_key: bool,
     pub(crate) window_baked: bool,
+    /// At least one published component or list row still needs its instance key.
+    pub(crate) stamp_keys: bool,
+    /// The script takes over the elements of this document by their position under the root.
+    pub(crate) adopts: bool,
     pub viewport_reads: Option<Reads>,
     pub autofocus: bool,
     pub root_height: bool,
+    pub(crate) ground: crate::ground::Ground,
     pub drag_style: String,
     pub covered: bool,
     pub split_style: String,
     pub grouped_style: String,
     pub part_style: String,
+    pub tooltip: bool,
+    dialog_popover: bool,
+    popover_display: bool,
     pub animation_style: String,
     pub paired_paint: bool,
-    pub destructive_ink: bool,
+    pub media_styles: bool,
+    pub destructive_ink: props::destructive::Ink,
     pub head: exact_plan_kernel_helpers::head::Head,
     pub hero_preloads: Vec<String>,
     pub elements: BTreeMap<String, Range>,
+    /// What the media events of the document's own nodes need.
+    pub(crate) media: crate::media::Early,
     pub region_links: Vec<String>,
     pub(crate) deferred_href: bool,
     /// The activation resolves an href through the routing table at run time.
@@ -83,6 +111,17 @@ pub(crate) struct Page {
 }
 
 impl Page {
+    /// Writes a script that runs once. Adoption counts the children of the root, so the script
+    /// leaves it first.
+    pub(crate) fn run_once(&mut self, source: &str) {
+        self.html.push_str("<script>");
+        self.html.push_str(source);
+        self.html
+            .push_str(pick(self.adopts, "document.currentScript.remove();"));
+        self.html.push_str("</script>");
+        self.has_inline_script = true;
+    }
+
     fn region_site(&mut self, site: NodesId) {
         self.region_sites
             .entry(site)
@@ -112,48 +151,15 @@ struct Context<'a> {
     path: String,
     row_markup: Option<&'a crate::markup::row::Bake>,
     plan: &'a crate::plan::Plan<'a>,
-    ranges: provenance::NodeRanges<'a>,
-    app: &'a Path,
+    ranges: Option<(provenance::NodeRanges<'a>, &'a Path)>,
     routes: &'a [(String, String)],
     census: &'a mut crate::census::Census,
     live: bool,
+    resource_keys: bool,
     split: bool,
     split_root: Option<String>,
     outlet: ColdOutlet<'a>,
     ids: props::MountedIds,
-}
-
-#[derive(Clone, Copy)]
-enum ColdOutlet<'a> {
-    Absent,
-    Known(&'a str),
-    Request(Option<exact_plan::NodesId>),
-}
-
-impl ColdOutlet<'_> {
-    fn covers(
-        self,
-        plan: &crate::plan::Plan,
-        site: NodesId,
-        value: Option<&str>,
-        shared: bool,
-    ) -> bool {
-        match self {
-            Self::Absent => false,
-            Self::Known(key) => value != Some(key) || shared && !pattern_key_is_stable(plan, site),
-            Self::Request(outlet) => {
-                let same_key = |root| {
-                    let key = |node: NodesId| {
-                        props::binding(plan, node.0 as usize, PropId::NavigationKey)
-                    };
-                    let (a, b) = (key(root)?, key(site)?);
-                    let same_scope = plan.node(root).arm == plan.node(site).arm;
-                    Some(same_scope && plan.code(a.expr) == plan.code(b.expr))
-                };
-                !outlet.and_then(same_key).unwrap_or(false)
-            }
-        }
-    }
 }
 
 pub(crate) fn frame_region<'a>(
@@ -165,76 +171,6 @@ pub(crate) fn frame_region<'a>(
     Some(plan.region(id))
 }
 
-#[derive(Clone, Copy)]
-enum RouteRow {
-    Tab,
-    Visit,
-}
-
-// Only the router's own tab and visit rows have a stable identity on a shared document.
-fn cold_route_row(plan: &crate::plan::Plan, arm: Option<ArmsId>, depth: u64) -> Option<RouteRow> {
-    use exact_plan::{Opcode, RegionKind, Stdlib};
-    let region = frame_region(plan, arm, depth)?;
-    if region.kind != RegionKind::Each {
-        return None;
-    }
-    let [load, read] = crate::plan::pair(plan, region.subject)?;
-    let router = load.op == Opcode::LoadSlot
-        && plan
-            .router
-            .is_some_and(|slot| u64::from(slot.0) == load.args[0]);
-    match (router, load.op, read.op, read.args[0]) {
-        (true, _, Opcode::Call, call) if call == Stdlib::Stack as u64 => Some(RouteRow::Visit),
-        (true, _, Opcode::Field, 1) => Some(RouteRow::Tab),
-        (_, Opcode::LoadItem, Opcode::Field, 1)
-            if matches!(
-                cold_route_row(plan, region.arm, load.args[0]),
-                Some(RouteRow::Tab)
-            ) =>
-        {
-            Some(RouteRow::Visit)
-        }
-        _ => None,
-    }
-}
-
-fn pattern_key_is_stable(plan: &crate::plan::Plan, site: NodesId) -> bool {
-    use exact_plan::{Opcode as O, Stdlib as F};
-    let Some(key) = props::binding(plan, site.0 as usize, PropId::NavigationKey) else {
-        return true;
-    };
-    let code = crate::active::walk(plan, vec![key.expr]);
-    let arm = plan.node(site).arm;
-    code.iter().enumerate().all(|(i, op)| {
-        let next = code.get(i + 1);
-        let field = next.filter(|op| op.op == O::Field).map(|op| op.args[0]);
-        match op.op {
-            O::Call
-                if matches!(
-                    F::from_wire(op.args[0] as u8),
-                    Some(F::SearchParam | F::Fragment)
-                ) =>
-            {
-                false
-            }
-            O::Call if op.args[0] == F::Top as u64 => matches!(field, Some(0 | 1 | 3)),
-            O::LoadSlot => {
-                plan.router
-                    .is_some_and(|slot| u64::from(slot.0) == op.args[0])
-                    && (field == Some(0)
-                        || next.is_some_and(|op| op.op == O::Call && op.args[0] == F::Top as u64))
-            }
-            O::LoadItem => match cold_route_row(plan, arm, op.args[0]) {
-                Some(RouteRow::Tab) => field == Some(0),
-                Some(RouteRow::Visit) => matches!(field, Some(0 | 1 | 3)),
-                None => false,
-            },
-            O::LoadBound | O::LoadIndex | O::LoadLocal | O::LoadParam | O::LoadResource => false,
-            _ => true,
-        }
-    })
-}
-
 #[cfg(test)]
 pub(crate) fn project(
     runner: &DevStyleSnapshot,
@@ -243,29 +179,29 @@ pub(crate) fn project(
     routes: &[(String, String)],
     census: &mut crate::census::Census,
     live: bool,
-    style_candidate: bool,
+    turn_candidate: bool,
 ) -> Result<Page, Box<Diagnostic>> {
     project_plan(
         crate::plan::Plan::new(runner.plan()),
         runner,
-        map,
-        app,
+        Some((map, app)),
         routes,
         census,
-        (live, style_candidate),
+        (live, turn_candidate),
     )
 }
 
 pub(crate) fn project_plan<'p>(
     mut plan: crate::plan::Plan<'p>,
     runner: &'p DevStyleSnapshot,
-    map: &'p contract::SourceMap,
-    app: &Path,
+    sources: Option<(&'p contract::SourceMap, &Path)>,
     routes: &[(String, String)],
     census: &mut crate::census::Census,
-    (live, style_candidate): (bool, bool),
+    (live, turn_candidate): (bool, bool),
 ) -> Result<Page, Box<Diagnostic>> {
-    plan.idref_sources = Some(map);
+    let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(runner.plan());
+    plan.idref_sources = sources.map(|(map, _)| map);
+    plan.event_fields = sources.map(|(map, _)| map.event_fields());
     // The handler census compares this document's records with what it emits.
     census.document_handlers.clear();
     #[cfg(test)]
@@ -280,9 +216,7 @@ pub(crate) fn project_plan<'p>(
     plan.facts.modules = census.modules.clone();
     plan.facts.motion = census.motion.clone();
     plan.facts.media = census.media.clone();
-    plan.facts
-        .authored_tab_keys
-        .clone_from(&census.authored_tab_keys);
+    plan.facts.tab_keys.clone_from(&census.tab_keys);
     plan.facts.viewport_bake = plan
         .resources
         .iter()
@@ -299,20 +233,42 @@ pub(crate) fn project_plan<'p>(
             })
         })
         .collect();
-    if style_candidate {
-        plan.facts.live_style_choice = runner
+    let mut active = crate::active::Active::default();
+    if turn_candidate {
+        plan.facts.mounted_turn = runner
             .roots()
             .iter()
             .any(|root| mounted_live_style_choice(runner.view_node(*root).unwrap(), runner, &plan));
         plan.facts.live_length = crate::bindings::reachable_length(&plan);
+        if !live && !plan.facts.local_turn() && crate::head::owns(&plan, census) {
+            census.mixed |= routes.len() > 1;
+            match crate::head::action_script(&plan, runner) {
+                Some(script) => active = script,
+                None => plan.facts.mounted_turn = true,
+            }
+        }
     }
-    census.live_style |= plan.facts.local_style_turn();
-    let live = live || plan.facts.local_style_turn();
+    if plan.facts.local_actions {
+        if plan.facts.local_turn() {
+            // A live length or document head already needs the full view.
+            plan.facts.route_arms = None;
+        } else if crate::active::needs_turns(&plan) {
+            plan.facts.mounted_turn = true;
+        } else {
+            let (map, app) = sources.expect("built routes have source ranges");
+            crate::admission::admit_static(&plan, map, app, census)?;
+            census.mixed = true;
+        }
+    }
+    census.local_turn |= plan.facts.local_turn();
+    let live = live || plan.facts.local_turn();
     if live {
         crate::commands::prove_row_ids(&plan);
     }
+    plan.facts.split_navigation = crate::routes::split::active(&plan, census);
     let plan = &plan;
     if census.development && census.selections.is_none() {
+        let (map, app) = sources.ok_or_else(|| unsupported("Development needs source ranges"))?;
         let (sites, selections) =
             provenance::sites(plan, map, app, census.session_selection).map_err(unsupported)?;
         census.sites = sites;
@@ -322,8 +278,10 @@ pub(crate) fn project_plan<'p>(
         }
     }
     let mut page = Page {
-        cold_control: Some(false),
+        cold_control: Some(()),
+        media_styles: live,
         head: runner.head(),
+        active,
         root_mode: crate::window_mode::initial(plan, runner),
         host_head: crate::commands::scheme_head(census.scheme_cookie.as_ref()),
         ..Page::default()
@@ -331,6 +289,8 @@ pub(crate) fn project_plan<'p>(
     page.cold.routed = plan.router.is_some();
     census.layout_defaults = styles::LayoutDefaults::default();
     census.editable_button_layout = false;
+    census.input = false;
+    census.events_multiple = false;
     census.root_height = false;
     census.local_insets = 0;
     census.paired_paint = false;
@@ -350,30 +310,18 @@ pub(crate) fn project_plan<'p>(
         && !census.defer_cover
         && plan.router.is_some()
         && crate::routes::joined(plan);
-    let split = crate::routes::split::active(plan, census);
+    let split = plan.facts.split_navigation;
     if split {
         page.covered = true;
     }
     let row_markup = census.row_markup.clone();
-    fn collect_ids(node: SsrNode<'_>, names: &mut Vec<String>) {
-        if let Some(id) = node.props.str(PropId::Id) {
-            names.push(id.into());
-        }
-        for child in node.child_nodes() {
-            collect_ids(child, names);
-        }
-    }
-    let mut ids = props::MountedIds::default();
-    for root in runner.roots() {
-        collect_ids(runner.view_node(root).unwrap(), &mut ids.names);
-    }
     let mut context = Context {
+        resource_keys: live && crate::resource::adopts_by_key(plan, census.development),
         runner,
         path: String::new(),
         row_markup: row_markup.as_deref(),
         plan,
-        ranges: provenance::NodeRanges::new(map),
-        app,
+        ranges: sources.map(|(map, app)| (provenance::NodeRanges::new(map), app)),
         routes,
         census,
         live,
@@ -382,7 +330,7 @@ pub(crate) fn project_plan<'p>(
             .then(|| crate::routes::split::cold_root(plan, runner))
             .flatten(),
         outlet: ColdOutlet::Absent,
-        ids,
+        ids: props::MountedIds::default(),
     };
     for (index, root) in runner.roots().iter().enumerate() {
         let node = runner.view_node(*root).expect("A snapshot root exists");
@@ -405,20 +353,15 @@ pub(crate) fn project_plan<'p>(
         emit(node, index, &mut page, &mut context, collect_links, true);
     }
     if crate::control::admission::outside(plan) {
-        page.cold_control = Some(false);
-        page.cold = crate::control::ColdControls {
-            routed: page.cold.routed,
-            discrete: page.cold.discrete,
-            mounted_reader: page.cold.mounted_reader,
-            mounted: page.cold.mounted,
-            persisted_text: page.cold.persisted_text,
-            ..Default::default()
-        };
+        page.cold.leave();
     } else {
         let fragment = context.census.fragment.is_some();
+        page.cold.fragment = fragment;
         let facts = crate::control::Hooks::for_plan(plan, plan, false, fragment);
         page.cold.cut(plan, &facts);
     }
+    page.cold.hear(plan, &mut page.media, context.census);
+    context.census.media.recorded = page.cold.early.recorded;
     // A page with web sign-in is refused live or baked, so no page settled at build publishes
     // an account value without the account runtime.
     let auth = crate::admission::auth::refusal(plan, context.census, live);
@@ -426,9 +369,8 @@ pub(crate) fn project_plan<'p>(
         context.census.refuse("plan:script", why);
     }
     if live {
-        let (ink, unreachable) = props::destructive::live(plan, runner);
-        page.destructive_ink |= ink;
-        context.census.unreachable_destructive = unreachable;
+        context.census.unreachable_destructive =
+            props::destructive::live(plan, runner, &mut page.destructive_ink);
         if context.census.route_launch && !plan.resources.is_empty() {
             let set = exact_plan::launch_set::LaunchSet::derive(plan);
             let keep_headers = !crate::web_keep::eligible_indices(plan, context.census).is_empty();
@@ -447,6 +389,16 @@ pub(crate) fn project_plan<'p>(
         page.root_height |= context.census.root_height;
         page.paired_paint |= context.census.paired_paint;
         if context.census.refusals.is_empty() && !page.activation.is_empty() {
+            // Bind fixed route reads after the shared cache so each document gets its own visits.
+            if plan.router.is_some()
+                && !crate::routes::activated(plan, context.census.development)
+                && plan.facts.cold_region.is_none()
+            {
+                let entry = crate::regions::fixed_reads(plan, runner).map_err(unsupported)?;
+                page.activation
+                    .insert_str(crate::expr::SCRIPT_START.len(), &entry);
+                page.shift_activation_view(entry.len());
+            }
             crate::control::activate(plan, &mut page).map_err(unsupported)?;
             crate::markup::row::finish(context.census, &mut page);
         }
@@ -456,149 +408,92 @@ pub(crate) fn project_plan<'p>(
             .script(plan, page.cold, context.census)
             .map_err(unsupported)?;
     }
+    if context.census.fragment.is_some() {
+        crate::embed_build::fragment_focus(&mut page.activation).map_err(unsupported)?;
+    }
     let before = page.html.len();
+    let active = !page.activation.is_empty() || page.inline_press;
+    if active && live {
+        submit::document(plan, &mut page, context.census, runner);
+    }
     crate::control::cold_doors(
         &mut page.html,
         page.cold,
+        &page.media,
         &page.cold_unread,
-        !page.activation.is_empty() || page.inline_press,
+        active,
+        page.activation_module,
         crate::control::retain_focus(plan),
+        context.census.fragment.as_deref(),
     );
     // The cold doors write only scripts.
     page.has_inline_script |= page.html.len() > before;
-    if !page.shape_data.is_empty() {
-        page.html.push_str(&page.shape_data);
+    let tail = page.html.len();
+    if props::fills_slider(&plan.facts.part_rules.borrow()) {
+        let fragment = context.census.fragment.as_deref();
+        // A routed page adopts its children by position too.
+        page.adopts |= plan.router.is_some() && fragment.is_none();
+        let root = crate::embed_build::script_root(fragment);
+        page.run_once(&props::slider_paint(&root));
     }
-    if plan
-        .facts
-        .part_rules
-        .borrow()
-        .iter()
-        .any(|rule| rule.starts_with("input[data-exact-slider-fill="))
-    {
-        page.html.push_str("<script>");
-        page.html.push_str(include_str!("slider.js"));
-        page.html.push_str("</script>");
-        page.has_inline_script = true;
+    // Route templates reuse the opening document's styles and tooltip handler.
+    if live {
+        let shared = plan.facts.tx_split || context.census.shared_region_url;
+        for (site, node) in plan.view_nodes() {
+            if props::has_prop(plan, site, PropId::Popover)
+                && (shared || crate::regions::emitted_node(plan, &node))
+            {
+                page.note_popover(plan, site);
+            }
+        }
     }
-    if plan.view_nodes().any(|(site, _)| {
-        props::literal(plan, site, PropId::AccessibilityRole).as_deref() == Some("tooltip")
-            && props::literal(plan, site, PropId::Popover).as_deref() == Some("manual")
-    }) {
-        plan.facts.tooltips.publish(plan, &mut page);
-    }
+    crate::tooltip::publish(plan, &mut page);
+    crate::page_scroll::publish(plan, &mut page);
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {
-        crate::press_haptic::publish(&mut page);
+        crate::press_haptic::publish(&mut page, plan.session_fieldset(context.census));
     }
-    if let Some(policy) = &plan.facts.shortcuts {
-        crate::shortcuts::publish(policy, &mut page);
+    page.command_key = plan.facts.command_key.get();
+    if page.command_key && context.census.embed.is_none() {
+        let root = context.census.fragment.as_deref().map_or_else(
+            || "document.currentScript.parentElement".into(),
+            crate::embed_build::fragment_root,
+        );
+        page.run_once(&crate::shortcuts::init(&root));
     }
+    crate::shortcuts::publish(plan, &mut page);
+    page.close_root();
     crate::routes::requests::join_constant_launch(&mut page, context.census);
+    page.tail = page.html.len() - tail;
     if !context.census.defer_activation() {
         page.html.push_str(&page.activation);
     }
-    page.control_needs = crate::control::needs(plan, map, context.app);
+    if let Some((map, app)) = sources {
+        page.control_needs = crate::control::needs(plan, map, app);
+    }
     page.animation_style = crate::keyframes::stylesheet(plan);
     page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();
-    if crate::commands::popovers(plan, false) {
+    page.part_style
+        .extend(plan.facts.materials.borrow().iter().cloned());
+    if page.popover_display {
+        page.part_style.push_str("[popover]:not(");
         page.part_style
-            .push_str("[popover]:not(:popover-open):not(dialog[open]){display:none!important}");
+            .push_if(page.dialog_popover, "dialog[open],");
+        page.part_style
+            .push_str(":popover-open){display:none!important}");
     }
+    page.part_style.push_if(
+        crate::css_sheet::fixed_in_presented(plan),
+        "[navigationpresentation=modal],[navigationpresentation=sheet]{will-change:transform}",
+    );
     context.census.local_insets |= plan.facts.local_insets.get();
     if split {
         page.split_style = crate::routes::split::style_for(plan, context.census.embed.is_some());
     }
+    if context.census.refusals.is_empty() {
+        context.ids.check(runner, context.census);
+    }
     Ok(page)
-}
-
-fn painted_viewport_reads(plan: &crate::plan::Plan, runner: &DevStyleSnapshot) -> Reads {
-    use std::collections::BTreeSet;
-
-    let mut sites = BTreeSet::new();
-    let mut arms = BTreeSet::new();
-    for (_, site, path) in runner.view_sites_all() {
-        sites.insert(site);
-        arms.extend(path.into_iter().filter_map(|step| match step {
-            SsrInstanceStep::Row { region, .. } => plan.region(region).arms.iter().next(),
-            SsrInstanceStep::Arm { region, arm } => {
-                arm.and_then(|index| plan.region(region).arms.iter().nth(index))
-            }
-        }));
-    }
-    for &(region, idx, _) in runner.active_regions() {
-        if let Some(arm) = plan.region(region).arms.iter().nth(idx) {
-            arms.insert(arm);
-        }
-    }
-    let mut codes = Vec::new();
-    // Handler bodies and arguments run at dispatch. The live subscription still uses the full plan.
-    for site in &sites {
-        let node = plan.node(*site);
-        codes.extend(crate::plan::bindings(plan, &node).map(|b| b.expr));
-    }
-    // The subject still decides membership for an empty list at a mounted site.
-    for region in &plan.regions {
-        if region.parent.is_none_or(|site| sites.contains(&site))
-            && region.arm.is_none_or(|arm| arms.contains(&arm))
-        {
-            codes.push(region.subject);
-            if region.arms.iter().any(|arm| arms.contains(&arm)) {
-                codes.push(region.key);
-            }
-        }
-    }
-    viewport_inputs(plan, &mut codes);
-    Reads::of_codes(plan, &codes, &[])
-}
-
-fn viewport_inputs(plan: &crate::plan::Plan, codes: &mut Vec<exact_plan::Code>) {
-    use exact_plan::{Opcode, Operand};
-    use std::collections::BTreeSet;
-
-    let mut slots = BTreeSet::new();
-    let mut resources = BTreeSet::new();
-    let mut start = 0;
-    while start < codes.len() {
-        let reached = crate::active::walk(plan, codes[start..].to_vec());
-        start = codes.len();
-        for i in reached {
-            if i.op == Opcode::LoadSlot && slots.insert(i.args[0]) {
-                codes.push(plan.slots[i.args[0] as usize].init);
-            }
-            for (operand, id) in i.op.operands().iter().zip(i.args) {
-                if *operand == Operand::Idx("resources") && resources.insert(id) {
-                    codes.extend(
-                        plan.resources[id as usize]
-                            .gate
-                            .iter()
-                            .map(|a| plan.arg(a).expr),
-                    );
-                }
-            }
-        }
-    }
-}
-
-fn mounted_live_style_choice(
-    node: SsrNode<'_>,
-    runner: &DevStyleSnapshot,
-    plan: &crate::plan::Plan,
-) -> bool {
-    if node.node_type == NodeType::Head
-        || node.node_type == NodeType::List && node.props.bool(PropId::Virtualized) == Some(true)
-    {
-        // The live projection omits head nodes and substitutes a window mount for the list.
-        return false;
-    }
-    runner.view_site(node.id).is_some_and(|site| {
-        plan.node(site)
-            .bindings
-            .iter()
-            .any(|id| crate::bindings::styles::live_choice(plan, &plan.binding(id)))
-    }) || node
-        .child_nodes()
-        .any(|child| mounted_live_style_choice(child, runner, plan))
 }
 
 fn emit(
@@ -639,21 +534,44 @@ fn emit(
     context.path.truncate(start);
 }
 
-fn emit_checked(
+// Keep attribute and style projection off the stack while visiting descendants.
+struct OpenElement {
+    close: String,
+    collect_links: bool,
+    interactive: bool,
+    label: bool,
+    saved_preloads: Option<usize>,
+    literal_press: Option<String>,
+    enabled: bool,
+    window: Option<crate::list_window::Window>,
+}
+
+fn property_owner(runner: &DevStyleSnapshot, site: NodesId, id: PropId) -> String {
+    let binding = runner.plan().node(site).bindings.iter().find(|b| {
+        let b = runner.plan().binding(*b);
+        b.kind == exact_plan::BindingKind::Prop && b.id == id as u16
+    });
+    binding.map_or_else(
+        || format!("node:{}", site.0),
+        |b| format!("binding:{}", b.0),
+    )
+}
+
+fn open(
     node: SsrNode<'_>,
     page: &mut Page,
     context: &mut Context<'_>,
     mut collect_links: bool,
     mut interactive: bool,
-) -> Result<(), Box<Diagnostic>> {
+) -> Result<Option<OpenElement>, Box<Diagnostic>> {
     let runner = context.runner;
     let Context {
         runner: _,
+        resource_keys,
         path,
         row_markup,
         plan,
         ranges,
-        app,
         routes,
         census,
         live,
@@ -674,37 +592,60 @@ fn emit_checked(
         }
     })?;
     if node.is_root {
-        page.root_height |= styles::root_value(node.style);
+        page.open_root(plan, site, &node, *live, runner, census)?;
     }
     if !*live
         && !*split
         && node.props.str(PropId::NavigationKey).is_some()
         && runner.inactive(node.id)
     {
-        return Ok(());
+        return Ok(None);
+    }
+    let authored = plan.node(site);
+    if !*live && node.props.contains(PropId::Popover) {
+        page.note_popover(plan, site.0 as usize);
     }
     if census.native {
-        let row = plan.node(site);
-        for key in row
-            .bindings
-            .iter()
-            .map(|b| format!("binding {}", b.0))
-            .chain(row.handlers.iter().map(|h| format!("handler {}", h.0)))
-        {
+        for key in crate::census::sites(&authored) {
             if !census.drops(&key) {
                 census.record(key, "markup");
             }
         }
     }
+    let occurrences = || runner.view_occurrences(node.id);
+    let suffix = if plan.facts.variable_address {
+        escape(&crate::component_factories::qualified_path(
+            plan,
+            occurrences(),
+        ))
+    } else if *resource_keys {
+        escape(&crate::resource::row_suffix(
+            plan,
+            String::new(),
+            occurrences(),
+        ))
+    } else {
+        // The documents of a development app with routes and keyed content all remove the script
+        // before they count rows, so the scripts stay equal and can share one file.
+        let alike = plan.facts.development && plan.router.is_some();
+        let any = || !plan.component_uses.is_empty() || plan.regions.iter().any(|r| r.kind == Each);
+        page.stamp_keys |= *live && (alike && any() || occurrences().next().is_some());
+        String::new()
+    };
+    let live_key = |prefix: char| {
+        live.then(|| format!(" data-k=\"{prefix}{}{suffix}\"", site.0))
+            .unwrap_or_default()
+    };
     // The outlet adopts visits as direct children. A window rail would be
     // adopted as the first visit and leave its old row inside the new one.
     let cold_mount = *live
         && node.node_type == NodeType::List
         && node.props.bool(PropId::Virtualized) == Some(true)
         && !crate::list_window::visit_list(plan, site);
-    let window = cold_mount
+    let window = (cold_mount || census.native && node.node_type == NodeType::List)
         .then(|| crate::list_window::pitch(plan, site))
-        .flatten();
+        .flatten()
+        .filter(|w| *live || w.complete(runner.collection(node.id)));
     if cold_mount
         && window.is_none()
         && !(*split && crate::routes::split::pane(plan, site.0 as usize))
@@ -712,33 +653,41 @@ fn emit_checked(
         if census.split_regions {
             page.region_site(site);
         }
-        page.html
-            .push_str(&format!("<div data-k=\"n{}\"></div>", site.0));
-        return Ok(());
+        page.html.push_str(&format!("<div{}></div>", live_key('n')));
+        return Ok(None);
     }
-    let range = ranges.range(site.0 as usize, app).map_err(unsupported)?;
-    let needs = |e| unsupported(format!("Node {} needs {e}", site.0)).range(range.clone());
+    let range = ranges
+        .as_mut()
+        .map(|(ranges, app)| ranges.range(site.0 as usize, app))
+        .transpose()
+        .map_err(unsupported)?;
+    let at = |mut d: Diagnostic| {
+        d.range.clone_from(&range);
+        d
+    };
+    let needs = |e| at(unsupported(format!("Node {} needs {e}", site.0)));
     if node.node_type == NodeType::Head {
         for (id, value) in node.props.iter() {
-            crate::head::validate(id, value.as_str())
-                .map_err(|why| unsupported(why).range(range.clone()))?;
+            crate::head::validate(id, value.as_str()).map_err(|why| at(unsupported(why)))?;
         }
         if !*live {
-            for id in plan.node(site).bindings.iter() {
-                census.record(format!("binding {}", id.0), "markup");
+            for id in authored.bindings.iter() {
+                if !page.active.bound(site, plan.binding(id).id) {
+                    census.record(format!("binding {}", id.0), "markup");
+                }
             }
         }
-        return Ok(());
+        return Ok(None);
     }
-    let drawing = plan.facts.drawings.admits(plan, &plan.node(site));
-    let world = plan.facts.worlds.admits(plan, &plan.node(site));
-    let native_view = plan.facts.modules.view_tag(plan, &plan.node(site));
+    let drawing = plan.facts.drawings.admits(plan, &authored);
+    let world = plan.facts.worlds.admits(plan, &authored);
+    let native_view = plan.facts.modules.view_tag(plan, &authored);
     let kind = if drawing || world || native_view.is_some() {
         NodeType::View
     } else {
         node.node_type
     };
-    let (tag, namespace) = if crate::preview::managed(plan, &plan.node(site)) {
+    let (tag, namespace) = if crate::preview::managed(plan, &authored) {
         ("exact-preview", nodes::HTML)
     } else if let Some(custom_tag) = native_view {
         (custom_tag, nodes::HTML)
@@ -770,27 +719,19 @@ fn emit_checked(
     } else {
         None
     };
-    let markup = row.or(constant.as_ref());
-    let heading = heading_tag(node.props).map_err(|e| unsupported(e).range(range.clone()))?;
+    let heading = heading_tag(node.props).map_err(|e| at(unsupported(e)))?;
     let tag = heading.as_deref().unwrap_or(tag);
-    page.destructive_ink |= tag == "button"
-        && node
-            .props
-            .get(PropId::Destructive)
-            .and_then(|value| value.as_bool())
-            == Some(true)
-        && props::destructive::uses_ink(plan, site.0 as usize);
+    if tag == "button" && node.props.bool(PropId::Destructive) == Some(true) {
+        page.destructive_ink.include(plan, site.0 as usize);
+    }
     let pressable = node.node_type == NodeType::Pressable && tag == "button";
     interactive &= node.props.bool(PropId::Inert) != Some(true);
-    let enabled = interactive && node.props.bool(PropId::Disabled) != Some(true);
-    let authored = plan.node(site);
+    let enabled = interactive
+        && node.props.bool(PropId::Disabled) != Some(true)
+        && !(page.disabled_fieldset && matches!(tag, "input" | "textarea" | "select" | "button"));
     let kind = crate::control::row_kind(plan, site.0 as usize, &authored);
-    let handles = |event| {
-        authored
-            .handlers
-            .iter()
-            .any(|h| plan.handler(h).event == event)
-    };
+    let handles = |event| plan.events(&authored).any(|kind| kind == event);
+    page.media.hear(plan, &authored, node.props, census);
     let reader = handles(exact_plan::EventKind::Input) || handles(exact_plan::EventKind::Change);
     let text_reader = kind == 2 && matches!(tag, "input" | "textarea") && reader;
     if plan.router.is_some()
@@ -827,10 +768,12 @@ fn emit_checked(
         enabled && (tag == "button" || control_press) && handles(exact_plan::EventKind::Press);
     page.cold.press |= records_press;
     page.cold.control_press |= records_press && control_press;
-    let reset = if pressable { RESET } else { "" };
-    let default_css = nodes::default_css(node.node_type, node.style.mask.has(StyleId::OverflowY));
+    let reset = optional(pressable, || props::pressable_reset(plan, site.0 as usize));
+    let default_css =
+        nodes::default_css(node.node_type, tag, node.style.mask.has(StyleId::OverflowY));
     let img_auto = crate::img_dims::auto_css(plan, site.0 as usize, tag);
-    let prefix = format!("{reset}{default_css}{img_auto}");
+    let fixed = crate::css_sheet::fixed_context(plan, site);
+    let prefix = format!("{fixed}{reset}{default_css}{img_auto}");
     let (excluded, hoist) = if census.development {
         (std::collections::BTreeSet::new(), Hoist::None)
     } else {
@@ -840,6 +783,12 @@ fn emit_checked(
     let share = (census.native && census.css_sheet.enabled)
         || crate::css_sheet::can_share_class(plan, site, census);
     let split_prefix = share && hoist == Hoist::Prefix;
+    let share_mode = *live
+        && share
+        && hoist != Hoist::None
+        && !excluded.is_empty()
+        && crate::mode::retained(plan)
+        && crate::mode::folded(plan, site).is_none();
     let label = live
         .then(|| crate::resource::range_rows::plain_label(plan, site, tag))
         .flatten();
@@ -849,7 +798,7 @@ fn emit_checked(
         site.0,
         plan,
         census,
-        census.literal_window.map(|_| runner),
+        (census.literal_window.is_some() || share_mode).then_some(runner),
         if split_prefix { Some(&excluded) } else { None },
     );
     let (css, prefix_split) = if census.development {
@@ -873,11 +822,10 @@ fn emit_checked(
         .mask
         .iter()
         .any(|id| styles::paired_value(node.style.get(id)));
-    if *live && !page.paired_paint {
+    if *live && !page.paired_paint && crate::bindings::styles::has_live_shadow(plan, site) {
         census.mounted_shadows.insert(site.0 as usize);
     }
     if *live && matches!(node.node_type, NodeType::Control | NodeType::TextInput) && kind != 0 {
-        page.cold_control = Some(true);
         page.cold.mounted = true;
         page.cold.discrete |= kind == 1;
     }
@@ -885,20 +833,17 @@ fn emit_checked(
     if *live && census.split_regions {
         page.region_site(site);
     }
-    let live_key = |prefix: char| {
-        live.then(|| format!(" data-k=\"{prefix}{}\"", site.0))
-            .unwrap_or_default()
-    };
     let mut attrs = live_key('n') + if pressable { " type=\"button\"" } else { "" };
-    if tag == "pattern" {
+    let part = grouped::part(plan, site.0 as usize);
+    let part = part.html(plan, runner, node, site.0 as usize, &mut attrs);
+    if styles::svg_region(node.node_type) {
         for id in node
             .style
             .mask
             .iter()
-            .filter(|&id| styles::pattern_length(id))
+            .filter(|&id| styles::region_length(id))
         {
-            let value =
-                styles::value(node.style, id, styles::Printer::Length, plan).map_err(needs)?;
+            let value = styles::region_value(tag, node.style, id, plan).map_err(needs)?;
             attrs.push_str(&format!(" {}=\"{}\"", styles::css_name(id), escape(&value)));
         }
     }
@@ -906,24 +851,32 @@ fn emit_checked(
         let tuple = crate::mode::words(plan, runner.view_tuple_at(node.id)).join(" ");
         attrs.push_str(&format!(" data-exact-mode=\"{}\"", escape(&tuple)));
     }
-    nodes::input_attributes(plan, site, tag, |name, value| {
+    let role = node.props.str(PropId::AccessibilityRole);
+    nodes::input_attributes(plan, site, tag, role, |name, value| {
         attrs.push_str(&format!(r#" {name}="{value}""#));
     });
     if census.control_paint.contains_key(&(site.0 as usize)) {
         attrs.push_str(&format!(" data-exact-control=\"{}\"", site.0));
     }
-    if let Some(name) = census.pointer.marker(site.0) {
+    if let Some((name, paint)) = census.pointer.marker(site.0) {
+        page.paired_paint |= paint.paired;
+        page.media_styles = true;
         attrs.push_str(&format!(" {name}=\"{}\"", site.0));
     }
-    if plan.facts.authored_tab_keys.contains(&site.0) {
-        attrs.push_str(" data-exact-key=\"\"");
+    if let Some(name) = plan.facts.tab_keys.marker(site.0) {
+        attrs.push_str(&format!(" {name}=\"\""));
     }
     let mask = node.style.mask.union(node.style.written);
-    if let Some(m) = census
-        .layout_defaults
-        .mark(tag, heading.is_some(), pressable, mask)
-    {
+    if let Some(m) = census.layout_marker(plan, site, tag, heading.is_some(), pressable, mask) {
         attrs.push_str(&format!(" data-exact-layout=\"{m}\""));
+    }
+    if authored
+        .handlers
+        .iter()
+        .any(|id| plan.reads_mouse_offsets(&plan.handler(id)))
+    {
+        attrs.push_str(" data-exact-point");
+        page.cold.press_point |= records_press;
     }
     if records_press && control_press && !crate::control::admission::outside(plan) {
         crate::control::admission::writer();
@@ -937,9 +890,10 @@ fn emit_checked(
         page.cold.persisted_text = true;
         attrs.push_str(" data-exact-persist");
     }
-    if crate::control::readonly(plan, site.0 as usize, &authored) {
-        attrs.push_str(" readonly");
-    }
+    attrs.push_if(
+        crate::control::readonly(plan, site.0 as usize, &authored),
+        " readonly",
+    );
     let stepped_range = props::stepped_range(plan, site.0 as usize);
     if stepped_range {
         attrs.push_str(&format!(
@@ -948,18 +902,10 @@ fn emit_checked(
         ));
     }
     if *split && namespace == nodes::HTML && crate::resource::navigation_shell(plan, site) {
-        let top = node.child_nodes().any(|child| {
-            let key = child.props.str(PropId::NavigationKey);
-            key.is_some()
-                && runner
-                    .view_site(child.id)
-                    .is_some_and(|site| !outlet.covers(plan, site, key, census.pattern_cover))
+        let top = crate::routes::split::cold_shell_top(plan, runner, &node, |site, key| {
+            outlet.covers(plan, site, key, census.pattern_cover)
         });
-        attrs.push_str(if top {
-            " data-route-top=\"true\""
-        } else {
-            " data-route-top=\"false\""
-        });
+        attrs.push_str(&format!(r#" data-route-top="{top}""#));
         if !top {
             collect_links = false;
             if node.props.bool(PropId::Inert) != Some(true) {
@@ -976,32 +922,45 @@ fn emit_checked(
         (NodeType::Control, _) => Some("button"),
         _ => None,
     };
-    let symbol = if node.node_type == NodeType::Image && tag == "svg" {
-        let source = node.props.str(PropId::ImageSource).unwrap_or_default();
-        Some(props::symbol(plan, source).map_err(needs)?)
-    } else {
-        None
-    };
+    let inline_symbol = node.node_type == NodeType::Image && tag == "svg";
+    let decorative =
+        inline_symbol && props::artwork::symbol_control(plan, site).initial(runner, node);
+    if node.node_type == NodeType::Image {
+        census.record_image(site.0 as usize, decorative);
+    }
+    let mut symbol = None;
     let mut region_link = None;
     let mut img_src_at = None;
-    for (id, value) in node.props.iter() {
+    let form = crate::active::events::form(plan, &authored);
+    let mut form_attrs = (form && *split && !plan.route_splits.is_empty()).then(String::new);
+    let shared = split
+        .then(|| crate::routes::split::cold_component_key(plan, runner, &node, site))
+        .flatten();
+    let implied = shared.as_ref().map(|key| (PropId::NavigationKey, key));
+    for (id, value) in node.props.iter().chain(implied) {
         let key = format!("property {}:{}", site.0, id.name());
         census.want(key.clone());
         if census.drops(&key) {
             continue;
         }
-        let attribute = || {
-            if let (PropId::ImageSource, Some(art)) = (id, &symbol) {
-                return Ok(art.attributes(plan, site.0 as usize, node.props));
-            }
+        let mut attribute = || {
             props::attribute_at(plan, runner, node, id, value, (tag, namespace), ids).map_err(needs)
         };
         let result = (|| -> Result<(), Box<Diagnostic>> {
             match id {
+                PropId::ImageSource if inline_symbol => {
+                    let art =
+                        props::symbol(plan, value.as_str().unwrap_or_default()).map_err(needs)?;
+                    attrs.push_str(&art.attributes(plan, site.0 as usize, decorative, node));
+                    symbol = Some(art);
+                }
                 PropId::Min if stepped_range => {}
                 PropId::NativeViewModuleName | PropId::NativeViewProps if native_view.is_some() => {
                 }
-                PropId::ListRows if cold_mount => {}
+                PropId::ListRows if cold_mount || window.is_some() => {}
+                PropId::AccessibilityRole
+                    if part.role.is_some()
+                        || part.wrapper.is_some() && value.as_str() == Some("listitem") => {}
                 PropId::AccessibilityRole
                     if implicit_role.is_some() && value.as_str() == implicit_role => {}
                 PropId::Text
@@ -1016,25 +975,24 @@ fn emit_checked(
                     let list = (split_root.as_deref() == key)
                         .then(|| split::width(plan, site.0 as usize))
                         .flatten();
-                    let decl_info = key
-                        .filter(|_| *split && !plan.route_splits.is_empty())
-                        .and_then(|k| {
-                            split::cold_decl_split_info(plan, runner, k, census.embed.is_some())
-                        });
-                    let decl_list = decl_info.and_then(|(spec, _, _)| spec);
-                    if *split && split::pane(plan, site.0 as usize) {
-                        split::append_cold_split_attrs(covered, decl_info, list, &mut attrs);
-                    }
-                    split::append_cold_modal_attrs(plan, site.0 as usize, &node, &mut attrs);
+                    let pane = *split && (shared.is_some() || split::pane(plan, site.0 as usize));
+                    let attrs = form_attrs.as_mut().unwrap_or(&mut attrs);
+                    let shown = pane
+                        && split::append_cold_split_attrs(
+                            plan,
+                            runner,
+                            key,
+                            census.embed.is_some(),
+                            covered,
+                            list,
+                            attrs,
+                        );
+                    split::append_cold_modal_attrs(plan, runner, site.0 as usize, &node, attrs);
                     if covered {
                         page.covered = true;
                         collect_links = false;
-                        if (list.is_none() && decl_list.is_none())
-                            || split::cold_modal(plan, &node, runner)
-                        {
-                            if !*split && list.is_none() {
-                                attrs.push_str(" data-route-pane");
-                            }
+                        if !shown || split::cold_modal(plan, &node, runner) {
+                            attrs.push_if(!*split, " data-route-pane");
                             if node.props.bool(PropId::Inert) != Some(true) {
                                 interactive = false;
                                 attrs.push_str(" inert");
@@ -1042,7 +1000,9 @@ fn emit_checked(
                         }
                     } else if !*split
                         && crate::routes::joined(plan)
-                        && crate::output::plan_has_tabpanel(plan)
+                        && (crate::output::plan_has_tabpanel(plan)
+                            || crate::output::page_in_flow(plan)
+                                && crate::output::is_page(plan, &plan.node(site)))
                     {
                         attrs.push_str(" data-route-pane=\"0\"");
                     }
@@ -1053,10 +1013,9 @@ fn emit_checked(
                         && crate::routes::split::width(plan, site.0 as usize).is_some()
                         && !crate::routes::split::stack_root(&node, runner) =>
                 {
-                    return Err(unsupported(
+                    return Err(at(unsupported(
                         "navigationSplit belongs on the stack's root visit pane",
-                    )
-                    .range(range.clone())
+                    ))
                     .into());
                 }
                 PropId::NavigationSplit
@@ -1066,6 +1025,7 @@ fn emit_checked(
                 }
                 id if *split && crate::routes::split::owns_property(plan, site.0 as usize, id) => {}
                 id if crate::routes::split::browser_default(id, || value.as_str()) => {}
+                PropId::Fe => {}
                 PropId::SemanticTag => {
                     if value.as_str() == Some("remote-surface") {
                         attrs.push_str(" data-exact-surface=\"remote\"");
@@ -1076,17 +1036,15 @@ fn emit_checked(
                 PropId::NavigationBack if value.as_str() == Some("") => {}
                 PropId::Href if namespace == nodes::HTML => {
                     if tag != "a" {
-                        return Err(unsupported("A link handler needs anchor projection")
-                            .range(range.clone())
-                            .into());
+                        return Err(
+                            at(unsupported("A link handler needs anchor projection")).into()
+                        );
                     }
                     let raw = value.as_str().unwrap_or("");
-                    props::href_url(raw).map_err(|why| {
-                        unsupported(format!("Unreachable link {raw}: {why}")).range(range.clone())
-                    })?;
-                    let href = crate::routes::href(plan, raw).map_err(|why| {
-                        unsupported(format!("Unreachable link {raw}: {why}")).range(range.clone())
-                    })?;
+                    let unreachable =
+                        |why| at(unsupported(format!("Unreachable link {raw}: {why}")));
+                    props::href_url(raw).map_err(unreachable)?;
+                    let href = crate::routes::href(plan, raw).map_err(unreachable)?;
                     let target = href.split('#').next().unwrap();
                     let sibling = crate::routes::external(plan, raw);
                     if !sibling
@@ -1097,9 +1055,7 @@ fn emit_checked(
                                 && !census.native
                                 && !routes.iter().any(|(url, _)| url == target)))
                     {
-                        return Err(unsupported(format!("Unreachable link {href}"))
-                            .range(range.clone())
-                            .into());
+                        return Err(at(unsupported(format!("Unreachable link {href}"))).into());
                     }
                     if census.defer_route_links && census.deferred_route_hrefs.contains(&site) {
                         page.deferred_href = true;
@@ -1107,9 +1063,10 @@ fn emit_checked(
                         attrs.push_str(&format!(" href=\"{}\"", escape(&href)));
                     }
                     // Formatting a local link can make it look like a sibling.
-                    if !sibling && crate::routes::external(plan, &href) {
-                        attrs.push_str(" data-exact-local=\"1\"");
-                    }
+                    attrs.push_if(
+                        !sibling && crate::routes::external(plan, &href),
+                        " data-exact-local=\"1\"",
+                    );
                     if collect_links && !sibling {
                         region_link = Some(href);
                     }
@@ -1123,9 +1080,10 @@ fn emit_checked(
                     } else {
                         attrs.push_str(&attribute()?);
                     }
-                    if needs_noopener && node.props.str(PropId::Rel).is_none() {
-                        attrs.push_str(" rel=\"noopener\"");
-                    }
+                    attrs.push_if(
+                        needs_noopener && node.props.str(PropId::Rel).is_none(),
+                        " rel=\"noopener\"",
+                    );
                 }
                 PropId::Rel if tag == "a" && namespace == nodes::HTML => {
                     let needs_noopener = node.props.str(PropId::Target).is_some_and(|t| {
@@ -1154,6 +1112,11 @@ fn emit_checked(
                     }
                     if tag == "img" && id == PropId::ImageSource {
                         img_src_at = Some(attrs.len());
+                        if let Some(path) =
+                            crate::assets::image_paths::unmapped(plan, value.as_str())
+                        {
+                            census.unmapped_images.insert((path, site.0 as usize));
+                        }
                     }
                     if id == PropId::TestId && label.is_some_and(|l| l.fixed) {
                         row_id = attr;
@@ -1172,19 +1135,12 @@ fn emit_checked(
             Ok(())
         })();
         if let Err(d) = result {
-            let binding = runner.plan().node(site).bindings.iter().find(|b| {
-                let b = runner.plan().binding(*b);
-                b.kind == exact_plan::BindingKind::Prop && b.id == id as u16
-            });
-            let owner = binding.map_or_else(
-                || format!("node:{}", site.0),
-                |b| format!("binding:{}", b.0),
-            );
+            let owner = property_owner(runner, site, id);
             let prefix = format!("Node {} needs ", site.0);
             census.refuse(owner, d.message.strip_prefix(&prefix).unwrap_or(&d.message));
         }
         // Document identity and native anchor roles are supplied by the HTML element.
-        for binding in plan.node(site).bindings.iter() {
+        for binding in authored.bindings.iter() {
             let b = plan.binding(binding);
             if b.kind == exact_plan::BindingKind::Prop
                 && b.id == id as u16
@@ -1198,7 +1154,7 @@ fn emit_checked(
     }
     let literal_press = census
         .literal_window
-        .filter(|_| plan.node(site).handlers.len == 1)
+        .filter(|_| authored.handlers.len == 1)
         .map(|tuple| crate::window_mode::bare_script(plan, tuple, &page.root_mode));
     if literal_press.is_some() {
         census.record("handler 0".into(), "script");
@@ -1207,44 +1163,55 @@ fn emit_checked(
         && page.active.node(
             plan,
             site,
-            tag == "a",
-            node.props.str(PropId::Text) == Some(""),
+            tag,
+            Some(node.props),
             crate::active::form(plan),
             census,
         )
     {
         attrs.push_str(&format!(" data-{}=\"{}\"", props::ACTIVE_SITE_WORD, site.0));
     }
-    if page.selected_options.remove(&node.id) {
-        attrs.push_str(" selected");
-    }
-    if window.is_some() && node.props.str(PropId::AccessibilityRole).is_none() {
-        attrs.push_str(" role=\"list\"");
-    }
+    attrs.push_if(page.selected_options.remove(&node.id), " selected");
+    attrs.push_if(
+        window.is_some() && node.props.str(PropId::AccessibilityRole).is_none(),
+        " role=\"list\"",
+    );
     let in_dialog = tag == "dialog";
     let hero_visible = interactive && !in_dialog;
-    let form = crate::active::events::form(plan, &plan.node(site));
+    if let Some(role) = part.wrapper {
+        let hidden =
+            crate::control_emission::pick(grouped::excluded(node), r#" aria-hidden="true""#);
+        page.html.push_str(&format!(
+            r#"<div role="{role}" {}{hidden}{}>"#,
+            grouped::WRAP,
+            live_key('g')
+        ));
+    }
+    let login = submit::cold(plan, site, census, occurrences, &mut attrs);
+    page.cold.login |= !*live && login.is_some() && census.embed.is_none();
     if form {
         if enabled && !crate::control::admission::outside(plan) {
             crate::control::admission::writer();
             page.cold.submit = true;
             attrs.push_str(" data-submit");
         }
-        page.html.push_str(&format!(
-            "<form novalidate style=\"{SUBMIT_FORM_STYLE}\"{}>",
-            live_key('f')
-        ));
+        submit::open(&mut page.html, form_attrs, login.as_deref(), live_key('f'));
     }
     if census.development {
-        page.elements.insert(path.clone(), range);
+        page.elements
+            .insert(path.clone(), range.expect("development ranges"));
     }
     page.html.push_str(&format!("<{tag}{attrs}"));
     if let Some((static_css, dyn_css)) = prefix_split {
-        page.html
-            .push_str(&census.css_sheet.html_prefix_attr(&static_css));
-        page.html
-            .push_str(&styles::html_css(&dyn_css, styles::HtmlCss::Attribute));
-        page.html.push('"');
+        if dyn_css.is_empty() {
+            page.html.push_str(&census.css_sheet.html_attr(&static_css));
+        } else {
+            page.html
+                .push_str(&census.css_sheet.html_prefix_attr(&static_css));
+            page.html
+                .push_str(&styles::html_css(&dyn_css, styles::HtmlCss::Attribute));
+            page.html.push('"');
+        }
     } else if !css.is_empty() {
         if share && hoist == Hoist::Site {
             page.html.push_str(&census.css_sheet.html_attr(&css));
@@ -1265,7 +1232,7 @@ fn emit_checked(
     if world {
         page.html.push_str(&crate::world::cold_canvas_html(
             plan,
-            &plan.node(site),
+            &authored,
             site.0 as usize,
             *live,
         ));
@@ -1274,7 +1241,7 @@ fn emit_checked(
         let chosen = runner.select_chosen(node.id).map(|choice| choice.view);
         page.selected_options.extend(chosen);
         page.html.push_str(&format!(
-            "<option data-k=\"b{}\" data-control-blank role=\"none\" hidden disabled{}></option>",
+            "<option data-k=\"b{}{suffix}\" data-control-blank role=\"none\" hidden disabled{}></option>",
             site.0,
             if chosen.is_none() { " selected" } else { "" }
         ));
@@ -1282,101 +1249,169 @@ fn emit_checked(
     if let Some(art) = symbol {
         page.html.push_str(&art.content);
     }
-    if nodes::is_void(tag) {
-        if form {
-            page.html.push_str("</form>");
+    let void = nodes::is_void(tag);
+    let mut close = crate::control_emission::optional(!void, || format!("</{tag}>"));
+    close.push_if(login.is_some(), submit::BUTTON);
+    close.push_if(form, "</form>");
+    close.push_if(part.wrapper.is_some(), "</div>");
+    if void || cold_mount && window.is_none() {
+        page.html.push_str(&close);
+        return Ok(None);
+    }
+    if !cold_mount {
+        if tag == "textarea" {
+            crate::control::textarea_markup(&mut page.html, node.props.str(PropId::Value));
+        } else if let Some(markup) = row.or(constant.as_ref()) {
+            census.layout_defaults.markdown.include(markup);
+            let links = collect_links.then_some((*plan, &mut page.region_links));
+            // Content::data gives baked children keys local to their row.
+            let suffix = if row.is_some() { "" } else { &suffix };
+            page.html
+                .push_str(&markup.html(live.then_some((site.0 as usize, suffix)), links));
+        } else if matches!(
+            node.node_type,
+            NodeType::Text | NodeType::SvgText | NodeType::SvgTSpan
+        ) {
+            page.html
+                .push_str(&escape(node.props.str(PropId::Text).unwrap_or("")));
         }
+    }
+    Ok(Some(OpenElement {
+        close,
+        collect_links,
+        interactive,
+        label: label.is_some(),
+        saved_preloads: in_dialog.then(|| page.hero_preloads.len()),
+        literal_press,
+        enabled,
+        window,
+    }))
+}
+
+fn emit_checked(
+    node: SsrNode<'_>,
+    page: &mut Page,
+    context: &mut Context<'_>,
+    collect_links: bool,
+    interactive: bool,
+) -> Result<(), Box<Diagnostic>> {
+    let Some(OpenElement {
+        close,
+        collect_links,
+        interactive,
+        label,
+        saved_preloads,
+        literal_press,
+        enabled,
+        window,
+    }) = open(node, page, context, collect_links, interactive)?
+    else {
+        return Ok(());
+    };
+    if let Some(window) = window.filter(|_| context.live) {
+        emit_window(node, page, context, collect_links, interactive, window)?;
+        page.html.push_str(&close);
         return Ok(());
     }
-    if let Some(window) = window {
-        let collection = runner
-            .collection(node.id)
-            .ok_or_else(|| unsupported("A baked window needs its list snapshot"))?;
-        let total = collection.count;
-        if total == 0 {
-            page.html.push_str(&format!("</{tag}>"));
-            return Ok(());
-        }
-        page.html.push_str(&format!(
-            "<div data-k=\"window-rail\" style=\"position:relative;overflow-anchor:none;flex:none;height:{}px\">",
-            total as f64 * window.pitch
-        ));
-        let mut occurrences = BTreeMap::new();
-        for row in collection
-            .rows
-            .iter()
-            .take_while(|row| row.index < window.cold_count(total))
-        {
-            page.window_baked = true;
-            let index = row.index;
-            let child = runner
-                .view_node(row.root)
-                .ok_or_else(|| unsupported("A baked row needs its authored root"))?;
-            let item = runner
-                .view_site_path(child.id)
-                .and_then(|(_, path)| {
-                    path.into_iter().rev().find_map(|step| match step {
-                        SsrInstanceStep::Row { key, .. } => Some(key),
-                        SsrInstanceStep::Arm { .. } => None,
-                    })
-                })
-                .ok_or_else(|| unsupported("A baked row needs its item key"))?;
-            let mut key = String::new();
-            exact_plan::value::untyped_json(&item, &mut key);
-            let ordinal = occurrences.entry(key.clone()).or_insert(0);
-            page.html.push_str(&format!(
-                "<div role=\"listitem\" aria-posinset=\"{}\" aria-setsize=\"{total}\" data-window-item=\"{}:{ordinal}\"",
-                index + 1, escape(&key),
-            ));
-            *ordinal += 1;
-            if !window.measured {
-                page.html.push_str(&format!(
-                    " style=\"position:absolute;inset-inline:0;top:{}px\"",
-                    index as f64 * window.pitch,
-                ));
-            }
-            page.html.push('>');
-            emit(child, index, page, context, collect_links, interactive);
-            page.html.push_str("</div>");
-        }
-        page.html.push_str(&format!("</div></{tag}>"));
-        return Ok(());
-    }
-    if cold_mount {
-        page.html.push_str(&format!("</{tag}>"));
-        return Ok(());
-    }
-    if tag == "textarea" {
-        crate::control::textarea_markup(&mut page.html, node.props.str(PropId::Value));
-    } else if let Some(markup) = markup {
-        let links = collect_links.then_some((*plan, &mut page.region_links));
-        page.html
-            .push_str(&markup.html(live.then_some(site.0 as usize), links));
-    } else if matches!(
-        node.node_type,
-        NodeType::Text | NodeType::SvgText | NodeType::SvgTSpan
-    ) {
-        page.html
-            .push_str(&escape(node.props.str(PropId::Text).unwrap_or("")));
-    }
-    let saved_preloads = in_dialog.then(|| page.hero_preloads.len());
+    let outer = page.disabled_fieldset;
+    let disabled = node.props.str(PropId::SemanticTag) == Some("fieldset")
+        && node.props.bool(PropId::Disabled) == Some(true);
+    let mut saw_legend = false;
+    let items = window.is_some_and(|w| w.section_spacing.is_none());
     for (index, child) in node.child_nodes().enumerate() {
-        if label.is_some() {
+        if label {
             page.html
                 .push_str(&escape(child.props.str(PropId::Text).unwrap_or("")));
             continue;
         }
+        if disabled {
+            let exempt = !saw_legend && child.props.str(PropId::SemanticTag) == Some("legend");
+            saw_legend |= exempt;
+            page.disabled_fieldset = outer || !exempt;
+        }
+        // A complete static list needs item roles, but no rail or script to place its rows.
+        page.html.push_if(items, "<div role=\"listitem\">");
         emit(child, index, page, context, collect_links, interactive);
+        page.html.push_if(items, "</div>");
     }
+    page.disabled_fieldset = outer;
     if let Some(len) = saved_preloads {
         page.hero_preloads.truncate(len);
     }
-    page.html.push_str(&format!("</{tag}>"));
+    page.html.push_str(&close);
     if let Some(script) = literal_press {
         page.inline_press |= enabled && !script.is_empty();
         page.has_inline_script |= !script.is_empty();
         page.html.push_str(&script);
     }
+    Ok(())
+}
+
+fn emit_window(
+    node: SsrNode<'_>,
+    page: &mut Page,
+    context: &mut Context<'_>,
+    collect_links: bool,
+    interactive: bool,
+    window: crate::list_window::Window,
+) -> Result<(), Box<Diagnostic>> {
+    let runner = context.runner;
+    let collection = runner
+        .collection(node.id)
+        .ok_or_else(|| unsupported("A baked window needs its list snapshot"))?;
+    let total = collection.count;
+    if total == 0 {
+        return Ok(());
+    }
+    let gap = window
+        .section_spacing
+        .map(|(n, _)| format!(";--exact-section-top:{n}px"))
+        .unwrap_or_default();
+    page.html.push_str(&format!(
+        "<div data-k=\"window-rail\" style=\"position:relative;overflow-anchor:none;flex:none;height:{}px{gap}\">",
+        total as f64 * window.pitch
+    ));
+    let mut occurrences = BTreeMap::new();
+    let limit = window.cold_count(collection);
+    for row in collection.rows.iter().take_while(|row| row.index < limit) {
+        page.window_baked = true;
+        let index = row.index;
+        let child = runner
+            .view_node(row.root)
+            .ok_or_else(|| unsupported("A baked row needs its authored root"))?;
+        let key = runner
+            .view_occurrences(child.id)
+            .rev()
+            .find_map(|step| match step {
+                Row(_, key, _) => Some(crate::resource::row_key(key)),
+                Component(_) | Fill(..) => None,
+            })
+            .ok_or_else(|| unsupported("A baked row needs its item key"))?;
+        let ordinal = occurrences.entry(key.clone()).or_insert(0);
+        let position = index + 1;
+        let attrs = if window.section_spacing.is_some() {
+            format!(r#"data-section-pos="{position}""#)
+        } else {
+            format!(r#"role="listitem" aria-posinset="{position}" aria-setsize="{total}""#)
+        };
+        page.html.push_str(&format!(
+            r#"<div {attrs} data-window-item="{}:{ordinal}""#,
+            escape(&key),
+        ));
+        *ordinal += 1;
+        if !window.measured {
+            page.html.push_str(&format!(
+                " style=\"position:absolute;inset-inline:0;top:{}px\"",
+                index as f64 * window.pitch,
+            ));
+        } else if crate::list_window::contains_margin(child) {
+            page.html.push_str(" style=\"display:flow-root\"");
+        }
+        page.html.push('>');
+        emit(child, index, page, context, collect_links, interactive);
+        page.html.push_str("</div>");
+    }
+    page.html.push_str("</div>");
     Ok(())
 }
 
@@ -1393,7 +1428,6 @@ pub(crate) const RESET: &str = "background:none;border:0;padding:0;font:inherit;
 
 pub(crate) use styles::{node_styles as styles, STYLES};
 
-/// Route-scoped `boot` helper forwarded from `projection::styles`.
 pub(crate) fn boot(
     plan: exact_plan::Plan,
     route: &str,

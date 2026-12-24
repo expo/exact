@@ -15,17 +15,20 @@ from xml.parsers import expat
 
 APP = "application-identifier"
 TEAM = "com.apple.developer.team-identifier"
+HEALTH = "com.apple.developer.healthkit"
 PREFIX = "$(AppIdentifierPrefix)"
 LIMIT = 2 * 1024 * 1024
 
 
 class Refusal(Exception):
-    pass
+    def __init__(self, field, fix=None):
+        super().__init__(field)
+        self.fix = fix or f"Check {field} for this development build."
 
 
-def require(ok, field):
+def require(ok, field, fix=None):
     if not ok:
-        raise Refusal(field)
+        raise Refusal(field, fix)
 
 
 def run(field, program, *args, data=b""):
@@ -112,7 +115,12 @@ def grants(profile, required, device, now):
             require(isinstance(grant, str) and permits(grant, value), field)
         elif key == "aps-environment":
             require(value == grant == "development", field)
-        elif key == "get-task-allow":
+        elif key == "com.apple.developer.applesignin":
+            require(value == grant == ["Default"], field,
+                    "Enable Sign in with Apple for the App ID. Regenerate the development "
+                    f'provisioning profile with {key} = ["Default"] and build again. '
+                    "Use --unsigned if this build does not need to sign in.")
+        elif key in (HEALTH, "get-task-allow"):
             require(value is True, field)
         elif key in ("keychain-access-groups", "com.apple.developer.associated-domains"):
             require(strings(value), field)
@@ -120,7 +128,9 @@ def grants(profile, required, device, now):
                 value = [v.replace(PREFIX, prefix) for v in value]
                 require(strings(grant) and all(any(permits(p, v) for p in grant) for v in value), field)
             else:
-                require(grant == "*" or strings(grant) and all("*" in grant or v in grant for v in value), field)
+                require(grant == "*" or strings(grant) and all("*" in grant or v in grant for v in value),
+                        field, "Enable Associated Domains for the App ID and regenerate the development "
+                        "profile to cover every domain in host.ios.associatedDomains.")
         else:
             raise Refusal(field)
         result[key] = value
@@ -176,7 +186,7 @@ def prepare(out, unsigned, profile, identity, required, device):
     entitlements = grants(profile, required, device, now)
     leaf = select(profile, identity, entitlements[TEAM], now)
     return dict(profile=base64.b64encode(raw).decode(), leaf=base64.b64encode(leaf).decode(),
-                entitlements=entitlements)
+                entitlements=entitlements, health_allowed=profile["Entitlements"].get(HEALTH) is True)
 
 
 def sign(bundle, frameworks, snapshot):
@@ -185,6 +195,10 @@ def sign(bundle, frameworks, snapshot):
     leaf = base64.b64decode(snapshot["leaf"])
     selector = hashlib.sha1(leaf).hexdigest().upper()
     expected = snapshot["entitlements"]
+    # The linker checks every provider's purposes before a missing HealthKit capability can refuse signing.
+    if HEALTH in expected:
+        require(snapshot["health_allowed"], HEALTH,
+                "Enable HealthKit for the App ID and regenerate the development profile.")
     embedded = app / "embedded.mobileprovision"
     with embedded.open("xb") as f:
         f.write(profile)
@@ -218,7 +232,7 @@ def main():
         inputs = json.load(sys.stdin)
         answer = sign(**inputs) if "bundle" in inputs else prepare(**inputs)
     except Refusal as error:
-        answer = dict(refused=f"Check {error} for this development build.")
+        answer = dict(refused=error.fix)
     except Exception:
         answer = dict(refused="Check the signing files and Xcode tools.")
     json.dump(answer, sys.stdout)

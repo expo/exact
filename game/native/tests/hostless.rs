@@ -289,7 +289,7 @@ fn grouped_inspect_refuses_ambiguous_targets_and_input_past_the_latest_capture()
     refused(run(&kept, &command), "persistent");
     assert!(!store.exists());
     let script = scratch("later.script");
-    std::fs::write(&script, "1 key KeyD down\n2 key KeyD up\n").unwrap();
+    std::fs::write(&script, "1 key KeyD down\n2 key KeyD up\n3 key KeyD down\n").unwrap();
     let options = drift(DriftArgs::default());
     let check = |mut command: exact_game_native::Command| {
         command.screenshot = None;
@@ -301,11 +301,20 @@ fn grouped_inspect_refuses_ambiguous_targets_and_input_past_the_latest_capture()
         "script tick 2 is past the latest shot at 1; fix: move the latest shot to the last script event or remove the later events"
     );
     check(command).unwrap();
+    // The length must reach the final event even when several events are late.
+    for (ticks, at) in [(1, 2), (2, 3)] {
+        assert_eq!(
+            check(held(ticks)).unwrap_err(),
+            format!("script tick {at} is past the run's end at {ticks}; fix: raise --ticks to 3")
+        );
+    }
+    check(held(3)).unwrap();
+    let mut resumed = held(0);
+    resumed.load = Some(saved("", 1, None).unwrap());
     assert_eq!(
-        check(held(1)).unwrap_err(),
-        "script tick 2 is past the run's end at 1; fix: raise --ticks"
+        check(resumed).unwrap_err(),
+        "script tick 2 is past the run's end at 1; fix: raise --ticks to 2"
     );
-    check(held(2)).unwrap();
 }
 
 #[cfg(debug_assertions)]
@@ -922,6 +931,47 @@ fn seeded_a_directory_open_failure_returned_after_rename_is_refused() {
 }
 
 #[test]
+fn a_path_save_that_cannot_be_written_gives_the_systems_reason_and_one_fix() {
+    let missing = scratch("none").join("a.save");
+    let open_error = std::fs::write(&missing, []).unwrap_err();
+    let directory = scratch("directory");
+    std::fs::create_dir_all(&directory).unwrap();
+    let file = directory.with_file_name("probe");
+    std::fs::write(&file, []).unwrap();
+    let rename_error = std::fs::rename(&file, &directory).unwrap_err();
+    for (path, reason) in [(missing, open_error), (directory, rename_error)] {
+        let command = exact_game_native::Command {
+            save: Some(path.clone()),
+            ..held(1)
+        };
+        let (mut world, drawn) = held::run(&drift_with_button(), &command).unwrap();
+        let why = held::write(&command, &mut world, &drawn).unwrap_err();
+        assert_eq!(
+            why,
+            format!("{}: {reason}; fix: name a writable path", path.display())
+        );
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_path_save_on_a_full_disk_gives_the_systems_reason_and_one_fix() {
+    let path = scratch("full.save");
+    let command = exact_game_native::Command {
+        save: Some(path.clone()),
+        ..held(1)
+    };
+    let (mut world, drawn) = held::run(&drift_with_button(), &command).unwrap();
+    let full = Some(DirectorySeed::FullAt(Step::FileFlush));
+    let why = held::write_seeded(&command, &mut world, &drawn, full, None).unwrap_err();
+    let reason = std::io::Error::from(std::io::ErrorKind::StorageFull);
+    assert_eq!(
+        why,
+        format!("{}: {reason}; fix: name a writable path", path.display())
+    );
+}
+
+#[test]
 fn ten_the_example_continues_across_a_process_restart() {
     examples_continue(BEFORE, AFTER);
 }
@@ -1187,12 +1237,51 @@ fn the_command_line_and_the_script_refuse_what_they_cannot_read() {
     assert!(held::script("9 draw 1\n3 draw 1")
         .unwrap_err()
         .contains("order lines by tick"));
+    assert_eq!(
+        held::script("3 args 0F").unwrap(),
+        [(3, held::Line::Args(vec![15]))]
+    );
+    assert!(held::script("3 args +F").unwrap_err().contains("line 1"));
     let script = held::script("# a comment\n0 size 200x100 2\n4 pointer 10 20 down # pixels\n5 focus lost\n6 button MouseLeft up").unwrap();
     assert_eq!(script.len(), 4);
     assert_eq!(
         script[0],
         (0, held::Line::Event(Event::Size([400, 200], 2.0)))
     );
+}
+
+#[test]
+fn a_script_refuses_a_key_no_binding_can_name() {
+    for step in [
+        "key Bogus down",
+        "key keyd up",
+        "key GamepadSouth down",
+        "held key Bogus",
+        "held key MouseLeft",
+    ] {
+        let why = held::script(&format!("0 held key KeyQ\n# a typo\n0 {step}")).unwrap_err();
+        let refused =
+            format!("script line 3: `0 {step}` refused; fix: use a case-sensitive key code");
+        assert!(why.starts_with(&refused) && why.contains("`KeyA`"), "{why}");
+    }
+}
+
+#[test]
+fn a_script_refuses_travel_before_any_lock_line() {
+    for step in ["motion 40 0", "wheel 0 0.75"] {
+        let why = held::script(&format!(
+            "0 key KeyD down\n# look right\n5 {step}\n5 lock granted"
+        ))
+        .unwrap_err();
+        assert!(why.starts_with(&format!("script line 3: `5 {step}` does nothing")));
+        assert!(
+            why.contains("fix: write `5 lock granted` before it"),
+            "{why}"
+        );
+        for lock in ["lock granted", "lock lost"] {
+            assert!(held::script(&format!("5 {lock}\n5 {step}")).is_ok());
+        }
+    }
 }
 
 /// A display whose device compiles no source: it keeps each frame it is shown and

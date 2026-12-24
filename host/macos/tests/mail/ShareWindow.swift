@@ -39,13 +39,22 @@ extension ExactMacAppDelegate {
       }
       return view.currentImage != nil && view.window === window
     }
-    func press(_ name: String) -> NSSharingServicePicker {
+    func press(_ name: String, from source: NSView? = nil, rect: NSRect? = nil)
+      -> NSSharingServicePicker
+    {
       let node = find(name)!
       precondition(host.performAccessiblePress(node))
       until(name) { host.sharing.picker != nil }
       let picker = host.sharing.picker!
-      precondition(picker.source === host.views[node] && picker.source?.window === window)
-      precondition(!picker.rect.isEmpty && picker.rect == picker.source!.visibleRect)
+      let view = source ?? host.views[node]!
+      let expected = rect ?? view.bounds
+      guard picker.source === view, view.window === window, !expected.isEmpty,
+        picker.rect == expected
+      else {
+        fatalError(
+          "Share \(name) expected \(view) \(expected), got \(String(describing: picker.source)) \(picker.rect)"
+        )
+      }
       host.sharing.sharingServicePicker(picker, didChoose: nil)
       return picker
     }
@@ -61,7 +70,60 @@ extension ExactMacAppDelegate {
       pixels.colorAt(x: pixels.pixelsWide / 2, y: pixels.pixelsHigh / 2)!.alphaComponent > 0)
     let second = press("resize").items
     precondition(second.count == 1 && (second[0] as? NSImage)?.size.width == 80)
+    let quote = press("excerpt").items
+    until("next quote") { host.snapshot!.text(find("quote")!) == "Quote 次" }
+    checkExcerpt(quote, ["<meta charset=\"utf-8\"><meta name=a content=charset><b>日本</b>", "日本"])
+    checkExcerpt(
+      press("excerpt").items, ["<meta charset=\"utf-8\"><meta charset=UTF-8><b>次</b>", "次"])
     let last = press("invalid").items
     precondition(last as? [String] == ["After"])
+
+    let actions = host.views[find("actions")!] as! NSScrollView
+    let send = host.views[find("send")!]!
+    let hero = host.views[find("hero")!]!
+    func scroll(_ y: CGFloat) {
+      actions.contentView.scroll(to: NSPoint(x: 0, y: y))
+      until("actions at \(y)") { actions.documentVisibleRect.minY == y }
+    }
+    scroll(16)
+    let partial = NSRect(x: 0, y: 16, width: send.bounds.width, height: 24)
+    _ = press("send", rect: partial)
+    scroll(120)
+    _ = press("send", from: hero)
+    let content = window.contentView!
+    let center = NSRect(x: content.bounds.midX, y: content.bounds.midY, width: 1, height: 1)
+    _ = press("invalid", from: content, rect: center)
+    scroll(0)
+    _ = press("send")
+
+    window.styleMask.insert(.fullSizeContentView)
+    window.layoutIfNeeded()
+    let frame = send.convert(send.bounds, to: nil)
+    let exposed = frame.intersection(window.contentLayoutRect)
+    precondition(!exposed.isEmpty && exposed.height < frame.height)
+    _ = press("send", rect: send.convert(exposed, from: nil))
   }
+}
+
+/// A receiver finds one item and asks it for each version, after the page has moved on.
+@MainActor func checkExcerpt(_ items: [Any], _ expected: [String]) {
+  guard items.count == 1, let item = items[0] as? NSItemProvider else {
+    fatalError("not one excerpt: \(items)")
+  }
+  let types = ["public.html", "public.utf8-plain-text"]
+  precondition(item.registeredTypeIdentifiers == types, "\(item.registeredTypeIdentifiers)")
+  let versions = types.map { type in
+    var version: String?
+    let asked = item.loadDataRepresentation(forTypeIdentifier: type) { data, _ in
+      let text = data.flatMap { String(data: $0, encoding: .utf8) }
+      DispatchQueue.main.async { version = text ?? "unreadable" }
+    }
+    let deadline = Date().addingTimeInterval(10)
+    while version == nil && Date() < deadline {
+      RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+    precondition(asked.isFinished)
+    return version
+  }
+  precondition(versions == expected, "\(versions)")
 }

@@ -808,13 +808,15 @@ fn visit_dialog_follows_its_tab_and_session_dialog_stays_presented() -> Result<(
         ] {
             let steps = [
                 json!({"press":control}),
-                json!({"open":"/#invalid", "expect-refusal":"fragment"}),
+                json!({"open":"/%", "expect-refusal":"percent escape"}),
                 json!({"open":"/second"}),
                 json!({"open":"/"}),
             ];
             let expected = [false, true, true, stays, stays];
             let actual = walk_capturing(&mut device, &product, "/", &steps, "", |_| false)?;
             assert_eq!(actual["walk"][1]["alert"], alert, "{control}");
+            assert_eq!(actual["walk"][2]["url"], "/", "{control}");
+            assert_eq!(actual["walk"][2]["alert"], alert, "{control}");
             for (index, row) in actual["walk"].as_array().unwrap().iter().enumerate() {
                 if let Err(why) = check_dialog_count(row, [0; 3]) {
                     findings.push(format!(
@@ -1476,6 +1478,7 @@ fn ignored_painted_navigation_shards_cover_the_harness() {
         "field_turn::field_lifetime::a_change_only_field_keeps_its_return_value_as_the_next_baseline",
         "field_turn::field_lifetime::committing_a_superseded_marked_draft_keeps_the_assignment",
         "field_turn::field_lifetime::controlled_field_answer_identity",
+        "field_turn::field_lifetime::focus_checks_the_editor_and_its_authored_ancestors",
         "field_turn::field_lifetime::marked_field_edits_retire_when_their_posts_drain",
         "field_turn::field_lifetime::postponed_assignment_follows_the_buffered_candidate",
         "field_turn::field_lifetime::return_between_unmark_and_settlement_delivers_once",

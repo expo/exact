@@ -1,4 +1,4 @@
-//! Apple hosts and the inline solver lay out the reader’s Markdown runs (LLP 1186.005 D1).
+//! Native hosts and the inline solver lay out the reader’s Markdown runs (LLP 1186.005 D1).
 use exact_core::layout_seam::{font_size, run_decorations, LayoutKind, OwnedTextRun};
 use exact_core::style_ir::ComputedStyle;
 
@@ -6,8 +6,11 @@ pub(crate) fn runs(text: &str, style: &ComputedStyle) -> Vec<OwnedTextRun> {
     let mut runs = styled(exact_markdown::pieces(text), style);
     // Clearing the runs restores the source. A lone opening fence displays nothing.
     if runs.is_empty() {
+        let font = font_size(LayoutKind::Text, style);
         runs.push(OwnedTextRun {
-            size: font_size(LayoutKind::Text, style).points().max(1.0),
+            size: font.points().max(1.0),
+            weight: font.weight,
+            leading: font.leading(),
             ..Default::default()
         });
     }
@@ -43,6 +46,7 @@ fn styled(pieces: Vec<exact_markdown::Piece>, style: &ComputedStyle) -> Vec<Owne
                 leading: font.leading(),
                 whitespace,
                 letter_spacing: f32::from_bits(typography.spacing),
+                overflow_wrap: typography.overflow_wrap,
                 decorations: decorations | if piece.strike { 2 } else { 0 },
                 color_rgba: 0,
             }
@@ -50,7 +54,7 @@ fn styled(pieces: Vec<exact_markdown::Piece>, style: &ComputedStyle) -> Vec<Owne
         .collect()
 }
 
-#[cfg(exact_apple_markdown)]
+#[cfg(exact_markdown_labels)]
 pub(crate) fn publish(
     pieces: Vec<exact_markdown::Piece>,
     core: &exact_core::CoreSession,

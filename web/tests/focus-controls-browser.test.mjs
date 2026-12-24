@@ -1,3 +1,4 @@
+import {registerPublishedRows} from './support/published-rows.mjs';
 import {registerSelectionRegressions} from './support/selection-regressions.mjs';
 import {afterAll, beforeAll, expect, test} from 'bun:test';
 import {createHash} from 'node:crypto';
@@ -8,8 +9,10 @@ import {basename, resolve} from 'node:path';
 import {brotliCompressSync, constants as compression} from 'node:zlib';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady, webPublisher} from './support/browser.mjs';
+import {registerScrollCommands} from './support/scroll-commands.mjs';
 import {
-  byTestId, dialogCopySource, duplicateDialog, frameOfDialogs, openDialogs, outsideDialog, registerDialogRegressions,
+  byTestId, dialogCopySource, dialogRelations, duplicateDialog, frameOfDialogs, openDialogs, outsideDialog,
+  registerDialogRegressions,
 } from './support/dialog-regressions.mjs';
 
 const modes = ['release', 'development'];
@@ -116,7 +119,7 @@ async function publish(mode, source, exact = publisher, {fragment, refused, insp
   return product;
 }
 
-async function page(mode, source, run, {seed = html => html, cold = false, path = '/', onRequest, exact} = {}) {
+async function page(mode, source, run, {seed = html => html, cold = false, path = '/', file: published, onRequest, exact} = {}) {
   const product = typeof source === 'string' ? await publish(mode, source, exact) : source;
   const server = Bun.serve({hostname:'127.0.0.1',port:0, fetch(request) {
     const path = new URL(request.url).pathname;
@@ -124,7 +127,7 @@ async function page(mode, source, run, {seed = html => html, cold = false, path 
     if (response) return response;
     if (path === '/favicon.ico') return new Response(null, {status:204});
     if (!path.endsWith('.js') && !path.endsWith('.json')) {
-      const file = path === '/' ? product.html : readFileSync(resolve(product.output, '.' + path, 'index.html'), 'utf8');
+      const file = path === '/' ? product.html : readFileSync(resolve(product.output, published ?? `.${path}/index.html`), 'utf8');
       const html = cold ? file.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '') : seed(file);
       return new Response(html, {headers:{'content-type':'text/html'}});
     }
@@ -356,7 +359,8 @@ function compositionFailures(before, frame) {
 }
 
 for (const mode of modes) {
-  registerSelectionRegressions({mode, app, column, page, key, activeTestId, read, readLog, press, patch});
+  registerSelectionRegressions({mode, app, column, editorSource, page, publish, key, activeTestId, read, readLog, press, patch});
+  registerPublishedRows({mode, page, press, publish});
 
   test(`${mode} focus commands read the committed DOM in the input task`, async () => {
     const accepted = [];
@@ -658,7 +662,7 @@ async function commandWork(siblings, selection, seed = html => html) {
   }
   if (selection === 'dialog') {
     source = source.replace(column, '  action open\n    showModal("confirm")\n' + column)
-      + '      button "Open" press=open\n      dialog id="confirm"\n        text "Confirm"\n';
+      + '      button "Open" press=open\n      dialog id="confirm" aria-label="Confirm"\n        text "Confirm"\n';
   }
   const fragment = selection === 'embedded' ? 'mount' : undefined;
   const product = await publish('development', source, undefined, {fragment});
@@ -885,15 +889,14 @@ test('publication selects only the requested helpers and records their bytes', a
     })));
 });
 
-
 test('publications without focus helpers match the base publisher digests', async () => {
   const digest = html => createHash('sha256').update(html).digest('hex');
   const fixtures = [
     ['apps/hello', helloPublication.hello],
     // This dialog has no mutations. Its release page omits the write queue.
     ['apps/web-fixture/dialog-command', {
-      release: '316b20a34f9e4a227e2aac80b9bebdfbc79d9011c835cdf228ae116917c78a02',
-      development: 'ca7f70d51420869faa31eaf6406f842eb1923ff720369cbc8e61468a567785cc',
+      release: '3bd639c6926bd2ba2f51292e71e90005abed230447c4620ad6d9f43bd4a0f911',
+      development: '2108a7342d295e80e29c8323fef22033b9a34555a8ee99d424885b30ea9abad7',
     }],
   ];
   for (const [fixture, expected] of fixtures) {
@@ -1043,7 +1046,7 @@ for (const mode of modes) {
         (blurFirst ? '    blur()\n    showModal("confirm")\n' : '    showModal("confirm")\n    blur()\n') +
         column + `      input id="origin" aria-label="Origin"
       button "Open" testId="open" press=open retainFocus=true
-      dialog id="confirm"
+      dialog id="confirm" aria-label="Confirm"
         input id="answer" aria-label="Answer" autofocus=true
 `;
       await page(mode, source, async p => {
@@ -1065,7 +1068,7 @@ for (const mode of modes) {
 ` + column + `      input id="origin" aria-label="Origin"
       button "Open" testId="open" press=open retainFocus=true
       text \`\${count}\` testId="count"
-      dialog id="confirm"
+      dialog id="confirm" aria-label="Confirm"
         text "Confirm"
 `;
     await page(mode, source, async p => {
@@ -1207,8 +1210,6 @@ for (const mode of modes) {
 }
 
 const workspace = 'panes-workspace';
-const dialogRelations = async p => (await frameOfDialogs(p)).map(([name,id,open,popover,...refs]) =>
-  [name, open, popover, refs.length, refs.every(ref => ref === id)]);
 const activeDialogOpener = `typeof document.querySelector('${byTestId(workspace + '-open')}')?.onclick==='function'`;
 const dialogScene = async p => [
   await dialogRelations(p),
@@ -1248,7 +1249,7 @@ const refusalCases = [
 ];
 
 function dialogRefusalSource(argument, layout, left) {
-  const dialog = 'dialog id=`${prefix}-confirmation`';
+  const dialog = 'dialog id=`${prefix}-confirmation` aria-label="Confirmation"';
   const button = layout === 'rowArgument' ? 'button "Open" press=confirm(item)' : 'button "Open" press=confirm';
   const view = {
     dialog: [button, dialog],
@@ -1278,11 +1279,12 @@ ${view.map(line => '      ' + line).join('\n')}
 
 component Other:
   view:
-    dialog id="right-confirmation"
+    dialog id="right-confirmation" aria-label="Right confirmation"
 `;
 }
 
 registerDialogRegressions({modes, page, publish, publisher, press, pointerAt, replaceOnce});
+registerScrollCommands({modes, page, publisher:() => publisher, temp:() => temp});
 
 for (const mode of modes) {
   test(`${mode} a nested pane opens and closes only its own dialog`, async () => {

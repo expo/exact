@@ -1,12 +1,15 @@
 //! One source reply is one page. The aggregate is only materialized on a full read.
 use super::*;
+use crate::control_emission::optional;
 use crate::events::Template;
 
 const RUNTIME: &str = include_str!("sources-pages.js");
+pub(super) const SCALAR: &str = include_str!("sources-scalar.js");
 
 pub(crate) fn page_helpers(app: bool) -> String {
     use exact_plan::bytecode::{MAX_LIST_STEPS, MAX_VALUE_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_NODES};
-    let runtime = crate::routes::select_template(RUNTIME, "page-app", app);
+    let runtime =
+        crate::routes::select_template(RUNTIME, "page-app", app).replace("/*page.scalar*/", SCALAR);
     let measure = crate::expr::Helper::measure_value();
     let equality = crate::bindings::EQUALITY;
     format!(
@@ -35,11 +38,9 @@ fn projection_checks(plan: &Plan, resource: exact_plan::ResourcesId) -> String {
             None => format!("{call};"),
         });
     }
-    if checks.is_empty() {
-        String::new()
-    } else {
+    optional(!checks.is_empty(), || {
         format!("check:row=>{{{}}},", checks.into_iter().collect::<String>())
-    }
+    })
 }
 
 pub(crate) fn row(plan: &Plan, page: &exact_plan::ResourcePagesRow) -> Checked<String> {
@@ -53,8 +54,18 @@ pub(crate) fn row(plan: &Plan, page: &exact_plan::ResourcePagesRow) -> Checked<S
     let checks = projection_checks(plan, page.resource);
     let query = request_expr(plan, page.query_key_expr)?;
     let next = request_expr(plan, page.next_expr)?;
-    let app = crate::app_data::esm::resource(plan, row);
-    let (request, origin, selected) = if app {
+    let (request, origin, selected) = if crate::modules::resource(plan, row) {
+        if plan.module_named(name).is_some_and(|m| m.live) {
+            return Err(format!(
+                "{name} is a stream. Use a one-shot read for pages."
+            ));
+        }
+        (
+            crate::modules::local::request(plan, row, false)?,
+            "module",
+            "v".into(),
+        )
+    } else if crate::app_data::esm::resource(plan, row) {
         let args = crate::app_data::esm::arguments(plan, row)?;
         let generation = pick(crate::admission::auth::declared(plan), "gen:accountGen,");
         (
@@ -128,9 +139,9 @@ pub(super) fn wire(mut runtime: String, keyed: bool, app: bool, account: bool) -
         "resources:resources.map(r=>(",
         "resources:resources.map(r=>r.pageLimit?pageResource({...r}):(",
     )?;
-    runtime.patch(
+    runtime.after(
         "...saved.resources);",
-        "...saved.resources);for(const row of resources)if(row.pageLimit)pageRestore(row);",
+        "for(const row of resources)if(row.pageLimit)pageRestore(row);",
     )?;
     let scalar = concat!(
         "row.active=null;row.pending=false;row.failed=!success;",
@@ -146,7 +157,7 @@ pub(super) fn wire(mut runtime: String, keyed: bool, app: bool, account: bool) -
         helpers.patch("/*page.login*/", login)?;
         let launch = "for(const entry of wanted)if(!entry.capability){";
         let send = "if(entry.request.pageArgs)continue;";
-        runtime.patch(launch, &format!("{launch}{send}"))?;
+        runtime.after(launch, send)?;
     }
     runtime.push_str(&helpers);
     Ok(runtime)

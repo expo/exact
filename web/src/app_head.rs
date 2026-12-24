@@ -50,7 +50,7 @@ fn share_target(
             crate::diagnostic::SHARE_TARGET,
             "The static site receives share_target text fields as GET query parameters. It cannot receive POST requests or files.",
         );
-        warning.doc = "web/README.md#refusals".into();
+        warning.doc = "web/REFERENCE.md#refusals".into();
         warnings.push(warning);
     }
     Ok(json!({
@@ -122,6 +122,12 @@ pub(super) fn emit(
     }
     site.head = html;
     let target = m.get("share_target");
+    if m.pointer("/share_target/handle").is_some() {
+        return Err(
+            "Remove share_target.handle for the web. The browser opens the action route directly."
+                .into(),
+        );
+    }
     let Some(start) = m["start_url"].as_str().filter(|_| !icons.is_empty()) else {
         return match target {
             Some(_) => Err("To publish share_target, set start_url and supply icons".into()),

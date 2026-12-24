@@ -347,10 +347,15 @@ func test_resting_offset() -> Double
 
 final class TestScroll: CompletionScroll {
   override var animatingOffset: Bool { requestedAnimation }
+  var listGesture = false
   var simulatedTrack = false
   override var isTracking: Bool { simulatedTrack }
   var simulatedDrag = false
   override var isDragging: Bool { simulatedDrag }
+}
+
+@MainActor func listGestureHook(_ view: SessionView, _ id: UInt32, _ generation: UInt32) -> Bool {
+  generation == 1 && (view.views[id] as? TestScroll)?.listGesture == true
 }
 
 @_silgen_name("test_scene_reset")
@@ -400,6 +405,10 @@ func setNode(
       parent, role.rawValue, nil
     )
   }
+}
+
+func rowRasterNeedsImageView(_ view: SessionView, _ snapshot: Snapshot, _ id: UInt32) -> Bool {
+  id == 6
 }
 
 func collectRasterHostViews(in root: UIView) -> [RasterRowHostView] {
@@ -737,14 +746,36 @@ struct RowRasterHostSimTests {
     }
     view.reports.retire(4)
     view.views[4] = prefetch
+    prefetch.bounds.size.height = 200
+    prefetch.contentSize.height = 1280
+    prefetch.contentOffset.y = 400
+    prefetch.simulatedDrag = true
     view.scrollViewWillBeginDragging(prefetch)
     changes.simulatedDrag = true
     let start = test_changes()
     changes.contentOffset.y = 100
     view.scrollViewDidScroll(changes)
     let firstPending = test_changes() == start
-    prefetch.contentOffset.y = 180
+    prefetch.listGesture = true
+    prefetch.contentOffset.y = 550
     view.scrollViewDidScroll(prefetch)
+    check(view.reports.pending[4]?.offset == 550,
+      "a 150-point drag must not expire a deferred anchor in a 200-point viewport")
+    prefetch.simulatedDrag = false
+    prefetch.contentOffset.y = 400
+    view.scrollViewDidScroll(prefetch)
+    check(view.reports.pending[4]?.offset == 400, "the final drag sample must still be physical")
+    prefetch.listGesture = false
+    prefetch.requestedAnimation = true
+    prefetch.contentOffset.y = 550
+    view.scrollViewDidScroll(prefetch)
+    check(view.reports.pending[4]?.offset == 720, "an animated prefetch lost its lead")
+    prefetch.requestedAnimation = false
+    prefetch.simulatedDrag = true
+    prefetch.contentOffset.y = 400
+    view.scrollViewDidScroll(prefetch)
+    check(view.reports.pending[4]?.offset == 230, "an unrelated drag lost its lead")
+    prefetch.simulatedDrag = false
     let stillPending = test_changes() == start
     scroll.contentOffset.y = 340
     view.scrollViewDidScroll(scroll)
@@ -755,13 +786,21 @@ struct RowRasterHostSimTests {
     view.flushReports()
     check(firstPending && stillPending && separateJump && test_changes() == start + 1 && test_latest() == 200,
       "expected one authored offset at 200 despite prefetch, got \(test_changes() - start)")
+    view.reports.applying = true
+    prefetch.contentOffset.y = 550
+    view.scrollViewDidScroll(prefetch)
+    view.reports.applying = false
+    check(view.reports.pending[4]?.offset == 550,
+      "a placement must queue its physical position until the host answers")
+    view.flushReports()
     scroll.contentInset.top = 100
     move(64.0 / 3)
     let fractional = test_scroll_ends()
     scroll.contentInset.top = 0
     move(64.0 / 3)
     check(test_scroll_ends() == fractional, "removing an inset at a fractional origin cannot finish a scroll")
-    move(64.0 / 3 + 0.25)
+    // Step one physical pixel from the offset UIKit actually reached.
+    move(scroll.contentOffset.y + 1 / window.traitCollection.displayScale)
     check(test_scroll_ends() == fractional + 1, "a fractional jump must still finish")
     scroll.simulatedTrack = true
     move(130)
@@ -923,6 +962,18 @@ struct RowRasterHostSimTests {
     (view.views[3], view.views[4]) = originals
     view.views[2] = saved
 
+    // A new image policy can keep the node generation while invalidating the old pixels.
+    let host = RowRasterHost.ensure(on: view)
+    let scene = view.snapshot!
+    let rect = CGRect(x: 0, y: 0, width: 80, height: 80)
+    setNode(5, kind: .box, frame: rect, parent: 2)
+    test_scene_set_node(6, 1, imageKind, 0, 0, 0, 80, 80, 5, 0, nil)
+    let thumb = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { $0.fill(rect) }
+    host.warmDecodedImages[5] = [6: (1, thumb.cgImage!, .fill, 0)]
+    let captured = host.captureRowIfEligible(
+      rowId: 5, rowNode: scene.node(5)!, view: view, snapshot: scene, scale: 1)
+    check(captured == nil, "cache-only row reused a smaller bitmap after a resize")
+
     // 5. Dispose tears down RowRasterHost cleanly.
     view.dispose()
     check(RowRasterHost.attached(to: view) == nil, "SessionView.dispose must detach RowRasterHost")
@@ -952,7 +1003,14 @@ fn build_simulator_binary(dir: &Path) -> Result<PathBuf> {
         fs::read_to_string(root().join("apple/swift/App.swift")).map_err(|e| e.to_string())?;
     fs::write(&app_swift_copy, app_src.replacen("@main\n", "", 1)).map_err(|e| e.to_string())?;
     fs::write(&stub_c, STUB_C).map_err(|e| e.to_string())?;
-    fs::write(&harness_swift, HARNESS_SWIFT).map_err(|e| e.to_string())?;
+    fs::write(
+        &harness_swift,
+        HARNESS_SWIFT.replace(
+            "imageKind",
+            &(exact_scene_images::Kind::Image as u32).to_string(),
+        ),
+    )
+    .map_err(|e| e.to_string())?;
     fs::write(dir.join("hello.plan"), b"stub").map_err(|e| e.to_string())?;
 
     let sdk_out = Command::new("xcrun")

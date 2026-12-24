@@ -301,6 +301,18 @@ pub unsafe extern "C" fn exact_snapshot_inert(raw: *const c_void, node: u32) -> 
 }
 
 /// # Safety
+/// Consumer is live. Reports coverage only. Input still requires an accepted target.
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_native_chrome_control_exposed(
+    raw: *const c_void,
+    node: u32,
+) -> bool {
+    (*raw.cast::<Held>())
+        .scene
+        .native_chrome_control_exposed(node)
+}
+
+/// # Safety
 /// Consumer is live. Whether `node` at `generation` is currently an eligible interactive
 /// target under `Snapshot::accepts_target` (skipping a projected native bar's own cover while
 /// enforcing authored `inert`, open modals, disabled flags, and other covers).
@@ -337,6 +349,19 @@ pub unsafe extern "C" fn exact_snapshot_has_modal(raw: *const c_void) -> bool {
 pub unsafe extern "C" fn exact_snapshot_scroll_extent(
     raw: *const c_void,
     scroll: u32,
+    width: *mut f32,
+    height: *mut f32,
+) {
+    exact_snapshot_scroll_extent_inset(raw, scroll, 0., width, height);
+}
+
+/// # Safety
+/// Consumer and outputs are live. The port starts `inset` points inside the scene box.
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_scroll_extent_inset(
+    raw: *const c_void,
+    scroll: u32,
+    inset: f32,
     width: *mut f32,
     height: *mut f32,
 ) {
@@ -385,15 +410,16 @@ pub unsafe extern "C" fn exact_snapshot_scroll_extent(
         let (w, h) = scene
             .row::<exact_scene::ScrollExtent>(scroll)
             .map_or((0., 0.), |(e, _)| (e.width, e.height));
+        // Published extents include both borders. For inferred axes, move
+        // the origin before taking the union so a child can cross that edge.
+        let inner = |span: f32| (span - 2. * inset).max(0.);
         if w > 0. && h > 0. {
-            return (w, h);
+            return (inner(w), inner(h));
         }
-        // The solver unions overflow with the port. A nonoverflowing
-        // axis still needs its actual span under adjusted insets.
-        let (x0, y0, x1, y1) = walk(scene, &item.children, 0.0, 0.0);
+        let (x0, y0, x1, y1) = walk(scene, &item.children, -inset, -inset);
         (
-            if w > 0. { w } else { x1 - x0 },
-            if h > 0. { h } else { y1 - y0 },
+            if w > 0. { inner(w) } else { x1 - x0 },
+            if h > 0. { inner(h) } else { y1 - y0 },
         )
     });
     *width = w;
@@ -571,7 +597,14 @@ pub unsafe extern "C" fn exact_snapshot_node_table_mask(raw: *const c_void, node
 
 /// # Safety
 /// Consumer and count are live. The string is borrowed until the next apply.
-#[cfg(any(exact_native, exact_canvas_images, exact_tier2_text, exact_vectors))]
+#[cfg(any(
+    exact_native,
+    exact_shortcuts,
+    exact_advisory,
+    exact_canvas_images,
+    exact_tier2_text,
+    exact_vectors
+))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_side_text(
     raw: *const c_void,
@@ -590,8 +623,14 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
         Some(Table::ImageSource) => read::<exact_scene::ImageSource>(scene, node),
         #[cfg(exact_tier2_text)]
         Some(Table::GlyphLines) => read::<exact_scene::GlyphLines>(scene, node),
+        #[cfg(exact_shortcuts)]
+        Some(Table::Shortcut) => read::<exact_scene::Shortcut>(scene, node),
+        #[cfg(all(exact_advisory, not(exact_native)))]
+        Some(Table::AdvisoryTitle) => read::<exact_scene::AdvisoryTitle>(scene, node),
         #[cfg(exact_native)]
         Some(table) => match table {
+            #[cfg(exact_field_decorations)]
+            Table::FieldDecorations => read::<exact_scene::FieldDecorations>(scene, node),
             #[cfg(exact_apple_markdown)]
             Table::MarkdownRuns => read::<exact_scene::MarkdownRuns>(scene, node),
             Table::DragOffer => read::<exact_scene::DragOffer>(scene, node),
@@ -606,6 +645,8 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
             Table::Reorder => read::<exact_scene::Reorder>(scene, node),
             Table::Chrome => read::<exact_scene::Chrome>(scene, node),
             Table::ChromeItem => read::<exact_scene::ChromeItem>(scene, node),
+            #[cfg(exact_mac_type_select)]
+            Table::KeyboardHints => read::<exact_scene::KeyboardHints>(scene, node),
             Table::PointerTarget => read::<exact_scene::PointerTarget>(scene, node),
             Table::AdvisoryTitle => read::<exact_scene::AdvisoryTitle>(scene, node),
             Table::MenuCommand => read::<exact_scene::MenuCommand>(scene, node),
@@ -650,9 +691,18 @@ pub unsafe extern "C" fn exact_snapshot_visit_reorders(
     let scene = &(*raw.cast::<Held>()).scene;
     for (row, text) in scene.rows::<exact_scene::Reorder>().values() {
         let (row_y, row_height) = if row.role == 1 {
-            scene
-                .item(row.row_node)
-                .map_or((0.0, 0.0), |item| (item.node.y, item.node.height))
+            // Include the section and card offsets in the scroll document.
+            let Some(item) = scene.item(row.row_node) else {
+                continue;
+            };
+            let (mut y, mut node) = (item.node.y, row.row_node);
+            if SECTION_REORDER && row.flags != 0 {
+                while let Some(parent) = scene.parent(node).filter(|p| *p != row.parent_list) {
+                    y += scene.item(parent).expect("mounted ancestor").node.y;
+                    node = parent;
+                }
+            }
+            (y, item.node.height)
         } else {
             (row.first_y, 0.0)
         };

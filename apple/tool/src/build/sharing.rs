@@ -32,28 +32,22 @@ pub(super) fn select(
         directed |= name == "setSelectionRange" && n == 4;
         name == "openURL" && n == 2
     });
-    if unsupported_reply {
-        return Err((
-            "command.openURL.reply",
-            "UIKit cannot report whether openURL(url, id) opened; call openURL(url)",
-        ));
-    }
-    if directed {
-        return Err((
-            "command.setSelectionRange.direction",
-            "UIKit cannot set the selection direction. Call setSelectionRange(id, start, end).",
-        ));
-    }
+    reject_if!(unsupported_reply => (
+        "command.openURL.reply",
+        "UIKit cannot report whether openURL(url, id) opened; call openURL(url)",
+    ));
+    reject_if!(directed => (
+        "command.setSelectionRange.direction",
+        "UIKit cannot set the selection direction. Call setSelectionRange(id, start, end).",
+    ));
     let share = captured || uses_share(plan);
     let open_url = captured || uses_open_url(plan);
     let field = reloadable || crate::selection::native(plan, "Field");
     let field_drain = field && (reloadable || exact_core_link::plan_uses_field_commands(plan));
-    if limited && crate::selection::scroll_drag_start(plan) {
-        return Err((
-            "handlers.event.scrolldragstart",
-            "scrolldragstart requires the captured UIKit session",
-        ));
-    }
+    reject_if!(limited && crate::selection::scroll_drag_start(plan) => (
+        "handlers.event.scrolldragstart",
+        "scrolldragstart requires the captured UIKit session",
+    ));
     macro_rules! captured_only {
         ($name:literal) => {
             (
@@ -67,22 +61,15 @@ pub(super) fn select(
         (replace_text, captured_only!("setRangeText")),
         (range, captured_only!("setSelectionRange")),
     ] {
-        if used && limited {
-            return Err(refusal);
-        }
-        if used && !field_drain {
-            return Err((
-                refusal.0,
-                "Add an input or textarea so UIKit can deliver editor commands to a field.",
-            ));
-        }
+        reject_if!(used && limited => refusal);
+        reject_if!(used && !field_drain => (
+            refusal.0,
+            "Add an input or textarea so UIKit can deliver editor commands to a field.",
+        ));
     }
-    if limited && share && (canvas || plan.account_call().is_none()) {
-        return Err(captured_only!("share"));
-    }
-    if limited && open_url {
-        return Err(captured_only!("openURL"));
-    }
+    reject_if!(limited && share && (canvas || plan.account_call().is_none()) =>
+        captured_only!("share"));
+    reject_if!(limited && open_url => captured_only!("openURL"));
     let mut editor_sources = Vec::new();
     if replace_text {
         editor_sources.push("apple/selection/TextReplacement.swift");
@@ -93,11 +80,38 @@ pub(super) fn select(
     Ok(Commands {
         field,
         field_drain,
+        modal_blur: !limited && field_drain && (reloadable || modal_blur(plan)),
         editor_sources,
         share,
+        share_html: captured || exact_core_plan::share_html_required(plan),
         open_url,
+        seek: exact_core_plan::any_command(plan, |name, _| name == "fastSeek"),
         ..Default::default()
     })
+}
+
+// An action prop can run another body in the same turn. Keep the handler
+// when either command may cross that call. Core pairs the executed commands.
+fn modal_blur(plan: &Plan) -> bool {
+    use exact_plan::{bytecode::instructions_of, Opcode, StrId};
+    let (mut prop, mut blur, mut modal) = (false, false, false);
+    for action in plan.actions.iter() {
+        let mut local_blur = false;
+        for step in instructions_of(plan.code_at(action.body)).flatten() {
+            match step.op {
+                Opcode::CallActionProp => prop = true,
+                Opcode::Command => match plan.str(StrId(step.args[0] as u32)) {
+                    "blur" if step.args[1] == 0 => local_blur = true,
+                    "showModal" if local_blur => return true,
+                    "showModal" => modal = true,
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        blur |= local_blur;
+    }
+    prop && blur && modal
 }
 
 pub(super) fn emit_drain(
@@ -136,12 +150,23 @@ pub(super) struct Commands {
     pub origin: Option<&'static str>,
     pub companion: bool,
     pub field_drain: bool,
+    pub modal_blur: bool,
     pub field: bool,
     pub editor_sources: Vec<&'static str>,
     pub share: bool,
+    pub share_html: bool,
     pub reveal: bool,
     pub scheme: bool,
     pub open_url: bool,
+    pub seek: bool,
+}
+
+impl Commands {
+    pub fn link_modal_blur(&self, dialogs: bool, sources: &mut Vec<PathBuf>) -> bool {
+        let selected = dialogs && self.modal_blur;
+        sources.swift(selected, "swift/ModalBlur");
+        selected
+    }
 }
 
 pub(super) fn emit(
@@ -160,7 +185,11 @@ pub(super) fn emit(
     {
         emit_with_prefix(prefix, prefix, sources, header, swift);
     } else if !commands.field_drain
-        && (commands.share || commands.reveal || commands.scheme || commands.open_url)
+        && (commands.share
+            || commands.reveal
+            || commands.scheme
+            || commands.open_url
+            || commands.seek)
     {
         emit_drain(inputs, commands.companion, sources, header, swift);
     }
@@ -182,6 +211,9 @@ pub(super) fn emit(
     if commands.share {
         sources.push(crate::root().join("apple/swift/ShareRequest.swift"));
         sources.push(crate::root().join("apple/swift/Share.swift"));
+        sources.swift(commands.share_html, "excerpt/Excerpt");
+        sources.swift(commands.share_html, "excerpt/Sheet");
+        sources.swift(!commands.share_html, "excerpt/Plain");
     }
     sources.swift(commands.reveal, "swift/Reveal");
 }

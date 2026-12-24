@@ -1,5 +1,127 @@
 use exact_op::Verdict;
 use std::fs;
+
+#[cfg(unix)]
+#[test]
+fn hostless_answers_resume_typescript_at_each_local_call() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let write = |path: &str, text: &str| fs::write(app.join(path), text).unwrap();
+    fs::create_dir_all(app.join("modules/label")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.label","name":"Label"},"packages":["local/label"]}"#,
+    );
+    write(
+        "modules/label/module.contract",
+        "module:\n  async read() -> string\n  async other() -> string\n",
+    );
+    write(
+        "app.contract",
+        r#"component App:
+  mutation reply as shape string
+  action start:
+    send reply = load("read")
+  action caught:
+    send reply = load("caught")
+  action race:
+    send reply = load("race")
+  action floating:
+    send reply = load("floating")
+  view:
+    column:
+      button("Read", press=start, testId="start")
+      button("Catch", press=caught, testId="caught")
+      button("Race", press=race, testId="race")
+      button("Float", press=floating, testId="floating")
+"#,
+    );
+    write(
+        "app.ts",
+        r#"import { read as label, other } from "local/label"
+export async function load(mode: string): Promise<string> {
+  if (mode === "caught") {
+    try {
+      await Promise.all([label(), label()])
+      return "unexpected"
+    } catch {
+      return "caught"
+    }
+  }
+  if (mode === "race") return await Promise.race([label(), other()])
+  const first = await label()
+  if (mode === "floating") {
+    void Promise.resolve().then(() => other())
+    return first
+  }
+  return first + ":" + (await Promise.all([label(), label()])).join("")
+}
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "read":
+  answer call "read" with "A"
+  tap "start"
+  clock data
+  expect state reply == "A:AA"
+  answer call "read" with "B"
+  tap "start"
+  clock data
+  expect state reply == "B:BB"
+  expect no failures
+test "rejection":
+  fail call "read" as unavailable times 1
+  tap "start"
+  clock data
+  expect refusal "reply"
+test "no answer":
+  tap "start"
+  clock data
+test "caught rejection":
+  fail call "read" as unavailable times 1
+  tap "caught"
+  clock data
+  expect state reply == "caught"
+test "race loser":
+  answer call "read" with "first"
+  tap "race"
+  clock data
+  expect state reply == "first"
+test "floating call":
+  answer call "read" with "first"
+  tap "floating"
+  clock data
+  expect state reply == "first"
+test "answered floating call":
+  answer call "read" with "first"
+  fail call "other" as unavailable times 1
+  tap "floating"
+  clock data
+  expect state reply == "first"
+  expect no failures
+"#,
+    );
+    let result = exact_cli::run(&["test".into()], app);
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        assert!(result.findings[0].message.contains("EXACT_TS_TOOLS_DIR"));
+        return;
+    }
+    let tests = &result.result["tests"];
+    assert_eq!(tests[0]["failures"], serde_json::json!([]), "{tests}");
+    assert_eq!(tests[0]["carrier_asks"], 2);
+    assert_eq!(tests[1]["failures"], serde_json::json!([]), "{tests}");
+    assert_eq!(tests[6]["failures"], serde_json::json!([]), "{tests}");
+    for (index, name) in [(2, "read"), (3, "read"), (4, "other"), (5, "other")] {
+        let error = format!("No double for {name:?}. Add an answer call or fail call step.");
+        assert_eq!(
+            tests[index]["failures"],
+            serde_json::json!([error]),
+            "{tests}"
+        );
+    }
+}
+
 #[test]
 fn local_module_starter_preserves_the_manifest_and_refuses_overwrites() {
     for packages in [
@@ -36,6 +158,33 @@ fn local_module_starter_preserves_the_manifest_and_refuses_overwrites() {
         assert_ne!(run("barcode").verdict, Verdict::Pass);
         assert_eq!(fs::read_to_string(&file).unwrap(), "authored");
         assert_eq!(fs::read_to_string(&manifest).unwrap(), saved);
+    }
+}
+
+/// Each module made while others are being made is in the manifest, and a refused
+/// one leaves nothing behind.
+#[test]
+fn modules_created_at_once_are_listed_or_rolled_back() {
+    for _ in 0..8 {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path();
+        fs::write(app.join("app.json"), r#"{"name":"Shop"}"#).unwrap();
+        let slugs = ["barcode", "ledger", "meter", "probe"];
+        let made = std::thread::scope(|scope| {
+            let run = |slug: &'static str| {
+                scope.spawn(move || {
+                    exact_cli::run(&["module".into(), "new".into(), slug.into()], app).verdict
+                })
+            };
+            slugs.map(run).map(|thread| thread.join().unwrap())
+        });
+        assert!(made.contains(&Verdict::Pass));
+        let saved = fs::read_to_string(app.join("app.json")).unwrap();
+        for (slug, verdict) in slugs.into_iter().zip(made) {
+            let made = verdict == Verdict::Pass;
+            assert_eq!(saved.contains(&format!("local/{slug}")), made, "{saved}");
+            assert_eq!(app.join("modules").join(slug).exists(), made, "{slug}");
+        }
     }
 }
 
@@ -163,6 +312,38 @@ component App:
 }
 
 #[test]
+fn inspect_shows_background_audio_only_when_requested() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let run = |args: &[&str]| {
+        exact_cli::run(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), app)
+    };
+    let manifest = app.join("app.json");
+    fs::write(
+        &manifest,
+        r#"{"app":{"id":"org.example.alarm","name":"Alarm"},"link":["local/alarm"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        "component App:\n  view:\n    text \"Alarm\"\n",
+    )
+    .unwrap();
+    assert_eq!(run(&["module", "new", "alarm"]).verdict, Verdict::Pass);
+    let inspect = || run(&["module", "inspect", "ios"]);
+    let plain = inspect();
+    assert_eq!(plain.verdict, Verdict::Pass, "{:?}", plain.findings);
+    assert!(!plain.text.contains("UIBackgroundModes"));
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    config["host"] = serde_json::json!({"ios":{"backgroundModes":["audio"]}});
+    fs::write(manifest, config.to_string()).unwrap();
+    let audio = inspect();
+    assert_eq!(audio.result["surface"]["background_audio"], true);
+    assert!(audio.text.contains("UIBackgroundModes includes audio"));
+}
+
+#[test]
 fn push_checks_signed_package_siblings_and_refuses_changed_provider_code() {
     use exact_module_schema::{local, Target};
     let tmp = tempfile::tempdir().unwrap();
@@ -266,7 +447,7 @@ fn android_build_does_not_claim_a_release_without_an_apk() {
 fn installed_starter_points_to_the_packaged_guide() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
-    let guide = app.join("core/examples/modules/AUTHORING.md");
+    let guide = app.join("core").join("examples/modules/AUTHORING.md");
     fs::create_dir_all(guide.parent().unwrap()).unwrap();
     fs::write(&guide, "Guide").unwrap();
     fs::write(app.join("app.json"), r#"{"name":"Demo"}"#).unwrap();
@@ -280,8 +461,9 @@ fn installed_starter_points_to_the_packaged_guide() {
     assert!(String::from_utf8_lossy(&output.stdout).contains(guide.to_str().unwrap()));
 }
 
+#[cfg(unix)]
 #[test]
-fn hostless_walk_reports_unanswered_local_calls_as_incomplete() {
+fn hostless_walk_checks_the_rest_of_an_app_with_local_calls() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     fs::write(
@@ -308,14 +490,23 @@ component App:
         states: Some(30),
         ..Default::default()
     };
-    let verdict = exact_session_verify::served(app, request);
-    assert_eq!(
-        verdict.findings[0].id, "verify.incomplete",
-        "{:?}",
-        verdict.findings
+    let verdict = exact_session_verify::served(app, request, Default::default());
+    let claim = |list: &str, fact: &str| {
+        let claims = verdict.result[list]
+            .as_array()
+            .unwrap_or_else(|| panic!("no receipt: {:?}", verdict.findings));
+        claims.iter().find(|c| c["fact"] == fact).unwrap().clone()
+    };
+    let calls = claim("properties", "native-calls");
+    assert_eq!(calls["verdict"], "unknown", "{calls}");
+    assert!(
+        calls["obligation"].as_str().unwrap().contains("runs read"),
+        "{calls}"
     );
-    assert!(verdict.findings[0].message.contains("`read`"));
-    assert!(verdict.result.is_null());
+    for fact in ["no-runtime-error", "termination", "urls", "controls"] {
+        let checked = claim("claims", fact);
+        assert_eq!(checked["verdict"], "held", "{checked}");
+    }
 }
 
 #[test]
@@ -475,4 +666,172 @@ fn scan_labels_from_bytes_without_camera_access() {
         }
     }
     assert!(local::load(app, "local/scanner", Target::Android).is_err());
+}
+
+#[test]
+fn install_metro_map_with_a_live_route_only_on_web() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.metro","name":"Metro"}}"#,
+    )
+    .unwrap();
+    let out = exact_cli::run(&["module".into(), "install".into(), "maps".into()], app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let sdk = app.join("modules/maps/node_modules/maplibre-gl");
+    fs::create_dir_all(sdk.join("dist")).unwrap();
+    fs::write(sdk.join("index.js"), "export default {}").unwrap();
+    fs::write(sdk.join("dist/maplibre-gl.css"), "").unwrap();
+    let source = include_str!("../../modules/schema/src/local/install/maps/metro.contract");
+    let entry = app.join("app.contract");
+    fs::write(&entry, source).unwrap();
+    let check = |host: &str| exact_cli::run(&["check".into(), host.into()], app);
+    let out = check("web");
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        let out = check(host);
+        let remedy = format!("modules/maps/{host}/");
+        assert!(
+            out.findings
+                .iter()
+                .any(|d| d.message.contains("contract-module-target-unsupported")
+                    && d.message.contains(&remedy)),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+    fs::write(&entry, source.replace("styleUrl=\"/style.json\"", "")).unwrap();
+    let out = check("web");
+    assert!(
+        out.findings.iter().any(|d| d.message.contains("styleUrl")),
+        "{:?}",
+        out.findings
+    );
+}
+
+#[test]
+fn inline_translation_preserves_the_sentence_and_refuses_other_hosts() {
+    let reader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../modules/packages/translation/tests/reader");
+    let app = tempfile::tempdir().unwrap();
+    for file in ["app.contract", "app.json", "app.test.contract"] {
+        fs::copy(reader.join(file), app.path().join(file)).unwrap();
+    }
+    for host in ["ios", "macos", "web", "android", "linux", "windows"] {
+        let result = exact_cli::run(&["check".into(), host.into()], app.path());
+        if matches!(host, "ios" | "macos") {
+            assert_eq!(result.exit_code, 0, "{host}: {:?}", result.findings);
+            let inspect = exact_cli::run(
+                &["module".into(), "inspect".into(), host.into()],
+                app.path(),
+            );
+            let receipt: exact_module_schema::local::Release =
+                serde_json::from_value(inspect.result["surface"].clone()).unwrap();
+            assert_eq!(receipt.surface.entries.len(), 3);
+            assert!(receipt
+                .surface
+                .entries
+                .iter()
+                .all(|e| e.package_id == "@exact/translation"));
+            assert!(!receipt.delivery_capabilities().is_empty());
+        } else {
+            assert_ne!(result.exit_code, 0);
+            assert!(
+                result
+                    .findings
+                    .iter()
+                    .any(|f| f.message.contains("@exact/translation")
+                        && f.message.contains("show the original text")),
+                "{host}: {:?}",
+                result.findings
+            );
+        }
+    }
+    let result = exact_cli::run(&["test".into()], app.path());
+    assert_eq!(
+        result.exit_code, 0,
+        "{:?} {}",
+        result.findings, result.result
+    );
+}
+
+#[test]
+fn translation_needs_a_standalone_apple_provider() {
+    let reader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../modules/packages/translation/tests/reader");
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let manifest = app.join("app.json");
+    let entry = app.join("app.contract");
+    let source = fs::read_to_string(reader.join("app.contract")).unwrap();
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&fs::read(reader.join("app.json")).unwrap()).unwrap();
+    let refused = |host: &str| {
+        let result = exact_cli::run(&["check".into(), host.into()], app);
+        assert_ne!(result.exit_code, 0, "{host} accepted a missing provider");
+        assert!(
+            result.findings.iter().any(|f| {
+                f.message.contains("@exact/translation") && f.message.contains("standalone")
+            }),
+            "{host}: {:?}",
+            result.findings
+        );
+    };
+    fs::write(&manifest, config.to_string()).unwrap();
+    let collection = "type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:";
+    let list = "      list virtualized=true height=384 estimated-item-height=48:
+        for note in notes:
+          row height=48:
+            text note.id
+";
+    fs::write(&entry, source.replace("component App:", collection) + list).unwrap();
+    refused("macos");
+    refused("ios");
+
+    config["worlds"] = serde_json::json!({"world":"exact-game-plant-life"});
+    fs::write(manifest, config.to_string()).unwrap();
+    fs::write(
+        entry,
+        format!("{source}      canvas surface=world() width=40 height=32\n"),
+    )
+    .unwrap();
+    refused("ios");
+}
+
+#[test]
+fn installed_audio_checks_one_take_on_each_playback_host() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.practice","name":"Practice"}}"#,
+    )
+    .unwrap();
+    let out = exact_cli::run(&["module".into(), "install".into(), "audio".into()], app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    fs::write(app.join("samples.json"), r#"["AAA="]"#).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        include_str!("../../modules/schema/src/local/install/audio/practice.contract"),
+    )
+    .unwrap();
+    for host in ["ios", "android", "web", "macos", "windows", "linux"] {
+        let out = exact_cli::run(&["check".into(), host.into()], app);
+        if matches!(host, "ios" | "android" | "web") {
+            assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
+        } else {
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|d| d.message.contains("contract-module-target-unsupported")
+                        && d.message.contains(&format!("modules/audio/{host}/"))),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
 }

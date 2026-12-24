@@ -14,7 +14,12 @@ pub(super) struct CanvasProduct {
 pub(super) struct Configuration {
     pub(super) images: bool,
     pub(super) clock: bool,
+    pub(super) localized: bool,
     pub(super) markdown: bool,
+    pub(super) app_http: bool,
+    pub(super) button_hints: bool,
+    pub(super) press_detail: bool,
+    pub(super) popover_side: bool,
     pub(super) field_events: bool,
     pub(super) secure_field: bool,
     pub(super) field_change: bool,
@@ -61,7 +66,7 @@ impl Configuration {
         args
     }
 
-    fn for_plan(plan: &exact_plan::Plan) -> Self {
+    fn for_plan(plan: &exact_plan::Plan, resident: bool) -> Self {
         use exact_plan::EventKind::{Blur, Change, Focus, Hover};
         let field_handles = |event| crate::selection::field_handles(plan, event);
         let field_change = field_handles(Change);
@@ -69,17 +74,23 @@ impl Configuration {
         let field_keys = crate::selection::window_keys(plan);
         let hover = crate::selection::listens(plan, Hover);
         let image_load = super::images::plan_uses_image_load(plan);
-        let field_events = field_change
+        let press_detail = resident || plan.reads_mouse_record();
+        let field_events = press_detail
+            || field_change
             || field_submit
             || field_keys
             || crate::selection::separator_keys(plan)
             || hover
             || image_load
-            || crate::selection::textarea_selection(plan)
+            || crate::selection::field_selection(plan)
+            || crate::selection::marked_input(plan)
+            || crate::selection::composition_end(plan)
             || field_handles(Blur)
             || field_handles(Focus);
         Self {
             images: crate::selection::native(plan, "Image"),
+            press_detail,
+            popover_side: resident || crate::selection::popover_side(plan),
             field_events,
             secure_field: crate::selection::secure_field_text(plan),
             field_change,
@@ -91,32 +102,26 @@ impl Configuration {
             authored_inert: prebuilt::authored_inert(plan),
             prompt_fields: crate::selection::prompt_fields(plan),
             clock: crate::selection::clock(plan),
+            localized: plan.locale.is_some(),
             markdown: crate::selection::markdown_labels(plan),
+            app_http: false,
+            button_hints: crate::selection::control_hints(plan),
         }
     }
 
-    fn rust_flags(self, host: Host, development: bool) -> String {
-        let markdown = self.markdown || matches!(host, Host::Resident(_));
-        let mut flags = prebuilt::Recipe::new(host.kind()).rust_flags(development, markdown);
-        flags.pop();
-        for (selected, flag) in [
-            (self.images, "exact_canvas_images"),
-            (self.field_events, "exact_canvas_field_events"),
-            (self.field_keys, "exact_key_routes"),
-            (self.clock, "exact_canvas_seek"),
-        ] {
-            if selected {
-                flags.push_str(&format!(",'--cfg','{flag}'"));
-            }
+    fn rust_flags(mut self, host: Host, development: bool) -> String {
+        self.app_http = matches!(host, Host::Standalone { app_http: true, .. });
+        if matches!(host, Host::Resident(_)) {
+            self.markdown = true;
+            self.button_hints = true;
         }
-        flags.push(']');
-        flags
+        prebuilt::Recipe::new(host.kind()).rust_flags(development, Some(self))
     }
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum Host {
-    Standalone { ibex_carrier: bool },
+    Standalone { ibex_carrier: bool, app_http: bool },
     Resident(ResidentKind),
 }
 
@@ -143,7 +148,7 @@ pub(super) fn prepare(
         development,
         ..
     } = options;
-    let configuration = Configuration::for_plan(plan);
+    let configuration = Configuration::for_plan(plan, matches!(host, Host::Resident(_)));
     let (manifest, features) = write_shim(app, out, host, has_undrawn)?;
     let target = catalogue::target(simulator);
     let flags = configuration.rust_flags(host, development);
@@ -156,13 +161,12 @@ pub(super) fn prepare(
                 .map(|products| PathBuf::from(products).with_file_name("rust-canvas-product"))
         })
         .unwrap_or_else(|| product_directory("rust-canvas-product"));
-    fs::create_dir_all(&target_dir).map_err(|error| error.to_string())?;
+    fs::create_dir_all(&target_dir)?;
     let build_lock = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(target_dir.join("archive.lock"))
-        .map_err(|error| error.to_string())?;
+        .open(target_dir.join("archive.lock"))?;
     // Cargo releases its target lock before the caller can copy the named archive.
     build_lock
         .lock()
@@ -199,13 +203,15 @@ fn write_shim(
     let workspace = root();
     let (data, package, source) = exact_engine_carrier::drawing_module(app)?;
     let patches = exact_engine_carrier::patches(
-        &fs::read_to_string(workspace.join("Cargo.toml")).map_err(|e| e.to_string())?,
+        &fs::read_to_string(workspace.join("Cargo.toml"))?,
         &workspace,
     )?;
     let shim = out.join("canvas-link");
-    fs::create_dir_all(&shim).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&shim)?;
     let session_features: &[_] = match host {
-        Host::Standalone { ibex_carrier: true } => &["canvas-draw", "ibex-carrier"],
+        Host::Standalone {
+            ibex_carrier: true, ..
+        } => &["canvas-draw", "ibex-carrier"],
         _ => &["canvas-draw"],
     };
     let features: &[_] = if host.kind().calls() {
@@ -225,8 +231,8 @@ fn write_shim(
         workspace.join("apple/development"),
         workspace.join("engine/api"),
     );
-    fs::write(shim.join("Cargo.toml"), manifest).map_err(|e| e.to_string())?;
-    fs::copy(workspace.join("Cargo.lock"), shim.join("Cargo.lock")).map_err(|e| e.to_string())?;
+    fs::write(shim.join("Cargo.toml"), manifest)?;
+    fs::copy(workspace.join("Cargo.lock"), shim.join("Cargo.lock"))?;
     fs::write(
         shim.join("link.rs"),
         format!(
@@ -248,12 +254,8 @@ pub unsafe extern "C" fn exact_host_canvas_session(
 }}
 "#,
         ),
-    )
-    .map_err(|e| e.to_string())?;
-    shim.join("Cargo.toml")
-        .canonicalize()
-        .map(|manifest| (manifest, features))
-        .map_err(|e| e.to_string().into())
+    )?;
+    Ok((shim.join("Cargo.toml").canonicalize()?, features))
 }
 
 fn cargo_args(
@@ -299,7 +301,7 @@ impl Options {
         let kind = ResidentKind::for_plan(&plan.encode(), true)?;
         let (manifest, _) = write_shim(app, out, Host::Resident(kind), false)?;
         let flags =
-            Configuration::for_plan(plan).rust_flags(Host::Resident(kind), self.development);
+            Configuration::for_plan(plan, true).rust_flags(Host::Resident(kind), self.development);
         let workspace = root();
         let mut args = cargo_args(&["build"], target, target_dir, &manifest, &flags)?;
         let mut command = catalogue::device_cargo(&workspace, target_dir, &mut args)?;
@@ -310,16 +312,18 @@ impl Options {
 
 #[doc(hidden)]
 pub fn typecheck_caltrain_canvas_inputs(compiler: &Path) -> Result<()> {
-    let app = root().join("apps/caltrain");
+    typecheck_caltrain(&root().join("apps/caltrain"), compiler)
+}
+
+fn typecheck_caltrain(app: &Path, compiler: &Path) -> Result<()> {
     let (plan, map) = contract::compile_path_mapped(&app.join("app.contract"))
-        .map_err(|error| Failure::Compile(Box::new(error)))?;
-    let (canvas, _) = resident::admit(&plan, &map, &app, &app, Some(compiler))?;
+        .map_err(|error| Failure::Internal(format!("Caltrain fixture: {error}")))?;
+    let (canvas, _) = resident::admit(&plan, &map, app, app, Some(compiler))?;
     let kind = ResidentKind::for_plan(&plan.encode(), !canvas.drawers.is_empty())?;
-    let configuration = Configuration::for_plan(&plan);
-    if !kind.draws() || !configuration.clock {
-        return Err("Caltrain type-check requires its Canvas field and deadline selection".into());
-    }
-    let (manifest, _) = write_shim(&app, compiler, Host::Resident(kind), canvas.has_undrawn)?;
+    let configuration = Configuration::for_plan(&plan, true);
+    reject_if!(!kind.draws() || !configuration.clock =>
+        "Caltrain type-check requires its Canvas field and deadline selection".into());
+    let (manifest, _) = write_shim(app, compiler, Host::Resident(kind), canvas.has_undrawn)?;
     let clockless = Configuration {
         clock: false,
         ..configuration
@@ -340,11 +344,8 @@ pub fn typecheck_caltrain_canvas_inputs(compiler: &Path) -> Result<()> {
             Err(error) => failures.push(format!("Caltrain {name}: {error}")),
         }
     }
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(failures.join("\n").into())
-    }
+    reject_if!(!failures.is_empty() => failures.join("\n").into());
+    Ok(())
 }
 
 fn product_archive(output: &str, manifest: &Path) -> Result<PathBuf> {
@@ -359,12 +360,8 @@ fn product_archive(output: &str, manifest: &Path) -> Result<PathBuf> {
     let archive = archives.next().ok_or(
         "Cargo did not report the Canvas product archive; rebuild the app's Canvas data crate",
     )?;
-    if archives.next().is_some() {
-        return Err(
-            "Cargo reported more than one Canvas product archive; check the generated link crate"
-                .into(),
-        );
-    }
+    reject_if!(archives.next().is_some() =>
+        "Cargo reported more than one Canvas product archive; check the generated link crate".into());
     Ok(archive)
 }
 

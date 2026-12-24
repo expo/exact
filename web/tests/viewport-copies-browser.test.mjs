@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady} from './support/browser.mjs';
+import {inlineDevelopment} from './support/route-scripts.mjs';
 
 const modes = ['release', 'dev'];
 const sizes = [1, 8, 64];
@@ -65,12 +66,20 @@ const snap = () => JSON.stringify(values());
 const copies = () => [...document.querySelectorAll('[data-testid^="fact:"]')];
 const shape = (arrival = false) => {
   const root = document.querySelector('[data-testid="copies"]');
+  // Each publication ranks shared classes by the bytes saved in that document.
+  const rules = [...document.styleSheets].flatMap(sheet => [...sheet.cssRules]);
+  const attribute = a => {
+    if (a.name !== 'class') return [a.name,a.value];
+    const matches = rules.filter(rule => rule.selectorText === '.' + a.value);
+    if (matches.length !== 1) throw Error('Expected one declaration block for ' + a.value);
+    return [a.name,matches[0].style.cssText];
+  };
   const read = node => node.nodeType === 3 ? node.data : [
     node.localName,
     [...node.attributes].filter(a =>
       !['data-k','data-site'].includes(a.name) &&
       !(arrival && node === root && a.name === 'tabindex' && a.value === '-1')
-    ).map(a=>[a.name,a.value]).sort(),
+    ).map(attribute).sort(),
     [...node.childNodes].filter(n=>n.nodeType!==8).map(read),
   ];
   return JSON.stringify(read(root));
@@ -169,7 +178,8 @@ const oracle = async (e, count) => {
 async function page(name, run, options = {}) {
   const key = options.fixture ?? name;
   if (options.transform) {
-    sources.set(key, options.transform(readFileSync(documents.get(key).get('/'), 'utf8')));
+    const html = readFileSync(documents.get(key).get('/'), 'utf8');
+    sources.set(key, options.transform(inlineDevelopment(join(out, key), html)));
   }
   const {targetId, sessionId} = await browser.page();
   const send = (method, params = {}) => browser.cdp.send(method, params, sessionId);
@@ -578,8 +588,15 @@ test('paused paint rejects omission of the guard on a hidden membership or initi
 
 test('viewport state initializes from the first accepted observation', async () => {
   for (const mode of modes) {
-    for (const [name, rollback] of [['paint-initial', 'putBack(platformBeforeAdoption);'], ['paint-initial-keyed','viewportRegions.clear();']]) {
-      const transform = html => once(html, rollback, '');
+    for (const [name, rollback] of [['paint-initial', 'putBack(saved);'], ['paint-initial-keyed','viewportRegions.clear();']]) {
+      // Force a published view before the live sample. Leave either its
+      // component state or its keyed rows in the first accepted view.
+      const transform = html => {
+        const early = once(html, 'platformFirst();', 'publishedView();platformFirst();');
+        const start = early.indexOf('function publishedView()');
+        expect(start).toBeGreaterThan(0);
+        return early.slice(0, start) + once(early.slice(start), rollback, '');
+      };
       await expect(guardedPaint(name, mode, {transform})).rejects.toThrow('mounted viewport initializer settled text');
     }
   }
@@ -799,6 +816,13 @@ test('membership comparisons catch a defect confined to the first removal', asyn
         '<script>document.querySelector(\'[data-testid="ready"]\').textContent="Wrong cold paint";</script></body>'),
     })).rejects.toThrow('cold-8-drop-0 membership must match its cold document');
   }
+});
+
+test('membership compares the declarations of a renumbered class', async () => {
+  await expect(compareMembership('release', 1, {
+    name: 'cold-pair',
+    transform: html => once(html, 'flex-direction:column;', 'flex-direction:column;opacity:0.5;'),
+  })).rejects.toThrow('cold-pair membership must match its cold document');
 });
 
 test('guard checks reject an unmounted read and an omitted pointer predicate', async () => {

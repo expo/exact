@@ -1,11 +1,29 @@
 import Foundation
 import UIKit
 
-typealias SceneScrollBase = UIScrollView
+typealias SnapScrollBase = UIScrollView
+typealias SceneScrollBase = SnapScroll
+func gestureScrollAxes(_: UIScrollView) -> Int { 1 }
+func reorderCredit(_: SessionView, _: UInt32) -> UIEdgeInsets { .zero }
+struct ExactSceneSnapPort {
+  var axes: UInt32 = 1, mandatory: UInt32 = 1
+  var padding_left: Float = 0, padding_top: Float = 0, padding_bottom: Float = 0,
+    padding_right: Float = 0
+}
+struct ExactSceneSnapArea {
+  var node: UInt32, owner: UInt32 = 1
+  var stop_always: UInt32 = 1, x_align: UInt32 = 1, y_align: UInt32 = 0
+  var x: Float, y: Float = 1, width: Float = 118, height: Float = 78
+}
 typealias SceneControlBase = UIControl
+typealias PlatformControl = SceneControl
+enum SceneKind: UInt32 { case box }
+func selectedViewType(_: SessionView, _: ExactSceneNode) -> UIView.Type? { SceneControlLabel.self }
 extension SceneBox { func refreshScopedPaint(after _: UITraitCollection?) {} }
 func isSceneScrollSurface(_ view: UIView) -> Bool { view is SceneScroll }
+@MainActor func hasGlassRoom(_ scroll: SceneScroll?) -> Bool { scroll?.host?.glass == true }
 func hasGestureBridge(_ view: UIView) -> Bool { false }
+func argument(_: String) -> String? { nil }
 
 struct ExactScenePaintOrder {
   var node: UInt32 = 0
@@ -52,20 +70,31 @@ struct ExactScenePaint {
   var bottom_left_y: Float = 0
 }
 enum SceneTable: UInt32 {
-  case scrollpolicy, chrome
+  case scrollpolicy, chrome, authored, snaparea, snapport, node
   case paintorder, cliprect, slop, textcolour, paint
 }
 enum SceneFlag {
+  static let fieldReadonly: UInt32 = 1 << 9
   static let pressable: UInt32 = 1 << 0
+  static let scrolls: UInt32 = 1 << 3
   static let editable: UInt32 = 1 << 1
   static let stickyTopHeader: UInt32 = 1 << 30
 }
 struct ExactSceneNode {
+  var kind = SceneKind.box.rawValue
   var node: UInt32
   var flags: UInt32
   var frame: CGRect
+  var x: Float { Float(frame.minX) }
+  var y: Float { Float(frame.minY) }
 }
+enum SceneRole { case none, list }
 final class Snapshot {
+  var snapAreas = SnapAreas()
+  func inert(_ id: UInt32) -> Bool { false }
+  var routeChildren: [UInt32] = []
+  var list: UInt32?
+  func role(_ id: UInt32) -> SceneRole { id == list ? .list : .none }
   var policy: ExactSceneScrollPolicy?
   var nodes: [UInt32: ExactSceneNode] = [:]
   var clips: [UInt32: ExactSceneClipRect] = [:]
@@ -73,17 +102,21 @@ final class Snapshot {
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .snapport: return ExactSceneSnapPort() as? T
     case .scrollpolicy: return policy as? T
     case .cliprect: return clips[id] as? T
     case .paint: return paints[id] as? T
     default: return nil
     }
   }
-  func parent(_ id: UInt32) -> Int64 { -1 }
-  func children(_ id: UInt32) -> [UInt32] { [] }
+  func parent(_ id: UInt32) -> Int64 { id == 2 ? 1 : -1 }
+  func children(_ id: UInt32) -> [UInt32] { id == 7 ? routeChildren : [] }
 }
 final class SessionView: UIView {
+  func readerScrolled(_ scroll: UIScrollView, from old: CGPoint, to current: CGPoint) {}
+  var entryByNode: [UInt32: UInt32] = [:]
   var viewportCover = false
+  var glass = false
   var bar = ExactSceneChrome()
   func chrome(_ route: UInt32) -> ExactSceneChrome? { route == 7 ? bar : nil }
   var snapshot: Snapshot? = Snapshot()
@@ -92,8 +125,12 @@ final class SessionView: UIView {
   var paintCache: [ObjectIdentifier: LayerPaint] = [:]
   var inkCache: [UInt64: UIColor] = [:]
   var paintOrderNodes = Set<UInt32>()
+  var snappedRoute: CGRect?
+  var snappedPort: CGRect?
   func placement(_ id: UInt32) -> (UIView, CGRect)? {
-    snapshot?.node(id).map { (self, $0.frame) }
+    if id == 7, let snappedRoute { return (self, snappedRoute) }
+    if id == 1, let snappedPort { return (self, snappedPort) }
+    return snapshot?.node(id).map { (self, $0.frame) }
   }
   func takePooledLayer() -> CALayer? { nil }
   func poolRemovedLayer(_ layer: CALayer) { layer.removeFromSuperlayer() }
@@ -113,8 +150,123 @@ struct StyleCornerClipMain {
     }
   }
 
+  static func borderedScroll() {
+    let host = SessionView(frame: CGRect(x: 0, y: 0, width: 150, height: 120))
+    let scene = host.snapshot!
+    let box = CGRect(x: 10, y: 10, width: 120, height: 80)
+    let scroll = SceneScroll(frame: box)
+    scroll.host = host
+    scroll.tag = 1
+    host.views[1] = scroll
+    host.addSubview(scroll)
+    scene.nodes[1] = ExactSceneNode(node: 1, flags: SceneFlag.scrolls, frame: box)
+    scene.clips[1] = ExactSceneClipRect(x: 1, y: 1, width: 118, height: 78)
+    let row = SceneControl(frame: CGRect(x: -1, y: 40, width: 120, height: 50))
+    scroll.addSubview(row)
+    for radius: Float in [16, 0] {
+      scene.paints[1] = ExactScenePaint(
+        top: 1, right: 1, bottom: 1, left: 1, top_left_x: radius, top_left_y: radius,
+        top_right_x: radius, top_right_y: radius, bottom_right_x: radius, bottom_right_y: radius,
+        bottom_left_x: radius, bottom_left_y: radius)
+      host.style(1)
+      scroll.frame = scrollBacking(scroll, box)
+      check(scroll.frame == box.insetBy(dx: 1, dy: 1), "port missed its padding edge")
+      for y: CGFloat in [40, 43, -42, 0] {
+        scroll.contentOffset.y = y
+        scroll.layoutIfNeeded()
+        check(scroll.layer.mask == nil && !scroll.hasClipMask, "bordered scroll still moves a mask")
+        check(
+          scroll.clipsToBounds && scroll.layer.cornerRadius == max(0, CGFloat(radius) - 1),
+          "scroll lost the inner radius")
+        check(host.layers[1]?.frame == box, "border moved with the content")
+        check(host.hitTest(CGPoint(x: 10.5, y: 40), with: nil) === scroll, "border lost its pan")
+        if y >= 40 {
+          check(host.hitTest(CGPoint(x: 40, y: 13), with: nil) === row, "visible row missed")
+          check(
+            (host.hitTest(CGPoint(x: 12, y: 12), with: nil) === row) == (radius == 0),
+            "corner exposed the wrong hit target")
+        }
+      }
+    }
+    let window = UIWindow(frame: host.bounds)
+    window.addSubview(host)
+    window.isHidden = false
+    defer { window.isHidden = true }
+    scene.nodes[2] = .init(node: 2, flags: 0, frame: CGRect(x: 119, y: 1, width: 118, height: 78))
+    scene.snapAreas.apply(
+      Revision(snapareas: [
+        .init(node: 3, x: 1), .init(node: 2, x: 119), .init(node: 4, x: 237),
+      ]))
+    scroll.contentSize = CGSize(width: 354, height: 78)
+    host.revealElement([(0, 2)])
+    check(scroll.contentOffset.x == 118, "border shifted reveal")
+    var target = CGPoint(x: 130, y: 0)
+    host.scrollViewWillEndDragging(scroll, withVelocity: .zero, targetContentOffset: &target)
+    check(target.x == 118, "border shifted snap")
+    beginSnapDrag(host, scroll)
+    check(scroll.isPagingEnabled, "border disabled paging")
+    scroll.bounds.size.width += 0.5
+    check(scroll.layer.mask is CAShapeLayer, "resized border used the wrong bounds")
+    scroll.frame = scrollBacking(scroll, box)
+    scroll.layoutIfNeeded()
+    check(scroll.layer.mask == nil, "border kept the resize mask")
+    // During a glass press, style can precede placement of the new size.
+    host.glass = true
+    scroll.bounds.size.height = 40
+    scene.paints[1] = .init(
+      top: 1, right: 1, bottom: 1, left: 1, top_left_x: 60, top_left_y: 60,
+      top_right_x: 60, top_right_y: 60, bottom_right_x: 60, bottom_right_y: 60,
+      bottom_left_x: 60, bottom_left_y: 60)
+    host.style(1)
+    let path = (scroll.layer.mask as? CAShapeLayer)?.path
+    check(path?.contains(CGPoint(x: 8, y: 8)) == false, "glass clip used stale height")
+    host.glass = false
+    scene.clips[1]?.width = 117.75
+    host.style(1)
+    check(scrollBacking(scroll, box) == box && scroll.layer.mask != nil, "partial border expanded")
+    scene.paints[1] = ExactScenePaint(top: 1.3333, right: 1.3333, bottom: 1.3333, left: 1.3333)
+    scene.clips[1] = .init(x: 1.328125, y: 1.328125, width: 117.34375, height: 77.34375)
+    host.style(1)
+    scroll.frame = scrollBacking(scroll, box)
+    scroll.layoutIfNeeded()
+    check(scroll.layer.mask == nil && scroll.bounds.width == 117.34375, "fractional border masked")
+    scene.paints[1] = .init(top: 1, right: 1, bottom: 1, left: 1)
+    scene.clips[1] = .init(x: 1, y: 1, width: 118, height: 78)
+    scene.list = 1
+    host.style(1)
+    check(
+      scrollBacking(scroll, box) == box && scroll.layer.mask is CAShapeLayer,
+      "list lost the outer box")
+    scene.list = nil
+    scene.paints[1]?.top_left_x = 24
+    scene.paints[1]?.top_left_y = 16
+    host.style(1)
+    check(
+      scrollBacking(scroll, box) == box && scroll.layer.mask is CAShapeLayer,
+      "elliptical corner lost its shape mask")
+    scene.paints[1] = nil
+    scene.nodes[1]?.frame.size.width = 120.25
+    host.snappedPort = box
+    scene.clips[1] = ExactSceneClipRect(width: 120.25, height: 80)
+    host.style(1)
+    scroll.frame = scrollBacking(scroll, box)
+    scroll.layoutIfNeeded()
+    check(scroll.layer.mask == nil && scroll.layer.cornerRadius == 0, "snapped width added a mask")
+    scene.paints[1] = ExactScenePaint(top_left_x: 16, top_left_y: 16)
+    host.style(1)
+    check(
+      scroll.layer.mask == nil && scroll.layer.cornerRadius == 16, "snapped radius added a mask")
+    scroll.bounds.size.height += 0.5
+    check(scroll.layer.mask is CAShapeLayer, "stale height expanded the clip")
+    scroll.frame = box
+    scene.clips[1]?.width = 120
+    host.style(1)
+    check(scroll.layer.mask is CAShapeLayer, "partial clip expanded to the full width")
+  }
+
   static func main() {
     navigationList()
+    borderedScroll()
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
     let s = host.snapshot!
 
@@ -150,6 +302,13 @@ struct StyleCornerClipMain {
       scroll.layer.mask == nil,
       "uniform rounded SceneScroll should use native cornerRadius without CAShapeLayer mask")
 
+    let label = SceneControlLabel(frame: .zero)
+    host.clip(1, label)
+    check(label.layer.mask?.frame == scroll.bounds, "label clip used its unplaced bounds")
+    check(
+      (label.layer.mask as? CAShapeLayer)?.path?.contains(CGPoint(x: 1, y: 1)) == false,
+      "label lost its rounded corners before placement")
+
     // Removing paint clears cornerRadius back to 0 cleanly!
     s.paints[1] = nil
     host.style(1)
@@ -184,8 +343,7 @@ struct StyleCornerClipMain {
       "rounded mask boundingBoxOfPath must still match ClipRect for SceneChecks; got \(scrollPath.boundingBoxOfPath)"
     )
 
-    // 3. SceneBox with ClipRect and border-radius=20:
-    //    applies rounded CAShapeLayer mask excluding outer corner (1, 1) and rejecting hitTest at corner!
+    // The clip must agree with hit testing and development visibility before and after reuse.
     let box = SceneBox(frame: CGRect(x: 0, y: 100, width: 120, height: 80))
     box.host = host
     box.tag = 2
@@ -203,17 +361,9 @@ struct StyleCornerClipMain {
     host.style(2)
     box.frame = frame
 
-    guard let boxMask = box.layer.mask as? CAShapeLayer, let boxPath = boxMask.path else {
-      check(false, "rounded clipped SceneBox must install a CAShapeLayer clip mask")
-      return
-    }
     check(
-      !boxPath.contains(CGPoint(x: 1, y: 1)),
-      "rounded SceneBox clip mask must exclude clipped corner (1,1)"
-    )
-    check(
-      boxPath.contains(CGPoint(x: 60, y: 40)),
-      "rounded SceneBox clip mask must include interior (60,40)"
+      box.layer.mask == nil && box.layer.masksToBounds && box.layer.cornerRadius == 20,
+      "rounded SceneBox kept a shape mask or lost its bounds clip"
     )
     check(
       box.hitTest(CGPoint(x: 1, y: 1), with: nil) == nil,
@@ -223,6 +373,35 @@ struct StyleCornerClipMain {
       box.hitTest(CGPoint(x: 60, y: 40), with: nil) === childBtn,
       "hitTest inside rounded SceneBox interior must hit child control"
     )
+    let window = UIWindow(frame: host.bounds)
+    window.addSubview(host)
+    window.isHidden = false
+    defer { window.isHidden = true }
+    let sample = UIView(frame: CGRect(x: 0, y: 0, width: 2, height: 2))
+    box.addSubview(sample)
+    check(visibleCentre(sample) == nil, "visible centre escaped the rounded corner")
+    sample.center = CGPoint(x: 60, y: 40)
+    check(visibleCentre(sample) != nil, "interior centre lost")
+    let cover = CALayer()
+    cover.frame = sample.frame
+    cover.backgroundColor = UIColor.black.cgColor
+    box.layer.addSublayer(cover)
+    check(visibleCentre(sample) == nil, "later sibling left the centre visible")
+    cover.zPosition = -1
+    check(visibleCentre(sample) != nil, "lower sibling hid the centre")
+    box.layer.insertSublayer(cover, below: sample.layer)
+    cover.zPosition = 1
+    check(visibleCentre(sample) == nil, "higher sibling left the centre visible")
+    cover.removeFromSuperlayer()
+    s.clips[2]?.width = 84
+    host.style(2)
+    sample.center = CGPoint(x: 100, y: 40)
+    check(visibleCentre(sample) == nil, "shape mask let the centre through")
+    s.clips[2] = nil
+    host.style(2)
+    sample.center = CGPoint(x: 1, y: 1)
+    check(visibleCentre(sample) != nil, "removed clip still hides the corner")
+    sample.removeFromSuperview()
 
     // A link around an image also receives its clip before its frame.
     host.views[3] = childBtn
@@ -274,18 +453,27 @@ final class SceneContent: UIView {
 struct ExactSceneChrome {
   var node: UInt32 = 7
   var scroll: UInt32 = 11
+  var header: UInt32 = 8
   var bar: UInt32 = 1
   var mode: UInt32 = 0
-  var large: UInt32 = 1
+  var title_mode: UInt32 = 1
 }
 struct ExactSceneScrollPolicy {}
 struct Revision {
+  struct Header { var whole = 1 }
+  var header = Header()
+  var snapareas: [ExactSceneSnapArea] = []
+  var nodes: [Change] = []
+  var roles: [Change] = []
   var chrome: [ExactSceneChrome] = []
   var clips: [Change] = []
   var paints: [Change] = []
   var scroll_policies: [Change] = []
   var removals: [Removal] = []
-  struct Change { var node: UInt32 }
+  struct Change {
+    var node: UInt32
+    var flags: UInt32 = 0
+  }
   struct Removal {
     var table: UInt32
     var key: UInt64
@@ -370,9 +558,9 @@ extension StyleCornerClipMain {
     host.bar.scroll = 12
     check(place(small) == small, "unselected list moved under the bar")
     host.bar.scroll = 11
-    host.bar.large = 0
+    host.bar.title_mode = 0
     check(place(small) == small, "inline list moved under the bar")
-    host.bar.large = 1
+    host.bar.title_mode = 1
     host.bar.bar = 2
     check(place(small) == small, "hidden bar changed the list frame")
     host.bar.bar = 1
@@ -395,7 +583,99 @@ extension StyleCornerClipMain {
     page.view = parent
     page.modalPresentationStyle = .pageSheet
     check(place(small) == small, "sheet list moved outside the controller safe area")
+    snapshot.list = 11
+    for cover in [false, true] {
+      host.viewportCover = cover
+      check(place(small) == full, "sheet list tracked the collapsed safe top")
+      snapshot.nodes[11]?.frame = frame
+      snapshot.clips[11]?.height = 657
+      parent.top = 153
+      check(place(frame) == full, "sheet list tracked the expanded safe top")
+      snapshot.nodes[11]?.frame = small
+      snapshot.clips[11]?.height = 709
+      parent.top = 101
+      snapshot.policy = ExactSceneScrollPolicy()
+      check(place(small) == small, "sheet ignored the authored scroll policy")
+      snapshot.policy = nil
+    }
+    let box = SceneBox(frame: small)
+    box.tag = 7
+    host.views[7] = box
+    parent.addSubview(box)
+    box.addSubview(scroll)
+    host.entryByNode[7] = 7
+    snapshot.routeChildren = [8, 11]
+    snapshot.nodes[7] = ExactSceneNode(node: 7, flags: 0, frame: small)
+    snapshot.nodes[11]?.frame = box.bounds
+    func mounted(_ extends: Bool, _ reason: String) {
+      let list = CGRect(origin: .zero, size: small.size)
+      box.frame = host.titleBacking(7, parent, small)
+      scroll.frame = host.titleBacking(11, box, list)
+      host.clip(11, scroll)
+      check(box.frame == (extends ? full : small) && scroll.frame == box.bounds, reason)
+      check(!extends || scroll.layer.mask == nil, "sheet retained its short list mask")
+    }
+    mounted(true, "sheet route and its list moved with the title")
+    host.snappedRoute = small
+    snapshot.nodes[7]?.frame.origin.y += 0.01
+    mounted(true, "route and list used different pixel rounding")
+    snapshot.nodes[7]?.frame = small
+    host.snappedRoute = nil
+    snapshot.routeChildren.append(12)
+    mounted(false, "sheet moved a sibling under the bar")
+    snapshot.routeChildren.removeLast()
+    snapshot.policy = ExactSceneScrollPolicy()
+    mounted(false, "sheet extended a list with authored insets")
+    snapshot.policy = nil
+    snapshot.clips[11]?.height = 300
+    mounted(false, "sheet lost a partial list clip")
+    snapshot.clips[11]?.height = 709
+    check(
+      Set(frames(Revision(scroll_policies: [.init(node: 11)]))) == [7, 11],
+      "sheet policy did not move both views")
+    check(
+      Set(frames(Revision(nodes: [.init(node: 7)]))) == [7, 11],
+      "sheet children did not update both views")
+    snapshot.paints[7] = ExactScenePaint(top_left_x: 16)
+    mounted(false, "sheet lost its rounded container")
+    snapshot.paints[7] = nil
+    snapshot.clips[7] = ExactSceneClipRect(width: 390, height: 300)
+    mounted(false, "sheet lost its route clip")
+    snapshot.clips[7] = nil
+    mounted(true, "sheet did not return to native adjustment")
+    check(frames(Revision()).isEmpty, "an idle sheet moved its list")
+    check(
+      Set(frames(Revision(chrome: [ExactSceneChrome(title_mode: 0)]))) == [7, 11],
+      "hiding the large title left an extended route")
+    check(
+      Set(frames(Revision(roles: [.init(node: 11)]))) == [7, 11],
+      "sheet list role missed its route")
+    check(
+      Set(frames(Revision(paints: [.init(node: 7)]))) == [7, 11],
+      "changing route corners missed the list")
     page.modalPresentationStyle = .fullScreen
+    mounted(false, "covered page extended its route twice")
+    host.viewportCover = false
+    mounted(true, "pushed list moved with the title")
+    check(
+      Set(frames(Revision(nodes: [.init(node: 7)]))) == [7, 11],
+      "pushed route did not update the list")
+    check(
+      Set(frames(Revision(nodes: [.init(node: 11, flags: SceneFlag.scrolls)]))) == [7, 11],
+      "resized list did not update the pushed route")
+    check(
+      Set(frames(Revision(scroll_policies: [.init(node: 11)]))) == [7, 11],
+      "pushed policy left the route behind")
+    check(frames(Revision(nodes: [.init(node: 12)])).isEmpty, "unrelated row moved the route")
+    snapshot.routeChildren.append(12)
+    mounted(false, "pushed list moved a sibling under the bar")
+    snapshot.routeChildren.removeLast()
+    host.viewportCover = true
+    parent.addSubview(scroll)
+    snapshot.nodes[11]?.frame = small
+    check(place(small) == small, "covered full screen list extended twice")
+    host.viewportCover = false
+    snapshot.list = nil
     check(place(small) == full, "full screen list stopped below the large title")
     parent.top = 60
     check(place(small) == small, "authored gap was removed")

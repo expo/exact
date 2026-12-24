@@ -39,7 +39,10 @@ struct ExactSceneNode {
   var frame: CGRect
 }
 
+enum SceneRole { case none, listitem }
 final class Snapshot {
+  var windowed = false
+  func role(_ id: UInt32) -> SceneRole { id == 11 ? .listitem : .none }
   var raw: Snapshot { self }
   let visit = UInt64.max - 7
   var path = "/one"
@@ -52,7 +55,8 @@ final class Snapshot {
     switch id {
     case 9:
       reads += 1
-      return [8]
+      return windowed ? [12, 11] : [8]
+    case 11: return [8]
     case 8: return [1]
     case 1: return rows
     case 2: return arrow ? [7, 5] : [5]
@@ -176,8 +180,34 @@ final class SessionView: UIView {
     scene.marks = [:]
     painter.apply(host, scene, [1, 2, 3], [])
     precondition(fill.sublayers?.isEmpty != false)
+    host.snapshot = scene
+    var paint = ExactScenePaint()
+    precondition(groupedColours(host, 1, paint).0 == nil)
+    precondition(groupedSheetGround(host, 1) == nil)
+    scene.marks[1] = 32
+    let content = UIView()
+    content.backgroundColor = groupedSheetGround(host, 1)
+    for style in [UIUserInterfaceStyle.light, .dark] {
+      for level in [UIUserInterfaceLevel.base, .elevated] {
+        let traits = UITraitCollection(traitsFrom: [
+          UITraitCollection(userInterfaceStyle: style),
+          UITraitCollection(userInterfaceLevel: level),
+        ])
+        precondition(
+          content.backgroundColor?.resolvedColor(with: traits)
+            == UIColor.systemGroupedBackground.resolvedColor(with: traits))
+      }
+    }
+    let (ground, none) = groupedColours(host, 1, paint)
+    precondition(ground == .systemGroupedBackground && none == nil)
+    scene.marks[1] = 64 | 128
+    precondition(groupedSheetGround(host, 1) == nil)
+    let (surface, edge) = groupedColours(host, 1, paint)
+    precondition(surface == .secondarySystemGroupedBackground && edge == .separator)
+    paint.background_light = 0
+    paint.background_dark = 0
+    precondition(groupedColours(host, 1, paint).0 == nil)
     if #available(iOS 26.0, *) {
-      host.snapshot = scene
       scene.nodes[5]?.kind = SceneKind.image.rawValue
       scene.arrow = true
       scene.sourceKind = 2
@@ -224,6 +254,11 @@ final class SessionView: UIView {
       precondition(host.backgrounds == [1: 1, 9: 1, 10: 1])
       precondition(!host.views[5]!.isHidden && fill.sublayers?.count == 1)
 
+      scene.windowed = true
+      refreshSidebar(host, primary, detail, force: true)
+      precondition(second.accessibilityTraits.contains(.selected) && host.views[5]!.isHidden)
+      refreshSidebar(host, primary, nil, force: false)
+
       // A single-row card has no separator layer. The view still needs a live system color.
       scene.rows = [2]
       host.layers[1] = nil
@@ -239,6 +274,9 @@ final class SessionView: UIView {
       host.style(1)
       precondition(card.subviews.first?.backgroundColor == .secondarySystemGroupedBackground)
       precondition(card.subviews.first === cardPlate && card.subviews.count == 1)
+      scene.windowed = false
+      refreshInspectorCards(host, 9, force: true)
+      precondition(card.subviews.first === cardPlate)
       let attachedReads = scene.reads
       refreshInspectorCards(host, 9)
       painter.apply(host, scene, [9], [10])

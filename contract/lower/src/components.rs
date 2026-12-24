@@ -4,7 +4,7 @@
 //! declares `component_defs`, lowers their bodies under component-local name tables, and
 //! emits `component_uses` and `component_slots` rows.
 
-use crate::{err, LowerError, Lowerer};
+use crate::{err, fieldset, LowerError, Lowerer, Ref, Ty};
 use contract_syntax::{Attr, Component, Expr, Node, Span};
 use exact_plan::{
     ActionsId, ActionsRange, ArgsRange, ArmsId, ComponentDefsId, ComponentSlotsRow,
@@ -51,6 +51,7 @@ pub(crate) struct CompiledDef<'a> {
     pub(crate) arm: ArmsId,
     pub(crate) instance: u32,
     pub(crate) context: ContextKey,
+    group: Option<DerivesId>,
     props: Vec<Option<DerivesId>>,
     /// Action placeholders in the same order as the value inputs.
     action_props: Vec<Option<ActionsId>>,
@@ -238,6 +239,8 @@ impl<'a> Lowerer<'a> {
             .skip(1)
             .map(|(ci, c)| (c.name.as_str(), (ci, c)))
             .collect();
+        let grouped =
+            crate::components_frames::grouped_calls(self.root, &comp_by_name, self.cx.native_scene);
         let mut roots = BTreeMap::new();
         for (name, context) in defs.keys() {
             let Some(&(ci, c)) = comp_by_name.get(name.as_str()) else {
@@ -273,6 +276,16 @@ impl<'a> Lowerer<'a> {
                 };
                 props.push(id);
             }
+            let group = if grouped.contains(name.as_str()) {
+                let ty = self.ty_id(&Ty::Bool)?;
+                let id = self
+                    .b
+                    .derive(&format!("{def_name}::{}", fieldset::GROUP), ty, unit);
+                self.b.set_derive_unsettled(id, Some(arm));
+                Some(id)
+            } else {
+                None
+            };
             let range = DerivesRange {
                 start,
                 len: self.b.plan().derives.len() as u32 - start,
@@ -334,7 +347,7 @@ impl<'a> Lowerer<'a> {
                             .map(|idx| slots[idx])
                     })
                     .collect();
-                self.local_write(&a.body, &mut writes);
+                self.local_write(a, instance, &mut writes);
                 writes.sort_unstable_by_key(|s| s.0);
                 writes.dedup();
                 let action_name = format!("{def_name}::{}", a.name);
@@ -391,6 +404,7 @@ impl<'a> Lowerer<'a> {
                     arm,
                     instance,
                     context: *context,
+                    group,
                     props,
                     action_props,
                     slots,
@@ -485,6 +499,11 @@ impl<'a> Lowerer<'a> {
                 self.b.set_derive_unsettled(id, Some(def.arm));
                 self.derives[di] = id;
             }
+            if let Some(group) = def.group {
+                let i = self.derives.len() as u32;
+                self.derives.push(group);
+                scope.push(vec![(fieldset::GROUP.into(), Ref::Derive(i), Ty::Bool)]);
+            }
             self.components.active_def = Some(def.id);
             (self.menu_parent, self.button_context) = (
                 def.context
@@ -523,6 +542,10 @@ impl<'a> Lowerer<'a> {
                 inner.push(params);
                 self.action_body(def.local_actions[ai], &a.body, &inner)?;
             }
+            if !c.tasks.is_empty() {
+                self.def_timers(def.id, &c.tasks, &scope)
+                    .map_err(|mut errors| errors.remove(0))?;
+            }
             let mut view = std::borrow::Cow::Borrowed(c.view.as_slice());
             if def.context.a11y_merged {
                 crate::a11y_merge::mark_merged_view(view.to_mut(), c.span)?;
@@ -532,7 +555,7 @@ impl<'a> Lowerer<'a> {
                     for ((name, _), child) in &self.components.defs {
                         if !child.framed && !templates.contains_key(name) {
                             if let Ok(template) =
-                                crate::a11y_merge::component_template(child.component)
+                                crate::a11y_merge::component_template(self.file, child.component)
                             {
                                 templates.insert(name.clone(), template);
                             }
@@ -544,6 +567,7 @@ impl<'a> Lowerer<'a> {
                     .map_err(|mut errs| errs.remove(0))?;
             }
             let outer_arm_owners = std::mem::take(&mut self.sharing.svg_arm_owners);
+            let view = self.scene_view(&view);
             self.nodes(&view, None, Some(def.arm), &scope, 0, None)?;
             self.sharing.svg_arm_owners = outer_arm_owners;
             self.swap_mappings(&mut tables);
@@ -613,6 +637,7 @@ impl<'a> Lowerer<'a> {
                 span,
             );
         };
+        let grouped = def.group.is_some();
         let (id, component, props, action_props) = (
             def.id,
             def.component,
@@ -632,6 +657,10 @@ impl<'a> Lowerer<'a> {
                 );
             };
             codes.push(self.expr_code(&arg.value, scope, locals)?);
+        }
+        if grouped {
+            let group = fieldset::condition(scope, span).unwrap_or(Expr::Bool(false, span));
+            codes.push(self.expr_code(&group, scope, locals)?);
         }
         let use_id = self.b.component_use(
             ComponentUsesRow {

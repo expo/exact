@@ -1,4 +1,4 @@
-use super::{swift_hooks::swift as link_or, SwiftFiles};
+use super::{swift as link_or, SwiftFiles};
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug)]
@@ -16,7 +16,9 @@ pub struct LinkSelection {
     pub companion: bool,
     pub accessible: bool,
     pub navigation: bool,
-    pub dialog_sheet: bool,
+    pub back_history: bool,
+    pub live_routes: bool,
+    pub dialog_owner: bool,
     pub core_in_app: bool,
     pub styled: bool,
     pub worker: bool,
@@ -47,7 +49,7 @@ impl CapturedInputs {
             || exact_core_link::plan_uses_refresh(plan)
             || plan.handlers.iter().any(|h| match h.event {
                 Press | Input | Change | Key | Keycapture | Hover | Submit => true,
-                Scrolldragstart | Load | Error | Message => true,
+                Intersect | Scrolldragstart | Load | Error | Message => true,
                 event => super::swift_hooks::is_gesture_commit(event),
             });
         (clock || shown || scroll || companion).then_some(Self { clock, shown })
@@ -63,12 +65,13 @@ impl CapturedInputs {
         );
     }
 
-    fn input_prefix(self, worker: bool) -> &'static str {
-        link_or(worker, "exact_worker_", self.prefix())
+    pub fn session_prefix(captured: Option<Self>, worker: bool) -> &'static str {
+        let direct = captured.map_or("exact_session_", Self::prefix);
+        super::swift(worker, "exact_worker_", direct)
     }
 
     pub fn emit_identifiers(self, header: &mut String, swift: &mut String, worker: bool) {
-        let symbol = format!("{}identifiers", self.input_prefix(worker));
+        let symbol = format!("{}identifiers", Self::session_prefix(Some(self), worker));
         *header += &format!(
             "ExactIdentifierCursor *{symbol}(void *, ExactIdentifierCursor *, void *, ExactIdentifierReceive);\n"
         );
@@ -77,23 +80,24 @@ impl CapturedInputs {
 
     pub fn emit(self, header: &mut String, swift: &mut String, links: LinkSelection) {
         // Each entry pairs its Swift namespace with the C prefix that implements it.
-        let session = ("session", self.input_prefix(links.worker));
+        let session = ("session", Self::session_prefix(Some(self), links.worker));
         let images = ("images", Self::publisher(true));
         let publishes_images = links.companion && !links.worker;
         let publisher = ("session", link_or(publishes_images, images.1, session.1));
         let navigation = links.navigation;
-        let controller = navigation || links.dialog_sheet;
+        let controller = navigation || links.dialog_owner;
         let inspect = links.inspect || links.development;
         // Workers accept posted input. Viewport and decision queries are synchronous.
         let posted = links.native && self.shown;
         let direct = links.native && !links.worker;
+        let live_routes = direct && links.live_routes;
         let bytes_in = "void *, const uint8_t *, size_t";
         let length_out = "void *, size_t *";
         let ack = "void *, const ExactSceneAcknowledgement *";
         let geometry = "void *, size_t *, ExactContentOwnerId *";
         let scroll = |output: &str| format!("void *, uint64_t, uint32_t, {output} *");
         let owner = "void *, ExactContentOwnerId, const ExactOwnerSample *";
-        let controller_args = format!("{owner}, float, float, const float *");
+        let controller_args = format!("{owner}, ExactControllerMargins, const float *");
         let regions = format!("{controller_args}, const ExactLayoutRegions *");
         let create = super::swift_hooks::in_app_constructor(links.styled);
         let (measure, _) = super::swift_hooks::measurement(links.styled);
@@ -105,18 +109,21 @@ impl CapturedInputs {
             (true, session, "open", "bool", bytes_in),
             (true, session, "resize", "bool", "void *, float, float, float"),
             (true, session, "back", "bool", "void *"),
+            (links.back_history, publisher, "traverse", "bool", "void *, ExactSceneAcknowledgement, uint32_t, uint64_t, uint64_t"),
             (true, session, "dismiss_modal", "bool", "void *, uint64_t, uint32_t"),
             (navigation, session, "set_webpage_origin", "void", bytes_in),
             (navigation, session, "set_dual_screen", "void", "void *, bool"),
             (navigation, session, "set_fold_geometry", "void", "void *, bool, uint32_t, uint32_t"),
+            (navigation && direct, session, "set_search_selection", "int32_t", "void *, uint64_t, ExactContentOwnerId, bool"),
             (navigation, session, "attach_inspector", "int32_t", "void *, uint64_t, ExactContentOwnerId, bool"),
             (navigation, session, "set_sheet_interaction", "int32_t", "void *, uint64_t, ExactContentOwnerId, bool"),
-            (controller, session, "update_owner", "int32_t", owner),
-            (navigation, session, "update_owner_with_keyboard", "int32_t", &format!("{owner}, float")),
-            (controller, session, "update_controller", "int32_t", &controller_args),
+            (controller, publisher, "update_owner", "int32_t", owner),
+            (navigation, publisher, "update_owner_with_keyboard", "int32_t", &format!("{owner}, float")),
+            (controller, publisher, "update_controller", "int32_t", &controller_args),
             (navigation, session, "set_modal_bounds", "int32_t", "void *, uint32_t, float, float"),
-            (controller && links.native, session, "update_controller_chain", "int32_t", &format!("{regions}, const ExactNativeBand *, size_t")),
-            (controller && links.native, session, "update_controller_regions", "int32_t", &regions),
+            (controller && links.native, publisher, "update_controller_native", "int32_t", &format!("{regions}, const ExactNativeBand *, size_t, const ExactReservedRegions *")),
+            (controller && links.native, publisher, "update_controller_chain", "int32_t", &format!("{regions}, const ExactNativeBand *, size_t")),
+            (controller && links.native, publisher, "update_controller_regions", "int32_t", &regions),
             (navigation, session, "target_id", "const uint8_t *", length_out),
             (navigation, session, "sync_auth_fence", "bool", "void *"),
             (navigation, session, "take_window_intent", "uint32_t", "void *, const uint8_t **, size_t *, const uint8_t **, size_t *, bool *, uint64_t *"),
@@ -140,13 +147,14 @@ impl CapturedInputs {
             (links.reports, session, "take_renewed", "void", "void *, void *, void (*)(void *, uint32_t)"),
             (posted, publisher, "native", "bool", "void *, const ExactSceneTarget *, const ExactShownIdentity *, uint32_t, uint64_t, const uint8_t *, size_t, bool *"),
             (direct, session, "native_decision", "bool", "void *, ExactSceneNativeDecision *"),
-            (direct, session, "resize_with_insets", "int32_t", "void *, float, float, float, ExactSafeAreaInsets"),
-            (direct, session, "resize_with_sample", "int32_t", "void *, const ExactViewportSample *"),
-            (direct, session, "keyboard_settled", "int32_t", "void *, float"),
+            (direct, publisher, "resize_with_insets", "int32_t", "void *, float, float, float, ExactSafeAreaInsets"),
+            (direct, publisher, "resize_with_sample", "int32_t", "void *, const ExactViewportSample *"),
+            (direct, publisher, "keyboard_settled", "int32_t", "void *, float"),
             (direct, session, "update_view_geometry", "int32_t", "void *, uint64_t, ExactContentOwnerId, const ExactLayoutRegions *, const ExactSafeAreaInsets *"),
             (direct, session, "update_scroll_geometry", "int32_t", "void *, uint64_t, ExactContentOwnerId, const ExactScrollMeasurement *"),
-            (direct, session, "resize_placed", "int32_t", "void *, const ExactViewportSample *, float"),
-            (direct, session, "resize_placed_chain", "int32_t", "void *, const ExactViewportSample *, float, const ExactNativeBand *, size_t"),
+            (direct, publisher, "resize_placed", "int32_t", "void *, const ExactViewportSample *, float"),
+            (direct, publisher, "resize_native", "int32_t", "void *, const ExactViewportSample *, float, const ExactNativeBand *, size_t, const ExactReservedRegions *"),
+            (direct, publisher, "resize_placed_chain", "int32_t", "void *, const ExactViewportSample *, float, const ExactNativeBand *, size_t"),
             (direct, session, "column_rects", "size_t", "void *, ExactColumnRect *, size_t"),
             (direct, session, "next_view_geometry", "uint8_t", geometry),
             (direct, session, "next_scroll_sample", "int32_t", "void *, size_t *, ExactContentOwnerId *, uint8_t *, ExactScrollMeasurement *"),
@@ -154,9 +162,9 @@ impl CapturedInputs {
             (direct, session, "scroll_padding", "bool", &scroll("ExactSafeAreaInsets")),
             (direct, session, "scroll_clearance", "bool", &scroll("ExactScrollClearance")),
             (direct, session, "navigation_clearance", "bool", &scroll("ExactNavigationClearance")),
-            (direct && navigation, session, "inset_readers", "ExactInsetReaders", "void *"),
-            (direct && navigation, session, "sheet_preferences", "void", "void *, void *, void (*)(void *, uint32_t, bool), void (*)(void *, uint32_t, bool, const bool *, const bool *, size_t)"),
-            (direct && navigation, session, "route_stops", "void", "void *, void *, void (*)(void *, uint32_t, size_t, const char *, double)"),
+            (live_routes, session, "inset_readers", "ExactInsetReaders", "void *"),
+            (live_routes, session, "sheet_preferences", "void", "void *, void *, void (*)(void *, uint32_t, bool, double), void (*)(void *, uint32_t, bool, const bool *, const bool *, size_t)"),
+            (live_routes, session, "route_stops", "void", "void *, void *, void (*)(void *, uint32_t, size_t, const char *, double)"),
             (direct, session, "reads_native_hierarchy", "bool", "void *, bool"),
             (direct, session, "viewport_cover", "bool", "void *"),
             (direct, session, "viewport_layout_pass", "uint64_t", "void *"),
@@ -206,9 +214,7 @@ impl DialogEntries {
         resident: bool,
         companion: bool,
     ) -> Option<Self> {
-        if canvas {
-            return None;
-        }
+        return_if!(canvas => None);
         // The resident executable is shared by stamped plans. Its constructor selects
         // the carrier from the delivered plan before the first open.
         let commands = resident || exact_core_plan::dialog_commands_required(plan);
@@ -247,12 +253,25 @@ pub(super) struct FieldEntries {
     pub selected: Option<CapturedInputs>,
     pub companion: bool,
     pub submit: bool,
+    pub prompt_return: bool,
     pub completion: bool,
     pub commands: bool,
     pub autofocus: bool,
     pub image_queue_probe: bool,
     pub secure: bool,
     pub shown: bool,
+}
+
+pub(super) fn add_composition_sources(
+    sources: &mut Vec<PathBuf>,
+    plan: &exact_plan::Plan,
+    reloadable: bool,
+) -> bool {
+    let marked = reloadable || crate::selection::marked_input(plan);
+    let end = reloadable || crate::selection::composition_end(plan);
+    sources.swift(marked, "swift/MarkedInput");
+    sources.swift(end, "swift/CompositionEnd");
+    marked || end
 }
 
 pub(super) fn add_event_sources(
@@ -285,17 +304,30 @@ impl super::swift_hooks::SwiftHooks {
             header && self.field && self.window_host && !self.worker_engine && !self.canvas;
         let detail = self.header_search && self.owner.search_detail;
         let search_insets = self.search_field && self.padded_fields;
-        sources.swift(self.owner.inspector && self.window_host, "swift/Inspector");
-        sources.swift(self.header_search, "swift/HeaderSearch");
-        sources.swift(self.header_search, "swift/SearchFont");
-        sources.swift(detail, "swift/SearchResults");
-        sources.swift(keyboard, "swift/KeyboardHost");
+        let resize = self.resizable_split();
+        sources.swift(
+            self.window_host && (self.owner.inspector || resize),
+            "panes/Inspector",
+        );
+        sources.swift(resize, "panes/SplitResize");
+        sources.swift(self.header_search, "search/HeaderSearch");
+        sources.swift(self.header_search, "search/SearchFont");
+        let controls = self.owner.search_controls || self.owner.reloadable;
+        let scopes = controls && self.select_control;
+        sources.swift(controls && self.header_search, "controls/SearchControls");
+        sources.swift(scopes, "scene/SearchOptions");
+        sources.swift(scopes && self.header_search, "controls/HeaderScopes");
+        sources.swift(scopes, "controls/SearchSegments");
+        sources.swift(detail, "search/SearchResults");
+        sources.swift(keyboard, "keyboard/KeyboardHost");
         sources.swift(self.textarea, "swift/TextArea");
+        sources.swift(self.decoration_checks, "tool/tests/fields/DecorationChecks");
+        sources.swift(self.field_decorations, "controls/DecoratedTextArea");
         sources.swift(self.growing_textarea, "swift/GrowingTextArea");
-        sources.swift(self.textarea_selection, "swift/TextAreaSelection");
+        sources.swift(self.field_selection, "swift/TextAreaSelection");
         sources.swift(self.padded_fields, "swift/InsetTextField");
-        sources.swift(self.search_field, "swift/SearchField");
-        sources.swift(search_insets, "swift/InsetSearchTextField");
+        sources.swift(self.search_field, "search/SearchField");
+        sources.swift(search_insets, "search/InsetSearchTextField");
     }
 }
 
@@ -345,10 +377,15 @@ pub(super) fn emit_field_entries(
     let post = link_or(fields.canvas, "exact_canvas_post_", prefix);
     let capture = (fields.secure && fields.shown).then_some(post);
     emit_field_capture(header, swift, fields.shown, capture, fields.submit);
-    if fields.completion && !fields.canvas && !fields.companion {
+    let completion = fields.completion && !fields.canvas && !fields.companion;
+    sources.swift(fields.prompt_return, "controls/PromptReturn");
+    sources.swift(
+        !fields.submit && (completion || fields.prompt_return),
+        "controls/FieldCompletionReturn",
+    );
+    if completion {
         assert!(fields.shown);
         sources.push(root.join("apple/swift/FieldCompletion.swift"));
-        sources.swift(!fields.submit, "swift/FieldCompletionReturn");
         let clock = fields.selected.is_some_and(|inputs| inputs.clock);
         emit_field_completion_entries(header, swift, clock);
     }
@@ -461,9 +498,7 @@ extension SessionView {
 "
     };
     emit_unposted_field_capture(swift, secure && submit);
-    if !shown {
-        return;
-    }
+    return_if!(!shown);
     *swift += "@inline(__always) func postFieldText(
   _ session: UnsafeMutableRawPointer, _ target: UnsafePointer<ExactSceneTarget>,
   _ identity: OpaquePointer, _ bytes: UnsafePointer<UInt8>?, _ count: Int,
@@ -520,44 +555,38 @@ extension SessionView {
     };
 }
 
-pub(super) fn emit_installers(
+pub fn emit_installers(
     header: &mut String,
     swift: &mut String,
-    canvas: bool,
+    prefix: &str,
     resident: bool,
-    selected: [bool; 5],
+    [field, submit, keys, hover, gesture]: [bool; 5],
 ) {
-    if !selected.contains(&true) {
-        *swift += "@inline(__always) func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool { true }\n";
-        return;
+    let mut calls = Vec::new();
+    for hook in super::selected([
+        (field, "field_policy"),
+        (submit, "field_submit"),
+        (keys, "key_receiver"),
+        (hover, "hover_receiver"),
+        (gesture, "gesture_receiver"),
+    ]) {
+        let symbol = format!("{prefix}install_{hook}");
+        *header += &format!("bool {symbol}(void *);\n");
+        let install = format!("{symbol}(session)");
+        calls.push(if resident && hook == "field_submit" {
+            format!("((((try? loadBundledPlan()).map {{ $0.withUnsafeBytes {{ exact_session_plan_flags($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }} }} ?? 0) & 32) == 0 || {install})")
+        } else {
+            install
+        });
     }
-    let prefix = link_or(canvas, "exact_canvas_", "exact_clock_shown_");
-    let calls = selected
-        .into_iter()
-        .zip([
-            "install_field_policy",
-            "install_field_submit",
-            "install_key_receiver",
-            "install_hover_receiver",
-            "install_gesture_receiver",
-        ])
-        .filter(|(selected, _)| *selected)
-        .map(|(_, name)| {
-            *header += &format!("bool {prefix}{name}(void *);\n");
-            let install = format!("{prefix}{name}(session)");
-            if resident && name == "install_field_submit" {
-                format!(
-                    "((((try? loadBundledPlan()).map {{ $0.withUnsafeBytes {{ exact_session_plan_flags($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }} }} ?? 0) & 32) == 0 || {install})",
-                )
-            } else {
-                install
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" && ");
-    *swift += &format!(
-        "func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool {{ {calls} }}\n"
-    );
+    if calls.is_empty() {
+        *swift += "@inline(__always) func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool { true }\n";
+    } else {
+        let calls = calls.join(" && ");
+        *swift += &format!(
+            "func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool {{ {calls} }}\n"
+        );
+    }
 }
 
 // Compile the same flags and select the same piece as the link. The companion cases
@@ -572,20 +601,15 @@ pub(super) fn check_clock(
         args.windows(2)
             .any(|pair| pair[0] == "-D" && pair[1] == flag)
     };
-    if defines("CLOCK") != clock
+    reject_if!(defines("CLOCK") != clock
         || defines("CAPTURED_CLOCK") != clock
         || capture.is_some_and(|capture| capture.clock != clock)
         || match archive {
             "image_reports" => false,
             "images" | "inputs" | "vectors" => !clock,
             _ => clock,
-        }
-    {
-        return Err(format!(
-            "Swift clock and {archive} archive disagree with the plan clock selection"
-        )
-        .into());
-    }
+        } =>
+        "Swift clock and {archive} archive disagree with the plan clock selection");
     Ok(())
 }
 

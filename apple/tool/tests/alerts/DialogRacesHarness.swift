@@ -1,73 +1,6 @@
 import Foundation
 import UIKit
 
-enum SceneTable: UInt32 {
-  case dialog = 1
-  case dialogpart = 2
-  case invocation = 3
-}
-enum SceneKind: UInt32 {
-  case box = 1
-  case text = 2
-  case button = 3
-  case field = 4
-}
-enum SceneFlag { static let disabled: UInt32 = 1 << 0 }
-enum SceneNativeEvent: UInt32 {
-  case activate = 1
-  case close = 2
-  case requestclose = 3
-}
-
-struct ExactSceneHeader {
-  var session: UInt64 = 1
-  var revision: UInt64 = 1
-  var generation: UInt64 = 1
-}
-struct ExactSceneAcknowledgement {
-  var session: UInt64 = 1
-  var revision: UInt64 = 1
-  var generation: UInt64 = 1
-}
-struct ExactSceneTarget {
-  var revision: UInt64
-  var node: UInt32
-  var generation: UInt32
-}
-struct NativeTarget { var target: ExactSceneTarget }
-struct ExactSceneNode {
-  var node: UInt32
-  var generation: UInt32
-  var kind: UInt32
-  var flags: UInt32
-  var width: Float
-  var height: Float
-}
-struct ExactSceneDialog {
-  var node: UInt32
-  var kind: UInt32
-  var commanded: UInt32
-  var closedby: UInt32
-  var has_detents: UInt32 = 0
-  var grabber: UInt32 = 0
-}
-struct ExactSceneDialogPart {
-  var node: UInt32
-  var owner: UInt32
-  var part: UInt32
-  var style: UInt32
-}
-struct ExactSceneInvocation {
-  var target: UInt32
-  var command: UInt32
-}
-struct ExactSceneNativeDecision {
-  var request: UInt64 = 0
-  var node: UInt32 = 0
-  var generation: UInt32 = 0
-  var allowed: UInt32 = 0
-}
-
 func exact_snapshot_side_text(
   _ raw: UnsafeRawPointer?, _ table: UInt32, _ id: UInt64, _ count: UnsafeMutablePointer<Int>?
 ) -> UnsafePointer<UInt8>? {
@@ -151,6 +84,7 @@ final class Snapshot {
     case .dialog: return dialogs[id] as? T
     case .dialogpart: return parts[id] as? T
     case .invocation: return invocations[id] as? T
+    case .paint, .paintorder: return nil
     }
   }
 }
@@ -161,6 +95,7 @@ final class SessionView: UIView {
   var views: [UInt32: UIView] = [:]
   var departingLayers = Set<CALayer>()
   var events: [(UInt32, SceneNativeEvent)] = []
+  var lastClose: ExactSceneTarget?
   lazy var dialogues = DialogHost(self)
   func worked(_ kind: String, _ id: UInt32) {}
   func refuse(_ msg: String) {}
@@ -168,36 +103,20 @@ final class SessionView: UIView {
     _ input: NativeTarget, _ kind: SceneNativeEvent, request: UInt64 = 0, value: String = "",
     reportError: Bool = true
   ) -> Bool {
+    if kind == .close { lastClose = input.target }
     events.append((input.target.node, kind))
     return true
   }
 }
 
 extension DialogHost {
+  func installDefault(
+    _ part: ExactSceneDialogPart, _ action: UIAlertAction, on alert: UIAlertController
+  ) {}
   func allowsRetiredAlertHandler() -> Bool { false }
   func auditDialogDetached(_ host: SessionView) {}
   func auditDialogInnerCover(_ content: SceneContent) {}
   func auditDialogFocus(_ phase: String, _ labels: [String]) {}
-}
-
-final class GuardedPresenterVC: UIViewController {
-  var dismissCalledDuringPresent = 0
-  override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
-    var cur = presentedViewController
-    var childPresenting = false
-    while let vc = cur {
-      if vc.isBeingPresented {
-        childPresenting = true
-        break
-      }
-      cur = vc.presentedViewController
-    }
-    if isBeingPresented || childPresenting {
-      dismissCalledDuringPresent += 1
-      return
-    }
-    super.dismiss(animated: flag, completion: completion)
-  }
 }
 
 @main
@@ -259,20 +178,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func check(_ cond: Bool, _ msg: String) {
       if !cond { failures.append(msg) }
     }
-    func waitUntil(timeoutMs: UInt64 = 2500, _ predicate: () -> Bool) async -> Bool {
-      let deadline = Date(timeIntervalSinceNow: Double(timeoutMs) / 1000.0)
-      while !predicate() && Date() < deadline {
-        try? await Task.sleep(nanoseconds: 10_000_000)
-      }
-      return predicate()
-    }
-    func drain() async {
-      for _ in 0..<3 {
-        await withCheckedContinuation { cont in
-          DispatchQueue.main.async { cont.resume() }
-        }
-      }
-    }
 
     let s = host.snapshot!
     let d = host.dialogues
@@ -320,10 +225,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         _ = d.acknowledge(host.session!, &ack)
         await waitShown(60)
         let pop = d.controllers[60]?.popoverPresentationController
+        let matched =
+          node == 0
+          ? (pop?.sourceItem == nil && pop?.sourceView === host && pop?.sourceRect == frame)
+          : (pop?.sourceItem === host.views[node] && pop?.sourceView == nil)
         check(
-          rootVC.presentedViewController === d.controllers[60] && pop?.sourceView === host
-            && pop?.sourceRect == frame,
-          "Expected source \(node) at \(frame), got \(String(describing: pop?.sourceRect))"
+          rootVC.presentedViewController === d.controllers[60] && matched,
+          "Expected source \(node) at \(frame), got item=\(String(describing: pop?.sourceItem)) rect=\(String(describing: pop?.sourceRect))"
         )
         bridge.popovers = [(60, 5, 1, 0, 0)]
         _ = d.acknowledge(host.session!, &ack)
@@ -1102,6 +1010,68 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       await clearRoot()
     }
 
+    if shouldRun("cancelled_dismissal") {
+      for operation in ["close", "dispose", "retire", "retire then dispose"] {
+        registerSheet(21)
+        d.refresh(replaced: [], animated: false)
+        d.show(21, animated: false)
+        await waitShown(21)
+        guard let sheet = d.controllers[21] else {
+          check(false, "cancelled_dismissal: missing sheet")
+          break
+        }
+        host.events.removeAll()
+        let entered = await cancelSwipe(sheet) {
+          switch operation {
+          case "close": d.close(21)
+          case "dispose": d.dispose()
+          default:
+            s.all.removeAll { $0 == 21 }
+            d.refresh(replaced: [], animated: true)
+            if operation == "retire then dispose" { d.dispose() }
+          }
+        }
+        check(entered, "the sheet never began an interactive dismissal")
+        let removed = await waitUntil(timeoutMs: 3000) {
+          sheet.presentingViewController == nil && rootVC.presentedViewController == nil
+        }
+        check(removed, "cancelling a swipe kept the sheet on screen after \(operation)")
+        let closed = host.events.filter { $0.1 == .close }.map(\.0)
+        check(closed == (operation == "dispose" ? [] : [21]), "\(operation) sent \(closed)")
+        await clearRoot()
+      }
+    }
+
+    if shouldRun("dismiss_covered_sheet") {
+      for operation in ["close", "close without animation", "dispose"] {
+        registerSheet(21)
+        d.refresh(replaced: [], animated: false)
+        d.show(21, animated: false)
+        await waitShown(21)
+        let cover = UIViewController()
+        cover.modalPresentationStyle = .fullScreen
+        d.controllers[21]?.present(cover, animated: false)
+        let covered = await waitUntil {
+          cover.viewIfLoaded?.window != nil && !cover.isBeingPresented
+        }
+        check(covered, "the full-screen child never covered the sheet")
+        host.events.removeAll()
+        switch operation {
+        case "dispose": d.dispose()
+        case "close": d.close(21)
+        default: UIView.performWithoutAnimation { d.close(21) }
+        }
+        let cleared = await waitUntil {
+          rootVC.presentedViewController == nil && cover.presentingViewController == nil
+        }
+        check(cleared, "\(operation) left a covered controller attached")
+        await drain()
+        let closed = host.events.filter { $0.1 == .close }.map(\.0)
+        check(closed == (operation == "dispose" ? [] : [21]), "\(operation) sent \(closed)")
+        await clearRoot()
+      }
+    }
+
     if shouldRun("pending_shows_fifo") {
       // Queueing [41, 42, 43, 44, 45] while 40 is dismissing MUST preserve strict FIFO stack
       // order in both synchronous and animated retries instead of random Dictionary.keys order.
@@ -1448,6 +1418,46 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       )
       s.all.removeAll { $0 == 74 || $0 == 75 }
       d.refresh(replaced: [], animated: false)
+    }
+
+    if shouldRun("posted_close") {
+      let cases: [(rebound: Bool, secondClose: AlertClose?)] = [
+        (false, nil), (true, nil), (false, .immediate), (false, .afterPostedTurn),
+      ]
+      for (rebound, secondClose) in cases {
+        let id: UInt32 = 76
+        await presentTriple([id])
+        rootVC.dismiss(animated: false)
+        let closed = await waitUntil { rootVC.presentedViewController == nil }
+        d.close(id, timing: .afterPostedTurn)
+        let revision = s.header.revision
+        s.header.revision += 1
+        if rebound {
+          s.nodes[id]!.generation += 1
+          d.refresh(replaced: [id], animated: false)
+        }
+        d.show(id, animated: false)
+        check(closed && d.presentedChain() == [id], "sheet did not reopen")
+        if let secondClose {
+          UIView.performWithoutAnimation { d.close(id, timing: secondClose) }
+        }
+        await drain()
+        if secondClose != nil {
+          check(
+            host.events.count == 1 && host.lastClose?.revision == s.header.revision,
+            "reopening then closing in one turn delivered a stale Close")
+        } else if !rebound {
+          check(host.events.isEmpty, "delayed close reached reopened sheet")
+        } else {
+          check(
+            host.events.count == 1 && host.lastClose?.node == id
+              && host.lastClose?.generation == 1 && host.lastClose?.revision == revision,
+            "reusing a node lost the original Close target")
+        }
+        d.dispose()
+        s.all.removeAll()
+        await clearRoot()
+      }
     }
 
     _ = window

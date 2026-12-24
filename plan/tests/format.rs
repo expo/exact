@@ -564,6 +564,7 @@ fn host_event_kinds_round_trip_through_the_enum_codec() {
         EventKind::Dragend,
         EventKind::Dragover,
         EventKind::Pancancel,
+        EventKind::Compositionend,
     ] {
         let mut plan = sample();
         plan.handlers[0].event = event;
@@ -684,64 +685,8 @@ fn loading_is_a_validation_pass() {
     ));
 }
 
-#[test]
-fn mutations_require_a_global_option_slot_of_their_result_type() {
-    let mut b = PlanBuilder::new(0xdead_beef, 0x1234);
-    let number = b.primitive(TypeKind::Number);
-    let string = b.primitive(TypeKind::String);
-    let optional_number = b.option(number);
-    let none = b.constant(&Value::NONE);
-    let slot = b.slot("result", optional_number, none);
-    let unit = b.constant(&Value::Unit);
-    let (_, arms) = b.region(RegionKind::Each, None, None, 0, unit, unit, 1);
-    let owner = arms[0];
-    b.mutation("save", slot, number);
-    let valid = b.finish().unwrap();
-
-    let assert_refused = |plan: Plan, error: PlanError| {
-        assert_eq!(plan.validate(), Err(error.clone()));
-        assert_eq!(
-            PlanBuilder::from_plan(plan.clone()).finish(),
-            Err(error.clone()),
-            "the builder gate must enforce the semantic relation"
-        );
-        assert_eq!(
-            Plan::decode(&plan.encode()),
-            Err(error),
-            "the decoder gate must enforce the semantic relation"
-        );
-    };
-
-    let mut wrong_inner = valid.clone();
-    wrong_inner.mutations[0].ty = string;
-    assert_refused(
-        wrong_inner,
-        PlanError::MutationSlotType {
-            mutation: 0,
-            slot: 0,
-        },
-    );
-
-    let mut non_option = valid.clone();
-    non_option.slots[0].ty = number;
-    assert_refused(
-        non_option,
-        PlanError::MutationSlotType {
-            mutation: 0,
-            slot: 0,
-        },
-    );
-
-    let mut row_owned = valid;
-    row_owned.slots[0].owner = Some(owner);
-    assert_refused(
-        row_owned,
-        PlanError::MutationSlotOwned {
-            mutation: 0,
-            slot: 0,
-        },
-    );
-}
+#[path = "format/mutations.rs"]
+mod mutations;
 
 #[test]
 fn value_text_validates_utf8_across_blocks_and_at_the_declared_end() {
@@ -956,11 +901,10 @@ fn a_huge_announced_count_reserves_little_before_it_is_refused() {
 #[test]
 fn a_count_is_bounded_by_max_count_and_the_bytes_left() {
     use exact_plan::bytes::MAX_COUNT;
-    // A pool over 16 MiB, as a large app's code pool is, reads; a count over
-    // `MAX_COUNT` is refused even when the bytes are there.
-    let at = |n: usize| {
-        let mut bytes = (n as u32).to_le_bytes().to_vec();
-        bytes.resize(4 + MAX_COUNT + 1, 0);
+    // Leave enough bytes for every count so only the format limit can reject it.
+    let mut bytes = vec![0; 4 + MAX_COUNT + 1];
+    let mut at = |n: usize| {
+        bytes[..4].copy_from_slice(&(n as u32).to_le_bytes());
         Reader::new(&bytes).count()
     };
     assert_eq!(at((1 << 24) + 1908), Ok((1 << 24) + 1908));
@@ -1259,13 +1203,12 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
     assert_eq!(same, plan);
 }
 
-/// Format 7 uses a core ABI digest, a conditional header and per-table feature
-/// negotiation (LLP 1248 D4). Adding the cancellation event changes the core
-/// digest for all plan readers and writers (LLP 1215.003 D1).
+/// The standard library signatures include `calendarAdd` and `utcOffsetAt`.
+/// All Format 7 readers and writers share this core digest (LLP 1248 D4).
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x9b9df4f7f2bff7fe,
+        FORMAT_DIGEST, 0x33b91dfe9fc713ed,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

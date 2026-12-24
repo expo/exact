@@ -37,13 +37,7 @@ fn run(dir: &Path, words: &[&str]) -> Value {
 }
 
 fn run_seeded(dir: &Path, words: &[&str], seed: Option<&str>) -> Value {
-    let (envelope, _) = checked(dir, words, seed);
-    if words[0] == "verify" && !words.contains(&"--handle") {
-        if let Some(handle) = envelope["result"]["handle"]["handle"].as_str() {
-            return run(dir, &["wait", handle, "--within", "60000"]);
-        }
-    }
-    envelope
+    checked(dir, words, seed).0
 }
 
 fn checked(dir: &Path, words: &[&str], seed: Option<&str>) -> (Value, Value) {
@@ -105,34 +99,35 @@ fn hello_passes_with_its_receipt() {
     assert_eq!(listed(&hello.0), before);
 }
 
-fn ios_app(name: &str) -> Copy {
+fn host_app(name: &str, host: &str) -> Copy {
     let app = Copy::of("tests/apps/unnamed", name);
-    std::fs::write(
-        app.0.join("app.json"),
-        r#"{"app":{"id":"org.example.press","name":"Press"},"host":{"ios":{}}}"#,
-    )
-    .unwrap();
+    let manifest = serde_json::json!({
+        "app": {"id": "org.example.press", "name": "Press"}, "host": {(host): {}}
+    });
+    std::fs::write(app.0.join("app.json"), manifest.to_string()).unwrap();
     app
 }
 
 #[test]
+fn verify_reports_a_style_with_unknown_layout_as_incomplete() {
+    let app = host_app("web-order", "web");
+    let source = "component App:\n  view:\n    text \"Notes\" order=1\n";
+    std::fs::write(app.0.join("app.contract"), source).unwrap();
+    assert_eq!(run_any(&app.0, &["check"])["exit_code"], 0);
+    let receipt = run(&app.0, &["verify"]);
+    assert_eq!(receipt["exit_code"], 1, "{receipt}");
+    assert_eq!(receipt["findings"][0]["id"], "verify.incomplete", "{receipt}");
+    assert!(receipt["findings"][0]["actual"]
+        .as_str()
+        .unwrap()
+        .contains("`order` (app.contract:3)"));
+    assert_eq!(receipt["next"][0]["argv"], serde_json::json!(["exact", "check", "--strict"]));
+    assert!(receipt["result"].get("claims").is_none());
+}
+
+#[test]
 fn verification_walks_selection_styles_without_changing_the_portable_preview() {
-    let app = Copy::of("tests/apps/unnamed", "selection");
-    std::fs::write(
-        app.0.join("app.contract"),
-        r#"component App:
-  state picking = false
-  action flip:
-    picking = !picking
-  view:
-    column(padding=16, user-select="none"):
-      text("Copy me", user-select=(picking ? "text" : "none"))
-      button("Flip", press=flip)
-      column(user-select="all"):
-        text("Block")
-"#,
-    )
-    .unwrap();
+    let app = Copy::of("tests/apps/selection", "selection");
     let verified = run(&app.0, &["verify"]);
     assert_eq!(verified["exit_code"], 0, "{verified}");
     let runtime = fact(&verified, "no-runtime-error");
@@ -143,7 +138,7 @@ fn verification_walks_selection_styles_without_changing_the_portable_preview() {
 
 #[test]
 fn verification_reaches_the_diary_without_changing_preview_admission() {
-    let app = ios_app("native-press");
+    let app = host_app("native-press", "ios");
     std::fs::write(
         app.0.join("app.contract"),
         r#"component Diary:
@@ -182,7 +177,7 @@ fn verification_reaches_the_diary_without_changing_preview_admission() {
 
 #[test]
 fn a_uikit_counterexample_replays_without_offering_portable_preview_commands() {
-    let app = ios_app("native-replay");
+    let app = host_app("native-replay", "ios");
     let source = include_str!("apps/unnamed/app.contract")
         .replace("button press", r#"button -exact-press-haptic="selection" press"#);
     std::fs::write(app.0.join("app.contract"), source).unwrap();
@@ -274,25 +269,25 @@ fn run_any(dir: &Path, words: &[&str]) -> Value {
 
 #[test]
 fn a_false_claim_is_a_finding_with_the_commands_that_replay_it() {
-    let app = Copy::of("tests/apps/unnamed", "unnamed");
+    let app = host_app("mac-selection", "macos");
+    let (before, after) = include_str!("apps/unnamed/app.contract").split_once("button ").unwrap();
+    let source = format!(r#"{before}button user-select="none" {after}"#);
+    std::fs::write(app.0.join("app.contract"), source).unwrap();
+    assert_eq!(run_any(&app.0, &["check"])["exit_code"], 0);
     let envelope = run(&app.0, &["verify", "--depth", "1"]);
     assert_eq!(
         (envelope["verdict"].as_str(), envelope["exit_code"].as_i64()),
         (Some("findings"), Some(1))
     );
     assert_eq!(envelope["findings"][0]["id"], "verify.false");
-    let next: Vec<String> = (envelope["next"].as_array().unwrap().iter())
-        .map(|n| {
-            n["argv"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|a| a.as_str().unwrap())
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .collect();
-    assert_eq!(next, ["exact open /", "exact press clear", "exact explain verify.false"]);
+    let controls = fact(&envelope, "controls");
+    assert_eq!(controls["verdict"], "false", "{controls}");
+    assert_eq!(controls["counterexample"]["inputs"], serde_json::json!(["open /", "press clear"]));
+    let next = envelope["next"].as_array().unwrap();
+    assert_eq!(next.len(), 3, "{next:?}");
+    assert_eq!(next[0]["argv"], serde_json::json!(["exact", "open", "/"]));
+    assert_eq!(next[1]["argv"], serde_json::json!(["exact", "press", "clear"]));
+    assert_eq!(next[2]["argv"], serde_json::json!(["exact", "explain", "verify.false"]));
 }
 
 #[test]
@@ -448,7 +443,8 @@ fn seeded_notes_save_reports_the_wire_body_and_replays_the_two_inputs() {
     let copy = Copy::of("../../apps/notes", "save");
     let shallow = run(&copy.0, &["verify", "--depth", "0"]);
     let authored = shallow["result"]["properties"].as_array().unwrap();
-    assert_eq!(authored.len(), 4);
+    assert_eq!(authored.len(), 5);
+    assert_eq!(authored[4]["fact"], "Only a note marked as pinned shows a pin");
     assert!(authored.iter().all(|p| p["verdict"] == "held"), "{shallow}");
 
     let test = copy.0.join("app.test.contract");
@@ -481,7 +477,7 @@ fn seeded_lost_clear_replays_each_edit_and_reports_the_missing_patch() {
     let app = Copy::of("../../apps/notes", "lost-clear");
     let good = run(&app.0, &["verify"]);
     assert_eq!(
-        good["result"]["verdict"], "incomplete (hostless): 10 held, 0 false, 1 unknown",
+        good["result"]["verdict"], "incomplete (hostless): 11 held, 0 false, 1 unknown",
         "{good:#}"
     );
     assert_eq!(good["result"]["execution"], "zero-defects");
@@ -504,7 +500,7 @@ fn seeded_lost_clear_replays_each_edit_and_reports_the_missing_patch() {
     let envelope = run(&app.0, &["verify"]);
     let properties = envelope["result"]["properties"].as_array().unwrap();
     let verdicts: Vec<_> = properties.iter().map(|p| p["verdict"].as_str().unwrap()).collect();
-    assert_eq!(verdicts, ["held", "held", "false", "held"], "{envelope:#}");
+    assert_eq!(verdicts, ["held", "held", "false", "held", "held"], "{envelope:#}");
     assert_eq!(envelope["exit_code"], 1);
     assert_eq!(envelope["findings"][0]["id"], "verify.false");
     let failed = &properties[2];
@@ -1493,3 +1489,6 @@ test "unmatched"
     assert_eq!(claims[3]["verdict"], "unknown");
     assert_eq!(claims[3]["obligation"], missing[0]);
 }
+
+#[path = "support/enum_properties.rs"]
+mod enum_properties;

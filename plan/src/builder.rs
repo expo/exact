@@ -12,9 +12,15 @@ use crate::{Bytes, Code, Plan, PlanError, StrId};
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
+mod defaults;
+#[cfg(exact_functions)]
+mod functions;
 mod runs;
 mod sheets;
-use runs::Runs;
+mod timers;
+mod visit_inputs;
+#[cfg(exact_time_zones)]
+mod zones;
 
 /// One face of a declared family, as [`PlanBuilder::font_family`] takes it:
 /// `@font-face`'s descriptors (LLP 1019 D2).
@@ -48,9 +54,9 @@ pub struct PlanBuilder {
     /// Equal type rows in insertion order, including a resumed plan's duplicates.
     types_by: HashMap<TypeKey, Vec<TypesId>, BuildHasherDefault<BodyHasher>>,
     types_indexed: usize,
-    /// Equal `args` and `params` runs share one span (see [`Runs`]).
-    args_by: Runs,
-    params_by: Runs,
+    /// Equal `args` and `params` runs share one span (see [`runs::Runs`]).
+    args_by: runs::Runs,
+    params_by: runs::Runs,
 }
 
 /// A `types` row's structure: what makes two rows equal.
@@ -99,6 +105,19 @@ impl Hasher for BodyHasher {
 impl BodyHasher {
     fn mix(&mut self, word: u64) {
         self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+impl Plan {
+    /// Append a type without interning it. A zero maximum leaves the type unbounded.
+    pub fn append_type(&mut self, row: TypesRow, maximum: u32) -> TypesId {
+        let index = self.types.len();
+        if maximum != 0 || !self.list_maxima.is_empty() {
+            self.list_maxima.resize(index, ListMaximaRow { maximum: 0 });
+            self.list_maxima.push(ListMaximaRow { maximum });
+        }
+        self.types.push(row);
+        TypesId(index as u32)
     }
 }
 
@@ -294,25 +313,6 @@ impl PlanBuilder {
         )
     }
 
-    /// A record type with named fields in order.
-    pub fn record(&mut self, name: &str, fields: &[(&str, TypesId)]) -> TypesId {
-        let start = self.plan.fields.len() as u32;
-        for (fname, ty) in fields {
-            let name = self.str(fname);
-            self.plan.fields.push(FieldsRow { name, ty: *ty });
-        }
-        let name = self.str(name);
-        self.push_type(TypesRow {
-            kind: TypeKind::Record,
-            elem: None,
-            fields: FieldsRange {
-                start,
-                len: fields.len() as u32,
-            },
-            name,
-        })
-    }
-
     fn push_type(&mut self, row: TypesRow) -> TypesId {
         self.push_type_with_maximum(row, 0)
     }
@@ -324,19 +324,9 @@ impl PlanBuilder {
         if let Some(rows) = self.types_by.get(&type_key(&row, maximum)) {
             return rows[0];
         }
-        self.plan.types.push(row);
-        if maximum != 0 || !self.plan.list_maxima.is_empty() {
-            self.plan
-                .list_maxima
-                .resize(self.plan.types.len(), ListMaximaRow { maximum: 0 });
-            self.plan
-                .list_maxima
-                .last_mut()
-                .expect("just appended a type")
-                .maximum = maximum;
-        }
+        let id = self.plan.append_type(row, maximum);
         self.index_types();
-        TypesId(self.plan.types.len() as u32 - 1)
+        id
     }
 
     /// Index the `types` rows not indexed yet, each under its structure.
@@ -927,6 +917,17 @@ impl PlanBuilder {
         self.plan.refusals.push(RefusalsRow { source, field });
     }
 
+    /// Keep this HTTP source's answers up to date while a resource reads them.
+    pub fn live(&mut self, source: SourcesId) {
+        #[cfg(exact_live_reads)]
+        self.plan.lives.push(crate::generated::LivesRow { source });
+        #[cfg(not(exact_live_reads))]
+        {
+            let _ = source;
+            unreachable!("this product was built without live reads");
+        }
+    }
+
     /// A source declared in Contract (LLP 1162.001): the runner answers
     /// `source` with one HTTP request. `params` are its parameters' names, in
     /// order; `headers` its request headers as written; `body` is empty,
@@ -1483,11 +1484,6 @@ impl PlanBuilder {
                 ValueAt::Theme(i) => self.plan.theme[i].value = id,
                 ValueAt::Slice(i) => self.plan.theme_slices[i].value = id,
             }
-        }
-        if !self.plan.list_maxima.is_empty() {
-            self.plan
-                .list_maxima
-                .resize(self.plan.types.len(), ListMaximaRow { maximum: 0 });
         }
         self.plan.validate()?;
         Ok(self.plan)

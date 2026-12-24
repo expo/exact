@@ -2,9 +2,11 @@
 struct AppShortcutInput {
   private var next: UInt64 = 0
   private var pending: UInt64?
+  private var focusPending = false
   var hasPendingKey: Bool { pending != nil }
   private enum Input {
     case key(NSEvent)
+    case equivalent(NSEvent)
     case shortcut(UInt32, UInt32)
   }
   private var events: ArraySlice<Input> = []
@@ -16,7 +18,8 @@ struct AppShortcutInput {
     return false
   }
 
-  private mutating func didPost(_ session: UnsafeMutableRawPointer) {
+  private mutating func didPost(_ session: UnsafeMutableRawPointer, focus: Bool = false) {
+    if macFocusEvents { focusPending = focus }
     pending = next
     // During replay there can already be input behind this action.
     if !events.isEmpty { _ = waiting(session) }
@@ -26,6 +29,32 @@ struct AppShortcutInput {
     guard let window = macInputWindow(host) else { return nil }
     if window === host.window { return host.isWindowKey ? window : nil }
     return window === host.routeSheets.front ? window : nil
+  }
+
+  mutating func waitingForFocus(_ session: UnsafeMutableRawPointer) -> Bool {
+    focusPending && waiting(session)
+  }
+
+  // The new owner may not be mounted yet. Preserve AppKit's fallback if the
+  // settled scene has no command for this key.
+  mutating func holdEquivalent(_ event: NSEvent, _ session: UnsafeMutableRawPointer) -> Bool {
+    guard event.type == .keyDown, waitingForFocus(session) else { return false }
+    events.append(.equivalent(event))
+    return true
+  }
+
+  mutating func postFocus(
+    _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot,
+    _ kind: UInt32
+  ) -> Bool {
+    // The last responder change fences both halves of a move. A late acknowledgement
+    // for its blur must not release a shortcut ahead of the new focus.
+    next &+= 1
+    guard postAppNativeEventWithRequest(session, target, kind, next, "", snapshot) else {
+      return false
+    }
+    didPost(session, focus: true)
+    return true
   }
 
   @MainActor mutating func postKey(
@@ -43,7 +72,8 @@ struct AppShortcutInput {
   }
 
   mutating func post(
-    _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot
+    _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot,
+    _ activation: UInt64 = 0
   ) -> Bool {
     guard let authority = snapshot.authority else { return false }
     if waiting(session) {
@@ -52,7 +82,14 @@ struct AppShortcutInput {
     }
     var t = target
     next &+= 1
-    guard exact_worker_shortcut(session, &t, authority.raw, next) else { return false }
+    if activation != 0, let kind = macMouseActivation {
+      if next > UInt32.max { next = 1 }
+      let request = next << 32 | activation
+      guard postAppNativeEventWithRequest(session, target, kind, request, "", snapshot)
+      else { return false }
+    } else if !exact_worker_shortcut(session, &t, authority.raw, next) {
+      return false
+    }
     didPost(session)
     return true
   }
@@ -70,7 +107,7 @@ struct AppShortcutInput {
       events.append(.key(event))
       return true
     case .leftMouseDown, .rightMouseDown, .otherMouseDown:
-      cancel()
+      if macFocusEvents && focusPending { events.removeAll() } else { cancel() }
     default:
       break
     }
@@ -94,9 +131,15 @@ struct AppShortcutInput {
       while host.shortcutInput.pending == nil, let input = host.shortcutInput.events.popFirst() {
         guard !host.retired, Self.keyWindow(host) === window else { return }
         switch input {
-        case .key(let event):
+        case .key(let event), .equivalent(let event):
           guard event.window == nil || event.window === window else { return }
           if replayMacEdit(host, window, event) { continue }
+          if macFocusEvents, case .equivalent = input,
+            window.performKeyEquivalent(with: event)
+              || NSApp.mainMenu?.performKeyEquivalent(with: event) == true
+          {
+            continue
+          }
           window.sendEvent(event)
         case .shortcut(let node, let generation):
           guard host.performAccessiblePress(node, shortcut: true, queuedGeneration: generation)

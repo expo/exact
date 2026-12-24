@@ -1,6 +1,29 @@
 use super::*;
+use alloc::rc::Weak;
 use core::any::Any;
 use exact_plan::SlotsId;
+
+// Only a plan with conditional mutations links the observer index.
+// Reserve one entry per declaration before the first turn.
+pub(super) struct Observers<const N: usize>([Vec<(usize, Weak<str>)>; N]);
+
+impl<const N: usize> Observers<N> {
+    pub(super) fn remove(&mut self, index: usize) {
+        self.0[0].retain(|(i, _)| *i != index);
+    }
+
+    pub(super) fn new(rows: impl Iterator + Clone) -> Self {
+        Self(core::array::from_fn(|_| {
+            Vec::with_capacity(rows.clone().count())
+        }))
+    }
+}
+
+impl<const N: usize> Default for Observers<N> {
+    fn default() -> Self {
+        Self::new(core::iter::empty::<()>())
+    }
+}
 
 pub struct MutationEffects {
     pub flags: Vec<(usize, bool, Option<Failure>)>,
@@ -9,10 +32,12 @@ pub struct MutationEffects {
     prepared: Box<dyn Any>,
 }
 
-impl<const F: usize> From<MutationChanges<F>> for MutationEffects {
-    fn from(mut changes: MutationChanges<F>) -> Self {
+impl MutationEffects {
+    pub(crate) fn from_changes<const OWNERS: usize, const F: usize>(
+        mut changes: MutationChanges<F>,
+    ) -> Self {
         Self {
-            flags: changes.flags().collect(),
+            flags: changes.flags::<OWNERS>().collect(),
             value: changes.value.take(),
             // Preparation needs every occurrence after demand combines equal targets.
             refresh: changes.refresh.clone(),
@@ -22,23 +47,83 @@ impl<const F: usize> From<MutationChanges<F>> for MutationEffects {
 }
 
 type Project =
-    fn(&dyn Book, usize, usize, usize, Option<&BTreeMap<usize, Question>>) -> Option<Value>;
+    fn(&[Resource], usize, usize, usize, Option<&BTreeMap<usize, Question>>) -> Option<Value>;
 
-/// A borrowed view keeps optional page operations out of the book's vtable.
-/// Only a paginated product supplies a projection reader.
+struct OwnerLinks {
+    entries: fn(&dyn Book) -> &[(usize, Weak<str>)],
+    update: fn(&mut dyn Book, usize, Option<Weak<str>>, f64),
+}
+
+/// The borrowed view keeps optional operations out of the book's vtable.
 pub struct ResourceRows<'a> {
     pub(crate) rows: &'a [Resource],
-    slots: usize,
+    owners: Option<&'static OwnerLinks>,
     project: Option<Project>,
 }
 
+impl Asked {
+    pub(super) fn is_current(&self, now: &[Value], context: usize) -> bool {
+        !self.closed
+            && self.answered.as_deref().is_some_and(|ans| {
+                ans[..ans.len().saturating_sub(context)] == now[..now.len().saturating_sub(context)]
+            })
+    }
+    pub(super) fn is_current_asked(&self, context: usize) -> bool {
+        !self.closed
+            && self
+                .asked
+                .as_ref()
+                .zip(self.answered.as_ref())
+                .is_some_and(|(a, b)| Items::ptr_eq(a, b) || self.is_current(a, context))
+    }
+
+    pub(super) fn reuse(&mut self, args: Items, _context: usize) {
+        // Once owed, the read survives a change back to the original context.
+        #[cfg(exact_rereads)]
+        if _context != 0 {
+            let start = args.len() - _context;
+            self.reread |= self
+                .asked
+                .as_ref()
+                .is_some_and(|old| old[start..] != args[start..]);
+        }
+        self.asked = Some(args);
+    }
+
+    pub(super) fn owes_read(&self) -> bool {
+        #[cfg(exact_rereads)]
+        return self.reread;
+        #[cfg(not(exact_rereads))]
+        false
+    }
+}
+
 impl<'a> ResourceRows<'a> {
+    #[cfg(exact_rereads)]
+    pub fn follow_up(&self, index: usize) -> Option<Question> {
+        let held = &self.rows[index].held;
+        held.reread
+            .then(|| Question::Reread(held.asked.clone().expect("pending read")))
+    }
+
     pub fn stand_ins(&self) -> impl Iterator<Item = &'a Value> {
         self.rows.iter().map(|row| &row.placeholder)
     }
 }
 
 impl dyn Book {
+    pub fn observers(&self) -> Option<&[(usize, Weak<str>)]> {
+        Some((self.resources().owners?.entries)(self))
+    }
+
+    pub fn observe(&mut self, index: usize, address: Weak<str>) {
+        (self.resources().owners.unwrap().update)(self, index, Some(address), 0.);
+    }
+
+    pub fn detach(&mut self, index: usize, now: f64) {
+        (self.resources().owners.unwrap().update)(self, index, None, now);
+    }
+
     /// Newly committed compiled answers, in declaration order.
     pub fn take_baked(&self) -> impl Iterator<Item = (usize, &[Value])> {
         self.resources()
@@ -52,6 +137,21 @@ impl dyn Book {
                     .replace(false)
                     .then_some((i, baked.args.as_slice()))
             })
+    }
+
+    /// Zero until the current lease has committed its first sample.
+    pub fn stream_sequence(&self, index: usize) -> Option<u64> {
+        Some(self.resources().rows.get(index)?.stream::<true>()?.get())
+    }
+
+    /// A sample can close its own gate or replace its own arguments during settlement.
+    pub fn confirm_sample(&mut self, index: usize, cap: Capability, sequence: u64) {
+        let row = &self.resources().rows[index];
+        if row.held.active == Some(cap) {
+            if let Some(position) = row.stream::<true>() {
+                position.set(sequence);
+            }
+        }
     }
 
     pub fn stand_in(&self, index: usize) -> &Value {
@@ -98,147 +198,52 @@ impl dyn Book {
         questions: Option<&BTreeMap<usize, Question>>,
     ) -> Option<Value> {
         let rows = self.resources();
-        (rows.project?)(self, rows.slots, cell, derive, questions)
+        (rows.project?)(
+            rows.rows,
+            self.cell(0, ResourcePart::Value),
+            cell,
+            derive,
+            questions,
+        )
     }
 }
 
-/// The implementation is named only by a selected source link. Prepared
-/// work crosses back into the same book after the core seals the turn.
-pub trait Book: Any {
-    #[cfg(debug_assertions)]
-    fn retained_work(&self) -> String;
-    #[cfg(debug_assertions)]
-    fn member_work(&self, family: usize) -> Option<(usize, usize)>;
-    fn resources(&self) -> ResourceRows<'_>;
-    fn sampled_rows(&self) -> &[usize];
-    fn viewport_sample_mut(&mut self) -> Option<&mut viewport::Sample>;
-    fn surface_rows(&self) -> &[usize];
-    fn replace_terminal_surface(
-        &mut self,
-        sample: terminal_surface::Sample,
-    ) -> Option<terminal_surface::Sample>;
-    fn host_fact_rows(&self) -> &[usize];
-    fn replace_window_page(
-        &mut self,
-        page: Option<exact_plan::page::Page>,
-    ) -> Option<exact_plan::page::Page>;
-    fn host_facts(&self) -> Option<&host_facts::HostFacts>;
-    fn replace_host_facts(&mut self, facts: host_facts::HostFacts)
-        -> Option<host_facts::HostFacts>;
-    #[cfg(not(exact_core_no_std))]
-    fn enable_accounts(&mut self) -> String;
-    #[cfg(not(exact_core_no_std))]
-    fn account_seal(&self) -> Option<&str>;
-    #[cfg(not(exact_core_no_std))]
-    fn note_account_answer(&mut self, resource: usize, value: &Value);
-    fn due(&self) -> Option<(f64, Due)>;
-    fn step_poll(
-        &mut self,
-        index: usize,
-        plan: &Plan,
-        now_ms: f64,
-        nominal: f64,
-        live: bool,
-        cutoff: f64,
-    ) -> Option<usize>;
-    fn reschedule_poll(&mut self, index: usize, nominal: f64, done: f64, cutoff: f64);
-    fn set_follow(&mut self, index: usize, armed: bool, now: f64);
-    fn next_failure(&self, index: usize) -> Option<&Value>;
-    fn finish_follow(&mut self, index: usize, now: f64);
-    fn defer(&mut self, index: usize, deferred: bool) -> bool;
-    fn waiting(&self, index: usize) -> usize;
-    fn binding(&self, index: usize) -> usize;
-    fn bind(&mut self, index: usize, binding: usize);
-    fn cell(&self, index: usize, part: ResourcePart) -> usize;
-    fn is_current(&self, index: usize) -> bool;
-    fn question_current(&self, index: usize, question: &Question) -> bool;
-    fn failure_readers(&self) -> &[usize];
-    #[cfg(not(exact_core_no_std))]
-    fn failure_message(&self, index: usize) -> Option<&str>;
-    fn cause<'a>(&'a self, resource: usize, question: &'a Question) -> Option<&'a Failure>;
-    fn ask(
-        &self,
-        index: usize,
-        plan: &Plan,
-        run: Run,
-        scope: &mut dyn Scope,
-        demand: Demand,
-        prior: Option<&Question>,
-        layout: Option<Value>,
-    ) -> Result<Option<Question>, Trap>;
-    fn state(&self, cap: Capability) -> TicketState;
-    /// The target of a live capability, from its issuing record.
-    fn target(&self, cap: Capability) -> Option<Target>;
-    fn is_http(&self, target: Target) -> bool;
-    /// The canonical asked arguments currently held for root resource `index`, if any.
-    fn resource_asked(&self, index: usize) -> Option<&[Value]>;
-    /// The type a reply to this target settles: the resource's or the mutation's.
-    fn reply_type(&self, plan: &Plan, target: Target) -> TypesId;
-    /// The reply to `target`, decoded against `held`, the value a resource holds.
-    fn decode(&self, plan: &Plan, target: Target, body: &[u8], held: Option<&Value>) -> Answer;
-    fn member_answer(
-        &self,
-        family: usize,
-        id: usize,
-        answer: Answer,
-        prior: Option<Question>,
-    ) -> Question;
-    fn indexed_changes(
-        &self,
-        plan: &Plan,
-        region: u32,
-        questions: &BTreeMap<usize, Question>,
-    ) -> Option<BTreeMap<usize, Value>>;
-    fn aggregate<'a>(&'a self, family: usize, question: Option<&'a Question>) -> Option<&'a Value>;
-    fn failed_family(&self, index: usize) -> bool;
-    fn member_value(&self, family: usize, id: usize) -> Option<&Value>;
-    fn body_failure(&self, plan: &Plan, target: Target, body: &[u8]) -> Failure;
-    fn take_calls(&mut self) -> Vec<Issued>;
-    fn take_http(&mut self) -> Vec<IssuedHttp>;
-    fn take_cancelled(&mut self) -> Vec<u64>;
-    fn take_events(&mut self) -> Events;
-    fn reserve_failure(&mut self) -> Result<(), CoreFault>;
-    fn pending_failures(&self) -> &[(Target, u64, Failure)];
-    fn settled_failures(&mut self);
-    fn spent(
-        &mut self,
-        cap: Capability,
-        refused: Option<Failure>,
-        outcome: Result<(), Option<&str>>,
-    );
-    fn mutations(
-        &self,
-        plan: &Plan,
-        sends: Vec<Send>,
-        writes: &mut Vec<(SlotsId, Value)>,
-        head: Option<usize>,
-        landed: Option<(Capability, Answer)>,
-    ) -> Result<Option<MutationEffects>, CoreFault>;
-    fn prepare<'a>(
-        &mut self,
-        plan: &Plan,
-        turn: &mut Turn<'_>,
-        questions: BTreeMap<usize, Question>,
-        mutations: Option<MutationEffects>,
-        reads: &dyn Fn(usize) -> Option<RootReads<'a>>,
-    ) -> Result<Box<dyn Any>, CoreFault>;
-    fn install(&mut self, prepared: Box<dyn Any>, now: f64);
-    #[cfg(not(exact_core_no_std))]
-    fn canonical_encode(&self, omit_cached: bool, out: &mut Vec<u8>) -> BTreeMap<u64, u64>;
+// The selected Data type and its object-safe interface share every signature and cfg.
+macro_rules! book {
+    (
+        $(const $param:ident: $kind:ty,)*
+        $(
+            $(#[$attr:meta])*
+            fn $name:ident $(<$lt:lifetime>)? ($($args:tt)*) $(-> $ret:ty)? $body:block
+        )*
+    ) => {
+        /// The implementation is named only by a selected source link. Prepared
+        /// work crosses back into the same book after the core seals the turn.
+        pub trait Book: Any {
+            $(
+                $(#[$attr])*
+                fn $name $(<$lt>)? ($($args)*) $(-> $ret)?;
+            )*
+        }
+
+        impl<$(const $param: $kind),*> Book for Data<$($param),*> {
+            $(
+                $(#[$attr])*
+                fn $name $(<$lt>)? ($($args)*) $(-> $ret)? $body
+            )*
+        }
+    };
 }
 
-impl<
-        const SENDS: bool,
-        const CALLS: bool,
-        const MEMBERS: bool,
-        const PAGINATED: bool,
-        const F: usize,
-    > Book for Data<SENDS, CALLS, MEMBERS, PAGINATED, F>
-{
-    #[cfg(debug_assertions)]
-    fn member_work(&self, index: usize) -> Option<(usize, usize)> {
-        Some(self.resources.get(index)?.family()?.live.work())
-    }
+book! {
+    const SENDS: bool,
+    const CALLS: bool,
+    const MEMBERS: bool,
+    const PAGINATED: bool,
+    const F: usize,
+    const W: usize,
+    const OWNERS: usize,
+
     #[cfg(debug_assertions)]
     fn retained_work(&self) -> String {
         format!(
@@ -254,71 +259,40 @@ impl<
         )
     }
 
-    fn due(&self) -> Option<(f64, Due)> {
-        let mutation = SENDS
-            .then(|| self.due.first().map(|(at, due)| (f64::from_bits(at), due)))
-            .flatten();
-        let poll = self.polls.as_ref().and_then(|p| p.due());
-        [mutation, poll]
-            .into_iter()
-            .flatten()
-            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+    #[cfg(debug_assertions)]
+    fn member_work(&self, family: usize) -> Option<(usize, usize)> {
+        Some(self.resources.get(family)?.family()?.live.work())
     }
-    fn step_poll(
-        &mut self,
-        index: usize,
-        plan: &Plan,
-        now_ms: f64,
-        nominal: f64,
-        live: bool,
-        cutoff: f64,
-    ) -> Option<usize> {
-        self.polls
-            .as_mut()?
-            .step(index, plan, now_ms, nominal, live, cutoff)
-    }
-    fn reschedule_poll(&mut self, index: usize, nominal: f64, done: f64, cutoff: f64) {
-        if let Some(polls) = self.polls.as_mut() {
-            polls.reschedule_live(index, nominal, done, cutoff);
-        }
-    }
-    fn set_follow(&mut self, index: usize, armed: bool, now: f64) {
-        if SENDS {
-            let mut row = core::mem::take(&mut self.mutations[index]);
-            row.follow = armed;
-            self.install_row(index, row, now);
-        }
-    }
-    fn next_failure(&self, index: usize) -> Option<&Value> {
-        self.mutations[index].next_failure()
-    }
-    fn finish_follow(&mut self, index: usize, now: f64) {
-        Data::finish_follow(self, index, now);
-    }
-    fn defer(&mut self, index: usize, deferred: bool) -> bool {
-        if !SENDS {
-            return false;
-        }
-        let row = &mut self.mutations[index];
-        if row.deferred == deferred || (deferred && row.armed.is_none()) {
-            return false;
-        }
-        row.deferred = deferred;
-        self.due
-            .set(index, (!deferred).then_some(row.armed).flatten());
-        true
-    }
-    fn waiting(&self, index: usize) -> usize {
-        if SENDS {
-            self.mutations[index].waiting.len()
-        } else {
-            0
-        }
-    }
+
     fn resources(&self) -> ResourceRows<'_> {
         ResourceRows {
             rows: &self.resources,
-            slots: self.local_slots,
+            owners: if OWNERS == 0 {
+                None
+            } else {
+                Some(&OwnerLinks {
+                    entries: |book| {
+                        let data = (book as &dyn Any).downcast_ref::<Self>().unwrap();
+                        &data.observers.0[0]
+                    },
+                    update: |book, index, address, now| {
+                        let data = (book as &mut dyn Any).downcast_mut::<Self>().unwrap();
+                        if let Some(address) = address {
+                            let entries = &mut data.observers.0[0];
+                            if data.mutations[index].needs_observer()
+                                && !entries.iter().any(|(i, _)| *i == index)
+                            {
+                                entries.push((index, address));
+                            }
+                        } else {
+                            data.observers.remove(index);
+                            let mut row = core::mem::take(&mut data.mutations[index]);
+                            row.detach();
+                            data.install_row(index, row, now);
+                        }
+                    },
+                })
+            },
             project: if PAGINATED {
                 Some(projection::read)
             } else {
@@ -330,14 +304,17 @@ impl<
     fn sampled_rows(&self) -> &[usize] {
         self.viewport.as_ref().map_or(&[], |view| &view.rows)
     }
+
     fn viewport_sample_mut(&mut self) -> Option<&mut viewport::Sample> {
         Some(&mut self.viewport.as_mut()?.sample)
     }
+
     fn surface_rows(&self) -> &[usize] {
         self.terminal_surface
             .as_ref()
             .map_or(&[], |surf| &surf.rows)
     }
+
     fn replace_terminal_surface(
         &mut self,
         sample: terminal_surface::Sample,
@@ -345,6 +322,11 @@ impl<
         let surf = self.terminal_surface.as_mut()?;
         (surf.sample != sample).then(|| core::mem::replace(&mut surf.sample, sample))
     }
+
+    fn host_fact_rows(&self) -> &[usize] {
+        self.host_facts.as_ref().map_or(&[], |h| &h.rows)
+    }
+
     fn replace_window_page(
         &mut self,
         page: Option<exact_plan::page::Page>,
@@ -352,19 +334,38 @@ impl<
         let facts = &mut self.host_facts.as_mut()?.sample;
         core::mem::replace(&mut facts.window_page, page)
     }
-    fn host_fact_rows(&self) -> &[usize] {
-        self.host_facts.as_ref().map_or(&[], |h| &h.rows)
-    }
+
     fn host_facts(&self) -> Option<&host_facts::HostFacts> {
         self.host_facts.as_ref().map(|h| &h.sample)
     }
+
+    #[cfg(any(not(exact_core_product), exact_localized))]
+    fn replace_resolved_locale(&mut self, tag: String) -> Option<String> {
+        let sample = &mut self.host_facts.as_mut()?.sample;
+        Some(core::mem::replace(&mut sample.resolved_locale, tag))
+    }
+
     fn replace_host_facts(
         &mut self,
         facts: host_facts::HostFacts,
     ) -> Option<host_facts::HostFacts> {
         let host = self.host_facts.as_mut()?;
+        // Preferences have already selected resolvedLocale. Keep the latest list
+        // for the next host update without refreshing resources for it alone.
+        #[cfg(any(not(exact_core_product), exact_localized))]
+        if host.sample.preferred_languages != facts.preferred_languages {
+            let mut next = facts;
+            let before = core::mem::take(&mut host.sample.preferred_languages);
+            let after = core::mem::take(&mut next.preferred_languages);
+            let changed = host.sample != next;
+            host.sample.preferred_languages = before;
+            next.preferred_languages = after;
+            let old = core::mem::replace(&mut host.sample, next);
+            return changed.then_some(old);
+        }
         (host.sample != facts).then(|| core::mem::replace(&mut host.sample, facts))
     }
+
     #[cfg(not(exact_core_no_std))]
     fn enable_accounts(&mut self) -> String {
         let acc = self
@@ -372,10 +373,12 @@ impl<
             .get_or_insert_with(|| Box::new(AccountState::fresh()));
         acc.seal.clone()
     }
+
     #[cfg(not(exact_core_no_std))]
     fn account_seal(&self) -> Option<&str> {
         self.account.as_deref().map(|a| a.seal.as_str())
     }
+
     #[cfg(not(exact_core_no_std))]
     fn note_account_answer(&mut self, resource: usize, value: &Value) {
         if let Some(acc) = self.account.as_deref_mut() {
@@ -389,32 +392,146 @@ impl<
         }
     }
 
+    fn due(&self) -> Option<(f64, Due)> {
+        let mutation = SENDS
+            .then(|| self.due.first().map(|(at, due)| (f64::from_bits(at), due)))
+            .flatten();
+        let poll = self.polls.as_ref().and_then(|p| p.due());
+        #[cfg(exact_live_reads)]
+        let feed = self.feeds.due();
+        #[cfg(not(exact_live_reads))]
+        let feed = None;
+        [mutation, poll, feed]
+            .into_iter()
+            .flatten()
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+    }
+
+    fn step_poll(
+        &mut self,
+        index: usize,
+        plan: &Plan,
+        now_ms: f64,
+        nominal: f64,
+        live: bool,
+        cutoff: f64,
+    ) -> Option<usize> {
+        self.polls
+            .as_mut()?
+            .step(index, plan, now_ms, nominal, live, cutoff)
+    }
+
+    fn reschedule_poll(&mut self, index: usize, nominal: f64, done: f64, cutoff: f64) {
+        if let Some(polls) = self.polls.as_mut() {
+            polls.reschedule_live(index, nominal, done, cutoff);
+        }
+    }
+
+    /// The request that asks feed `index` again, with the arguments its answer has.
+    #[cfg(exact_live_reads)]
+    fn feed_work(&self, plan: &Plan, index: usize) -> Option<Work> {
+        self.reread(plan, index, self.resources[index].held.asked.clone()?).map(|(_, work)| work)
+    }
+
+    /// Send `work` for feed `index` without touching what the screen shows. `turn` cancels
+    /// the ask this one replaces, if any, and issues the new one.
+    #[cfg(exact_live_reads)]
+    fn ask_feed(
+        &mut self,
+        index: usize,
+        work: Work,
+        turn: &mut dyn FnMut(Option<CapabilityRecord>) -> Result<CapabilityRecord, CoreVerdict>,
+    ) -> Result<(), CoreVerdict> {
+        let next = self.next.checked_add(1).ok_or(CoreVerdict::ResourceExhausted)?;
+        let old = self.resources[index].held.active;
+        if let Some(old) = old {
+            (self.retired.reserve_for(old.ticket)).map_err(|_| CoreVerdict::ResourceExhausted)?;
+        }
+        let record = turn(old.map(|cap| cap.record))?;
+        if let Some(Capability { ticket, .. }) = old {
+            self.live.remove(&ticket);
+            self.retired.insert(ticket);
+            self.cancelled.push(ticket);
+            self.events.cancelled.push(ticket);
+        }
+        let cap = Capability { ticket: self.next, record };
+        self.next = next;
+        self.resources[index].held.active = Some(cap);
+        self.live.insert(cap.ticket, (cap, Target::Resource(index)));
+        self.push_work(cap, work);
+        self.feeds.asked(index);
+        Ok(())
+    }
+
+    #[cfg(exact_live_reads)]
+    fn feed_hearing(&self, index: usize, body: Option<&[u8]>) -> Option<feeds::Hearing> {
+        self.feeds.hearing(index, body)
+    }
+
+    #[cfg(exact_live_reads)]
+    fn feed_hides(&self, index: usize, same: bool) -> bool {
+        self.feeds.hides(index, same)
+    }
+
+    #[cfg(exact_live_reads)]
+    fn feed_heard(&mut self, index: usize, heard: feeds::Heard<'_>, now: f64) {
+        // Settling the reply can close the resource or ask it something else.
+        let held = &self.resources[index].held;
+        if held.asked.is_some() && held.active.is_none() {
+            self.feeds.heard(index, heard, now);
+        }
+    }
+
+    #[cfg(exact_live_reads)]
+    fn hide_feeds(&mut self, hidden: bool, now: f64) -> bool {
+        let rows = &self.resources;
+        self.feeds.set_hidden(hidden, |i| rows[i].held.active.is_some(), now)
+    }
+
+    fn set_follow(&mut self, index: usize, armed: bool, now: f64) {
+        if SENDS {
+            let mut row = core::mem::take(&mut self.mutations[index]);
+            row.follow = armed;
+            self.install_row(index, row, now);
+        }
+    }
+
+    fn next_failure(&self, index: usize) -> Option<&Value> {
+        self.mutations[index].next_failure()
+    }
+
+    fn finish_follow(&mut self, index: usize, now: f64) {
+        Data::finish_follow(self, index, now);
+    }
+
+    fn defer(&mut self, index: usize, deferred: bool) -> bool {
+        if !SENDS {
+            return false;
+        }
+        let row = &mut self.mutations[index];
+        if row.deferred == deferred || (deferred && row.armed.is_none()) {
+            return false;
+        }
+        row.deferred = deferred;
+        self.due
+            .set(index, (!deferred).then_some(row.armed).flatten());
+        true
+    }
+
+    fn waiting(&self, index: usize) -> usize {
+        if SENDS {
+            self.mutations[index].waiting.len()
+        } else {
+            0
+        }
+    }
+
     fn binding(&self, index: usize) -> usize {
         self.resources[index].binding
     }
 
     fn bind(&mut self, index: usize, binding: usize) {
         self.resources[index].binding = binding;
-    }
-
-    fn failure_readers(&self) -> &[usize] {
-        &self.failure_readers
-    }
-
-    #[cfg(not(exact_core_no_std))]
-    fn failure_message(&self, index: usize) -> Option<&str> {
-        self.resources.get(index)?.held.failure.as_deref()
-    }
-
-    fn cause<'a>(&'a self, resource: usize, question: &'a Question) -> Option<&'a Failure> {
-        match question {
-            Question::Rejected { cause, .. } => Some(cause),
-            Question::Pages(update) if PAGINATED => update.get::<pages::Change>()?.cause(),
-            Question::Family(update) if MEMBERS => {
-                update.cause(&self.resources[resource].family()?.live)
-            }
-            _ => None,
-        }
     }
 
     fn cell(&self, index: usize, part: ResourcePart) -> usize {
@@ -437,6 +554,11 @@ impl<
                 return family.live.current();
             }
         }
+        if let Some(sequence) = row.stream::<CALLS>() {
+            if row.held.active.is_some() {
+                return sequence.get() != 0;
+            }
+        }
         row.held.is_current_asked(row.context)
     }
 
@@ -445,10 +567,33 @@ impl<
         match question {
             Question::Sample(_) | Question::Baked { .. } => true,
             Question::Close | Question::Unmount(_) => false,
+            Question::Ask { .. } if row.stream::<CALLS>().is_some() => false,
             Question::Family(update) | Question::Pages(update) => update.current,
+            #[cfg(exact_rereads)]
+            Question::Reread(args) => row.held.is_current(args, row.context),
             Question::Reuse { args }
             | Question::Rejected { args, .. }
             | Question::Ask { args, .. } => row.held.is_current(args, row.context),
+        }
+    }
+
+    fn failure_readers(&self) -> &[usize] {
+        &self.failure_readers
+    }
+
+    #[cfg(not(exact_core_no_std))]
+    fn failure_message(&self, index: usize) -> Option<&str> {
+        self.resources.get(index)?.held.failure.as_deref()
+    }
+
+    fn cause<'a>(&'a self, resource: usize, question: &'a Question) -> Option<&'a Failure> {
+        match question {
+            Question::Rejected { cause, .. } => Some(cause),
+            Question::Pages(update) if PAGINATED => update.get::<pages::Change>()?.cause(),
+            Question::Family(update) if MEMBERS => {
+                update.cause(&self.resources[resource].family()?.live)
+            }
+            _ => None,
         }
     }
 
@@ -464,7 +609,7 @@ impl<
     ) -> Result<Option<Question>, Trap> {
         let res = &self.resources[index];
         let sample = layout.or_else(|| match res.sample {
-            SampleKind::None => None,
+            SampleKind::None | SampleKind::Stream(_) => None,
             SampleKind::Viewport => self
                 .viewport
                 .as_ref()
@@ -487,7 +632,15 @@ impl<
         let seal = self.account.as_deref().map(|a| a.seal.as_str());
         #[cfg(exact_core_no_std)]
         let seal: Option<&str> = None;
-        res.ask::<MEMBERS, PAGINATED>(plan, run, scope, demand, prior, sample, seal)
+        let question = res.ask::<MEMBERS, PAGINATED>(plan, run, scope, demand, prior, sample, seal)?;
+        // A clock change can reevaluate the arguments while the old ticket is settling.
+        #[cfg(exact_rereads)]
+        if matches!(prior, Some(Question::Reread(_))) {
+            if let Some(Question::Reuse { args }) = question {
+                return Ok(Some(Question::Reread(args)));
+            }
+        }
+        Ok(question)
     }
 
     fn state(&self, cap: Capability) -> TicketState {
@@ -502,6 +655,11 @@ impl<
         }
     }
 
+    /// The target of a live capability, from its issuing record.
+    fn target(&self, cap: Capability) -> Option<Target> {
+        Data::target(self, cap)
+    }
+
     fn is_http(&self, target: Target) -> bool {
         match target {
             Target::Resource(index) | Target::Member { family: index, .. } => {
@@ -511,14 +669,12 @@ impl<
         }
     }
 
-    fn target(&self, cap: Capability) -> Option<Target> {
-        Data::target(self, cap)
-    }
-
+    /// The canonical asked arguments currently held for root resource `index`, if any.
     fn resource_asked(&self, index: usize) -> Option<&[Value]> {
         self.resources.get(index)?.held.asked.as_deref()
     }
 
+    /// The type a reply to this target settles: the resource's or the mutation's.
     fn reply_type(&self, plan: &Plan, target: Target) -> TypesId {
         match target {
             Target::Resource(index) | Target::Member { family: index, .. } => {
@@ -528,6 +684,7 @@ impl<
         }
     }
 
+    /// The reply to `target`, decoded against `held`, the value a resource holds.
     fn decode(&self, plan: &Plan, target: Target, body: &[u8], held: Option<&Value>) -> Answer {
         let value = match target {
             Target::Resource(index) | Target::Member { family: index, .. } => {
@@ -569,6 +726,7 @@ impl<
         land.add(&f.live, id, answer, self.resources[family].context);
         ListChange::reply(land)
     }
+
     fn indexed_changes(
         &self,
         plan: &Plan,
@@ -585,6 +743,7 @@ impl<
         let live = &self.resources[family].family()?.live;
         Some(change.get::<members::Land>()?.positions(live))
     }
+
     fn aggregate<'a>(&'a self, family: usize, question: Option<&'a Question>) -> Option<&'a Value> {
         if PAGINATED {
             if let Some(pages) = self.resources[family].pages() {
@@ -600,12 +759,14 @@ impl<
             _ => live.aggregate(),
         })
     }
-    fn failed_family(&self, index: usize) -> bool {
-        MEMBERS
+
+    fn member_call_write(&mut self, index: usize, out: &mut String) -> bool {
+        W != 0
             && self.resources[index]
                 .family()
-                .is_some_and(|f| f.live.failed())
+                .is_some_and(|family| self.writes.call_write(index, &family.live, out))
     }
+
     fn member_value(&self, family: usize, id: usize) -> Option<&Value> {
         if !MEMBERS {
             return None;
@@ -680,8 +841,12 @@ impl<
                         held.failure = outcome.err().flatten().map(Into::into);
                     }
                 }
-                self.resources[index].held.active = None;
-                self.resources[index].held.in_flight_http = None;
+                let row = &mut self.resources[index];
+                if let Some(sequence) = row.stream::<CALLS>() {
+                    sequence.set(0);
+                }
+                row.held.active = None;
+                row.held.in_flight_http = None;
             }
             Target::Member { .. } => {
                 if let Some(cause) = refused {
@@ -730,7 +895,7 @@ impl<
             return Ok(None);
         }
         let changes = Data::mutations(self, plan, sends, assigned, writes, head, landed)?;
-        Ok(Some(changes.into()))
+        Ok(Some(MutationEffects::from_changes::<OWNERS, F>(changes)))
     }
 
     fn prepare<'a>(
@@ -767,6 +932,8 @@ impl<
         for row in &self.resources {
             out.push(u8::from(row.held.closed));
             out.push(u8::from(row.held.unmounted));
+            #[cfg(exact_rereads)]
+            out.push(u8::from(row.held.reread));
             if !omit_cached {
                 for args in [&row.held.asked, &row.held.answered] {
                     push_opt_bytes(out, args.as_deref().map(encode_list).as_deref());
@@ -783,13 +950,16 @@ impl<
             } else if let Some(set) = MEMBERS.then(|| row.family()).flatten() {
                 out.push(1);
                 set.live.canonical_encode(omit_cached, &mut ticket_map, out);
+            } else if let Some(sequence) = row.stream::<CALLS>() {
+                out.push(3);
+                out.extend_from_slice(&sequence.get().to_le_bytes());
             } else {
                 out.push(0);
             }
         }
         out.extend_from_slice(&(self.mutations.len() as u64).to_le_bytes());
         for mutation in &self.mutations {
-            mutation.canonical_encode(&mut ticket_map, out);
+            mutation.canonical_encode::<OWNERS>(&mut ticket_map, out);
         }
         let mut live_keys: Vec<_> = self.live.keys().copied().collect();
         live_keys.sort_unstable();
@@ -809,7 +979,7 @@ impl<
             if let Some(b) = b {
                 out.extend_from_slice(&b.to_le_bytes());
             }
-            push_bytes(out, &failure.report().to_bytes());
+            push_bytes(out, &failure.report().unwrap_or(&Value::NONE).to_bytes());
         }
         let due = self.due();
         out.push(u8::from(due.is_some()));
@@ -822,6 +992,8 @@ impl<
                 Due::Timer(i) => (3, i as u64),
                 Due::Poll(i) => (4, i as u64),
                 Due::LiveTime => (5, 0),
+                #[cfg(exact_live_reads)]
+                Due::Feed(i) => (7, i as u64),
             };
             out.push(tag);
             out.extend_from_slice(&idx.to_le_bytes());

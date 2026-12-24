@@ -1,6 +1,6 @@
 # Diagnostic reference
 
-Generated from `diag/tables/diagnostics.toml` and `diag/fixtures/`; do not edit. `exact explain <id>` prints the same entry. Contract compiler IDs, such as `type-unknown-name`, are in the [compiler diagnostic reference](../contract/reference/DIAGNOSTICS.md), and the static web build's `web.*` IDs in the [web build reference](../web/README.md#refusals).
+Generated from `diag/tables/diagnostics.toml` and `diag/fixtures/`; do not edit. `exact explain <id>` prints the same entry, and answers Contract compiler IDs too. Those IDs, such as `type-unknown-name`, are in the [compiler diagnostic reference](../contract/reference/DIAGNOSTICS.md), and the static web build's `web.*` IDs in the [web build reference](../web/REFERENCE.md#refusals).
 
 Choose a section by ID prefix.
 
@@ -54,7 +54,7 @@ Its record:
   error[cli.unknown-verb] usage: The verb is not in the operation table
     `verison` is not a verb
     at        command:1:7 (bytes 6..13)
-    expected  one of: help, version, ops, explain, fix, governs, open, press, type, back, show, select, deselect, requests, answer, wait, provenance, lookup, inspect, set-token, set-style, undo, reopen, style, close, record, why, scroll, clock, studio declare, studio select, studio deselect, studio input, studio edit, studio tick, studio show, checkpoint, leases, handles, test, verify, update, dev, fmt, check, setup, release, build, keys, sign, push, symbolicate, migrate, feedback, module
+    expected  one of: help, version, ops, explain, fix, cache, governs, open, press, type, back, show, select, deselect, requests, answer, wait, provenance, lookup, inspect, set-token, set-style, undo, reopen, style, close, record, why, scroll, clock, studio declare, studio select, studio deselect, studio input, studio edit, studio tick, studio show, checkpoint, leases, handles, test, verify, update, dev, fmt, lsp, check, setup, release, build, keys, sign, push, symbolicate, migrate, feedback, module
     actual    `verison`
     lost      Nothing ran.
     fix       Did you mean `version`?: exact version [possibly wrong: read it first]
@@ -290,10 +290,10 @@ Repaired, by its machine-applicable fix:
 No diagnostic has that id. usage, error; emitted by cli.
 
 ```text
-`exact explain <id>` takes an id from the diagnostic table. `exact explain`
+`exact explain <id>` takes an id from the diagnostic table, and `exact explain`
 lists them. When the word is close to an id, the record suggests it.
-For examples of compiler ids in brackets, such as `[type-unknown-name]`,
-see contract/reference/DIAGNOSTICS.md.
+It also takes a compiler id a check finding shows in brackets, such as
+`exact explain type-unknown-name` for `[type-unknown-name]`.
 
 Failing input:
   $ exact explain cli.unknown-verbb
@@ -302,7 +302,7 @@ Its record:
   error[explain.unknown-id] usage: No diagnostic has that id
     no diagnostic has the id `cli.unknown-verbb`
     at        command:1:15 (bytes 14..31)
-    expected  an id from the diagnostic table
+    expected  a diagnostic id
     actual    `cli.unknown-verbb`
     lost      Nothing ran.
     fix       Did you mean `cli.unknown-verb`?: exact explain cli.unknown-verb [possibly wrong: read it first]
@@ -497,7 +497,7 @@ An action reads the state before it. A read after an effective assignment to
 that name is refused, directly or through transitive derives and called
 actions in statement order. A conditional write counts on every path it can
 reach. An unchanged copied field, an identity assignment and arms proved
-exclusive by an unchanged discriminator are exempt (LLP 1172.013 Q9).
+exclusive by an unchanged discriminator are exempt.
 Bind the intended value before assigning and read the binding: for the new
 value, ``let next = count + 1; count = next; label = `n=${next}` ``; for the old
 value, ``let was = count; count = count + 1; label = `n=${was}` ``.
@@ -539,14 +539,18 @@ A control has no accessible name. finding, error; emitted by lower.
 ```text
 A control (a button, link, text field, checkbox or switch, radio button,
 slider, date or time picker, file picker, picker and its rows, or any element
-with a written widget role) has a name, or the program does not compile
-(LLP 1172.024 V11). Its name is a non-empty `aria-labelledby` or `aria-label`,
-or, for a button, a link, an option and a role named from its content, a text
-inside it that is not the empty string or an image inside it with `alt`. A
-`placeholder` is no name. A name bound to state is accepted; whether it is
-empty at run time is `exact verify`'s to read. A control hidden by
-`aria-hidden` needs none. The name says what the control does or sets, so
-no edit is machine-applicable.
+with a written widget role) has a name, or the program does not compile.
+Exact looks for a nonempty `aria-labelledby` first, then `aria-label`.
+To name an `input`, `textarea` or `select` by its visible title, wrap the
+nonempty `text` title and that one control in a `label`. A button, link,
+option or role named from its content can use the text inside it or an
+image with nonempty `alt`.
+
+In the example below, change `column` to `label` to name the field "Email".
+A `placeholder` cannot name a control. If a name depends on state,
+`exact verify` checks it at run time. A control hidden by `aria-hidden`
+needs no name. The name says what the control does or sets, so no edit
+is machine-applicable.
 
 Failing input:
   --- app.contract
@@ -560,11 +564,8 @@ Failing input:
 Its record:
   error[lower-control-unnamed] finding: A control has no accessible name
     this text field has no name: nothing labels it, so VoiceOver reads just "text field" and a person on a screen reader cannot tell what it sets. Give it `aria-label="…"` saying what it sets (`aria-label="Email"`), or `aria-labelledby` with the `id` of the `text` that labels it
-    at        app.contract:6:7 (bytes 76..81)
-    expected  A non-empty name: text inside a button, link or option, or `aria-label` or `aria-labelledby` on any control.
-    actual    The control has no text, `aria-label` or `aria-labelledby`.
-    lost      No plan is emitted.
-    fix       Name it by what it does: aria-label="…" on the control, or text inside a button.: exact explain lower-control-unnamed [a step to complete]
+    at        app.contract:6:7 (bytes 79..84)
+    fix       Explain `lower-control-unnamed`: exact explain lower-control-unnamed [a step to complete]
     doc       diag/REFERENCE.md#lower-control-unnamed
 
 It has no machine-applicable fix: its fixes are steps to complete.
@@ -578,9 +579,8 @@ A control shows only an image with no name. finding, error; emitted by lower.
 ```text
 A control whose only content is an image with no `alt` (a symbol, an `svg`
 with no text) is drawn and has no name: the web reads it by its role alone
-and VoiceOver by the symbol's own name, not by what it does (LLP 1172.024
-V11). Write `aria-label` on the control, beside its image, saying what it
-does.
+and VoiceOver by the symbol's own name, not by what it does. Write
+`aria-label` on the control, beside its image, saying what it does.
 
 Failing input:
   --- app.contract
@@ -613,14 +613,16 @@ It has no machine-applicable fix: its fixes are steps to complete.
 `press` on an element that is no control. finding, error; emitted by lower.
 
 ```text
-`press` belongs to a control: a `button`, a `link`, a form control, or an
-element with a written widget role (`role="button"`, `"tab"`, `"menuitem"`,
-…). On a box or a text it makes something a person can press that a screen
-reader does not announce as pressable (LLP 1172.024 V11). Make it a `button`
-holding the same content, or write `role="button"` on it; either is then a
-control, and named as one.
-SVG elements and hidden inputs cannot take that widget role: move their
-`press` to a named `button` around the content.
+Use a named `button`, `link` or form control. On another element, give it a
+widget role that describes its action, such as `role="button"`, `"option"`,
+`"treeitem"` or `"row"`. Each literal arm of a computed role must name a
+widget or clear the role with `""` or `"none"`, and at least one arm must
+be able to name a widget.
+A mark with a literal `aria-hidden=true` can take `press` as a shortcut
+for an action available to keyboard and screen reader users.
+Move a press on an SVG shape or hidden input to a named button around it.
+On the web, Enter presses the focused widget. Space also presses it
+unless its role is `link`. Give a composite group one Tab stop.
 
 Failing input:
   --- app.contract
@@ -646,6 +648,41 @@ Its record:
 It has no machine-applicable fix: its fixes are steps to complete.
 ```
 
+<a id="lower-field-invisible"></a>
+### `lower-field-invisible`
+
+A text field shows nothing on iOS. finding, warning; emitted by lower.
+
+```text
+UIKit draws no border, background or label for a plain text field, so one that
+starts empty with no `placeholder` leaves a blank space on the screen. The
+other hosts draw a box for it. A check for iOS warns when the field has no
+background, border or shadow of its own and nothing around it shows one. A
+grouped list, a card or a bar counts. A page background does not. Add a
+`placeholder` or draw the field's box.
+
+Failing input:
+  --- app.contract
+  component App:
+    state name = ""
+    action typeName(value: string):
+      name = value
+    view:
+      column gap=12 padding=16:
+        text "Sign in" role="heading" aria-level=1
+        input value=name input=typeName aria-label="Name"
+  $ exact check ios --strict app.contract
+
+Its record:
+  warning[lower-field-invisible] finding: A text field shows nothing on iOS
+    on iOS, nothing shows where the `input` "Name" is until it has focus or text: UIKit draws no border, background or label for a plain text field. Add `placeholder="Name"`, or draw its box with a background, border or shadow
+    at        app.contract:8:7 (bytes 177..182)
+    fix       Explain `lower-field-invisible`: exact explain lower-field-invisible [a step to complete]
+    doc       diag/REFERENCE.md#lower-field-invisible
+
+It has no machine-applicable fix: its fixes are steps to complete.
+```
+
 <a id="lower-termination-bound"></a>
 ### `lower-termination-bound`
 
@@ -653,7 +690,7 @@ An evaluation may exceed the list-step limit. finding, warning; emitted by lower
 
 ```text
 An action, derive or render evaluation with work that may exceed 65,536 list
-steps gets a warning (LLP 1172.024 V4). The warning identifies the site and
+steps gets a warning. The warning identifies the site and
 the inputs whose sizes have no established bound, the upper bound computed
 from the plan, or the analysis limit that prevented a bound. Apply the named
 caps together when an evaluation combines several kinds of work. The plan is
@@ -698,7 +735,7 @@ It has no machine-applicable fix: its fixes are steps to complete.
 An inherited dial supplies no value to compute with. finding, error; emitted by forma.
 
 ```text
-An inherited dial leaves presentation unsaid. An expression cannot compute with a platform-owned value: author the dial, or use it directly (LLP 1172.020 E3).
+An inherited dial leaves presentation unsaid. An expression cannot compute with a platform-owned value: author the dial, or use it directly.
 
 Failing input:
   --- app.forma
@@ -733,9 +770,9 @@ Contract compiler check reported an error. finding, error; emitted by cli.
 ```text
 `exact check` runs the full multi-file Contract compiler (`parse`, `types`,
 `analyze`, `assert`, `lower`) and reports every error with its authored range
-and structured fixes (LLP 1223.003 D2). Look up the compiler id in brackets,
-such as `[type-unknown-name]`, in contract/reference/DIAGNOSTICS.md for
-examples. Machine-applicable edits apply directly with
+and structured fixes. Explain the compiler id in brackets, such as
+`[type-unknown-name]`, with `exact explain type-unknown-name`.
+Machine-applicable edits apply directly with
 `exact check app.contract --json | exact fix -`.
 
 Failing input:
@@ -752,7 +789,7 @@ exact release ios
 
 Its record:
   error[check.finding] finding: Contract compiler check reported an error
-    [lower-unknown-attr] `button` has no attribute `onClick`; `onClick` is `press` here: a handler is named for its event (LLP 1005 §3)
+    [lower-unknown-attr] `button` has no attribute `onClick`; `onClick` is `press` here: a handler is named for its event
     at        app.contract:6:18 (bytes 78..85)
     actual    [lower-unknown-attr]
     fix       Rename `onClick` to `press` [machine-applicable]
@@ -780,8 +817,9 @@ Contract compiler check reported a warning. finding, warning; emitted by cli.
 
 ```text
 `exact check` reported a non-fatal compiler warning that does not block a Plan
-unless `--strict` is set (LLP 1223.003 D2). The message preserves the compiler's
-warning id and authored range.
+unless `--strict` is set. The message preserves the compiler's
+warning id and authored range. Explain the warning id in brackets, such as
+`[lower-level-without-heading]`, with `exact explain lower-level-without-heading`.
 
 Failing input:
   --- app.contract
@@ -810,9 +848,8 @@ It has no machine-applicable fix: its fixes are steps to complete.
 Contract source file is not formatted. finding, error; emitted by cli.
 
 ```text
-`exact fmt --check` found that the source differs from the formatter's output
-(LLP 1223.003 D2). Run `exact fmt` or apply the machine-applicable edit fix with
-`exact fix -`.
+`exact fmt --check` found that the source differs from the formatter's output.
+Run `exact fmt` or apply the machine-applicable edit fix with `exact fix -`.
 
 Failing input:
   --- app.contract
@@ -1217,7 +1254,7 @@ A fact the app does not hold. finding, error; emitted by verify.
 
 ```text
 `exact verify` walks the app hostless and checks the facts every app gets
-without writing them (LLP 1172.024 V4). A fact is false only with a
+without writing them. A fact is false only with a
 counterexample a fresh session replayed to the state the walk reached: its
 inputs from launch, and the checkpoint they reach. Replay them in a session
 that has no other journal, and change the app so the fact holds there.
@@ -1261,7 +1298,7 @@ Verification coverage is incomplete. finding, error; emitted by verify.
 
 ```text
 `exact verify` reports `incomplete` and exits non-zero whenever one or more
-in-scope facts or authored properties remain `unknown` (LLP 1194 D2.1).
+in-scope facts or authored properties remain `unknown`.
 Each open claim names the obligation that would decide it — such as raising
 walk depth/state bounds or narrowing unbounded state iterations. Satisfy the
 named obligations and rerun `exact verify`.
@@ -1545,6 +1582,13 @@ The engine answers each input, delivery and question with a verdict, and
 refuses a URL no route matches. Anything but acceptance is reported with the
 engine's verdict and its fix; a refused input commits nothing.
 
+Plain `exact test` also reports this id when a test can run without a host
+but `app.contract` or a file it imports does not compile. One finding gives
+the compiler's code, message and source range, and the tests it blocks are
+unknown, not failed. In an app with an origin collection, an error found
+after type checking instead fails each of those tests with `verify.false`.
+Run `exact check`, fix the error and run the tests again.
+
 Failing input:
   --- app.contract
   // A list over one declared source, for the session's diagnostic fixtures.
@@ -1687,9 +1731,12 @@ It has no machine-applicable fix: its fixes are steps to complete.
 The wait's condition did not hold within its bound. finding, error; emitted by session.
 
 ```text
-A wait is checked when it arrives and after each turn, with no polling. When
-its bound passes first, it is refused with the last value it saw. A handle
-wait names its last stage and elapsed stage time; the work keeps running.
+The session checks a condition when the wait arrives and after each turn.
+On a host opened with `exact open ios <url> --live`, it also polls while
+the wait is pending. A reading that finishes after the bound is too late,
+except that `--within 0` allows one reading however long it takes.
+A missed wait reports the last value seen. A missed handle wait reports
+the last stage and time spent in it. The work keeps running.
 
 Failing input:
   --- app.contract
@@ -2040,7 +2087,7 @@ No app.contract in the current directory. usage, error; emitted by cli.
 
 ```text
 `exact dev` serves the app in the current directory, which must hold
-`app.contract`. Change to an app directory before starting it (LLP 1199 D1).
+`app.contract`. Change to an app directory before starting it.
 
 Failing input:
   $ exact dev --once
@@ -2063,8 +2110,7 @@ The development launcher could not start or reach its target. environment, error
 
 ```text
 `exact dev` could not bind its local port, build the app, resolve an eligible
-simulator, or launch the requested host. Read the message and fix, then retry
-(LLP 1199 D1).
+simulator, or launch the requested host. Read the message and fix, then retry.
 
 Failing input:
   --- app.contract
@@ -2091,9 +2137,9 @@ Release iOS builds require per-app catalogue linking. finding, error; emitted by
 
 ```text
 Prebuilt iOS development hosts (`ios-dev-host`, `ios-sim-host`) serve
-development-flavor builds only (`LLP 1242` §1, D3). Every `--release` build
-across all five E7 distribution profiles uses per-app dead-stripped catalogue
-linking on macOS with Xcode or a configured remote iOS host.
+development-flavor builds only. Every `--release` build across all five
+distribution profiles uses per-app dead-stripped catalogue linking on macOS
+with Xcode. On Windows, EXACT_REMOTE_IOS_HOST affects planning only.
 
 Failing input:
   --- app.contract
@@ -2106,7 +2152,7 @@ Failing input:
 
 Its record:
   error[build.release-requires-catalogue-link] finding: Release iOS builds require per-app catalogue linking
-    Building an iOS release from source for this profile requires a per-app catalogue link.
+    Building an iOS release from source for this profile requires a per-app catalogue link on macOS with Xcode.
     lost      No package or symbol archive was produced.
     fix       Inspect the build plan: exact build ios --plan --json --release --profile direct [a step to complete]
     doc       diag/REFERENCE.md#build.release-requires-catalogue-link
@@ -2122,7 +2168,7 @@ The developer host is missing a build prerequisite. environment, error; emitted 
 ```text
 The host cannot build the requested target with its installed tools.
 The finding identifies the host-matrix refusal and the prerequisite to supply.
-Run `exact setup --check --json` to inspect `result.targets` (LLP 1209.002 D1).
+Run `exact setup --check --json` to inspect `result.targets`.
 
 Failing input:
   --- missing-sdk
@@ -2144,8 +2190,9 @@ It has no machine-applicable fix: its fixes are steps to complete.
 Code signing is unavailable on this host. environment, error; emitted by cli.
 
 ```text
-For iOS devices, pass `--unsigned` and sign a copy externally with a
-provisioning profile and the inputs in `product.json` (LLP 1242 D3).
+For iOS devices, pass `--unsigned` on macOS or Linux and sign a copy
+externally with a provisioning profile and the inputs in `product.json`.
+Windows builds no iOS bundle. Use a Mac with Xcode.
 For Simulator, macOS uses `/usr/bin/codesign`. On Linux set
 `EXACT_IOS_SIGNER` to the path of `rcodesign` or install it on `PATH`.
 
@@ -2171,8 +2218,7 @@ The app cannot be stamped onto the prebuilt iOS development host. finding, error
 ```text
 Prebuilt development-host stamping refused the app because it requires a
 per-app native iOS binary, failed Contract/ABI admission, or lacked a valid
-host pack (`LLP 1242` D3/D4). Run `exact build ios --plan --json` to inspect
-each blocker.
+host pack. Run `exact build ios --plan --json` to inspect each blocker.
 
 Failing input:
   --- app.contract
@@ -2185,7 +2231,7 @@ Failing input:
 
 Its record:
   error[build.stamp-refused] finding: The app cannot be stamped onto the prebuilt iOS development host
-    app is not stampable onto prebuilt iOS development host: manifest_native_binary: `worlds` requires a native iOS binary
+    app is not stampable onto prebuilt iOS development host: world_unlinked: build a standalone app on macOS to link the Rust game crates in `worlds`
     lost      No iOS development bundle was stamped.
     fix       Inspect structured blockers with --plan --json: exact build ios --plan --json [a step to complete]
     doc       diag/REFERENCE.md#build.stamp-refused
@@ -2201,7 +2247,7 @@ The Android builder could not package the app. finding, error; emitted by cli.
 ```text
 Check the builder's report. For an app-owned module, use libraries with
 supported contributions and list only permissions the app approves in
-`app.json` under `android.permissions` (LLP 1172.008.003 D3).
+`app.json` under `android.permissions`.
 
 Failing input:
   --- android-stderr
@@ -2219,13 +2265,63 @@ Its record:
 It has no machine-applicable fix: its fixes are steps to complete.
 ```
 
+<a id="build.entitlements-conflict"></a>
+### `build.entitlements-conflict`
+
+The Mac build cannot safely publish the entitlements plist. finding, error; emitted by cli.
+
+```text
+An unsigned Mac build with Sign in with Apple writes a plist beside the app
+for external signing. If the plist differs from its recorded digest or the
+record is missing or invalid, move the plist aside. If a directory, symlink
+or other non-regular entry occupies the digest path, also move that entry
+aside. Rebuild to regenerate both files, or choose a fresh directory with
+`--out`.
+
+Failing input:
+  --- app.contract
+  use read from "local/probe"
+  component App:
+    mutation answer as shape string
+    action start:
+      send answer = read()
+    view:
+      button "Read" press=start
+  --- app.json
+  {"app":{"id":"test.probe","name":"Probe"},"packages":["local/probe"],"grants":["signin.apple"]}
+  $ exact build macos --unsigned --out out
+  --- modules/probe/macos/Probe.swift
+  import ExactAppModules
+  import ExactModules
+  
+  final class ProbeModule: ExactModule {
+    func read(context: CallContext, args: LocalProbe_ReadArgs) async throws -> String {
+      "Probe"
+    }
+  }
+  --- modules/probe/module.contract
+  module:
+    requires signin.apple
+    async read() -> string
+  --- out/Probe.entitlements.plist
+  <plist version="1.0"><dict><key>com.apple.security.app-sandbox</key><true/></dict></plist>
+
+Its record:
+  error[build.entitlements-conflict] finding: The Mac build cannot safely publish the entitlements plist
+    Exact preserved `out/Probe.entitlements.plist` because its digest record is missing. Move the plist aside and rebuild to regenerate it, or choose another `--out` directory.
+    fix       Rebuild after moving the conflicting entries: exact build macos --unsigned --out out [a step to complete]
+    doc       diag/REFERENCE.md#build.entitlements-conflict
+
+It has no machine-applicable fix: its fixes are steps to complete.
+```
+
 <a id="build.producer-unavailable"></a>
 ### `build.producer-unavailable`
 
 No package producer is installed. finding, error; emitted by cli.
 
 ```text
-A successful plan can have blockers. A build requires the requested platform packager. Run `exact build android --plan` to inspect the prerequisites (LLP 1209.002.000 D2).
+A successful plan can have blockers. A build requires the requested platform packager. Run `exact build <host> --plan` with the same target and profile to inspect the prerequisites.
 
 Failing input:
   --- app.contract
@@ -2253,7 +2349,7 @@ It has no machine-applicable fix: its fixes are steps to complete.
 Offline update signing could not complete. finding, error; emitted by cli.
 
 ```text
-Use a new private directory for key generation. Sign the approved manifest with the matching release keys, bootstrap and a fresh sequence (LLP 1172.014 E5).
+Use a new private directory for key generation. Sign the approved manifest with the matching release keys, bootstrap and a fresh sequence.
 
 Failing input:
   $ exact keys config.json --out private
@@ -2300,7 +2396,7 @@ The candidate fails OTA persisted-state compatibility. finding, error; emitted b
 
 ```text
 The recovery generation must be able to read the candidate's state.
-The finding identifies the incompatible surface (LLP 1209.000 D3).
+The finding identifies the incompatible surface.
 
 Failing input:
   --- candidate.json
@@ -2324,7 +2420,7 @@ It has no machine-applicable fix: its fixes are steps to complete.
 The update comparison could not complete. finding, error; emitted by cli.
 
 ```text
-Check the proposed manifest against a signed predecessor and a supplied bootstrap. Stage the same comparison with the signed candidate in a fresh directory (LLP 1209.002.000 D3).
+Check the proposed manifest against a signed predecessor and a supplied bootstrap. Stage the same comparison with the signed candidate in a fresh directory.
 
 Failing input:
   $ exact push --stage

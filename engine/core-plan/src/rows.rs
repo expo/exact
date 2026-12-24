@@ -14,7 +14,12 @@ impl crate::Links {
         match kind {
             "style" => !matches!(
                 name,
-                "value-unlinked" | "outline_style" | "rotate" | "rotate_axis" | "user_select"
+                "value-unlinked"
+                    | "outline_style"
+                    | "rotate"
+                    | "rotate_axis"
+                    | "user_select"
+                    | "writing_mode"
             ),
             "prop" => name != "native-tables-unlinked",
             "value" => match name {
@@ -26,7 +31,9 @@ impl crate::Links {
                 }
                 #[cfg(any(not(exact_core_product), exact_vectors))]
                 "style.transform" => false,
-                "style.visibility"
+                "style.scroll_behavior"
+                | "style.visibility"
+                | "style.filter"
                 | "style.layout_transition"
                 | "style.press_haptic"
                 | "style.rotate"

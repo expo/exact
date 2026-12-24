@@ -35,6 +35,7 @@ final class LinkMenu: UIContextMenuInteraction {
     guard let scene = host.snapshot, let menu = source(host) else { return nil }
     let before = scene.header
     let destination = scene.hrefValue(id)
+    let item = navigationItem
     let opening = NSObject()
     let key = Unmanaged.passUnretained(Self.token).toOpaque()
     objc_setAssociatedObject(host, key, opening, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -42,7 +43,7 @@ final class LinkMenu: UIContextMenuInteraction {
       guard opening != nil, let host, let self, let root = self.source(host) else { return false }
       return before.session == live.header.session && before.generation == live.header.generation
         && live.hrefValue(self.id) == destination && root.node == menu.node
-        && root.generation == menu.generation
+        && root.generation == menu.generation && self.navigationItem === item
     }
     let provider: Provider = { [weak host, weak self] complete in
       guard let host, let self, let current = host.snapshot, host.acknowledgement == nil,
@@ -80,6 +81,13 @@ final class LinkMenu: UIContextMenuInteraction {
     else { return nil }
     return snapshot.node(binding.target)
   }
+
+  // A link can stay mounted while UIKit replaces the page at the top of its stack.
+  private var navigationItem: UINavigationItem? {
+    var responder = view?.next
+    while let current = responder, !(current is UIViewController) { responder = current.next }
+    return (responder as? UIViewController)?.navigationController?.topViewController?.navigationItem
+  }
 }
 
 @MainActor
@@ -110,8 +118,13 @@ extension SessionView: UIContextMenuInteractionDelegate {
       let preview = configuration.identifier as? LinkMenu.PreviewID, preview.matches(link, scene),
       let view = link.view, let target = linkPreviewTarget(view)
     else { return nil }
-    let parameters = UIPreviewParameters()
-    parameters.backgroundColor = .clear
+    let parameters: UIPreviewParameters
+    if let lift = linkLiftParameters(scene, link.id, view) {
+      parameters = lift
+    } else {
+      parameters = UIPreviewParameters()
+      parameters.backgroundColor = .clear
+    }
     return UITargetedPreview(view: view, parameters: parameters, target: target)
   }
 

@@ -1,12 +1,13 @@
 //! Which routed apps split, and which cold documents keep their whole activation.
 use super::*;
+use crate::route_loading::{holding, HEIGHT_DRAG, ROUTE_TESTS, WINDOW_MODE};
 
 pub(crate) fn can_defer(plan: &Plan) -> bool {
     // A local route move or stack expression can use earlier entries.
     crate::routes::input(plan)
-        && !active::walk(plan, codes_for(plan, true, &stack_views(plan)))
-            .iter()
-            .any(|op| router_operation(plan, op))
+        && !plan.any_instruction(codes_for(plan, true, &stack_views(plan)), |op| {
+            router_operation(plan, op)
+        })
 }
 
 /// The arms a later document of a shared publication is projected under: its own route's,
@@ -22,7 +23,7 @@ pub(crate) fn own_selection(
     if plan.facts.publication_work.restrict_kept_documents {
         return Some(selection(plan, runner));
     }
-    if guarded_frames(plan) {
+    if guarded_frames(plan) || guarded_page(plan, runner) {
         return None;
     }
     let arms = selection(plan, runner);
@@ -43,7 +44,7 @@ pub(crate) fn guarded_frames(plan: &Plan) -> bool {
         }
         plan.arm_path(node.arm).any(|(id, region)| {
             !plan.baked_arm(id)
-                || guards.indexed.contains(&region.0)
+                || guards.names.contains_key(&region.0)
                 || guards.other.contains(&region.0)
         })
     })
@@ -63,11 +64,13 @@ pub(crate) fn share_url(shells: usize, documents: usize, routes: usize) -> bool 
 // The continuation uses the existing route session unchanged. Owned visits,
 // stored values and asynchronous sources retain their existing lowering.
 pub(crate) fn eligible(plan: &Plan) -> bool {
-    supports_deferred_regions(plan)
-        && plan
-            .routes
-            .iter()
-            .any(|r| r.render == exact_plan::RenderPolicy::Request)
+    supports_deferred_regions(plan) && request_render(plan)
+}
+
+fn request_render(plan: &Plan) -> bool {
+    plan.routes
+        .iter()
+        .any(|row| row.render == exact_plan::RenderPolicy::Request)
 }
 
 /// Mutating routes share their commit machinery. Route-addressed requests and
@@ -81,10 +84,15 @@ pub(crate) fn data_eligible(plan: &Plan) -> bool {
     if plan.facts.publication_work.exclude_data_regions {
         return supports_deferred_regions(plan) && plan.router.is_some();
     }
-    let has_request_render = plan
-        .routes
-        .iter()
-        .any(|route| route.render == exact_plan::RenderPolicy::Request);
+    data_blockers(plan).is_empty()
+}
+
+/// Every rule of the plan's own that keeps it off the data split.
+pub(crate) fn data_blockers(plan: &Plan) -> Vec<&'static str> {
+    if plan.router.is_none() {
+        return vec![ROUTE_TESTS];
+    }
+    let has_request_render = request_render(plan);
     // Admit zero-resource local-state apps only when they either have statically enumerated
     // `pages="@static"` routes (Curve E2) or scale past 8 routes (Curve B1/C), so small
     // 2-3 route local-state apps keep their existing inline HTML/JS layout (`route_tests`,
@@ -93,16 +101,30 @@ pub(crate) fn data_eligible(plan: &Plan) -> bool {
     let local_state_share = plan.resources.is_empty()
         && !has_request_render
         && (authored_routes >= 8 || crate::static_pages::has_static_pages(plan));
-    plan.router.is_some()
-        && (!plan.mutations.is_empty() || route_addressed(plan) || local_state_share)
-        && !crate::commands::requires_sync_activation(plan)
-        && !crate::window_mode::enabled(plan)
-        && !crate::height_drag::releases(plan)
+    let worthwhile = !plan.mutations.is_empty()
+        || route_addressed(plan, has_request_render)
+        || local_state_share;
+    let unshared = if has_request_render {
+        "A route has render=request"
+    } else if plan.resources.is_empty() {
+        "The app has only local state and fewer than eight routes"
+    } else {
+        "No resource's request reads the route"
+    };
+    holding([
+        (!worthwhile, unshared),
+        (
+            crate::commands::requires_sync_activation(plan),
+            "A press runs a command the browser allows only during the press",
+        ),
+        (crate::window_mode::enabled(plan), WINDOW_MODE),
+        (crate::height_drag::releases(plan), HEIGHT_DRAG),
+    ])
 }
 
 /// Whether a resource's request or gate reads the router, through any derive, and every route
 /// renders as its documents do.
-fn route_addressed(plan: &Plan) -> bool {
+fn route_addressed(plan: &Plan, has_request_render: bool) -> bool {
     #[cfg(test)]
     if plan.facts.publication_work.admit_local_reads {
         return !plan.resources.is_empty();
@@ -110,17 +132,13 @@ fn route_addressed(plan: &Plan) -> bool {
     let Some(router) = plan.router else {
         return false;
     };
-    if (plan.routes.iter()).any(|route| route.render == exact_plan::RenderPolicy::Request) {
+    if has_request_render {
         return false;
     }
-    let inputs = plan
-        .resources
-        .iter()
-        .flat_map(|r| active::resource_inputs(plan, r))
-        .collect();
-    active::walk(plan, inputs)
-        .iter()
-        .any(|op| op.op == Opcode::LoadSlot && op.args[0] == u64::from(router.0))
+    let inputs = plan.all_resource_inputs().collect();
+    plan.any_instruction(inputs, |op| {
+        op.op == Opcode::LoadSlot && op.args[0] == u64::from(router.0)
+    })
 }
 
 pub(super) fn supports_deferred_regions(plan: &Plan) -> bool {
@@ -128,6 +146,8 @@ pub(super) fn supports_deferred_regions(plan: &Plan) -> bool {
         && plan.resources.is_empty()
         && plan.mutations.is_empty()
         && !crate::commands::browser(plan)
+        // The scalar handoff cannot carry a language choice or a pending table.
+        && !crate::commands::selected(plan).locale
         && !crate::window_mode::enabled(plan)
         && plan.slots.iter().all(|s| s.owner.is_none() && !s.persist)
         && plan.slots.iter().enumerate().all(|(i, s)| {
@@ -154,12 +174,19 @@ pub(crate) fn stack_views(plan: &Plan) -> BTreeSet<usize> {
 }
 
 pub(crate) fn admit_stack_entry(plan: &mut Plan) -> Result<(), Box<exact_diag::Diagnostic>> {
+    if !crate::routes::session_state(plan) {
+        admit_baked_stack(plan)?;
+    }
     if crate::routes::stateful(plan) {
         let mut inputs = codes(plan);
         inputs.extend(plan.all_timer_codes());
+        inputs.extend(plan.route_guards.iter().map(|guard| guard.predicate));
         plan.facts.route_options.stack_hash = reads_entry_fragment(plan, inputs);
-        return Ok(());
     }
+    Ok(())
+}
+
+fn admit_baked_stack(plan: &Plan) -> Result<(), Box<exact_diag::Diagnostic>> {
     let views = stack_views(plan);
     if views.is_empty() {
         return Ok(());
@@ -185,15 +212,12 @@ pub(crate) fn admit_stack_entry(plan: &mut Plan) -> Result<(), Box<exact_diag::D
 }
 
 pub(super) fn reads_entry_fragment(plan: &Plan, codes: Vec<Code>) -> bool {
-    let Some((entry, ty)) = plan
-        .types
-        .iter()
-        .enumerate()
-        .find(|(_, ty)| plan.str(ty.name) == "Entry")
-    else {
+    let Some(ty) = plan.route_entry_type() else {
         return false;
     };
-    let Some(fragment) = ty
+    let entry = ty.0 as usize;
+    let Some(fragment) = plan
+        .type_(ty)
         .fields
         .iter()
         .position(|id| plan.str(plan.fields[id.0 as usize].name) == "fragment")
@@ -223,6 +247,35 @@ pub(super) fn reads_entry_fragment(plan: &Plan, codes: Vec<Code>) -> bool {
                                             == entry)
                         }))
         })
+}
+
+/// Whether a guard can refuse the page. Its document asks the guard and draws the page
+/// that the guard names, so it keeps the full entry and every route's view.
+pub(crate) fn guarded_page(plan: &Plan, runner: &DevStyleSnapshot) -> bool {
+    route_name(runner).is_ok_and(|name| refusable(plan, &name))
+}
+
+pub(super) fn refusable(plan: &Plan, name: &str) -> bool {
+    let mut rows = plan.routes.iter();
+    !plan.route_guards.is_empty()
+        && (rows.position(|row| plan.str(row.name) == name))
+            .is_some_and(|page| opening_guards(plan, page).next().is_some())
+}
+
+/// The guards that `routeGuardEnforce` asks when a page opens: its own, those of the pages below
+/// it, and those of the first page of each tab.
+pub(crate) fn opening_guards<'a>(
+    plan: &'a Plan,
+    page: usize,
+) -> impl Iterator<Item = &'a exact_plan::RouteGuardsRow> {
+    let below = match plan.route_guards.is_empty() {
+        true => Vec::new(),
+        false => super::cold::ancestors(plan, page),
+    };
+    plan.route_guards.iter().filter(move |guard| {
+        let route = guard.route.0 as usize;
+        route == page || below.contains(&route) || plan.routes[route].tab
+    })
 }
 
 // A cold entry has the current route projection only.

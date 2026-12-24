@@ -1,12 +1,13 @@
 //! Cold scalar regions and route templates share the existing emitted session.
-use crate::control_emission::pick;
+use crate::control_emission::{choose, pick};
 use crate::events::Template;
 use crate::{active, census::Census, plan::Plan, projection, resource};
 use exact_core_engine::DevStyleSnapshot;
-use exact_plan::{Code, Opcode, RegionKind, Stdlib, Value};
+use exact_plan::{ArmsId, Code, Opcode, RegionKind, RegionsId, Stdlib, Value};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "region_cold.rs"]
 mod cold;
+pub(crate) use cold::{sri as sri_of, Map};
 #[path = "region_drafts.rs"]
 mod drafts;
 #[path = "literal_regions.rs"]
@@ -17,7 +18,7 @@ mod press;
 mod scalar;
 use press::PressRows;
 mod data_arms;
-pub(crate) use data_arms::RouteTargets;
+pub(crate) use data_arms::{reads_route, RouteTargets};
 mod data_library;
 pub(crate) mod data_split;
 mod eligibility;
@@ -27,12 +28,15 @@ mod name_guards;
 pub(crate) use eligibility::REPEATED_MANIFEST;
 use eligibility::*;
 pub(crate) use eligibility::{
-    admit_stack_entry, can_defer, changes_router, data_eligible, eligible, guarded_frames,
-    own_selection, share_url, stack_views,
+    admit_stack_entry, can_defer, changes_router, data_blockers, data_eligible, eligible,
+    guarded_frames, guarded_page, opening_guards, own_selection, share_url, stack_views,
 };
 use loader::*;
 use name_guards::*;
-pub(crate) use name_guards::{route_candidates, selection, unmatched_name_guard, NameGuards};
+pub(crate) use name_guards::{
+    beside_documents, every_page_lists, has_live_view, one_page, route_candidates, selection,
+    unmatched_name_guard, NameGuards,
+};
 
 type Files = BTreeMap<String, Vec<u8>>;
 pub(crate) struct Document {
@@ -40,6 +44,9 @@ pub(crate) struct Document {
     pub shape_bytes: usize,
     pub cold: crate::control::ColdControls,
     pub rebind_controls: bool,
+    pub stamp_keys: bool,
+    /// The markup holds the first rows of a virtualized list.
+    pub window_baked: bool,
     pub view: std::ops::Range<usize>,
     pub edits: Vec<Edit>,
     pub sites: BTreeMap<exact_plan::NodesId, bool>,
@@ -254,11 +261,11 @@ fn continuation(
         "regionViews.set(routeTop()[1],regionFactory(regionInitial[1]));",
         "regionViews.set(routeURL(destination).row.name,regionFactory(regionInitial[0]));",
     ));
-    js.push_str(if document.rebind_controls {
-        "let source=view();"
-    } else {
-        "const source=view();"
-    });
+    js.push_str(choose(
+        document.rebind_controls,
+        "let source=view();",
+        "const source=view();",
+    ));
     if literal_build {
         js.push_str(literal::PREPARE_CONTINUATION);
         js.push_str("signal.throwIfAborted();");
@@ -281,9 +288,7 @@ fn continuation(
         "regionState.depart=null;",
         "patch(r,source);",
     ));
-    if document.early_controls {
-        js.push_str(crate::control::COLD_MODELS);
-    }
+    js.push_if(document.early_controls, crate::control::COLD_MODELS);
     js.push_if(document.rebind_controls, "source=null;");
     js.push_if(!redirects, "return ()=>{");
     // The browser has committed the URL. Keep the source mounted until the entry accepts its stamp.
@@ -312,11 +317,42 @@ fn continuation(
     Ok(js)
 }
 
+pub(crate) fn samples<'a>(
+    plan: &Plan,
+    documents: &'a [(String, String)],
+) -> Vec<Option<(&'a str, &'a str)>> {
+    let fallback = plan.route_index().fallback();
+    let mut samples = vec![None; plan.routes.len()];
+    for (url, file) in documents {
+        if let Some(route) = plan.route_pattern(url).or(fallback) {
+            samples[route].get_or_insert((url.as_str(), file.as_str()));
+        }
+    }
+    samples
+}
+
+pub(crate) fn manifest<K: AsRef<str>>(
+    plan: &Plan,
+    templates: &BTreeMap<K, String>,
+    entries: impl serde::Serialize,
+) -> serde_json::Value {
+    let paths: BTreeMap<_, _> = templates
+        .iter()
+        .map(|(name, path)| (name.as_ref(), format!("/{path}")))
+        .collect();
+    let patterns: BTreeMap<_, _> = plan
+        .routes
+        .iter()
+        .map(|row| (plan.str(row.name), plan.str(row.pattern)))
+        .collect();
+    serde_json::json!({"templates": paths, "patterns": patterns, "entries": entries})
+}
+
 /// Stores a chunk and returns its bare specifier, which only the document's import map
 /// resolves: with no map, a held map or a refused one, its import fails before any fetch.
-fn chunk(files: &mut Files, source: &str) -> String {
+pub(crate) fn chunk(files: &mut Files, source: String) -> String {
     let path = format!("regions/{}.js", crate::chunk_api::digest(source.as_bytes()));
-    files.insert(path.clone(), source.as_bytes().to_vec());
+    files.insert(path.clone(), source.into_bytes());
     path
 }
 
@@ -445,7 +481,8 @@ pub(crate) fn continues(plan: &Plan, runner: &DevStyleSnapshot) -> Result<bool, 
     selected.facts.route_arms = Some(selection(plan, runner));
     let timers = cold_timers(&selected, runner, false);
     let stack_views = stack_views(&selected);
-    Ok(!stack_views.is_empty()
+    Ok(guarded_page(plan, runner)
+        || !stack_views.is_empty()
         || needs_router(&selected, &timers, &stack_views)
         || !scalar::script(&selected, runner, !timers.is_empty(), None, false, false)?
             .is_some_and(|js| js.is_empty()))
@@ -453,6 +490,69 @@ pub(crate) fn continues(plan: &Plan, runner: &DevStyleSnapshot) -> Result<bool, 
 
 pub(crate) fn top(runner: &DevStyleSnapshot) -> Result<Value, String> {
     runner.route_top_value().ok_or_else(|| "region top".into())
+}
+
+fn inline(value: &Value) -> String {
+    let mut json = String::new();
+    exact_data_seam::encoding::value_json(value, &mut json);
+    crate::sanitize::escape_inline_script(&json)
+}
+
+pub(crate) fn fixed_reads(plan: &Plan, runner: &DevStyleSnapshot) -> Result<String, String> {
+    let ops = active::reached(plan);
+    // A component can key a sheet by visit without reading the stack itself.
+    let sheet = crate::routes::split::has_form_width(plan)
+        && !crate::routes::split::top_only(plan)
+        && plan.view_nodes().any(|(site, node)| {
+            emitted_node(plan, &node) && crate::routes::split::owns_modal_presentation(plan, site)
+        });
+    let record = ops.record || sheet && crate::routes::expanded(plan);
+    let stack = ops.stack || sheet && !record;
+    if !(ops.tab || record || stack || ops.depth) {
+        return if ops.top {
+            fixed_entry(runner, None)
+        } else {
+            Ok(String::new())
+        };
+    }
+    let tab = crate::routes::split::selected_tab(plan, runner).ok_or("Missing route stack")?;
+    let mut js = String::new();
+    if ops.depth {
+        js.push_str(&format!("const visitCount={};", tab.stack.len()));
+    }
+    if record {
+        js.push_str(&format!("const nav={};", inline(tab.router)));
+        if stack || ops.top {
+            js.push_str(&format!("nav.stack=nav[1][{}][1];", tab.index));
+        }
+    } else if stack || ops.tab {
+        let mut fields = Vec::new();
+        if ops.tab {
+            fields.push(format!("0:{}", inline(tab.name)));
+        }
+        if stack || ops.top {
+            fields.push(format!("stack:{}", inline(&Value::List(tab.stack.clone()))));
+        }
+        js.push_str(&format!("const nav={{{}}};", fields.join(",")));
+    } else if ops.top {
+        js.push_str(&fixed_entry(runner, None)?);
+        return Ok(js);
+    } else {
+        js.push_str("let nav;");
+    }
+    js.push_if(ops.top, "const routeTop=()=>nav.stack.at(-1);");
+    Ok(js)
+}
+
+fn fixed_entry(runner: &DevStyleSnapshot, opening: Option<String>) -> Result<String, String> {
+    let entry = inline(&top(runner)?);
+    let (opening, update) = match opening {
+        Some(opening) => (opening, "routeEntry[2]=coldAddress.url;"),
+        None => (String::new(), ""),
+    };
+    Ok(format!(
+        "{opening}const routeEntry={entry};{update}const routeTop=()=>routeEntry;let nav;"
+    ))
 }
 
 fn route_name(runner: &DevStyleSnapshot) -> Result<String, String> {
@@ -631,18 +731,71 @@ fn false_reads(
     known.then_some(reads)
 }
 
+fn pruned(plan: &Plan) -> bool {
+    plan.facts.route_arms.is_some()
+        || !plan.baked_arms().is_empty()
+        || !crate::bindings::dead_length_arms(plan).is_empty()
+}
+
+fn selected_arm(plan: &Plan, id: ArmsId, region: RegionsId) -> bool {
+    plan.baked_arm(id)
+        && plan
+            .route_arm(region.0)
+            .is_none_or(|n| plan.region(region).arms.iter().nth(n) == Some(id))
+}
+
+// A definition and each slot fill have separate root arms. Follow calls from
+// the document, then from each reached carrier, once per route selection.
+fn excluded_def_arms(plan: &Plan) -> BTreeSet<ArmsId> {
+    if plan.component_defs.is_empty() || !pruned(plan) {
+        return BTreeSet::new();
+    }
+    let bodies = plan.component_defs.iter().map(|d| d.arm);
+    let fills = plan.component_use_frames.iter().filter_map(|f| f.slot_arm);
+    let mut calls: BTreeMap<_, Vec<_>> = bodies.chain(fills).map(|arm| (arm, Vec::new())).collect();
+    let mut pending = Vec::new();
+    let dead = crate::bindings::dead_length_arms(plan);
+    let mut link = |site, target| {
+        let mut root = None;
+        for (arm, region) in plan.arm_path(plan.caller_arm(site)) {
+            if dead.contains(&arm) || !selected_arm(plan, arm, region) {
+                return;
+            }
+            root = Some(arm);
+        }
+        match root.and_then(|arm| calls.get_mut(&arm)) {
+            Some(children) => children.push(target),
+            None => pending.push(target),
+        }
+    };
+    for site in &plan.component_uses {
+        link(site, plan.component_def(site.def).arm);
+    }
+    for frame in &plan.component_use_frames {
+        if let Some(arm) = frame.slot_arm {
+            link(plan.component_use(frame.use_id), arm);
+        }
+    }
+    while let Some(arm) = pending.pop() {
+        if let Some(children) = calls.remove(&arm) {
+            pending.extend(children);
+        }
+    }
+    calls.into_keys().collect()
+}
+
 pub(crate) fn included(
     plan: &Plan,
     parent: Option<exact_plan::NodesId>,
-    arm: Option<exact_plan::ArmsId>,
+    arm: Option<ArmsId>,
 ) -> bool {
+    let excluded = plan
+        .facts
+        .excluded_def_arms
+        .get_or_init(|| excluded_def_arms(plan));
     let visible = |arm| {
-        plan.arm_path(arm).all(|(id, region)| {
-            plan.baked_arm(id)
-                && plan
-                    .route_arm(region.0)
-                    .is_none_or(|n| plan.region(region).arms.iter().nth(n) == Some(id))
-        })
+        plan.arm_path(arm)
+            .all(|(id, region)| !excluded.contains(&id) && selected_arm(plan, id, region))
     };
     // A component use can also inherit its caller's arm.
     visible(arm)
@@ -651,12 +804,22 @@ pub(crate) fn included(
             outer == arm || visible(outer)
         })
 }
+
+pub(crate) fn emitted_node(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    !pruned(plan)
+        || included(plan, node.parent, node.arm) && !crate::bindings::dead_length_site(plan, node)
+}
+
+pub(crate) fn emitted_handlers<'a>(
+    plan: &'a Plan<'_>,
+) -> impl Iterator<Item = exact_plan::HandlersId> + 'a {
+    let nodes = plan.nodes.iter().filter(|n| emitted_node(plan, n));
+    nodes.flat_map(|n| n.handlers.iter())
+}
+
 fn handler_events<'a>(plan: &'a Plan<'_>) -> impl Iterator<Item = exact_plan::EventKind> + 'a {
     let cold = plan.facts.cold_region.is_some();
-    plan.nodes
-        .iter()
-        .filter(|n| included(plan, n.parent, n.arm))
-        .flat_map(|n| n.handlers.iter())
+    emitted_handlers(plan)
         .map(|h| plan.handler(h).event)
         .filter(move |&e| !cold || e != exact_plan::EventKind::Navigate)
 }
@@ -664,6 +827,9 @@ pub(crate) fn handlers(plan: &Plan) -> Vec<exact_plan::EventKind> {
     handler_events(plan).collect()
 }
 pub(crate) fn handler_count(plan: &Plan) -> usize {
+    if !pruned(plan) {
+        return plan.handlers.len();
+    }
     *plan
         .facts
         .route_handlers
@@ -705,8 +871,7 @@ fn node_codes(plan: &Plan, cold: bool, stack_views: &BTreeSet<usize>) -> Vec<Cod
             .map(|h| plan.handler(h))
             .filter(|h| !cold || h.event != exact_plan::EventKind::Navigate)
         {
-            codes.push(plan.action(h.action).body);
-            codes.extend(h.args.iter().map(|a| plan.arg(a).expr));
+            codes.extend(active::handler_codes(plan, &h));
         }
     }
     for (id, region) in plan.regions.iter().enumerate() {
@@ -738,35 +903,23 @@ fn node_codes(plan: &Plan, cold: bool, stack_views: &BTreeSet<usize>) -> Vec<Cod
 
 pub(crate) fn has_multi_route_guards(plan: &Plan) -> bool {
     let guards = name_guards(plan);
-    guards.by_name.len() >= 2 || guards.indexed.len() + guards.other.len() >= 2
+    guards.names.len() + guards.other.len() >= 2
 }
 
 pub(crate) fn route_guard_regions(plan: &Plan) -> Vec<u32> {
     let guards = name_guards(plan);
     guards
-        .indexed
-        .iter()
+        .names
+        .keys()
         .copied()
         .chain(guards.other.iter().copied())
         .collect()
-}
-
-pub(crate) fn sri_of(path: &str) -> String {
-    cold::sri(path)
-}
-
-pub(crate) fn import_map_markup(integrity: &BTreeMap<String, String>) -> (String, String) {
-    let map = cold::Map::new(integrity, None);
-    (map.markup, map.digest)
 }
 
 #[cfg(test)]
 #[path = "regions_continuation_tests.rs"]
 mod continuation_tests;
 
-#[cfg(test)]
-#[path = "shared_document_tests.rs"]
-mod shared_document_tests;
 #[cfg(test)]
 #[path = "regions_tests.rs"]
 mod tests;

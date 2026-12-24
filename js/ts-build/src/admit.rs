@@ -274,9 +274,7 @@ fn generated_helper(prefix: &str, byte: usize) -> Option<String> {
                 && decl.init.as_ref().is_some_and(Expression::is_function)
             {
                 let name = &decl.id.get_binding_identifier()?.name;
-                return name
-                    .starts_with("__")
-                    .then(|| format!("generated helper `{name}`"));
+                return Some(format!("generated helper `{name}`"));
             }
         }
     }
@@ -308,20 +306,6 @@ fn admit(
     let raw_fail = |origin, f: &exact_js_admit::Finding, base: usize| {
         let l = base + f.line.max(1);
         let mut loc = decoded.location(l.saturating_sub(1));
-        if let Some(src) = &mut loc {
-            if let Some((path, _)) = mounts.resolve(&src.file) {
-                src.file = path;
-            }
-        }
-        let where_str = match &loc {
-            Some(src) => format!(
-                "{}:{}:{} (bundle line {l})",
-                src.file.display(),
-                src.line,
-                src.col
-            ),
-            None => format!("bundle line {l}"),
-        };
         let helper = if base == 0 && loc.is_none() {
             let end = lines
                 .iter()
@@ -333,8 +317,34 @@ fn admit(
         } else {
             None
         };
+        if helper.is_some() {
+            if let Some(call) = bundle.unproved_input(f.byte_end) {
+                let line = bundle_mjs[..call].bytes().filter(|&b| b == b'\n').count();
+                loc = decoded.location(line);
+            }
+        }
+        if let Some(src) = &mut loc {
+            if let Some((path, _)) = mounts.resolve(&src.file) {
+                src.file = path;
+            }
+        }
+        let where_str = match &loc {
+            Some(src) if helper.is_some() => format!(
+                "bundle line {l}, called from {}:{}:{}",
+                src.file.display(),
+                src.line,
+                src.col
+            ),
+            Some(src) => format!(
+                "{}:{}:{} (bundle line {l})",
+                src.file.display(),
+                src.line,
+                src.col
+            ),
+            None => format!("bundle line {l}"),
+        };
         let hint = if f.symbol == "[<dynamic>]" && helper.is_none() {
-            "; use `switch`/`if` or `Map.get(...)` instead of dynamic object key indexing (`obj[key]`), or `.at(i)` for array lookup"
+            ". Use a finite `switch` or `Map.get(k)`. For array reads with a nonnegative integer index, use `.at(i)`. Negative indices count from the end."
         } else {
             ""
         };
@@ -468,6 +478,58 @@ fn read_export(bundle: &str) -> Result<Option<ExportClause>, BuildError> {
         return Err(export_range_error());
     }
     Ok(export.map(describe_export))
+}
+
+// the bundle has already passed origin checks. retain only locations that
+// survived admission unchanged, before the reformatted export clause.
+pub(super) fn private_map(
+    raw: &str,
+    bundle: &BundleSource,
+    map: &str,
+) -> Result<String, BuildError> {
+    let body = &bundle[..bundle.export().map_or(bundle.len(), |e| e.range.start)];
+    let original = if raw.starts_with(body) {
+        body
+    } else {
+        &raw[..read_export(raw)?.map_or(raw.len(), |e| e.range.start)]
+    };
+    if original.lines().count() != body.lines().count() {
+        return Err(crate::bundle_error(
+            "cannot map lines moved during admission; omit --map or --map-detail to build without symbols",
+        ));
+    }
+    let mut map: crate::SourceMap = serde_json::from_str(map).map_err(|_| malformed_map())?;
+    let mut mappings = String::with_capacity(map.mappings.len());
+    let mut input = [0; 5];
+    let mut emitted = [0; 5];
+    for (line, ((before, after), segments)) in original
+        .lines()
+        .zip(body.lines())
+        .zip(map.mappings.split(';'))
+        .enumerate()
+    {
+        if line > 0 {
+            mappings.push(';');
+        }
+        // only generated columns reset per line. rebase other deltas after a skipped line.
+        input[0] = 0;
+        emitted[0] = 0;
+        for (i, segment) in segments.split(',').filter(|s| !s.is_empty()).enumerate() {
+            let fields = decode_segment(segment, &mut input).ok_or_else(malformed_map)?;
+            if before != after {
+                continue;
+            }
+            if i > 0 {
+                mappings.push(',');
+            }
+            for field in 0..fields {
+                crate::maps::push_delta(&mut mappings, input[field] - emitted[field]);
+                emitted[field] = input[field];
+            }
+        }
+    }
+    map.mappings = mappings;
+    serde_json::to_string(&map).map_err(|_| malformed_map())
 }
 
 fn format_clause(original: &str) -> String {

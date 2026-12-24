@@ -1,6 +1,9 @@
 extension ScrollPositionWrites {
-  @MainActor func apply(_ host: SessionView, _ revision: Revision, _ touched: Set<UInt32>) {
+  @MainActor func apply(
+    _ host: SessionView, _ revision: Revision, _ touched: Set<UInt32>, mounted: [UInt32]
+  ) {
     guard let snapshot = host.snapshot else { return }
+    lazy var newViews = Set(mounted)
     for row in writes {
       guard let scroll = host.views[row.node] as? SceneScrollView,
         let generation = snapshot.node(row.node)?.generation
@@ -10,6 +13,11 @@ extension ScrollPositionWrites {
       let axes = row.axes | (held ?? 0)
       if scroll.isLiveScrolling || snapshot.inert(row.node) {
         host.deferredWrites.hold(scroll, generation: generation, axes: axes)
+        // A visible new list needs its rows now. Keep the write for the report on activation.
+        if !scroll.isLiveScrolling, newViews.contains(row.node), !scroll.isHiddenOrHasHiddenAncestor
+        {
+          Self.move(scroll, axes)
+        }
       } else {
         if pending != nil { host.deferredWrites.remove(scroll) }
         Self.move(scroll, axes)
@@ -30,13 +38,11 @@ extension ScrollPositionWrites {
       var row: ExactSceneScrollPosition = host.snapshot?.row(scroll.nodeId, .scrollposition)
     else { return }
     row.axes &= axes
-    if row.axes & 1 != 0 { scroll.stripReader.cancel() }
+    scroll.acceptScrollRequest(row.axes)
     let clip = scroll.contentView
     let range = clip.scrollRange
     var next = row.target(from: clip.bounds.origin, in: range)
     if row.axes & 2 != 0 {
-      // A new top supersedes the saved row even when the whole inspector fits.
-      scroll.inspectorReader = MacInspectorReader()
       let scale =
         scroll.window.map { macRasterScale(scroll, $0.backingScaleFactor) } ?? host.textScale
       next.y = scroll.requestedTop(next.y, in: range, scale: scale)

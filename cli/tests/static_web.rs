@@ -1,6 +1,129 @@
 use std::process::Command;
 
 #[test]
+fn private_maps_follow_grouped_modules_without_changing_publication() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let app = root.join("sample");
+    std::fs::create_dir(&app).unwrap();
+    let write = |path: &str, text: &str| std::fs::write(app.join(path), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.example.maps","name":"Maps"}}"#,
+    );
+    write(
+        "app.ts",
+        "import {score} from './café%20'\nexport function rate(s: string) {return score(s)}",
+    );
+    write(
+        "café%20.ts",
+        "export function score(s: string): number {return s.length}",
+    );
+    let contract = "component App:\n  state draft = \"sample\"\n  resource points = rate(draft) as shape number else empty()\n  view:\n    text `${points}`\n";
+    write("app.contract", contract);
+    let compare = || {
+        let output = tempfile::tempdir_in(root).unwrap();
+        let root = output.path();
+        let run = |dir: &str, maps: bool| {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_exact"));
+            cmd.args(["--static-web", "build"])
+                .arg(&app)
+                .arg("--out")
+                .arg(root.join(dir))
+                .arg("--json");
+            if maps {
+                cmd.arg("--map");
+            }
+            let output = cmd.output().unwrap();
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert!(output.status.success(), "{}", report["findings"]);
+            report
+        };
+        let plain = run("plain", false);
+        let mapped = run("mapped", true);
+        assert!(plain["result"].get("app_source_maps").is_none());
+        assert_eq!(
+            plain["receipt"]["input"]["inputs_sha256"],
+            mapped["receipt"]["input"]["inputs_sha256"]
+        );
+        assert_eq!(plain["result"]["files"], mapped["result"]["files"]);
+        let maps = mapped["result"]["app_source_maps"].as_object().unwrap();
+        for file in mapped["result"]["files"].as_array().unwrap() {
+            let name = file["file"].as_str().unwrap();
+            let published = std::fs::read(root.join("mapped").join(name)).unwrap();
+            assert_eq!(
+                published,
+                std::fs::read(root.join("plain").join(name)).unwrap(),
+                "{name}"
+            );
+            if let Some(record) = maps.get(name) {
+                use sha2::{Digest, Sha256};
+                assert!(!std::str::from_utf8(&published)
+                    .unwrap()
+                    .contains("sourceMappingURL"));
+                assert!(!root.join("mapped").join(format!("{name}.map")).exists());
+                assert_eq!(
+                    record["sha256"],
+                    format!("{:x}", Sha256::digest(&published))
+                );
+                assert_eq!(record["map"]["version"], 3);
+                assert!(record["map"].get("sourcesContent").is_none());
+            }
+        }
+        for asset in maps.keys() {
+            assert!(root.join("mapped").join(asset).is_file(), "{asset}");
+        }
+        maps.clone()
+    };
+    let maps = compare();
+    assert_eq!(maps.len(), 2);
+    for (asset, record) in maps {
+        assert!(asset.starts_with("assets/app.") && asset.ends_with(".mjs"));
+        let source = if asset.ends_with("/m0.mjs") {
+            "app.ts"
+        } else {
+            "café%20.ts"
+        };
+        assert_eq!(record["map"]["sources"], serde_json::json!([source]));
+    }
+
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        eprintln!("skipping the account bundle case without the TypeScript tools");
+        return;
+    }
+    write(
+        "app.json",
+        include_str!("../../web/tests/auth-cookie/app.json"),
+    );
+    write("app.contract", &contract.replace("component App:", "type Account = { state: string, subject: string, error: string, }\ncomponent App:\n  resource session = exactAccount() as shape Account"));
+    let bundled = compare();
+    assert_eq!(bundled.len(), 1);
+    let sources = bundled.values().next().unwrap()["map"]["sources"]
+        .as_array()
+        .unwrap();
+    for name in ["app.ts", "café%20.ts"] {
+        assert!(sources.iter().any(|source| source == name));
+    }
+}
+
+#[test]
+fn a_private_map_refusal_keeps_the_requested_map_in_the_suggested_command() {
+    let temp = tempfile::tempdir().unwrap();
+    let out = temp.path().join("site");
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["--static-web", "build", "app", "--map", "--out"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(!out.exists());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("outside the published directory"));
+    assert!(text.contains("exact --static-web build APP --out DIRECTORY --map --json"));
+    assert!(text.contains("web/REFERENCE.md#private-typescript-source-maps"));
+}
+
+#[test]
 fn a_build_without_bun_reports_its_brotli_counts() {
     let temp = tempfile::tempdir().unwrap();
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello");
@@ -200,6 +323,25 @@ fn exact_build_web_writes_site_and_artifacts_and_refuses_missing_app() {
         "index.html must be written"
     );
 
+    // A release build reports how each route loads.
+    let app = temp.path().join("routed");
+    std::fs::create_dir(&app).unwrap();
+    let manifest = r#"{"app":{"id":"dev.example.routed","name":"Routed"}}"#;
+    std::fs::write(app.join("app.json"), manifest).unwrap();
+    let source = "routes nav:\n  home \"/\" render=build:\n    admin \"/admin\" render=build\ncomponent App:\n  view:\n    column:\n      if top(nav).name == \"home\":\n        text \"Home\"\n      if top(nav).name == \"admin\":\n        text \"Admin\"\n";
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(&app)
+        .args(["build", "web", "--release", "--out", "site", "--json"])
+        .output()
+        .unwrap();
+    let parsed: serde_json::Value = serde_json::from_slice(&built.stdout).unwrap();
+    assert_eq!(
+        parsed["result"]["route_loading"],
+        serde_json::json!({"separate": ["admin"], "not_separate": {"home": {"kind": "always_open"}}}),
+        "{parsed}"
+    );
+
     // `exact build web --plan` checks host readiness without writing files.
     let plan_out = temp.path().join("plan-out");
     let planned = Command::new(env!("CARGO_BIN_EXE_exact"))
@@ -223,4 +365,128 @@ fn exact_build_web_writes_site_and_artifacts_and_refuses_missing_app() {
         .output()
         .unwrap();
     assert_ne!(refused.status.code(), Some(0), "missing app must refuse");
+}
+
+#[test]
+fn seeded_typescript_tools_that_cannot_install_or_start_are_no_fault_of_the_app() {
+    use exact_toolchain::{component_entry, Component, AIRGAPPED_ORIGIN, TARGET};
+    use std::{fs, path::Path};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let write = |name: &str, bytes: &[u8]| {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    };
+    let copy = |from: &str, to: &str, names: &[&str]| {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../apps")
+            .join(from);
+        for name in names {
+            write(&format!("{to}/{name}"), &fs::read(from.join(name)).unwrap());
+        }
+    };
+    let trusted = |app: &str| {
+        let path = root.join(app).join("app.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        manifest["modules"] = serde_json::json!(["app-sources"]);
+        fs::write(path, manifest.to_string()).unwrap();
+    };
+    let data = ["app.contract", "app.json", "app.ts"];
+    // app.ts is checked, bundled as a browser module, or linked to a local module.
+    copy("web-fixture/data", "checked", &data);
+    copy("web-fixture/data", "bundled", &data);
+    trusted("bundled");
+    copy("process-identity", "local", &data);
+    let module = [
+        "modules/diagnostics/module.contract",
+        "modules/diagnostics/web/index.mjs",
+    ];
+    copy("process-identity", "local", &module);
+    // Without app.ts, only the module itself needs the bundler.
+    let provider = [
+        "modules/item-code/module.contract",
+        "modules/item-code/web/index.mjs",
+    ];
+    copy("shop", "provider", &provider);
+    write(
+        "provider/app.contract",
+        b"use normalize from \"local/item-code\"\ncomponent App:\n  state code = \"a\"\n  mutation answer as shape string then finish\n  action look:\n    send answer = normalize(value=code)\n  action finish:\n    code = \"b\"\n  view:\n    button \"Look\" press=look\n",
+    );
+    write(
+        "provider/app.json",
+        br#"{"name": "Provider", "app": {"name": "Provider", "id": "com.example.provider"}, "packages": ["local/item-code"]}"#,
+    );
+    // A page account bundles app.ts, or its own web entry.
+    let contract = "type Account = { state: string, subject: string, error: string, }\ncomponent App:\n  state draft = \"sample\"\n  resource session = exactAccount() as shape Account\n  resource points = rate(draft) as shape number else empty()\n  view:\n    text `${points}`\n";
+    for app in ["account", "entry"] {
+        write(&format!("{app}/app.contract"), contract.as_bytes());
+        write(
+            &format!("{app}/app.json"),
+            include_bytes!("../../web/tests/auth-cookie/app.json"),
+        );
+        write(
+            &format!("{app}/app.ts"),
+            b"export function rate(s: string): number { return s.length }",
+        );
+    }
+    trusted("entry");
+    write(
+        "entry/modules/web/index.mjs",
+        b"export function implementation() { return { rate: () => 1 }; }",
+    );
+
+    fs::create_dir(root.join("origin")).unwrap();
+    let core = |parts: serde_json::Value| {
+        let entry = component_entry(Component::Core, TARGET);
+        let manifest = serde_json::json!({
+            "version": 2, "commit": "a".repeat(40), "component": "core", "target": TARGET,
+            "files": {(entry): {"sha256": "b".repeat(64), "bytes": 1, "executable": true}},
+            "parts": parts
+        });
+        write("cache/core/manifest.json", manifest.to_string().as_bytes());
+    };
+    let run = |app: &str, tools: &str, args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(root.join(app))
+            .args(args)
+            .arg("--json")
+            .env_remove("EXACT_TOOLCHAIN_APP")
+            .env("EXACT_TS_TOOLS_DIR", root.join(tools))
+            .env("EXACT_TOOLCHAIN_ROOT", root.join("cache/core"))
+            .env("EXACT_TOOLCHAIN_ORIGIN", root.join("origin"))
+            .env(AIRGAPPED_ORIGIN, root.join("origin"))
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        (output.status.code(), report["findings"][0]["id"].clone())
+    };
+    let refused = |tools: &str, id: &str| {
+        let expected = (Some(3), serde_json::json!(id));
+        for app in [
+            "checked", "bundled", "local", "provider", "account", "entry",
+        ] {
+            let publish = ["--static-web", "build", ".", "--out", "../site"];
+            assert_eq!(run(app, tools, &publish), expected, "{app}");
+            assert!(!root.join("site").exists(), "{app}");
+        }
+        assert_eq!(run("checked", tools, &["check", "web"]), expected);
+    };
+
+    core(serde_json::json!({}));
+    let skipped = (Some(0), serde_json::json!("web.ts-check-skipped"));
+    assert_eq!(run("checked", "absent", &["check", "web"]), skipped);
+    for name in ["broken/bin/esbuild", "broken/lib/tsc"] {
+        write(
+            &format!("{name}{}", std::env::consts::EXE_SUFFIX),
+            b"no program",
+        );
+    }
+    refused("broken", "toolchain.execute");
+    // The origin holds no archive for the tools that this core pins.
+    core(serde_json::json!({
+        "typescript": {"sha256": "c".repeat(64), "archive_bytes": 1}
+    }));
+    refused("absent", "toolchain.archive-unavailable");
 }

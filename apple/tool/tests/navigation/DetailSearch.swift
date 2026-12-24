@@ -11,19 +11,32 @@ struct ExactSceneEntry {
 struct ExactContentOwnerId {
   let node: UInt32
   let generation: UInt32
+  var flags: UInt32 = SceneFlag.editable
 }
 
 struct ExactSceneChrome {
   let header: UInt32 = 11
-  let large: UInt32 = 0
+  let title_mode: UInt32 = 0
   let scroll: UInt32 = 0
 }
+func exact_session_set_search_selection(
+  _ session: UnsafeMutableRawPointer, _ visit: UInt64, _ id: ExactContentOwnerId, _ active: Bool
+) -> Int32 { 0 }
+
 struct ExactSceneChromeItem {
+  var node: UInt32 = 12
   let route: UInt32 = 10
   var flags: UInt32 = 4
   let results: UInt32
 }
-struct ExactSceneControllerMargins { let minimum: UInt32 }
+struct ExactSceneControllerMargins {
+  let minimum: UInt32
+  var additional_top: Float = 0, additional_left: Float = 0
+  var additional_bottom: Float = 0, additional_right: Float = 0
+}
+func decodeChromeItemSpec(_ raw: String) -> (String, String, String) {
+  ("All decks", "", "Search all decks")
+}
 enum Table { case chrome, chromeitem, controllermargins }
 final class Snapshot {
   var entries = [ExactSceneEntry()]
@@ -31,14 +44,35 @@ final class Snapshot {
   var minimums = [UInt32: ExactSceneControllerMargins]()
   var target: UInt32 = 20
   var searchFlags: UInt32 = 4
+  var presenterLive = true
   var generation: UInt32 = 1
-  func children(_ id: UInt32) -> [UInt32] { [12] }
+  var fieldGeneration: UInt32 = 1
+  var scope: UInt32?
+  var wrapped = false
+  var allowed = true
+  var first = "Current Collection"
+  var selected = "current"
+  func parent(_ id: UInt32) -> Int64 {
+    if id == 14 || id == 15 { return 13 }
+    return wrapped ? 16 : 11
+  }
+  func children(_ id: UInt32) -> [UInt32] {
+    if id == 13 { return [14, 15] }
+    if id == 11 && wrapped { return [16] }
+    return scope == nil ? [12] : [12, 13]
+  }
+  func text(_ id: UInt32) -> String {
+    id == 13 ? selected : id == 14 ? first : "All Collections"
+  }
   func node(_ id: UInt32) -> ExactContentOwnerId? {
-    ExactContentOwnerId(node: id, generation: generation)
+    ExactContentOwnerId(
+      node: id, generation: id == 12 ? fieldGeneration : generation,
+      flags: SceneFlag.editable | (searchFlags & 2 == 0 ? 0 : SceneFlag.disabled))
   }
   func row<T>(_ id: UInt32, _ table: Table) -> T? {
     if table == .controllermargins { return minimums[id] as? T }
     if table == .chrome { return ExactSceneChrome() as? T }
+    if id == 13, let scope { return ExactSceneChromeItem(node: id, flags: scope, results: 0) as? T }
     return ExactSceneChromeItem(flags: searchFlags, results: target) as? T
   }
 }
@@ -70,10 +104,25 @@ enum FoldHost {
 final class SceneContent: UIView {}
 
 final class SessionView: UIView {
+  struct Sheets { var resizingSheet = false }
+  var modals = Sheets()
   func scheduleOwnerReport(_ view: SceneContent) { preconditionFailure("unexpected route") }
   var editable = true
   var fieldValues = [UInt32: String]()
   var edits = [String]()
+  func chromeSideText(_ table: Table, _ id: UInt32) -> String { "" }
+  var choices = [String]()
+  var decline = false
+  func deliverSelectValue(_ id: UInt32, _ value: String) {
+    precondition(id == 13)
+    choices.append(value)
+    if !decline { snapshot!.selected = value }
+  }
+  func dispatchPress(_ id: UInt32, generation: UInt32, snapshot: Snapshot) {
+    precondition(id == 13 && generation == snapshot.generation)
+    snapshot.scope! ^= 512
+  }
+  weak var selectionSource: UITextField?
   var cancellations = 0
   var snapshot: Snapshot?
   var session: UnsafeMutableRawPointer?
@@ -96,6 +145,8 @@ final class SessionView: UIView {
   func reportContentOwner(
     _ view: UIView, rect: CGRect, node: UInt32, generation: UInt32, session: UnsafeMutableRawPointer
   ) { reports.append(node) }
+  func sessionError() -> String { "search report" }
+  func refuse(_ reason: String) { preconditionFailure(reason) }
   func layoutEntries() { layoutSearchPanes(self) }
 }
 
@@ -105,6 +156,8 @@ final class Search: UISearchController {
     set { probeActive = newValue }
   }
   var probeActive = true
+  var dismissing = false
+  override var isBeingDismissed: Bool { dismissing }
 }
 
 typealias ExactSceneNode = ExactContentOwnerId
@@ -112,16 +165,24 @@ enum SceneKind: UInt32 { case field = 5 }
 enum SceneFlag { static let disabled: UInt32 = 1, editable: UInt32 = 2 }
 enum SceneTable: UInt32 { case node, chrome, chromeitem, controllermargins }
 extension ExactContentOwnerId {
-  var flags: UInt32 { SceneFlag.editable }
   var kind: UInt32 { SceneKind.field.rawValue }
 }
 extension ExactSceneChrome { var bar: UInt32 { 0 } }
 extension ExactSceneChromeItem { var header: UInt32 { 11 } }
+func exact_snapshot_native_chrome_control_exposed(_ scene: Snapshot, _ id: UInt32) -> Bool {
+  scene.presenterLive && scene.fields.contains(id)
+}
 extension Snapshot {
-  func name(_ id: UInt32) -> String { "Search" }
+  var raw: Snapshot { self }
+  func name(_ id: UInt32) -> String {
+    [13: "Search in", 14: "current", 15: "all"][id] ?? "Search"
+  }
   func nativeTarget(_ id: UInt32) -> UInt32? { id }
-  func subtree(_ ids: [UInt32]) -> [UInt32] { fields }
-  func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool { true }
+  func subtree(_ ids: [UInt32]) -> [UInt32] { scope == nil ? fields : fields + [13, 14, 15] }
+  func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
+    (id != 13 || allowed) && presenterLive && generation == node(id)?.generation
+      && searchFlags & 2 == 0
+  }
 }
 struct Revision {
   struct Removal { let table: UInt32 }
@@ -142,16 +203,20 @@ func exact_session_native_decision(
   _ ptr: UnsafeMutableRawPointer, _ answer: inout ExactSceneNativeDecision
 ) -> Bool { false }
 
+@MainActor func selectionObserver(_ field: UITextField) -> SessionView? { searchFieldOwner(field) }
+
 extension SessionView: UITextFieldDelegate {
   func remove(_ id: UInt32) { views.removeValue(forKey: id) }
   func testIdentifier(_ id: UInt32) -> String { "search" }
-  func textInputPermitsEdit(_ input: UITextField, continuingComposition: Bool = false) -> Bool {
+  func textInputPermitsEdit(_ input: UITextField, replacing: (NSRange, String)? = nil) -> Bool {
     editable
   }
   func fieldFace(_ id: UInt32) {}
+  func forgetMarkedRange(_ field: UITextField) {}
   func textInputDidBegin(_ input: UITextField) {}
   func textInputDidEnd(_ input: UITextField) {}
-  func textFieldDidChangeSelection(_ field: UITextField) {}
+  func textInputDidChangeSelection(_ field: UITextField) {}
+  func observe(_ field: UITextField) { selectionSource = field }
   func edit(_ field: UITextField) {
     edits.append(field.text ?? "")
     fieldValues[UInt32(field.tag)] = field.text
@@ -177,7 +242,162 @@ func checkSearchClear() {
   let controller = source.navigationItem.searchController!
   let bar = controller.searchBar
   let field = bar.searchTextField
+  field.delegate?.textFieldDidChangeSelection?(field)
+  precondition(host.selectionSource === field, "header search lost the selection callback")
   let events = bar.delegate!
+  // Moving the sheet between stops must update the retained native editor.
+  for disabled in [true, false] {
+    scene.searchFlags = disabled ? 6 : 4
+    for live in [true, false, true] {
+      scene.presenterLive = live
+      gates.removeAll()
+      prepareHeaderSearch(host, scene, Revision(), true, &touched, &gates, &geometry)
+      precondition(gates.contains(12) && host.views[12] === field)
+      applySearchGate(field, scene, scene.node(12)!)
+      precondition(field.isEnabled == (live && !disabled), "search input ignored coverage")
+      precondition(field.accessibilityElementsHidden == !live, "search exposure ignored coverage")
+      if disabled && live {
+        field.isEnabled = true
+        precondition(!field.isEnabled, "sidebar enabled a disabled search field")
+      }
+    }
+  }
+  func refresh() {
+    prepareHeaderSearch(host, scene, Revision(), true, &touched, &gates, &geometry)
+  }
+  func delta(_ id: UInt32) {
+    var change = Revision()
+    change.header.whole = 0
+    var edits: Set<UInt32> = [id]
+    var barriers: Set<UInt32> = id == 11 ? [id] : []
+    prepareHeaderSearch(host, scene, change, false, &edits, &barriers, &geometry)
+  }
+  scene.scope = 2048
+  scene.wrapped = true
+  refresh()
+  precondition(field.leftView is SearchAction, "wrapped action")
+  scene.wrapped = false
+  refresh()
+  guard let scope = field.leftView as? UIButton else { fatalError("missing search action") }
+  // UIKit asks for the class bundle while building an accessibility snapshot.
+  precondition(Bundle(for: type(of: scope)) == .main)
+  precondition(scope.accessibilityLabel == "Search all decks" && !scope.isSelected)
+  scene.allowed = false
+  delta(11)
+  precondition(!scope.isEnabled, "inert action")
+  scene.allowed = true
+  delta(11)
+  precondition(scope.isEnabled, "re-enabled action")
+  for all in [true, false] {
+    field.text = ""
+    field.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0))
+    if all {
+      scope.sendActions(for: .touchUpInside)
+    } else {
+      precondition(scope.accessibilityActivate())
+    }
+    refresh()
+    precondition(field === bar.searchTextField && scope.isSelected == all)
+    precondition(field.markedTextRange.flatMap { field.text(in: $0) } == "かな")
+    field.insertText("仮名")
+    precondition(field.text == "仮名" && field.markedTextRange == nil)
+  }
+  scene.scope = nil
+  refresh()
+  scope.sendActions(for: .touchUpInside)
+  precondition(field.leftView !== scope)
+  field.text = ""
+  scene.scope = 2048 | 1024
+  scene.wrapped = true
+  refresh()
+  precondition(bar.scopeButtonTitles?.count == 2, "wrapped scopes")
+  scene.wrapped = false
+  refresh()
+  if #available(iOS 16.0, *) {
+    precondition(controller.scopeBarActivation == .onSearchActivation, "late activation")
+  }
+  scene.first = "Local"
+  delta(14)
+  precondition(bar.scopeButtonTitles?.first == "Local", "option edit")
+  scene.first = "Current Collection"
+  scene.selected = "all"
+  delta(13)
+  precondition(bar.selectedScopeButtonIndex == 1, "app selection")
+  scene.selected = "current"
+  scene.allowed = false
+  delta(11)
+  precondition(bar.scopeButtonTitles == nil, "blocked scope bar")
+  scene.allowed = true
+  delta(11)
+  precondition(bar.scopeButtonTitles?.count == 2)
+  scene.allowed = false
+  bar.selectedScopeButtonIndex = 1
+  events.searchBar?(bar, selectedScopeButtonIndexDidChange: 1)
+  precondition(bar.selectedScopeButtonIndex == 0 && host.choices.isEmpty, "stale header choice")
+  scene.allowed = true
+  host.decline = true
+  bar.selectedScopeButtonIndex = 1
+  events.searchBar?(bar, selectedScopeButtonIndexDidChange: 1)
+  precondition(
+    bar.selectedScopeButtonIndex == 0 && host.choices == ["all"], "declined header choice")
+  host.choices.removeAll()
+  host.decline = false
+  refresh()
+  precondition(
+    bar.scopeButtonTitles == ["Current Collection", "All Collections"], "missing scopes")
+  precondition(bar.selectedScopeButtonIndex == 0 && bar.accessibilityLabel == "Search in")
+  let keyboard = field.keyboardType
+  field.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0))
+  bar.selectedScopeButtonIndex = 1
+  events.searchBar?(bar, selectedScopeButtonIndexDidChange: 1)
+  refresh()
+  precondition(host.choices == ["all"] && bar.selectedScopeButtonIndex == 1)
+  precondition(bar.searchTextField === field && field.keyboardType == keyboard)
+  precondition(field.markedTextRange.flatMap { field.text(in: $0) } == "かな")
+  field.insertText("仮名")
+  precondition(field.text == "仮名" && field.markedTextRange == nil)
+  scene.scope = nil
+  refresh()
+  events.searchBar?(bar, selectedScopeButtonIndexDidChange: 0)
+  precondition(bar.scopeButtonTitles == nil && host.choices == ["all"])
+  let inline = SearchSegments()
+  host.views[13] = inline
+  inline.apply(host, 13)
+  precondition(Bundle(for: type(of: inline)) == .main)
+  precondition(
+    inline.selectedSegmentIndex == 1 && inline.titleForSegment(at: 0) == "Current Collection")
+  field.text = ""
+  field.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0))
+  host.decline = true
+  inline.selectedSegmentIndex = 0
+  inline.sendActions(for: .valueChanged)
+  precondition(
+    inline.selectedSegmentIndex == 1 && host.choices == ["all", "current"], "declined inline choice"
+  )
+  host.choices.removeLast()
+  host.decline = false
+  inline.selectedSegmentIndex = 0
+  inline.sendActions(for: .valueChanged)
+  precondition(host.choices == ["all", "current"], "missing inline choice")
+  precondition(inline.accessibilityLabel == "Search in", "missing inline scope label")
+  precondition(field.markedTextRange.flatMap { field.text(in: $0) } == "かな")
+  field.insertText("仮名")
+  precondition(field.text == "仮名" && field.markedTextRange == nil)
+  host.views[13] = nil
+  inline.selectedSegmentIndex = 1
+  inline.sendActions(for: .valueChanged)
+  precondition(host.choices == ["all", "current"])
+  host.views[13] = inline
+  inline.removeOptions()
+  precondition(inline.numberOfSegments == 0)
+  inline.insertSegment(withTitle: "Other", at: 0, animated: false)
+  inline.insertSegment(withTitle: "All", at: 1, animated: false)
+  inline.selectedSegmentIndex = 1
+  inline.sendActions(for: .valueChanged)
+  precondition(host.choices == ["all", "current"], "recycled scope still sends choices")
+  host.views[13] = nil
+  host.edits.removeAll()
+  field.text = ""
   let reference = UISearchController(searchResultsController: nil)
   let native = reference.searchBar.searchTextField
   func apply(_ flags: UInt32, _ keyboard: UIKeyboardType, _ correction: UITextAutocorrectionType) {
@@ -208,6 +428,15 @@ func checkSearchClear() {
   precondition(field.delegate?.textFieldShouldClear?(field) == false)
   host.editable = true
   enter("e")
+  let item = source.navigationItem
+  precondition(item.hidesSearchBarWhenScrolling, "plain search stayed pinned")
+  for sticky in [true, false] {
+    scene.searchFlags = 4 | (sticky ? 1 << 8 : 0)
+    prepareHeaderSearch(host, scene, Revision(), true, &touched, &gates, &geometry)
+    precondition(item.hidesSearchBarWhenScrolling == !sticky, "retained search ignored sticky")
+    precondition(item.searchController === controller && bar.searchTextField === field)
+    precondition(field.text == "e", "changing sticky lost the edit")
+  }
   // The sidebar clear button asks for a clear, then cancels presentation
   // before the bar reports its empty value. A separate Cancel skips the ask.
   precondition(field.delegate?.textFieldShouldClear?(field) != false)
@@ -225,11 +454,15 @@ func checkSearchClear() {
   enter("next")
   dismiss()
   precondition(host.cancellations == 2 && field.text == "next", "an old clear swallowed Cancel")
+  scene.searchFlags = 6
+  applySearchGate(field, scene, scene.node(12)!)
   let forwarder = field.delegate!
-  scene.generation += 1
+  scene.fieldGeneration += 1
   prepareHeaderSearch(host, scene, Revision(), true, &touched, &gates, &geometry)
   precondition(field.delegate !== forwarder && host.views[12] !== field)
   precondition(forwarder.textFieldShouldClear?(field) == false, "retired field accepted Clear")
+  field.isEnabled = true
+  precondition(field.isEnabled, "retired editor still enforced its disabled state")
   scene.fields = []
   host.applySearchRemoval(scene)
   precondition(
@@ -246,6 +479,15 @@ private final class FadingLayer: CALayer {
   }
 }
 
+private final class ResizingLayer: CALayer {
+  override func animationKeys() -> [String]? { ["position", "bounds.size"] }
+  override func presentation() -> Self? {
+    let copy = Self.init()
+    copy.bounds.size.width = 450
+    return copy
+  }
+}
+
 @MainActor private func checkSidebarPublication() {
   let host = SessionView()
   let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
@@ -256,8 +498,19 @@ private final class FadingLayer: CALayer {
   for nav in [primary, secondary] {
     window.addSubview(nav.view)
     nav.view.layoutIfNeeded()
-    nav.navigationBar.layer.addSublayer(FadingLayer())
+    let fade = FadingLayer()
+    nav.navigationBar.layer.addSublayer(fade)
     precondition(host.barsMoving(), "visible bar released publication")
+    host.modals.resizingSheet = true
+    precondition(host.barsMoving(ignoringPushes: true), "sheet resize released an outgoing item")
+    fade.removeFromSuperlayer()
+    nav.navigationBar.layer.addSublayer(ResizingLayer())
+    precondition(!host.barsMoving(ignoringPushes: true), "bar geometry blocked a resizing sheet")
+    precondition(host.barsMoving(), "sheet resize hid bar movement from the idle check")
+    host.modals.resizingSheet = false
+    precondition(
+      host.barsMoving(ignoringPushes: true), "ordinary layout ignored moving bar geometry")
+    nav.navigationBar.layer.addSublayer(fade)
     nav.view.removeFromSuperview()
     precondition(!host.barsMoving(), "detached bar held publication")
   }
@@ -315,9 +568,12 @@ private final class EdgeChange {
   drain()
   host.reports.removeAll()
   for view in [results, pane.view!] {
-    let edge = objc_getAssociatedObject(view, EdgeChange.key) as? EdgeChange
-    edge?.send()
-    edge?.send()
+    guard let edge = objc_getAssociatedObject(view, EdgeChange.key) as? EdgeChange else {
+      preconditionFailure(
+        view === results ? "missing results observer" : "missing arrangement observer")
+    }
+    edge.send()
+    edge.send()
   }
   precondition(host.reports.isEmpty, "pane reentered layout from a trait callback")
   drain()
@@ -510,6 +766,13 @@ enum Probe {
       precondition(results.bounds.width == width, "results missed a native column resize")
     }
     precondition(coveredSearchRoots(host) == [40], "covered detail returned under results")
+    host.frame.size = CGSize(width: 400, height: 800)
+    host.layoutEntries()
+    precondition(
+      secondary.topViewController === pane && pane.parent === secondary,
+      "early fold restored the covered selection")
+    host.frame.size = CGSize(width: 800, height: 600)
+    host.layoutEntries()
     checkRoute()
     let destination = UIViewController()
     let pushed = ExactSceneEntry(node: 50, visit: 3, column: 1)
@@ -530,7 +793,13 @@ enum Probe {
     precondition(
       popped === destination && secondary.topViewController === pane
         && coveredSearchRoots(host) == [40], "Back restored the covered detail")
+    search.dismissing = true
     search.isActive = false
+    host.layoutEntries()
+    precondition(
+      searchDetailBase(pane) == detail.visit,
+      "dismissal restored the covered page before UIKit finished")
+    search.dismissing = false
     host.layoutEntries()
     precondition(
       secondary.viewControllers == [page] && secondary.isNavigationBarHidden

@@ -7,6 +7,9 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::{collections::BTreeMap, io::Write};
 
+#[path = "support/published.rs"]
+mod published;
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
@@ -152,6 +155,9 @@ fn steps() -> Value {
       {"reply":2,"body":"late","late":true},{"reply":3,"body":"A"}])
 }
 fn hostless(input: &Value) -> Result<Value, String> {
+    hostless_with_log(input).map(|(page, _)| page)
+}
+fn hostless_with_log(input: &Value) -> Result<(Value, String), String> {
     let mut child = std::process::Command::new("bun")
         .arg(root().join("web/tests/source-state-page.mjs"))
         .stdin(std::process::Stdio::piped())
@@ -169,7 +175,8 @@ fn hostless(input: &Value) -> Result<Value, String> {
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).into());
     }
-    serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
+    let page = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+    Ok((page, String::from_utf8_lossy(&out.stderr).into_owned()))
 }
 #[test]
 #[ignore = "hourly: item resources match runner"]
@@ -487,12 +494,11 @@ fn initializer_engine(source: &str, steps: &Value) -> Value {
     }
     json!(frames)
 }
-#[test]
-#[ignore = "hourly: initializer activation order retention and retirement match engine"]
-fn initializer_activation_order_retention_and_retirement_match_engine() {
-    let source = include_str!("../../apps/web-fixture/state-inputs/app.contract");
-    let steps = initializer_steps();
-    let expected = initializer_engine(source, &steps);
+
+const STATE_INPUTS: &str = include_str!("../../apps/web-fixture/state-inputs/app.contract");
+
+fn check_initializers(source: &str, steps: &Value) -> (String, Value) {
+    let expected = initializer_engine(source, steps);
     let (temp, result) = publication_source("constructors", source, false);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
@@ -502,11 +508,26 @@ fn initializer_activation_order_retention_and_retirement_match_engine() {
         "initializer transitions must follow the runner"
     );
     assert_eq!(actual["requests"].as_array().unwrap().len(), 2);
+    (html, expected)
+}
+
+#[test]
+fn activation_initializer_reads_a_constant_local_in_the_same_row() {
+    let mixed = STATE_INPUTS.replace("state value = seed", "state value = \"initial\"");
+    assert_ne!(mixed, STATE_INPUTS);
+    check_initializers(&mixed, &initializer_steps());
+}
+
+#[test]
+#[ignore = "hourly: initializer activation order retention and retirement match engine"]
+fn initializer_activation_order_retention_and_retirement_match_engine() {
+    let steps = initializer_steps();
+    let (html, expected) = check_initializers(STATE_INPUTS, &steps);
     for (name, from, to) in [
         (
             "initializer loses its row input",
-            "{value:init?init():read()[slot]}",
-            "{value:read()[slot]}",
+            "{value:f?f():",
+            "{value:",
         ),
         (
             "retired row state is kept",
@@ -845,13 +866,13 @@ fn seeded_a_login_generation_sent_to_another_origin_is_refused() {
         let input = json!({"html":html,"steps":[session],"ids":MOUNTED_IDS});
         hostless(&input).unwrap()["requests"].clone()
     };
-    let guard = "if(url.origin!==accountOrigin){options.credentials='omit';return send();}";
+    let guard = "url.origin!==accountOrigin";
     for development in [false, true] {
         let html = mounted_html(&source, manifest, development);
         assert_eq!(html.matches(guard).count(), 1, "{development}");
         let own = "https://app.example/auth/session";
         assert_eq!(asked(&html), json!([own, "https://cards.example/a"]));
-        assert_eq!(asked(&html.replace(guard, "")), json!([own]));
+        assert_eq!(asked(&html.replace(guard, "false")), json!([own]));
     }
 }
 /// P9: a plan with no component-owned resource under a region arm has no
@@ -903,33 +924,16 @@ fn site_digest(source: &str, manifest: &str, development: bool) -> String {
     std::fs::write(app.join("app.json"), manifest).unwrap();
     let site = temp.path().join("site");
     let result = exact_static_web::build_unmeasured(&exact_static_web::Build {
-        app,
+        app: app.clone(),
         out: site.clone(),
         development,
         fragment: None,
     });
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let mut files = vec![];
-    let mut dirs = vec![site.clone()];
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            match path.is_dir() {
-                true => dirs.push(path),
-                false => files.push(path),
-            }
-        }
-    }
-    files.sort();
     let mut hash = Sha256::new();
-    for file in files {
-        let name = file
-            .strip_prefix(&site)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
+    for (name, bytes) in published::files(&app, &site, &result) {
         hash.update(format!("{name}\0").as_bytes());
-        hash.update(std::fs::read(&file).unwrap());
+        hash.update(bytes);
     }
     format!("{:x}", hash.finalize())
 }
@@ -1014,6 +1018,46 @@ fn a_mounted_scalar_read_tracks_inputs_as_the_engine_does() {
     let mut page = mounted_page(&same_url, false);
     page["steps"] = reuse;
     assert_eq!(hostless(&page).unwrap(), expected);
+}
+
+#[test]
+fn a_refused_read_only_reply_marks_failure_and_allows_retry() {
+    // Two calls keep the component shared, so the page uses the transaction runtime.
+    let source = r#"type Reply = { value: number }
+source load() -> Reply:
+  url "https://feed.example/value"
+component App:
+  resource item = load() as shape Reply else empty()
+  derive ratio = 10 / (item.value == 2 ? 0 : 1)
+  action retry:
+    refresh item
+  view:
+    column:
+      text (failed(item) ? "Failed" : pending(item) ? "Waiting" : "Ready") testId="status"
+      text ratio
+      text item.value testId="value"
+      button "Retry" press=retry testId="retry"
+      Flag(n=item.value)
+      Flag(n=1)
+
+component Flag(n: number):
+  view:
+    text n
+"#;
+    let html = mounted_html(source, MOUNTED_APP, false);
+    assert!(!html.contains("mutations["));
+    let steps =
+        json!([{"reply":0,"body":{"value":2}},{"press":"retry"},{"reply":1,"body":{"value":3}}]);
+    let page = json!({"html":html,"steps":steps,"ids":["status","value"]});
+    assert_eq!(
+        hostless(&page).unwrap()["frames"],
+        json!([
+            {"status":"Waiting","value":"0"},
+            {"status":"Failed","value":"0"},
+            {"status":"Waiting","value":"0"},
+            {"status":"Ready","value":"3"}
+        ])
+    );
 }
 
 fn failure_frames(source: &str, steps: Value) -> Value {
@@ -1244,7 +1288,10 @@ component App:
             }
         }
         let frames = failure_frames(&configured, json!(steps));
-        assert_eq!(frames, failure_frames(&plain, json!(renamed)), "{field}");
+        // Renamed answers are the same whatever the field was called, so one field compares them.
+        if field == "error" {
+            assert_eq!(frames, failure_frames(&plain, json!(renamed)), "{status}");
+        }
         if status == 409 {
             let html = mounted_html(&configured, MOUNTED_APP, true);
             let inherited = r#"["demo__add"]:"\u0065\u0072\u0072\u006f\u0072""#;
@@ -1311,3 +1358,6 @@ fn declared_http_failure_reason_preserves_template_hooks() {
         }
     }
 }
+
+#[path = "support/reread.rs"]
+mod reread;

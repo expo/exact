@@ -1,11 +1,12 @@
 //! Capability-described prebuilt host manifest (`apple/manifest.json`) and
 //! fail-closed ABI, commit, and executable-digest verification (`LLP 1242` D2–D3).
 
-use crate::fs_confined::{clean_relative, join_confined, read_no_follow};
+use crate::fs_confined::{manifest_entry, read_no_follow};
 use crate::manifest_impact::CORE_ADMISSION_DIGEST;
 use crate::{SdkTarget, StampError};
 use exact_core_plan::StyleColumn;
 use exact_module_schema::closure::{ArtifactKind, ArtifactSurfaceSet};
+use exact_toolchain_api::macho::{self, MachoPolicy};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -162,6 +163,23 @@ pub struct HostTemplate {
     pub host_bytes: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub core_admission_digest: Option<String>,
+    #[serde(default)]
+    pub materials: bool,
+    /// The template applies the loaded plan's scroll policy against its mounted controller.
+    #[serde(default)]
+    pub scroll_policy: bool,
+    #[serde(default)]
+    pub view_margins: bool,
+    #[serde(default)]
+    pub system_bars: bool,
+    #[serde(default)]
+    pub gesture_bridge: bool,
+    #[serde(default)]
+    pub svg_vectors: bool,
+    #[serde(default)]
+    pub images: bool,
+    #[serde(default)]
+    pub custom_fonts: bool,
     pub surface_set: ArtifactSurfaceSet,
     #[serde(default)]
     pub required_privacy_apis: Vec<RequiredPrivacyApi>,
@@ -188,6 +206,26 @@ impl HostTemplate {
             .entries
             .iter()
             .any(|e| e.package_id == "runtime/ibex3")
+    }
+
+    fn has_reader(&self, built_in: bool, package: &str, symbol: &str) -> bool {
+        built_in || self.engine == "interim" || self.supports_surface(package, symbol)
+    }
+
+    pub(crate) fn has_materials(&self) -> bool {
+        self.has_reader(self.materials, "exact/material", "material")
+    }
+
+    pub(crate) fn has_image_reader(&self) -> bool {
+        self.has_reader(self.images, "exact/images", "image")
+    }
+
+    pub(crate) fn has_font_reader(&self) -> bool {
+        self.has_reader(self.custom_fonts, "exact/fonts", "fonts")
+    }
+
+    pub(crate) fn has_vector_reader(&self) -> bool {
+        self.has_reader(self.svg_vectors, "exact/vectors", "svg")
     }
 }
 
@@ -231,8 +269,21 @@ pub struct VerifiedHost {
     pub template: HostTemplate,
     pub bundle_dir: PathBuf,
     pub executable_path: PathBuf,
+    pub(crate) stamped_executable: String,
+    pub(crate) executable: Vec<u8>,
     pub ledger: BTreeMap<String, u64>,
     pub unpinned_host_pack: bool,
+}
+
+impl VerifiedHost {
+    /// Planning checks the same resources without writing a bundle.
+    pub fn stage_resources(&self, to: Option<&Path>) -> Result<(), StampError> {
+        crate::fs_confined::copy_dir_confined(&self.bundle_dir, to, Some(self))
+    }
+
+    pub(crate) fn device(&self) -> bool {
+        self.manifest.target == SdkTarget::Device.artifact_target()
+    }
 }
 
 impl HostPackManifest {
@@ -327,34 +378,60 @@ impl HostPackManifest {
         allow_unpinned_host_pack: bool,
         sdk: SdkTarget,
     ) -> Result<VerifiedHost, StampError> {
-        let manifest_path = join_confined(host_pack_dir, &clean_relative(HOST_MANIFEST_REL_PATH)?)?;
-        let manifest = Self::load_metadata_only(&manifest_path)?;
-        let mut unpinned_host_pack = false;
-        if let Some(core_commit) = expected_commit {
-            if manifest.commit != core_commit {
-                check!(
-                    allow_unpinned_host_pack,
-                    "stamp.commit-mismatch",
-                    "host pack commit `{}` != core `{core_commit}`; pass --allow-unpinned-host-pack to override",
-                    manifest.commit
-                );
-                unpinned_host_pack = true;
-            }
-        }
-        let template = manifest.select_template(sdk)?.clone();
-        let bundle_dir = join_confined(host_pack_dir, &clean_relative(&template.bundle_dir)?)?;
-        let executable_path =
-            join_confined(&bundle_dir, &clean_relative(&template.executable_name)?)?;
-        let actual_sha = sha256_hex(&read_no_follow(&executable_path)?);
+        let path = manifest_entry(host_pack_dir, HOST_MANIFEST_REL_PATH)?;
+        let mut manifest = Self::load_metadata_only(&path)?;
+        let core = expected_commit.unwrap_or(&manifest.commit);
+        let unpinned_host_pack = manifest.commit != core;
         check!(
-            actual_sha == template.executable_sha256,
-            "stamp.executable-digest-mismatch",
-            "host executable sha256 {actual_sha} != manifest {}",
-            template.executable_sha256
+            !unpinned_host_pack || allow_unpinned_host_pack,
+            "stamp.commit-mismatch",
+            "host pack commit `{}` != core `{core}`. Pass --allow-unpinned-host-pack to override.",
+            manifest.commit
         );
+        let (template, bundle_dir, executable_path, executable) = loop {
+            let template = manifest.select_template(sdk)?.clone();
+            check!(
+                macho::names_file(Path::new(&template.executable_name)),
+                "stamp.invalid-path",
+                "Expected an executable file name, got {:?}",
+                template.executable_name
+            );
+            let bundle_dir = manifest_entry(host_pack_dir, &template.bundle_dir)?;
+            let executable_path = manifest_entry(&bundle_dir, &template.executable_name)?;
+            let executable = read_no_follow(&executable_path)?;
+            let actual_sha = sha256_hex(&executable);
+            check!(
+                actual_sha == template.executable_sha256,
+                "stamp.executable-digest-mismatch",
+                "host executable sha256 {actual_sha} != manifest {}",
+                template.executable_sha256
+            );
+            if macho::visit_slices(
+                &executable,
+                |_| (),
+                |cpu, bytes| {
+                    macho::verify_slice(cpu, bytes, &template.executable_name, MachoPolicy::Stamp)
+                        .map_err(|_| ())
+                },
+            )
+            .is_ok()
+            {
+                break (template, bundle_dir, executable_path, executable);
+            }
+            manifest.hosts.retain(|h| h.id != template.id);
+            check!(
+                !manifest.hosts.is_empty(),
+                "stamp.invalid-template",
+                "No eligible {} template. Supply an unsigned arm64 or universal host without embedded entitlements or link the app from source.",
+                sdk.as_str()
+            );
+        };
+        let inside = executable_path.strip_prefix(&bundle_dir).unwrap();
+        let stamped_executable = macho::ios_executable_path(inside, &template.executable_name)
+            .map_err(|e| StampError::new("stamp.invalid-path", e.to_string()))?;
         let ledger = match &template.ledger_path {
             Some(rel) => {
-                let p = join_confined(host_pack_dir, &clean_relative(rel)?)?;
+                let p = manifest_entry(host_pack_dir, rel)?;
                 serde_json::from_slice(&read_no_follow(&p)?).map_err(|e| {
                     StampError::new("stamp.ledger-invalid", format!("invalid ledger: {e}"))
                 })?
@@ -366,6 +443,8 @@ impl HostPackManifest {
             template,
             bundle_dir,
             executable_path,
+            stamped_executable,
+            executable,
             ledger,
             unpinned_host_pack,
         })
@@ -398,6 +477,14 @@ impl HostPackManifest {
                 executable_sha256: "0".repeat(64),
                 host_bytes: 0,
                 core_admission_digest: admission,
+                materials: true,
+                scroll_policy: true,
+                view_margins: true,
+                system_bars: true,
+                gesture_bridge: true,
+                svg_vectors: true,
+                images: true,
+                custom_fonts: true,
                 surface_set: empty_surface_set(id),
                 required_privacy_apis: Vec::new(),
                 ledger_path: None,

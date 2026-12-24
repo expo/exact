@@ -6,6 +6,7 @@
 use exact_apple_tool::admit::admit_ios_plan;
 use exact_apple_tool::build::{self, Options, SCROLL_EDGE_HOOKS};
 use exact_apple_tool::root;
+use exact_apple_tool::simulator::Simulator;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -318,8 +319,13 @@ bool exact_session_run(void *s) { (void)s; return true; }
 bool exact_session_acknowledge(void *s, const ExactSceneAcknowledgement *ack) { (void)s; (void)ack; return true; }
 bool exact_session_refuse(void *s, const ExactSceneAcknowledgement *ack) { (void)s; (void)ack; return true; }
 void exact_session_keep_turns(void *s) { (void)s; }
-bool exact_session_scrolled(void *s, uint64_t id, uint32_t g, const ExactSceneTarget *t, double o, double maximum, bool completed) { (void)s; (void)id; (void)g; (void)t; (void)o; (void)maximum; (void)completed; return true; }
-bool exact_session_scroll_quiet(void *s, uint32_t n, double *o, double *v) { (void)s; (void)n; (void)o; (void)v; return false; }
+static bool g_quiet;
+static double g_reported;
+static uint32_t g_reports;
+void test_scene_quiet(bool quiet) { g_quiet = quiet; g_reported = -1000; g_reports = 0; }
+uint32_t test_scene_reports(void) { return g_reports; }
+bool exact_session_scrolled(void *s, uint64_t id, uint32_t g, const ExactSceneTarget *t, double o, double maximum, bool completed) { (void)s; (void)id; (void)g; (void)t; (void)maximum; (void)completed; g_reported = o; ++g_reports; return true; }
+bool exact_session_scroll_quiet(void *s, uint32_t n, double *o, double *v) { (void)s; (void)n; *o = g_reported - 100; *v = g_reported + 100; return g_quiet; }
 void exact_session_scroll_interactive(void *s, bool a) { (void)s; (void)a; }
 void exact_session_take_renewed(void *s, void *ctx, void (*cb)(void *, uint32_t)) { (void)s; (void)ctx; (void)cb; }
 bool exact_session_live_clock(void *s, ExactNow n) { (void)s; (void)n; return true; }
@@ -430,6 +436,10 @@ func test_scene_remove_node(_ id: UInt32)
 func test_scene_set_scroll_edge(_ id: UInt32, _ effect: UInt32)
 @_silgen_name("test_scene_edges")
 func test_scene_edges(_ id: UInt32, _ soft: UInt32, _ hard: UInt32, _ hidden: UInt32)
+@_silgen_name("test_scene_quiet")
+func test_scene_quiet(_ quiet: Bool)
+@_silgen_name("test_scene_reports")
+func test_scene_reports() -> UInt32
 @_silgen_name("test_scene_clear_scroll_edge")
 func test_scene_clear_scroll_edge(_ id: UInt32)
 @_silgen_name("test_scene_commit_revision")
@@ -695,6 +705,16 @@ struct ScrollEdgeProbe {
       require(scrollA.contentOffset.y == 500 + CGFloat(offset) - 14, "signed offset in the row")
     }
 
+    // A report can move the quiet interval while the scene stays the same.
+    session.flushReports()
+    test_scene_quiet(true)
+    for _ in 0..<6 {
+      scrollA.contentOffset.y -= 10
+      session.flushReports()
+    }
+    require(test_scene_reports() == 1, "\(test_scene_reports()) reports for one interval")
+    test_scene_quiet(false)
+
     // 8. SessionView.dispose() -> closeScrollEdgeHost resets active views and detaches host (P12)
     test_scene_set_scroll_edge(10, 1)
     commit(revision: 12, whole: false, edges: [10])
@@ -709,115 +729,6 @@ struct ScrollEdgeProbe {
   }
 }
 "#;
-
-struct EphemeralSimulator {
-    udid: String,
-}
-
-impl EphemeralSimulator {
-    fn boot_ios26_plus() -> Self {
-        let out = Command::new("xcrun")
-            .args(["simctl", "list", "runtimes", "available", "-j"])
-            .output()
-            .expect("xcrun simctl list runtimes available -j");
-        assert!(
-            out.status.success(),
-            "simctl list runtimes failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("runtimes json");
-        let runtimes = json["runtimes"].as_array().expect("runtimes array");
-        let mut candidates: Vec<(u32, bool, String, String)> = Vec::new();
-        for rt in runtimes {
-            if rt["isAvailable"].as_bool() != Some(true) {
-                continue;
-            }
-            let Some(id) = rt["identifier"].as_str() else {
-                continue;
-            };
-            let Some(rest) = id.strip_prefix("com.apple.CoreSimulator.SimRuntime.iOS-") else {
-                continue;
-            };
-            let Some(major) = rest.split('-').next().and_then(|m| m.parse::<u32>().ok()) else {
-                continue;
-            };
-            if major < 26 {
-                continue;
-            }
-            let device_type = rt["supportedDeviceTypes"].as_array().and_then(|arr| {
-                arr.iter().find_map(|d| {
-                    let did = d["identifier"].as_str()?;
-                    did.contains("iPhone").then(|| did.to_owned())
-                })
-            });
-            if let Some(dtype) = device_type {
-                // Prefer generic iOS runtime (e.g. iOS-27-2) over device-specific variant.
-                let is_generic = rest.split('-').count() == 2;
-                candidates.push((major, is_generic, id.to_owned(), dtype));
-            }
-        }
-        candidates.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
-        let (_, _, runtime_id, device_type) = candidates
-            .into_iter()
-            .next()
-            .expect("requires an available iOS 26+ Simulator runtime");
-
-        let name = format!("exact3-scroll-edge-probe-{}", std::process::id());
-        let create = Command::new("xcrun")
-            .args(["simctl", "create", &name, &device_type, &runtime_id])
-            .output()
-            .expect("xcrun simctl create");
-        assert!(
-            create.status.success(),
-            "simctl create failed: {}",
-            String::from_utf8_lossy(&create.stderr)
-        );
-        let udid = String::from_utf8(create.stdout).unwrap().trim().to_owned();
-        let sim = Self { udid };
-        let boot = Command::new("xcrun")
-            .args(["simctl", "boot", &sim.udid])
-            .output()
-            .expect("xcrun simctl boot");
-        assert!(
-            boot.status.success(),
-            "simctl boot failed: {}",
-            String::from_utf8_lossy(&boot.stderr)
-        );
-        let ready = Command::new("xcrun")
-            .args(["simctl", "bootstatus", &sim.udid, "-b"])
-            .output()
-            .expect("xcrun simctl bootstatus");
-        assert!(
-            ready.status.success(),
-            "simctl bootstatus failed: {}",
-            String::from_utf8_lossy(&ready.stderr)
-        );
-        sim
-    }
-
-    fn delete(mut self) {
-        self.cleanup();
-    }
-
-    fn cleanup(&mut self) {
-        if self.udid.is_empty() {
-            return;
-        }
-        let udid = std::mem::take(&mut self.udid);
-        let _ = Command::new("xcrun")
-            .args(["simctl", "shutdown", &udid])
-            .output();
-        let _ = Command::new("xcrun")
-            .args(["simctl", "delete", &udid])
-            .output();
-    }
-}
-
-impl Drop for EphemeralSimulator {
-    fn drop(&mut self) {
-        self.cleanup();
-    }
-}
 
 fn compile_real_session_probe(dir: &Path, name: &str, host_swift: &Path) -> PathBuf {
     let sdk = sim_sdk();
@@ -959,20 +870,13 @@ fn ios_scroll_edge_host_runtime_probe_on_simulator() {
     let broken_bin =
         compile_real_session_probe(tmp.path(), "ios_scroll_edge_broken_probe", &broken_host);
 
-    let sim = EphemeralSimulator::boot_ios26_plus();
-    let run = |bin: &Path| {
-        Command::new("xcrun")
-            .args(["simctl", "spawn", &sim.udid, bin.to_str().unwrap()])
-            .output()
-            .expect("simctl spawn")
-    };
-
-    let prod_out = run(&prod_bin);
+    let mut sim = Simulator::fresh_named("scroll-edge").expect("owned scroll-edge simulator");
+    let prod_out = sim.run_probe(&prod_bin).expect("run scroll-edge probe");
     let stdout = String::from_utf8_lossy(&prod_out.stdout);
     let stderr = String::from_utf8_lossy(&prod_out.stderr);
-    let broken_out = run(&broken_bin);
+    let broken_out = sim.run_probe(&broken_bin).expect("run row-removal control");
     let broken_stderr = String::from_utf8_lossy(&broken_out.stderr);
-    sim.delete();
+    sim.delete().expect("delete scroll-edge simulator");
 
     assert!(
         prod_out.status.success() && stdout.contains("IOS_SCROLL_EDGE_PASSED"),

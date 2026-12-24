@@ -2,8 +2,10 @@ import { expect, test } from 'bun:test';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { marked } from 'marked';
+import { agentInstructions } from '../tools/agent-instructions.ts';
 import { descriptionOf, repeatedDescriptionProblems, sectionDescriptionProblems } from '../tools/descriptions.ts';
 import { markdownHeadings, pageMarkdown } from '../tools/markdown-headings.ts';
+import { recipeIndex, recipeLead, recipeProblems } from '../tools/recipes.ts';
 import { updateVersionsRegistrySource } from '../tools/snapshot-version.ts';
 
 const siteDir = resolve(import.meta.dir, '..');
@@ -22,7 +24,7 @@ function withHeadingSite(run: (dir: string, write: (path: string, content: strin
     for (const file of [
       '../constants/site.ts', '../markdown-fences.ts', '../tools/markdown-headings.ts', '../tools/markdown-check.ts',
       '../tools/gen.ts', '../tools/descriptions.ts', '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
-      '../tools/public-hygiene.ts', '../tools/snapshot-version.ts',
+      '../tools/public-hygiene.ts', '../tools/recipes.ts', '../tools/snapshot-version.ts',
       '../tools/render-blocks.ts',
       '../constants/exact-contract.tmLanguage.json',
     ]) {
@@ -165,6 +167,39 @@ description: "${description}"
   ]);
 }));
 
+test('the Markdown checker expects the feedback command of the version a page documents', () => withHeadingSite((dir, write) => {
+  const origin = 'https://feedback.example';
+  const description = 'A guide for testing which feedback command a page gives.';
+  const pages = [
+    { version: 'latest', path: '/docs/guide', documents: 'latest' },
+    { version: 'exact2', path: '/docs/exact2/guide', documents: 'exact2' },
+    { version: 'exact3', path: '/docs/exact3/guide', documents: 'exact3' },
+    { version: 'exact3', path: '/docs/exact3/legacy', documents: 'exact2' },
+    { version: 'exact2', path: '/docs/exact2/current', documents: 'exact3' },
+  ];
+  write('content/pages.json', JSON.stringify(pages.map(({ version, path }) => ({ version, path, title: 'Guide', description }))));
+  for (const { version, path, documents } of pages) {
+    const archived = version !== 'latest';
+    const callout = archived
+      ? `> ## Archived documentation\n> For the latest documentation, fetch: ${origin}/llms.txt\n> Fetch the archived index at: ${origin}/docs/${version}/llms.txt\n`
+      : `> ## Documentation index\n> Fetch the complete documentation index at: ${origin}/llms.txt\n`;
+    const fields = `title: "Guide"\ndescription: "${description}"${archived ? `\nversion: "${version}"\narchived: true` : ''}`;
+    write(`dist${path}.md`, `---\n${fields}\n---\n\n${callout}\n# Guide\n\n${agentInstructions(origin + path, documents)}\nSome text.\n`);
+  }
+  write('dist/404.md', '# Page not found\n');
+  write('dist/llms.txt', `[Guide](${origin}/docs/guide.md)`);
+  write('dist/sitemap.md', `[Guide](${origin}/docs/guide.md) | Type: Guide`);
+  const check = Bun.spawnSync([process.execPath, 'tools/markdown-check.ts', 'dist'], {
+    cwd: dir, env: { ...process.env, SITE_ORIGIN: origin, FORCE_COLOR: '0', NO_COLOR: '1' },
+  });
+  expect(check.exitCode).toBe(1);
+  expect(check.stderr.toString().trimEnd().split('\n')).toEqual([
+    'markdown-check: 2 problems',
+    '  /docs/exact3/legacy.md: no policy-aware feedback block naming this page below the H1',
+    '  /docs/exact2/current.md: no policy-aware feedback block naming this page below the H1',
+  ]);
+}));
+
 test('split-page Markdown keeps a first indented code block', () => {
   const tokens = marked.lexer('## A section\n\n    first()\n    second()\n\nThe next paragraph.\n');
   const markdown = pageMarkdown(tokens, raw => raw, 'A section');
@@ -302,4 +337,40 @@ test('a description that the text under its title repeats is reported', () => {
     ['/empty', ''],
   ].map(([path, description]) => ({ path, description, tokens }));
   expect(repeatedDescriptionProblems(pages).map(problem => problem.split(':')[0])).toEqual(['/copied', '/bullets']);
+});
+
+test('recipeLead, recipeIndex, and recipeProblems enforce recipe leads, headings, and link rules', () => {
+  const normal = marked.lexer('<!-- Published on exact.expo.dev -->\n\n# Recipe: a remembered setting\n\nKeep one value on disk across\nlaunches with a persisted field.\n\n**Targets** iOS, Android\n');
+  expect(recipeLead(normal)?.raw).toBe('Keep one value on disk across\nlaunches with a persisted field.');
+
+  const targetsFirst = marked.lexer('# Recipe: a remembered setting\n\n**Targets** iOS, Android\n\nBody text.\n');
+  expect(recipeLead(targetsFirst)).toBeUndefined();
+
+  const codeFirst = marked.lexer('# Recipe: a remembered setting\n\n```contract\napp Demo:\n```\n');
+  expect(recipeLead(codeFirst)).toBeUndefined();
+
+  const appJson = marked.lexer('# Recipe: app.json configuration\n\nConfigure app metadata and platform fields in one JSON manifest.\n');
+  expect(recipeIndex([
+    { source: '@main/contract/reference/docs/recipes/persisted-setting.md', tokens: normal },
+    { source: '@main/contract/reference/docs/recipes/app-json.md', tokens: appJson },
+  ])).toBe([
+    '- [A remembered setting](../../@main/contract/reference/docs/recipes/persisted-setting.md): Keep one value on disk across launches with a persisted field.',
+    '- [app.json configuration](../../@main/contract/reference/docs/recipes/app-json.md): Configure app metadata and platform fields in one JSON manifest.',
+  ].join('\n'));
+
+  const validLead = 'Keep one value on disk across launches with a persisted field.';
+  expect(recipeProblems('Recipe: a remembered setting', validLead)).toEqual([]);
+  expect(recipeProblems('Recipe: Android widgets', validLead)).toEqual([]);
+  expect(recipeProblems('Recipe: Sign in with Apple', validLead)).toEqual([]);
+  expect(recipeProblems('Recipe: Tabs', validLead)).toHaveLength(1);
+  expect(recipeProblems('Recipe: a remembered setting', 'Too short.')).toHaveLength(1);
+
+  const checkLead = (text: string) => recipeProblems('Recipe: a setting', validLead, marked.lexer(text)[0]);
+  expect(checkLead('Read [the docs](https://exact.expo.dev/docs).')).toEqual([]);
+  expect(checkLead('Write `[text](guide.md)` to create a link.')).toEqual([]);
+  for (const link of ['[setting](persisted-setting.md)', '[the guide](guide.md "Details")', '**[this section](#settings)**']) {
+    expect(checkLead(link)).toEqual([
+      'the paragraph under the title is reused on /docs/recipes and cannot contain relative links; move links into a later paragraph',
+    ]);
+  }
 });

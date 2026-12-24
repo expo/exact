@@ -39,7 +39,7 @@ fn readout_applier_lifecycle_and_refuses_seeds() -> Result<()> {
         r.join("apple/swift/ApplierApply.swift"),
         r.join("apple/swift/Chrome.swift"),
         r.join("apple/swift/ChromeReadout.swift"),
-        r.join("apple/swift/Accessibility.swift"),
+        r.join("apple/accessibility/Accessibility.swift"),
         r.join("apple/swift/ChromeBadge.swift"),
         r.join("apple/swift/NoTestIdentifiers.swift"),
         r.join("apple/tool/tests/navigation/ReadoutApplierProbe.swift"),
@@ -82,6 +82,38 @@ fn readout_applier_lifecycle_and_refuses_seeds() -> Result<()> {
 
     // mode: 0=base, 1=hidden, 2=status
     let seeds: &[(&str, usize, u8, &str, &str, &str)] = &[
+        (
+            "rewrite-stable-route-index",
+            0,
+            0,
+            "if whole || !revision.entries.isEmpty || !removedEntries.isEmpty {",
+            "if true {",
+            "a header update rewrote the route index",
+        ),
+        (
+            "ignore-covering-route",
+            0,
+            0,
+            "if whole || !revision.entries.isEmpty || !removedEntries.isEmpty {",
+            "if whole || !removedEntries.isEmpty {",
+            "missing covering route",
+        ),
+        (
+            "ignore-retired-route",
+            0,
+            0,
+            "if whole || !revision.entries.isEmpty || !removedEntries.isEmpty {",
+            "if whole || !revision.entries.isEmpty {",
+            "retained a retired covering route",
+        ),
+        (
+            "ignore-empty-scene",
+            0,
+            0,
+            "if whole || !revision.entries.isEmpty || !removedEntries.isEmpty {",
+            "if !revision.entries.isEmpty || !removedEntries.isEmpty {",
+            "a full scene kept the previous routes",
+        ),
         (
             "reparent-owned-readout",
             0,
@@ -214,8 +246,8 @@ fn readout_applier_lifecycle_and_refuses_seeds() -> Result<()> {
             "pool-bar-readout",
             0,
             0,
-            "&& (chromeOwnsReadoutView(self, id, view) || !poolRemovedView(id, view))",
-            "&& !poolRemovedView(id, view)",
+            "chromeOwnsReadoutView(self, id, view) || !poolRemovedView(id, view)",
+            "!poolRemovedView(id, view)",
             "bar-owned readout view was pooled",
         ),
     ];

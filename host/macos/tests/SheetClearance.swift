@@ -637,6 +637,15 @@ MainActor.assumeIsolated {
   strip.isLiveScrolling = true
   size(580, 10)
   strip.isLiveScrolling = false
+  // A swipe can leave the clamp and return before the next resize.
+  move(58)
+  size(648, 10)
+  strip.isLiveScrolling = true
+  move(10 - clip.scrollPixel)
+  precondition(abs(clip.scrollPosition.x - 10 + clip.scrollPixel) < clip.scrollPixel / 2)
+  move(10)
+  strip.isLiveScrolling = false
+  size(580, 78)
   move(78)
   size(580, 78, extent: 868)
   size(420, 78, extent: 868)
@@ -1447,22 +1456,23 @@ MainActor.assumeIsolated {
   }
 }
 
-// The wheel double records delivery. Move the clip just as AppKit would during each event.
+// Quarter-line ticks keep the whole burst in the quiet band.
 MainActor.assumeIsolated {
   let owner = SessionView()
   let list = SceneScrollView(nodeId: 9, frame: NSMakeRect(0, 0, 240, 120))
   list.updateExtent(CGSize(width: 240, height: 1200))
   list.host = owner
   owner.views[9] = list
-  let wheel = NSEvent(
-    cgEvent: CGEvent(
-      scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -1,
-      wheel2: 0, wheel3: 0)!)!
+  let raw = CGEvent(
+    scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -1, wheel2: 0, wheel3: 0)!
+  raw.flags = []
+  raw.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: -0.25)
+  let wheel = NSEvent(cgEvent: raw)!
   let reports = owner.scrollReports
   for i in 1...8 {
     list.scrollWheel(with: wheel)
     precondition(list.isLiveScrolling, "discrete wheel bypassed live scrolling")
-    list.contentView.scrollToPosition(CGPoint(x: 0, y: 10 * i))
+    precondition(list.contentView.scrollPosition.y == CGFloat(10 * i))
     owner.flushMacScrollReports()
   }
   precondition(reports.quietHitCount == 8 && reports.postedCount == 0 && owner.ends.isEmpty)
@@ -1474,7 +1484,7 @@ MainActor.assumeIsolated {
   precondition(!list.isLiveScrolling && owner.ends == [80] && reports.postedCount == 1)
   precondition(owner.scrollActivity == [true, false])
   list.scrollWheel(with: wheel)
-  list.contentView.scrollToPosition(CGPoint(x: 0, y: 90))
+  precondition(list.contentView.scrollPosition.y == 90)
   NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
   list.contentView.scrollToPosition(CGPoint(x: 0, y: 100))
   NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: list)

@@ -51,13 +51,8 @@ final class Snapshot {
   /// Each row belongs to the node generation that published it: a new mount has its own planner.
   var placements: [UInt32: (generation: UInt32, row: ExactSceneScrollPlacement)] = [:]
   var refresh: ExactSceneRefresh?
-  func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    if table == .refresh { return refresh as? T }
-    if table == .chrome { return ExactSceneChrome(scroll: 8) as? T }
-    guard table == .scrollplacement, let held = placements[id], held.generation == generation
-    else { return nil }
-    return held.row as? T
-  }
+  var groupInert = false
+  var pin = (enabled: true, name: "Pin")
   func node(_ id: UInt32) -> ExactSceneNode? {
     let rect = frames[id] ?? .zero
     if id == 34 { return (SceneFlag.nativeHover, generation, rect, rect.minX, rect.minY) }
@@ -67,7 +62,6 @@ final class Snapshot {
     )
   }
   func place(_ id: UInt32) -> Int? { Int(id) }
-  func inert(_ id: UInt32) -> Bool { false }
 }
 func appListPlacementRow(_ snapshot: Snapshot?, _ id: UInt32) -> ExactSceneScrollPlacement? {
   snapshot?.row(id, .scrollplacement)
@@ -112,20 +106,11 @@ final class SessionView: NSView {
   var placedFull = false
   /// Answers and reports in the order the session received them.
   var wire: [String] = []
-  /// Publish a placement request for `node`, as core's scene table carries it. Without an
-  /// epoch it follows every gesture the host began.
-  func publish(_ node: UInt32, kind: UInt32, total: Double = 0, epoch: UInt32 = .max) {
-    guard let snapshot else { return }
-    sequence += 1
-    let row = ExactSceneScrollPlacement(
-      node: node, sequence: sequence, input_epoch: epoch, kind: kind, run: kind == 1 ? run : 0,
-      total: Float(total))
-    snapshot.placements[node] = (snapshot.generation, row)
-  }
   var editorIdle = AppEditorIdle()
   var rowRecycleAllowed = false
   var scrollReportsStorage: AnyObject?
   var deferredWrites = MacDeferredWrites()
+  var swipePresentation = MacSwipe.Presentation()
   let scrollGeometry = RecordingScrollGeometry()
   var hoveredNode: UInt32?
   var snapshot: Snapshot? = Snapshot()
@@ -141,7 +126,10 @@ final class SessionView: NSView {
   var changes: [Double] = []
   var lastStrip: (Double, Double)?
   static func sortMacSubviews(_ parent: NSView, _ desired: [NSView]) {}
-  func take() {}
+  var workerBusy = false
+  var settleChecks = 0
+  var onTake: (() -> Void)?
+  func take() { onTake?() }
   func refreshPointerTarget() {}
 }
 
@@ -1047,6 +1035,19 @@ MainActor.assumeIsolated {
   revealRow((bar + 5 + 9 + bottomAligned) / 2, 3)
   scroll.contentView.scroll(to: CGPoint(x: 0, y: 180 - bar))
   precondition(scroll.mainAxis().offset == 180 && heading.frame.minY == 180)
+  // In the unflipped window the section bottom pushes the label toward larger y.
+  for credit: CGFloat in [0, 12, bar, 0] {
+    let padding = NSEdgeInsets(top: credit, left: 0, bottom: 0, right: 0)
+    scroll.setNavigationInsets(primary: true, creditLimit: padding, padding: padding)
+    for step: CGFloat in [0, 4, 19, 34, bar, bar + 10, 17, 0] {
+      scroll.frame = NSMakeRect(0, 0, root.bounds.width, root.bounds.height - step)
+      root.layoutSubtreeIfNeeded()
+      let edge = min(scroll.frame.maxY, root.safeAreaRect.maxY)
+      let end =
+        scroll.flippedDoc.convert(snapshot.frames[22]!, to: root).minY + heading.frame.height
+      precondition(abs(heading.convert(heading.bounds, to: root).maxY - max(edge, end)) < 0.5)
+    }
+  }
   func checkIndicators(hidden: Bool, thin: Bool) {
     let bounds = scroll.contentView.bounds
     let indicators = scroll.scrollerInsets
@@ -1490,5 +1491,6 @@ MainActor.assumeIsolated {
   precondition(heading.frame == retired)
   checkHeaderTransfer()
   checkNestedWheels(in: root)
-  checkRefresh(in: root)
+  checkLineWheel()
+  checkRowGestures(in: root)
 }

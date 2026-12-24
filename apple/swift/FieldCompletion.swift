@@ -60,6 +60,10 @@ extension SessionView {
     scene.shown(ExactSceneTarget(revision: scene.header.revision, node: id, generation: generation))
   }
 
+  func pendingFieldCompletion(_ id: UInt32) -> Bool {
+    fieldCompletions?.pending[id] != nil
+  }
+
   func cancelFieldCompletion(_ id: UInt32) -> Bool {
     (views[id] as? any TextInputView).map { fieldCompletion($0, .cancel) } ?? false
   }
@@ -282,15 +286,14 @@ extension SessionView {
         if queue.outstanding == 0 { state.pending[id] = nil }
         guard accepted else { return }
         if canSettle {
-          pending.start.value = value
+          let live = field.textInputText
+          let baseline = live == value ? live : value
+          pending.start.value = baseline
           if ownsDraft, let draft {
-            let capture =
-              draft.capture.isSecure
-              ? draft.capture : self.changeDrafts[id]?.capture ?? draft.capture
-            self.changeDrafts[id] =
-              pending.ended
-              ? nil
-              : FieldChangeDraft(original: value, owner: draft.owner, capture: capture)
+            var capture = draft.capture
+            if !capture.isSecure { capture = self.changeDrafts[id]?.capture ?? capture }
+            let next = FieldChangeDraft(original: baseline, owner: draft.owner, capture: capture)
+            self.changeDrafts[id] = pending.ended ? nil : next
           }
         }
         if let generation = pending.returnGeneration, let current = self.snapshot,

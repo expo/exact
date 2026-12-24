@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -11,6 +11,7 @@ import {
 } from '../constants/navigation.ts';
 import { site as siteConfig } from '../constants/site.ts';
 import {
+  CURRENT_DOCS_VERSION,
   LATEST_VERSION,
   resolveArchivedIndexAlias,
   resolveLatestAlias,
@@ -303,7 +304,7 @@ test('tools/gen.ts builds Latest and archived versions with version-scoped links
     for (const file of [
       '../constants/site.ts', '../markdown-fences.ts', '../tools/markdown-headings.ts', '../tools/markdown-check.ts',
       '../tools/gen.ts', '../tools/descriptions.ts', '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
-      '../tools/public-hygiene.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts', '../app.ts', '../constants/search.ts',
+      '../tools/public-hygiene.ts', '../tools/recipes.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts', '../app.ts', '../markdown-sections.ts', '../constants/search.ts',
       '../constants/exact-contract.tmLanguage.json',
     ]) {
       const dest = resolve(dir, 'tests', file);
@@ -474,7 +475,7 @@ test('tools/gen.ts fails loudly on root package.json version mismatch and snapsh
     for (const file of [
       '../constants/site.ts', '../markdown-fences.ts', '../tools/markdown-headings.ts', '../tools/markdown-check.ts',
       '../tools/gen.ts', '../tools/descriptions.ts', '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
-      '../tools/public-hygiene.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts',
+      '../tools/public-hygiene.ts', '../tools/recipes.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts',
       '../constants/exact-contract.tmLanguage.json',
     ]) {
       const dest = resolve(dir, 'tests', file);
@@ -761,7 +762,7 @@ test('Exact 3 to Exact 4 cutover with --from-git --next archives @main/ and site
     for (const file of [
       '../constants/site.ts', '../markdown-fences.ts', '../tools/markdown-headings.ts', '../tools/markdown-check.ts',
       '../tools/gen.ts', '../tools/descriptions.ts', '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
-      '../tools/public-hygiene.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts',
+      '../tools/public-hygiene.ts', '../tools/recipes.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts',
       '../constants/exact-contract.tmLanguage.json',
     ]) {
       const dest = resolve(dir, 'tests', file);
@@ -789,7 +790,7 @@ export const sections = [
   ] },
   { title: 'Learn', tab: 'learn', pages: [
     { route: 'contractForHumans', path: '/docs/learn/contract-for-humans', source: 'site/pages/contract.md', description: 'Learn Exact 3 Contract components with a counter example.' },
-    { route: 'webData', path: '/docs/learn/data', source: '@main/web/DATA.md', description: 'Load files and resources in an Exact 3 web page.' },
+    { route: 'webData', path: '/docs/learn/data', source: '@main/web/DATA.md', split: true, description: 'Load files and resources in an Exact 3 web page.', sectionDescriptions: { caching: 'Cache Exact 3 responses across page loads.' } },
   ] },
   { title: 'Reference', tab: 'reference', pages: [
     { route: 'commands', path: '/docs/reference/cli', source: '@main/cli/REFERENCE.md', description: 'Look up Exact 3 CLI commands and exit codes.' },
@@ -807,16 +808,19 @@ export const sections = [
       '![Diagram](../../../web/flow.svg?size=1#overview)',
       'Read [the package](https://github.com/expo/exact/blob/main/package.json) and [the example](https://github.com/expo/exact/tree/main/apps/hello).',
       'Next: [learn Contract](contract.md) or [author a site](../../@main/web/AUTHORING.md).',
+      'Published: [Contract](https://exact.expo.dev/docs/learn/contract-for-humans#overview), [Caching](https://exact.expo.dev/docs/learn/data/caching), [Data](https://exact.expo.dev/docs/learn/data/), [Missing](https://exact.expo.dev/docs/learn/data/missing), [Agents](https://exact.expo.dev/docs/agents), [Exact 2](https://exact.expo.dev/docs/exact2/start), and https://exact.expo.dev/docs/start-site.md.',
+      '```prompt Offline\nRead https://github.com/expo/exact/blob/main/docs/site/pages/contract.md.\n```',
+      '{{START_PROMPT}}',
     ].join('\n\n'));
     write('docs/site/pages/hero.svg', svg);
-    write('docs/site/pages/contract.md', '# Your first Contract component\n\nExact 3 frozen contract guide.\n');
+    write('docs/site/pages/contract.md', '# Your first Contract component\n\nExact 3 frozen contract guide.\n\n## Overview\n\nSection details.\n');
     write('docs/site/pages/agents.md', '# Agent resources\n\nExact 3 agent setup.\n');
     write('web/AUTHORING.md', '# Author a website\n\nExact 3 frozen web authoring guide.\n\n![Flow](flow.svg)\n\nRead [web data](DATA.md) and inspect [the implementation](src/lib.rs#L10) or [legacy](src/legacy.rs#L1).\n');
     write('web/src/lib.rs', 'pub fn f() {}\n'.repeat(10));
     write('web/src/legacy.rs', 'pub fn old() {}\n');
     write('web/flow.svg', svg);
-    write('web/DATA.md', '# Data on the web\n\nExact 3 frozen data guide.\n');
-    write('cli/REFERENCE.md', '# CLI reference\n\nExact 3 frozen CLI reference.\n\n<a id="build-id"></a>\n## build\n\nBuild an Exact 3 app.\n');
+    write('web/DATA.md', '# Data on the web\n\nExact 3 frozen data guide.\n\n## Caching\n\nExact 3 frozen caching section.\n');
+    write('cli/REFERENCE.md', '# CLI reference\n\nExact 3 frozen CLI reference. See [Contract](../docs/site/pages/contract.md#overview) and [Agents](../docs/site/pages/agents.md).\n\n<a id="build-id"></a>\n## build\n\nBuild an Exact 3 app.\n');
     write('docs/site/app.contract', 'routes nav\n  // routes: generated by tools/gen.ts from constants/navigation.ts\n  // routes: end\n');
 
     git('init', '-q');
@@ -831,6 +835,7 @@ export const sections = [
 export const redirects = {
   '/docs/learn/contract-for-humans': '/docs/exact3/learn/contract-for-humans',
   '/docs/learn/data': '/docs/exact3/learn/data',
+  '/docs/learn/data/caching': '/docs/exact3/learn/data/caching',
   '/docs/reference/cli': '/docs/exact3/reference/cli',
 };
 export const nonPageRules = [];
@@ -893,6 +898,7 @@ export const sections = [
       '/docs/exact3/start-site',
       '/docs/exact3/learn/contract-for-humans',
       '/docs/exact3/learn/data',
+      '/docs/exact3/learn/data/caching',
       '/docs/exact3/reference/cli',
     ]);
     expect(exact3Paths).not.toContain('/docs/exact3/agents');
@@ -938,9 +944,29 @@ export const sections = [
 
     expect(exact3Data).toContain('Exact 3 frozen data guide.');
     expect(exact3Cli).toContain('Exact 3 frozen CLI reference.');
+    expect(exact3Cli).toContain('"href":"/docs/exact3/learn/contract-for-humans#overview"');
+    expect(exact3Cli).toContain(`"href":"${BLOB}/${lastExact3Sha}/docs/site/pages/agents.md"`);
+    expect(exact3CliMd).toContain('https://exact.expo.dev/docs/exact3/learn/contract-for-humans.md#overview');
+    expect(exact3CliMd).toContain(`${BLOB}/${lastExact3Sha}/docs/site/pages/agents.md`);
     expect(exact3Cli).toContain('"href":"build"');
     expect(exact3Cli).not.toContain('build-id');
     expect(exact3CliMd).not.toContain('build-id');
+
+    expect(exact3StartMd).toContain('Read https://exact.expo.dev/docs/exact3/start.md before building an app with Exact.');
+    expect(exact3StartMd).toContain('https://exact.expo.dev/docs/exact3/learn/contract-for-humans#overview');
+    expect(exact3StartMd).toContain('https://exact.expo.dev/docs/exact3/learn/data/caching');
+    expect(exact3StartMd).toContain('https://exact.expo.dev/docs/exact3/learn/data/)');
+    expect(exact3StartMd).toContain('https://exact.expo.dev/docs/learn/data/missing');
+    expect(exact3StartMd).toContain('https://exact.expo.dev/docs/exact3/start-site.md.');
+    expect(exact3StartMd).toContain('https://exact.expo.dev/docs/agents');
+    expect(exact3StartMd).toContain('https://exact.expo.dev/docs/exact2/start');
+    expect(exact3Start).toContain('"href":"https://exact.expo.dev/docs/exact3/learn/contract-for-humans#overview"');
+    const withoutOrigin = Bun.spawnSync([process.execPath, 'tools/gen.ts'], { cwd: dir, env: { ...process.env, SITE_ORIGIN: '' } });
+    expect(withoutOrigin.stderr.toString()).toBe('');
+    expect(withoutOrigin.exitCode).toBe(0);
+    const exact3StartNoOriginMd = readFileSync(join(dir, 'assets/markdown/exact3StartHere.md'), 'utf8');
+    expect(exact3StartNoOriginMd).toContain(`Read ${BLOB}/${lastExact3Sha}/docs/site/pages/start.md before building an app with Exact.`);
+    expect(exact3StartNoOriginMd).toContain(`Read ${BLOB}/${lastExact3Sha}/docs/site/pages/contract.md.`);
 
     rmSync(join(root, 'docs/versions/exact3/site/pages/hero.svg'));
     write('docs/site/pages/hero.svg', svg);
@@ -966,7 +992,7 @@ export const sections = [
   }
 });
 
-test('current Exact 3 navigation snapshots cleanly with /docs/start and all @main/ and site/pages/ docs preserved', async () => {
+test('the current guides archive with every link between them on the site', async () => {
   const repoDir = resolve(SITE, '../..');
   const stripped = stripArchivedNavigation(latestSections, latestHeadTitles, latestTabs);
   const keptPages = stripped.sections.flatMap(s => s.pages);
@@ -978,23 +1004,40 @@ test('current Exact 3 navigation snapshots cleanly with /docs/start and all @mai
   expect(keptPages.filter(p => p.source.startsWith('@main/')).length).toBeGreaterThan(0);
   expect(keptPages.filter(p => p.source.startsWith('site/pages/')).length).toBeGreaterThan(0);
 
-  const root = mkdtempSync(join(tmpdir(), 'exact3-live-nav-snapshot-'));
+  const root = mkdtempSync(join(SITE, 'node_modules/.version-live-archive-'));
   try {
     const docsDir = join(root, 'docs');
     const siteDir = join(docsDir, 'site');
-    mkdirSync(join(siteDir, 'constants'), { recursive: true });
-    writeFileSync(join(siteDir, 'constants/versions.ts'), readFileSync(join(SITE, 'constants/versions.ts'), 'utf8'));
+    const copied = ['constants', 'tools', 'app.contract'];
+    const link = (from: string, to: string, except: string[]) => {
+      mkdirSync(to, { recursive: true });
+      for (const name of readdirSync(from)) if (!except.includes(name)) symlinkSync(join(from, name), join(to, name));
+    };
+    link(repoDir, root, ['.git', 'docs', 'package.json']);
+    link(join(repoDir, 'docs'), docsDir, ['site', 'versions']);
+    link(join(repoDir, 'docs/versions'), join(docsDir, 'versions'), []);
+    link(SITE, siteDir, [...copied, 'assets', 'content', 'dist', 'dist.pages', 'node_modules']);
+    link(join(SITE, 'assets'), join(siteDir, 'assets'), ['content', 'fonts', 'images', 'markdown']);
+    cpSync(join(SITE, 'assets/fonts'), join(siteDir, 'assets/fonts'), { recursive: true });
+    for (const name of copied) cpSync(join(SITE, name), join(siteDir, name), { recursive: true });
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'exact-next', private: true }));
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: root });
+    git('init', '-q');
+    git('config', 'user.name', 'Test');
+    git('config', 'user.email', 'test@example.com');
+    git('commit', '-q', '--allow-empty', '-m', 'one commit keeps each page date lookup short');
 
     const result = await snapshotVersion({
-      id: 'exact3',
+      id: CURRENT_DOCS_VERSION,
       fromRef: 'HEAD',
+      nextVersion: 'exact-next',
       repoDir,
       docsDir,
       siteDir,
-      existingVersions: [EXACT2],
     });
 
     expect(result.copiedRepoDocs.length).toBeGreaterThan(0);
+    expect(result.copiedRepoDocs).toContain('contract/reference/docs/recipes/tabs.md');
     expect(result.copiedSitePages).toContain('pages/start.md');
     for (const repoPath of result.copiedRepoDocs) {
       expect(existsSync(join(result.targetDir, '@main', repoPath))).toBe(true);
@@ -1004,10 +1047,67 @@ test('current Exact 3 navigation snapshots cleanly with /docs/start and all @mai
     }
     const frozenNav = readFileSync(join(result.targetDir, 'navigation.ts'), 'utf8');
     expect(frozenNav).toContain('"/docs/start"');
+    expect(frozenNav).toContain('"/docs/recipes"');
+    expect(frozenNav).toContain('"/docs/recipes/tabs"');
     expect(frozenNav).not.toContain('site/pages/agents.md');
     expect(frozenNav).not.toContain('site/pages/home.md');
     expect(frozenNav).not.toContain('site/fixtures/components.md');
+
+    const gen = Bun.spawnSync([process.execPath, 'tools/gen.ts'], { cwd: siteDir });
+    expect(gen.stderr.toString()).toBe('');
+    expect(gen.exitCode).toBe(0);
+
+    const linkedSitePages = result.copiedRepoDocs.flatMap(repoPath =>
+      [...readFileSync(join(result.targetDir, '@main', repoPath), 'utf8').matchAll(/\]\((?:\.\.\/)+docs\/site\/(pages\/[^)#]+)/g)].map(([, page]) => page));
+    expect(linkedSitePages.length).toBeGreaterThan(0);
+    const generatedPages = JSON.parse(readFileSync(join(siteDir, 'content/pages.json'), 'utf8')) as { version: string; path: string; route: string }[];
+    const archivedFiles = [
+      ...result.copiedRepoDocs,
+      ...result.copiedSitePages.map(siteRel => `docs/site/${siteRel}`),
+    ];
+    const archivedPages = generatedPages.filter(page => page.version === CURRENT_DOCS_VERSION);
+    const archivedOriginPaths = new Set(archivedPages.map(page => `/docs${slugFromPath(page.path, CURRENT_DOCS_VERSION)}`));
+    const offSite = archivedPages.flatMap(page => {
+      const markdown = readFileSync(join(siteDir, 'assets/markdown', `${page.route}.md`), 'utf8');
+      const html = readFileSync(join(siteDir, 'content/bodies', page.path.slice(1), 'index.html'), 'utf8');
+      const githubOffSite = archivedFiles
+        .filter(rel => markdown.includes(`${BLOB}/${result.commit}/${rel}`) || html.includes(`${BLOB}/${result.commit}/${rel}`))
+        .map(rel => `${page.path} -> ${rel}`);
+      const latestOriginOffSite = [...new Set(
+        [...markdown.matchAll(/https:\/\/exact\.expo\.dev(\/docs(?:\/[\w-]+)+)(?:\.md|\/)?(?=$|[^\w/.-]|\.(?!\w))/g),
+          ...html.matchAll(/https:\/\/exact\.expo\.dev(\/docs(?:\/[\w-]+)+)(?:\.md|\/)?(?=$|[^\w/.-]|\.(?!\w))/g)]
+          .map(([, path]) => path),
+      )]
+        .filter(path => archivedOriginPaths.has(path))
+        .map(path => `${page.path} -> ${path}`);
+      return [...githubOffSite, ...latestOriginOffSite];
+    });
+    expect(offSite).toEqual([]);
+
+    mkdirSync(join(siteDir, 'dist'), { recursive: true });
+    writeFileSync(join(siteDir, 'dist/index.html'), '<!doctype html><head><meta charset="utf-8"></head><body></body>');
+    const postbuild = Bun.spawnSync([process.execPath, 'tools/postbuild.ts', 'dist'], { cwd: siteDir });
+    expect(postbuild.stderr.toString()).toBe('');
+    expect(postbuild.exitCode).toBe(0);
+
+    for (const page of generatedPages) {
+      if (page.path !== '/') mkdirSync(join(siteDir, 'dist', page.path.slice(1)), { recursive: true });
+    }
+    const markdownCheck = Bun.spawnSync([process.execPath, 'tools/markdown-check.ts', 'dist'], { cwd: siteDir });
+    expect(markdownCheck.stderr.toString()).toBe('');
+    expect(markdownCheck.exitCode).toBe(0);
+
+    const archivedStartMd = readFileSync(join(siteDir, 'dist/docs', CURRENT_DOCS_VERSION, 'start.md'), 'utf8');
+    expect(archivedStartMd).toContain(`https://exact.expo.dev/docs/${CURRENT_DOCS_VERSION}/start.md`);
+    expect(archivedStartMd).toContain('`exact feedback status`');
+    expect(archivedStartMd).toContain('`exact feedback note --kind rough --summary ');
+    expect(archivedStartMd).not.toContain('bun exact.mjs');
+    const exact2StartMd = readFileSync(join(siteDir, 'dist/docs/exact2/start.md'), 'utf8');
+    expect(exact2StartMd).toContain('`bun exact.mjs feedback status`');
+    expect(exact2StartMd).toContain('`bun exact.mjs feedback note ');
+    const archivedMigrateMd = readFileSync(join(siteDir, 'dist/docs', CURRENT_DOCS_VERSION, 'migrate.md'), 'utf8');
+    expect(archivedMigrateMd).toContain('https://exact.expo.dev/docs/exact2/start');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
+}, 30_000);
