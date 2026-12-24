@@ -401,6 +401,9 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
 
     weak var configuredSheet: UISheetPresentationController?
     var heights: String?
+    #if APPEARANCE
+      var groundPaint: (UInt32, UInt32)?
+    #endif
     private(set) var fitHeight: CGFloat?
 
     // UIKit reports refused swipes but handles taps with the dimming view’s own recognizer.
@@ -509,6 +512,16 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     controller.watchOutside(row.closedby == 2)
     let visible = row.grabber == 1 || (row.grabber == 0 && sheet.detents.count > 1)
     if sheet.prefersGrabberVisible != visible { sheet.prefersGrabberVisible = visible }
+    #if APPEARANCE
+      if row.kind == 1, let host, let content = controller.viewIfLoaded {
+        let p: ExactScenePaint? = host.snapshot?.row(id, .paint)
+        let next = p.flatMap { ($0.background_light & 255) == 255 && ($0.background_dark & 255) == 255 ? ($0.background_light, $0.background_dark) : nil }
+        if controller.groundPaint?.0 != next?.0 || controller.groundPaint?.1 != next?.1 {
+          controller.groundPaint = next
+          content.backgroundColor = next.map { host.dynamicColor($0.0, $0.1) } ?? .systemBackground
+        }
+      }
+    #endif
   }
 
   func make(_ id: UInt32) -> UIViewController? {
