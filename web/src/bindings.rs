@@ -1139,12 +1139,12 @@ pub(crate) fn cache_runtime(
 }
 
 // A host may leave a loading placeholder or append a replacement fragment.
-// Keep only the newest direct sheet out of both removal and placement.
+// Keep only the newest fragment sheet out of both removal and placement.
 pub(crate) fn index_rows(source: &mut String, sheet: bool, scans: bool) -> Result<(), String> {
     let guard = if sheet {
         source.insert_str(
             0,
-            "const sheet=[...r.children].findLast(n=>n.localName==='style');",
+            "const sheet=[...r.children].findLast(n=>'exactSheet'in n.dataset);",
         );
         source.before(
             "for(const row of rows){let node=",

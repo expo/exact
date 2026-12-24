@@ -586,7 +586,7 @@ pub(crate) fn script(
         ""
     });
     let viewport_lists = crate::viewport_list::enabled(plan);
-    // The viewport cursor and index already skip unkeyed children.
+    // The viewport patch leaves every child without a key in place, the sheet included.
     let sheet = census.fragment.is_some() && !viewport_lists;
     let ordered = root_only
         && plan.facts.fixed_buttons.get().is_none()

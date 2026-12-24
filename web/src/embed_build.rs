@@ -263,7 +263,9 @@ pub(crate) fn fragment_document(
     let style_body = crate::sanitize::escape_inline_style(&format!(
         "@scope (#{root}){{:scope{{font:1rem system-ui,sans-serif{scheme}}}{layout_css}}}"
     ));
-    format!("<style>{style_body}</style>{page_html}")
+    // Only a script that moves or removes the mount's rows looks for the mark.
+    let mark = crate::control_emission::pick(page_html.contains("exactSheet"), " data-exact-sheet");
+    format!("<style{mark}>{style_body}</style>{page_html}")
 }
 
 /// Bundle a projected root page into a self-contained ES module (`index.js`).

@@ -1277,6 +1277,34 @@ component App:
   expect(before).toBe('system-ui, sans-serif');
 });
 
+// A script inserted with createContextualFragment runs after the whole insertion, so it sees the host's style.
+test('a fragment inserted with a later host style keeps its own sheet', async () => {
+  const out = accepted(await publish('release', `component App:
+  state shown = false
+  action show:
+    shown = true
+  view:
+    column:
+      button "Show" press=show testId="go"
+      if shown:
+        text "Ready" testId="result"
+`, undefined, undefined, undefined, 'mount'));
+  const file = join(out, 'index.html');
+  const inserted = readFileSync(file, 'utf8') + '<style>#other { color: red }</style>';
+  writeFileSync(file, '<!doctype html><body style="font-family:monospace"><main id="mount"></main>');
+  await open(out);
+  await evaluate(`{
+    const mount = document.getElementById('mount'), range = document.createRange();
+    range.selectNodeContents(mount);
+    mount.append(range.createContextualFragment(${JSON.stringify(inserted)}));
+  }`);
+  const font = () => evaluate("getComputedStyle(document.getElementById('mount')).fontFamily");
+  expect(await font()).toBe('system-ui, sans-serif');
+  await click('go');
+  await fixtureReady({evaluate}, 'press result', `${query('result')}?.textContent==='Ready'`);
+  expect(await font()).toBe('system-ui, sans-serif');
+});
+
 test('a fragment keeps its accent when a resource fills the first row', async () => {
   const source = loadAnswer + `component App:
   resource answer = load() as shape string
