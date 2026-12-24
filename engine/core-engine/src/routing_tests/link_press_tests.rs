@@ -107,6 +107,9 @@ fn pressing_a_link_with_an_empty_href_is_dropped_and_opens_no_window() {
   item "/item/:id"
 component App:
   state place = ""
+  state on = false
+  action flip(checked: bool):
+    on = checked
   action fill:
     place = "/item/1"
   action follow(url: string):
@@ -118,6 +121,9 @@ component App:
       button "Ask" href="" commandfor="ask" command="show-modal" target="_blank" testId="ask"
       dialog id="ask" aria-label="Ask":
         text "Sure?"
+      input type="checkbox" aria-label="On" href="" checked=on change=flip target="_blank" testId="toggle"
+      if on:
+        text "On" testId="on"
       button "Fill" press=fill testId="fill"
 "#
             ))
@@ -144,6 +150,12 @@ component App:
             assert_eq!(h.engine.post(click), Verdict::Queued);
             assert_eq!(h.engine.run(), Verdict::Dropped, "click {case}");
             assert!(h.engine.take_window_intents().is_empty(), "click {case}");
+            #[cfg(not(exact_native))]
+            {
+                let toggled = (Verdict::Accepted, "/".to_owned(), 0);
+                assert_eq!(press(&mut h, "toggle"), toggled, "toggle {case}");
+                h.node("on");
+            }
             assert_eq!(press(&mut h, "fill").0, Verdict::Accepted, "fill {case}");
             let (verdict, url, windows) = press(&mut h, "bound");
             assert_eq!(verdict, Verdict::Accepted, "filled {case}");
