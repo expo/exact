@@ -534,7 +534,7 @@ grow = [
   [22, "A disabled button that draws its own background is dimmed unless its author gave it a disabled look."],
   [37, "Keep keyboard focus on a replacement tab for the same panel. Remember the current Tab stop's unique panel before an edit."],
   [201, "Contract functions can compute distances and angles with matching square roots, sines and cosines on every host, and only pages that use trigonometry include its code."],
-  [27, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
+  [260, "Web stylesheets can read a component’s current value before activation and after each change."],
 ]
 
 [[piece]]
@@ -2782,7 +2782,6 @@ grow = [
   [20, "A forest settles once, when it is built, which loops and conditions can pass on their children, so that a loop of plain rows does not look for a reuse it cannot have at every render."],
   [8, "Open the system menu from bare buttons on iOS. The iOS build refused a role=\"menu\" popover whose button has its own face: a background, border, radius, glass or appearance=\"none\"."],
   [9, "Give the engine's window projection a file of its own. The file for engine input had 1,496 lines of the 1,500 allowed, so the next change to it would not fit."],
-  [6, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
 ]
 
 [[piece]]
@@ -4505,7 +4504,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1104
+ceiling = 1096
 
 [[piece]]
 path = "host/windows/app"
@@ -5083,7 +5082,6 @@ grow = [
   [1, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
   [1, "The host admits the titles a button can show."],
   [145, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
-  [6, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
 ]
 
 [[piece]]
