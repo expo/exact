@@ -189,8 +189,6 @@ let package = Package(
         let mut args = strings(&[
             "swift",
             "build",
-            "--build-system",
-            "swiftbuild",
             "--package-path",
             &root.display().to_string(),
             "--configuration",
@@ -203,21 +201,36 @@ let package = Package(
             "--sdk",
             ctx.sdk,
         ]);
-        run("xcrun",&args).map_err(|e|format!("Swift SDK graph for {} failed. Check modules/Package.resolved and the library products. {e:?}",ctx.triple))?;
+        let swift_build = run("xcrun", &strings(&["swift", "build", "--help"]))
+            .map_err(|e| format!("{e:?}"))?
+            .contains("swiftbuild");
+        if swift_build {
+            args.extend(strings(&["--build-system", "swiftbuild"]));
+        }
+        run("xcrun", &args).map_err(|e| {
+            format!("Swift SDK graph for {} failed. Check modules/Package.resolved and the library products. {e:?}", ctx.triple)
+        })?;
         args.push("--show-bin-path".into());
         let bin = PathBuf::from(run("xcrun", &args).map_err(|e| format!("{e:?}"))?);
         let archive = bin.join("libExactAppSDK.a");
         reject_if!(!archive.is_file() => "missing SwiftPM archive {}", archive.display());
         links.push(archive.display().to_string());
         // The static archive does not carry SwiftPM’s linker settings for C++ targets.
-        links.push("-lc++".into());
+        links.extend(strings(&["-l", "c++"]));
         self.resources(&bin)?;
         let mut search = vec!["-I".into(), bin.display().to_string()];
         if bin.join("Modules").is_dir() {
             search.extend(["-I".into(), bin.join("Modules").display().to_string()]);
         }
+        // Older SwiftPM engines still build Swift products but emit no import graph.
+        return_if!(!swift_build => Ok(search));
         let pif = root.join(".build/manifest.pif");
-        let manifest = fs::read(&pif).map_err(|e| format!("{}: {e}", pif.display()))?;
+        let manifest = fs::read(&pif).map_err(|e| {
+            format!(
+                "Swift Build must provide {}. Select an Xcode with Swift Build support. {e}",
+                pif.display()
+            )
+        })?;
         imports(&manifest, ctx.sdk_name, &bin, &mut search, links).map_err(|e| {
             format!(
                 "read SwiftPM imports for {} from {}: {e}",
@@ -356,6 +369,12 @@ fn imports(
     Ok(())
 }
 
+fn append_once(args: &mut Vec<String>, group: &[&str]) {
+    if !args.windows(group.len()).any(|w| w == group) {
+        args.extend(strings(group));
+    }
+}
+
 fn apply_setting(
     name: &str,
     flags: Vec<&str>,
@@ -367,16 +386,18 @@ fn apply_setting(
     let library = |flag: &str| {
         flag.strip_prefix("-l").is_some_and(|name| {
             !name.is_empty()
+                && !name.starts_with('-')
+                && !flag.starts_with("-load-")
                 && name
                     .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_+.".contains(&b))
+                    .all(|b| b.is_ascii_alphanumeric() || b"_+.-".contains(&b))
         })
     };
     let mut flags = flags.into_iter();
     while let Some(flag) = flags.next() {
         match name {
             "HEADER_SEARCH_PATHS" if Path::new(flag).is_absolute() => {
-                search.extend(["-Xcc".into(), format!("-I{flag}")]);
+                append_once(search, &["-Xcc", &format!("-I{flag}")]);
             }
             "OTHER_SWIFT_FLAGS" if flag == "-Xcc" => {
                 if let Some(map) = flags
@@ -386,21 +407,26 @@ fn apply_setting(
                     let map =
                         map.replace("$(GENERATED_MODULEMAP_DIR)", &generated.to_string_lossy());
                     reject_if!(!Path::new(&map).is_file() => "missing SwiftPM module map {map}");
-                    search.extend(["-Xcc".into(), format!("-fmodule-map-file={map}")]);
+                    append_once(search, &["-Xcc", &format!("-fmodule-map-file={map}")]);
                 }
             }
             // pkg-config searches the build Mac. Its local directories
             // cannot supply headers or libraries for an iOS destination.
             "OTHER_SWIFT_FLAGS" if mac && flag.starts_with("-I/") => {
-                search.extend(["-Xcc".into(), flag.into()]);
+                append_once(search, &["-Xcc", flag]);
             }
-            "OTHER_LDFLAGS" if mac && flag.starts_with("-L/") => links.push(flag.into()),
-            "OTHER_LDFLAGS" if flag == "-framework" => {
+            "OTHER_LDFLAGS" if mac && flag.starts_with("-L/") => append_once(links, &[flag]),
+            "OTHER_LDFLAGS" if matches!(flag, "-framework" | "-weak_framework") => {
                 let framework = flags.next().ok_or("missing SwiftPM framework name")?;
-                links.extend([flag.into(), framework.into()]);
+                if flag == "-weak_framework" {
+                    append_once(links, &["-Xlinker", flag, "-Xlinker", framework]);
+                } else {
+                    append_once(links, &[flag, framework]);
+                }
             }
-            "OTHER_LDFLAGS" if library(flag) && !links.iter().any(|s| s == flag) => {
-                links.push(flag.into());
+            "OTHER_LDFLAGS" if library(flag) => {
+                // A joined library name can also spell a Swift driver option.
+                append_once(links, &["-l", &flag[2..]]);
             }
             _ => {}
         }
@@ -416,11 +442,14 @@ fn seeded_swift_imports_exclude_build_tools_and_other_destinations() {
         "guid":"PACKAGE-TARGET:ExactAppSDK",
         "dependencies":[{"guid":"macro","platformFilters":[]}],
         "buildConfigurations":[{"name":"Release","impartedBuildProperties":{"buildSettings":{
-          "HEADER_SEARCH_PATHS":["$(inherited)", "/package/C API"],
-          "OTHER_SWIFT_FLAGS":["-I/host/include","-Xcc","-DPRIVATE","-load-plugin-executable","tool"],
-          "OTHER_LDFLAGS":["-L/host/lib", "-lsqlite3", "-Xlinker", "-all_load", "-load-plugin-executable"],
-          "OTHER_LDFLAGS[__platform_filter=ios;ios-simulator]":["-framework","UIKit"],
-          "OTHER_LDFLAGS[__platform_filter=macos]":["-framework","AppKit"]
+          "HEADER_SEARCH_PATHS":["$(inherited)", "/package/C API", "/package/C API"],
+          "OTHER_SWIFT_FLAGS":["-I/host/include","-I/host/include","-Xcc","-DPRIVATE","-load-plugin-executable","tool"],
+          "OTHER_LDFLAGS":["-L/host/lib", "-L/host/lib", "-lsqlite3", "-l-", "-l",
+                           "-Xlinker", "-all_load", "-load-plugin-executable"],
+          "OTHER_LDFLAGS[__platform_filter=ios;ios-simulator]":[
+            "-lfoo-bar", "-lfoo-bar", "-framework", "UIKit", "-framework", "UIKit"
+          ],
+          "OTHER_LDFLAGS[__platform_filter=macos]":["-weak_framework","AppKit"]
         }}}]
       }},
       {"type":"target","contents":{
@@ -432,7 +461,10 @@ fn seeded_swift_imports_exclude_build_tools_and_other_destinations() {
     let (mut search, mut links) = (vec![], vec![]);
     imports(pif, "iphoneos", bin, &mut search, &mut links).unwrap();
     assert_eq!(search, ["-Xcc", "-I/package/C API"]);
-    assert_eq!(links, ["-lsqlite3", "-framework", "UIKit"]);
+    assert_eq!(
+        links,
+        ["-l", "sqlite3", "-l", "foo-bar", "-framework", "UIKit"]
+    );
 
     let (mut search, mut links) = (vec![], vec![]);
     imports(
@@ -447,5 +479,16 @@ fn seeded_swift_imports_exclude_build_tools_and_other_destinations() {
         search,
         ["-Xcc", "-I/package/C API", "-Xcc", "-I/host/include"]
     );
-    assert_eq!(links, ["-L/host/lib", "-lsqlite3", "-framework", "AppKit"]);
+    assert_eq!(
+        links,
+        [
+            "-L/host/lib",
+            "-l",
+            "sqlite3",
+            "-Xlinker",
+            "-weak_framework",
+            "-Xlinker",
+            "AppKit"
+        ]
+    );
 }

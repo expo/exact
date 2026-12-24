@@ -705,8 +705,10 @@ module:
 
 Put the `Lexicon` package in `modules/words/ios/SDK/Lexicon/` for iOS
 and `modules/words/macos/SDK/Lexicon/` for macOS. [Pin its dependencies](#pin-swift-dependencies)
-in `modules/Package.resolved`. Exact passes the selected package's C
-module maps and header paths to Swift, including those for `GRDBSQLite`.
+in `modules/Package.resolved`. For C imports such as `GRDBSQLite`, select
+an Xcode whose `xcrun swift build --help` lists `swiftbuild` under
+`--build-system`. Exact reads the module maps and header paths from
+Swift Build’s `manifest.pif` and passes them to Swift.
 Use the same provider in `modules/words/apple/Words.swift` on both hosts.
 
 ```swift

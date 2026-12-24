@@ -124,7 +124,6 @@ public func number() -> Int32 { version() }",
         ..Default::default()
     };
     packages.graph.select(app).unwrap();
-    let help = crate::run("xcrun", &strings(&["swiftc", "-help-hidden"])).unwrap();
     for (sdk_name, triple, excluded) in [
         ("macosx", "arm64-apple-macos14.0", "PhoneHeaders"),
         (
@@ -145,36 +144,45 @@ public func number() -> Int32 { version() }",
             triple,
             has_exact_modules: false,
         };
-        let flags = development_flags(sdk_name, app, &help);
-        let compile = || {
-            packages.compile_providers(&ctx, Composition::Development, &flags, &mut String::new())
-        };
+        fs::create_dir(&out).unwrap();
         header("spelling");
-        let (links, search) = compile().unwrap();
-        assert!(!search.iter().any(|s| s.contains(excluded)), "{search:?}");
+        let mut sources = vec![];
+        let links = packages.attach(&ctx, &mut sources).unwrap();
+        assert!(!links.iter().any(|s| s.contains(excluded)), "{links:?}");
         let exe = out.join("Read");
-        let mut args = strings(&[
-            "swiftc",
-            "-sdk",
-            &sdk,
-            "-target",
-            triple,
+        let driver = strings(&["swiftc", "-sdk", &sdk, "-target", triple]);
+        let mut args = driver.clone();
+        args.extend(strings(&[
             "-I",
             out.to_str().unwrap(),
-            "-L",
-            out.to_str().unwrap(),
-            main.to_str().unwrap(),
-            "-o",
-            exe.to_str().unwrap(),
-        ]);
-        args.extend(search);
+            "-swift-version",
+            "5",
+        ]));
+        sources.push(main.clone());
+        args.extend(sources.iter().map(|p| p.display().to_string()));
+        if sdk_name == "macosx" {
+            args.extend(strings(&[
+                "-Osize",
+                "-whole-module-optimization",
+                "-emit-object",
+            ]));
+            let object =
+                swift_link::compile_macos_release(&packages, false, true, &out, args, &links)
+                    .unwrap();
+            args = driver;
+            args.extend(object);
+        }
         args.extend(links);
+        args.extend(strings(&["-o", exe.to_str().unwrap()]));
         run_swift(&args, app).unwrap();
         if sdk_name == "macosx" {
             crate::run(exe.to_str().unwrap(), &[]).unwrap();
         }
+        let develop = || packages.attach_development(&ctx, &mut vec![]);
+        develop().unwrap();
+        assert!(out.join("ExactRegistration.swiftinterface").is_file());
         header("readings");
-        let err = compile().unwrap_err();
+        let err = develop().unwrap_err();
         assert!(err.contains("no member 'spelling'"), "{err}");
     }
 }
