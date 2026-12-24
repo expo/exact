@@ -15,7 +15,7 @@ what to write for a name Contract lacks. The web's methods are called on their v
   `range(n)`.
 - **Numbers:** `floor(n)` · `ceil(n)` · `round(n)` · `min(a, b)` · `max(a, b)` ·
   `sin(rad)` · `cos(rad)` · `+ - * / %`.
-- **Formatting:** `formatNumber(n, "decimal"|"percent"|"compact")`, `(n, "decimal", 1)`,
+- **Formatting:** `formatNumber(n, "decimal"|"percent"|"compact")`, `(n, "decimal"|"percent", 1)`,
   `(n, "currency", "USD")` · `n.toFixed(d)` · `formatDecimal(cents, 2)` ·
   `formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso")` ·
   `formatTime(ms, offset, "short"|"2-digit")` ·

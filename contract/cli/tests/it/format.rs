@@ -322,6 +322,8 @@ fn a_total_its_currency_and_a_share() {
       text formatNumber(total, "currency", "USD") testId="usd"
       text formatNumber(total, "currency", "JPY") testId="yen"
       text formatNumber(share, "percent") testId="share"
+      text formatNumber(249 / 250, "percent", 1) testId="progress"
+      text formatNumber(249 / 250, "percent") testId="whole"
       text formatNumber(total, "decimal", 2) testId="cents"
 "#;
     let plan = contract::compile(src).unwrap();
@@ -338,6 +340,8 @@ fn a_total_its_currency_and_a_share() {
     assert_eq!(text(&r, "usd"), "$1,481.47");
     assert_eq!(text(&r, "yen"), "¥1,481");
     assert_eq!(text(&r, "share"), "26%");
+    assert_eq!(text(&r, "progress"), "99.6%");
+    assert_eq!(text(&r, "whole"), "100%");
     assert_eq!(text(&r, "cents"), "1,481.47");
     r.act("refund", vec![]).unwrap();
     assert_eq!(text(&r, "usd"), "-$5.00");
@@ -355,18 +359,13 @@ fn a_total_its_currency_and_a_share() {
             r#"given `"XYZ"`"#,
         ),
         (r#"formatNumber(total, "money")"#, r#"given `"money"`"#),
-        // a digit count is `decimal`'s only.
         (
             r#"formatNumber(total, "currency", 2)"#,
-            r#"fraction digit count only with `"decimal"`"#,
+            r#"fraction digit count only with `"decimal"` or `"percent"`"#,
         ),
         (
-            r#"formatNumber(total, "percent", 0)"#,
-            r#"fraction digit count only with `"decimal"`"#,
-        ),
-        (
-            r#"formatNumber(total, "percent", 1 + 1)"#,
-            r#"two arguments"#,
+            r#"formatNumber(total, "compact", 1)"#,
+            r#"fraction digit count only with `"decimal"` or `"percent"`"#,
         ),
     ] {
         let e =
@@ -374,9 +373,12 @@ fn a_total_its_currency_and_a_share() {
         assert_eq!(e.id, "type-format-style", "{call}: {e}");
         assert!(e.message.contains(says), "{call}: {e}");
     }
-    // Computed or negative fraction digits with `"decimal"` report `type-literal-digits`
-    // (never ISO 4217 currency codes).
     for (call, given) in [
+        (
+            r#"formatNumber(total, "percent", 1 + 1)"#,
+            "given an expression",
+        ),
+        (r#"formatNumber(total, "percent", 101)"#, "given `101`"),
         (
             r#"formatNumber(total, "decimal", 1 + 1)"#,
             "given an expression",

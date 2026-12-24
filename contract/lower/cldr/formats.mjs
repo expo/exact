@@ -390,6 +390,10 @@ function oracle() {
     }
     const nf = (o) => new Intl.NumberFormat(l, o);
     const z = (n) => (Object.is(n, -0) ? "-0" : n);
+    if (["en", "de", "fr", "ar-EG"].includes(l)) {
+      const percent = nf({ style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 });
+      for (const n of [0.996, 1, -0.0005, 1.2345]) rows.push([l, "formatNumber", [n, "percent", 1], percent.format(n)]);
+    }
     for (const n of NUMBERS) {
       rows.push([l, "formatNumber", [z(n), "decimal", ""], nf({}).format(n)]);
       for (const digits of [0, 1, 2, 4]) rows.push([l, "formatNumber", [z(n), "decimal", digits], nf({ minimumFractionDigits: digits, maximumFractionDigits: digits }).format(n)]);

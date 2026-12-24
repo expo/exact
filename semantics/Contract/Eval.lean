@@ -136,9 +136,9 @@ private def formattingOther (tables : Format.Tables) (f : String) (args : List V
     inLocale tables loc fun r _ => .some (Format.compactIn r n)
   | "formatNumber", [.num n, .str style, .str code, .str loc] =>
     inLocale tables loc fun r _ => Format.styledIn r n style code
-  | "formatNumber", [.num n, .str "decimal", .num d, .str loc] =>
+  | "formatNumber", [.num n, .str style, .num d, .str loc] =>
     match Format.digitsOf d 100 with
-    | .some k => inLocale tables loc fun r _ => Format.styledIn r n "decimal" "" (.some k)
+    | .some k => inLocale tables loc fun r _ => Format.styledIn r n style "" (.some k)
     | .none => .error (.unsupported "`formatNumber` of digits it does not take")
   -- LLP 1102 §3.2: `digits` a whole-number literal the compiler admitted.
   | "toFixed", [.num x, .num d] =>
@@ -177,9 +177,9 @@ def formatting (tables : Format.Tables) (f : String) (args : List Value) : Resul
   | "formatDay", [.num t, .num n, .num o, .str "section", .str ""] => .ok (.str (Format.formatDay t n o "section"))
   | "formatNumber", [.num n, .str "compact", _, .str ""] => .ok (.str (Format.compact n))
   -- LLP 1116 D8: `decimal`, `percent`, and `currency` with its code; a
-  -- `decimal` with a digit count the compiler admitted.
-  | "formatNumber", [.num n, .str "decimal", .num d, .str ""] =>
-    match (Format.digitsOf d 100).bind (Format.styled n "decimal" "" ·) with
+  -- `decimal` or `percent` with a digit count the compiler admitted.
+  | "formatNumber", [.num n, .str style, .num d, .str ""] =>
+    match (Format.digitsOf d 100).bind (Format.styled n style "" ·) with
     | .some s => .ok (.str s)
     | .none => .error (.unsupported "`formatNumber` of digits it does not take")
   | "formatNumber", [.num n, .str style, .str code, .str ""] =>

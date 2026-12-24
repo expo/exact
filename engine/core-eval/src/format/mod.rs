@@ -97,11 +97,12 @@ pub(super) fn format_day(args: &[Value]) -> Option<Value> {
 
 /// `formatNumber(n, style, code or digits)` in `en-US`.
 pub(super) fn format_number(args: &[Value]) -> Option<Value> {
-    Some(match (style(args, 1)?, num(args, 2)) {
-        ("compact", _) => compact(num(args, 0)?),
-        ("decimal", Some(d)) => decimal_digits(num(args, 0)?, digits(d, 100)? as usize),
-        (other, _) => styled(num(args, 0)?, other, style(args, 2).unwrap_or(""))?,
-    })
+    let n = num(args, 0)?;
+    match (style(args, 1)?, num(args, 2)) {
+        ("compact", _) => Some(compact(n)),
+        (s @ ("decimal" | "percent"), Some(d)) => styled(n, s, "", Some(digits(d, 100)? as usize)),
+        (s, _) => styled(n, s, style(args, 2).unwrap_or(""), None),
+    }
 }
 
 /// `toFixed(x, digits)`.
@@ -408,33 +409,6 @@ const CURRENCIES: [(&str, &str, u32); 24] = [
     ("VND", "₫", 0),
 ];
 
-/// `formatNumber(n, "decimal" | "currency" | "percent")` (LLP 1116 D8):
-/// `Intl.NumberFormat("en-US")` with `{}`, `{ style: "currency", currency }`
-/// or `{ style: "percent" }`, from the value's shortest decimal digits as
-/// ICU reads them ([`Decimal::rounded`]: `1.005` is `$1.01`, where `toFixed` says
-/// `1.00`):
-///
-/// - `decimal` keeps at most three fraction digits, `currency` exactly the
-///   code's, `percent` none after moving the point two places right;
-/// - the cut rounds half away from zero (`halfExpand`), and may carry into
-///   a new integer digit (`999.9995` is `1,000`);
-/// - the integer part is grouped by threes from four digits;
-/// - a negative value, `-0` and one that rounds to zero included, is signed
-///   before the symbol: `-0`, `-$5.00`, `-0%`;
-/// - a non-finite value is `""`, as every format's is (D7).
-///
-/// `None` for a style or code the compiler would have refused.
-fn styled(n: f64, style: &str, code: &str) -> Option<Value> {
-    styled_in(n, style, code, None)
-}
-
-/// `formatNumber(n, "decimal", digits)`: [`styled`]'s `decimal` with exactly
-/// `digits` fraction digits (`minimumFractionDigits` and
-/// `maximumFractionDigits` both `digits`).
-fn decimal_digits(n: f64, digits: usize) -> Value {
-    styled_in(n, "decimal", "", Some(digits)).expect("decimal is a style")
-}
-
 fn grouped_number(out: &mut String, int: &[u8], frac: &[u8], minimum: usize) {
     for (i, &d) in int.iter().enumerate() {
         if int.len() >= minimum && i > 0 && (int.len() - i).is_multiple_of(3) {
@@ -448,13 +422,30 @@ fn grouped_number(out: &mut String, int: &[u8], frac: &[u8], minimum: usize) {
     }
 }
 
-fn styled_in(n: f64, style: &str, code: &str, digits: Option<usize>) -> Option<Value> {
+/// `formatNumber(n, "decimal" | "currency" | "percent")` (LLP 1116 D8):
+/// `Intl.NumberFormat("en-US")` with `{}`, `{ style: "currency", currency }`
+/// or `{ style: "percent" }`, from the value's shortest decimal digits as
+/// ICU reads them ([`Decimal::rounded`]: `1.005` is `$1.01`, where `toFixed` says
+/// `1.00`):
+///
+/// - `decimal` keeps at most three fraction digits, `currency` exactly the
+///   code's, `percent` none after moving the point two places right.
+///   Explicit digits override the decimal and percent defaults.
+/// - the cut rounds half away from zero (`halfExpand`), and may carry into
+///   a new integer digit (`999.9995` is `1,000`);
+/// - the integer part is grouped by threes from four digits;
+/// - a negative value, `-0` and one that rounds to zero included, is signed
+///   before the symbol: `-0`, `-$5.00`, `-0%`;
+/// - a non-finite value is `""`, as every format's is (D7).
+///
+/// `None` for a style or code the compiler would have refused.
+fn styled(n: f64, style: &str, code: &str, digits: Option<usize>) -> Option<Value> {
     let (symbol, min, max, shift) = match style {
         "decimal" => match digits {
             Some(d) => ("", d, d, 0),
             None => ("", 0, 3, 0),
         },
-        "percent" => ("", 0, 0, 2),
+        "percent" => ("", digits.unwrap_or(0), digits.unwrap_or(0), 2),
         "currency" => {
             let &(_, symbol, digits) = CURRENCIES.iter().find(|c| c.0 == code)?;
             (symbol, digits as usize, digits as usize, 0)

@@ -370,10 +370,25 @@ fn locale_formatting_refuses_unknown_styles_currencies_and_handles_empty_record(
     let init = b.constant(&Value::str("empty"));
     let format = b.slot("#format", string, init);
     b.locale("empty", false, "\u{1e}", &[]);
+    // Give decimal and percent different separators even if the table uses the same one.
+    let distinct = contract_lower::formats::record("de").replacen(',', ".", 1);
+    b.locale("distinct", false, &distinct, &[]);
     b.locale("de", false, &contract_lower::formats::record("de"), &[]);
     b.set_locale(locale);
     b.set_format(format);
     let plan = b.finish().expect("plan");
+
+    let percent = |n| {
+        let args = [
+            Value::Number(n),
+            Value::str("percent"),
+            Value::Number(1.),
+            Value::str("distinct"),
+        ];
+        formatting(Stdlib::FormatNumber, &args, &plan)
+    };
+    assert_eq!(percent(0.996), Some(Value::str("99,6\u{a0}%")));
+    assert_eq!(percent(f64::INFINITY), Some(Value::str("")));
 
     let zero = Value::Number(0.);
     let bad = Value::str("bogus");

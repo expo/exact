@@ -141,12 +141,12 @@ zeros dropped down to `min` (`decimal` keeps at most three, `currency` its
 code's exactly, `percent` none), the integer part grouped by threes, a
 negative value (zero too) signed before the symbol, and a symbol that ends
 in a letter set apart by a no-break space; `""` for a non-finite value.
-`none` for a style or code the compiler would have refused. A `decimal`
+`none` for a style or code the compiler would have refused. A `decimal` or `percent`
 given `digits` keeps exactly that many fraction digits. -/
 def styled (n : F64) (style code : String) (digits : Option Nat := .none) : Option String :=
   let spec : Option (String × Nat × Nat × Nat) :=
     if style = "decimal" then .some (digits.elim ("", 0, 3, 0) fun d => ("", d, d, 0))
-    else if style = "percent" then .some ("", 0, 0, 2)
+    else if style = "percent" then .some ("", digits.getD 0, digits.getD 0, 2)
     else if style = "currency" then
       (currencies.find? (·.1 == code)).map fun (_, sym, d) => (sym, d, d, 0)
     else .none
@@ -427,7 +427,7 @@ def styledIn (r : Record) (n : F64) (style code : String) (digits : Option Nat :
       .some (digits.elim (fieldOf r 4, "", own, 0, 3, 0) fun d => (fieldOf r 4, "", own, d, d, 0))
     else if style = "percent" then
       match itemsOf (fieldOf r 5) with
-      | [_, _, dec, grp, grouping] => .some (fieldOf r 5, "", (dec, grp, grouping), 0, 0, 2)
+      | [_, _, dec, grp, grouping] => .some (fieldOf r 5, "", (dec, grp, grouping), digits.getD 0, digits.getD 0, 2)
       | _ => .none
     else if style = "currency" then
       match currencies.findIdx? (·.1 == code), currencies.find? (·.1 == code) with

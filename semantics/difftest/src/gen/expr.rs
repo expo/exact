@@ -658,7 +658,7 @@ impl Gen<'_> {
                 format!("formatDate({at}, {off}, {style})")
             }
             // LLP 1116 D8: `decimal`, `percent` and `currency` beside
-            // `compact`, and `decimal` at a fixed number of fraction digits,
+            // `compact`, and `decimal` or `percent` at a fixed number of fraction digits,
             // over counts and the halves and signed zero of `DECIMALS`, each
             // style rounding at its own cut.
             2 => {
@@ -670,6 +670,7 @@ impl Gen<'_> {
                     "\"currency\", \"USD\"",
                     "\"currency\", \"JPY\"",
                     "\"currency\", \"CHF\"",
+                    "\"percent\", 1",
                     "\"decimal\", 0",
                     "\"decimal\", 2",
                     "\"decimal\", 4",

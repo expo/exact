@@ -257,9 +257,9 @@ pub(super) fn formatting(
             let (n, s) = (num(0)?, style(1)?);
             match (s, num(2)) {
                 ("compact", _) => compact(&mut r, n, &mut out),
-                ("decimal", Some(d)) => {
+                ("decimal" | "percent", Some(d)) => {
                     let d = super::digits(d, 100)? as usize;
-                    styled(&mut r, n, "decimal", "", Some(d), &mut out)?;
+                    styled(&mut r, n, s, "", Some(d), &mut out)?;
                 }
                 _ => styled(&mut r, n, s, style(2).unwrap_or(""), None, &mut out)?,
             }
@@ -290,7 +290,8 @@ fn styled(
         "percent" => {
             let pct = r.get(Field::Percent);
             let syms = take_symbols(&mut pct.split('\u{1f}').skip(2))?;
-            (pct, Some(""), 0, 0, 2, syms)
+            let d = exact_digits.unwrap_or(0);
+            (pct, Some(""), d, d, 2, syms)
         }
         "currency" => {
             let i = CURRENCIES.iter().position(|c| c.0 == code)?;
