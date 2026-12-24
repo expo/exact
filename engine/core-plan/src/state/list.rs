@@ -996,10 +996,8 @@ impl List {
                 self.offset = self.offset.clamp(-index.leading(), index.max_offset(port));
             } else {
                 let restore = |old| index.position(&self.row(old).identity);
-                let restored = self
-                    .restore_edit(&index, self.offset, port, &anchor, restore)
-                    .map_err(corrupt)?;
-                self.apply_anchor(restored);
+                let restored = self.restore_edit(&index, self.offset, port, &anchor, restore);
+                self.apply_anchor(restored.map_err(corrupt)?);
             }
         }
         let keys = items.len() as u64;
@@ -1049,19 +1047,16 @@ impl List {
         #[cfg(not(exact_core_product))]
         let port = port.filter(|_| !self.keep_initial_page || index.len() > self.options.initial);
         let initial = 0..self.options.initial.min(index.len());
-        let mut deferred = [0..0, 0..0, 0..0];
-        let (ranges, overscan) = match port {
-            None => (vec![initial.clone()], initial),
+        let (ranges, measured) = match port {
+            None => (vec![initial.clone()], [initial, 0..0, 0..0, 0..0]),
             Some((port, ..)) => {
                 let mut window = self.row_window(&index, port).map_err(corrupt)?;
                 if let Some(row) = self.passed.filter(|_| tall::ROWS) {
                     index.cover(&mut window, row..row + 1);
                 }
-                if let Some(at) = self.deferred_offset() {
-                    let bands = self.deferred_bands(&index, at, port).map_err(corrupt)?;
-                    deferred = bands.map(|band| index.cover(&mut window, band));
-                }
-                (window.segments, window.overscan)
+                let bands = self.deferred_bands(&index, port).map_err(corrupt)?;
+                let [host, shown, other] = bands.map(|band| index.cover(&mut window, band));
+                (window.segments, [window.overscan, host, shown, other])
             }
         };
         let rows = ranges.iter().map(Range::len).sum::<usize>();
@@ -1078,8 +1073,7 @@ impl List {
             children.extend((start..end).map(Child::Row));
             cursor = end;
         }
-        let [host, shown, other] = deferred;
-        Ok((children, [overscan, host, shown, other]))
+        Ok((children, measured))
     }
     fn placed(&mut self, turn: &Turn<'_>, parent: SlotId) {
         let slots = turn.collection(parent).expect("list collection").iter();

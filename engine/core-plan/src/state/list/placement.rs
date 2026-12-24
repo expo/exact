@@ -187,9 +187,11 @@ impl List {
     pub(super) fn deferred_bands(
         &self,
         index: &SizeIndex,
-        at: f64,
         height: f64,
     ) -> Result<[Range<usize>; 3], IndexError> {
+        let Some(at) = self.deferred_offset() else {
+            return Ok([0..0, 0..0, 0..0]);
+        };
         let shift = self.placement.unapplied();
         let planner = &self.placement.planner;
         let travel = height.max(planner.published_viewport());
@@ -295,8 +297,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
         }
         // New rows can be shorter than estimated in any visible window.
-        let at = list.deferred_offset()?;
-        let [host, shown, other] = list.deferred_bands(&index, at, height).ok()?;
+        list.deferred_offset()?;
+        let [host, shown, other] = list.deferred_bands(&index, height).ok()?;
         let landing = index.window_band(list.offset, height, [0.; 2]).ok()?;
         (!index.bands_measured([host, landing, shown, other])).then(|| list.prepare_current(&index))
     }
