@@ -1324,6 +1324,13 @@
       ]
     },
     {
+      "name": "page_targets", "format_extension": true,
+      "_comment": "LLP 1258.003 D4. One publication target for all exactPage platform fields, absent on portable plans.",
+      "fields": [
+        {"name": "platform", "codec": "str"}
+      ]
+    },
+    {
       "name": "functions", "format_extension": true, "function_extension": true,
       "_comment": "A Contract fn of arithmetic on its number parameters, compiled once. CallFn runs its body with the top arity values as its first locals.",
       "fields": [
