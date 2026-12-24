@@ -821,8 +821,6 @@ fn needs_expanded_ids(file: &contract_syntax::File, expanded: &contract_syntax::
     })
 }
 
-/// Keep a component inline when a shared body would lose the caller's values. A call with a
-/// key cannot expand. If one lost its frame, admit the page without those checks.
 pub(crate) fn prepare_with_expanded_tier(
     file: &contract_syntax::File,
     types: &contract_types::Types,
@@ -832,57 +830,9 @@ pub(crate) fn prepare_with_expanded_tier(
     mut census: Option<&mut crate::FramingCensus>,
     #[cfg(test)] work: &mut AdmissionWork,
 ) -> Option<Prepared> {
-    let prepared = admit(
-        file,
-        types,
-        expanded,
-        (capture_callers, allow_frames, true),
-        census.as_deref_mut(),
-        #[cfg(test)]
-        work,
-    );
-    if !allow_frames || !loses_key(prepared.as_ref(), expanded) {
-        return prepared;
-    }
-    let mut again = census.is_some().then(|| crate::FramingCensus::new(file));
-    let kept = admit(
-        file,
-        types,
-        expanded,
-        (capture_callers, allow_frames, false),
-        again.as_mut(),
-        #[cfg(test)]
-        work,
-    );
-    if loses_key(kept.as_ref(), expanded) {
-        return prepared;
-    }
-    if let (Some(census), Some(again)) = (census, again) {
-        *census = again;
-    }
-    kept
-}
-
-/// Whether a call with a key has expanded in the page or in a body it shares. Without a
-/// shared body, the page is `expanded`.
-fn loses_key(prepared: Option<&Prepared>, expanded: &contract_syntax::Expanded) -> bool {
-    let lost = |c: &Component| Node::walk(&c.view).any(crate::components_frames::lost_key);
-    let Some(prepared) = prepared else {
-        return lost(&expanded.root);
-    };
-    let shared: BTreeSet<&String> = prepared.defs.keys().map(|(name, _)| name).collect();
-    lost(&prepared.expanded.root)
-        || (prepared.called.iter()).any(|c| shared.contains(&c.name) && lost(c))
-}
-
-fn admit(
-    file: &contract_syntax::File,
-    types: &contract_types::Types,
-    expanded: &contract_syntax::Expanded,
-    (capture_callers, allow_frames, strict): (bool, bool, bool),
-    mut census: Option<&mut crate::FramingCensus>,
-    #[cfg(test)] work: &mut AdmissionWork,
-) -> Option<Prepared> {
+    // Without the checks that `keep_keyed_calls` leaves out, a shared body can lose a style or
+    // a native look of its caller.
+    let strict = !file.vnext().is_some_and(|v| v.keep_keyed_calls);
     let anchored = |c: &Component| {
         Node::walk(&c.view).any(|n| {
             matches!(n, Node::Element { attrs, .. } if attrs.iter().any(|a| a.name == "contextTarget"))

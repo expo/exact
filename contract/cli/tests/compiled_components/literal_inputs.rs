@@ -122,8 +122,8 @@ fn shared_admission_checks_constant_derives() {
     }
 }
 
-/// A call with a key cannot expand. If the checks above would cost it its frame, the page is
-/// admitted without them. A style around the call, or around `children` in the component, then
+/// A call with a key cannot expand. If the checks above cost it its frame, the page compiles
+/// again without them. A style around the call, or around `children` in the component, then
 /// does not reach the text inside.
 #[test]
 fn a_call_with_a_key_keeps_its_frame_where_others_expand() {
@@ -175,6 +175,11 @@ fn a_call_with_a_key_keeps_its_frame_where_others_expand() {
             true,
         ),
         (
+            "Wrap()",
+            "component Wrap:\n  view:\n    column:\n      Card()\n      Card()\n      Card()\n      Card()\n      Card()\n      Card()\n      Card()\n      Card() key=1\ncomponent Card:\n  view:\n    column height=90:\n      Rows()\ncomponent Rows:\n  view:\n    scroll:\n      text \"long\"\n",
+            true,
+        ),
+        (
             "with style(color=\"red\"):\n        Card() key=1",
             "component Card:\n  view:\n    column:\n      with style(color=\"red\"):\n        Row()\ncomponent Row:\n  state n = 0\n  view:\n    row:\n      text `${n}`\n",
             false,
@@ -201,6 +206,7 @@ fn a_key_that_keeps_its_frame_leaves_the_other_calls_checked() {
     };
     let field = "component Field(kind: string):\n  view:\n    column:\n      input type=kind aria-label=\"Email\"\n";
     let badge = "component Badge(tone: string):\n  view:\n    column:\n      with style(color=tone):\n        text \"a\"\n";
+    let link = "component Link(shown: bool = true):\n  slot\n  view:\n    column:\n      text \"title\"\n      if shown:\n        link href=\"https://example.com\":\n          children\ncomponent Label:\n  view:\n    text \"label\"\n";
     for page in [
         page(
             "Card() key=1\n      with style(color=\"red\"):\n        Card()",
@@ -209,6 +215,15 @@ fn a_key_that_keeps_its_frame_leaves_the_other_calls_checked() {
         page(
             "Head() key=1\n      Frame() key=2:\n        Count()",
             "component Head:\n  view:\n    column:\n      Note()\ncomponent Note:\n  view:\n    column role=\"note\":\n      text \"n\"\ncomponent Count:\n  state n = 0\n  view:\n    column:\n      text `${n}`\n      Note()\n",
+        ),
+        // Lowering refuses the first form of these two pages, and then shares other calls.
+        page(
+            "Link():\n        Label() key=1\n      with style(color=\"red\"):\n        Link():\n          text \"in\"\n      Extra(show=false)",
+            &format!("component Extra(show: bool):\n  view:\n    column:\n      if show:\n        Link():\n          text \"extra\"\n{link}"),
+        ),
+        page(
+            "Link():\n        Label() key=1\n      Link():\n        Ask()\n      with style(color=\"red\"):\n        Link():\n          text \"in\"",
+            &format!("type R = {{ t: string }}\ncomponent Ask:\n  resource got = wait() as shape R[]\n  view:\n    text got.length.toString()\n{link}"),
         ),
         page("Frame() key=1:\n        Field(kind=\"email\")", field),
         page("Frame() key=1:\n        Badge(tone=\"red\")", badge),
@@ -229,4 +244,46 @@ fn a_key_that_keeps_its_frame_leaves_the_other_calls_checked() {
     let keyed = format!("{plain}component Unused:\n  view:\n    column:\n      Label() key=1\n");
     let [keyed, plain] = [keyed, plain].map(|page| contract::compile(&page).unwrap().encode());
     assert_eq!(keyed, plain);
+}
+
+/// The second compile starts from what the build held before the first, and an `assert` compiles
+/// its component as the app does.
+#[test]
+fn a_page_that_compiles_again_reports_once() {
+    let page = r#"component App
+  state length = 0
+  action compute(a: string, b: string)
+    length = a.replaceAll("x", b).split("").length
+  view
+    column
+      text length.toString()
+      Panel()
+component Panel
+  state n = 0
+  action more:
+    n = n + 1
+  view
+    column
+      button "m" press=more
+      Card() key=1
+component Card
+  view
+    column height=90
+      Rows()
+component Rows
+  view
+    scroll
+      text "long"
+assert Panel():
+  do more()
+  expect n == 1
+"#;
+    let ids = |page: &str| {
+        let (plan, warnings) = contract::compile_warned(page);
+        plan.unwrap_or_else(|e| panic!("{page}\n{e}"));
+        warnings.into_iter().map(|w| w.id).collect::<Vec<_>>()
+    };
+    let once = ids(&page.replace(" key=1", ""));
+    assert_eq!(once, ["lower-termination-bound"]);
+    assert_eq!(ids(page), once);
 }

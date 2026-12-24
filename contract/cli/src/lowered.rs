@@ -1009,8 +1009,9 @@ fn compile_file_lowered_with_holes<'a>(
     targets: (Option<&str>, bool),
     declared_views: BTreeMap<String, DeclaredView>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
-    // The second try starts from what the build held before the first.
-    let mut held = contract_syntax::inline::inlines_shared_calls(file).then(|| {
+    // Each later try starts from what the build held before the first.
+    let again = contract_syntax::inline::inlines_shared_calls(file) || has_keyed_call(file);
+    let held = again.then(|| {
         (
             warned.as_ref().map_or(0, |w| w.len()),
             cx.observed_paths.as_ref().map_or(0, |p| p.len()),
@@ -1018,20 +1019,20 @@ fn compile_file_lowered_with_holes<'a>(
             cx.retention.clone(),
         )
     });
-    contract_syntax::inline::or_shared(file, |shared| {
+    let compile = |shared: &File| {
         if let Some((warnings, paths, holes, retention)) =
-            held.take_if(|_| !std::ptr::eq(shared, file))
+            held.as_ref().filter(|_| !std::ptr::eq(shared, file))
         {
             if let Some(warned) = &mut warned {
-                warned.truncate(warnings);
+                warned.truncate(*warnings);
             }
             if let Some(observed) = &mut cx.observed_paths {
-                observed.truncate(paths);
+                observed.truncate(*paths);
             }
             if let (Some(out), Some(holes)) = (holes_out.as_deref_mut(), holes) {
-                *out = holes;
+                out.clone_from(holes);
             }
-            cx.retention = retention;
+            cx.retention.clone_from(retention);
         }
         let result = compile_file_as_shared(
             cx,
@@ -1050,7 +1051,36 @@ fn compile_file_lowered_with_holes<'a>(
             Err(all) if !all.is_empty() => Err(all),
             done => Ok(done),
         }
-    })?
+    };
+    or_keyed(file, compile)?
+}
+
+fn has_keyed_call(file: &File) -> bool {
+    let mut views = file.components.iter().map(|c| &c.view);
+    views.any(|view| contract_syntax::Node::walk(view).any(contract_syntax::Node::is_keyed_use))
+}
+
+/// Run `compile` on `file` through [`contract_syntax::inline::or_shared`]. A call with a key
+/// cannot expand. If the file is refused because such a call lost its frame, compile it again
+/// without the checks that keep other components inline for a value of their caller. So the
+/// checks refuse no file, and change none that compiles with them.
+pub(crate) fn or_keyed<T>(
+    file: &File,
+    mut compile: impl FnMut(&File) -> Result<T, Vec<CompileError>>,
+) -> Result<T, Vec<CompileError>> {
+    let lost = |all: &Vec<CompileError>| all.iter().any(|e| e.id == "lower-component-key");
+    let result = contract_syntax::inline::or_shared(file, &mut compile);
+    if !result.as_ref().is_err_and(lost) {
+        return result;
+    }
+    let mut file = file.clone();
+    file.names.vnext_mut().keep_keyed_calls = true;
+    let kept = contract_syntax::inline::or_shared(&file, compile);
+    if kept.as_ref().is_err_and(lost) {
+        result
+    } else {
+        kept
+    }
 }
 
 /// One compile of `file`, which is `authored` with the calls shared that it says.

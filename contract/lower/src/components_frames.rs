@@ -66,12 +66,6 @@ fn framed_placed(a: &Attr) -> bool {
     FRAMED_PLACED_ATTRS.contains(&a.name.as_str()) || a.name.starts_with("navigation")
 }
 
-/// Whether `n` is a call with a key that has expanded.
-pub(crate) fn lost_key(n: &Node) -> bool {
-    matches!(n, Node::Each { body, span, .. } if n.is_keyed_use()
-        && !matches!(body.as_slice(), [Node::Use { span: call, .. }] if call == span))
-}
-
 pub(crate) fn native_look(a: &Attr) -> bool {
     a.name == "appearance" && matches!(&a.value, Expr::Str(s, _) if s == "auto")
 }

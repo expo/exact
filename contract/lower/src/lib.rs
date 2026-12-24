@@ -1076,7 +1076,10 @@ impl<'a> Lowerer<'a> {
                 name, args, children, *span, parent, arm, order, scope, locals, parent_tag,
             ),
             Node::Children { span } => self.lower_component_slot(*span, parent, arm, order),
-            Node::Each { span, .. } if components_frames::lost_key(n) => {
+            Node::Each { body, span, .. }
+                if n.is_keyed_use()
+                    && !matches!(body.as_slice(), [Node::Use { span: call, .. }] if call == span) =>
+            {
                 err(
                     "lower-component-key",
                     "This call cannot keep a component frame for `key=`. Put the display in `for id in [selected] key=id:` and keep any task in the parent with `key=selected`.",
