@@ -396,7 +396,6 @@ fn a_callers_action_cancels_the_event_in_a_component() {
     preventDefault()
     stopPropagation()
   action late:
-    log = `${log}late`
     preventDefault()
   task once mount:
     after(100, late)
@@ -421,8 +420,12 @@ component Inner:
   props:
     name: string
     run: action(number)
+  state taps = 0
   action tap:
+    taps = taps + 1
     run(5)
+  task once mount:
+    after(50, tap)
   view:
     row:
       button appearance="none" press=run(3):
@@ -442,26 +445,29 @@ for (const at of [4, 5, 6, 7]) {
   // A press never bubbles; the action adds its own two calls.
   if (calls.join() !== 'stop,prevent,stop') throw Error(`button ${at}: ${calls}`);
 }
+const log = () => walk(root)[0];
+if (log() !== 'b3 b5 b6 b10 ') throw Error(log());
+// A timer runs the same actions without an event.
 advance(100);
-const log = walk(root)[0];
-if (log !== 'b3 b5 b6 b10 late') throw Error(log);
+if (log() !== 'b3 b5 b6 b10 a5 a10 b5 b10 ') throw Error(log());
 "#,
     );
 }
 
-/// A shared component bubbles the keys its caller's action lets through, as one that is
-/// written in place does. Both refuse an event that the commands cannot act on.
+/// A shared component lets the keys through that its caller's action does not stop, as one
+/// that is written in place does. Another use of it, whose action acts on no key, stops them.
 #[test]
-fn a_component_keeps_the_rules_of_its_handlers_events() {
-    let source = |uses: usize, event: &str| {
-        let uses = "      Box(act=only)\n".repeat(uses);
-        format!(
+fn a_component_lets_the_keys_through_that_its_caller_does_not_stop() {
+    let page = |uses: &str| {
+        let source = format!(
             r#"component App:
   state last = ""
   action only(name: string):
     last = name
     if name == "Enter":
       stopPropagation()
+  action note(name: string):
+    last = name
   view:
     column:
       text last
@@ -470,25 +476,62 @@ component Box:
   props:
     act: action(string)
   view:
-    column {event}:
+    column tabindex=0 keydown=act:
       text "box"
 "#
-        )
+        );
+        super::tests::component_page(CALLS, &source)
     };
-    for uses in [1, 2] {
-        let html = super::tests::component_page(CALLS, &source(uses, "tabindex=0 keydown=act"));
-        assert_eq!(html.contains("function _c0("), uses == 2);
+    let [only, note] = ["only", "note"].map(|name| format!("      Box(act={name})\n"));
+    for (uses, shared) in [(only.clone(), false), (only.repeat(2), true)] {
+        let html = page(&uses);
+        assert_eq!(html.contains("function _c0("), shared);
         let (before, _) = html.split_once(r#",event:["keydown""#).unwrap();
         let (_, handler) = before.rsplit_once("press:e=>{").unwrap();
-        assert!(handler.starts_with("turn("), "{uses} uses: {handler}");
-        let refused = source(uses, "tabindex=0 focus=act(\"Enter\")");
-        let (_dir, result) = crate::tests::build_app(CALLS, &refused, false);
-        assert_ne!(result.exit_code, 0, "{uses} uses");
-        let message = &result.findings[0].message;
-        assert!(
-            message.contains("stopPropagation needs"),
-            "{uses} uses: {message}"
+        assert!(handler.starts_with("turn("), "{handler}");
+        assert!(!html.contains("e?.stopPropagation();"));
+    }
+    let mixed = page(&(only + &note));
+    assert_eq!(mixed.matches("(p0,e)=>{e?.stopPropagation();").count(), 1);
+}
+
+/// Neither a shared component nor one written in place takes an event that the commands
+/// cannot act on, also when an input runs as a press.
+#[test]
+fn a_component_refuses_events_that_cannot_be_acted_on() {
+    let page = |uses: usize, development: bool, field: &str| {
+        let uses = "        Field(act=cancel)\n".repeat(uses);
+        let source = format!(
+            r#"routes nav:
+  tab home "/"
+  tab other "/other"
+component App:
+  state text = ""
+  action cancel(name: string):
+    text = name
+    preventDefault()
+  view:
+    column navigationKey=top(nav).id:
+      if top(nav).name == "home":
+{uses}        text text
+component Field:
+  props:
+    act: action(string)
+  view:
+    {field}
+"#
         );
+        crate::tests::build_app(CALLS, &source, development).1
+    };
+    let focus = "column tabindex=0 focus=act(\"box\"):\n      text \"box\"";
+    let input = "input type=\"text\" aria-label=\"Name\" input=act";
+    for field in [focus, input] {
+        for (uses, development) in [(1, false), (2, false), (2, true)] {
+            let result = page(uses, development, field);
+            let messages: Vec<_> = result.findings.iter().map(|f| f.message.as_str()).collect();
+            let refused = messages.iter().any(|m| m.contains("preventDefault needs"));
+            assert!(refused, "{uses} {development} {field}: {messages:?}");
+        }
     }
 }
 

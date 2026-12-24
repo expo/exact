@@ -51,7 +51,7 @@ pub(crate) struct Selection {
     pub(crate) block_moves: Cell<bool>,
     outbound: bool,
     blur: bool,
-    pub(crate) event_commands: bool,
+    event_commands: bool,
     module_command: bool,
     pub(crate) scheme: bool,
     pub(crate) locale: bool,
@@ -154,10 +154,12 @@ pub(crate) fn handler_body(
     plan: &Plan,
     census: &mut crate::census::Census,
     scope: &crate::expr::Scope,
-    handler: &exact_plan::HandlersRow,
+    handler: exact_plan::HandlersId,
     node: exact_plan::NodesId,
     site: &str,
 ) -> (String, bool) {
+    // An input that the plan runs as a press still delivers the input's event.
+    let handler = &plan.handlers[handler.0 as usize];
     if let Some((_, index)) = plan.component_action_prop(handler.action) {
         let event = callback_event(plan, handler.action, Some(handler.event));
         let event = event.unwrap_or_else(|why| {
@@ -559,7 +561,7 @@ pub(crate) fn lower(
             return Ok(format!("browserCommands.push([()=>e?.{name}()]);"));
         }
         ("preventDefault" | "stopPropagation", []) if handler.is_none() => {
-            return Ok(String::new());
+            return Ok(";".into());
         }
         ("showPopover" | "togglePopover", [_, _]) | ("hidePopover", [_]) => {
             return Ok(target_command("popoverCommand"));

@@ -209,7 +209,15 @@ fn emit_action_prop_arg(
         .map(|i| format!("p{}", curried_count + i))
         .collect();
     // The handler that calls the prop refuses an event that cannot be acted on.
-    let event = crate::commands::callback_event(plan, ua.target, None).unwrap_or_default();
+    let event = |action| crate::commands::callback_event(plan, action, None).unwrap_or_default();
+    let acts = event(ua.target);
+    // A key handler leaves the event to a prop that acts on it for some use. The callback of
+    // another use stops the key, as the handler does by itself.
+    let prop = plan
+        .def_frame(plan.component_use(use_id).def)
+        .map(|frame| exact_plan::ActionsId(frame.action_props.start + index as u32));
+    let stops = acts.is_none() && prop.and_then(event).is_some();
+    let event = acts.clone().or_else(|| stops.then(|| "e".to_owned()));
     let mut curried_vals = Vec::with_capacity(curried_count);
     // The caller evaluates every argument before it checks one.
     let mut checks = String::new();
@@ -238,12 +246,12 @@ fn emit_action_prop_arg(
             for ci in 0..curried_count {
                 passed.push(format!("p{ci}"));
             }
-            passed.extend(rem_params.iter().cloned().chain(event.clone()));
+            passed.extend(rem_params.iter().cloned().chain(acts));
             format!("$f[{caller_action_idx}]({});", passed.join(","))
         } else {
             let mut action_scope = scope.clone();
             action_scope.ordered = true;
-            action_scope.callback_event = event.is_some();
+            action_scope.callback_event = acts.is_some();
             census.action_expression(plan, ua.target, &action_scope, &site)
         };
     for (index, param) in target.params.iter().enumerate().skip(curried_count) {
@@ -254,6 +262,9 @@ fn emit_action_prop_arg(
         }
     }
     let mut inner = checks + &call_body;
+    if stops {
+        inner.insert_str(0, "e?.stopPropagation();");
+    }
     for (ci, val) in curried_vals.into_iter().enumerate().rev() {
         inner = format!("((p{ci})=>{{{inner}}})({val});");
     }

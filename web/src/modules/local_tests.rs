@@ -373,6 +373,9 @@ fn an_action_can_cancel_the_press_of_a_modules_view() {
         "{}",
         String::from_utf8_lossy(&run.stderr)
     );
-    let plain = page(&source.replace("    preventDefault()\n", ""), "plain");
+    let plain = page(
+        &source.replace("preventDefault", "stopPropagation"),
+        "plain",
+    );
     assert!(!plain.contains("preventDefault(){}"));
 }
