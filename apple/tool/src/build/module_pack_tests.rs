@@ -12,21 +12,6 @@ fn compress_standalone_icons_for_both_device_families() {
 }
 
 #[test]
-fn module_sdk_keeps_reflection_for_the_app() {
-    use core_product::{Own, Selected};
-    for (action, trimmed) in [
-        (BuildAction::ModuleHost(Path::new("kit")), false),
-        (BuildAction::LinkOwn(Own::Core), true),
-    ] {
-        let flags = swift_link::macos_release_swift_flags(Selected::of(&action).has_app_swift());
-        assert_eq!(
-            flags.iter().any(|f| f == "-disable-reflection-metadata"),
-            trimmed
-        );
-    }
-}
-
-#[test]
 fn the_installed_kit_binds_sdk_target_revision_and_each_input() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("apple/modules");

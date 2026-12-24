@@ -692,18 +692,20 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
             "exact-apple-session/gestures",
         ),
     ] {
-        let args = ios_dynamic_recipe(
-            "out",
-            "aarch64-apple-ios",
-            ("rust-vectors-admission-images", "inputs"),
-            &Selected::of(&action),
-        );
-        let features: Vec<_> = args
-            .windows(2)
-            .filter(|pair| pair[0] == "--features")
-            .map(|pair| pair[1].as_str())
-            .collect();
-        assert_eq!(features, [expected]);
+        for piece in ["session", "inputs"] {
+            let args = ios_dynamic_recipe(
+                "out",
+                "aarch64-apple-ios",
+                ("rust-vectors-admission-images", piece),
+                &Selected::of(&action),
+            );
+            let features: Vec<_> = args
+                .windows(2)
+                .filter(|pair| pair[0] == "--features")
+                .map(|pair| pair[1].as_str())
+                .collect();
+            assert_eq!(features, [expected], "{piece}");
+        }
     }
 }
 
