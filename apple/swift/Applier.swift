@@ -1003,14 +1003,7 @@ final class SessionView: UIView {
         #if REPORTS
           (scroll as? ReportingScroll)?.reportAxis = scrollRow?.report_axis ?? 0
         #endif
-        let mode = Int(scrollRow?.keyboard_dismissal ?? 0)
-        let dismissal = UIScrollView.KeyboardDismissMode(rawValue: mode) ?? .none
-        if scroll.keyboardDismissMode != dismissal {
-          scroll.keyboardDismissMode = dismissal
-          // UIKit needs a drag even when the content fits.
-          let bounce = dismissal != .none || hasRefreshControl(self, scroll)
-          if scroll.alwaysBounceVertical != bounce { scroll.alwaysBounceVertical = bounce }
-        }
+        applyKeyboardDismissal(scroll, scrollRow, refresh: hasRefreshControl(self, scroll))
         var size = snapshot.scrollExtent(id)
         let width = scrollRow?.width ?? 0
         size.width =
@@ -1033,6 +1026,18 @@ final class SessionView: UIView {
     }
   #endif
 }
+
+@MainActor func applyKeyboardDismissal(
+  _ scroll: UIScrollView, _ row: ExactSceneScrollExtent?, refresh: @autoclosure () -> Bool = false
+) {
+  let mode = UIScrollView.KeyboardDismissMode(rawValue: Int(row?.keyboard_dismissal ?? 0)) ?? .none
+  guard scroll.keyboardDismissMode != mode else { return }
+  scroll.keyboardDismissMode = mode
+  // UIKit needs a drag even when the content fits.
+  let bounce = mode != .none || refresh()
+  if scroll.alwaysBounceVertical != bounce { scroll.alwaysBounceVertical = bounce }
+}
+
 #if SCROLL && VIEWPORT
   @MainActor func refitScrollWidth(_ view: SessionView, _ scroll: UIScrollView, _ id: UInt32) {
     guard let snap = view.snapshot,
