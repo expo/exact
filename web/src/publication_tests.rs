@@ -2,7 +2,11 @@
 fn appending_tab_keys_does_not_double_a_large_document() {
     let size = 256 * 1024;
     let mut html = vec![b'x'; size];
-    crate::tab_keys::emit(&mut html, None, crate::tab_keys::Script::Tabs);
+    let script = crate::tab_keys::Script {
+        keys: Some(crate::tab_keys::Keys::Tabs),
+        menu: false,
+    };
+    crate::tab_keys::emit(&mut html, None, script);
     html.extend_from_slice(super::DOCUMENT_END.as_bytes());
     assert!(html.capacity() < 2 * size);
 }
@@ -481,4 +485,55 @@ fn only_a_markdown_move_command_selects_the_block_editor() {
     assert!(!moves.contains(&editor));
     assert!(moves.contains("move_block"));
     assert!(!moves.contains("fieldCommand"));
+}
+
+#[test]
+fn a_match_that_joins_string_cases_publishes() {
+    let html = crate::expr_tests::build(
+        r#"component App:
+  state kind: enum<"new", "top", "old"> = "top"
+  action next:
+    kind = "old"
+  view:
+    column:
+      button "Next" press=next
+      text(match kind { case "new" | "top" => "First", case "old" => "Last" })
+      match kind:
+        "new" | "top":
+          text "Shown"
+        "old":
+          text "Hidden"
+"#,
+    )
+    .unwrap();
+    assert!(html.contains(">First</") && html.contains(">Shown</"));
+}
+
+#[test]
+fn each_string_of_a_match_case_takes_one_test() {
+    for (case, tests) in [
+        (r#""new""#, 1),
+        (r#""new" | "top""#, 2),
+        (r#""new" | "top" | "old""#, 3),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state kind = "top"
+  action next:
+    kind = "old"
+  view:
+    column:
+      button "Next" press=next
+      text(match kind {{ case {case} => "First", case _ => "Last" }})
+"#
+        ))
+        .unwrap();
+        let plan = crate::plan::Plan::new(&plan);
+        let code = plan.bindings.iter().map(|row| row.expr).collect();
+        let jumps = crate::active::walk(&plan, code)
+            .iter()
+            .filter(|step| step.op == exact_plan::Opcode::JumpIfFalse)
+            .count();
+        assert_eq!(jumps, tests, "{case}");
+    }
 }
