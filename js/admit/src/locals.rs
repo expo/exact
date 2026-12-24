@@ -16,6 +16,9 @@ use std::collections::{HashMap, HashSet};
 pub(crate) struct Locals {
     pub uses_intl: bool,
     pub native_intl: Option<super::Finding>,
+    pub view_comparisons: HashSet<usize>,
+    pub crypto_probes: HashSet<usize>,
+    pub crypto_calls: HashSet<usize>,
     pub methods: HashSet<usize>,
     pub failed_inputs: HashMap<usize, usize>,
     pub names: HashSet<(usize, usize)>,
@@ -172,6 +175,18 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
     };
     for node in nodes.iter() {
         let span = match node.kind() {
+            AstKind::StaticMemberExpression(m) if matches!(scope, Scope::Module) => {
+                if m.property.name == "constructor" && view_comparison(&built.semantic, m).is_some()
+                {
+                    locals
+                        .view_comparisons
+                        .insert(m.property.span.start as usize);
+                }
+                if m.property.name == "crypto" && m.object.is_specific_id("globalThis") {
+                    crypto_probe(&built.semantic, node.id(), &mut locals);
+                }
+                continue;
+            }
             // The complete bundle owns key proofs. Callers and writes
             // can be in a different origin from the member.
             AstKind::ComputedMemberExpression(member) if matches!(scope, Scope::Module) => {
@@ -500,6 +515,109 @@ fn after_write(parent: AstKind<'_>, fact: Fact, known: &[Option<Fact>]) -> Optio
         }
         _ => None,
     }
+}
+
+// Only the boolean escapes. Keep both property reads and the short circuit
+// intact because even a real view can override its constructor.
+fn view_comparison(
+    sem: &Semantic<'_>,
+    ctor: &oxc_ast::ast::StaticMemberExpression<'_>,
+) -> Option<()> {
+    let nodes = sem.nodes();
+    let mut parents = nodes.ancestor_kinds(ctor.node_id.get());
+    let AstKind::StaticMemberExpression(name) = parents.next()? else {
+        return None;
+    };
+    let AstKind::BinaryExpression(eq) = parents.next()? else {
+        return None;
+    };
+    let AstKind::LogicalExpression(and) = parents.next()? else {
+        return None;
+    };
+    let Expression::CallExpression(test) = &and.left else {
+        return None;
+    };
+    let Expression::StaticMemberExpression(method) = &test.callee else {
+        return None;
+    };
+    let [arg] = test.arguments.as_slice() else {
+        return None;
+    };
+    (name.property.name == "name"
+        && eq.operator == BinaryOperator::StrictEquality
+        && matches!(eq.right, Expression::StringLiteral(_))
+        && and.operator == LogicalOperator::And
+        && test
+            .callee
+            .is_specific_member_access("ArrayBuffer", "isView")
+        && sem.is_unresolved_reference(method.object.node_id())
+        && binding(sem, arg.as_expression()?)? == binding(sem, &ctor.object)?)
+    .then_some(())
+}
+
+pub(super) fn crypto_method(name: &str) -> bool {
+    matches!(name, "getRandomValues" | "randomUUID" | "randomBytes")
+}
+
+// A package can cache the result of a presence test. Send calls through
+// the same grant and trap checks as a free crypto reference at that site.
+fn crypto_probe(sem: &Semantic<'_>, id: NodeId, locals: &mut Locals) -> Option<()> {
+    let nodes = sem.nodes();
+    let scopes = sem.scoping();
+    let AstKind::ConditionalExpression(cond) = nodes.parent_kind(id) else {
+        return None;
+    };
+    let Expression::LogicalExpression(test) = &cond.test else {
+        return None;
+    };
+    let Expression::BinaryExpression(has) = &test.right else {
+        return None;
+    };
+    let decl = nodes.parent_id(nodes.parent_id(id));
+    let AstKind::VariableDeclarator(var) = nodes.kind(decl) else {
+        return None;
+    };
+    if cond.consequent.node_id() != id
+        || !cond.alternate.is_void_0()
+        || test.operator != LogicalOperator::And
+        || has.operator != BinaryOperator::In
+        || !has.left.is_specific_string_literal("crypto")
+        || !has.right.is_specific_id("globalThis")
+        || !sem.is_unresolved_reference(has.right.node_id())
+        || !matches!(
+            nodes.parent_kind(nodes.parent_id(decl)),
+            AstKind::Program(_)
+        )
+    {
+        return None;
+    }
+    let symbol = var.id.get_binding_identifier()?.symbol_id.get()?;
+    if !scopes.symbol_redeclarations(symbol).is_empty() {
+        return None;
+    }
+    let mut calls = Vec::new();
+    for r in scopes.get_resolved_references(symbol) {
+        let id = r.node_id();
+        match nodes.parent_kind(id) {
+            AstKind::LogicalExpression(e)
+                if e.operator == LogicalOperator::And && e.left.node_id() == id => {}
+            AstKind::StaticMemberExpression(m) if crypto_method(&m.property.name) => {
+                match nodes.parent_kind(m.node_id.get()) {
+                    AstKind::UnaryExpression(u) if u.operator == UnaryOperator::Typeof => {}
+                    AstKind::CallExpression(c) if c.callee.node_id() == m.node_id.get() => {
+                        calls.push(m.span.start as usize)
+                    }
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        }
+    }
+    locals.crypto_calls.extend(calls);
+    locals
+        .crypto_probes
+        .insert(cond.consequent.span().start as usize);
+    Some(())
 }
 
 fn binding(sem: &Semantic<'_>, expr: &Expression<'_>) -> Option<SymbolId> {
