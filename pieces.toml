@@ -495,6 +495,7 @@ grow = [
   [3, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
   [571, "A web page can be scrolled by the window itself, so Page Down works from the first moment, a phone's browser hides its toolbar, and a header stays in place."],
   [18, "A weekly activity grid can step Gregorian day keys across clock changes and shorter months on every host and in published pages."],
+  [13, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
 ]
 
 [[piece]]
@@ -2692,6 +2693,7 @@ grow = [
   [21, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
   [41, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
   [39, "A weekly activity grid can step Gregorian day keys across clock changes and shorter months on every host and in published pages."],
+  [56, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
 ]
 
 [[piece]]
@@ -3814,6 +3816,7 @@ grow = [
   [10, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
   [24, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
   [12, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
+  [51, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
 ]
 
 [[piece]]
@@ -4397,7 +4400,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1089
+ceiling = 1095
 
 [[piece]]
 path = "host/windows/app"
@@ -4883,6 +4886,7 @@ grow = [
   [198, "Linux apps with the delivery grant can post, replace and withdraw session reminders through the desktop portal while other apps keep their existing presenter and dependencies."],
   [74, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
   [29, "Linux and Windows run an app's native modules with the same code, and a call that its own action cancels never starts."],
+  [2, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
 ]
 
 [[piece]]
@@ -4966,6 +4970,7 @@ grow = [
   [13, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
   [12, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
   [13, "Linux apps with the delivery grant can post, replace and withdraw session reminders through the desktop portal while other apps keep their existing presenter and dependencies."],
+  [1, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
 ]
 
 [[piece]]
