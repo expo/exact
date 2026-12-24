@@ -59,19 +59,27 @@ import MapKit
     }
     let first = move(20)
     let second = move(40)
-    try map.update(
-      .init(center: first.center, zoom: first.zoom, polylines: nil, polygons: nil, markers: nil))
+    func request(_ center: MapCenter, _ zoom: Double) throws {
+      try map.update(
+        .init(center: center, zoom: zoom, polylines: nil, polygons: nil, markers: nil))
+    }
+    try request(first.center, first.zoom)
     precondition(camera.centerCoordinate.longitude == second.center.longitude)
-    try map.update(
-      .init(center: second.center, zoom: second.zoom, polylines: nil, polygons: nil, markers: nil))
+    try request(second.center, second.zoom)
     precondition(camera.centerCoordinate.longitude == second.center.longitude)
-    try map.update(
-      .init(
-        center: MapCenter(latitude: 10, longitude: 60), zoom: second.zoom, polylines: nil,
-        polygons: nil, markers: nil))
-    precondition(abs(camera.centerCoordinate.longitude - 60) < 0.001)
 
+    // Return immediately to the exact camera MapKit reported for the first request.
     let center = MapCenter(latitude: 10, longitude: 60)
+    try request(center, second.zoom)
+    precondition(abs(camera.centerCoordinate.longitude - 60) < 0.001)
+    let home = MapRegion.visible(
+      center: camera.centerCoordinate, rect: camera.visibleMapRect, size: camera.bounds.size)!
+    try request(home.center, home.zoom)
+    try request(MapCenter(latitude: 10, longitude: 80), home.zoom)
+    precondition(abs(camera.centerCoordinate.longitude - 80) < 0.001)
+    try request(home.center, home.zoom)
+    precondition(abs(camera.centerCoordinate.longitude - 60) < 0.001, "Return to home was lost")
+
     let east = MapCenter(latitude: 10, longitude: 61)
     let north = MapCenter(latitude: 11, longitude: 60)
     let area = MapPolygon(

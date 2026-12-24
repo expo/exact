@@ -320,9 +320,13 @@ export default {
     setStyle(url) {
       if (url === '/style.json') queueMicrotask(this['style.load'])
     }
-    jumpTo(camera) { this.camera = camera }
-    getCenter() { return {wrap: () => ({lat: 37.78, lng: -122.40})} }
-    getZoom() { return 12 }
+    jumpTo(camera) { this.camera = {...this.camera, ...camera} }
+    getCenter() {
+      const [lng, lat] = this.camera?.center ?? [0, 0]
+      return {wrap: () => ({lat, lng, toArray: () => [lng, lat]})}
+    }
+    getZoom() { return this.camera?.zoom ?? 0 }
+    isMoving() { return !!this.dragging }
     getBounds() { return {getWest: () => -122.5, getEast: () => -122.3, getNorth: () => 38, getSouth: () => 37} }
     addSource(id, {data}) {
       this.sources.set(id, {geometry: data.geometry, setData(next) { this.geometry = next.geometry }})
@@ -967,8 +971,6 @@ test('standard map wraps bounds and ignores both echoes after two pans', async (
     const high = map.camera.zoom;
     function move(lng, zoom, west, east) {
       map.camera = {center: [lng, 0], zoom};
-      map.getCenter = () => ({wrap: () => ({lat: 0, lng})});
-      map.getZoom = () => zoom;
       map.getBounds = () => ({getWest: () => west, getEast: () => east, getNorth: () => 5, getSouth: () => -5});
       map.moveend();
     }
@@ -987,10 +989,37 @@ test('standard map wraps bounds and ignores both echoes after two pans', async (
   expect(result).toEqual({low: 0, high: 22, stayed: true, returned: true, bounds: [[170, -170], [160, 180], [-180, 180]]});
 });
 
+test('standard map accepts an immediate return and a camera change during a gesture', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/places/?return`, 'window.metro?.layers.length === 3');
+  const result = await evaluate(`(async () => {
+    const asset = performance.getEntriesByType('resource').find(r => r.name.includes('/exact-pkg/local/maps/'));
+    const View = (await import(asset.name)).roster.Map.view;
+    const at = (longitude, zoom) => ({center: {latitude: 10, longitude}, zoom});
+    const view = new View({element: document.body, props: at(10, 5), implementation: {styleUrl: '/style.json'},
+      events: {emit() {}}});
+    const {map} = view;
+    const jump = map.jumpTo.bind(map);
+    map.jumpTo = camera => { jump(camera); map.moveend() };
+    view.setProps(at(20, 8));
+    view.setProps(at(40, 9));
+    view.setProps(at(20, 8));
+    const home = map.camera;
+    // Pan to 60, then start dragging again before the app requests a closer look at 60.
+    map.camera = {center: [60, 10], zoom: 8};
+    map.moveend();
+    map.dragging = true;
+    map.camera = {center: [70, 10], zoom: 8};
+    view.setProps(at(60, 12));
+    view.destroy();
+    return {home, duringDrag: map.camera};
+  })()`);
+  expect(result).toEqual({home: {center: [20, 10], zoom: 8}, duringDrag: {center: [60, 10], zoom: 12}});
+});
+
 test('standard map children retain the panned camera and price', async () => {
   await openUrl(`http://127.0.0.1:${server.port}/places/`, 'window.metro?.layers.length === 3');
   expect(await evaluate('metro.camera')).toEqual({center: [-122.42, 37.78], zoom: 12});
-  await evaluate('window.pan = metro.camera; metro.moveend()');
+  await evaluate('window.pan = metro.camera = {center: [-122.40, 37.78], zoom: 12}; metro.moveend()');
   await fixtureReady({ evaluate }, 'region delivered', "document.body.innerText.includes('Panned')");
   await evaluate('window.pin = metro.pin; pin.focus(); document.querySelector("button").click()');
   await fixtureReady({ evaluate }, 'route hidden', 'metro.layers.length === 2');

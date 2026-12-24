@@ -590,7 +590,11 @@ pub(crate) fn map_children(
             let value = if chunks.len() == 1 {
                 chunks.pop().unwrap()
             } else {
-                Expr::Call("flat".into(), vec![Expr::List(chunks, span)], span)
+                Expr::Call(
+                    contract_types::BUILTIN_FLAT.into(),
+                    vec![Expr::List(chunks, span)],
+                    span,
+                )
             };
             parent.push(Attr {
                 name: name.into(),

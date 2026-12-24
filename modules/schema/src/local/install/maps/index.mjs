@@ -71,14 +71,16 @@ class MapView {
     root.append(style, container);
     try {
       this.map = new maplibre.Map({ container, ...(this.style && { minZoom: 0, maxZoom: 22 }) });
-      this.moves = [];
+      this.echoes = [];
       if (this.style) this.map.on('moveend', () => {
         const { lng, lat } = this.map.getCenter().wrap();
         const zoom = this.map.getZoom();
-        const now = performance.now();
-        this.moves = this.moves.filter(move => now - move.at < 1000);
-        this.settled = { center: [lng, lat], zoom, at: now };
-        this.moves.push(this.settled);
+        const center = [lng, lat];
+        if (!this.applying && (!same(this.center, center) || this.zoom !== zoom)) {
+          const now = performance.now();
+          this.echoes = this.echoes.filter(move => now - move.at < 1000);
+          this.echoes.push({ center, zoom, at: now });
+        }
         const bounds = this.map.getBounds();
         const west = bounds.getWest(), east = bounds.getEast();
         const wrap = x => x - 360 * Math.floor((x + 180) / 360);
@@ -132,24 +134,41 @@ class MapView {
       this.drawn = new Map();
       /*layers*/
     }
-    const camera = {};
-    // State can echo one move after the next has settled. Consume each echo
-    // once so an explicit recenter can still return to a previous position.
-    const echo = this.moves.findIndex(move => same(move.center, next) && move.zoom === zoomLevel
-      && performance.now() - move.at < 1000);
-    if (echo >= 0) this.moves.splice(0, echo + 1);
-    else {
-      if (!same(this.center, next) && !same(this.settled?.center, next)) camera.center = next;
-      if (this.zoom !== zoomLevel && this.settled?.zoom !== zoomLevel) camera.zoom = zoomLevel;
-    }
-    if (Object.keys(camera).length) this.map.jumpTo(camera);
-    this.center = next;
-    this.zoom = zoomLevel;
+    this.setCamera(next, zoomLevel);
     /*layers*/
     this.overlays = overlays;
     if (this.styleState === 'ready') this.draw();
     this.setMarkers(pins);
     /*layers*/
+  }
+
+  setCamera(center, zoom) {
+    const pan = !same(this.center, center);
+    const scale = this.zoom !== zoom;
+    if (!pan && !scale) return;
+    const settled = this.center && !this.map.isMoving();
+    this.center = center;
+    this.zoom = zoom;
+
+    // Only a superseded gesture can send a stale answer. A new request
+    // during a drag must use the live camera, even before the next moveend.
+    const echo = this.echoes.findIndex(move => same(move.center, center) && move.zoom === zoom
+      && performance.now() - move.at < 1000);
+    if (echo >= 0) {
+      this.echoes.splice(0, echo + 1);
+      if (this.echoes.length) return;
+    } else this.echoes.length = 0;
+
+    const camera = {};
+    if (pan && (!settled || !same(this.map.getCenter().wrap().toArray(), center))) camera.center = center;
+    if (scale && (!settled || this.map.getZoom() !== zoom)) camera.zoom = zoom;
+    if (!Object.keys(camera).length) return;
+    this.applying = true;
+    try {
+      this.map.jumpTo(camera);
+    } finally {
+      this.applying = false;
+    }
   }
 
   /*layers*/

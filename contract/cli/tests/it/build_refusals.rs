@@ -655,3 +655,39 @@ component App:
         diagnostics(&build("ios"), 1);
     }
 }
+
+fn conditional_markers(name: &str, declarations: &str, members: &str) {
+    let app = App::new(name);
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"example.places","name":"Places"},"packages":["@exact/maps"]}"#,
+    );
+    app.write(
+        "app.contract",
+        &format!(
+            r#"use Map, MapCenter from "@exact/maps"
+{declarations}
+component App:
+  state show = true
+  derive point = MapCenter(latitude=10, longitude=20)
+  {members}
+  view:
+    map center=point zoom=12 width=300 height=320:
+      map-marker id="a" coordinate=point label="$249"
+      if show:
+        map-marker id="b" coordinate=point label="$250"
+"#
+        ),
+    );
+    contract::compile_path(&app.0.join("app.contract")).unwrap();
+}
+
+#[test]
+fn conditional_markers_with_fn_flat() {
+    conditional_markers("markers-fn", "fn flat(n: number) -> number = n", "");
+}
+
+#[test]
+fn conditional_markers_with_action_flat() {
+    conditional_markers("markers-action", "", "action flat:\n    show = false");
+}

@@ -41,8 +41,9 @@ class MapCamera: ExactNativeView, MKMapViewDelegate {
   let map = MKMapView(frame: .zero)
   private var requested: (MapCenter, Double)?
   private var last: MapRegion?
-  private var left: [(region: MapRegion, at: TimeInterval)] = []
+  private var echoes: [(region: MapRegion, at: TimeInterval)] = []
   private var pending = false
+  private var applying = false
 
   func reject(_ field: String, _ detail: String) throws {
     guard requested != nil else {
@@ -58,11 +59,15 @@ class MapCamera: ExactNativeView, MKMapViewDelegate {
   private func request(_ center: MapCenter, zoom: Double) {
     if requested?.0 == center && requested?.1 == zoom { return }
     requested = (center, zoom)
-    // An app that keeps the region in state sends each one back a moment later. After a second
-    // move, the first one coming back must not pull the camera there.
+    // Only an unanswered gesture can come back after a newer pan.
     let now = ProcessInfo.processInfo.systemUptime
-    left.removeAll { now - $0.at > 1 }
-    if left.contains(where: { $0.region.center == center && $0.region.zoom == zoom }) { return }
+    if let echo = echoes.firstIndex(where: {
+      now - $0.at < 1 && $0.region.center == center && $0.region.zoom == zoom
+    }) {
+      echoes.removeFirst(echo + 1)
+      return
+    }
+    echoes.removeAll()
     pending = true
     if map.delegate == nil { map.delegate = self }
     placeMap()
@@ -100,6 +105,8 @@ class MapCamera: ExactNativeView, MKMapViewDelegate {
       CLLocationCoordinate2D(latitude: center.latitude, longitude: center.longitude))
     let rect = MKMapRect(
       x: point.x - width / 2, y: point.y - height / 2, width: width, height: height)
+    applying = true
+    defer { applying = false }
     map.setVisibleMapRect(rect, animated: false)
   }
 
@@ -111,7 +118,11 @@ class MapCamera: ExactNativeView, MKMapViewDelegate {
     else { return }
     do {
       try owner.emitOnregionchange(region)
-      if let last { left.append((last, ProcessInfo.processInfo.systemUptime)) }
+      if !applying && (requested?.0 != region.center || requested?.1 != region.zoom) {
+        let now = ProcessInfo.processInfo.systemUptime
+        echoes.removeAll { now - $0.at >= 1 }
+        echoes.append((region, now))
+      }
       last = region
     } catch {
       NSLog("Cannot encode map region: %@", String(describing: error))
