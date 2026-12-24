@@ -455,6 +455,7 @@ grow = [
   [70, "A shared web component hands its handler's event to the action its caller gave it, so the action can cancel the event."],
   [133, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
   [4, "The web publisher leaves the position of a dialog to the browser, also under a progressive blur."],
+  [46, "Apps can disable a group of controls while keeping the first legend usable and applying each control’s enabled state to styles, keyboard navigation and submission."],
 ]
 
 [[piece]]
