@@ -1729,9 +1729,12 @@ It has no machine-applicable fix: its fixes are steps to complete.
 The wait's condition did not hold within its bound. finding, error; emitted by session.
 
 ```text
-A wait is checked when it arrives and after each turn, with no polling. When
-its bound passes first, it is refused with the last value it saw. A handle
-wait names its last stage and elapsed stage time; the work keeps running.
+A wait is checked when it arrives and after each turn. On a host opened with
+`exact open ios <url> --live`, a pending wait is also polled, and a reading
+that ends after the bound is refused, except that `--within 0` takes one
+reading, however long it takes. When the bound passes first, the wait is
+refused with the last value it saw. A handle wait names its last stage and
+elapsed stage time; the work keeps running.
 
 Failing input:
   --- app.contract
