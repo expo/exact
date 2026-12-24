@@ -43,8 +43,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             if (duplicate_layout && key == "style-binding.duplicate-computed")
                 || (apple && key == "command.stopPropagation" && code::non_key_stop(p))
                 || code::conditional_wheel_veto(p, host, key)
-                // Native panes are placed by their left edge; a logical inset would win over it.
-                || (native && key.starts_with("style.inset_inline_"))
                 || !links.supports::<DATA, SELECT>(key, &lookup, p.router.is_some(), control_host)
             {
                 Admission::set_count(&mut a.missing, key, n);
