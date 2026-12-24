@@ -535,9 +535,12 @@ mod domain {
     }
 
     /// Each literal that can be the result, and `None` for a result of any other kind.
+    /// The initial value of a state slot stands beside its `None`.
     fn results(p: &Plan, result: exact_plan::Code) -> Vec<Option<Value>> {
-        use Opcode::{DropLocal, Filter, Jump, JumpIfFalse, JumpIfNone, LoadDerive, Map, Return};
-        let (mut values, mut seen) = (Vec::new(), BTreeSet::new());
+        use Opcode::{
+            DropLocal, Filter, Jump, JumpIfFalse, JumpIfNone, LoadDerive, LoadSlot, Map, Return,
+        };
+        let (mut values, mut seen, mut slots) = (Vec::new(), BTreeSet::new(), BTreeSet::new());
         let mut codes = Vec::from([result]);
         while let Some(code) = codes.pop() {
             let Some((steps, ret)) = decode(&p.code_at(code)) else {
@@ -564,6 +567,12 @@ mod domain {
                                     Some(body) => codes.push(body),
                                     None => values.push(None),
                                 }
+                            }
+                        }
+                        LoadSlot if last => {
+                            values.push(None);
+                            if slots.insert(arg) {
+                                codes.push(p.slot(SlotsId(arg as u32)).init);
                             }
                         }
                         _ if last => values.push(literal(p, op, arg)),

@@ -416,6 +416,30 @@ fn fixed_containers_in_regions_and_top_layer() {
         };
         cases.push(fixed_frames(&source, "/", &[("badge", badge)]));
     }
+    // A component hands its content on to another one, whose box contains it.
+    let forwarded = r#"component App:
+  view:
+    column height=3000 testId="root":
+      Outer():
+        box position="fixed" bottom=7 right=5 width=40 height=20 testId="badge"
+      Outer():
+        text "Plain"
+component Outer:
+  slot
+  view:
+    column:
+      Inner():
+        children
+      Inner():
+        text "Beside"
+component Inner:
+  slot
+  view:
+    box transition="translate 120ms" width=200 height=120:
+      children
+"#;
+    let badge = ("badge", (155., 93., 40., 20.));
+    cases.push(fixed_frames(forwarded, "/", &[badge]));
     for surface in [r#"dialog aria-label="Notice""#, r#"box popover="manual""#] {
         let source = format!(
             r#"component App:

@@ -830,7 +830,8 @@ fn open(
     let reset = optional(pressable, || props::pressable_reset(plan, site.0 as usize));
     let default_css = nodes::default_css(node.node_type, node.style.mask.has(StyleId::OverflowY));
     let img_auto = crate::img_dims::auto_css(plan, site.0 as usize, tag);
-    let prefix = format!("{reset}{default_css}{img_auto}");
+    let fixed = crate::css_sheet::fixed_context(plan, site);
+    let prefix = format!("{fixed}{reset}{default_css}{img_auto}");
     let (excluded, hoist) = if census.development {
         (std::collections::BTreeSet::new(), Hoist::None)
     } else {

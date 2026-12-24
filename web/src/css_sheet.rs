@@ -17,7 +17,7 @@ pub(crate) fn fixed_ancestors<'a>(plan: &'a Plan) -> &'a BTreeSet<NodesId> {
             .filter_map(|(_, n)| {
                 crate::plan::bindings(plan, &n)
                     .any(|b| exact_core_plan::fixed_position(plan, &b))
-                    .then_some((n.parent, n.arm))
+                    .then_some((n.parent, n.arm, false))
             })
             .collect();
         if pending.is_empty() {
@@ -32,28 +32,29 @@ pub(crate) fn fixed_ancestors<'a>(plan: &'a Plan) -> &'a BTreeSet<NodesId> {
             callers
                 .entry(plan.component_def(call.def).arm)
                 .or_insert_with(Vec::new)
-                .push((call.parent, call.arm));
+                .push((call.parent, call.arm, false));
         }
         let mut seen = BTreeSet::new();
-        while let Some((parent, arm)) = pending.pop() {
+        while let Some((parent, arm, outlet)) = pending.pop() {
             if let Some(id) = parent {
-                if ancestors.insert(id) {
+                ancestors.insert(id);
+                if seen.insert((id.0, true, outlet)) {
                     let n = plan.node(id);
-                    pending.push((n.parent, n.arm));
+                    pending.push((n.parent, n.arm, outlet));
                 }
-            } else if let Some(id) = arm.filter(|id| seen.insert(*id)) {
+            } else if let Some(id) = arm.filter(|id| seen.insert((id.0, false, outlet))) {
                 if let Some(call) = plan.fill_call(id) {
-                    // A fill belongs only to its caller. Include the path to
-                    // each outlet without crossing into other calls of the body.
-                    pending.push((call.parent, call.arm));
-                    for slot in plan.component_slots.iter().filter(|s| s.def == call.def) {
-                        let parent = crate::mode::dom_parent(plan, slot.parent, slot.arm);
-                        ancestors.extend(crate::mode::ancestry(plan, parent));
-                    }
+                    // A fill belongs only to its caller. Include the path to each outlet,
+                    // also through the bodies that hand it on, but no other call of a body.
+                    pending.push((call.parent, call.arm, outlet));
+                    let outlets = plan.component_slots.iter().filter(|s| s.def == call.def);
+                    pending.extend(outlets.map(|s| (s.parent, s.arm, true)));
                 }
                 let region = plan.region(plan.arm(id).region);
-                pending.push((region.parent, region.arm));
-                pending.extend(callers.remove(&id).unwrap_or_default());
+                pending.push((region.parent, region.arm, outlet));
+                if !outlet {
+                    pending.extend(callers.remove(&id).unwrap_or_default());
+                }
             }
         }
         ancestors
