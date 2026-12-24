@@ -256,9 +256,10 @@ fn resolve_packages(
     let mut seen = BTreeMap::new();
     check_unbound_calls(plan)?;
     let mut calls = vec![];
-    // Linked providers (local/@exact/…) must be available before an app-owned
-    // Swift target can import one. Plan extensions sort by digest, not provider.
-    for id in local::provider_ids(plan).collect::<BTreeSet<_>>() {
+    // App targets can import linked packages. Keep sibling imports in plan order.
+    let mut ids: Vec<_> = local::provider_ids(plan).collect();
+    ids.sort_by_key(|id| local::app_owned(id));
+    for id in ids {
         let schemas = (
             exact_pkg_media::schema,
             exact_pkg_notifications::schema,
@@ -298,11 +299,9 @@ fn resolve_packages(
             .map(|name| format!("{name:?}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let mut bindings = String::new();
         let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
-        for file in codegen::generate_swift6_package(&schema, &slices, "ExactModules")? {
-            bindings.push_str(&file.content);
-        }
+        let files = codegen::generate_swift6_package(&schema, &slices, "ExactModules")?;
+        let mut bindings: String = files.into_iter().map(|file| file.content).collect();
         bindings.push_str("import Foundation\nimport ExactAppModules\n");
         writeln!(
             bindings,
@@ -692,8 +691,8 @@ impl Packages {
             || self.purposes.contains_key("NSMicrophoneUsageDescription")
     }
 
-    /// The plan orders packages by extension name. Within a package prefer
-    /// platform sources over shared Apple sources, then sort by path.
+    /// Within the first package, prefer platform sources over shared Apple sources.
+    /// Break ties by path.
     /// Name a toolchain provider by package because its sources live outside the app.
     pub(in crate::build) fn first_ios_provider(&self, app: &Path) -> Option<String> {
         self.providers.first().map(|p| {

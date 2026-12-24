@@ -369,7 +369,7 @@ pub const SEEDS: &[Seed] = &[
         probe: "webview-embed",
         dir: "webview",
         file: "ExactWebView.swift",
-        edits: &[("    if url.user != nil || url.password != nil {\n      return false\n    }\n", "")],
+        edits: &[("url.user == nil, url.password == nil", "true")],
         message: "a URL outside the allowlist passed: https://user:pw@example.com/",
     },
     Seed {
@@ -393,7 +393,7 @@ pub const SEEDS: &[Seed] = &[
         probe: "webview-embed",
         dir: "webview",
         file: "ExactWebViewEmbed.swift",
-        edits: &[("      guard sessionId == self.sessionId else { return }\n      await MainActor.run {", "      await MainActor.run {")],
+        edits: &[("guard sessionId == self.sessionId else { return }", "")],
         message: "a destroy naming another session ended this one",
     },
 ];

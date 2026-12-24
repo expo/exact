@@ -64,7 +64,8 @@ search, focus, a new-window request and teardown.
 
 A macOS app can compose a private tab in a native view when its plan also
 selects `Browser`. The Apple builder compiles linked package providers
-before app-owned providers. The latter can import `ExactWebview` and call
+before app-owned providers, preserving plan order within each group.
+An app-owned provider can import `ExactWebview` and call
 `makeBrowser` to get the instance and its WebKit view together. The caller
 owns the instance until `destroy()`. There is no lookup by window or tag.
 
@@ -75,5 +76,6 @@ cancellation. Ordinary tabs cancel downloads. Apps declare the capabilities
 of their own providers and approve them in the manifest (LLP 1172.008.003).
 
 Run `cargo test -p exact-apple-tool --test native_views reading_desk -- --include-ignored`
-for provider composition, grant refusals, focus, shortcuts, floating the
-page, snapshots, inspection and both download paths.
+for provider composition, grant refusals, focused shortcuts in both
+windows, snapshots across navigation, inspection, redirect cancellation
+and both download paths.

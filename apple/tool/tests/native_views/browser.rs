@@ -225,6 +225,7 @@ fn drive_pages(bin: &Path) -> exact_apple_tool::Result<()> {
     let address = server.local_addr()?;
     let serve = std::thread::spawn(move || {
         let mut held = vec![];
+        let mut followed_redirect = false;
         for connection in server.incoming() {
             let mut stream = connection.unwrap();
             stream
@@ -248,6 +249,11 @@ fn drive_pages(bin: &Path) -> exact_apple_tool::Result<()> {
                 held.push(stream);
                 continue;
             }
+            followed_redirect |= path == "/redirect-target";
+            if path == "/redirect" {
+                let _ = stream.write_all(b"HTTP/1.1 302 Found\r\nLocation: /redirect-target\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                continue;
+            }
             if path == "/receipt" {
                 let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=receipt.txt\r\nContent-Length: 7\r\nConnection: close\r\n\r\nreceipt");
                 continue;
@@ -264,6 +270,7 @@ fn drive_pages(bin: &Path) -> exact_apple_tool::Result<()> {
                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{page}"
             );
         }
+        assert!(!followed_redirect, "the download followed a redirect");
     });
     let result = run(bin.to_str().unwrap(), &[format!("http://{address}")]);
     std::net::TcpStream::connect(address)?.write_all(b"quit\n")?;
@@ -303,12 +310,17 @@ fn reading_desk_composes_the_browser() -> exact_apple_tool::Result<()> {
     drive_pages(&bin)
 }
 
-fn build_pages(app: &Path, out: &Path) -> exact_apple_tool::Result<()> {
+fn macos_plan(app: &Path) -> exact_plan::Plan {
     let contract::PortCompiled::Ordinary(plan, _) =
         contract::compile_path_ported_for_target(&app.join("app.contract"), "macos").unwrap()
     else {
         panic!("expected an ordinary app")
     };
+    plan
+}
+
+fn build_pages(app: &Path, out: &Path) -> exact_apple_tool::Result<()> {
+    let plan = macos_plan(app);
     let sdk = run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"]))?;
     let ctx = local::Build {
         out,
@@ -331,7 +343,6 @@ fn reading_desk_requires_its_declared_access() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();
     for name in [
-        "app.contract",
         "modules/reading-desk/module.contract",
         "modules/reading-desk/macos/ReadingDesk.swift",
         "modules/reading-desk/macos/ArticleFiles.swift",
@@ -342,35 +353,16 @@ fn reading_desk_requires_its_declared_access() {
     }
     let mut manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(source.join("app.json")).unwrap()).unwrap();
+    let plan = macos_plan(&source);
     let approved = manifest["grants"].take();
-    assert_eq!(approved.as_array().unwrap().len(), 4);
-    for denied in approved.as_array().unwrap() {
-        let grants: Vec<_> = approved
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|g| *g != denied)
-            .collect();
-        manifest["grants"] = serde_json::json!(grants);
+    let grants = approved.as_array().unwrap();
+    assert_eq!(grants.len(), 4);
+    for denied in grants {
+        manifest["grants"] = grants.iter().filter(|g| *g != denied).cloned().collect();
         fs::write(app.join("app.json"), manifest.to_string()).unwrap();
-        let error = exact_module_schema::local::apple_access(
-            app,
-            "local/reading-desk",
-            exact_module_schema::Target::Macos,
-            &exact_module_schema::local::load(
-                app,
-                "local/reading-desk",
-                exact_module_schema::Target::Macos,
-            )
-            .unwrap()
-            .slices[0]
-                .grants,
-        )
-        .err()
-        .expect("missing approval must block access");
-        assert!(
-            error.message.contains(denied.as_str().unwrap()),
-            "{error:?}"
-        );
+        let error = local::macos(&plan, app)
+            .err()
+            .expect("missing approval must block access");
+        assert!(error.contains(denied.as_str().unwrap()), "{error}");
     }
 }

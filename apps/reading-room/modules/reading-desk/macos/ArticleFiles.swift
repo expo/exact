@@ -29,29 +29,33 @@ import WebKit
     return window
   }
 
+  private func confirm(_ panel: NSSavePanel, in window: NSWindow) async -> Bool {
+    guard let source = page?.url else { return false }
+    picker = panel
+    defer { picker = nil }
+    let result = await panel.beginSheetModal(for: window)
+    return result == .OK && page?.window === window && page?.url == source
+      && page?.isHiddenOrHasHiddenAncestor == false
+  }
+
   func webView(
     _ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
     initiatedByFrame frame: WKFrameInfo
   ) async -> [URL]? {
     guard webView === page, frame.isMainFrame, let window = activeWindow else { return nil }
     let panel = NSOpenPanel()
-    picker = panel
-    defer { picker = nil }
     panel.allowsMultipleSelection = parameters.allowsMultipleSelection
     panel.canChooseDirectories = false
     panel.message = "Select files to send to \(frame.securityOrigin.host)"
-    let source = webView.url
-    guard await panel.beginSheetModal(for: window) == .OK,
-      page === webView, page?.url == source
-    else { return nil }
-    return panel.urls
+    return await confirm(panel, in: window) ? panel.urls : nil
   }
 
   func download(
     _ download: WKDownload, decidedPolicyForHTTPRedirection response: HTTPURLResponse,
     newRequest request: URLRequest
   ) async -> WKDownload.RedirectPolicy {
-    .cancel
+    status?("Download redirect declined")
+    return .cancel
   }
 
   func download(
@@ -59,19 +63,20 @@ import WebKit
     suggestedFilename: String
   ) async -> URL? {
     guard #available(macOS 15.2, *), download.webView === page, download.isUserInitiated,
+      download.originatingFrame.isMainFrame, download.originalRequest?.url == response.url,
       let window = activeWindow
     else {
       status?("Download declined")
       return nil
     }
     let panel = NSSavePanel()
-    picker = panel
-    defer { picker = nil }
     panel.nameFieldStringValue = URL(fileURLWithPath: suggestedFilename).lastPathComponent
     panel.message = "Save a file from \(response.url?.host ?? "this page")"
-    guard await panel.beginSheetModal(for: window) == .OK, page != nil, let url = panel.url,
-      !FileManager.default.fileExists(atPath: url.path)
-    else {
+    guard await confirm(panel, in: window), let url = panel.url else {
+      status?("Download cancelled")
+      return nil
+    }
+    guard !FileManager.default.fileExists(atPath: url.path) else {
       status?("Choose a new filename to save the download")
       return nil
     }
@@ -81,12 +86,12 @@ import WebKit
   }
 
   func downloadDidFinish(_ download: WKDownload) {
-    transfers.remove(download)
+    guard transfers.remove(download) != nil else { return }
     status?("Download finished")
   }
 
   func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-    transfers.remove(download)
+    guard transfers.remove(download) != nil else { return }
     status?("Download failed")
   }
 

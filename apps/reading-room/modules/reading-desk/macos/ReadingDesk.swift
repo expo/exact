@@ -69,9 +69,9 @@ private final class Article: LocalReadingDesk_ArticlePane {
       page.isHidden = false
       try tab.command("focus", args: [:])
     case .toggle:
-      let reveal = page.isHidden
       pane.showPage()
-      page.isHidden = !reveal
+      page.isHidden.toggle()
+      if page.isHidden { pane.dock() }
       report(page.isHidden ? "Article hidden" : "Article visible")
     case .inspect:
       page.isInspectable.toggle()
@@ -149,7 +149,7 @@ private final class ReadingPane: NSView, NSWindowDelegate {
       return
     }
     showPage()
-    let panel = NSPanel(
+    let panel = ReadingPanel(
       contentRect: NSRect(x: 0, y: 0, width: 400, height: 260),
       styleMask: [.titled, .closable, .resizable, .nonactivatingPanel], backing: .buffered,
       defer: false)
@@ -168,7 +168,7 @@ private final class ReadingPane: NSView, NSWindowDelegate {
     }
   }
 
-  private func dock() {
+  func dock() {
     guard let panel, let page else { return }
     panel.delegate = nil
     panel.orderOut(nil)
@@ -179,15 +179,19 @@ private final class ReadingPane: NSView, NSWindowDelegate {
   func windowWillClose(_ notification: Notification) { dock() }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    guard let page, !page.isHidden, !floating, let responder = window?.firstResponder as? NSView,
-      responder === page || responder.isDescendant(of: page),
+    handleShortcut(event, in: window) || super.performKeyEquivalent(with: event)
+  }
+
+  func handleShortcut(_ event: NSEvent, in window: NSWindow?) -> Bool {
+    guard let page, !page.isHiddenOrHasHiddenAncestor, let window, page.window === window,
+      let responder = window.firstResponder as? NSView, responder.isDescendant(of: page),
       event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command
-    else { return super.performKeyEquivalent(with: event) }
+    else { return false }
     switch event.charactersIgnoringModifiers {
     case "r": page.reload()
     case "[": page.goBack()
     case "]": page.goForward()
-    default: return super.performKeyEquivalent(with: event)
+    default: return false
     }
     return true
   }
@@ -198,5 +202,12 @@ private final class ReadingPane: NSView, NSWindowDelegate {
     page?.isInspectable = false
     page?.uiDelegate = nil
     page = nil
+  }
+}
+
+private final class ReadingPanel: NSPanel {
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    (delegate as? ReadingPane)?.handleShortcut(event, in: self) == true
+      || super.performKeyEquivalent(with: event)
   }
 }

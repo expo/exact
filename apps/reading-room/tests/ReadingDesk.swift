@@ -25,12 +25,14 @@ import WebKit
     let root = pane.view
     root.frame = window.contentView!.bounds
     window.contentView!.addSubview(root)
+    window.orderFrontRegardless()
+    defer { window.orderOut(nil) }
     let page = root.subviews.compactMap { $0 as? WKWebView }.first!
     func wait(_ label: String, _ condition: () -> Bool) async throws {
       let deadline = Date().addingTimeInterval(10)
       while !condition() {
         precondition(Date() < deadline, "Timed out waiting for \(label): \(reports)")
-        try await Task.sleep(for: .milliseconds(25))
+        try await Task.sleep(for: .milliseconds(50))
       }
     }
     try await wait("first") { reports.contains("/first") && !page.isLoading }
@@ -40,22 +42,40 @@ import WebKit
     try pane.setProps(["src": base + "/second"])
     try await wait("hidden page") { reports.contains("/second") && !page.isLoading }
     try pane.command("toggle", args: [:])
+    func shortcut(_ key: String, in window: NSWindow) -> Bool {
+      let event = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, characters: key,
+        charactersIgnoringModifiers: key, isARepeat: false, keyCode: key == "[" ? 33 : 30)!
+      return window.performKeyEquivalent(with: event)
+    }
+    window.makeFirstResponder(nil)
+    precondition(!shortcut("[", in: window))
     try pane.command("focus", args: [:])
-    let back = NSEvent.keyEvent(
-      with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0,
-      windowNumber: window.windowNumber, context: nil, characters: "[",
-      charactersIgnoringModifiers: "[", isARepeat: false, keyCode: 33)!
-    precondition(root.performKeyEquivalent(with: back))
+    precondition(shortcut("[", in: window), "The docked page missed Back")
     try await wait("shortcut") { page.title == "/first" && page.canGoForward && !page.isLoading }
     try pane.command("capture", args: [:])
     try await wait("snapshot") { root.subviews.contains { ($0 as? NSImageView)?.image != nil } }
-    precondition(page.isHidden)
+    let snapshot = root.subviews.compactMap { ($0 as? NSImageView)?.image }.first!
+    page.goForward()
+    try await wait("live navigation") { page.title == "/second" && !page.isLoading }
+    precondition(
+      page.isHidden && root.subviews.contains { ($0 as? NSImageView)?.image === snapshot })
     try pane.command("capture", args: [:])
     precondition(!page.isHidden)
     try pane.command("float", args: [:])
-    precondition(page.window is NSPanel)
-    try pane.command("float", args: [:])
-    precondition(page.window === window && page.canGoForward)
+    let panel = page.window as! NSPanel
+    precondition(panel.isVisible)
+    try pane.command("focus", args: [:])
+    precondition(!shortcut("[", in: window))
+    precondition(shortcut("[", in: panel), "The floating page missed Back")
+    try await wait("floating shortcut") {
+      page.title == "/first" && page.canGoForward && !page.isLoading
+    }
+    precondition(shortcut("]", in: panel), "The floating page missed Forward")
+    try await wait("forward") { page.title == "/second" && !page.isLoading }
+    panel.performClose(nil)
+    precondition(page.window === window && page.canGoBack && !panel.isVisible)
     try pane.command("inspect", args: [:])
     precondition(page.isInspectable)
     try pane.command("inspect", args: [:])
@@ -68,8 +88,15 @@ import WebKit
       link.click()
       """)
     try await wait("download with no active window") { reports.contains("Download declined") }
-    precondition(window.attachedSheet == nil && page.url?.path == "/first")
+    _ = try await page.evaluateJavaScript("link.href = '/redirect'; link.click()")
+    try await wait("redirect cancellation") { reports.contains("Download redirect declined") }
+    precondition(window.attachedSheet == nil && page.url?.path == "/second")
+    precondition(!reports.contains("Download failed"))
     try pane.command("float", args: [:])
+    try pane.command("toggle", args: [:])
+    precondition(page.isHidden && page.window === window)
+    try pane.command("float", args: [:])
+    precondition(!page.isHidden && page.window is NSPanel)
     pane.destroy()
     precondition(page.window == nil && page.navigationDelegate == nil && page.uiDelegate == nil)
     module.destroy()
