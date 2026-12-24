@@ -1321,6 +1321,135 @@ when its preferred size changes. The host ignores stale mount updates.
 Test navigation away and back, two widgets
 at once, focus, button overlays and denied permission on every target.
 
+### Recognize selected strokes on iPad
+
+Start with the [transparent canvas](https://github.com/expo/exact/blob/main/apple/tool/tests/appearance/ink/app.contract).
+For a two-character exercise, draw one character in each half. Split
+the strokes by the center of their ink bounds. Only the request number
+and answer cross back to Contract. For a lasso, use its selected IDs
+in place of the half-width test.
+
+Use the iOS 27 SDK. Replace the fixture's `modules` entry with
+`"packages": ["local/ink"]` and replace its provider with the one below.
+Declare the view in `modules/ink/module.contract`.
+
+```text
+type Recognition = { request: int, text: string }
+module:
+  view ink-canvas:
+    prop request: int
+    prop choice: string
+    event recognized(result: Recognition)
+```
+
+In `app.contract`, change the request on every selection, retry, clear
+and manual edit. A result queued before the props changed can arrive
+afterwards, so check its number in the action too.
+
+```contract
+use ink-canvas, Recognition from "local/ink"
+
+component App:
+  state request = 0
+  state choice = "idle"
+  state answer = ""
+  action select(side: string):
+    request = request + 1
+    choice = side
+    answer = ""
+  action edit(value: string):
+    request = request + 1
+    choice = "idle"
+    answer = value
+  action receive(result: Recognition):
+    if result.request == request:
+      answer = result.text
+  view:
+    column:
+      column position="relative" width=240 height=120:
+        view position="absolute" left=119 width=2 height=120 background-color="-exact-separator"
+        ink-canvas position="absolute" inset=0 request=request choice=choice recognized=receive
+      button "Left" press=select("left")
+      button "Right" press=select("right")
+      button "Clear" press=select("clear")
+      input value=answer input=edit aria-label="Answer"
+```
+
+In `modules/ink/ios/Ink.swift`, give each request its own
+[recognizer](https://developer.apple.com/documentation/pencilkit/pkstrokerecognizer).
+An old drawing update can then finish without changing the new
+recognizer's input.
+
+```swift
+import ExactAppModules
+import PencilKit
+import UIKit
+
+final class InkModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    [Ink.tag: Ink.factory { _, events in Ink(events: events) }]
+  }
+}
+
+private final class Ink: LocalInk_InkCanvas {
+  private let canvas = PKCanvasView()
+  private var active: Int64?
+  private var work: Task<Void, Never>?
+  override var view: UIView { canvas }
+
+  override init(events: ExactNativeEvents) {
+    super.init(events: events)
+    canvas.isOpaque = false
+    canvas.backgroundColor = .clear
+    canvas.drawingPolicy = .anyInput
+    canvas.tool = PKInkingTool(.pen, color: .label, width: 3)
+  }
+
+  override func update(_ props: Props) {
+    guard active != props.request else { return }
+    work?.cancel()
+    active = props.request
+    if props.choice == "clear" { canvas.drawing = PKDrawing() }
+    guard #available(iOS 27, *), props.choice == "left" || props.choice == "right",
+      let language = PKStrokeRecognizer.supportedLanguages.first(where: {
+        $0.languageCode?.identifier == "ja"
+      })
+    else { return }
+    let drawing = canvas.drawing
+    let selectedIDs = Set(drawing.strokes.filter {
+      ($0.renderBounds.midX < canvas.bounds.midX) == (props.choice == "left")
+    }.map(\.id))
+    guard !selectedIDs.isEmpty else { return }
+
+    work = Task { [weak self, request = props.request] in
+      let recognizer = PKStrokeRecognizer(preferredLanguages: [language])
+      await recognizer.updateDrawing(drawing)
+      guard !Task.isCancelled,
+        let text = await recognizer.recognizedText(strokeIDs: selectedIDs),
+        !Task.isCancelled, let self, active == request, canvas.drawing == drawing
+      else { return }
+      do {
+        try emitRecognized(Recognition(request: request, text: text))
+      } catch {
+        NSLog("Could not send the handwriting result")
+      }
+    }
+  }
+
+  override func destroy() {
+    active = nil
+    work?.cancel()
+  }
+}
+```
+
+Keep the input available on older systems, when Japanese is absent or
+when recognition returns `nil`. Test Japanese on a supported iPad.
+In a test double, suspend the left reply, select **Right** and resume
+the left reply. Repeat with **Clear**. Neither reply should emit.
+Queue a matching event, type an answer before dispatch and check that
+the typed answer survives.
+
 ### Show a hosted page on iOS
 
 For a hosted checkout, use an app-owned widget in place of `iframe`.
