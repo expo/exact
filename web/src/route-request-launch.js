@@ -20,7 +20,7 @@ function retire(){
   held.clear();launchEntry=entry=null;
 }
 (document.body.exactLaunchScript=document.currentScript).exactLaunch={routeRows,paramNames,routePathname,urlEncode,encode,formatters,fetchRequest,retire,requestArgs,
-  attach(){if(!same())retire();},
+  attach(){same()||retire();},
   routeURL:(url,ext)=>ext&&url===address&&entry||routeURL(url,ext),
   /*settle{*/onSettled(cb){if(held.size)Promise.allSettled([...held.values()].map(p=>p.reply)).then(()=>cb());},/*}else{*//*}settle*/
   /*work{*/work,/*}else{*//*}work*/take(index,request,forced,url){

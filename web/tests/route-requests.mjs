@@ -1063,7 +1063,7 @@ const server = Bun.serve({
     if (scenario === 'subset' && !current.startsWith('main/')) launchServed = html.includes('<script data-exact-route-requests>');
     // Seed: the launcher retires on any new entry object, a replacement among them.
     if (seed === 'launch-replace' && scenario === 'startup-query') {
-      html = seedOnce(html, '!same()', 'nav?.currentEntry!==launchEntry');
+      html = seedOnce(html, 'same()||retire()', 'nav?.currentEntry===launchEntry||retire()');
     }
     // Seeds: Notes' launch script drops its detail row, or sends it from a timer past the entry.
     const detailRow = 'start(1,1,[routeTop()[4][0]]),';
