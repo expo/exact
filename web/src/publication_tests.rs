@@ -1247,7 +1247,7 @@ component App:
     for (app, first, early) in [
         (COMPARED, "let s0=", true),
         (&later, "let s0=", false),
-        (guarded, "routeGuardEnforce();", true),
+        (guarded, "routeGuardEnforce(location", true),
     ] {
         for development in [false, true] {
             let (_dir, mut request) = crate::regressions_tests::fixture(app);
@@ -1259,4 +1259,21 @@ component App:
             assert_eq!(helper < html.find(first).unwrap(), early, "{app}");
         }
     }
+}
+
+#[test]
+fn a_guarded_page_that_cannot_change_still_asks_its_guard() {
+    const APP: &str = r#"routes nav:
+  home "/" render=request
+  private "/private" render=request
+    when "no" == "yes" else redirect home
+component App:
+  view:
+    column:
+      h1 top(nav).name
+"#;
+    let (_dir, request) = crate::regressions_tests::fixture(APP);
+    let site = crate::prepare(&request).unwrap();
+    let page = std::str::from_utf8(&site.files["private/index.html"]).unwrap();
+    assert!(page.contains("routeGuardEnforce(location"));
 }

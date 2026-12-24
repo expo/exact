@@ -165,7 +165,7 @@ fn the_document_states_the_base_tables_language() {
     }
 }
 
-/// Each document loads the reader's language, also one that has only links.
+/// A document that shows a translated text loads the reader's language, also if it has only links.
 #[test]
 fn a_request_rendered_page_asks_for_the_readers_language() {
     let source = r#"routes nav:
@@ -185,5 +185,8 @@ component App:
     let (_temp, mut request) = crate::regressions_tests::fixture(source);
     request.development = false;
     install_tables(&request.app);
-    assert!(publish(&request).contains("fetch('/exact-texts/'"));
+    let site = crate::prepare(&request).unwrap();
+    let page = |file: &str| std::str::from_utf8(&site.files[file]).unwrap();
+    assert!(page("index.html").contains("fetch('/exact-texts/'"));
+    assert!(!page("about/index.html").contains("<script"));
 }

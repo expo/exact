@@ -18,13 +18,27 @@ pub(super) fn script(
     literal_build: bool,
     presses: bool,
 ) -> Result<Option<String>, String> {
-    // The small script cannot load the texts of another language.
-    if has_timers || crate::texts::loads(plan) {
+    if has_timers {
         return Ok(None);
     }
     let mut handlers = vec![];
     let mut written = BTreeSet::new();
     let visible = runner.visible_views(|_, _| false);
+    let shows = |reads: &dyn Fn(Code) -> bool| {
+        visible.iter().any(|&view| {
+            let site = runner.view_site(view).unwrap();
+            crate::plan::bindings(plan, &plan.node(site)).any(|b| reads(b.expr))
+        }) || active::placement(plan).any(reads)
+    };
+    // The small script cannot load the texts of another language.
+    if crate::texts::loads(plan)
+        && shows(&|code| {
+            let slots = active::access(plan, code, Opcode::LoadSlot);
+            plan.locale.is_some_and(|locale| slots.contains(&locale.0))
+        })
+    {
+        return Ok(None);
+    }
     let unique = |site| emitted.is_none_or(|sites| sites.get(&site) == Some(&true));
     for &view in &visible {
         let site = runner.view_site(view).ok_or("region site")?;
@@ -66,12 +80,7 @@ pub(super) fn script(
     }
     let reads_url = |code| crate::url_inputs::reads(plan, code, false).is_some();
     if handlers.is_empty() {
-        if plan.query_params.is_empty()
-            && (visible.iter().any(|&view| {
-                let site = runner.view_site(view).unwrap();
-                crate::plan::bindings(plan, &plan.node(site)).any(|b| reads_url(b.expr))
-            }) || active::placement(plan).any(reads_url))
-        {
+        if plan.query_params.is_empty() && shows(&reads_url) {
             return Ok(None);
         }
         return Ok(native_navigation(plan, runner)?.then(String::new));

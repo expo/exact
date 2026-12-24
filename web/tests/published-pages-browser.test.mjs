@@ -307,14 +307,20 @@ for (const [what, name, field] of [
     await heading(page, 'Home');
   });
 
-for (const [kind, routerRead] of [['', ''], [' that reads the router', '        text nav.tab\n']]) {
-  published(`a guard decides every visit to a page${kind}`, `guard-visits${routerRead && '-router'}`, `routes nav:
+const follow = `  action follow(url: string):
+    nav = go(nav, url)
+`;
+for (const [kind, name, {read = '', next = '', pages = '', plain}] of [
+  ['', '', {}],
+  [' that reads the router', '-router', {read: '        text nav.tab\n', next: ' ?next: string = ""'}],
+  [' in an app without a navigate handler', '-plain', {plain: true, pages: '  article "/a/:slug" render=build pages=["intro"]\n'}],
+]) published(`a guard decides every visit to a page${kind}`, `guard-visits${name}`, `routes nav:
   home "/" render=request
   private "/private" render=request
     when allowed else redirect login
   item "/item/:id"
     when allowed else redirect login
-  login "/login" render=request
+${pages}  login "/login"${next} render=request
 component App:
   state allowed = false
   state count = 0
@@ -324,65 +330,82 @@ component App:
     allowed = false
   action add:
     count = count + 1
-  action follow(url: string):
-    nav = go(nav, url)
-  view:
-    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+${plain ? '' : follow}  view:
+    column${plain ? '' : ' navigationKey=`${top(nav).id}` navigate=follow'}:
       if top(nav).name == "home":
         h1 "Home"
         button \`Add \${count}\` press=add
+        button "Allow" press=allow
       if top(nav).name == "private":
         h1 "Private"
-${routerRead}      if top(nav).name == "item":
+${read}      if top(nav).name == "item":
         h1 "Item"
         button "Leave" press=leave
-${routerRead}      if top(nav).name == "login":
+${read}      if top(nav).name == "login":
         h1 "Login"
         button "Allow" press=allow
       text \`Count \${count}\`
       link "Open" href="/private"
       link "Show" href="/item/7"
 `, '/',
-    async page => {
-      const button = name => page.getByRole('button', {name}).click();
-      const link = name => page.getByRole('link', {name}).click();
-      const refused = async () => {
-        await heading(page, 'Login');
-        expect(await page.getByRole('heading').allTextContents()).toEqual(['Login']);
-        expect(new URL(page.url()).pathname).toBe('/login');
-      };
-      for (const path of ['/private', '/item/7']) {
-        await page.goto(new URL(path, page.url()).href);
-        await refused();
-      }
+  async page => {
+    const origin = page.url();
+    const button = name => page.getByRole('button', {name}).click();
+    const link = name => page.getByRole('link', {name}).click();
+    const refused = async () => {
+      await heading(page, 'Login');
+      expect(await page.getByRole('heading').allTextContents()).toEqual(['Login']);
+      expect(new URL(page.url()).pathname).toBe('/login');
+    };
+    const home = async () => {
       await page.goto(new URL('/', page.url()).href);
       // The page follows links itself once this module is there.
       if (await page.evaluate("typeof regionPress === 'string'")) await page.evaluate('import(regionPress).then(() => {})');
       await button('Add 0');
-      await link('Open');
+    };
+    for (const path of ['/private', '/item/7', '/private#part']) {
+      // A document is loaded each time, also where only the fragment differs.
+      await page.goto('about:blank');
+      await page.goto(new URL(path, origin).href);
       await refused();
-      await page.goBack();
-      await heading(page, 'Home');
-      await link('Show');
-      await refused();
-      await button('Allow');
-      await link('Open');
-      await heading(page, 'Private');
-      await page.getByText('Count 1', {exact: true}).waitFor();
-      await link('Show');
-      await heading(page, 'Item');
-      await page.goBack();
-      await heading(page, 'Private');
-      await page.goForward();
-      await heading(page, 'Item');
-      await button('Leave');
-      await refused();
-      // The refused visits have left the history.
-      await page.goBack();
-      await heading(page, 'Home');
-      await page.getByText('Count 1', {exact: true}).waitFor();
+    }
+    if (next) expect(page.url()).toEndWith('/login?next=%2Fprivate%23part');
+    await home();
+    await link('Open');
+    await refused();
+    await page.goBack();
+    await heading(page, 'Home');
+    await link('Show');
+    await refused();
+    await button('Allow');
+    await link('Open');
+    await heading(page, 'Private');
+    await page.getByText('Count 1', {exact: true}).waitFor();
+    await link('Show');
+    await heading(page, 'Item');
+    await page.goBack();
+    await heading(page, 'Private');
+    await page.goForward();
+    await heading(page, 'Item');
+    await button('Leave');
+    await refused();
+    await page.goBack();
+    expect(await page.getByRole('heading', {name: /Private|Item/}).count()).toBe(0);
+    await page.evaluate(() => {
+      const home = navigation.entries().find(entry => new URL(entry.url).pathname === '/');
+      return navigation.traverseTo(home.key).finished.then(() => {});
     });
-}
+    await heading(page, 'Home');
+    await page.getByText('Count 1', {exact: true}).waitFor();
+    // The guard turns before the page that it names was ever shown.
+    await home();
+    await button('Allow');
+    await link('Show');
+    await heading(page, 'Item');
+    await button('Leave');
+    await refused();
+    await page.getByText('Count 1', {exact: true}).waitFor();
+  });
 
 published('a measured list is the only box, and the app places it', 'manual-list', `routes nav:
   home "/" render=build

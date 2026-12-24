@@ -130,17 +130,18 @@ pub(super) fn split_drafts(
     let factory = crate::routes::select_template(&factory, "redirect", redirects);
     let factory = crate::routes::select_template(&factory, "literal", literal_build);
     let factory: String = factory.lines().map(str::trim).collect();
-    let routed_press = plan.any_instruction(codes_for(plan, true, &BTreeSet::new()), |op| {
-        writes_router(plan, op)
-    });
+    let moves = !plan.route_guards.is_empty()
+        || plan.any_instruction(codes_for(plan, true, &BTreeSet::new()), |op| {
+            writes_router(plan, op)
+        });
     let view_for = |context: &str| {
         let factory =
             format!("let regionScope;const regionContext=()=>regionScope??={context};{factory}");
         if literal_build {
             return literal::continuation_view(&factory);
         }
-        let view = if routed_press {
-            // A routed press can reach a view that a link has not requested.
+        let view = if moves {
+            // A press or a guard can reach a view that a link has not requested.
             format!("()=>{{const local=regionViews.get(routeTop()[1]);return local?local():({full_view})();}}")
         } else {
             "()=>{const name=routeTop()[1];if(!regionViews.has(name))throw Error('Region not loaded: '+name);return regionViews.get(name)();}".into()

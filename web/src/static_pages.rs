@@ -65,6 +65,7 @@ pub(crate) fn is_scalar_session(plan: &Plan) -> bool {
 /// arms/Markdown stay out of interactive sibling bundles (`LLP 1235` D3/D4).
 /// When an action writes the router slot (e.g. `nav = push(nav, url)`), keep all route arms
 /// in the interactive bundle so client-side navigation to static routes never renders blank.
+/// A guard moves the router too.
 pub(crate) fn live_route_arms(
     plan: &Plan,
     runner: &exact_core_engine::DevStyleSnapshot,
@@ -82,6 +83,7 @@ pub(crate) fn live_route_arms(
             .iter()
             .any(|h| h.event == exact_plan::EventKind::Navigate)
         && has_static_pages(plan))
+        || !plan.route_guards.is_empty()
     {
         return None;
     }

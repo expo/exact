@@ -419,6 +419,7 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
             || crate::window_mode::enabled(plan)
             || has_pattern_shell(plan)
             || !plan.query_params.is_empty()
+            || !plan.route_guards.is_empty()
             || crate::url_inputs::needed(plan)
             || scalar_session(plan)
             || crate::static_pages::is_scalar_session(plan)
@@ -655,12 +656,14 @@ pub(crate) fn encoder(plan: &Plan, encodes: bool) -> &'static str {
     pick(missing, ROUTE_ENCODER.trim_end())
 }
 /// Whether a document's URL can differ from the one the build settled: a pattern with a parameter,
-/// the not-found page, a declared query or a location read. Any other stateless document ships no script.
+/// the not-found page, a declared query, a location read or a guard. Any other stateless document
+/// ships no script.
 pub(crate) fn varies(plan: &Plan, sample: &str) -> bool {
     stateful(plan)
         || sample.contains("__exact_")
         || !plan.query_params.is_empty()
         || crate::url_inputs::needed(plan)
+        || crate::regions::guarded_url(plan, sample)
 }
 fn only_router(plan: &Plan) -> bool {
     plan.resources.is_empty()
@@ -763,7 +766,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     if !census.development {
         admit(plan).map_err(|d| d.message.clone())?;
     }
-    if census.development || stateful(plan) {
+    if census.development || stateful(plan) || !plan.route_guards.is_empty() {
         let mut selected = plan.route_selection(census.development);
         selected.facts.route_inputs = lowered_inputs(plan, census.development);
         #[cfg(test)]

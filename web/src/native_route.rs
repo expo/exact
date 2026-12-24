@@ -572,6 +572,15 @@ pub(crate) fn prove(
             Err(_) => return Proof::Refused(Reason::BootFailed),
         },
     };
+    // A page without a script can only show its own route.
+    if plan.route_guards.iter().any(|g| {
+        g.route.0 as usize == selected_route
+            && !matches!(runner.eval_root(g.predicate), Ok(Value::Bool(true)))
+    }) {
+        return Proof::Refused(Reason::Unproved {
+            why: "route redirect",
+        });
+    }
     if let Some(task) = active_timer_task(plan, &runner) {
         return Proof::Refused(Reason::Timer { task });
     }

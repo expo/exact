@@ -29,7 +29,7 @@ pub(crate) use eligibility::REPEATED_MANIFEST;
 use eligibility::*;
 pub(crate) use eligibility::{
     admit_stack_entry, can_defer, changes_router, data_eligible, eligible, guarded_frames,
-    own_selection, share_url, stack_views,
+    guarded_page, guarded_url, own_selection, share_url, stack_views,
 };
 use loader::*;
 use name_guards::*;
@@ -458,8 +458,6 @@ pub(crate) fn forwards_link(plan: &Plan, handler: &exact_plan::HandlersRow) -> b
 
 fn navigation(plan: &Plan, hints: &mut BTreeSet<String>) -> bool {
     let scope = Plan::new(plan);
-    // A guard decides in the turn, after the handler, which view the visit shows.
-    let guarded = !plan.route_guards.is_empty();
     let mut redirects = false;
     for handler in navigate_handlers(plan) {
         let body = plan.action(handler.action).body;
@@ -467,8 +465,7 @@ fn navigation(plan: &Plan, hints: &mut BTreeSet<String>) -> bool {
             .flatten()
             .any(|op| writes_router(plan, &op))
         {
-            redirects |=
-                guarded | !crate::expr::navigation_hints(&scope, body, handler.args.len, hints);
+            redirects |= !crate::expr::navigation_hints(&scope, body, handler.args.len, hints);
         }
     }
     redirects
@@ -483,7 +480,7 @@ pub(crate) fn continues(plan: &Plan, runner: &DevStyleSnapshot) -> Result<bool, 
     selected.facts.route_arms = Some(selection(plan, runner));
     let timers = cold_timers(&selected, runner, false);
     let stack_views = stack_views(&selected);
-    Ok(refusable(plan, &route_name(runner)?)
+    Ok(guarded_page(plan, runner)
         || !stack_views.is_empty()
         || needs_router(&selected, &timers, &stack_views)
         || !scalar::script(&selected, runner, !timers.is_empty(), None, false, false)?

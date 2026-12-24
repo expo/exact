@@ -22,7 +22,7 @@ pub(crate) fn own_selection(
     if plan.facts.publication_work.restrict_kept_documents {
         return Some(selection(plan, runner));
     }
-    if guarded_frames(plan) || refusable(plan, &route_name(runner).ok()?) {
+    if guarded_frames(plan) || guarded_page(plan, runner) {
         return None;
     }
     let arms = selection(plan, runner);
@@ -227,7 +227,17 @@ pub(super) fn reads_entry_fragment(plan: &Plan, codes: Vec<Code>) -> bool {
         })
 }
 
-/// Whether a guard can refuse the route. Only the full entry asks guards.
+/// Whether a guard can refuse the page. Its document asks the guard and draws the page
+/// that the guard names, so it keeps the full entry and every route's view.
+pub(crate) fn guarded_page(plan: &Plan, runner: &DevStyleSnapshot) -> bool {
+    route_name(runner).is_ok_and(|name| refusable(plan, &name))
+}
+
+pub(crate) fn guarded_url(plan: &Plan, url: &str) -> bool {
+    plan.route_pattern(url)
+        .is_some_and(|route| refusable(plan, plan.str(plan.routes[route].name)))
+}
+
 pub(super) fn refusable(plan: &Plan, name: &str) -> bool {
     plan.route_guards
         .iter()

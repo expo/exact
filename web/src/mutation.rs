@@ -1249,7 +1249,14 @@ pub(crate) fn script(
     js.push_if(drawing && delivery, "const drawCommit=commitView;commitView=(...args)=>{const n=drawBatch.length;try{drawCommit(...args);}catch(e){drawBatch.length=n;throw e;}finishDraw();};");
     js.push_if(platform && (controls.ordinary || !remove_script), remove);
     // A guard may read a derive, so the caches and the scopes above must exist.
-    js.push_if(guards && !startup, "routeGuardEnforce();");
+    if guards && !startup {
+        // The address around an embedded app is not the app's own.
+        js.push_str(if census.embed.is_some() {
+            "routeGuardEnforce();"
+        } else {
+            "routeGuardEnforce(location.hash.slice(1));"
+        });
+    }
     if plan.facts.tx_split {
         page.boot.writer.relative_to(js.len());
         js.push_str(crate::region_tx::TX_BOOT_MARK);
