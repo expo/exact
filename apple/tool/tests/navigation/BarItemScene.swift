@@ -256,7 +256,6 @@ final class SessionView: UIView {
   host.glassItems.contains(id)
 }
 
-@MainActor func updateFormSheetHeights(_ host: SessionView) {}
 @MainActor func layoutSearchPanes(_ host: SessionView) {}
 @MainActor func searchSidebar(_ host: SessionView, _ outlet: UInt32, _ frame: CGRect) -> CGRect {
   frame
@@ -264,6 +263,7 @@ final class SessionView: UIView {
 @MainActor func tabBarOwnsOutletHook(_ host: SessionView, _ outlet: UInt32) -> Bool { false }
 @MainActor func layoutTabBarHostHook(_ host: SessionView) {}
 @MainActor func restoreExitOrderHook(_ host: SessionView) {}
+@MainActor func updateFormSheetHeights(_ host: SessionView) {}
 @MainActor func columnContainer(_ nav: UINavigationController) -> UIViewController { nav }
 
 extension SessionView {
