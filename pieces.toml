@@ -524,6 +524,7 @@ grow = [
   [65, "Paged lists count matching rows by indexing the selected IDs once per evaluation on native and web hosts."],
   [18, "Apps can edit routes and areas beneath tappable prices on MapKit and MapLibre GL JS while retaining the camera and omitting overlay code from maps that only use the camera."],
   [86, "Give a covered web page no room beside the page on top. An `outlet` draws the pages of a stack one after another."],
+  [4, "The reserved data- words have a file of their own, with its header and imports."],
 ]
 
 [[piece]]
@@ -2757,6 +2758,7 @@ grow = [
   [13, "Accept hover and focus looks on hosts that show the resting style, and still name a resting row that such a host refuses (LLP 1258.003)."],
   [85, "Paged lists count matching rows by indexing the selected IDs once per evaluation on native and web hosts."],
   [54, "`exact test` runs an app that uses styles only a host paints, and names the ones that change the layout."],
+  [63, "The plan queries stand one a line, so two features that add one do not conflict."],
 ]
 
 [[piece]]
