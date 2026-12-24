@@ -192,7 +192,7 @@ component Summary:
 }
 
 #[test]
-fn seeded_ios_share_target_requires_a_routable_text_field() {
+fn seeded_ios_share_target_requires_routable_fields() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("app.contract");
     fs::write(
@@ -209,7 +209,10 @@ component Home:
     text "Ready"
 component Share:
   view:
-    text searchParam(top(nav), "draft")
+    column:
+      text searchParam(top(nav), "draft")
+      text searchParam(top(nav), "link")
+      text searchParam(top(nav), "name")
 "#,
     )
     .unwrap();
@@ -226,17 +229,31 @@ component Share:
     fs::write(&path, app.to_string()).unwrap();
     assert_missing_extension(&source, "share_target", "share extension");
 
-    app["share_target"] = json!({"action": "/share", "params": {"text": "draft"}});
-    fs::write(&path, app.to_string()).unwrap();
-    assert_eq!(prepare_simulator(&source).to_string(), "reached prebuild");
+    app["share_target"] = json!({"action": "/share"});
+    for params in [
+        json!({"url": "link"}),
+        json!({"title": "name"}),
+        json!({"url": "link", "title": "name"}),
+        json!({"url": "link", "text": "draft"}),
+        json!({"title": "name", "text": "draft"}),
+        json!({"url": "link", "title": "name", "text": "draft"}),
+        json!({"text": "draft"}),
+    ] {
+        app["share_target"]["params"] = params.clone();
+        fs::write(&path, app.to_string()).unwrap();
+        let prepared = prepare_simulator(&source).to_string();
+        assert_eq!(prepared, "reached prebuild", "{params}");
+    }
     app["worlds"] = json!({"world": "exact-game-plant-life"});
     fs::write(&path, app.to_string()).unwrap();
     assert_missing_extension(&source, "share_target", "worlds");
     app.as_object_mut().unwrap().remove("worlds");
     for params in [
         json!({"text": "unknown"}),
-        json!({"text": "draft", "url": "link"}),
-        json!({"title": "draft"}),
+        json!({"text": "draft", "url": "unknown"}),
+        json!({"text": "draft", "url": "draft"}),
+        json!({"text": "draft", "files": [{"name": "files", "accept": ["image/*"]}]}),
+        json!({}),
     ] {
         app["share_target"]["params"] = params;
         fs::write(&path, app.to_string()).unwrap();
@@ -281,7 +298,33 @@ fn unsigned_share_product_separates_app_and_extension_grants() {
     app.enable_apple_sign_in();
     app.associated_domains.push("applinks:example.org".into());
     let opts = publication::plist_options(id, "Sample", false, false, vec![], &manifest).unwrap();
-    let info = share_target::info(&opts, &app);
+    let info = |params| share_target::info(&json!({"params": params}), &opts, &app);
+    let rule = |info: &serde_json::Value| {
+        info["NSExtension"]["NSExtensionAttributes"]["NSExtensionActivationRule"].clone()
+    };
+    let link = "NSExtensionActivationSupportsWebURLWithMaxCount";
+    let text = "NSExtensionActivationSupportsText";
+    for (params, parts, activation) in [
+        (json!({"url": "u"}), json!(["url"]), json!({link: 1})),
+        (json!({"title": "t"}), json!(["title"]), json!({link: 1})),
+        (
+            json!({"text": "b", "title": "t"}),
+            json!(["title", "text"]),
+            json!({text: true}),
+        ),
+        (
+            json!({"text": "b", "url": "u"}),
+            json!(["url", "text"]),
+            json!({link: 1, text: true}),
+        ),
+    ] {
+        let info = info(params);
+        assert_eq!(info["ExactShareParts"], parts);
+        assert_eq!(rule(&info), activation);
+    }
+    let info = info(json!({"text": "body"}));
+    assert!(info.get("ExactShareParts").is_none());
+    assert_eq!(rule(&info), json!({text: true}));
     assert_eq!(info["CFBundleIdentifier"], "org.example.receiver.share");
     assert_eq!(info["ExactShareGroup"], "group.org.example.receiver.share");
     assert_eq!(
