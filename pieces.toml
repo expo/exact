@@ -549,6 +549,7 @@ grow = [
   [4, "Publish inline SVG filters on the web. Let the browser draw highlights and shadows inside a stroke."],
   [22, "Move a Markdown block from a web field shortcut. Let an app bind its keys to moveBlockUp and moveBlockDown through format."],
   [39, "Hostless tests catch a lost key when focus moves before a reply arrives."],
+  [14, "The command that creates or installs a local module checks the app's manifest through the handle that locks it and replaces it by a rename, which is what lets app authors use it on Windows."],
 ]
 
 [[piece]]
@@ -1517,7 +1518,6 @@ grow = [
   [18, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
   [184, "Apps can select wrapping text, reserve hidden space beside navigation items, animate scroll offsets and blur solid indicators on UIKit."],
   [41, "Shows the text after a page's heading as the subtitle of the Mac window or sheet, where the title bar covers the header, and links that code only for an app that may have such a text."],
-  [74, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
 ]
 
 [[piece]]
@@ -2385,7 +2385,8 @@ grow = [
   [113, "Apps can select wrapping text, reserve hidden space beside navigation items, animate scroll offsets and blur solid indicators on UIKit."],
   [50, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
   [49, "Hostless tests catch a lost key when focus moves before a reply arrives."],
-  [35, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
+  [253, "A product links every length its source writes, whatever condition chooses it, and a check refuses a computed length that the product cannot read, at the property that computes it."],
+  [46, "Android apps include the localized link label only when a control can be a link, even when its role and destination depend on the same state."],
 ]
 
 [[piece]]
@@ -3712,7 +3713,6 @@ grow = [
   [7, "Android content moves with the software keyboard frame by frame."],
   [15, "Android has no callback for a composition that ends without replacing text, so the field filter follows what the composition typed and trims only that when it ends."],
   [83, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
-  [42, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
 ]
 
 [[piece]]
@@ -3740,7 +3740,7 @@ grow = [
   [7, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
   [2, "The package check names the stub that a build without a limit compiles."],
   [6, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
-  [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
+  [67, "Android apps can use a library’s raw resources and ship each license text once, with APK verification that catches missing or changed notices."],
 ]
 
 [[piece]]
@@ -4984,7 +4984,7 @@ grow = [
   [82, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
   [104, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
   [22, "Shows the text after a page's heading as the subtitle of the Mac window or sheet, where the title bar covers the header, and links that code only for an app that may have such a text."],
-  [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
+  [63, "Mac apps can emphasize a primary action in the system accent and keep native button feedback, selection and keyboard behavior."],
 ]
 
 [[piece]]
