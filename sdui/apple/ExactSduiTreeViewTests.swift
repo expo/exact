@@ -3,6 +3,7 @@
 //
 // Compiled and launched on iOS Simulator by `native_bridge_contract.rs` using real binary
 // `X3WD`, `X3RS`, `PRJ1`, and `SDV1` fixtures emitted by Rust.
+import Accessibility
 import ExactVectors
 import Foundation
 import UIKit
@@ -41,6 +42,36 @@ private func runExactSduiUiTests() {
   expect(bridge.registerComponent("IslandA") == ExactSduiSessionBridge.ok, "register IslandA")
   expect(bridge.registerComponent("IslandB") == ExactSduiSessionBridge.ok, "register IslandB")
   expect(bridge.registerAction("act_ok") == ExactSduiSessionBridge.ok, "register act_ok")
+
+  expect(
+    bridge.mountSandboxedWidget(
+      arenaId: 40, messageId: 400, widgetHash: 0x4400, frame: loadFixture("reading.x3wd"),
+      fallback: "fb"
+    ) == ExactSduiSessionBridge.ok, "mount reading chart")
+  for size in [CGSize(width: 200, height: 200), CGSize(width: 340, height: 160)] {
+    guard
+      let chart = try? bridge.lowerChartVectorWithTargets(arenaId: 40, chartIndex: 0, size: size)
+    else {
+      expect(false, "lower reading chart at \(size)")
+      return
+    }
+    let vector = VectorView(record: chart.record)
+    vector.frame.size = size
+    vector.configureChartOverlay(
+      gradientTop: nil, gradientBottom: nil, targets: chart.targets, title: nil)
+    expect(chart.targets.map { $0.y } == [size.height - 8, 8], "projected heights at \(size)")
+    guard let desc = vector.accessibilityChartDescriptor,
+      let x = desc.xAxis as? AXNumericDataAxisDescriptor, let y = desc.yAxis,
+      let points = desc.series.first?.dataPoints
+    else {
+      expect(false, "missing numeric chart at \(size)")
+      return
+    }
+    expect(x.range == 1...2 && y.range == 10...20, "axis ranges at \(size)")
+    expect(points.map { $0.xValue.__number } == [1, 2], "days at \(size)")
+    expect(points.map { $0.yValue?.__number } == [10, 20], "minutes at \(size)")
+  }
+  expect(bridge.unmountArena(arenaId: 40) == 0, "unmount chart")
 
   // 1. 10x identical X3WD remounts never trip false quarantine (-6) + live slider/KPI update.
   let widgetA = loadFixture("widget_text.x3wd")

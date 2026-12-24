@@ -18,13 +18,19 @@ public struct ChartScrubTarget: Equatable {
   public let seriesIdx: UInt32
   public let pointIdx: UInt32
   public let label: String
+  /// Original axis values. A drawing-only target cannot describe a data point.
+  public let dataPoint: CGPoint?
 
-  public init(x: CGFloat, y: CGFloat, seriesIdx: UInt32, pointIdx: UInt32, label: String) {
+  public init(
+    x: CGFloat, y: CGFloat, seriesIdx: UInt32, pointIdx: UInt32, label: String,
+    dataPoint: CGPoint? = nil
+  ) {
     self.x = x
     self.y = y
     self.seriesIdx = seriesIdx
     self.pointIdx = pointIdx
     self.label = label
+    self.dataPoint = dataPoint
   }
 
   public static func nearest(_ targets: [ChartScrubTarget], atX x: CGFloat) -> ChartScrubTarget? {
@@ -397,22 +403,26 @@ public final class VectorView: UIView {
   extension VectorView: AXChart {
     public var accessibilityChartDescriptor: AXChartDescriptor? {
       get {
-        guard !scrubTargets.isEmpty else { return nil }
-        let xs = scrubTargets.map { Double($0.x) }
-        let ys = scrubTargets.map { Double($0.y) }
-        let xAxis = AXNumericDataAxisDescriptor(
-          title: "X",
-          range: (xs.min() ?? 0)...(xs.max() ?? 1),
-          gridlinePositions: []
-        ) { "\(Int($0.rounded()))" }
-        let yAxis = AXNumericDataAxisDescriptor(
-          title: "Y",
-          range: (ys.min() ?? 0)...(ys.max() ?? 1),
-          gridlinePositions: []
-        ) { String(format: "%.2f", $0) }
-        let points = scrubTargets.map {
-          AXDataPoint(x: Double($0.x), y: Double($0.y), label: $0.label)
+        guard let first = scrubTargets.first?.dataPoint else { return nil }
+        var minX = first.x
+        var maxX = first.x
+        var minY = first.y
+        var maxY = first.y
+        var points: [AXDataPoint] = []
+        for target in scrubTargets.sorted(by: { $0.pointIdx < $1.pointIdx }) {
+          guard let p = target.dataPoint, p.x.isFinite, p.y.isFinite else { return nil }
+          minX = min(minX, p.x)
+          maxX = max(maxX, p.x)
+          minY = min(minY, p.y)
+          maxY = max(maxY, p.y)
+          points.append(AXDataPoint(x: p.x, y: p.y, label: target.label))
         }
+        let xAxis = AXNumericDataAxisDescriptor(
+          title: "X", range: minX...maxX, gridlinePositions: []
+        ) { $0.formatted() }
+        let yAxis = AXNumericDataAxisDescriptor(
+          title: "Y", range: minY...maxY, gridlinePositions: []
+        ) { $0.formatted() }
         let series = AXDataSeriesDescriptor(
           name: chartTitle ?? "Series", isContinuous: true, dataPoints: points)
         return AXChartDescriptor(
