@@ -620,6 +620,7 @@ grow = [
   [199, "The edit loop of Windows and Linux desktop apps ends when the person closes the window, prints each reason for an invalid edit once and keeps a window whose app did not change."],
   [105, "An app with local Swift providers can reuse its iOS simulator executable across compatible Contract edits and see which native input requires a new link."],
   [67, "The CLI names openBrowser when a chosen host cannot present a source link and preserves build requirements for apps that only list the package."],
+  [1, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
 ]
 
 [[piece]]
@@ -1640,6 +1641,7 @@ grow = [
   [11, "Publish a macOS line's baseline where its glyphs stand. A label on one line published the fraction that its fonts report: 16.29 points for 14-point text in a 22-point line, and 15.47 for 16-point text with no line height."],
   [184, "An app with local Swift providers can reuse its iOS simulator executable across compatible Contract edits and see which native input requires a new link."],
   [25, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
+  [235, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
 ]
 
 [[piece]]
@@ -2556,6 +2558,7 @@ grow = [
   [16, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
   [23, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
   [246, "Android apps follow device and local colours in editable fields, keep valid paint after refused updates and read current motion preferences when reopening a window."],
+  [29, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
 ]
 
 [[piece]]
@@ -4239,7 +4242,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1056
+ceiling = 1063
 
 [[piece]]
 path = "host/windows/app"
@@ -5226,6 +5229,7 @@ grow = [
   [28, "Publish a macOS line's baseline where its glyphs stand. A label on one line published the fraction that its fonts report: 16.29 points for 14-point text in a 22-point line, and 15.47 for 16-point text with no line height."],
   [12, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
   [28, "Press a macOS control with the click that activates its window. A click on a button in an inactive window only activated the window, so the button needed a second click."],
+  [183, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
 ]
 
 [[piece]]
