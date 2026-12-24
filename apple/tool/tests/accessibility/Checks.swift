@@ -71,6 +71,7 @@ final class AccessibilityChecks {
     else { return poll() }
     if visibilityWork { return measureVisibility(host, snapshot) }
     if CommandLine.arguments.contains("--inline-controls") { return checkInline(host, snapshot) }
+    if CommandLine.arguments.contains("--editor-hints") { return checkEditors(host, snapshot) }
     if CommandLine.arguments.contains("--tab-hints") { return checkTabHints(host, snapshot) }
     if reference == nil, let parent = host.superview {
       let screen = ReferenceScreen(frame: host.frame)
@@ -130,6 +131,28 @@ final class AccessibilityChecks {
     }
     reference.press(press)
     poll()
+  }
+  private func checkEditors(_ host: SessionView, _ snapshot: Snapshot) {
+    func record(_ field: UITextField) {
+      records.append(["text": field.text ?? "", "hint": field.accessibilityHint ?? ""])
+    }
+    if step == 0 {
+      guard let search = host.views.values.compactMap({ $0 as? UISearchTextField }).first,
+        let id = snapshot.order.first(where: { snapshot.name($0) == "Choose" }),
+        let open = host.views[id] as? UIControl, open.window != nil
+      else { return poll() }
+      record(search)
+      waitingFor = snapshot.header.revision
+      step += 1
+      open.sendActions(for: .touchUpInside)
+      return poll()
+    }
+    guard
+      let alert = host.window?.rootViewController?.presentedViewController as? UIAlertController,
+      let field = alert.textFields?.first, field.window != nil
+    else { return poll() }
+    record(field)
+    finish()
   }
   private func checkTabHints(_ host: SessionView, _ snapshot: Snapshot) {
     guard

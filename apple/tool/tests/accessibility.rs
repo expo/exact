@@ -104,6 +104,38 @@ fn radio_segments_follow_their_buttons_across_rotation_and_remount() -> Result<(
 }
 
 #[test]
+#[ignore = "reads the fields owned by a search bar and an alert on a simulator"]
+fn native_editors_keep_their_descriptions() -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "editor-hints",
+        &root().join("apple/tool/tests/accessibility/editor-hints.contract"),
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("editor-hints-{}", std::process::id()))?;
+    device.install(&product)?;
+    let report = device.launch_once(
+        &product,
+        "accessibility.json",
+        &["--accessibility-suite", "--editor-hints"],
+    )?;
+    eprintln!("{report}");
+    assert_eq!(report["failures"], serde_json::json!([]), "{report}");
+    assert_eq!(
+        report["steps"],
+        serde_json::json!([
+            {"text": "Bags", "hint": "Find products"},
+            {"text": "Blue", "hint": "Enter a color"}
+        ])
+    );
+    device.delete()
+}
+
+#[test]
 #[ignore = "activates inline controls in UIKit and taps the displayed words through XCTest"]
 fn inline_controls_follow_their_words_across_reflow() -> Result<()> {
     let fixture = root().join("apple/tool/tests/accessibility/inline.contract");
