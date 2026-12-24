@@ -211,7 +211,9 @@ pub(crate) fn project(
         && !options.development
         && plan.router.is_some()
         && !plan.regions.is_empty()
-        && active::refuses_action(plan);
+        && active::needs_turns(plan)
+        && !resource::ordinary_live(plan)
+        && !bindings::needs_turns(plan);
     let mut last_reader: Option<(String, String)> = None;
     // Parameterized pages share derive values and handler facts by route shape.
     let mut split_facts = std::collections::HashMap::new();
@@ -367,7 +369,7 @@ pub(crate) fn project(
                         *seen = *seen || regions::emitted_node(&projection_plan, &node);
                     }
                 }
-                let direct = select_actions && !active::refuses_action(&projection_plan);
+                let direct = select_actions && !active::needs_turns(&projection_plan);
                 if direct {
                     admission::admit_static(&projection_plan, map, app, census)?;
                     // Only a sibling can write the state shown by a read-only page.
