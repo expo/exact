@@ -241,30 +241,18 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
     Ok(())
 }
 
-// The compiler supplies None for the omitted ignoreCache argument. A literal
-// canvas destination keeps its own message channel alongside a frame.
+// Lowering appends a third argument to iframe posts and emits None for
+// an omitted ignoreCache. Canvas posts have only the text and surface name.
 pub(crate) fn android_command(plan: &Plan) -> Option<String> {
-    use exact_core_plan::{node_bindings, BindingKey};
-    let canvas = |last| {
-        let Some((Opcode::Str, id)) = last else {
-            return false;
-        };
-        plan.nodes.iter().any(|node| {
-            node.node_type == NodeType::Canvas as u8
-                && node_bindings(plan, &node).any(|b| {
-                    b.is_prop(PropId::Id) && b.direct_text(plan) == Some(plan.str(StrId(id)))
-                })
-        })
-    };
     for action in plan.actions.iter() {
         let mut last = None;
         for op in exact_plan::bytecode::instructions_of(plan.code_at(action.body)).flatten() {
             if op.op == Opcode::Command {
                 match plan.str(StrId(op.args[0] as u32)) {
-                    "reload" if op.args[1] != 0 && !matches!(last, Some((Opcode::None, _))) => {
+                    "reload" if op.args[1] != 0 && last != Some(Opcode::None) => {
                         return Some("cannot use `ignoreCache`. Call `reload(id)`".into())
                     }
-                    "postMessage" if !canvas(last) => {
+                    "postMessage" if op.args[1] == 3 => {
                         return Some(
                             "cannot receive `postMessage`. Remove the call or name a canvas".into(),
                         )
@@ -272,7 +260,7 @@ pub(crate) fn android_command(plan: &Plan) -> Option<String> {
                     _ => {}
                 }
             }
-            last = Some((op.op, op.args[0] as u32));
+            last = Some(op.op);
         }
     }
     None

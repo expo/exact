@@ -641,6 +641,13 @@ fn android_frames_admit_only_served_pages_and_commands() {
         require_presenters(&plan, Some(android_targets()[0]))
     };
     check(source).unwrap();
+    let canvas = source
+        .replace(
+            "      iframe",
+            "      canvas surface=world() width=100 height=100\n      iframe",
+        )
+        .replace(r#"reload("tab")"#, r#"postMessage("hi", "world")"#);
+    check(&canvas).unwrap();
     let url = "https://example.com/";
     check(
         &source
@@ -652,6 +659,7 @@ fn android_frames_admit_only_served_pages_and_commands() {
         (url, "file:///deck/index.html", "src"),
         (url, "/deck/index.html", "src"),
         (url, "javascript:run()", "src"),
+        (url, "data:text/html", "src"),
         ("allow-scripts", "allow-popups", "sandbox"),
         ("load=loaded", "message=received", "message="),
         (
@@ -662,6 +670,11 @@ fn android_frames_admit_only_served_pages_and_commands() {
         (
             r#"reload("tab")"#,
             r#"reload("tab", ignoreCache=true)"#,
+            "ignoreCache",
+        ),
+        (
+            r#"reload("tab")"#,
+            r#"reload("tab", ignoreCache=(count > 0))"#,
             "ignoreCache",
         ),
     ] {
