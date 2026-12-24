@@ -14,7 +14,12 @@ impl crate::Links {
         match kind {
             "style" => !matches!(
                 name,
-                "value-unlinked" | "outline_style" | "rotate" | "rotate_axis" | "user_select"
+                "value-unlinked"
+                    | "outline_style"
+                    | "rotate"
+                    | "rotate_axis"
+                    | "user_select"
+                    | "writing_mode"
             ),
             "prop" => name != "native-tables-unlinked",
             "value" => match name {
@@ -59,9 +64,6 @@ impl crate::Links {
     ) -> bool {
         if let Some(name) = key.strip_prefix("opcode.") {
             return (self.opcodes)(name);
-        }
-        if key == "style.writing_mode" && !self.native.is_some_and(|n| n.vertical_text) {
-            return false;
         }
         if lookup(key).is_some()
             || (DATA && support::MUTATION_WORK.contains(&key))
