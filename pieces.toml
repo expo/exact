@@ -2757,6 +2757,7 @@ grow = [
   [13, "Accept hover and focus looks on hosts that show the resting style, and still name a resting row that such a host refuses (LLP 1258.003)."],
   [85, "Paged lists count matching rows by indexing the selected IDs once per evaluation on native and web hosts."],
   [54, "`exact test` runs an app that uses styles only a host paints, and names the ones that change the layout."],
+  [18, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
 ]
 
 [[piece]]
@@ -3883,6 +3884,7 @@ grow = [
   [12, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
   [51, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
   [10, "A button hands the titles it can show to the layout."],
+  [17, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
 ]
 
 [[piece]]
@@ -4475,7 +4477,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1096
+ceiling = 1097
 
 [[piece]]
 path = "host/windows/app"
@@ -5051,6 +5053,7 @@ grow = [
   [1, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
   [1, "The host admits the titles a button can show."],
   [145, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
+  [1, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
 ]
 
 [[piece]]
