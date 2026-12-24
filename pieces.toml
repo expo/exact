@@ -625,6 +625,7 @@ grow = [
   [105, "An app with local Swift providers can reuse its iOS simulator executable across compatible Contract edits and see which native input requires a new link."],
   [67, "The CLI names openBrowser when a chosen host cannot present a source link and preserves build requirements for apps that only list the package."],
   [1, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
+  [1, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
 ]
 
 [[piece]]
@@ -761,6 +762,7 @@ grow = [
   [1, "A card can tilt and move from one drag sample while the Windows checker tells authors to omit rotation where it cannot be drawn."],
   [20, "Apps get the source location and remedy for each unsupported video setting while Mac builds preserve other linker errors and iOS plans distinguish a missing player from an unsupported setting."],
   [8, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
+  [7, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
 ]
 
 [[piece]]
@@ -1648,6 +1650,7 @@ grow = [
   [235, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
   [2, "Record a front-camera take with microphone audio on iOS. Write both tracks to one MP4 on the capture clock."],
   [14, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
+  [203, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
 ]
 
 [[piece]]
@@ -2567,6 +2570,7 @@ grow = [
   [29, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
   [8, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
   [5, "A shared library screen can switch between its list and sidebar shortcuts as the web outlet changes size while keeping the selected detail."],
+  [218, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
 ]
 
 [[piece]]
@@ -5240,6 +5244,7 @@ grow = [
   [28, "Press a macOS control with the click that activates its window. A click on a button in an inactive window only activated the window, so the button needed a second click."],
   [183, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
   [140, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
+  [1, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
 ]
 
 [[piece]]
