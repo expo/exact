@@ -172,7 +172,7 @@ fn a_call_with_a_key_keeps_its_frame_where_others_expand() {
         (
             "with style(color=\"red\"):\n        Card():\n          text \"in\"\n        Card():\n          text \"on\"",
             "component Card:\n  slot\n  view:\n    column:\n      Frame() key=1:\n        children\n",
-            false,
+            true,
         ),
         (
             "with style(color=\"red\"):\n        Card() key=1",
