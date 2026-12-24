@@ -152,18 +152,16 @@ impl Palette {
     }
 
     /// The colour that fills a picture's shape. High contrast shows a tint in the colour
-    /// that it gives to text.
+    /// that it gives to text, and leaves a transparent one transparent.
     pub(super) fn tint(self, pair: Option<[u32; 2]>, role: Option<u8>) -> Option<u32> {
         let role = role.and_then(|id| exact_scene::ColourRole::of(id.into()));
-        match self.contrast() {
-            Some(c) if pair.is_some() || role.is_some() => {
-                Some(role.and_then(|role| c.text_role(role)).unwrap_or(c.text))
-            }
-            Some(_) => None,
-            None => pair
-                .map(|pair| self.pick(pair))
-                .or_else(|| self.role(role?)),
-        }
+        let own = pair
+            .map(|pair| self.pick(pair))
+            .or_else(|| self.role(role?))?;
+        Some(match self.contrast() {
+            Some(c) if own & 255 != 0 => role.and_then(|r| c.text_role(r)).unwrap_or(c.text),
+            _ => own,
+        })
     }
 
     // Scene role indices are one-based. A literal color has no role.

@@ -105,8 +105,6 @@ fn seeded_high_contrast_replaces_the_tint_of_a_picture() {
     ] {
         assert_eq!(count(&display, name, ink >> 8), filled, "{name}");
     }
-    display.host.set_contrast(None);
-    show(&mut display);
     assert_eq!(colours(&display, bounds(&display, "plain")), plain);
 }
 

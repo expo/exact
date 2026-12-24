@@ -698,7 +698,9 @@ fn node<'scene, const HARDWARE: bool>(
         let dest = grid.rect(Rect::snap(rect.x as f32 + x, rect.y as f32 + y, w, h));
         let clip = grid.clip(from.clip);
         let tint = meta.and_then(|m| palette.tint(m.tint, m.tint_role));
-        let tinted = tint.map(|ink| picture.tinted(ink));
+        let tinted = tint
+            .filter(|_| !clip.within(dest).rect.is_empty())
+            .map(|ink| picture.tinted(ink));
         let picture = tinted.as_ref().unwrap_or(picture);
         out.frame
             .blit(picture, dest, mask, clip, alpha, from.sampling);
@@ -797,7 +799,8 @@ fn node<'scene, const HARDWARE: bool>(
         }
     } else if kind.drawn_by_role() && !delegated {
         let idle = kind == Kind::Field && view.focus != Some(id) && view.caret != Some(id);
-        let field = (idle && from.surface.is_some()).then(|| (palette, label_ink()));
+        let own = palette.window && flags & flag::FIELDBARE != 0;
+        let field = (idle && (own || from.surface.is_some())).then(|| (palette, label_ink()));
         radii = face::<HARDWARE>(
             view, out, id, kind, rect, from.clip, alpha, flags, field, palette, batch, native,
         );
@@ -1197,9 +1200,8 @@ fn face<const HARDWARE: bool>(
             let meta = view.companion.node(id);
             // An idle field in a window keeps the author's box, also when the presenter
             // declines its label. An editor needs a ground for its caret.
-            let idle = view.focus != Some(id) && view.caret != Some(id);
-            let own = native_field.is_some() || idle && palette.window;
-            if !own || flags & flag::FIELDBARE == 0 {
+            let own = native_field.is_some() && flags & flag::FIELDBARE != 0;
+            if !own {
                 draw_face(frame, SQUARE);
             }
             let padding = [1, 1 + FIELD_PAD, 1, 1 + FIELD_PAD];
@@ -1233,6 +1235,10 @@ fn face<const HARDWARE: bool>(
                 if native.label(view, frame, label, batch) {
                     return SQUARE;
                 }
+            }
+            if own && disabled {
+                // The ink of a disabled field is made for its own ground.
+                draw_face(frame, SQUARE);
             }
             let inside = clip.within(within);
             let left = within.x - (end + 1 - within.w).max(0);

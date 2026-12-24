@@ -491,12 +491,14 @@ fn bare_search_keeps_its_text_and_caret_on_the_authored_ground() {
     column testId="ground" background-color="#2468ac":
       input testId="query" type="search" appearance="none" aria-label="Search" width=120 height=32 background-color="transparent" border-width=0 color="white"
       input testId="locked" disabled=true aria-label="Locked" width=120 height=32
+      input testId="faded" disabled=true appearance="none" aria-label="Faded" width=120 height=32 background-color="#999999" border-width=0 color="white"
 "##;
-    let host = Host::boot(contract::compile(source).unwrap(), "/", (), (), (120, 64)).unwrap();
+    let host = Host::boot(contract::compile(source).unwrap(), "/", (), (), (120, 96)).unwrap();
     let query = host.find("query").unwrap();
     let typed = HashMap::from([
         (query, "Hi".into()),
         (host.find("locked").unwrap(), "fixed".into()),
+        (host.find("faded").unwrap(), "fixed".into()),
     ]);
     let mut view = View {
         typed: &typed,
@@ -507,7 +509,13 @@ fn bare_search_keeps_its_text_and_caret_on_the_authored_ground() {
     assert_eq!(idle.frame.pixel(0, 8), Some(0xff24_68ac));
     assert!(idle.frame.pixels[..120 * 32].contains(&0xffff_ffff));
     assert_eq!(idle.frame.pixel(0, 40), Some(0xff99_9999));
-    assert_eq!(idle.frame.pixel(110, 40), Some(0xffcc_cccc));
+    for y in [40, 72] {
+        assert_eq!(
+            idle.frame.pixel(110, y),
+            Some(0xffcc_cccc),
+            "readable at {y}"
+        );
+    }
     view.focus = Some(query);
     view.caret = Some(query);
     let surface = Surface {
