@@ -22,7 +22,6 @@ pub(crate) fn release_single_session(
         && census.embed.is_none()
         && !census.edit_only
         && !census.split_regions
-        && !crate::resource::sources::platforms(plan)
         && !crate::window_mode::enabled(plan)
         && (tx_split || large() || shared_columns(plan, census))
 }
@@ -117,12 +116,6 @@ pub(crate) fn prune_runtime(
             "const saved=coldPatch?null:snapshot();",
         );
         runtime = runtime.replace("putBack(saved);", "if(saved)putBack(saved);");
-    }
-    if !development && fast_scopes(plan) {
-        runtime = runtime.replace(
-            "function each(rows,key,emit,site){const counts=new Map();return rows.flatMap(v=>{const id=JSON.stringify(key(v,site)),ordinal=counts.get(id)||0;counts.set(id,ordinal+1);return emit(v,id+':'+ordinal,site);});}",
-            "function each(rows,key,emit,site){const counts=new Map(),out=[];for(let i=0;i<rows.length;i++){const v=rows[i],id=JSON.stringify(key(v,site)),o=counts.get(id)||0;counts.set(id,o+1);const r=emit(v,id+':'+o,site);for(let j=0;j<r.length;j++)out.push(r[j]);}return out;}",
-        );
     }
     if !delivery || !no_resources(plan, development) {
         return runtime;
@@ -234,24 +227,36 @@ pub(crate) fn prune_runtime(
     runtime
 }
 
+/// Whether an action assigns a newest mutation that the page sends and that refreshes a
+/// resource, as cancelling its pending send does.
+fn cancellation_refreshes(plan: &Plan) -> bool {
+    let has = |code: Opcode, row: u32| {
+        plan.actions
+            .iter()
+            .flat_map(|action| exact_plan::bytecode::instructions(plan.code(action.body)).flatten())
+            .any(|op| op.op == code && op.args[0] as u32 == row)
+    };
+    plan.mutations.iter().enumerate().any(|(index, m)| {
+        m.mode == exact_plan::MutationMode::Newest
+            && m.refreshes.len > 0
+            && has(Opcode::StoreSlot, m.slot.0)
+            && has(Opcode::Send, index as u32)
+    })
+}
+
 /// Slot writes invalidate pending work only when the plan declares mutations.
 pub(crate) fn apply_write(plan: &Plan, development: bool) -> &'static str {
     if plan.mutations.is_empty() {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);}"
-    } else if !plan.conditional_mutations().is_empty()
-        && plan.mutation_failures.is_empty()
-        && !plan.mutation_refreshes.is_empty()
-    {
-        // A root cancellation can release a refresh held by another writer.
-        // An editor withdraws only its own send and refreshes on settlement.
-        "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'&&withdraw(m)&&m.retired===undefined)ended.add(writes[i]);}}"
+    } else if !plan.conditional_mutations().is_empty() && cancellation_refreshes(plan) {
+        "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'&&withdraw(m))ended.add(writes[i]);}}"
     } else if !plan.conditional_mutations().is_empty() {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')withdraw(m);}}"
     } else if newest_only_no_resources(plan, development) {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;m.active=[];}}"
-    } else if no_resources(plan, development) || !plan.mutation_failures.is_empty() {
-        // With completion handlers, only a settled reply can trigger a refresh.
-        // An assignment that cancels a send has no reply.
+    } else if no_resources(plan, development)
+        || !plan.mutation_failures.is_empty() && !cancellation_refreshes(plan)
+    {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')m.active=[];}}"
     } else {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'){if(m.active.length)ended.add(writes[i]);m.active=[];}}}"
@@ -337,6 +342,8 @@ pub(crate) fn cold_patch_eligible(plan: &Plan, census: &crate::census::Census) -
         && !crate::projection::nodes::scoped_ids(plan)
         && !crate::web_persist::has_persisted_slots(plan)
         && !crate::leaf_updates::enabled(plan)
+        // Adoption moves the window to the page's bound offset.
+        && !crate::page_scroll::offset(plan)
 }
 
 /// Whether a cold `tx_split` document can leave out the rows of its static subtrees.

@@ -27,7 +27,7 @@ Rebuild each target after changing the manifest or grants. Run `exact build ios 
 
 ## Identity and install
 
-Keep `app.id` stable. It identifies the app in the compiled plan and gives `web_settings` its default namespace. If your store listings use different identifiers, set either or both of the following keys in the same `app.json`.
+Keep `app.id` stable. It identifies the app in the compiled plan. On the web it names the storage keys of `persist` states and gives `web_settings` its default namespace, so changing it forgets the saved values. If your store listings use different identifiers, set either or both of the following keys in the same `app.json`.
 
 - `host.ios.bundleId` sets the bundle identifier for iOS builds and signing. It defaults to `app.id`. Use at least two nonempty parts separated by dots, with ASCII letters, digits or hyphens in each part.
 - `host.android.applicationId` sets the package name for APKs and Play. It defaults to `app.id` with each hyphen replaced by an underscore. An explicit value needs at least two dot-separated parts. Start each with an ASCII letter and use only ASCII letters, digits and underscores.
@@ -91,6 +91,7 @@ How the app appears outside its own window: the system's menus, share sheets, li
 | `launch_handler` | `{ client_mode }` | Where a launch or an opened document lands: `navigate-existing` (default) delivers it to the front window, `navigate-new` opens a window per document, and `focus-existing` brings the front window forward. |
 | `open_url` | `{ schemes }` | URL schemes `openURL` may hand to the system beyond `http`, `https`, `mailto` and `tel`, such as an editor's `vscode`. An undeclared scheme stays refused. |
 | `intents` | `{ entities, tools }` | Describes Contract tools for Apple App Intents, Android AppFunctions and WebMCP. The prebuilt iOS host cannot run these tools through Siri or Shortcuts. |
+| `controls` | one entry with `kind`, `title`, `symbol`, `tool` and `authentication` | A [recording button](#recording-control-on-ios) and its Live Activity for a standalone iOS 18 or later development app. |
 | `widgets` | list of widget entries | Home Screen and Lock Screen widgets: each a `kind`, the `component` that draws it, its `props`, `refresh`, `families` and `preview`. |
 | `live_activities` | list of Live Activity entries | Live Activities: each a `kind`, the `component` that draws it, its `state` and `preview`, with `push` for updates by push. |
 | `watch` | `{ source, component, sync? }` | A separate Contract entry for the [watchOS simulator trial](#watchos-simulator-trial). |
@@ -109,6 +110,20 @@ A link that starts the app opens in its first window. While the app runs, `windo
 Windows that are hidden or minimized come after the visible ones.
 
 This applies to an app that can open more than one window: it calls `openWindow`, has a link that opens a window, or sets `window=` to `reuse`, `single` or `new` on a route. Any other app, and any app with a collection, opens the link in its first window.
+
+### Recording control on iOS
+
+Set `host.ios.minimumOS` to `"18.0"` or later and include `"audio"` in `host.ios.backgroundModes`. Give the button a stable kind, a title and an SF Symbol. The intent requests no unlock, so grant microphone access in the app first.
+
+```json
+"controls": [
+  { "kind": "record", "title": "Record an idea", "symbol": "mic.fill", "tool": "startAudioRecording", "authentication": "always" }
+]
+```
+
+Use `startAudioRecording()` and `stopAudioRecording()` from `@exact/media` in a single-window app with the `media.microphone` grant and `apple.permissions.NSMicrophoneUsageDescription`. Build from source with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. The builder supplies the button, intent and timer. Omit `widgets` and `live_activities`. Use `stopAudioRecording()` to collect the clip before another press.
+
+For an unsigned device build, provision the app and its `<bundle-id>.widgets` extension separately. Use `host.ios.bundleId` when set, otherwise `app.id`. Sign `PlugIns/ExactWidgets.appex` first with `widgets-entitlements.plist`, then sign the app with `entitlements.plist`. The signing inputs for both bundles are in `product.json`.
 
 ### Receiving a share on iOS
 
@@ -152,11 +167,19 @@ the watch reads it. watchOS delivers the latest value, also after the watch app 
 the first save on the phone, the watch shows its own initial value. The states together hold at
 most 60,000 bytes. An update can arrive at any time, so copy a value that must stay the same.
 
+A timer runs while the watch app is open. watchOS suspends the app some time after the wrist drops,
+and a timer that missed ticks fires once when the app wakes. For a rest or a countdown, save the
+Unix time at which it ends in a `persist` state, as the example does. After a sleep or a launch it
+then ends at the first tick past that time. watchOS plays no haptic while the app is inactive or in
+the background, so `haptic(kind)` waits until the app is active again.
+`"success"`, `"warning"` and `"error"` play the watchOS success, notification and failure haptics.
+Every other kind plays a click.
+
 The [workout example](../../host/trials/watchos/workout/) reads the same `routine.json` at
 build time in both entries. The phone computes the total in TypeScript and can add reps, which
 it sends. The watch advances through the rep targets on each Done press and keeps the targets that
-a workout started with. A watch call to an app source in a TypeScript project fails the build with
-the source name. The trial has no timers or haptics.
+a workout started with. Between two sets it counts down a 60-second rest and plays a haptic at the
+end. A watch call to an app source in a TypeScript project fails the build with the source name.
 
 From the checkout root on an Apple silicon Mac with Xcode, Python 3 and the
 [TypeScript tools](../../docs/site/pages/start.md#typescript-tools), build the simulator pair with
@@ -483,6 +506,12 @@ When you reopen a [named window](../../docs/site/pages/windows.md#window-size-an
 
 Unnamed windows do not save their frames. The main window saves its frame only if you set `host.macos.workspace`.
 
+### macOS window appearance
+
+If the app draws its own title bar, set `hiddenTitle` to `true` in `host.macos.window`. The main window and named windows open with the title hidden. An empty toolbar reserves space for the window buttons. Set `compactToolbar` to `true` for the compact style. Neither option changes the requested content size.
+
+To match the page before the first scene appears, set `background` in the same object. Supply both colors in `#rrggbb` form, for example `"background": {"light": "#f8fafc", "dark": "#0f172a"}`. The color follows the window's appearance. Omit `background` for the system window color.
+
 ## Static web build
 
 Switches for `exact --static-web build`. See the [web reference](../../web/REFERENCE.md) for the build itself.
@@ -491,19 +520,37 @@ Switches for `exact --static-web build`. See the [web reference](../../web/REFER
 |---|---|---|
 | `web` | `{ url_states, snapshots }` | The finite URL states a static build publishes and their snapshots; see [URL snapshots](../../web/REFERENCE.md#url-snapshots). |
 | `web_host` | `patterns` or `exact-path` | Whether the host that serves the build routes by pattern (`patterns`, default) or only by exact path (`exact-path`). A single client shell needs `patterns`. |
-| `web_routes` | object | `client_shell` publishes one document for all client routes. In a web app with one stack, set `transition` to `"slide"` to [slide between visits](../../web/REFERENCE.md#slide-between-pages-in-one-document). For another site on this origin, list non-root prefixes in `external_paths` and individual paths in `external_exact`. Matching root-relative links use browser navigation and stay out of static publication. See [paths another site serves](#paths-another-site-serves). With `reserved_literals`, an earlier literal path reserves that URL. Two capture patterns can overlap if all literals in the table use only ASCII letters, digits, `-`, `.`, `_` or `~`. At the first literal opposite a capture, the earlier row must hold the literal. It owns every shared URL, including in tabs. This option excludes typed parameters and redirects. Static pages require disjoint capture patterns. `preserve_query_order` keeps query keys in order. `numbered_queries` lists keys that also accept a suffix such as `-1`. |
+| `web_routes` | object | `client_shell` publishes one document for all client routes. In a web app with one stack, set `transition` to `"slide"` to [slide between visits](../../web/REFERENCE.md#slide-between-pages-in-one-document). For another site on this origin, list non-root prefixes in `external_paths` and individual paths in `external_exact`. Matching root-relative links use browser navigation and stay out of static publication. See [paths another site serves](#paths-another-site-serves). With `reserved_literals`, an earlier literal path reserves that URL. Two capture patterns can overlap if all literals in the table use only ASCII letters, digits, `-`, `.`, `_` or `~`. At the first literal opposite a capture, the earlier row must hold the literal. It owns every shared URL, including in tabs. This option excludes typed parameters and redirects. Static pages require disjoint capture patterns. `preserve_query_order` keeps query keys in order. `numbered_queries` lists keys that also accept a suffix such as `-1`. `separate` names routes that must load on their own; see [routes that load separately](#routes-that-load-separately). |
 | `web_entries` | list of paths | Paths to pre-render beyond `/`. |
 | `web_closure_limit` | integer from 1 to 4096 | The most URLs the build pre-renders as cold documents. Default: 512. |
 | `web_drawers` | object | Canvas 2D drawers by name, each `{ wasm, memory_pages }`: a WebAssembly file inside the app and its fixed memory, 1 to 65536 pages. |
 | `web_live_markdown` | boolean | Render changing Markdown documents and keyed resource rows with the shared Rust reader. |
 | `web_mounted_references` | boolean | Resolve dynamic ID references against unique targets in the mounted app. |
 | `web_previews` | `{ origin }` or `{ origins }` | The fixed origins of sandboxed web previews. |
-| `web_settings` | `{ namespace, version, slots }` | Root settings kept under stable same-origin storage keys. `namespace` defaults to `app.id`. |
-| `web_shortcuts` | `{ in_editors, repeat, when_hidden }` | Run visible buttons' `aria-keyshortcuts` in the current document or modal: `in_editors` chords also act in text fields, `repeat` chords on a held key, and `when_hidden` names buttons whose shortcuts work while hidden. |
+| `web_settings` | `{ namespace, version, slots }` | Root settings to import, share with another app on the origin or restart with a new `version`. `namespace` defaults to `app.id`. |
+| `web_shortcuts` | `{ in_editors, repeat, when_hidden }` | Activate visible buttons and links in the current document or modal. List `aria-keyshortcuts` chords in `in_editors` for text fields and in `repeat` for held keys. In both lists, `"Mod+K"` means Command+K on Apple devices and Control+K elsewhere. `when_hidden` names buttons whose shortcuts work while hidden. |
 | `web_source_worker` | worker name | A worker in `modules/web` that a live Markdown reader with app sources runs in. |
 | `web_styled_markdown` | boolean | Draw inserted Markdown fields as styled text with source offsets and local undo. |
 | `web_tooltips` | object | How manual tooltips and [`interestfor` hints](../../web/INTERACTIONS.md#show-a-tooltip) show on the web: `placement` (`above` or `below`), delays, `viewport_inset` and dismissal. macOS uses only `hover_delay_ms` and `focus_delay_ms`, and only for `interestfor` hints. |
 | `web_worlds` | object | Built game directories inside the app, by Contract canvas surface name. |
+
+### Routes that load separately
+
+List a route in `separate` to keep its view out of the pages that do not show it. Its code is fetched when a visit first opens the route.
+
+```json
+{
+  "web_routes": {
+    "separate": ["admin"]
+  }
+}
+```
+
+Use route names from `routes`. Draw each listed route's whole view inside one test of its own, such as `if top(nav).name == "admin"`. A view in an `else` stays in every page.
+
+The release build fails with `web.route-not-separate` if another page still carries the view, and says why. `route_loading` in the build's `--json` result reports every route with a published page, listed or not. A client shell has no report. Development builds and `exact check web` check the names only.
+
+In a small app, the build may split only because you listed a route. If that route's code then fails to load, the browser opens the route as a new page and unsaved state is lost.
 
 ### Paths another site serves
 
