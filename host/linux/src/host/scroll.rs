@@ -150,13 +150,6 @@ where
         }
     }
 
-    #[cfg(feature = "pointing")]
-    fn lists(&self, node: u32) -> bool {
-        use exact_core_plan::vocab::NodeType;
-        let item = self.snapshot.item(node);
-        item.is_some_and(|item| item.node.node_type == NodeType::List as u8)
-    }
-
     /// Bubble a key from the focused pane toward the page. Without focus, use the first visible port.
     pub(super) fn scroll_by(&mut self, by: impl Fn(f32) -> f32) {
         let focus = self.live_focus();
@@ -171,9 +164,9 @@ where
                 continue;
             }
             if let Some((next, most)) = self.scroll_step(id, &by) {
-                // A list may hold only the rows near its port, and so not know the next stop.
+                // A list that holds only the rows near its port may not know the next stop.
                 #[cfg(feature = "pointing")]
-                if !self.lists(id) && self.snaps(id, crate::bars::Axis::Down) {
+                if !self.engine.holds_window(id) && self.snaps(id, crate::bars::Axis::Down) {
                     let by = by(self.port(id).unwrap().0.height);
                     let Some(rest) = self.destination(id, crate::bars::Axis::Down, by) else {
                         continue;

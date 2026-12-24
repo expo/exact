@@ -365,7 +365,8 @@ fn seeded_keys_move_a_long_list_whose_next_stop_is_not_mounted() {
   view:
     list width="100%" height="100%" listStyle="none" virtualized=true estimated-item-height=1000 scroll-snap-type="y mandatory":
       for n in range(1000) key=n:
-        box width=200 height=1000 flex-shrink=0 scroll-snap-align="start"
+        column width=200 height=1000 flex-shrink=0:
+          box width=200 height=10 scroll-snap-align="start"
 "##,
     );
     let line = exact_linux::font::LINE as f32;
