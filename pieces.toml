@@ -533,6 +533,7 @@ grow = [
   [2, "A web player can show its own element full screen and reset its controls when that ends."],
   [17, "Native paragraphs wrap and clamp conditional and repeated links together, and admission identifies invalid mount parents and non-text runs at their declarations."],
   [4, "Publish inline SVG filters on the web. Let the browser draw highlights and shadows inside a stroke."],
+  [34, "Native apps can size and position views through shared components and filtered rows, preserve safe-area and percentage sizing and locate invalid calculations before launch."],
 ]
 
 [[piece]]
@@ -1492,6 +1493,7 @@ grow = [
   [34, "On iOS and Mac, Back follows the interface direction and uses the system’s localized name or the app’s current accessibility label."],
   [28, "Move a docked field and its list with the iOS keyboard, in routed pages and after a focus action, by taking the new layout inside the keyboard's animation (LLP 1172.012 E10)."],
   [25, "Apps can open source links in Safari or a Custom Tab and resume on dismissal while apps that never open links omit the provider and browser queries."],
+  [11, "Native apps can size and position views through shared components and filtered rows, preserve safe-area and percentage sizing and locate invalid calculations before launch."],
 ]
 
 [[piece]]
@@ -2343,6 +2345,7 @@ grow = [
   [57, "The engine decides from the changed rows whether a native navigation, tool or tab bar reads any of them, so that changing one text in an app with bars does not compare the whole scene."],
   [24, "Native paragraphs wrap and clamp conditional and repeated links together, and admission identifies invalid mount parents and non-text runs at their declarations."],
   [32, "Apps can update a label beside a snap pager without rebuilding unrelated snap targets."],
+  [170, "Native apps can size and position views through shared components and filtered rows, preserve safe-area and percentage sizing and locate invalid calculations before launch."],
 ]
 
 [[piece]]
@@ -3344,6 +3347,7 @@ grow = [
   [3, "Hold a stretched item with a preferred ratio at the width of its content in a row of definite height, as Chromium does (LLP 1186.000 S5.7)."],
   [212, "Choose the breaks of balanced flex lines, and resolve the gaps and limits of ordinary wrapping at the fitted width as Chromium does (LLP 1186.000 S5.3)."],
   [11, "Pass, on a text edit, the boxes that only add up the heights of their children, and write a changed pixel size without deriving what cannot change (LLP 1186.006)."],
+  [56, "Native apps can size and position views through shared components and filtered rows, preserve safe-area and percentage sizing and locate invalid calculations before launch."],
 ]
 
 [[piece]]
