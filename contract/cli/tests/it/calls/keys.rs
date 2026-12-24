@@ -58,13 +58,14 @@ fn archive_keeps_the_local_key_out_of_the_source_signature() {
     ] {
         assert!(ops.contains(&op), "{ops:?}");
     }
-    for target in ["ios", "macos", "web"] {
+    for target in ["ios", "macos", "android", "linux", "windows", "web"] {
         let errors =
             contract::check_plan_target(&p, target, None, "app.contract".as_ref()).unwrap_err();
         assert!(
-            errors
-                .iter()
-                .any(|e| e.to_string().contains("app-owned write store")),
+            errors.iter().any(|e| e.id == "send-key-target"
+                && e.message.contains("archived")
+                && e.message.contains("distinct mutations")
+                && e.message.contains("app-owned write store")),
             "{errors:?}"
         );
     }
@@ -173,4 +174,79 @@ fn a_jump_cannot_skip_the_key_of_a_send() {
         b.plan().check_code(code),
         Err(CodeError::BadJump { .. })
     ));
+}
+
+const INFERRED: &str = r#"component App:
+  mutation archived as shape number parallel on failed(e, id):
+    busy = id == "a"
+  action remove(id):
+    send archived = archive(id) key=id
+  resource badge = load(pending(archived, "a")) as shape number
+  state busy = false
+  action report(status):
+    busy = status
+  view:
+    column:
+      for id in ["a", "b"] key=id:
+        button "Check" press=report(pending(archived, id))
+        button "Archive" press=remove(id)
+        Badge(active=pending(archived, id))
+
+component Badge(active: bool):
+  state initial = active
+  view:
+    text `${initial}`
+"#;
+
+#[test]
+fn handler_arguments_resources_and_child_state_see_the_inferred_send_key() {
+    let plan = contract::compile(INFERRED).unwrap();
+    assert_eq!(plan.type_(plan.send_keys[0].ty).kind, TypeKind::String);
+    for (site, key) in [
+        ("load(", "\"a\""),
+        ("report(", "id"),
+        ("Badge(active=", "id"),
+    ] {
+        let invalid = INFERRED.replace(
+            &format!("{site}pending(archived, {key})"),
+            &format!("{site}pending(archived, 1)"),
+        );
+        assert_eq!(refused(&invalid).id, "type-send-key", "{site}");
+    }
+}
+
+#[test]
+fn lean_refuses_a_keyed_pending_read_even_when_only_emitting_child_arguments() {
+    let e = contract::lean::shared_expressions(INFERRED, None).unwrap_err();
+    assert_eq!(e.id, "lean-unexpanded");
+    assert!(e.message.contains("pending"), "{e}");
+}
+
+#[test]
+fn each_child_keeps_its_own_send_key_and_failure_handler() {
+    let src = r#"component App:
+  view:
+    column:
+      Row(title="Hello")
+      Row(title="World")
+
+component Row(title: string):
+  state error = ""
+  mutation archived as shape number parallel on failed(e, id):
+    error = title + id + e.message
+  action remove:
+    let k = title + "!"
+    send archived = archive() key=k
+  view:
+    column:
+      button "Send" press=remove
+      text `${pending(archived, title + "!")}${error}`
+"#;
+    let plan = Plan::decode(&contract::compile(src).unwrap().encode()).unwrap();
+    assert_eq!(plan.send_keys.len(), 2);
+    for row in &plan.send_keys {
+        let action = plan.action(plan.failure_action(row.mutation.0 as usize).unwrap());
+        assert_eq!(action.params.len, 2);
+        assert_eq!(plan.param(action.params.iter().last().unwrap()).ty, row.ty);
+    }
 }
