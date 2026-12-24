@@ -533,8 +533,15 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             && handles(&plan.node(id), EventKind::Press)
             && labels.iter().all(|&label| text_label(id, label))
     };
+    // A button with its own face, such as a background or glass, lowers to a pressable.
+    let bare_button = |id| {
+        let n = plan.node(id);
+        n.node_type == NodeType::Pressable as u8
+            && standalone(plan, &n)
+            && word(id, AccessibilityRole).as_deref() == Some("button")
+    };
     let opener = |id, root| {
-        button(id)
+        (button(id) || bare_button(id))
             && names(id, root)
             && !has(id, Popovertargetaction)
             && plan.node(id).handlers.len == 0
@@ -868,7 +875,8 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             .chain(shape.trailing)
             .flatten()
             .filter(|&id| {
-                opener(id, root)
+                button(id)
+                    && opener(id, root)
                     && word(id, AccessibilityRole).as_deref() == Some("button")
                     && (link_groups.is_empty()
                         || !mounts

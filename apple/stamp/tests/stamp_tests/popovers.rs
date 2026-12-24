@@ -83,6 +83,40 @@ component App:
 }
 
 #[test]
+fn a_page_button_with_its_own_face_opens_a_menu() {
+    let page = r#"component App:
+  state picked = false
+  action pick:
+    picked = true
+  view:
+    main:
+      row:
+        button "Add" FACE popovertarget="picker"
+        column id="picker" popover="auto" role="menu":
+          button "Photo" press=pick popovertarget="picker" popovertargetaction="hide"
+"#;
+    let inspect = inspect_app(SdkTarget::Simulator);
+    for face in [
+        "appearance=\"none\"",
+        "background-color=\"#eee\" border-radius=12",
+        "backgroundMaterial=\"glass\"",
+    ] {
+        let source = page.replace("FACE", face);
+        let valid = inspect(&source);
+        assert!(valid.stampable, "{face} {:?}", valid.native_reasons);
+        for invalid in [
+            source.replace("button \"Add\"", "button \"Add\" press=pick"),
+            source.replace(
+                "        column id=",
+                "        button \"More\" popovertarget=\"picker\"\n        column id=",
+            ),
+        ] {
+            assert!(!inspect(&invalid).stampable, "{invalid}");
+        }
+    }
+}
+
+#[test]
 fn an_action_shows_and_hides_a_unique_popover_from_its_source() {
     let tooltip = r#"component App:
   action showA:

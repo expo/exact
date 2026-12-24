@@ -201,7 +201,8 @@ impl Dialogs {
                 .and_then(|id| reader.get(id))
                 .ok_or(POPOVER_ERR)?;
             for &id in &item_at(parent.number)?.children {
-                if opens(id) && item_at(id)?.node.kind == Kind::Button as u32 {
+                let kind = item_at(id)?.node.kind;
+                if opens(id) && (kind == Kind::Button as u32 || kind == Kind::Pressable as u32) {
                     if found || result.openers.insert(id, node).is_some() {
                         return Err(POPOVER_ERR.into());
                     }
