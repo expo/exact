@@ -800,6 +800,27 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
 }"#], "nil";
     }
 
+    let confirm_from_field =
+        selected.field && selected.archive_plan.header_default && selected.nav_chrome;
+    swift_sources! { swift;
+        confirm_from_field || (selected.prompt_fields && selected.alert_default)
+            => [include_str!("../swift/FieldDefault.swift")]
+            else "struct MacFieldReturn { @inline(__always) func applied() {} }\n";
+    }
+    hooks! { swift, confirm_from_field;
+        @MainActor "confirmFromField(_ host: SessionView?, _ id: UInt32, _ editor: NSTextView) -> Bool" => [r#"{
+  guard let host, let window = editor.window,
+    let button = window.defaultButtonCell?.controlView as? NSButton,
+    let action = UInt32(exactly: button.tag), let target = host.snapshot?.node(action),
+    let row: ExactSceneChromeItem = host.snapshot?.row(action, .chromeitem),
+    row.flags & (1 << 12) != 0, window.toolbar?.items.contains(where: { $0.view === button }) == true
+  else { return false }
+  return pressFieldDefault(host, id, editor, window) { current in
+    macInputWindow(host) === window && appOpenDialogsCount(host) == 0
+      && host.snapshot?.node(action)?.generation == target.generation && current.tag == Int(action)
+  }
+}"#], "false";
+    }
     hooks! { swift, selected.field;
         @MainActor "macFieldNodeId(_ view: NSView) -> UInt32?" => [r#"{
   let editor = (view as? SceneTextAreaScroll)?.documentView ?? view
