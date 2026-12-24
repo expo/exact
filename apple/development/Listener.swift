@@ -432,7 +432,7 @@ final class HostListener {
             return rejectInput("record", target, "use a mounted scroll test id", missing: true)
           }
           guard let scroll = host.views[node.uint32Value] as? UIScrollView,
-            visibleCentre(scroll) != nil
+            !(scroll is UITextView), visibleCentre(scroll) != nil
           else {
             return rejectInput("record", target, "use a visible scroll view")
           }
@@ -644,7 +644,10 @@ final class HostListener {
           rejectInput("scroll", target, "use the test id of a mounted scroll view", missing: true)
           return
         }
-        guard let scroll = host.views[node.uint32Value] as? UIScrollView else {
+        let drag = action["drag"] as? Double
+        guard let scroll = host.views[node.uint32Value] as? UIScrollView,
+          drag == nil || !(scroll is UITextView)
+        else {
           rejectWrongKind("scroll", target, "use the test id of a scroll view")
           return
         }
@@ -653,7 +656,7 @@ final class HostListener {
           return
         }
         let at = mainAxis(scroll)
-        if let by = action["drag"] as? Double {
+        if let by = drag {
           guard host.wake.live, let window = host.window, let centre = visibleCentre(scroll) else {
             return rejectInput("scroll", target, "open with --live and reveal the scroll view")
           }

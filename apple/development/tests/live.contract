@@ -20,3 +20,4 @@ component App
           text `${i}` height=300 flex-shrink=0
       scroll testId="hidden" height=60 opacity=0
         text "Hidden" height=300
+      textarea value="one" testId="notes" aria-label="Notes" height=80

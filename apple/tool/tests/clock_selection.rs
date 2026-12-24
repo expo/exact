@@ -401,10 +401,10 @@ fn live_frame_span_requires_complete_intervals() -> Result<()> {
     let bin = out.path().join("frames");
     let sampler = out.path().join("FrameSpan.swift");
     let source = include_str!("../../development/FrameSpan.swift");
-    let seed = source.replace("samples.count < 7201", "samples.count < 7202");
-    assert_ne!(source, seed);
+    let overflow = source.replace("samples.count < 7201", "samples.count < 7202");
+    let detached = source.replace("scroll?.window == nil", "scroll == nil");
     let simulator = Simulator::named("frame-span")?;
-    for (swift, expected) in [(source, 0), (seed.as_str(), 3)] {
+    for (swift, expected) in [(source, 0), (overflow.as_str(), 3), (detached.as_str(), 5)] {
         fs::write(&sampler, swift)?;
         run(
             "xcrun",

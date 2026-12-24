@@ -8,6 +8,15 @@ pub(super) fn check(host: &mut Ios) {
     };
     let stop = Record::StopFrames("pager".into());
     assert!(host.send(start("missing")).result.is_err());
+    let editor = host.send(start("notes"));
+    let path = host.exchange(&Record::Drag {
+        test_id: "notes".into(),
+        by: 24.,
+        duration_ms: 100,
+    });
+    for reply in [editor.result, path] {
+        assert!(reply.unwrap_err().message.contains("scroll view"));
+    }
     let hidden = host.send(start("hidden"));
     assert!(hidden.result.unwrap_err().message.contains("visible"));
     assert!(matches!(
@@ -26,6 +35,16 @@ pub(super) fn check(host: &mut Ios) {
         duration_ms: 300,
     };
     assert!(host.send(drag(2000.)).result.is_err());
+    // Ask for a valid path, then finish without sending a touch.
+    assert!(matches!(
+        host.exchange(&drag(120.)),
+        Ok(Answered::DragPath { .. })
+    ));
+    let missed = host.exchange(&Record::FinishDrag).unwrap_err();
+    assert!(
+        missed.message.contains("did not finish a pan"),
+        "{missed:?}"
+    );
     let drag = host.send(drag(120.));
     assert!(
         matches!(
