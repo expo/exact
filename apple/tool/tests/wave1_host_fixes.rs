@@ -1379,3 +1379,13 @@ fn check_simulator_sources(sources: &[&str], success: &str) {
 
 #[path = "audio/playback.rs"]
 mod playback;
+
+#[test]
+fn swipe_actions_follow_the_current_row() {
+    let presenter = concat!(
+        include_str!("../../list-placement/SwipeRow.swift"),
+        include_str!("../../swift/SwipeActions.swift"),
+        include_str!("SwipeReuse.swift"),
+    );
+    check_simulator_probe(presenter, "swipe reuse passed");
+}
