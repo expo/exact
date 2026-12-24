@@ -402,6 +402,7 @@ grow = [
   [648, "Anonymous request routes can serve styled HTML with settled data while CoreEngine checks guards and bounds upstream reads without mounting a native scene."],
   [16, "A route can search with its own draft and keep the earlier visit’s results when the user goes Back."],
   [98, "Move a Markdown block from a web field shortcut. Let an app bind its keys to moveBlockUp and moveBlockDown through format."],
+  [191, "A web app can shrink a departing composer independently on each axis while preserving its contents and native hosts with one scale track reject the first unequal stop."],
 ]
 
 [[piece]]
@@ -2367,6 +2368,7 @@ grow = [
   [6, "Move the terminal links out of core-link's crate root. The crate root passed 1,500 lines when two landings met."],
   [171, "Anonymous request routes can serve styled HTML with settled data while CoreEngine checks guards and bounds upstream reads without mounting a native scene."],
   [268, "A route can search with its own draft and keep the earlier visit’s results when the user goes Back."],
+  [2, "A web app can shrink a departing composer independently on each axis while preserving its contents and native hosts with one scale track reject the first unequal stop."],
 ]
 
 [[piece]]
