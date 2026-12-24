@@ -565,23 +565,26 @@ buttons that can use it. An authored button color supplies its own ink.
 
 ### Text input and composition
 
-The platform owns marked text. A text field's `input` action runs each time a
-composition changes the text, and a commit that repeats that text does not run
-it again. Value projections preserve marked text: while a composition is open,
-the field keeps its text and a write to its value waits for the composition to
-end. Outside a composition, the field reconciles with its binding after every
-action, including bindings whose state the action never writes. Value and text
-setters run only when their values differ, so an unchanged assignment makes no
-DOM write. Event adaptation is platform glue; action bodies and binding
-expressions are printed from the plan.
+A text field's `input` action runs each time a composition changes the text.
+Confirming the same text does not run it again. The browser keeps the marked
+text and selection until the composition ends, even if an action changes the
+field's bound value.
 
 To act when a composition ends, such as to look up a confirmed word, set
 `compositionend` on a plain text `input` or `textarea`, as in
-`input value=draft input=edit compositionend=finish aria-label="Word"`. The
-action receives the field's value, then optionally a `CompositionEvent` whose
-`data` is the committed text, or an empty string if the composition was
-cancelled. It runs at most once per composition, and also runs when the commit
-leaves the value unchanged.
+`input value=draft input=edit compositionend=finish aria-label="Word"`.
+The action runs at most once per composition. Confirming unchanged text
+still triggers it. You can use `compositionend` without `input`.
+
+In `action finish(value: string, e: CompositionEvent)`, `value` is the full
+text of the field before Exact applies any deferred write. The optional
+second parameter supplies `e.data`, the committed segment or an empty string
+on cancellation.
+
+With only an `input` handler, Exact restores the bound value at the end of
+an edit if the handler leaves that value unchanged. With only a `change`
+handler, the field keeps its draft until it loses focus or the bound value
+changes. Exact skips DOM writes when the displayed value already matches.
 
 #### Focus commands and textareas
 

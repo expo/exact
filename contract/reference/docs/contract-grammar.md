@@ -123,12 +123,14 @@ exist only in an app with a `routes` declaration. In an app with a `split`
 route, `splitCollapsed(router, "split")` returns whether that split shows one
 column (for example, `splitCollapsed(nav, "home")` is `true` when the panes
 share one column). The second argument is the literal name of a declared
-`split` route. It works on the web, macOS, Linux, standalone iOS builds and
-apps with their own Windows host; `exact check windows` and
-`exact build windows` refuse it, as do Android and tvOS. On the web, read it
-in a document or an `--embed` build: a `--fragment` build has no split outlet.
-Root state initializers and route guards cannot read it, even through a
-function or a `derive`.
+`split` route. Root state initializers and route guards cannot read it, even
+through a function or a `derive`.
+
+On the web, each document or embedded app (`--embed`) measures its own split
+outlet. A `--fragment` build has no split outlet and rejects `splitCollapsed`.
+The function also works on macOS, Linux, standalone iOS builds and apps with
+their own Windows host. Android, tvOS, `exact check windows` and
+`exact build windows` refuse it.
 
 `<`, `<=`, `>` and `>=` take two numbers or two strings. Two strings compare as
 JavaScript's do, by UTF-16 code units in order with a proper prefix first, no

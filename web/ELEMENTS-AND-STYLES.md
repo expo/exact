@@ -57,7 +57,9 @@ The web publisher writes `content-visibility` (`visible` or `auto`) and `contain
 
 To label a field, give the adjacent `text` an `id` and set `aria-labelledby` on the field to that ID.
 
-To disable a group of controls, put them in a `fieldset` and set its `disabled`, as in `fieldset disabled=saving`. Each button, input, textarea and select inside is disabled when its own `disabled` or that of any enclosing `fieldset` is true. Links stay available. A fieldset’s `disabled` does not affect controls in its first `legend`, but their own `disabled` and that of an outer fieldset still apply. Put each `legend` directly inside its `fieldset`, and move any condition, loop, `let` or `with style` inside the first `legend`.
+To disable a group of controls while saving, put them in a `fieldset disabled=saving` block. When `saving` is true, the fieldset disables every `button`, `input`, `textarea` and `select` inside it except those in its first `legend`. Links stay available. A control’s own `disabled` condition and any outer fieldset’s rules still apply.
+
+Put each `legend` directly inside its `fieldset`. If the fieldset has a `disabled` attribute, keep its first `legend` unconditional. Put conditions, loops, `let` and `with style` inside that `legend`.
 
 For saved logins, put a single-line input with `autocomplete="username"` or `autocomplete="email"` before an `input type="password" autocomplete="current-password" submit=signIn`. Keep the two fields consecutive among text inputs in the same branch and autofill section. Labels and separate columns are fine. The browser sees one form, and Enter runs only the focused field’s `submit` action.
 
