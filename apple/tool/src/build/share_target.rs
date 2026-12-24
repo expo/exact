@@ -107,19 +107,3 @@ pub(super) fn package(
     sections.remove()?;
     publication::finish_extension(&bundle, &executable, simulator)
 }
-
-pub(super) fn signing_inputs(
-    out: &Path,
-    app: &Entitlements,
-) -> Result<BTreeMap<PathBuf, Entitlements>> {
-    let mut extensions = BTreeMap::new();
-    let file = out.join("share-entitlements.plist");
-    if !app.application_groups.is_empty() {
-        let extension = app.share_extension();
-        fs::write(file, extension.plist(false))?;
-        extensions.insert(EXTENSION.into(), extension);
-    } else if file.try_exists()? {
-        fs::remove_file(file)?;
-    }
-    Ok(extensions)
-}

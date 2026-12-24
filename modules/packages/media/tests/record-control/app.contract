@@ -1,6 +1,7 @@
-use startAudioRecording, stopAudioRecording, RecordingOutput from "@exact/media"
+use audioLevel, startAudioRecording, stopAudioRecording, RecordingOutput from "@exact/media"
 
 component App:
+  resource peak = audioLevel() as shape number
   mutation clip as shape RecordingOutput
   action record:
     startAudioRecording()
@@ -8,6 +9,7 @@ component App:
     send clip = stopAudioRecording()
   view:
     column:
+      text `Peak ${peak}`
       button "Record" press=record
       button "Stop and collect" press=stop
       match clip:

@@ -82,6 +82,10 @@ let recordingSymbol = "{symbol}"
     collect(ctx, args, "app");
     sources.push(intent(ctx));
     sources.push(root().join("apple/widgets/Start.swift"));
+    #[cfg(test)]
+    if ctx.app_dir == root().join("modules/packages/media/tests/record-control") {
+        sources.push(ctx.app_dir.join("ControlTest.swift"));
+    }
     Ok(())
 }
 

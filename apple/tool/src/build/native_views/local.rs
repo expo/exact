@@ -261,9 +261,13 @@ fn resolve_packages(
         let schema = provider.schema;
         if cfg!(test)
             && schema.package_id == local::media::PACKAGE_ID
-            && app == root().join("modules/packages/media/tests/ios")
+            && ["ios", "record-control"]
+                .iter()
+                .any(|name| app == root().join("modules/packages/media/tests").join(name))
         {
-            provider.sources.push(app.join("AudioInput.swift"));
+            provider
+                .sources
+                .push(root().join("modules/packages/media/tests/ios/AudioInput.swift"));
         }
         let module = codegen::pascal_slug(&schema.package_id);
         let mut provider_type = codegen::swift_provider(&module);

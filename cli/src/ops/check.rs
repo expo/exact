@@ -184,7 +184,11 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
         .into_iter()
         .filter(|&host| manifest.json["host"][host].is_object())
         .collect::<Vec<_>>();
-    if hosts.is_empty() && (manifest.data_actor().is_some() || manifest.frame_health_core()) {
+    if hosts.is_empty()
+        && (manifest.data_actor().is_some()
+            || manifest.frame_health_core()
+            || manifest.json.get("controls").is_some())
+    {
         hosts.push("ios");
     }
     if hosts.is_empty() {

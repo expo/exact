@@ -10,15 +10,17 @@ import os
 // take on the delegate until the app's single recording provider takes over.
 @MainActor public final class RecordingControl {
   public typealias End = @Sendable () async -> Void
+  // Only the association key is static. The app delegate owns the recording session.
   private static let key = NSObject()
   private let audio = ControlAudio()
   private lazy var sessions = ExactMediaAudioSessions(activation: audio)
   fileprivate lazy var session = ExactMediaSession(audioSessions: sessions)
+  fileprivate var startMeter: (() -> Void)?
   private var retiring = 0
   fileprivate var collecting = false
   fileprivate var starting: Task<Void, Error>?
 
-  public static var current: RecordingControl {
+  public static func current() -> RecordingControl {
     let delegate = UIApplication.shared.delegate!
     let address = Unmanaged.passUnretained(key).toOpaque()
     if let current = objc_getAssociatedObject(delegate, address) as? RecordingControl {
@@ -48,6 +50,7 @@ import os
       } onCancel: {
         start.cancel()
       }
+      startMeter?()
     } catch {
       // Activation can fail before the session acquires a hold.
       if let finish = audio.takeEnd() { await finish() }
@@ -57,6 +60,7 @@ import os
 
   fileprivate func retire(_ old: ExactMediaSession, id: UInt64) {
     guard session === old else { return }
+    startMeter = nil
     starting?.cancel()
     // A late deactivation must not silence the next window's recording.
     retiring += 1
@@ -94,7 +98,7 @@ private final class ControlAudio: ExactMediaAudioSessionActivation {
 }
 
 class RecordingProvider: ExactModule {
-  fileprivate let owner = RecordingControl.current
+  fileprivate let owner = RecordingControl.current()
   lazy var session = owner.session
   var busy: Bool { owner.busy }
   var sessionId: UInt64?
@@ -102,6 +106,8 @@ class RecordingProvider: ExactModule {
     get { owner.starting }
     set { owner.starting = newValue }
   }
+
+  func onControlStart(_ observe: @escaping () -> Void) { owner.startMeter = observe }
 
   override func destroy() { owner.retire(session, id: sessionId ?? 0) }
 }

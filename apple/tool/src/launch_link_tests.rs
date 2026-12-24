@@ -253,7 +253,7 @@ component Share:
 }
 
 #[test]
-fn unsigned_share_product_separates_app_and_extension_grants() {
+fn unsigned_product_separates_app_and_extension_grants() {
     use exact_apple_stamp::{plist::Entitlements, SdkTarget};
 
     let temp = tempfile::tempdir().unwrap();
@@ -262,6 +262,7 @@ fn unsigned_share_product_separates_app_and_extension_grants() {
     let executable = bundle.join("Sample");
     let extension = "PlugIns/ExactShare.appex";
     fs::create_dir_all(bundle.join(extension)).unwrap();
+    fs::create_dir_all(bundle.join(widgets::EXTENSION)).unwrap();
     for file in [
         &executable,
         &bundle.join("Info.plist"),
@@ -300,11 +301,21 @@ fn unsigned_share_product_separates_app_and_extension_grants() {
     let plain = expected.clone();
     expected.application_groups = vec!["group.org.example.receiver.share".into()];
     assert_eq!(signing["entitlements"], json!(app));
-    assert_eq!(signing["extensions"], json!({extension:expected}));
+    let widget = app.widget_extension();
+    assert_eq!(
+        widget.application_identifier,
+        format!("{}.widgets", app.application_identifier)
+    );
+    assert!(widget.application_groups.is_empty());
+    assert_eq!(
+        signing["extensions"],
+        json!({extension:expected, (widgets::EXTENSION):widget})
+    );
     let artifacts = publication::outcome(&product).unwrap().artifacts;
     for (file, grants) in [
         ("entitlements.plist", app),
         ("share-entitlements.plist", expected),
+        ("widgets-entitlements.plist", widget),
     ] {
         assert_eq!(
             fs::read_to_string(out.join(file)).unwrap(),
@@ -317,10 +328,11 @@ fn unsigned_share_product_separates_app_and_extension_grants() {
     }
     publication::prepare_bundle(&product.bundle).unwrap();
     assert!(!product.bundle.join(extension).exists());
-    assert!(share_target::signing_inputs(out, &plain)
+    assert!(publication::signing_inputs(&product.bundle, &plain)
         .unwrap()
         .is_empty());
     assert!(!out.join("share-entitlements.plist").exists());
+    assert!(!out.join("widgets-entitlements.plist").exists());
 }
 
 #[test]
@@ -725,8 +737,10 @@ fn recording_control_requires_background_audio_and_a_collectible_take() {
 }
 
 #[test]
-#[ignore = "links a standalone app with the iOS Simulator SDK"]
+#[ignore = "links and runs the intent in an installed iOS simulator app"]
 fn recording_control_packages_the_button_and_activity() -> Result<()> {
+    use crate::simulator::{simctl, Simulator};
+
     let source = root().join("modules/packages/media/tests/record-control/app.contract");
     let product = build_path(Options::development(true), "record-control", &source, true)?;
     let widget = product.bundle.join(widgets::EXTENSION);
@@ -750,5 +764,21 @@ fn recording_control_packages_the_button_and_activity() -> Result<()> {
     )?;
     assert!(info.contains("\"NSSupportsLiveActivities\" => true"));
     assert!(info.contains("\"UIBackgroundModes\"") && info.contains("\"audio\""));
-    Ok(())
+
+    let mut device = Simulator::named("x-record-control")?;
+    device.install(&product)?;
+    for (action, state) in [("revoke", "denied"), ("grant", "granted")] {
+        simctl(&[
+            "privacy",
+            &device.id,
+            action,
+            "microphone",
+            &product.identifier,
+        ])?;
+        let pid = device.start(&product, &[])?;
+        let failures = device.tree(&product, &format!("control-{state}-{pid}.json"), pid)?;
+        device.stop(pid)?;
+        assert_eq!(failures, json!([]), "{action}");
+    }
+    device.delete()
 }

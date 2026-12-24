@@ -439,7 +439,8 @@ Use [both recording actions](packages/media/tests/record-control/app.contract).
 Run `exact build ios --sdk simulator` in the app directory. Record and stop
 once in the app to grant microphone access and clear the first take. A press
 without permission fails. Collect a control recording with the same Stop
-action. Recording while locked still needs verification on a signed phone.
+action. An `audioLevel()` reader can join a take in progress or follow the
+next press. Recording while locked still needs verification on a signed phone.
 
 #### Show a live recording level
 

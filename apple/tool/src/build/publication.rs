@@ -1,5 +1,6 @@
 //! The signed product and the decisions returned by its build.
 use super::*;
+use exact_apple_stamp::plist::Entitlements;
 use exact_session_host::{BuildInput, BuildRecord};
 
 pub(super) fn check_extensions(
@@ -399,14 +400,50 @@ pub fn outcome(product: &Product) -> Result<Outcome> {
     Ok(outcome)
 }
 
+type Extension = (
+    &'static str,
+    &'static str,
+    fn(&Entitlements) -> Entitlements,
+);
+const EXTENSIONS: [Extension; 2] = [
+    (
+        share_target::EXTENSION,
+        "share-entitlements.plist",
+        Entitlements::share_extension,
+    ),
+    (
+        widgets::EXTENSION,
+        "widgets-entitlements.plist",
+        Entitlements::widget_extension,
+    ),
+];
+
+pub(super) fn signing_inputs(
+    bundle: &Path,
+    app: &Entitlements,
+) -> Result<BTreeMap<PathBuf, Entitlements>> {
+    let mut extensions = BTreeMap::new();
+    for (path, name, derive) in EXTENSIONS {
+        let file = bundle.with_file_name(name);
+        if bundle.join(path).is_dir() {
+            let extension = derive(app);
+            fs::write(file, extension.plist(false))?;
+            extensions.insert(path.into(), extension);
+        } else if file.try_exists()? {
+            fs::remove_file(file)?;
+        }
+    }
+    Ok(extensions)
+}
+
 pub(super) fn signing_artifacts(outcome: &mut Outcome, product: &Product) -> Result<()> {
     let app = product.bundle.with_file_name("entitlements.plist");
     if app.exists() {
         outcome.artifacts.push(artifact(&app)?);
-        if product.bundle.join(share_target::EXTENSION).is_dir() {
-            outcome
-                .artifacts
-                .push(artifact(&app.with_file_name("share-entitlements.plist"))?);
+        for (path, name, _) in EXTENSIONS {
+            if product.bundle.join(path).is_dir() {
+                outcome.artifacts.push(artifact(&app.with_file_name(name))?);
+            }
         }
     }
     Ok(())
@@ -502,7 +539,7 @@ pub(super) fn record_product(
     bundle: PathBuf,
     executable: PathBuf,
     identifier: String,
-    device: Option<exact_apple_stamp::plist::Entitlements>,
+    device: Option<Entitlements>,
 ) -> Result<Product> {
     let record = bundle.with_file_name("product.json");
     let mut product = measure_product(out, bundle, executable, identifier)?;
@@ -523,10 +560,7 @@ pub(super) fn record_product(
         let nested_code =
             exact_apple_stamp::stamp::nested_code(&product.bundle).map_err(|e| e.message)?;
         fs::write(out.join("entitlements.plist"), entitlements.plist(false))?;
-        let mut extensions = share_target::signing_inputs(out, &entitlements)?;
-        if product.bundle.join(widgets::EXTENSION).is_dir() {
-            extensions.insert(widgets::EXTENSION.into(), entitlements.widget_extension());
-        }
+        let extensions = signing_inputs(&product.bundle, &entitlements)?;
         receipt["signing_inputs"] = serde_json::to_value(exact_apple_stamp::stamp::SigningInputs {
             extensions,
             entitlements,
@@ -671,7 +705,7 @@ pub(super) fn finalize_bundle(
     executable: PathBuf,
     identifier: String,
     plist: &str,
-    device: Option<exact_apple_stamp::plist::Entitlements>,
+    device: Option<Entitlements>,
     exported_hooks: &[String],
 ) -> Result<Product> {
     let exe = executable.display().to_string();
