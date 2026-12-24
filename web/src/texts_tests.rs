@@ -164,3 +164,26 @@ fn the_document_states_the_base_tables_language() {
         assert!(page.contains(missing), "{missing}: {page}");
     }
 }
+
+/// The short script of a request-rendered page has no way to load a table.
+#[test]
+fn a_request_rendered_page_asks_for_the_readers_language() {
+    let source = r#"routes nav:
+  home "/" render=request
+  about "/about" render=request
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "home":
+        text t("add")
+        link "About" href="/about"
+      if top(nav).name == "about":
+        text "About"
+"#;
+    let (_temp, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    install_tables(&request.app);
+    assert!(publish(&request).contains("fetch('/exact-texts/'"));
+}

@@ -127,6 +127,7 @@ pub(super) fn supports_deferred_regions(plan: &Plan) -> bool {
         && !crate::commands::browser(plan)
         // The scalar handoff cannot carry a language choice or a pending table.
         && !crate::commands::selected(plan).locale
+        && !crate::texts::loads(plan)
         && !crate::window_mode::enabled(plan)
         && plan.slots.iter().all(|s| s.owner.is_none() && !s.persist)
         && plan.slots.iter().enumerate().all(|(i, s)| {
