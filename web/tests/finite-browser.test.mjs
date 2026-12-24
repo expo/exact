@@ -235,11 +235,11 @@ test('navigation-only shells pass native input to the selected visit',async()=>{
   const covered=replaceOnce(original,'children.every(row=>row.inert===true)','false');
   expect(await press('covered',covered,{plain:true})).toEqual({hit:'panel-second',counts:['0']});
 
-  // Retain the shared launch and activation script so adoption fails. Collapsing duplicate keys leaves a stale button.
+  // Retain the shared launch and activation script so adoption fails. The published elements have no key; a claim that skips them leaves a stale button.
   const retained=replaceOnce(original,'launchScript.remove();','');
   const unadopted=replaceOnce(retained,'document.currentScript.remove();','');
-  const duplicate=replaceOnce(unadopted,'old.has(n.dataset.k)?Symbol():n.dataset.k','n.dataset.k');
-  expect(await press('adoption',duplicate)).toEqual({hit:'press-first',counts:['0','0']});
+  const stale=replaceOnce(unadopted,'if(old.get(node.dataset.k)===0)','if(!node.dataset.k||old.get(node.dataset.k)===0)');
+  expect(await press('adoption',stale)).toEqual({hit:'press-first',counts:['0','0']});
  }finally{await browser?.close();server?.stop();rmSync(temp,{recursive:true,force:true});}
 },120000);
 

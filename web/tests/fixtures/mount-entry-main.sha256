@@ -12,10 +12,11 @@
 # The auth page can swap the rows around a focused control when its session changes, so it leaves that control in place.
 # The root release page emits fixed GET URLs and evaluates independent gates once per update.
 # Development pages print why a turn was refused.
+# An element without a row leaves before the first row is placed.
 # The development provenance is read without `inputs_sha256`, which covers the encoded plan.
-d2bd3f6bc2c71618bdb79b19edc247b9c6a886bb0c241c507b0ef39fd62d7071  root-false
-275f25ee2fd577e2ebf078a59f792aeac6e47e79ef48a7a6f32393cff8e17320  root-true
-4e787c48f9113eec8669176c20db13047b6ba53e5934880e00ade2ddbc38d139  keyed-false
-669b31f81fbcfada530131b58bed6f16545b49d285aab6c2a9d1d8528ad5678b  keyed-true
-adc93e5b9bf626388b64f444cfe7be08159618ffe3bb35e06df3dd1e3137d92e  auth-false
-e0d02111d59d1a7da9f91124a62b0d69fc9496290b60f8dec3e3c41f0f0e4e5a  auth-true
+431b8e86e862fea1316cdc8fffb11110fb9ef005adaaca73794067a7efff0911  root-false
+dce3d545f8545e4c18bdafcf2e7d3ca60725c6bc30046cdb49f31bcfd6010081  root-true
+0d79a339821039c43ec05be79f4fb6213b27a9fdbfb8e874d2c796e4a52ce87e  keyed-false
+e58bafdf4ff065b3c8dbdc7dfc8ae3553b83232b6f6bd990107794d83d05f006  keyed-true
+098fada35285ab41078db4da846d27888cb0d685a147bd26eadf79184e8062c0  auth-false
+de8541161f3447b54a04e363c1ec8d0f83e3e1536518f6c88e79df50499a5180  auth-true

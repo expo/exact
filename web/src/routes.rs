@@ -866,7 +866,11 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         .split_once("r.exact=")
         .unwrap()
         .0;
-    let runtime = format!("{helper}{runtime}").replace("node.onclick=row.press||null;", "");
+    let mut runtime = format!("{helper}{runtime}").replace("node.onclick=row.press||null;", "");
+    // No visit of this page gives an element a tab index.
+    if crate::active::takes_focus(plan) {
+        crate::active::keep_focused_row(plan, &mut runtime)?;
+    }
     let runtime = crate::head::simple_patch(plan, &runtime, census)?;
     let view = crate::resource::children(plan, None, None, census)?;
     census.emitted_component_defs.clear();

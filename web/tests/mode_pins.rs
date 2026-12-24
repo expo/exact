@@ -168,11 +168,11 @@ fn window_modes_publish_engine_readings() {
                     }
                 }
                 if placement == "viewport" {
-                    let root = "component App\n";
+                    let root = "component App:\n";
                     assert_eq!(source.matches(root).count(), 1);
                     source = source.replacen(
                         root,
-                        "type Window = { width: number }\ncomponent App\n  resource viewport = exactViewport() as shape Window\n",
+                        "type Window = { width: number }\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n",
                         1,
                     );
                     source.push_str("      text `${viewport.width}`\n");
@@ -198,7 +198,7 @@ fn window_modes_publish_engine_readings() {
                 };
                 for index in 0..size - 1 - usize::from(scroll) {
                     let text = if index == 0 {
-                        "for(const node of old.values())node.remove();".into()
+                        "if(old.get(node.dataset.k)===0)old.set(node.dataset.k,node);else node.remove();".into()
                     } else {
                         index.to_string()
                     };
