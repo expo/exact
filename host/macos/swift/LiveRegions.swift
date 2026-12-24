@@ -29,7 +29,9 @@ import AppKit
     var candidates: Set<UInt32>
     if let previous, (revision?.header.whole ?? 0) == 0 {
       candidates = Set(previous.keys)
-      for row in revision?.roles ?? [] { candidates.insert(row.node) }
+      if let revision {
+        for row in revision.roles { candidates.insert(row.node) }
+      }
     } else {
       candidates = Set(scene.all)
     }
