@@ -894,6 +894,28 @@ pub(super) fn exercise_list_fixture(
     )
 }
 
+#[test]
+#[ignore = "builds a release mail window and selects rows through AppKit"]
+fn list_selection_on_appkit() {
+    let ws = workspace_root();
+    let out = ws.join("target/macos-list-selection");
+    let app = out.join("mail");
+    fs::create_dir_all(app.join("assets")).unwrap();
+    for path in ["app.json", "store.rs", "assets/sender.png"] {
+        fs::copy(ws.join("host/macos/tests/mail").join(path), app.join(path)).unwrap();
+    }
+    let source =
+        include_str!("app.contract").replace("virtualized=true", "virtualized=true, bind=checked");
+    fs::write(app.join("app.contract"), source).unwrap();
+    exercise_window(
+        &app,
+        &out,
+        "MailBench",
+        include_str!("ListSelectionWindow.swift"),
+        false,
+    );
+}
+
 fn exercise_mail(ibex: bool) {
     let ws = workspace_root();
     let out = std::env::var_os("EXACT_MAIL_OUT")
