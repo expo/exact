@@ -1097,9 +1097,8 @@ pub(crate) const PLAYER_EVENTS: [(EventKind, &str); 5] = [
     (EventKind::Durationchange, "handlers.event.durationchange"),
 ];
 
-pub(crate) fn player_event(event: EventKind) -> Option<&'static str> {
-    let row = PLAYER_EVENTS.iter().find(|row| row.0 == event)?;
-    Some(row.1)
+pub(crate) fn player_event(event: EventKind) -> bool {
+    PLAYER_EVENTS.iter().any(|row| row.0 == event)
 }
 
 /// Only a per-app UIKit archive can carry the foreground player.
@@ -1110,7 +1109,7 @@ pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
             .handlers
             .iter()
             .map(|id| plan.handler(id).event)
-            .all(|event| event == EventKind::Error || player_event(event).is_some())
+            .all(|event| event == EventKind::Error || player_event(event))
         && node_bindings(plan, node).all(|b| {
             b.kind != BindingKind::Prop
                 || match crate::vocab::PropId::from_wire(b.id) {
