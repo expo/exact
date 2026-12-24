@@ -173,14 +173,13 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
             assert!(links.contains(&format!("macTableActivation = {activation}")));
             assert!(links.contains(&format!("macTableTypeSelect = {type_select}")));
         }
-        let bridge = read("Bridge.h");
         for (flag, enabled) in [
             ("exact_mac_type_select", type_select),
             ("exact_popover_side", source == panel),
         ] {
             assert_eq!(args.iter().any(|arg| arg.contains(flag)), enabled, "{flag}");
             let define = format!("#define {}", flag.to_ascii_uppercase());
-            assert_eq!(bridge.contains(&define), enabled, "{flag}");
+            assert_eq!(read("Bridge.h").contains(&define), enabled, "{flag}");
         }
         let scene = read("Scene.h");
         if let Some((before, guarded)) = scene.split_once("#ifdef EXACT_MAC_TYPE_SELECT") {
