@@ -2584,6 +2584,7 @@ grow = [
   [218, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
   [109, "Native apps resolve fixed Forma colours in both appearances, update text and paint together and preserve sharp transitions in gradients with wide-colour stops."],
   [43, "Move blocks out of six engine and web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
+  [2, "The core's plan admission names the two new kinds of field default, none and the empty list."],
 ]
 
 [[piece]]
