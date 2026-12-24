@@ -45,7 +45,7 @@ pub(crate) struct Census {
     pub events_multiple: bool,
     pub(crate) list_windows: crate::list_window::Selection,
     pub(crate) activation_cache:
-        Option<std::rc::Rc<std::cell::RefCell<crate::activation_cache::ActivationCache>>>,
+        Option<std::sync::Arc<crate::activation_cache::SharedActivationCache>>,
     pub regions: Option<serde_json::Value>,
     pub split_regions: bool,
     pub(crate) tx_split: bool,
@@ -175,10 +175,6 @@ pub(crate) struct WorkerCensusDelta {
     row_label_scans: usize,
     #[cfg(test)]
     native_route_invariants: usize,
-    #[cfg(test)]
-    activation_cache_hits: usize,
-    #[cfg(test)]
-    activation_cache_misses: usize,
 }
 
 #[derive(Default)]
@@ -279,23 +275,17 @@ impl Census {
             mixed,
         );
         let sheet = &self.css_sheet;
-        let cache = self.activation_cache.is_some();
+        let shared_cache = self.activation_cache.as_ref();
         move |thread| {
             let mut local = inputs();
             local.css_sheet = sheet.for_thread(thread);
-            local.activation_cache = cache.then(Default::default);
+            local.activation_cache = shared_cache.cloned();
             local
         }
     }
 
     /// Extract the `Send` accumulated delta produced by a worker `Census`.
     pub(crate) fn into_worker_delta(self) -> WorkerCensusDelta {
-        #[cfg(test)]
-        let (activation_cache_hits, activation_cache_misses) =
-            self.activation_cache.as_ref().map_or((0, 0), |c| {
-                let c = c.borrow();
-                (c.hits, c.misses)
-            });
         WorkerCensusDelta {
             boots: self.boots,
             css_sheet: self.css_sheet,
@@ -319,10 +309,6 @@ impl Census {
             row_label_scans: self.publication_work.row_label_scans.get(),
             #[cfg(test)]
             native_route_invariants: self.publication_work.native_route_invariants.get(),
-            #[cfg(test)]
-            activation_cache_hits,
-            #[cfg(test)]
-            activation_cache_misses,
         }
     }
 
@@ -357,11 +343,6 @@ impl Census {
             work.native_route_invariants
                 .update(|n| n + other.native_route_invariants);
             work.row_label_scans.update(|n| n + other.row_label_scans);
-            if let Some(cache) = &self.activation_cache {
-                let mut cache = cache.borrow_mut();
-                cache.hits += other.activation_cache_hits;
-                cache.misses += other.activation_cache_misses;
-            }
         }
     }
 

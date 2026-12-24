@@ -40,7 +40,7 @@ struct ActivationOutput {
     view_helpers: crate::expr::Helpers,
     boot: crate::tx_lazy::Boot,
     row_helpers: String,
-    css_uses_delta: Vec<(usize, usize)>,
+    css_uses_delta: Vec<(std::sync::Arc<str>, usize)>,
     // Census deltas
     route_selectors: BTreeMap<(String, String), usize>,
     mode_css: BTreeMap<(String, usize), String>,
@@ -106,20 +106,35 @@ fn script_flags(facts: &Facts) -> ScriptFlags<&Cell<bool>> {
 #[derive(Default)]
 pub(crate) struct ActivationCache {
     entries: HashMap<ActivationInput, ActivationOutput>,
+    in_flight: std::collections::HashSet<ActivationInput>,
     #[cfg(test)]
     pub(crate) hits: usize,
     #[cfg(test)]
     pub(crate) misses: usize,
 }
 
+#[derive(Default)]
+pub(crate) struct SharedActivationCache {
+    state: std::sync::Mutex<ActivationCache>,
+    ready: std::sync::Condvar,
+}
+
+impl SharedActivationCache {
+    #[cfg(test)]
+    pub(crate) fn lock(&self) -> std::sync::LockResult<std::sync::MutexGuard<'_, ActivationCache>> {
+        self.state.lock()
+    }
+}
+
 impl ActivationCache {
     /// Whether `resource::script` can be safely memoized for this build mode.
     /// Development builds collect inspector and edit records while emitting the view.
     pub(crate) fn eligible(plan: &Plan, census: &Census) -> bool {
-        !census.development
+        let dev_ready = !census.development || census.inspector.is_some();
+        dev_ready
             && census.paint.is_none()
             && census.edit_scripts.is_none()
-            && census.sites.is_empty()
+            && (census.sites.is_empty() || census.inspector.is_some())
             && census.embed.is_none()
             && census.fragment.is_none()
             && plan.facts.cold_region.is_none()
@@ -168,23 +183,37 @@ impl ActivationCache {
     }
 
     pub(crate) fn run(plan: &Plan, page: &mut Page, census: &mut Census) -> Result<(), String> {
-        let Some(cache_rc) = Self::eligible(plan, census)
+        let can_cache = census.paint.is_none()
+            && census.edit_scripts.is_none()
+            && census.embed.is_none()
+            && census.fragment.is_none()
+            && plan.facts.cold_region.is_none();
+        let Some(cache_rc) = (can_cache && (Self::eligible(plan, census) || census.development))
             .then(|| census.activation_cache.clone())
             .flatten()
         else {
             return crate::resource::script(plan, page, census);
         };
         let key = Self::key(plan, page, census);
-        {
-            let cache = cache_rc.borrow();
-            if let Some(output) = cache.entries.get(&key) {
-                apply_output(plan, page, census, output);
-                #[cfg(test)]
-                {
-                    drop(cache);
-                    cache_rc.borrow_mut().hits += 1;
+        let eligible = Self::eligible(plan, census);
+        let mut claimed = false;
+        if eligible {
+            let mut cache = cache_rc.state.lock().unwrap();
+            loop {
+                if let Some(output) = cache.entries.get(&key) {
+                    apply_output(plan, page, census, output);
+                    #[cfg(test)]
+                    {
+                        cache.hits += 1;
+                    }
+                    return Ok(());
                 }
-                return Ok(());
+                if !cache.in_flight.contains(&key) {
+                    cache.in_flight.insert(key.clone());
+                    claimed = true;
+                    break;
+                }
+                cache = cache_rc.ready.wait(cache).unwrap();
             }
         }
         let prev_mode_css = census.mode_css.clone();
@@ -192,8 +221,8 @@ impl ActivationCache {
         let prev_css_uses = census.css_sheet.snapshot_uses();
         // The document's own materials are not the script's.
         let materials = plan.facts.materials.take();
-        crate::resource::script(plan, page, census)?;
-        if census.refusals.is_empty() {
+        let res = crate::resource::script(plan, page, census);
+        if res.is_ok() && census.refusals.is_empty() {
             let mut mode_css = BTreeMap::new();
             for (k, v) in &census.mode_css {
                 if prev_mode_css.get(k) != Some(v) {
@@ -227,15 +256,23 @@ impl ActivationCache {
                 materials: plan.facts.materials.borrow().clone(),
                 local_insets_fact: plan.facts.local_insets.get(),
             };
-            let mut cache = cache_rc.borrow_mut();
+            let mut cache = cache_rc.state.lock().unwrap();
             #[cfg(test)]
             {
                 cache.misses += 1;
             }
-            cache.entries.insert(key, output);
+            cache.entries.insert(key.clone(), output);
+            if claimed {
+                cache.in_flight.remove(&key);
+                cache_rc.ready.notify_all();
+            }
+        } else if claimed {
+            let mut cache = cache_rc.state.lock().unwrap();
+            cache.in_flight.remove(&key);
+            cache_rc.ready.notify_all();
         }
         plan.facts.materials.borrow_mut().extend(materials);
-        Ok(())
+        res
     }
 }
 
@@ -367,7 +404,7 @@ component App
 
         assert_eq!(c_on.publication_work.row_label_scans.get(), 1);
         assert_eq!(c_off.publication_work.row_label_scans.get(), 1);
-        let cache = c_on.activation_cache.as_ref().unwrap().borrow();
+        let cache = c_on.activation_cache.as_ref().unwrap().lock().unwrap();
         assert!(
             cache.hits >= 5,
             "6 concrete /docs/:slug pages with folded tx_constant_derives must hit ActivationCache (hits={}, misses={})",
@@ -391,6 +428,63 @@ component App
             ActivationCache::key(&p1, &page, &census),
             ActivationCache::key(&p2, &page, &census),
             "different folded constant derives must never share an ActivationCache entry"
+        );
+    }
+
+    #[test]
+    fn shared_activation_cache_deduplicates_across_parallel_threads() {
+        let src = r##"type Doc = { slug: string, title: string }
+fn allDocs() -> Doc[] = [1, 2, 3, 4, 5, 6, 7, 8].map(i => Doc(
+  slug=`doc-${i}`,
+  title=`Page ${i}`
+))
+routes nav
+  home "/" render=build
+  doc "/docs/:slug" render=build pages=allDocs().map(d => d.slug)
+  notfound render=build
+component App
+  state q = ""
+  derive docs = allDocs()
+  derive cur = top(nav)
+  derive active = cur.name == "doc" ? first(docs.filter(d => d.slug == cur.params.slug)) : none
+  action follow(u: string)
+    nav = go(nav, u)
+  action editQ(v: string)
+    q = v
+  view
+    column navigationKey=`${cur.id}` navigate=follow padding=16
+      input type="text" value=q input=editQ aria-label="Search" padding=8
+      if cur.name == "home"
+        for d in docs key=d.slug
+          link href=path("doc", d.slug) padding=8
+            text d.title
+      elif cur.name == "doc":
+        match active
+          case some(d)
+            column gap=8 padding=12
+              h1 d.title
+              text q
+          case none
+            text "Missing"
+      else
+        text "404"
+"##;
+        let (_dir, mut request) = crate::regressions_tests::fixture(src);
+        request.development = false;
+        let mut c_on = Census::default();
+        let on = prepare_recorded(&request, &mut c_on).unwrap();
+        let mut c_off = Census::default();
+        std::rc::Rc::get_mut(&mut c_off.publication_work)
+            .unwrap()
+            .disable_activation_cache = true;
+        let off = prepare_recorded(&request, &mut c_off).unwrap();
+        assert_eq!(on.files, off.files);
+        let cache = c_on.activation_cache.as_ref().unwrap().lock().unwrap();
+        assert!(
+            cache.misses <= 3 && cache.hits >= 7,
+            "shared single-flight ActivationCache must deduplicate identical /docs/:slug routes across workers (hits={}, misses={})",
+            cache.hits,
+            cache.misses
         );
     }
 }
