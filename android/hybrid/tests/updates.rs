@@ -62,6 +62,115 @@ fn only_the_apk_and_the_store_choose_a_release() {
     assert!(activity.contains(plan));
 }
 
+/// What the host must do once, and in this order.
+fn first_frame_fault(activity: &str, delivery: &str) -> Option<&'static str> {
+    let part = |source: &str, from: &str, to: &str| -> String {
+        let rest = source.split_once(from).map_or("", |(_, rest)| rest);
+        rest.split_once(to).map_or("", |(part, _)| part).to_owned()
+    };
+    let frame = part(
+        activity,
+        "private val splashExit = SplashExit(",
+        "\n    }\n",
+    );
+    let shown = part(delivery, "    fun shown() {\n", "\n    }\n");
+    let check = "attempt { UpdateDownload(app, session).run() }";
+    let once = "if (!shown.compareAndSet(false, true)) return\n";
+    let open = part(delivery, "ExactActivity.openRelease(", "\n}\n");
+    let link = open.find("if (start != \"/\") {");
+    if !frame.contains("releaseShown()") || delivery.matches("UpdateDownload(").count() != 1 {
+        return Some("the first frame starts the check");
+    }
+    if !shown.trim_start().starts_with(once) || !shown.contains(check) {
+        return Some("one check in each launch");
+    }
+    if link.is_none() || link > open.find("delivery.refuse(") {
+        return Some("a refused link is not a fault of the release");
+    }
+    None
+}
+
+#[test]
+fn the_first_frame_starts_one_check_and_a_link_drops_no_update() {
+    let activity = read("ExactActivity.kt");
+    let delivery = read("delivery/ExactDelivery.kt");
+    assert_eq!(first_frame_fault(&activity, &delivery), None);
+    let without = |source: &str, line: &str| {
+        assert!(source.contains(line), "{line}");
+        source.replacen(line, "", 1)
+    };
+    let no_frame = without(&activity, "        releaseShown()\n");
+    assert!(first_frame_fault(&no_frame, &delivery).is_some());
+    for line in [
+        "        if (!shown.compareAndSet(false, true)) return\n",
+        "                attempt { UpdateDownload(app, session).run() }\n",
+        "            if (start != \"/\") {\n",
+    ] {
+        let seeded = without(&delivery, line);
+        assert!(first_frame_fault(&activity, &seeded).is_some(), "{line}");
+    }
+}
+
+/// Runs `delivery.sh` as `build.sh` does, with `set` in place of what the build found.
+#[cfg(unix)]
+fn staged(set: &str) -> (String, String) {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("delivery.json"), "{}").unwrap();
+    let build = r#"set -eu
+app_dir=$1; stage=$1; nv_stage=$1; installed=0; play_input=; use_core=1
+allow_cleartext=0; has_open_url=0; world_game=; back_to_first_tab=0; has_fonts=0; has_tier2=0
+plan_queries="--has-images --has-pan --has-fonts --material-sp --tier2-text"
+echo "1 1 0 14,16 0 1" > "$stage/plan-flags"
+printf 'keyboard=1\nmin_sdk=29\nstaged_native_views=2\ntext_root=0\n' > "$stage/providers.meta"
+host_tool() { shift 4; sort "$1"; }
+"#;
+    let script = format!("{build}{set}\n. \"$2\"\ndelivery_assets\n");
+    let output = Command::new("/bin/sh")
+        .args(["-c", &script, "sh"])
+        .arg(app.path())
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/delivery.sh"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text = |bytes| String::from_utf8(bytes).unwrap();
+    (text(output.stdout), text(output.stderr))
+}
+
+#[cfg(unix)]
+#[test]
+fn the_build_hands_over_every_host_feature_it_links() {
+    let plain = "back-to-first-tab=0\ncleartext=0\nclipboard=1\nfonts=0\nfonts=0\nimages=1\n\
+                 keyboard=1\nmaterial-sp=14,16\nopen-url=0\ntier2-text=0\ntier2-text=0\nworld=\n";
+    assert_eq!(staged(""), (plain.into(), String::new()));
+    let (facts, _) = staged(
+        "has_fonts=1; has_tier2=1; back_to_first_tab=1; \
+         mkdir \"$stage/src\"; touch \"$stage/src/natural-orientation\"",
+    );
+    for fact in [
+        "fonts=1",
+        "tier2-text=1",
+        "back-to-first-tab=1",
+        "natural-orientation=1",
+    ] {
+        assert!(facts.lines().any(|line| line == fact), "{fact}: {facts}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_build_that_cannot_have_updates_says_why() {
+    for (set, reason) in [
+        ("installed=1", "this toolchain has no update library"),
+        ("play_input=/out", "a package for Google Play"),
+        ("use_core=0", "only a build with --core"),
+    ] {
+        let (facts, warning) = staged(set);
+        assert_eq!(facts, "", "{set}");
+        assert!(warning.contains("leaves out delivery.json"), "{warning}");
+        assert!(warning.contains(reason), "{warning}");
+    }
+}
+
 fn run(command: &mut Command, label: &str) -> std::process::Output {
     let output = command
         .output()

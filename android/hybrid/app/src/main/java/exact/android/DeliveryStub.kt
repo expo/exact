@@ -12,6 +12,7 @@ internal typealias ReleaseFiles = AssetManager
 
 internal inline fun ExactActivity.releaseFiles(): ReleaseFiles = assets
 
-internal inline fun ExactActivity.openRelease(open: (ReleaseFiles) -> Long): Long = open(assets)
+internal inline fun ExactActivity.openRelease(url: String, open: (ReleaseFiles, String) -> Long): Long =
+    open(assets, url)
 
 internal inline fun ExactActivity.releaseShown() {}

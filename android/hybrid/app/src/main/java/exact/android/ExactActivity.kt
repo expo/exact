@@ -231,14 +231,14 @@ class ExactActivity : MotionActivity() {
         )
 
         postBoot {
-            val h = openRelease { files ->
+            val h = openRelease(initialUrl) { files, url ->
                 val plan = files.open("app.plan").use { it.readBytes() }
                 if (owner.isClosed()) return@postBoot false
                 val sharedApp = urlApp(plan, appHost?.sharedAppHandle(plan))
                 appHandle = sharedApp
                 val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
                 ExactIbexBoot.createSessionHandle(
-                    this@ExactActivity, files, sharedApp, sidArg, primaryArg, rootedArg, initialUrl, savedNav,
+                    this@ExactActivity, files, sharedApp, sidArg, primaryArg, rootedArg, url, savedNav,
                     plan, keptBytes, initialWindow, measurer, waker,
                 )
             }

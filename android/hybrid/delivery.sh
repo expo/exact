@@ -5,6 +5,8 @@ has_delivery=0
 if [ -f "$app_dir/delivery.json" ]; then
     if [ "$installed" = 1 ]; then
         no_delivery="this toolchain has no update library. Build it from a source checkout"
+    elif [ -n "$play_input" ]; then
+        no_delivery="a package for Google Play cannot hold the update library yet"
     elif [ "$use_core" != 1 ]; then
         no_delivery="only a build with --core takes them"
     else
@@ -24,6 +26,8 @@ delivery_assets() {
     [ "$has_delivery" = 1 ] || return 0
     {
         printf 'cleartext=%s\nopen-url=%s\nworld=%s\n' "$allow_cleartext" "$has_open_url" "$world_game"
+        printf 'back-to-first-tab=%s\n' "$back_to_first_tab"
+        [ ! -f "$nv_stage/src/natural-orientation" ] || echo natural-orientation=1
         set -- $plan_queries --has-clipboard
         for answer in $(cat "$stage/plan-flags"); do
             name=${1#--}
@@ -31,6 +35,8 @@ delivery_assets() {
             [ "$name" = has-pan ] || printf '%s=%s\n' "${name#has-}" "$answer"
             shift
         done
+        # The build can add these to what the plan asked for.
+        printf 'fonts=%s\ntier2-text=%s\n' "$has_fonts" "$has_tier2"
         # The least API and the module count follow from the module sources.
         grep -v -e '^min_sdk=' -e '^staged_native_views=' -e '^text_root=' "$stage/providers.meta"
     } > "$stage/delivery.facts"

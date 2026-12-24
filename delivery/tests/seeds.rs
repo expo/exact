@@ -3,6 +3,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 const MAC_HOST_CASE: &str = "an_update_needing_an_unlinked_host_feature_is_refused_before_staging";
+const HOST_FILES_CASE: &str = "an_android_update_brings_the_files_its_features_need";
 
 const SEEDS: &[(&str, &str, &str)] = &[
     (
@@ -29,6 +30,11 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "seeded_admits_mac_update_without_host_list",
         MAC_HOST_CASE,
         "capability host.macos.v1 : ReleaseId",
+    ),
+    (
+        "seeded_admits_an_update_without_its_files",
+        HOST_FILES_CASE,
+        "without app.plan",
     ),
     (
         "seeded_prunes_fallback_blobs",
@@ -596,7 +602,7 @@ fn seeded_delivery_behavior() {
         match filter {
             Some(case) if case.starts_with("store::") => cargo.arg("--lib"),
             Some(case) if case.starts_with("host_session::") => cargo.args(["--test", "host"]),
-            Some(MAC_HOST_CASE) => cargo.args(["--test", "mac_host"]),
+            Some(MAC_HOST_CASE | HOST_FILES_CASE) => cargo.args(["--test", "mac_host"]),
             Some(
                 "blob_checkpoint_reads_large_multikey_trust_once"
                 | "clock_floor_raise_launches_without_reading_trust",

@@ -2,19 +2,19 @@
 
 use super::{check_platform_needed, verify, HashMap, HashSet, HybridTools, Path, Result};
 use crate::delivery::{apk_id, read, PLAN_FILES};
-pub(super) use crate::delivery::{ASSET as BOOTSTRAP, EMBEDDED};
+pub(crate) use crate::delivery::{ASSET as BOOTSTRAP, EMBEDDED};
 use exact_delivery::{encode_hex, Blob, DeliveryBootstrap, ANDROID_HOST, ANDROID_PLAN};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-pub(super) const LIB: &str = "lib/arm64-v8a/libexact_delivery.so";
-const APPLICATION: &str = "exact.android.ExactDeliveryApplication";
-const NATIVE: &str = "exact.android.DeliveryNative";
-const METHODS: [&str; 11] = [
+pub(crate) const LIB: &str = "lib/arm64-v8a/libexact_delivery.so";
+pub(crate) const APPLICATION: &str = "exact.android.ExactDeliveryApplication";
+pub(crate) const NATIVE: &str = "exact.android.DeliveryNative";
+pub(crate) const METHODS: [&str; 11] = [
     "activate", "blob", "boot", "crashed", "files", "healthy", "open", "refuse", "shown", "stage", "status",
 ];
 
-pub(super) struct Apk<'a> {
+pub(crate) struct Apk<'a> {
     pub expected: bool,
     pub allow_cleartext: bool,
     pub entries: &'a HashMap<&'a str, &'a [u8]>,
@@ -23,7 +23,7 @@ pub(super) struct Apk<'a> {
     pub tree: &'a str,
 }
 
-pub(super) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
+pub(crate) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
     let application = verify::attribute(apk.tree, "      E: application ", "name(0x01010003)");
     let runs = application
         .into_iter()
@@ -76,9 +76,9 @@ pub(super) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
     let linked = &bootstrap.linked_capabilities;
     reject_if!(!linked.contains(ANDROID_HOST) || !linked.contains(&plan) =>
         "{BOOTSTRAP} does not list the host features of the packaged plan; rebuild the APK");
-    let id = apk_id(apk.entries.iter().map(|(name, bytes)| (*name, *bytes)));
+    let id = apk_id(&bootstrap, apk.entries.iter().map(|(name, bytes)| (*name, *bytes)));
     reject_if!(bootstrap.embedded_bundle_id != Some(id) =>
-        "{BOOTSTRAP} does not identify the packaged files; rebuild the APK");
+        "{BOOTSTRAP} does not identify the packaged APK; rebuild it");
     if let Some(app) = apk.app_dir {
         let mut source = read(&app.join("delivery.json"))?;
         reject_if!(!source.linked_capabilities.is_subset(linked) =>
@@ -90,6 +90,3 @@ pub(super) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

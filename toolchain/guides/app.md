@@ -68,7 +68,7 @@ Omit credentials, query strings and fragments from the URL.
   a world, `openURL` or requests that start at launch. An installed
   toolchain has no update library: `exact build android` leaves the file
   out and warns, also with `--plan`. Add `--strict` to stop before
-  packaging.
+  packaging. A package for Google Play leaves the file out and warns too.
 
 ### Create a trust root
 
@@ -184,7 +184,8 @@ each blob at `blobs/<sha256>` in the directory that contains it.
 The signer and the installed app refuse a manifest without the list, and
 one that names something the installed APK lacks, for example `capability
 host.android.v1.video`. The app keeps its current release. Ship a new APK
-instead, or remove the feature from the update.
+instead, or remove the feature from the update. An app that has TypeScript in
+its APK also needs a new APK to remove the last of it.
 
 The app checks the origin once in each launch, after its first frame, and
 runs an update from the next launch. It returns to the last good release at

@@ -9,7 +9,7 @@
 //! `extractNativeLibs=false`, release-not-debuggable, no default cleartext traffic, cryptographic
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
-mod delivery;
+pub(crate) mod delivery;
 mod jni;
 use crate::build::linked_symbols;
 use crate::game::{self, check_platform_needed};

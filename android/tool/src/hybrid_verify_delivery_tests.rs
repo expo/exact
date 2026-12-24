@@ -1,8 +1,15 @@
-use super::*;
+use crate::delivery::apk_id;
 use crate::delivery_fixture::{app_with, key, now, signed_root, DAY};
+use crate::hybrid_verify::delivery::{
+    check, Apk, APPLICATION, BOOTSTRAP, EMBEDDED, LIB, METHODS, NATIVE,
+};
 use crate::hybrid_verify::{parse_verify_hybrid_args, verify_hybrid_with};
 use crate::hybrid_verify::{HybridExpectation, HybridVerifyOptions};
 use crate::hybrid_verify_tests::{build_zip, minimal_dex, minimal_plan_bytes, MockTools};
+use crate::Result;
+use exact_delivery::{encode_hex, Blob, DeliveryBootstrap, ANDROID_HOST, ANDROID_PLAN};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashSet};
 
 const PLAN: &[u8] = b"plan";
 
@@ -27,15 +34,13 @@ impl Built {
         let plan = format!("{ANDROID_PLAN}{}", encode_hex(blob(PLAN).sha256));
         bootstrap["linked_capabilities"] = serde_json::json!([ANDROID_HOST, plan]);
         let embedded = BTreeMap::from([("app.plan", blob(PLAN)), ("app.ibc", blob(b"code"))]);
-        let mut entries = BTreeMap::from([
+        let entries = [
             ("assets/app.plan", PLAN.to_vec()),
             ("assets/app.ibc", b"code".to_vec()),
+            (BOOTSTRAP, bootstrap.to_string().into_bytes()),
             (EMBEDDED, serde_json::to_vec(&embedded).unwrap()),
             (LIB, b"library".to_vec()),
-        ]);
-        let files = entries.iter().map(|(name, bytes)| (*name, &**bytes));
-        bootstrap["embedded_bundle_id"] = apk_id(files).into();
-        entries.insert(BOOTSTRAP, bootstrap.to_string().into_bytes());
+        ];
         let exports = METHODS.map(|m| format!("Java_exact_android_DeliveryNative_{m} T 0 1\n"));
         let mut tools = MockTools::plain("com.example", false);
         tools = tools.with_android_exports(&exports.concat());
@@ -45,14 +50,25 @@ impl Built {
                 "E: application (line=2)\n        A: http://schemas.android.com/apk/res/android:name(0x01010003)=\"{APPLICATION}\"\n"
             ),
         );
-        let entries = entries.into_iter().map(|(n, bytes)| (n.to_owned(), bytes));
-        Self {
+        let mut built = Self {
             app,
-            entries: entries.collect(),
+            entries: entries.map(|(n, bytes)| (n.to_owned(), bytes)).into(),
             dex: [NATIVE, APPLICATION].map(str::to_owned).into(),
             tools,
             cleartext: false,
-        }
+        };
+        built.identify();
+        built
+    }
+
+    /// Writes the identity of the APK as it is now.
+    fn identify(&mut self) {
+        let mut bootstrap: DeliveryBootstrap =
+            serde_json::from_slice(&self.entries[BOOTSTRAP]).unwrap();
+        let files = self.entries.iter().map(|(n, bytes)| (&**n, &**bytes));
+        bootstrap.embedded_bundle_id = Some(apk_id(&bootstrap, files));
+        let bootstrap = serde_json::to_vec(&bootstrap).unwrap();
+        self.entries.insert(BOOTSTRAP.into(), bootstrap);
     }
 
     fn check(&self, expected: bool) -> Result<()> {
@@ -73,6 +89,7 @@ impl Built {
         let text = String::from_utf8(entry.clone()).unwrap();
         assert!(text.contains(from), "{text}");
         *entry = text.replace(from, to).into_bytes();
+        self.identify();
     }
 }
 
@@ -89,7 +106,7 @@ fn an_apk_with_signed_updates_needs_every_part_of_them() {
         refused(&|apk| drop(apk.entries.remove(name)), name);
     }
     for class in [NATIVE, APPLICATION] {
-        refused(&|apk| drop(apk.dex.remove(class)), class);
+        refused(&|apk| apk.dex.retain(|name| name != class), class);
     }
     refused(
         &|apk| apk.tools.tree = MockTools::plain("com.example", false).tree,
@@ -104,7 +121,11 @@ fn an_apk_with_signed_updates_needs_every_part_of_them() {
         "expected",
     );
     refused(
-        &|apk| apk.tools.android_needed.push_str("(NEEDED) Shared library: [libc++_shared.so]\n"),
+        &|apk| {
+            apk.tools
+                .android_needed
+                .push_str("(NEEDED) Shared library: [libc++_shared.so]\n")
+        },
         "libc++_shared.so",
     );
 }
@@ -122,11 +143,19 @@ fn the_packaged_lists_describe_the_packaged_plan() {
     let mut built = Built::new();
     built.change(BOOTSTRAP, "host.android.v1.plan:", "host.android.v1.plan:0");
     let error = built.check(true).unwrap_err();
-    assert!(error.contains("host features of the packaged plan"), "{error}");
+    assert!(
+        error.contains("host features of the packaged plan"),
+        "{error}"
+    );
     let mut built = Built::new();
-    built.entries.insert(LIB.into(), b"another library".to_vec());
+    built
+        .entries
+        .insert(LIB.into(), b"another library".to_vec());
     let error = built.check(true).unwrap_err();
-    assert!(error.contains("does not identify the packaged files"), "{error}");
+    assert!(
+        error.contains("does not identify the packaged APK"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -149,7 +178,11 @@ fn the_packaged_bootstrap_is_the_apps_own() {
 #[test]
 fn a_release_takes_updates_over_https_from_a_signed_root() {
     let mut built = Built::new();
-    built.change(BOOTSTRAP, "https://updates.example", "http://127.0.0.1:8787");
+    built.change(
+        BOOTSTRAP,
+        "https://updates.example",
+        "http://127.0.0.1:8787",
+    );
     let error = built.check(true).unwrap_err();
     assert!(error.contains("use https"), "{error}");
     built.cleartext = true;

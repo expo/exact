@@ -88,12 +88,6 @@ struct Staged {
     dir: tempfile::TempDir,
 }
 
-const RELEASE: &str = r#"{
-    "target": "android",
-    "surface": {"artifact_kind": "main-executable", "artifact_id": "main", "entries": [], "surface_digest": ""},
-    "grants": [],
-    "implementations": {"vendor/camera": "0123"}
-}"#;
 const FACTS: &str = "cleartext=0\nopen-url=0\nworld=\nimages=1\nvideo=0\nmaterial-sp=14,16\n";
 
 impl Staged {
@@ -105,10 +99,11 @@ impl Staged {
             ("assets/app.ibc", "code"),
             ("assets/exact-origin.txt", "not from the plan"),
             ("assets/app_assets/art/logo.png", "logo"),
-            ("assets/ExactModules.json", RELEASE),
             ("dex/classes.dex", "dex"),
             ("lib/arm64-v8a/libexact_android.so", "library"),
             ("modules/AndroidManifest.xml", "manifest"),
+            ("modules/calls.kt", "calls"),
+            ("modules/resources.zip", "not listed"),
         ] {
             let path = dir.path().join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -169,8 +164,8 @@ fn a_hybrid_apk_gets_the_digests_of_its_plan_files_and_the_features_it_links() {
         exact_delivery::DeliveryBootstrap::parse_for_launch(&staged.read("delivery.json")).unwrap();
     let linked: Vec<_> = bootstrap.linked_capabilities.iter().collect();
     let short = |bytes| digest(bytes)[..16].to_owned();
-    let modules: exact_module_schema::local::Release = serde_json::from_str(RELEASE).unwrap();
-    let mut expected = vec![
+    let calls = format!("calls.kt {}\n", short(b"calls"));
+    let expected = [
         "host.android.v1".into(),
         format!(
             "host.android.v1.file:assets/art/logo.png#{}",
@@ -179,9 +174,9 @@ fn a_hybrid_apk_gets_the_digests_of_its_plan_files_and_the_features_it_links() {
         "host.android.v1.images".into(),
         format!("host.android.v1.manifest:{}", short(b"manifest")),
         "host.android.v1.material-sp:14,16".into(),
+        format!("host.android.v1.modules:{}", short(calls.as_bytes())),
         format!("host.android.v1.plan:{}", digest(b"plan")),
     ];
-    expected.splice(0..0, modules.delivery_capabilities());
     assert_eq!(linked, expected.iter().collect::<Vec<_>>());
 }
 
@@ -207,6 +202,8 @@ fn a_change_to_any_file_makes_another_apk() {
         assert_ne!(next, last, "{name}");
         last = next;
     }
+    staged.set("targets_seq_floor", 4.into());
+    assert_ne!(id(), last, "delivery.json");
 }
 
 #[test]
@@ -246,15 +243,13 @@ fn a_hybrid_build_refuses_by_name_what_an_update_cannot_serve() {
 
 #[test]
 fn a_hybrid_build_refuses_host_features_the_author_declares() {
-    for name in ["host.android.v1.video", "exact.module.v1.0123"] {
-        let staged = Staged::new();
-        staged.set("linked_capabilities", serde_json::json!([name]));
-        let error = staged.stage(FACTS).unwrap_err();
-        assert!(
-            error.contains("cannot declare host capabilities"),
-            "{name}: {error}"
-        );
-    }
+    let staged = Staged::new();
+    staged.set("linked_capabilities", serde_json::json!(["host.android.v1.video"]));
+    let error = staged.stage(FACTS).unwrap_err();
+    assert!(
+        error.contains("cannot declare host capabilities"),
+        "{error}"
+    );
 }
 
 #[test]

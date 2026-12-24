@@ -30,7 +30,9 @@ internal class PriorExit(val boot: Long, val crashed: Long) {
                 for (exit in exits) {
                     val name = String(exit.processStateSummary ?: continue).split(' ')
                     if (name.size != 3 || name[0] != LAUNCH) continue
-                    return of(name[1].toLong(), exit.timestamp - name[2].toLong(), exit.reason, exit.status)
+                    val boot = name[1].toLongOrNull() ?: continue
+                    val started = name[2].toLongOrNull() ?: continue
+                    return of(boot, exit.timestamp - started, exit.reason, exit.status)
                 }
             }
             return PriorExit(0, -1)

@@ -63,6 +63,8 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
     /** Names the launch of the update that runs. 0 for the embedded release. */
     private var boot = 0L
     private val shown = AtomicBoolean()
+    /** A window runs this release, so no other window can replace it. */
+    private var opened = false
     private var appHandle = 0L
 
     val files = ReleaseFiles(app.assets).apply { update = work.submit(Callable { launch() }) }
@@ -103,13 +105,18 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
         return null
     }
 
+    @Synchronized
+    fun opened() {
+        opened = true
+    }
+
     /**
      * Drops an update that could not open a session. False if the embedded release failed, or
-     * if another window already shows this release.
+     * if another window already runs this release.
      */
     @Synchronized
     fun refuse(failure: Exception?): Boolean {
-        if (shown.get() || files.update.get() == null) return false
+        if (opened || files.update.get() == null) return false
         Log.w(TAG, "The app refused the update: ${failure?.message}")
         // Another window can hold the refused app, so its native object stays.
         appHandle = 0L
@@ -178,27 +185,38 @@ internal fun ExactActivity.releaseFiles(): ReleaseFiles = delivery.files
 internal fun ExactActivity.releaseShown() = delivery.shown()
 
 /**
- * Opens a session from the selected release. An update that cannot open one is dropped, and
- * the release before it opens in the same launch.
+ * Opens a session from the selected release at [url]. An update that cannot open one is
+ * dropped, and the release before it opens in the same launch.
  */
-internal inline fun ExactActivity.openRelease(open: (ReleaseFiles) -> Long): Long {
+internal inline fun ExactActivity.openRelease(url: String, open: (ReleaseFiles, String) -> Long): Long {
     val delivery = (application as ExactDeliveryApplication).delivery
     // Windows open in turn: a second one must not pair its plan with a release dropped meanwhile.
     synchronized(delivery) {
+        var start = url
         while (true) {
             val refusal = try {
-                val session = open(delivery.files)
-                if (session != 0L) return session
+                val session = open(delivery.files, start)
+                if (session != 0L) {
+                    delivery.opened()
+                    return session
+                }
                 null
             } catch (failure: IOException) {
                 failure
             } catch (failure: IllegalStateException) {
                 failure
             }
+            if (start != "/") {
+                // Another app can choose the URL, so its refusal says nothing about the release.
+                Log.w(ExactDelivery.TAG, "Opening the app without its link: ${refusal?.message}")
+                start = "/"
+                continue
+            }
             if (!delivery.refuse(refusal)) {
                 if (refusal != null) throw refusal
                 return 0L
             }
+            start = url
         }
     }
 }
