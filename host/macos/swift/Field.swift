@@ -162,6 +162,7 @@ extension NSTextField {
   var edges: NSEdgeInsets { get set }
   var pendingAlignment: NSTextAlignment? { get set }
   var placeholderCache: MacPlaceholderCache? { get set }
+  var linePadding: CGFloat? { get set }
 }
 
 extension MacInsetCell {
@@ -184,6 +185,30 @@ extension MacInsetCell {
     if alignment != pendingAlignment { alignment = pendingAlignment }
   }
 
+  // AppKit sizes the editor of a bare field without this padding, so the end of a long line
+  // and its caret would lie outside the editor.
+  func removeLinePadding(of editor: NSText) {
+    guard !isBezeled, !isBordered, let container = (editor as? NSTextView)?.textContainer
+    else { return }
+    if linePadding == nil { linePadding = container.lineFragmentPadding }
+    container.lineFragmentPadding = 0
+  }
+
+  func restoreLinePadding(of editor: NSText) {
+    guard let linePadding else { return }
+    (editor as? NSTextView)?.textContainer?.lineFragmentPadding = linePadding
+    self.linePadding = nil
+  }
+
+  // The still text has the same padding. Let it start where the editor's text does.
+  func stillFrame(_ rect: NSRect, in view: NSView) -> NSRect {
+    guard !isBezeled, !isBordered else { return rect }
+    let side = view.alignmentRectInsets
+    return NSRect(
+      x: rect.minX - side.left, y: rect.minY, width: rect.width + side.left + side.right,
+      height: rect.height)
+  }
+
   // Bordered cells ask for drawingRect when installing the shared editor.
   // A bare cell uses the supplied frame directly, including for the first click.
   func editorFrame(_ rect: NSRect) -> NSRect {
@@ -200,11 +225,8 @@ extension MacInsetCell {
     let height = cellSize(forBounds: NSRect(x: 0, y: 0, width: max(1, box.width), height: 1000))
       .height
     let y = ((box.midY - height / 2) * scale).rounded() / scale
-    // AppKit starts the text inside the cell, still or edited, by its alignment insets.
-    let side = controlView?.alignmentRectInsets ?? NSEdgeInsets()
     return NSRect(
-      x: box.minX - side.left, y: max(box.minY, y), width: box.width + side.left + side.right,
-      height: min(height, box.height))
+      x: box.minX, y: max(box.minY, y), width: box.width, height: min(height, box.height))
   }
 }
 

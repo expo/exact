@@ -301,6 +301,8 @@ for method in ["unmark", "cancel", "blur"] {
 for (field, side) in [
   (secure, .right), (secure, .left), (plain, .right), (plain, .center), (plain, .left),
 ] as [(NSTextField, NSTextAlignment)] {
+  window.contentView!.addSubview(field)
+  field.frame = frame
   precondition(window.makeFirstResponder(other))
   field.alignment = side
   field.isBezeled = false
@@ -311,6 +313,10 @@ for (field, side) in [
   let cell = field.cell as! any MacInsetCell
   cell.edges = NSEdgeInsets(top: 4, left: 33, bottom: 4, right: 11)
   let still = firstInk(field)
+  let native = (window.fieldEditor(true, for: field) as! NSTextView).textContainer!
+  defer {
+    precondition(window.makeFirstResponder(other) && native.lineFragmentPadding > 0, "kept padding")
+  }
   precondition(window.makeFirstResponder(field))
   field.layoutSubtreeIfNeeded()
   let editor = field.currentEditor() as! NSTextView
@@ -323,6 +329,7 @@ for (field, side) in [
 }
 
 // An edit can reveal another control alongside the field.
+precondition(window.makeFirstResponder(plain))
 let bare = plain.activeEditor!
 (plain.cell as! SceneTextFieldCell).edges = NSEdgeInsets()
 plain.setFrameSize(NSSize(width: 140, height: 24))
