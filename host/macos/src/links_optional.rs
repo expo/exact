@@ -760,8 +760,11 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
     let menus = selected.native_hints && selected.has_menu_host();
     swift_sources!(swift; menus && selected.ordered_keys && selected.focus_events && selected.shortcuts => [r#"final class AppMenuBar: NSMenu {
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    if let window = (event.window ?? NSApp.keyWindow) as? ExactWindow,
-      let host = window.sessionView, host.isWindowKey, holdFocusEquivalent(host, event)
+    let delegate = NSApp.delegate as? ExactMacAppDelegate
+    let controller = delegate?.mainMenuControllerStorage as? MacMainMenuController
+    if let host = MainActor.assumeIsolated({ controller?.activeHost?.host }),
+      host.isWindowKey, event.window == nil || event.window === host.window,
+      holdFocusEquivalent(host, event)
     {
       return true
     }

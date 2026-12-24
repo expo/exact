@@ -170,7 +170,7 @@ struct MacProjectedMenuItem: Equatable {
 /// The delegate owns one menu bar. Only the key session can dispatch its commands.
 @MainActor
 final class MacMainMenuController: NSObject {
-  private weak var activeHost: MacMenuHost?
+  private(set) weak var activeHost: MacMenuHost?
   private weak var bar: NSMenu?
   private let standard = MacStandardMenus()
   private var deactivating = false
