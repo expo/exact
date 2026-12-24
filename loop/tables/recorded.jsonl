@@ -1592,3 +1592,5 @@
 {"command":"cargo test -p exact-windows --features files,sheet,player,chat,local-chat --bin exact-sheet hourly_ -- --test-threads=2","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-windows --features files,sheet,player,chat,local-chat --bin exact-sheet -- --test-threads=2 --skip hourly_","seconds":1.698,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-linux --lib --features notifications providers::portal_tests","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-linux --lib --test answers --test keyboard --test native --test pictures --test pixels --test pointer --test regressions --test remote --test session --test split --test typing","seconds":3.375,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-linux --test desktop","seconds":2.512,"build_seconds":0.0,"evidence":"apportioned"}
