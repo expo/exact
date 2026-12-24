@@ -298,15 +298,16 @@ fn split_read_follows_painted_clickable_and_accessible_columns() {
     assert_eq!(d.host.url(), "/item");
 }
 
-#[test]
-fn a_split_button_distinguishes_window_menus_from_visit_zero() {
-    let menu = r#"      column id="menu" popover="auto" role="menu" position="absolute" width=140:
+const MENU: &str = r#"      column id="menu" popover="auto" role="menu" position="absolute" width=140:
         button "Choice" role="menuitem" popovertarget="menu" popovertargetaction="hide" testId="choice" width="100%" height=44
 "#;
+
+#[test]
+fn a_split_button_distinguishes_window_menus_from_visit_zero() {
     for (before, visible) in [("component Shortcuts:", true), ("component Inbox:", false)] {
         let source = include_str!("../split.contract")
             .replace("press=add width", r#"popovertarget="menu" width"#)
-            .replace(before, &format!("{menu}{before}"));
+            .replace(before, &format!("{MENU}{before}"));
         let mut d = Driver::launch(&source, "/", 720);
         let choice = d.host.find("choice").unwrap();
         let shown = |d: &Driver| {
@@ -325,6 +326,20 @@ fn a_split_button_distinguishes_window_menus_from_visit_zero() {
             assert!(!shown(&d));
         }
     }
+}
+
+#[test]
+fn choosing_an_item_closes_a_menu_whose_column_has_folded() {
+    let source = include_str!("../split.contract")
+        .replace("press=add width", r#"popovertarget="menu" width"#)
+        .replace("component Message:", &format!("{MENU}component Message:"));
+    let mut d = Driver::folded(&source);
+    d.tap("add");
+    d.fold(true);
+    let choice = d.host.find("choice").unwrap();
+    d.tap("choice");
+    let controls = &d.host.presented().unwrap().controls;
+    assert!(controls.iter().all(|c| c.node != choice));
 }
 
 pub(super) fn break_split_index(plan: &mut exact_plan::Plan) {
