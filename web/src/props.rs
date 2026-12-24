@@ -534,22 +534,13 @@ pub(crate) fn omitted(id: PropId, value: &str) -> bool {
         _ => false,
     }
 }
-// Compare with the last request, since user scrolling changes the DOM value.
-pub(crate) const SCROLL_OFFSETS: &str = r#"
-function scrollOffsets(node,attrs,adopting){
-  const isDoc=node.hasAttribute('data-exact-scroll-document');
-  const target=isDoc?(document.scrollingElement||document.documentElement):node;
-  for(const axis of ['scrollLeft','scrollTop']){
-    const value=attrs[axis];
-    if(value===undefined||node._offsets?.[axis]===value)continue;
-    (node._offsets??={})[axis]=value;
-    if(isDoc&&(adopting||node.closest('[inert],[hidden]')))continue;
-    if(node.isConnected){
-      if(target[axis]!==value)target[axis]=value;
-    }else queueMicrotask(()=>{if(node.isConnected&&node._offsets[axis]===value&&(!isDoc||!node.closest('[inert],[hidden]')))target[axis]=value;});
-  }
+/// Compare with the last request, since user scrolling changes the DOM value. The browser places
+/// a page that it reloads or opens at a part, also when the first patch meets the printed box
+/// without an adoption, and a covered page moves no window.
+pub(crate) fn scroll_offsets(plan: &Plan) -> String {
+    let source = concat!("\n", include_str!("scroll-offsets.js"));
+    crate::page_scroll::select(plan, "page", source)
 }
-"#;
 
 pub(crate) fn offsets(plan: &Plan) -> bool {
     use crate::grouped::is_prop;
