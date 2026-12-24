@@ -1321,12 +1321,22 @@ fn seeded_stateless_profile_is_part_of_the_artifact() {
         .unwrap()
         .with_fixed_now_ms(1234);
     assert_eq!(call(&mut fresh, &allowed).unwrap(), granted);
-    for mode in [ExecutionMode::StatefulActor, ExecutionMode::BuildBake] {
+    for mode in [
+        ExecutionMode::StatelessCall,
+        ExecutionMode::StatefulActor,
+        ExecutionMode::BuildBake,
+        ExecutionMode::DrivenVerify,
+    ] {
         let mut actor = IbexActorRuntime::new(EngineConfig::default(), 1, mode, []).unwrap();
-        let err = actor
-            .call_turn(&actor.instance(), &failed, "run", &[], None)
-            .unwrap_err();
-        assert!(matches!(err, RuntimeFault::InvalidBytecode { .. }), "{err}");
+        let result = actor.call_turn(&actor.instance(), &failed, "run", &[], None);
+        let err = result.unwrap_err();
+        match (&err, mode) {
+            (RuntimeFault::RuntimeError { detail, .. }, ExecutionMode::StatelessCall)
+                if detail.contains("initialized") => {}
+            (RuntimeFault::InvalidBytecode { detail }, mode)
+                if mode != ExecutionMode::StatelessCall && detail.contains("stateless Ibex") => {}
+            _ => panic!("{mode:?}: {err}"),
+        }
     }
     for weak in [
         EngineConfig {

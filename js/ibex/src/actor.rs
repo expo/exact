@@ -491,7 +491,7 @@ impl IbexActorRuntime {
             });
         }
         let engine = self.engine.as_mut().unwrap();
-        if self.mode == ExecutionMode::BuildBake {
+        if self.mode != ExecutionMode::StatelessCall {
             crate::check_profile(&module.bytes, None)?;
         }
         let outcome = engine.call_stateless(module, export, args, signature)?;
