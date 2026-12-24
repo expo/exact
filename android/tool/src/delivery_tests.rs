@@ -244,7 +244,10 @@ fn a_hybrid_build_refuses_by_name_what_an_update_cannot_serve() {
 #[test]
 fn a_hybrid_build_refuses_host_features_the_author_declares() {
     let staged = Staged::new();
-    staged.set("linked_capabilities", serde_json::json!(["host.android.v1.video"]));
+    staged.set(
+        "linked_capabilities",
+        serde_json::json!(["host.android.v1.video"]),
+    );
     let error = staged.stage(FACTS).unwrap_err();
     assert!(
         error.contains("cannot declare host capabilities"),
