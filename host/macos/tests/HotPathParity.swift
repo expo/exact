@@ -228,6 +228,7 @@ final class Snapshot {
   var entries: [ExactSceneEntry] = []
   var transforms: [UInt32: ExactSceneTransform] = [:]
   var shadows = Set<UInt32>()
+  var accentButton: UInt32?
   var wire = shadowWire
   var header = ExactSceneHeader()
   var nodes: [UInt32: ExactSceneNode] = [:]
@@ -424,7 +425,7 @@ final class Snapshot {
 let macosHasScroll = true
 let macosHasRouter = false
 let macosHasDialogs = true
-func appOpenDialogsCount(_ host: SessionView) -> Int { 0 }
+func appHasDialogSurfaces(_ host: SessionView) -> Bool { false }
 let macosHasTestIdentifiers = false
 let macosHasHeading = true
 let macosHasMaterial = false
@@ -547,7 +548,7 @@ struct MacEditorIdle { mutating func activity() {} }
 struct MacScrollGeometry { func schedule(_ h: SessionView, node: UInt32) {} }
 final class MacRowImages { var active = false }
 
-class MacChoiceBox: SceneBoxView {}
+typealias MacInterestControl = SceneBoxView
 final class AppSceneControl: SceneControlView {}
 
 final class SceneTextView: SceneIdentifiedView, MacAccessibilityLeaf {
@@ -808,7 +809,6 @@ func macWhitespaceIsNowrap(_ w: UInt32) -> Bool { false }
 ) -> Bool { v is SceneScrollView }
 func appContextTarget(_ s: Snapshot, _ n: ExactSceneNode) -> Bool { false }
 func macHasMaterial(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
-func macButtonFaceSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacButtonFaceSpec? { nil }
 func applyAppMaterialOnBox(
   _ b: SceneBoxView, _ id: UInt32, _ s: Snapshot, _ h: SessionView, closed: Bool
 ) {}
