@@ -367,6 +367,40 @@ fn file_picker_links_cancellation_only_for_file_listeners_or_reload() {
 }
 
 #[test]
+fn a_line_gap_links_only_for_an_app_with_its_own_fonts_or_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    for (style, named) in [
+        (r#"font-style="italic""#, false),
+        (r#"font-family="ui-serif""#, false),
+        (r#"font-family="Georgia, serif""#, true),
+    ] {
+        let source = format!("component App:\n  view:\n    text \"Title\" {style}\n");
+        let app = contract::compile(&source).unwrap();
+        for reload in [false, true] {
+            let mut sources = Vec::new();
+            let mut hooks = swift_link::select_opt_in_hosts(
+                &app,
+                dir.path(),
+                false,
+                reload,
+                false,
+                &mut sources,
+                &Selected::of(&BuildAction::Link),
+            )
+            .unwrap();
+            let links = |name: &str| sources.iter().any(|s| s.ends_with(name));
+            assert!(links("fonts/FontsHost.swift"));
+            assert_eq!(links("fonts/NormalLine.swift"), reload || named, "{style}");
+            (hooks.worker_engine, hooks.typography) = (true, true);
+            let mut swift = String::new();
+            hooks.emit(&mut swift);
+            let worker = swift.contains("func workerNormalLine");
+            assert_eq!(worker, reload || named, "{style}");
+        }
+    }
+}
+
+#[test]
 fn only_computed_after_selects_the_delay_reader() {
     for simulator in [false, true] {
         assert!(archive_recipes(simulator)
@@ -450,6 +484,10 @@ fn only_a_fixed_literal_uses_the_text_session() {
         assert!(archive.ends_with(format!("libexact_apple_{expected}.a")));
         assert_eq!(registry.contains(OPENS), expected == "session");
         assert_eq!(registry.contains("fixedTextRoot"), expected == "session");
+        assert_eq!(
+            registry.contains("FixedTextPublication"),
+            expected == "session"
+        );
     }
 }
 
@@ -740,9 +778,9 @@ fn grouped_reorder_links_focus_and_row_lookup_only_for_a_bound_list() {
 #[test]
 fn field_defaults_select_a_per_app_reader_outside_the_shared_catalogue() {
     for simulator in [false, true] {
-        assert!(archive_recipes(simulator)
+        assert!(archive_recipes(simulator).iter().all(|args| args
             .iter()
-            .all(|args| args.iter().any(|s| s.contains("exact_no_field_defaults"))));
+            .any(|s| s.contains("exact_no_field_defaults") && s.contains("exact_no_functions"))));
     }
     let plan = contract::compile_path(&crate::root().join("apps/notes/app.contract")).unwrap();
     for development in [false, true] {

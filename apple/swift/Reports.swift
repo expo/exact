@@ -144,6 +144,7 @@ extension SessionView: UIScrollViewDelegate {
   func scrollViewWillBeginDragging(_ scroll: UIScrollView) {
     let id = UInt32(clamping: scroll.tag)
     guard views[id] === scroll else { return }
+    interruptEndReveal(scroll)
     beginSnapDrag(self, scroll)
     (scroll as? CompletionScroll)?.requestedAnimation = false
     reports.scrollingToTop.remove(id)
@@ -177,6 +178,7 @@ extension SessionView: UIScrollViewDelegate {
   func scrollViewShouldScrollToTop(_ scroll: UIScrollView) -> Bool {
     let id = UInt32(clamping: scroll.tag)
     guard views[id] === scroll else { return false }
+    interruptEndReveal(scroll)
     if scroll.contentOffset.y + scroll.adjustedContentInset.top > 0 {
       reports.scrollingToTop.insert(id)
     }
@@ -237,7 +239,10 @@ extension SessionView: UIScrollViewDelegate {
     _ scroll: UIScrollView, allowQuiet: Bool, interactive: Bool, ending: Bool = false
   ) {
     let id = UInt32(clamping: scroll.tag)
-    let active = interactive || (!ending && (scroll as? CompletionScroll)?.animatingOffset == true)
+    let active =
+      interactive
+      || (!ending
+        && (endRevealActive(scroll) || (scroll as? CompletionScroll)?.animatingOffset == true))
     // Flush the prior jump before a new gesture. The flush can replace the snapshot.
     if active && reports.pending[id]?.completed == true && views[id] === scroll {
       flushReports(finishedOnly: true)
@@ -429,3 +434,5 @@ private func resumeListPlacementsHook(_: some UIView, _: UIScrollView) {}
 private func beginSnapDrag(_: some UIView, _: UIScrollView) {}
 
 private func moveIntersections(_: some UIView, _: UInt32?) {}
+private func endRevealActive(_: some UIScrollView) -> Bool { false }
+private func interruptEndReveal(_: some UIScrollView) {}

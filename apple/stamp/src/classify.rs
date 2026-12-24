@@ -665,7 +665,7 @@ fn module_link(
             Some("/grants" | "/protocol_handlers") => true,
             Some("/apple" | "/packages") => local,
             Some("/host/ios/backgroundModes") => {
-                local::ios_background_audio(manifest, packages.values().copied()) == Ok(true)
+                local::ios_background_audio(manifest, packages.values().copied(), false) == Ok(true)
             }
             _ => false,
         },
@@ -707,11 +707,19 @@ pub fn unlinked_intersect(plan: &Plan) -> Option<(&'static str, &'static str)> {
     ))
 }
 
+pub fn unlinked_video_policy(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_prop(exact_schema::PropId::AudiovisualBackgroundPlaybackPolicy))
+        .then_some((
+            "prop.audiovisualBackgroundPlaybackPolicy",
+            "Remove audiovisualBackgroundPlaybackPolicy or build a standalone iOS app.",
+        ))
+}
+
 pub fn unlinked_audio(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    exact_core_plan::native_tables::uses_audio(plan).then_some((
-        "node.Audio",
-        "Omit audio or build a standalone UIKit app for foreground playback.",
-    ))
+    exact_core_plan::native_tables::uses_audio(plan)
+        .then_some(("node.Audio", "Omit audio or build a standalone UIKit app."))
 }
 
 /// A shared host has no session wake reader (LLP 1172.008.001 D2).
@@ -802,6 +810,7 @@ fn classify_plan(
         ("delivery_check_unlinked", unlinked_delivery(plan)),
         ("intersect_unlinked", unlinked_intersect(plan)),
         ("audio_unlinked", unlinked_audio(plan)),
+        ("video_policy_unlinked", unlinked_video_policy(plan)),
         ("list_placement_unlinked", unlinked_list_placement(plan)),
         ("split_reader_unlinked", unlinked_split_reader(plan)),
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),
