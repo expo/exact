@@ -544,8 +544,14 @@ fn seeded_release_badges_share_literals_but_keep_their_own_state() {
         .repeat(12);
     let source = format!(
         r#"component App:
+  state status = ""
+  action ready:
+    status = "function turn(body"
+  task load mount:
+    after(10, ready)
   view:
     column:
+      text status
 {calls}      for n in [1, 2] key=n:
         Editor(seed=n)
 
@@ -607,6 +613,8 @@ const expected = Array(12).fill("Open the path list");
 expected.splice(5,0,"M0 0L1 1","M2 2L3 3");
 expected.push("1","2");
 assert.deepEqual(walk(root),expected);
+advance(10);
+assert.deepEqual(walk(root),["function turn(body",...expected]);
 "#,
     );
 }

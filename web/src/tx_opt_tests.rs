@@ -1038,7 +1038,7 @@ assert.deepEqual(walk(root),before);
 }
 
 #[test]
-fn refused_stream_event_discards_the_callback_only_derive() {
+fn refusal_and_retirement_discard_the_callback_only_derive() {
     use crate::component_factories::component_dom::{extract_scripts, run};
     let manifest = r#"{"name":"Feed","app":{"id":"dev.exact.feed","name":"Feed"},
         "event_streams":{"event":{"on_event":"record"}}}"#;
@@ -1071,7 +1071,9 @@ component Badge(value: string):
     let js = js.replace(
         "async function startEvents(entry,spec){",
         r#"async function startEvents(entry,spec){
-globalThis.publish=value=>turn(()=>{resources[entry.resource].value=value;spec.event()});
+let callbackScope;
+globalThis.publish=value=>turn(()=>{resources[entry.resource].value=value;spec.event();callbackScope=routeSeen});
+globalThis.retireCallback=()=>{scopeRetire(null,callbackScope);scopeRetire(callbackScope,null)};
 globalThis.cached=()=>deriveCache.size;
 return;"#,
     );
@@ -1079,6 +1081,10 @@ return;"#,
         &js,
         r#"
 const assert = require('node:assert/strict');
+assert.equal(publish('ok'), 'Accepted');
+assert.equal(cached(), 1);
+retireCallback();
+assert.equal(cached(), 0);
 assert.equal(publish('ok'), 'Accepted');
 assert.equal(cached(), 1);
 assert.equal(publish('bad'), 'CommitRefused');
