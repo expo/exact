@@ -49,10 +49,23 @@ beforeAll(async () => {
       const name = url.hostname.split('.')[0];
       const path = join(temp, name, url.pathname);
       const region = url.pathname.startsWith('/regions/');
-      const delay = region && delays.get(name);
-      if (delay) {
-        delay.requested.resolve();
-        await delay.release.promise;
+      const hold = delays.get(name);
+      if (url.pathname === '/' && hold?.activation) {
+        const html = readFileSync(join(path, 'index.html'), 'utf8');
+        const at = html.lastIndexOf('<script>');
+        return new Response(new ReadableStream({
+          async start(controller) {
+            const encoder = new TextEncoder();
+            controller.enqueue(encoder.encode(html.slice(0, at)));
+            await hold.release.promise;
+            controller.enqueue(encoder.encode(html.slice(at)));
+            controller.close();
+          },
+        }), {headers:{'content-type':'text/html'}});
+      }
+      if (region && hold) {
+        hold.requested.resolve();
+        await hold.release.promise;
       }
       const file = region ? path : join(path, 'index.html');
       if (!existsSync(file)) return new Response(null, {status:404});
@@ -133,6 +146,12 @@ component Chart(bars: number[]):
   }
 });
 
+async function pressAt(point) {
+  for (const type of ['mousePressed','mouseReleased']) {
+    await send('Input.dispatchMouseEvent', {type, ...point, button:'left', clickCount:1});
+  }
+}
+
 test('press uses the transformed padding edge even over a child', async () => {
   const out = accepted(await publish('release', `component App:
   state point = ""
@@ -158,9 +177,7 @@ test('press uses the transformed padding edge even over a child', async () => {
     if (strip.scrollLeft !== 300 || document.elementFromPoint(x,y) !== child) throw Error('child missed');
     return {x,y};
   })()`);
-  for (const type of ['mousePressed','mouseReleased']) {
-    await send('Input.dispatchMouseEvent', {type, ...position, button:'left', clickCount:1});
-  }
+  await pressAt(position);
   const read = () => evaluate(`${query('point')}.textContent.split(',').map(Number)`);
   const [x,y,count] = await read();
   expect(count).toBe(1);
@@ -172,6 +189,65 @@ test('press uses the transformed padding edge even over a child', async () => {
   }
   expect(await read()).toEqual([0,0,0]);
 });
+
+test('a press before activation uses the original button position', async () => {
+  const source = readFileSync(join(import.meta.dir, 'adoption/request.contract'), 'utf8')
+    .replaceAll(' render=request', '').replace('action revise:', 'action revise(e: MouseEvent):')
+    .replace('pressed = "b"', 'pressed = e.offsetX > 0 && e.offsetY > 0 ? "inside" : "outside"');
+  const out = accepted(await publish('release', source));
+  const release = Promise.withResolvers();
+  delays.set(basename(out), {activation:true, release});
+  try {
+    await open(out, {state:'loading', ready:`!!${query('revise')}`});
+    const point = await evaluate(`(() => {
+      const {x,y,width,height} = ${query('revise')}.getBoundingClientRect();
+      return {x:x+width/2,y:y+height/2};
+    })()`);
+    await pressAt(point);
+    await evaluate(`${query('revise')}.style.translate = '200px 0'`);
+    expect(await evaluate(`${query('presses')}.textContent`)).toBe('0');
+  } finally {
+    delays.delete(basename(out));
+    release.resolve();
+  }
+  await fixtureReady({evaluate}, 'activation', "document.readyState==='complete'");
+  expect(await evaluate(`${query('pressed')}.textContent`)).toBe('inside');
+});
+
+for (const held of [false, true]) {
+  test(`a ${held ? 'held' : 'live'} press keeps the handler point while its route loads`, async () => {
+    const source = readFileSync(join(import.meta.dir, 'fixtures/turn-blur.contract'), 'utf8')
+      .split('      for t in nav.tabs')[0]
+      .replace('action pushDetail:', 'action pushDetail(e: MouseEvent):\n    blurred = e.offsetX')
+      .replace('button press=pushDetail', 'button press=pushDetail width=210 height=60')
+      .replace('text "Detail"', 'text "Detail" role="status" testId="child"')
+      + '      if top(nav).name == "detail":\n'
+      + Array.from({length:64}, (_, i) => `        text \`Item ${i} \${blurred}\` testId="item-${i}"\n`).join('');
+    const out = accepted(await publish('release', source));
+    const requested = Promise.withResolvers(), release = Promise.withResolvers();
+    if (held) delays.set(basename(out), {requested, release});
+    try {
+      await open(out, {ready:held ? 'true' : active('push')});
+      if (!held) delays.set(basename(out), {requested, release});
+      const point = await evaluate(`(() => {
+        const b = ${query('push')}, child = ${query('child')};
+        b.style.position = 'relative';
+        child.style.cssText = 'position:absolute;left:70px;top:5px;width:60px;height:40px';
+        const {x,y} = child.getBoundingClientRect();
+        if (document.elementFromPoint(x+30,y+20) !== child) throw Error('missed label');
+        return {x:x+30,y:y+20};
+      })()`);
+      await pressAt(point);
+      await requested.promise;
+      await evaluate(`${query('push')}.style.translate = '200px 0'`);
+    } finally {
+      delays.delete(basename(out));
+      release.resolve();
+    }
+    await fixtureReady({evaluate}, 'detail module', "window.__exactLoaded?.has('detail')");
+    expect(await evaluate(`[${query('route')}.textContent, ${query('blurred')}.textContent]`)).toEqual(['/detail','100']);
+  }, 30000);
+}
 
 async function firstPressPage(target, {shared = false, record = false, svg = false} = {}) {
   // Four routes with the same large view share a deferred script. A menu needs

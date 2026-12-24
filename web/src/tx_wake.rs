@@ -218,7 +218,7 @@ on(nv,'currententrychange',e=>{if(!aw&&e.navigationType==='traverse')wake().then
         .replace("/*held*/", HELD_EDITS)
         .replace(
             "/*point*/",
-            &crate::active::events::hold_point(plan.uses_mouse_offsets(), "t"),
+            &crate::active::events::hold_point(plan.uses_mouse_offsets()),
         )
         .replace("/*replay*/", &replay(plan, true))
         .replace("/*note*/", NOTE_EDIT)

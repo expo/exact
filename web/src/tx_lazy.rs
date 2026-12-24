@@ -480,10 +480,7 @@ r.addEventListener('input',mk,sig);r.addEventListener('change',mk,sig);";
     out.push_str(
         &capture_door
             .replace("/*note*/", crate::tx_wake::NOTE_EDIT)
-            .replace(
-                "/*point*/",
-                &crate::active::events::hold_point(offsets, "t"),
-            ),
+            .replace("/*point*/", &crate::active::events::hold_point(offsets)),
     );
     if let Some(init) = nav_init {
         let init = if cand.boot.wrapped_shape {

@@ -315,7 +315,7 @@ fn capture(
             drawings.fallback,
             "const t=e.target,a=t.click?t.matches('img')&&t:t.closest('svg[data-k]'),n=a&&a.closest('button,[role]:not([role=img])')||a||t;"
         ),
-        point = crate::active::events::hold_point(mouse.offsets, "e.target.closest('button,[role]:not([role=img])')||e.target"),
+        point = crate::active::events::hold_point(mouse.offsets),
         pressed = if drawings.fallback { "n" } else { "e.target" },
         event = match (drawings.redrawn, mouse.event) {
             (true, _) => ",e,n.parentNode",

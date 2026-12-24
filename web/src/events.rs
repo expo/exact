@@ -70,8 +70,12 @@ const MEDIA_ERROR_ARGS: &[&str] = &["e.message??e.mediaError??mediaErrorCode(e.t
 // Dispatch on the handler so the browser inverts the entire transform chain,
 // even when a descendant received the click.
 macro_rules! press_point {
-    () => {
-        "((t,m)=>(t.dispatchEvent(m),[m.offsetX,m.offsetY]))(e.currentTarget,new MouseEvent('exactoffset',{clientX:e.clientX,clientY:e.clientY}))"
+    ($target:literal) => {
+        concat!(
+            "((t,m)=>(t.dispatchEvent(m),[m.offsetX,m.offsetY]))(",
+            $target,
+            ",new MouseEvent('exactoffset',{clientX:e.clientX,clientY:e.clientY}))"
+        )
     };
 }
 
@@ -297,9 +301,10 @@ pub(crate) fn arguments(
 ) -> Result<Vec<&'static str>, String> {
     const INPUT_DETAIL: &str = "e.selection??((v,t)=>[e.target.value??t.value,!!(e.target.checked??t.checked),t.selectionStart??0,t.selectionEnd??0,t.selectionDirection??'none',v.inputType??'',v.data??null,!!v.cancelable,!!(v.isComposing||t.composing||t._eventComposing)])(e.raw??e,e.field??e.target)";
     let values: &[&str] = match row.carried {
+        // A turn that loads another route can retry after currentTarget clears.
         Carried::Fixed(_) if offsets => &[concat!(
-            "[!!e.shiftKey,!!e.ctrlKey,!!e.altKey,!!e.metaKey,e.clientX??0,e.clientY??0,e.detail??0,...(e.detail?e._point??",
-            press_point!(),
+            "[!!e.shiftKey,!!e.ctrlKey,!!e.altKey,!!e.metaKey,e.clientX??0,e.clientY??0,e.detail??0,...(e.detail?e._point??=",
+            press_point!("e.currentTarget"),
             ":[0,0])]"
         )],
         Carried::Fixed(values) => values,
@@ -449,12 +454,13 @@ pub(crate) fn keyboard(kind: EventKind) -> bool {
     )
 }
 
-/// A held press needs the original click's count, point and modifiers.
-/// Keep the native click shortcut for plans without a press record.
-pub(crate) fn hold_point(offsets: bool, target: &str) -> String {
+/// Capture before activation can move the handler. A child may have its own role.
+pub(crate) fn hold_point(offsets: bool) -> String {
     optional(offsets, || {
-        let point = press_point!().replace("e.currentTarget", target);
-        format!("if(e.detail)e._point={point};")
+        let point = press_point!("h");
+        format!(
+            "if(e.detail){{const h=e.target.closest('[data-exact-point]');if(h)e._point={point};}}"
+        )
     })
 }
 
