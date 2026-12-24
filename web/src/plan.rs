@@ -317,6 +317,7 @@ pub(crate) struct Facts {
     pub(crate) authored_tab_keys: BTreeSet<u32>,
     pub(crate) action_clock: OnceCell<bool>,
     pub(crate) wall_fields: OnceCell<BTreeSet<String>>,
+    pub(crate) adoption: OnceCell<crate::viewport_list::Adoption>,
     pub(crate) viewport_bake: BTreeMap<u32, (exact_plan::Value, bool)>,
     pub(crate) derive_cache: Cell<bool>,
     pub(crate) styles: Rc<crate::expr::StyleFacts>,
@@ -715,6 +716,20 @@ impl<'p> Plan<'p> {
     pub(crate) fn delay_code(&self, index: usize) -> Option<exact_plan::Code> {
         self.plan
             .delay_for_timer(exact_plan::TimersId(self.timers.original(index) as u32))
+    }
+
+    pub(crate) fn mutation_actions(&self) -> impl Iterator<Item = ActionsId> + '_ {
+        self.mutations
+            .iter()
+            .filter_map(|m| m.then)
+            .chain(self.mutation_failures.iter().map(|row| row.action))
+    }
+
+    pub(crate) fn mutation_arms(&self, index: usize) -> impl Iterator<Item = ActionsId> {
+        self.mutations[index]
+            .then
+            .into_iter()
+            .chain(self.failure_action(index))
     }
 
     pub(crate) fn timer_inputs(&self, index: usize) -> impl Iterator<Item = exact_plan::Code> {
