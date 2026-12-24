@@ -117,7 +117,9 @@ extension SessionView {
       return
     } else if hit is NSTextField || hit is NSTextView {
       currentCursor = .iBeam
-    } else if let box = hit as? SceneBoxView, box.isPressable && !box.isDisabled {
+    } else if let box = hit as? SceneBoxView,
+      sequence(first: box, next: \.enclosingBox).first(where: \.isPressable)?.isDisabled == false
+    {
       currentCursor = .pointingHand
     } else {
       currentCursor = .arrow
@@ -136,6 +138,17 @@ extension SessionView {
         && macInputWindow(self) === sheet && !routeSheets.transitioning
     }
     return isWindowKey && (event.window == nil || event.window === window)
+  }
+
+  func routePointer(_ event: NSEvent, from sender: NSWindow) -> Bool {
+    let handled = pointerInput.route(self, event, from: sender)
+    // Pointer down can present a sheet before the hover hit.
+    if macosHasHover, event.type == .leftMouseDown, event.belongs(to: sender),
+      activePointerRoot(in: sender) != nil, tracksPointer(event)
+    {
+      updateHover(contentHit(at: event.locationInWindow))
+    }
+    return handled
   }
 
   override func mouseMoved(with event: NSEvent) {
