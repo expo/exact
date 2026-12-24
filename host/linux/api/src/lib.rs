@@ -621,15 +621,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         }
     }
     if let Some(world) = app.world {
+        let images = &app.images.files;
         if app.payload.is_some()
             || app.binding.is_some()
             || motion
             || app.images.remote()
-            || app
-                .images
-                .files
-                .keys()
-                .any(|key| !key.starts_with("symbol:"))
+            || images.keys().any(|key| !key.starts_with("symbol:"))
             || !app.vectors.is_empty()
             || p.sources.len() != 1
             || p.str(p.sources[0].name) != "exactSurface"
