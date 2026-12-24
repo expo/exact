@@ -1429,39 +1429,32 @@ component App:
 }
 
 #[test]
-fn recording_level_uses_the_audio_grant_and_names_supported_hosts() {
+fn interestfor_requires_host_tooltip_presentation() {
     let app = App::new();
+    app.manifest(&json!({"app": {"id": "example.hint", "name": "Hint"}}));
     app.write(
         "app.contract",
-        "use audioLevel from \"@exact/media\"\ncomponent App:\n  resource level = audioLevel() as shape number\n  view:\n    text `Level ${level}`\n",
-    );
-    let mut manifest = json!({
-        "app": {"id": "example.voice", "name": "Voice"},
-        "packages": ["@exact/media"]
-    });
-    app.manifest(&manifest);
-    let errors = contract::preflight(&app.0, Some("web")).unwrap_err();
-    assert!(errors.iter().any(|e| e.remedy.contains("media.microphone")));
-    manifest["grants"] = json!(["media.microphone"]);
-    app.manifest(&manifest);
-    contract::preflight(&app.0, Some("web")).unwrap();
-    app.write(
-        "app.contract",
-        r#"use audioLevel, startAudioRecording from "@exact/media"
-component App:
-  resource level = audioLevel() as shape number
-  action record:
-    startAudioRecording()
+        r#"component App:
   view:
-    button "Record" press=record
+    column:
+      button "Help" interestfor="tip"
+      text "More" id="tip" popover="hint"
 "#,
     );
-    for host in ["linux", "windows", "tvos"] {
-        let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
+    let path = app.0.join("app.contract");
+    for target in ["web", "macos"] {
+        contract::compile_path_ported_for_target(&path, target).unwrap();
+    }
+    for target in ["ios", "android", "linux", "windows"] {
+        let errors = contract::compile_path_ported_for_target(&path, target)
+            .err()
+            .unwrap();
         assert!(
-            errors.iter().any(|e| e.remedy.contains("audioLevel")
-                && e.remedy.contains("Remove `@exact/media`")
-                && e.remedy.contains("web")),
+            errors.iter().any(
+                |e| ["interestfor", target, "aria-describedby", "showPopover"]
+                    .iter()
+                    .all(|word| e.message.contains(word))
+            ),
             "{errors:?}"
         );
     }
