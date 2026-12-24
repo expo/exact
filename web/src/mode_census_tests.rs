@@ -202,3 +202,26 @@ fn mode_sheet_and_viewport_use_the_same_patch_loop() {
         }
     }
 }
+
+#[test]
+fn a_fragment_marks_its_sheet_only_for_a_script_that_updates_rows() {
+    for (app, marked) in [
+        ("  view\n    text \"exactSheet\"\n", false),
+        (
+            "  state on = false\n  action flip\n    on = !on\n  view\n    column\n      button \"Go\" press=flip\n      if on\n        text \"On\"\n",
+            true,
+        ),
+    ] {
+        let (_temp, mut request) =
+            crate::regressions_tests::fixture(&format!("component App\n{app}"));
+        request.development = false;
+        request.fragment = Some("host".into());
+        let site = crate::prepare(&request).unwrap();
+        let html = String::from_utf8_lossy(&site.files["index.html"]);
+        assert_eq!(
+            html.starts_with("<style data-exact-sheet>"),
+            marked,
+            "{html}"
+        );
+    }
+}

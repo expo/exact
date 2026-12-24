@@ -264,7 +264,10 @@ pub(crate) fn fragment_document(
         "@scope (#{root}){{:scope{{font:1rem system-ui,sans-serif{scheme}}}{layout_css}}}"
     ));
     // Only a script that moves or removes the mount's rows looks for the mark.
-    let mark = crate::control_emission::pick(page_html.contains("exactSheet"), " data-exact-sheet");
+    let mark = crate::control_emission::pick(
+        page_html.contains(crate::bindings::SHEET),
+        " data-exact-sheet",
+    );
     format!("<style{mark}>{style_body}</style>{page_html}")
 }
 

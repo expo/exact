@@ -1156,14 +1156,15 @@ pub(crate) fn cache_runtime(
     Ok(format!("{journal}{runtime}"))
 }
 
+/// Finds the newest fragment sheet in the mount. `embed_build::fragment_document`
+/// marks the sheet of a fragment whose script contains this.
+pub(crate) const SHEET: &str = "const sheet=[...r.children].findLast(n=>'exactSheet'in n.dataset);";
+
 // A host may leave a loading placeholder or append a replacement fragment.
 // Keep only the newest fragment sheet out of both removal and placement.
 pub(crate) fn index_rows(source: &mut String, sheet: bool, scans: bool) -> Result<(), String> {
     let guard = if sheet {
-        source.insert_str(
-            0,
-            "const sheet=[...r.children].findLast(n=>'exactSheet'in n.dataset);",
-        );
+        source.insert_str(0, SHEET);
         source.before(
             "for(const row of rows){let node=",
             "if(cursor===sheet)cursor=sheet.nextElementSibling;",
