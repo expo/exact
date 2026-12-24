@@ -1096,7 +1096,7 @@ pub(super) fn open_lengths<'a>(
     }
     let live = super::style_operand(id).is_some_and(|p| p.accepts_math_input());
     let font = id == StyleId::FontSize;
-    for (source, kept) in open_results(plan, binding.expr, index, font) {
+    for (source, kept) in open_results(plan, binding.expr, index, id) {
         let (text, suffix) = match source {
             Source::Literal(id) => {
                 let text = plan.str(id);
@@ -1255,7 +1255,7 @@ pub(super) fn caret_follows_host(plan: &Plan, binding: &BindingsRow, index: usiz
         Some(())
     });
     if closed.is_none() {
-        for (source, _) in open_results(plan, binding.expr, index, false) {
+        for (source, _) in open_results(plan, binding.expr, index, StyleId::CaretColor) {
             if let Source::Literal(id) = source {
                 read(&Value::str(plan.str(id)));
             }

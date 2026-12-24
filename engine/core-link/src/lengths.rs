@@ -1,5 +1,5 @@
 //! Follow the strings that can reach a binding, including through state writes.
-use super::calc;
+use super::{calc, StyleId};
 use exact_plan::{
     bytecode::{
         stack::{Detail, Input, StackTypes},
@@ -97,9 +97,10 @@ pub(super) fn open_results(
     plan: &Plan,
     expr: Code,
     index: usize,
-    font: bool,
+    property: StyleId,
 ) -> Vec<(Source, bool)> {
     use Source::*;
+    let font = property == StyleId::FontSize;
     let mut output = Vec::new();
     let mut bodies = vec![(expr, None, Scope::Binding, true, false)];
     let mut seen = BTreeSet::new();
@@ -195,7 +196,11 @@ pub(super) fn open_results(
                 }
                 Load(Op::LoadSlot, id) => {
                     let row = plan.slot(exact_plan::SlotsId(id));
-                    let guarded = kept || branches || binding_arm(plan, index).is_some();
+                    // A line height refuses a malformed write and keeps its value (LLP 1190).
+                    let guarded = kept
+                        || branches
+                        || property == StyleId::LineHeight
+                        || binding_arm(plan, index).is_some();
                     bodies.push((row.init, None, Scope::Arm(row.owner), whole, guarded));
                     for (at, action) in plan.actions.iter().enumerate() {
                         if action.writes.iter().any(|i| plan.write(i).slot.0 == id) {
