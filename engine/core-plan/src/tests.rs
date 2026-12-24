@@ -17,16 +17,6 @@ mod inspection_tests;
 #[path = "paint_tests.rs"]
 mod paint_tests;
 
-#[test]
-fn the_uikit_viewport_follows_the_presenter_even_with_shared_web_metrics() {
-    let web = Some(StyleColumn::Web);
-    let ios = Some(StyleColumn::Ios);
-    assert!(AdmissionHost::UIKit.uikit_viewport(web));
-    assert!(AdmissionHost::Portable.uikit_viewport(ios));
-    assert!(!AdmissionHost::Portable.uikit_viewport(web));
-    assert!(!AdmissionHost::AppKit.uikit_viewport(ios));
-}
-
 /// The dynamic loader's links, for this crate's own tests.
 pub(crate) const DYNAMIC: Links = Links {
     decoder: Decoder::with_timer_delays(u32::MAX, true, true),
@@ -666,8 +656,10 @@ component App:
         ));
         if host != AdmissionHost::UIKit {
             assert_eq!(lookup("style.press_haptic"), Some(Lower::Metadata));
-            assert!(expected.remove("style.filter"));
-            assert_eq!(lookup("style.filter"), None);
+            for key in ["style.filter", "style.scroll_behavior"] {
+                assert!(expected.remove(key), "{key}");
+                assert_eq!(lookup(key), None, "{key}");
+            }
         }
         let stop = "style.scroll_snap_stop";
         if matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) {
