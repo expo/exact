@@ -20,5 +20,7 @@ if (import.meta.main) {
   const helpers = new Function(`${process.argv[2]}return [$sin,$cos]`)();
   const differences = compare(values, ...helpers);
   assert(differences > 0, 'the Math.sin seed must differ');
+  assert(values.some((x, i) => i % 4 === 0 && !Object.is(Math.cos(x), values[i + 2])),
+    'the Math.cos seed must differ');
   console.log(values.length / 4, 'arguments matched, Math.sin differed on', differences);
 }

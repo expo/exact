@@ -1,4 +1,4 @@
-check = "cargo test -p exact-static-web --lib regressions_tests::"
+check = "cargo test -p exact-static-web --lib -- regressions_tests:: expr_tests::math:: expr_tests::helper_tests::"
 measured_ms = 2843
 budget_ms = 5700
 readings_ms = [2557, 2386, 2843, 2793, 2556]

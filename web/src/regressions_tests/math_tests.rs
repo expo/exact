@@ -29,6 +29,11 @@ fn only_live_calls_select_their_helpers() {
             html.matches("const $trig=").count(),
             usize::from(sin || cos)
         );
+        assert_eq!(
+            html.matches("provided that this notice is preserved.")
+                .count(),
+            usize::from(sin || cos)
+        );
         assert_eq!(html.contains("Math.sqrt("), call == "sqrt(x)");
     }
 }
