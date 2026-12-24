@@ -50,6 +50,22 @@ impl Lowerer<'_> {
         let Some(t) = tags::tag(tag).or_else(|| native::tag(tag)) else {
             return Err(unknown_tag(tag, *span));
         };
+        if matches!(tag.as_str(), "fieldset" | "legend")
+            && (!self.cx.web_target || self.profile == Profile::Terminal)
+        {
+            return err(
+                "lower-attr-tag",
+                format!("This host does not support `{tag}`. Put `disabled` on each control and combine conditions with `||`."),
+                *span,
+            );
+        }
+        if tag == "legend" && parent_tag != Some("fieldset") {
+            return err(
+                "lower-attr-tag",
+                "Place `legend` directly inside a `fieldset`.",
+                *span,
+            );
+        }
         let capture_omissions = self
             .sites
             .as_ref()

@@ -81,8 +81,8 @@ async function click(id) {
   }
 }
 
-async function enter() {
-  await evaluate(`document.querySelector(${selector('address')}).focus()`);
+async function enter(id = 'address') {
+  await evaluate(`document.querySelector(${selector(id)}).focus()`);
   for (const type of ['keyDown', 'keyUp']) {
     await send('Input.dispatchKeyEvent', {type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' && {text: '\r'})});
   }
@@ -126,6 +126,52 @@ async function compareForm(source) {
 }
 
 for (const mode of ['release', 'development']) {
+  test(`${mode} fieldsets keep their controls named and respect each disabled condition`, async () => {
+    const source = cases.publications[mode].editor;
+    const field = id => `document.querySelector(${selector(id)})`;
+    const disabled = async () => evaluate(`['toggle','title','save','other','nested','locked'].map(id =>
+      document.querySelector('[data-testid="'+id+'"]').matches(':disabled'))`);
+    const status = () => evaluate(`${field('saves')}.textContent`);
+    const locked = [false, true, true, true, true, true];
+    const empty = [false, false, true, false, false, true];
+    await open(source, false);
+    expect(await disabled()).toEqual(locked);
+    expect(await evaluate(`['fieldset','legend'].map(tag => {
+      const css = getComputedStyle(document.querySelector(tag));
+      return [css.margin, css.padding, css.borderLeftWidth];
+    })`)).toEqual([['0px', '0px', '0px'], ['0px', '0px', '0px']]);
+    await open(source);
+    expect(await disabled()).toEqual(locked);
+    await evaluate("document.querySelector('a').focus()");
+    expect(await evaluate('document.activeElement.localName')).toBe('a');
+    await enter('toggle');
+    expect(await disabled()).toEqual(empty);
+    await type('title', 'Report');
+    await enter('title');
+    expect(await status()).toBe('1');
+    await enter('save');
+    expect(await status()).toBe('2');
+    await click('toggle');
+    expect(await disabled()).toEqual(locked);
+    const {nodes} = await send('Accessibility.getFullAXTree');
+    for (const [role, name] of [['button', 'Save'], ['textbox', 'Title']]) {
+      const control = nodes.find(n => !n.ignored && n.role?.value === role && n.name?.value === name);
+      expect(control?.properties.find(p => p.name === 'disabled')?.value.value).toBe(true);
+    }
+    await click('save');
+    await evaluate('document.activeElement.blur()');
+    await enter('title');
+    expect(await evaluate(`document.activeElement === ${field('title')}`)).toBe(false);
+    await enter('save');
+    expect(await status()).toBe('2');
+    await click('toggle');
+    expect(await disabled()).toEqual([false, false, false, false, false, true]);
+    await type('title', '');
+    await click('toggle');
+    await click('toggle');
+    expect(await disabled()).toEqual(empty);
+  });
+
   test(`${mode} contact form matches the runner for button and keyboard submission`, async () => {
     const failures = await compareForm(cases.publications[mode].form);
     expect(failures, failures.join('\n')).toEqual([]);

@@ -1,0 +1,25 @@
+component Edit:
+  state saving = true
+  state draft = ""
+  state saves = 0
+  action edit(v: string):
+    draft = v
+  action toggle:
+    saving = !saving
+  action save:
+    saves = saves + 1
+  view:
+    column:
+      fieldset disabled=saving:
+        legend:
+          button "Toggle saving" press=toggle testId="toggle"
+        input value=draft input=edit submit=save aria-label="Title" testId="title"
+        button "Save" disabled=(draft == "") press=save testId="save"
+        legend:
+          button "Other" press=save testId="other"
+        fieldset disabled=true:
+          legend:
+            button "Nested" press=save testId="nested"
+          button "Locked" press=save testId="locked"
+        link "Help" href="https://example.com/"
+      text saves.toString() testId="saves"
