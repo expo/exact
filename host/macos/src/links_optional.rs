@@ -360,10 +360,8 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
             "(host.workspaceStorage as? MacWorkspace)?.sync(snapshot, whole: whole, changed: changed, removed: removed, revision: revision)";
         @MainActor "canCloseMacWorkspace(_ window: ExactWindow) -> Bool" =>
             "(window.sessionView?.workspaceStorage as? MacWorkspace)?.windowShouldClose(window) ?? true", "true";
-        @MainActor "reviewMacQuit() -> NSApplication.TerminateReply" => [r#"{
-  MacWorkspace.review(windows: NSApp.windows.compactMap { $0 as? ExactWindow }) {
-    NSApp.reply(toApplicationShouldTerminate: $0)
-  }
+        @MainActor "reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply" => [r#"{
+  MacWorkspace.review(windows: NSApp.windows.compactMap { $0 as? ExactWindow }, completion: completion)
 }"#], ".terminateNow";
     }
     swift_sources!(swift; !selected.workspace => ["@inline(__always) func trimMacWorkspaceCaches(_ host: SessionView) {}\n"]);

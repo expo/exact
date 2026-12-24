@@ -98,6 +98,32 @@ fn appkit_cold_boot_launch_order_and_initial_appearance() {
         false,
         "launch1.start\nlaunch2.start\nlaunch1.stop\ndelivery.refused\n",
     );
+    for args in [
+        &["--exact-background", "--pending-save"][..],
+        &["--exact-background", "--pending-save", "--review-quit"][..],
+    ] {
+        run(
+            args,
+            true,
+            "launch1.start\nlaunch2.start\nmenu\nplan.read\nplan.load\nopen\nsaved\nclose\nlaunch2.stop\nlaunch1.stop\n",
+        );
+    }
+    let plist = contents.join("Info.plist");
+    let original = fs::read_to_string(&plist).unwrap();
+    let window = r#"<key>ExactWindow</key><dict>
+      <key>hiddenTitle</key><true/>
+      <key>background</key><array><integer>16777215</integer><integer>0</integer></array>
+    </dict>"#;
+    fs::write(
+        &plist,
+        original.replace("</dict>", &format!("{window}</dict>")),
+    )
+    .unwrap();
+    run(
+        &["--exact-background", "--custom-window"],
+        true,
+        "launch1.start\nlaunch2.start\nmenu\nplan.read\nplan.load\nopen\nclose\nlaunch2.stop\nlaunch1.stop\n",
+    );
     fs::remove_file(&plan).unwrap();
     let error = run(
         &["--exact-background"],

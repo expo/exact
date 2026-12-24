@@ -158,6 +158,13 @@ An acknowledged event can enqueue another delivery. Keep both turns covered
 by the same five second limit. The module fixture checks the label sent by
 a factory and refuses events from removed views without adding a delay.
 
+Before creating the application, register the fallback preferences of each
+`ExactLaunchDefaults` part in manifest order. Stored preferences take precedence.
+After document review approves quitting, keep sessions alive for the longest
+finite positive delay requested by a started `ExactQuitDelay` part, up to one
+second. Reply to AppKit from its modal run loop so a quit on the main queue
+can complete.
+
 Launch parts belong to the application delegate. Start them once on the main actor
 after installing the SIGTERM handler and before building menus or reading the plan.
 This lets helpers run while the host prepares the window. If a part throws or the host
@@ -2381,6 +2388,13 @@ At the minimum frame it checks for 820 by 540 points of content with and
 without a title bar and after reopening Settings.
 `mail::list_windows_on_appkit` and `mail::list_windows_on_main` check page
 names, navigation of an existing window and sign-out on both engine paths.
+
+For a window with a custom title bar, set `host.macos.window.hiddenTitle` to
+true. The main and named windows open with a hidden title and an empty unified
+toolbar so the window buttons keep their position when the scene appears.
+Set `host.macos.window.background` to a pair of `light` and `dark` colors in
+`#rrggbb` form to match the page before the first scene. The default is the
+system window background. Both choices follow changes in appearance.
 
 Set `host.macos.window.compactToolbar` to true for AppKit’s unified compact toolbar. Document windows use the system style by default. Route sheets keep their own style.
 

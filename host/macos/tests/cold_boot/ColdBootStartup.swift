@@ -9,8 +9,21 @@ let readsWindowContent = false
 let readsScreen = false
 let readsNativeChain = false
 
-private enum FirstLaunch: ExactLaunchPart {
+private enum FirstLaunch: ExactLaunchDefaults, ExactQuitDelay {
+  static func registrationDefaults() -> [String: Any] {
+    precondition(NSApp == nil)
+    return ["ExactLaunchProbe": 7]
+  }
+
+  static func quitDelay() -> TimeInterval {
+    guard ProcessInfo.processInfo.arguments.contains("--pending-save") else { return 0 }
+    let save = Timer(timeInterval: 0, repeats: false) { _ in print("saved") }
+    RunLoop.main.add(save, forMode: .modalPanel)
+    return 0.05
+  }
+
   static func launch() throws -> () -> Void {
+    precondition(UserDefaults.standard.integer(forKey: "ExactLaunchProbe") == 7)
     print("launch1.start")
     return { print("launch1.stop") }
   }
@@ -67,7 +80,16 @@ func macMenuTitle(_ name: String) -> String { name }
 func macAppMenuTitle(_ verb: String) -> String { verb }
 @MainActor func addMacPlainPaste(to menu: NSMenu) {}
 @MainActor func closeMacUpdates(_ app: ExactMacAppDelegate) {}
-@MainActor func reviewMacQuit() -> NSApplication.TerminateReply { .terminateNow }
+@MainActor func reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void)
+  -> NSApplication.TerminateReply
+{
+  guard ProcessInfo.processInfo.arguments.contains("--review-quit") else { return .terminateNow }
+  let review = Timer(timeInterval: 0, repeats: false) { _ in
+    MainActor.assumeIsolated { completion(true) }
+  }
+  RunLoop.main.add(review, forMode: .modalPanel)
+  return .terminateLater
+}
 @MainActor func clearMacReopen(_ window: ExactWindow) {}
 @MainActor func registerAppWindow(
   _ app: ExactMacAppDelegate, _ win: ExactWindow, sessionId: UInt64 = 1
@@ -170,6 +192,13 @@ final class SessionView: NSView {
   private func checkAppearance(_ win: NSWindow, _ dark: Bool) {
     precondition(
       effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == (dark ? .darkAqua : .aqua))
+    if ProcessInfo.processInfo.arguments.contains("--custom-window") {
+      precondition(win.titleVisibility == .hidden && win.titlebarAppearsTransparent)
+      precondition(win.toolbar?.items.isEmpty == true)
+      let brightness = resolvedLuminance(win.backgroundColor, under: win.effectiveAppearance)
+      precondition(dark ? brightness < 0.001 : brightness > 0.999)
+      return
+    }
     precondition(win.backgroundColor == .windowBackgroundColor)
     let lum = resolvedLuminance(win.backgroundColor, under: win.effectiveAppearance)
     precondition(dark ? (0..<0.35).contains(lum) : lum > 0.75, "background \(lum), dark=\(dark)")

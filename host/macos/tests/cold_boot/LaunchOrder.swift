@@ -134,7 +134,9 @@ func macAppMenuTitle(_ verb: String) -> String { verb }
   paste.keyEquivalentModifierMask = [.command, .option]
 }
 @MainActor func closeMacUpdates(_ app: ExactMacAppDelegate) {}
-@MainActor func reviewMacQuit() -> NSApplication.TerminateReply { .terminateNow }
+@MainActor func reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void)
+  -> NSApplication.TerminateReply
+{ .terminateNow }
 @MainActor func clearMacReopen(_ window: ExactWindow) {}
 @MainActor func registerAppWindow(
   _ app: ExactMacAppDelegate, _ win: ExactWindow, sessionId: UInt64 = 1

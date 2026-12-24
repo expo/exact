@@ -48,6 +48,7 @@ fn window_flags_are_independent_and_opt_in() {
         json!({}),
         json!({"keepRunning":false, "compactToolbar":false}),
         json!({"keepRunning":true}),
+        json!({"hiddenTitle":true}),
         json!({"compactToolbar":true}),
         json!({"keepRunning":true, "compactToolbar":true}),
     ] {
@@ -55,7 +56,7 @@ fn window_flags_are_independent_and_opt_in() {
         let keep = window["keepRunning"] == true;
         assert_eq!(config.window.keep_running, keep);
         let xml = render_info_plist(&config).unwrap();
-        for key in ["keepRunning", "compactToolbar"] {
+        for key in ["keepRunning", "compactToolbar", "hiddenTitle"] {
             let tag = format!("<key>{key}</key>");
             assert_eq!(xml.contains(&tag), window[key] == true);
         }
@@ -63,7 +64,15 @@ fn window_flags_are_independent_and_opt_in() {
         assert_eq!(links.contains("applicationShouldHandleReopen"), keep);
         assert!(!links.contains("unifiedCompact"));
     }
-    for key in ["keepRunning", "compactToolbar"] {
+    let colors = |dark: &str| parse(&json!({"background": {"light":"#ffffff", "dark":dark}}));
+    let xml = render_info_plist(&colors("#00000A").unwrap()).unwrap();
+    assert!(xml.contains("<array><integer>16777215</integer><integer>10</integer></array>"));
+    for invalid in ["blue", "#000", "#+12345", "#ff0011ff"] {
+        assert!(colors(invalid)
+            .unwrap_err()
+            .contains("window.background.dark"));
+    }
+    for key in ["keepRunning", "compactToolbar", "hiddenTitle"] {
         for bad in [json!(null), json!(1), json!("true")] {
             assert!(parse(&json!({(key):bad}))
                 .unwrap_err()
