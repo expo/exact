@@ -182,8 +182,11 @@ impl SourceMap {
             }
         } else if let Some(name) = key.strip_prefix("node.") {
             for (idx, node) in plan.nodes.iter().enumerate() {
-                if NodeType::from_wire(node.node_type)
-                    .is_some_and(|ty| ty.name().eq_ignore_ascii_case(name))
+                let audio =
+                    name == "video" && exact_core_plan::native_tables::is_audio(plan, &node);
+                if !audio
+                    && NodeType::from_wire(node.node_type)
+                        .is_some_and(|ty| ty.name().eq_ignore_ascii_case(name))
                 {
                     sites.insert(Node(NodesId(idx as u32)));
                 }

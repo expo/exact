@@ -156,9 +156,9 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Download => Disposition::Refused("download needs its own web delivery mechanism"),
         E::Capture => Disposition::Refused("capture needs its own web delivery mechanism"),
         E::Userpromptopened => Disposition::Refused("userpromptopened needs its own web delivery mechanism"),
-        E::Enterpictureinpicture => Disposition::Refused("enterpictureinpicture needs its own web delivery mechanism"),
-        E::Leavepictureinpicture => Disposition::Refused("leavepictureinpicture needs its own web delivery mechanism"),
-        E::Pictureinpictureerror => Disposition::Refused("pictureinpictureerror needs its own web delivery mechanism"),
+        E::Enterpictureinpicture => Disposition::Lowered(Lowered { dom: "enterpictureinpicture", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
+        E::Leavepictureinpicture => Disposition::Lowered(Lowered { dom: "leavepictureinpicture", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
+        E::Pictureinpictureerror => Disposition::Lowered(Lowered { dom: "pictureinpictureerror", inline: false, carried: Carried::Fixed(&["e.detail"]), attachment: Attachment::Listener }),
         E::Historyswipe => Disposition::Refused("historyswipe needs its own web delivery mechanism"),
         E::Swipeleft => Disposition::Lowered(Lowered { dom: "swipeleft", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
         E::Compositionend => Disposition::Refused("compositionend requires UIKit. Use submit on a single-line input."),
@@ -570,7 +570,11 @@ fn runtime_for(
         };
         let unobserve = if resize { "retireResize(node);" } else { "" };
         let unlisten = if window { "node._offWindow?.();" } else { "" };
-        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{focus}{release}{pointer}{unobserve}{unlisten}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
+        let picture = pick(
+            ownership && picture_lifecycle(kinds),
+            "if(node.localName==='video')node._pictureOwner=retireOwner();",
+        );
+        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{picture}{focus}{release}{pointer}{unobserve}{unlisten}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
     }
     if attachments.is_empty() {
         return removal;
@@ -679,6 +683,24 @@ fn runtime_for(
             "{attach}const run=e=>{{if(r.isConnected&&r.contains(n)&&{live}{call}){guard}{dispatch}}};"
         ));
     }
+    if retire && picture_lifecycle(kinds) {
+        // A pending operation can settle after removal. Keep its failure on the
+        // original player and accept only trusted browser events for entry and exit.
+        let owns = pick(ownership, "&&n._pictureOwner?.()");
+        out.push_str(&format!(
+            r#"
+            if(row.event[0]==='pictureinpictureerror')n._pictureError=e=>{{
+                if(r.isConnected{owns}){call}(e);
+            }};
+            if(row.event[0]==='enterpictureinpicture'||row.event[0]==='leavepictureinpicture'){{
+                n.addEventListener(row.event[0],e=>{{
+                    if(!n._retired)run(e);
+                    else if(e.isTrusted&&r.isConnected{owns}){call}(e);
+                }});
+                return;
+            }}"#
+        ));
+    }
     if controls.is_some() && !hooks.text_input {
         out.push_str("if(n._control&&(row.event[0]==='input'||row.event[0]==='change'))return;");
     } else if controls.is_none() && (input || multi) && kinds.contains(&EventKind::Input) {
@@ -785,6 +807,12 @@ fn runtime_for(
     });
     removal + &out
 }
+pub(crate) fn picture_lifecycle(kinds: &[EventKind]) -> bool {
+    kinds.contains(&EventKind::Enterpictureinpicture)
+        || kinds.contains(&EventKind::Leavepictureinpicture)
+        || kinds.contains(&EventKind::Pictureinpictureerror)
+}
+
 pub(crate) fn focus_loss(kinds: &[EventKind]) -> bool {
     kinds.contains(&EventKind::Blur) || kinds.contains(&EventKind::Focusout)
 }
