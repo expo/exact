@@ -31,11 +31,15 @@ if(matchMedia('(any-hover:hover)').matches){
     menu.hidden=true;
     handle.ariaExpanded='false';
   }
+  close();
+  function dismiss(){
+    close();
+    if(panel.matches(':popover-open'))panel.hidePopover();
+  }
   function hide(){
     field=null;
     cancel();
-    close();
-    if(panel.matches(':popover-open'))panel.hidePopover();
+    dismiss();
     resize.disconnect();
     observe.disconnect();
     source=blocks=null;
@@ -51,7 +55,7 @@ if(matchMedia('(any-hover:hover)').matches){
     if(drag)return;
     const box=field.getBoundingClientRect(),line=firstLine(index),rtl=getComputedStyle(field).direction==='rtl';
     const y=line.top+line.height/2;
-    if(y<box.top||y>box.bottom||y<0||y>innerHeight)return hide();
+    if(y<box.top||y>box.bottom||y<0||y>innerHeight)return dismiss();
     panel.dir=rtl?'rtl':'ltr';
     panel.style.left=(rtl?box.right-26:box.left+2)+'px';
     panel.style.top=Math.max(0,y-12)+'px';
@@ -222,7 +226,7 @@ if(matchMedia('(any-hover:hover)').matches){
     (items.find(item=>!item.disabled)??handle).focus();
   };
   panel.onkeydown=e=>{
-    if(e.key==='Escape'){
+    if(e.key==='Escape'&&!menu.hidden){
       close();
       handle.focus();
     }else if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){

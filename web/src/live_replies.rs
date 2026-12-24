@@ -22,7 +22,7 @@ pub(crate) struct Replies {
     pub live: bool,
     pub editor: bool,
     styled: bool,
-    handle_sites: BTreeSet<usize>,
+    pub handle_sites: BTreeSet<usize>,
     pub atoms: bool,
     pub markdown_editor: bool,
     pub sites: BTreeSet<usize>,
@@ -87,7 +87,9 @@ impl Replies {
 
     pub fn style(&self, css: &mut String) {
         css.push_if(self.atoms, "[data-exact-editor] [data-exact-atom]{display:inline-block;white-space:pre;border-radius:1em;padding-inline:.35em;background:color-mix(in srgb,currentColor 14%,transparent)}");
-        css.push_if(self.handles(), "@media (any-hover:hover){[data-exact-block-handles][contenteditable]{padding-inline-start:28px;box-sizing:border-box}}");
+        css.push_if(self.handles(), "@media (any-hover:hover){:where([data-exact-block-handles][contenteditable=plaintext-only]){\
+            box-sizing:border-box;padding-inline-start:28px;--exact-padding-inline-start:28px;\
+            &:dir(ltr){--exact-padding-left:28px}&:dir(rtl){--exact-padding-right:28px}}}");
         css.push_if(self.styled || self.upgrades(), "[data-exact-editor][contenteditable]{white-space:pre-wrap;overflow-wrap:anywhere}[data-exact-editor][contenteditable]:empty::before{content:attr(placeholder);color:GrayText;pointer-events:none}");
     }
 

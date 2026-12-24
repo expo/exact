@@ -515,7 +515,7 @@ pub(crate) fn node_styles(
         };
         let mut declaration = match declaration {
             Ok(css) if id == StyleId::Display => census.frame_sizing.display(site as usize, css),
-            Ok(css) => implied_margin(tag, id, css),
+            Ok(css) => element_spacing(plan, site as usize, tag, id, css),
             Err(reason) => {
                 let owner =
                     crate::mode::style_binding(plan, &plan.node(exact_plan::NodesId(site)), id)
@@ -576,8 +576,25 @@ impl super::Page {
 pub(crate) const CSS_WIDE_KEYWORDS: [&str; 5] =
     ["inherit", "initial", "unset", "revert", "revert-layer"];
 
-/// Clearing a margin restores the list's spacing or the description's indentation.
-pub(crate) fn implied_margin(tag: &str, id: StyleId, css: String) -> String {
+pub(crate) fn element_spacing(
+    plan: &crate::plan::Plan,
+    site: usize,
+    tag: &str,
+    id: StyleId,
+    css: String,
+) -> String {
+    // The browser knows which side needs the gutter and whether the field is editable.
+    if matches!(
+        id,
+        StyleId::PaddingLeft | StyleId::PaddingRight | StyleId::PaddingInlineStart
+    ) && plan.facts.replies.handle_sites.contains(&site)
+    {
+        if let Some((name, value)) = css.strip_suffix(';').and_then(|s| s.split_once(':')) {
+            let value = if value == "unset" { "0px" } else { value };
+            return format!("{name}:max({value},var(--exact-{name},0px));");
+        }
+    }
+    // Clearing a margin restores the list's spacing or the description's indentation.
     match css.strip_suffix(":unset;") {
         Some(name) if matches!(tag, "dl" | "dd") && crate::bindings::styles::margin(id) => {
             format!("{name}:revert-layer;")

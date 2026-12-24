@@ -354,6 +354,9 @@ test('Markdown block handle moves whole source ranges with one Undo',async()=>{
     const selected=()=>field.evaluate(n=>n.value.slice(n.selectionStart,n.selectionEnd));
     const model=()=>page.getByTestId('out').textContent();
     await field.getByText('Weekly review',{exact:true}).waitFor();
+    await field.getByText(note,{exact:true}).hover();
+    expect(await button.isVisible()).toBe(true);
+    expect(await button.getAttribute('aria-expanded')).toBe('false');
     await field.focus();
     await field.evaluate(n=>n.setSelectionRange(0,0));
     await button.waitFor();
@@ -366,6 +369,9 @@ test('Markdown block handle moves whole source ranges with one Undo',async()=>{
     expect(await selected()).toBe(title);
     await page.keyboard.press('Escape');
     expect(await button.evaluate(n=>n===document.activeElement)).toBe(true);
+    await page.evaluate(()=>window.addEventListener('keydown',e=>window.prevented=e.defaultPrevented,{once:true}));
+    await page.keyboard.press('Escape');
+    expect(await page.evaluate(()=>window.prevented)).toBe(false);
     const hover=async offset=>{
       const [x,y]=await field.evaluate((n,i)=>{
         const rect=n.createValueRange(i,i+1).getBoundingClientRect();
@@ -450,14 +456,24 @@ test('Markdown block handle moves whole source ranges with one Undo',async()=>{
     const rows=[title,...Array.from({length:18},(_,i)=>'Entry '+i)];
     await paste(rows.join('\n\n'));
     await field.evaluate(n=>{n.scrollTop=0;n.setSelectionRange(0,0)});
-    await hover(3);
+    await button.waitFor();
+    const scrollTo=y=>field.evaluate((n,y)=>new Promise(resolve=>{
+      n.addEventListener('scroll',()=>resolve(),{once:true});
+      n.scrollTop=y;
+    }),y);
+    await scrollTo(300);
+    expect(await button.isVisible()).toBe(false);
+    await scrollTo(0);
+    expect(await button.isVisible()).toBe(true);
     await button.hover();
     await page.mouse.down();
-    await page.mouse.move(70,220);
-    await page.waitForFunction(()=>{
-      const n=document.querySelector('[aria-label=Draft]');
-      return n.scrollTop+n.clientHeight>=n.scrollHeight;
-    });
+    for(const y of [220,4,220]){
+      await page.mouse.move(70,y);
+      await page.waitForFunction(top=>{
+        const n=document.querySelector('[aria-label=Draft]');
+        return top?n.scrollTop===0:n.scrollTop+n.clientHeight>=n.scrollHeight;
+      },y===4);
+    }
     await page.mouse.up();
     expect(await model()).toBe([...rows.slice(1),title].join('\n\n'));
     await page.keyboard.press('ControlOrMeta+z');
@@ -476,6 +492,50 @@ test('Markdown block handle moves whole source ranges with one Undo',async()=>{
     expect(await mobile.getByRole('button',{name:'Move block'}).count()).toBe(0);
     expect(await draft.evaluate(n=>n.value)).toBe(source);
     expect(errors).toEqual([]);
+  }finally{
+    server?.close();
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+},30000);
+
+test('a release page adopts Markdown handles with room for authored padding',async()=>{
+  const app=mkdtempSync(join(tmpdir(),'exact-gutter-')),out=join(app,'site');
+  let browser,server;
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({name:'Notes',app:{name:'Notes',id:'dev.exact.notes'}}));
+    const draft='markup="markdown" bind=body -exact-block-handles=true';
+    writeFileSync(join(app,'app.contract'),`component App:
+  state body = "# Weekly review\\n\\nOnboarding plan"
+  view:
+    column:
+      textarea aria-label="Draft" ${draft} padding=36
+      textarea aria-label="Notes" ${draft} padding-left=8 padding-right=40
+      textarea aria-label="Plan" ${draft} padding-inline-start=6
+      textarea aria-label="Locked" ${draft} readonly=true
+      textarea aria-label="Disabled" ${draft} disabled=true
+      for i in range(48) key=i:
+        text i.toString()
+`);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString().slice(0,1200)).toBe(0);
+    server=site(out);
+    browser=await suiteBrowser();
+    const page=await browser.newPage();
+    page.setDefaultTimeout(4000);
+    await page.goto(server.url);
+    const field=page.getByLabel('Draft');
+    await field.getByText('Weekly review',{exact:true}).waitFor();
+    const padding=()=>page.getByRole('textbox').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).paddingInlineStart));
+    expect(await padding()).toEqual(['36px','28px','28px','0px','0px']);
+    await page.evaluate(()=>document.documentElement.dir='rtl');
+    expect(await padding()).toEqual(['36px','40px','28px','0px','0px']);
+    await field.focus();
+    await field.evaluate(n=>n.setSelectionRange(3,3));
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    expect(await field.evaluate(n=>n.value)).toBe('Onboarding plan\n\n# Weekly review');
   }finally{
     server?.close();
     await browser?.close();

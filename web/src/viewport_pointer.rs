@@ -139,7 +139,7 @@ fn declaration(
         crate::preview::grid_display(text)
     } else {
         let tag = crate::projection::props::direct(plan, site as usize, PropId::SemanticTag);
-        styles::implied_margin(tag.unwrap_or(""), style, text)
+        styles::element_spacing(plan, site as usize, tag.unwrap_or(""), style, text)
     };
     let text = text.strip_suffix(';')?;
     (!text.contains(';')).then_some(())?;
