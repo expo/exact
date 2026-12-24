@@ -975,12 +975,10 @@ open class ExactActivity : HapticActivity() {
         dispatchInvokedBack()
     }
 
-    // A plan without `viewport-fit="cover"` is laid out inside the system bars, as on iOS:
-    // the session sees the safe size and no insets (set on the owner thread, which reads it),
-    // and the root's padding places the canvas and native fields in the same rectangle.
-    // While the keyboard moves, the canvas continues behind it.
-    // A revision can change the plan's `viewport-fit`, so it is read again after each delta.
-    // Only the owner thread reads the session. Each resize posts its matching padding.
+    // Without viewport-fit="cover", root padding positions the canvas and fields
+    // inside the system bars. The session sees that safe size with zero insets.
+    // The canvas extends behind the moving keyboard. Only the owner reads the
+    // session, rechecks viewport-fit after each delta and posts padding with each resize.
     private var inSafeArea = false
     private lateinit var sized: WindowSample
 
