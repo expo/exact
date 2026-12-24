@@ -452,6 +452,9 @@ grow = [
   [37, "Apps can display Web Push notifications and receive clicks on ordinary and server-driven pages while local reminders ship without a worker."],
   [55, "Apps can share a repeated arithmetic function across Contract calls while native builds include the reader only when needed and small web rows avoid a per-row cache."],
   [1, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
+  [70, "A shared web component hands its handler's event to the action its caller gave it, so the action can cancel the event."],
+  [133, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
+  [4, "The web publisher leaves the position of a dialog to the browser, also under a progressive blur."],
 ]
 
 [[piece]]
@@ -612,6 +615,7 @@ grow = [
   [22, "A failed Android build quotes the first compiler error instead of trailing warnings."],
   [9, "An iOS Simulator build in a source clone without a host pack names the command that works."],
   [2, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
+  [199, "The edit loop of Windows and Linux desktop apps ends when the person closes the window, prints each reason for an invalid edit once and keeps a window whose app did not change."],
 ]
 
 [[piece]]
@@ -1625,6 +1629,11 @@ grow = [
   [193, "A streaming chat can keep its growing last line in view while yielding to a drag or a jump and preserving the settled position across inset changes."],
   [71, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
   [147, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
+  [115, "UIKit clips bordered scrollers at the padding edge without moving a mask during a bounce and keeps material-backed rows, negative margins, paging and keyboard clearance aligned."],
+  [11, "Apps keep a retiring sheet visible during page transfers and receive one dismissal for the original visit even when UIKit retries or a dialog reopens."],
+  [33, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
+  [8, "A hidden run inside a paragraph is neither measured, drawn nor spoken on any native host."],
+  [11, "Publish a macOS line's baseline where its glyphs stand. A label on one line published the fraction that its fonts report: 16.29 points for 14-point text in a 22-point line, and 15.47 for 16-point text with no line height."],
 ]
 
 [[piece]]
@@ -2539,6 +2548,8 @@ grow = [
   [79, "Apps can share a repeated arithmetic function across Contract calls while native builds include the reader only when needed and small web rows avoid a per-row cache."],
   [35, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
   [16, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
+  [23, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
+  [246, "Android apps follow device and local colours in editable fields, keep valid paint after refused updates and read current motion preferences when reopening a window."],
 ]
 
 [[piece]]
@@ -3883,6 +3894,7 @@ grow = [
   [3, "Keep the Android motion encoder in a file of its own. android/hybrid/src/delta.rs is at the 1,500-line limit, so the next change to it cannot land."],
   [79, "An Android select opens the system menu and delivers the choice."],
   [41, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
+  [113, "Android apps follow device and local colours in editable fields, keep valid paint after refused updates and read current motion preferences when reopening a window."],
 ]
 
 [[piece]]
@@ -4397,6 +4409,7 @@ grow = [
   [40, "Password fields keep their length limit and read-only state, menus tell a screen reader whether they are open, and a window finishes saving before the session ends."],
   [49, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
   [4, "A Windows app opens each window from the plan it inspected when it loaded, and text drawn by the system still finds every pixel of a frame that was one colour."],
+  [17, "The plan runner checks a plan, and a field's label, length limit and first value, without opening a window. A web picture that finishes loading wakes the window of an app without data requests."],
 ]
 
 [[piece]]
@@ -4695,6 +4708,7 @@ grow = [
   [62, "A dialog opened by an action gives the focus back to its button, focus stays inside an open dialog, and blur leaves any control."],
   [210, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
   [65, "Scroll bars, keys and the wheel move the scroller on top and rest on the next snap position when the scroller holds all of them, and a button's symbol stands where the page puts it."],
+  [3, "A hidden run inside a paragraph is neither measured, drawn nor spoken on any native host."],
 ]
 
 [[piece]]
@@ -5198,6 +5212,10 @@ grow = [
   [1, "Names the watch state switch among those that a macOS build leaves off."],
   [92, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
   [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
+  [67, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
+  [70, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
+  [2, "A hidden run inside a paragraph is neither measured, drawn nor spoken on any native host."],
+  [28, "Publish a macOS line's baseline where its glyphs stand. A label on one line published the fraction that its fonts report: 16.29 points for 14-point text in a 22-point line, and 15.47 for 16-point text with no line height."],
 ]
 
 [[piece]]
