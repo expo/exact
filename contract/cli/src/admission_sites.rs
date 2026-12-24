@@ -69,6 +69,12 @@ impl SourceMap {
                 errors.push(refusal("share-file-target", span, message.clone()));
             }
         }
+        if let Some(span) = sites.atoms {
+            errors.push(refusal(
+                "lower-atom-field", span,
+                format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web."),
+            ));
+        }
         for (tag, uses) in &sites.svg_filters {
             let mut uses = uses.iter().copied();
             let Some(span) = uses.next() else { continue };
@@ -110,6 +116,12 @@ impl SourceMap {
             errors.push(refusal(
                 "mouse-detail-target", span,
                 format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."),
+            ));
+        }
+        if let Some(span) = sites.interest.filter(|_| target != "macos") {
+            errors.push(refusal(
+                "lower-attr-tag", span,
+                format!("`interestfor` needs hover and keyboard tooltip presentation on `{target}`. Use `aria-describedby` for help text or an explicit `showPopover` on hosts with popovers."),
             ));
         }
         if errors.is_empty() {
