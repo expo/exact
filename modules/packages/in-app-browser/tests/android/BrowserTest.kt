@@ -48,17 +48,21 @@ private class Press(val url: String = "https://example.org/") : Continuation<Bro
 
 fun main() {
     for (url in listOf("https://example.org:abc/", "http://:80/", "https://example.org:-1",
-            "https://example.org:65536", "https://[::gg]/", "file:///private", "http://a b")) {
+            "https://example.org:65536", "https://[::gg]/", "file:///private", "http://a b",
+            "https://example.org:+1", "https://[::1]:65536/", "https://@/", "http://bad|host/")) {
         with(Press(url)) {
             press()
             drain()
             check(reply?.isFailure == true && activity.started.isEmpty()) { url }
         }
     }
-    for (url in listOf("https://[::1]/", "https://例え.test:0/article")) {
+    for (url in listOf("https://[::1]/", "https://例え.test:0/article", "https://a_b.example.org/",
+            "https://example.org/a[1]?q={x}^\"#a|b", "http://example.org?q=x|y",
+            "https://user@example.org:65535#x|y")) {
         with(Press(url)) {
             press()
             drain()
+            check(reply == null) { "$url: $reply" }
             check(activity.started.single().first.data.toString() == url)
             cancel()
         }
@@ -68,6 +72,7 @@ fun main() {
             manager.preferred = browser
             press()
             drain()
+            check(reply == null) { "$browser: $reply" }
             val (tab, code) = activity.started.single()
             val expected = if (browser == "preferred") browser else "fallback"
             check(tab.target == expected) { "Expected $expected, launched ${tab.target}" }

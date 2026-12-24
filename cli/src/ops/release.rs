@@ -341,7 +341,12 @@ fn resolve_host_pack_for_stamp(
     Ok((entry.directory.clone(), Some(core.commit), pin))
 }
 
-fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> Outcome {
+fn build_ios(
+    request: &Request,
+    profile: DistributionProfile,
+    manifest: Option<&contract::Manifest>,
+) -> Outcome {
+    let release = request.flag("release");
     let planning = release || request.flag("plan");
     let refuse = |message: String, fix: &str, argv: &[&str]| {
         let lost = if planning {
@@ -359,6 +364,9 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
         Ok(s) => s,
         Err(e) => return refuse(e.message, "Use --sdk device or --sdk simulator", &help),
     };
+    if let Some(refusal) = super::check::browser_refusal(request, manifest) {
+        return refusal;
+    }
     let unsigned = request.flag("unsigned");
     let device_signing = request.string("sign-identity").is_some();
     if cfg!(windows) && !planning && (device_signing || (sdk == SdkTarget::Device && !unsigned)) {
@@ -634,17 +642,12 @@ fn build_target(request: &Request) -> Outcome {
         return usage("--link-resources requires android --host-pack STAGE.");
     }
     let ios_development = host_str == "ios" && !request.flag("release");
-    // Apple development packs and Android host packs can bypass source admission.
     let manifest = contract::Manifest::read_diagnostics(&request.cwd);
     let standalone = match &manifest {
         Ok(m) => m.data_actor().is_some() || (ios_development && m.frame_health_core()),
         Err(errors) => errors.iter().any(|d| d.pointer.starts_with("/dataActor")),
     };
-    let check_reader = (ios_development
-        || host_str == "macos"
-        || (host_str == "android" && request.string("host-pack").is_some()))
-        && manifest.is_ok_and(|m| m.lists_package(exact_module_schema::local::browser::PACKAGE_ID));
-    if standalone || check_reader {
+    if standalone {
         let direct = request.string("profile").unwrap_or("direct") == "direct";
         if cfg!(windows) && ios_development && direct && !request.flag("plan") {
             return host_unavailable(Refusal::new("setup.remote-ios-required", WINDOWS_IOS));
@@ -657,7 +660,7 @@ fn build_target(request: &Request) -> Outcome {
         {
             return Outcome::refused(checked.findings);
         }
-        if standalone && host_str == "ios" {
+        if host_str == "ios" {
             let mut result = exact_apple_tool::build::actor::link(request)
                 .unwrap_or_else(exact_apple_tool::Failure::outcome);
             if cfg!(windows) && result.result["state"] == "prepared" {
@@ -688,10 +691,6 @@ fn build_target(request: &Request) -> Outcome {
     };
     let release = request.flag("release");
     let dmg = request.flag("dmg");
-    let sign_identity = request
-        .string("sign-identity")
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
     if (dmg || request.string("notary-profile").is_some() || request.flag("export-host-pack"))
         && platform != ReleasePlatform::Macos
     {
@@ -711,8 +710,9 @@ fn build_target(request: &Request) -> Outcome {
     if platform == ReleasePlatform::Web {
         return build_web(request, profile, release);
     }
+    let manifest = manifest.as_ref().ok().filter(|_| !standalone);
     if platform == ReleasePlatform::Macos {
-        return build_macos(request, profile, release, dmg, sign_identity);
+        return build_macos(request, profile, release, dmg, manifest);
     }
     if platform == ReleasePlatform::Windows {
         if profile != DistributionProfile::Direct {
@@ -731,7 +731,7 @@ fn build_target(request: &Request) -> Outcome {
             false => super::windows::build(request),
         };
     }
-    build_mobile(request, platform, profile, release)
+    build_mobile(request, platform, profile, release, manifest)
 }
 
 fn usage(message: impl Into<String>) -> Outcome {
@@ -764,6 +764,7 @@ fn build_mobile(
     platform: ReleasePlatform,
     profile: DistributionProfile,
     release: bool,
+    manifest: Option<&contract::Manifest>,
 ) -> Outcome {
     let ios = platform == ReleasePlatform::Ios;
     let app_drop = profile == DistributionProfile::AppDrop
@@ -779,17 +780,6 @@ fn build_mobile(
     if ios && release && request.string("sdk").is_some_and(|sdk| sdk != "device") {
         return usage("An iOS release requires --sdk device.");
     }
-    let mut root = if let Some(dir) = request.string("host-pack").filter(|_| !ios) {
-        if !cfg!(windows) || release || profile != DistributionProfile::Direct {
-            return usage("Use an Android host pack only for a Windows development build with the direct profile.");
-        }
-        if let Err(reason) = exact_android_tool::check_plain_app(&request.cwd) {
-            return usage(reason);
-        }
-        Some(request.cwd.join(dir))
-    } else {
-        None
-    };
     if !ios
         && (request.flag("unsigned")
             || request.flag("allow-unpinned-host-pack")
@@ -799,8 +789,24 @@ fn build_mobile(
     {
         return usage("Android plans do not accept Apple SDK, stamp or bundle options.");
     }
+    let pack = request.string("host-pack").filter(|_| !ios);
+    if pack.is_some() {
+        if release || profile != DistributionProfile::Direct {
+            return usage("Use --profile direct and omit --release with an Android host pack.");
+        }
+        if let Some(refusal) = super::check::browser_refusal(request, manifest) {
+            return refusal;
+        }
+        if !cfg!(windows) {
+            return usage("Use an Android host pack only on Windows.");
+        }
+        if let Err(reason) = exact_android_tool::check_plain_app(&request.cwd) {
+            return usage(reason);
+        }
+    }
+    let mut root = pack.map(|dir| request.cwd.join(dir));
     if ios && !release {
-        return build_ios(request, profile, false);
+        return build_ios(request, profile, manifest);
     }
     if !ios && !request.flag("plan") && !request.cwd.join("app.contract").is_file() {
         if let Err(e) = plan_host(platform, root.as_deref(), Some(&request.cwd)) {
@@ -821,7 +827,7 @@ fn build_mobile(
         return Outcome::refused(check.findings);
     }
     let mut outcome = if ios {
-        build_ios(request, profile, true)
+        build_ios(request, profile, None)
     } else {
         if let Err(message) = contract::Manifest::read(&request.cwd) {
             return source_finding("android", message);
@@ -1085,12 +1091,16 @@ fn build_macos(
     profile: DistributionProfile,
     release: bool,
     dmg: bool,
-    sign_identity: Option<&str>,
+    manifest: Option<&contract::Manifest>,
 ) -> Outcome {
     use exact_macos::build::{self, BuildError};
 
     let plan_only = request.flag("plan");
     let unsigned = request.flag("unsigned");
+    let sign_identity = request
+        .string("sign-identity")
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let notary_profile = request.string("notary-profile").map(str::trim);
     let host_pack = request.string("host-pack").map(|dir| request.cwd.join(dir));
     let export_host_pack = request.flag("export-host-pack");
@@ -1116,6 +1126,9 @@ fn build_macos(
         return malformed(
             "notarization requires --profile direct, --sign-identity and a named Keychain profile",
         );
+    }
+    if let Some(refusal) = super::check::browser_refusal(request, manifest) {
+        return refusal;
     }
     let mode = match plan_host(ReleasePlatform::Macos, None, None) {
         Ok(m) => Some(m),

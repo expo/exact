@@ -198,6 +198,20 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
     Some(out)
 }
 
+/// Apple development packs and Android host packs can bypass source admission.
+/// Check the provider after option validation and before resolving the pack.
+pub(super) fn browser_refusal(
+    request: &Request,
+    manifest: Option<&contract::Manifest>,
+) -> Option<Outcome> {
+    if !manifest?.lists_package(exact_module_schema::local::browser::PACKAGE_ID) {
+        return None;
+    }
+    let checked = check_source(request, "app.contract", false, None);
+    (exact_op::Verdict::of(&checked.findings, request.flag("strict")) != exact_op::Verdict::Pass)
+        .then(|| Outcome::refused(checked.findings))
+}
+
 /// Android and iOS release builds already run the full target check.
 /// Other packagers need a Contract check only for a candidate grant.
 pub(super) fn build_grant_warning(request: &Request) -> Option<Diagnostic> {

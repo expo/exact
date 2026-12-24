@@ -1246,10 +1246,18 @@ component App:",
         }
     }
     let bare = String::from_utf8_lossy(entry).replace("send reader = ", "");
-    let (out, _) = run(
-        "exact check web",
-        &[files[0], ("app.contract", bare.as_bytes())],
-    );
+    let invalid = [files[0], ("app.contract", bare.as_bytes())];
+    for command in [
+        "exact build macos --dmg",
+        "exact build android --host-pack stage --sdk simulator",
+        "exact build android --host-pack stage --release --plan",
+        "exact build ios --profile play",
+        "exact build ios --store-input bad",
+    ] {
+        let (out, _) = run(command, &invalid);
+        assert_eq!(out.exit_code, 2, "{command}: {:?}", out.findings);
+    }
+    let (out, _) = run("exact check web", &invalid);
     assert!(finding(&out, "[contract-module-kind]")
         .unwrap()
         .message

@@ -228,8 +228,9 @@ URL of up to 4096 UTF-8 bytes. Use `send` to receive the result.
 
 On iOS, macOS and Android, use a standalone app without collections.
 On iOS and macOS, omit `worlds` and use a toolchain that includes the
-package's Swift provider. On Android, build without `--host-pack` so
-the build can include the Custom Tabs provider.
+package's Swift provider. On iOS, omit app-defined Canvas drawers.
+On Android, build without `--host-pack` so the build can include the
+Custom Tabs provider.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|

@@ -11,6 +11,7 @@ class PackageManager {
     companion object {
         const val PERMISSION_GRANTED = 0
         const val MATCH_DEFAULT_ONLY = 65536
+        const val MATCH_ALL = 131072
     }
 
     var preferred = "preferred"
@@ -21,7 +22,8 @@ class PackageManager {
     }
 
     fun queryIntentActivities(intent: Intent, flags: Int): List<ResolveInfo> {
-        check(intent.action == Intent.ACTION_VIEW && flags == MATCH_DEFAULT_ONLY)
+        check(intent.action == Intent.ACTION_VIEW && flags and MATCH_DEFAULT_ONLY != 0)
+        if (preferred != "android" && flags and MATCH_ALL == 0) return listOf(ResolveInfo(preferred))
         return listOf("fallback", "preferred").map(::ResolveInfo)
     }
 

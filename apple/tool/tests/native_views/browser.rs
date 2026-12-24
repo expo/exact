@@ -26,6 +26,42 @@ fn plan(app: &Path, host: &str, extra: &str, worlds: bool) -> exact_plan::Plan {
 }
 
 #[test]
+fn reader_requires_the_matching_swift_provider() {
+    use exact_module_schema::{local::apple_provider, Target};
+
+    let path = "modules/packages/in-app-browser/swift/Browser.swift";
+    for target in [Target::Ios, Target::Macos] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let plan = plan(root, target.as_str(), "", false);
+        let id = plan.str(plan.modules[0].package);
+        let schemas = (
+            exact_pkg_media::schema,
+            exact_pkg_notifications::schema,
+            exact_pkg_in_app_browser::schema,
+        );
+        let select = || apple_provider(root, target, &plan, id, root, schemas);
+        let refuse = || {
+            let error = select()
+                .err()
+                .expect("accepted a mismatched provider")
+                .message;
+            assert!(
+                error.contains("Browser.swift") && error.contains("Reinstall"),
+                "{error}"
+            );
+        };
+        let file = root.join(path);
+        refuse();
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "// stale provider").unwrap();
+        refuse();
+        fs::copy(super::repo_root().join(path), &file).unwrap();
+        assert!(select().is_ok());
+    }
+}
+
+#[test]
 fn reader_requires_a_standalone_ios_provider() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
