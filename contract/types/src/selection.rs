@@ -382,6 +382,8 @@ pub(super) fn declare(shapes: &mut Shapes) {
             ("clientX".into(), Ty::Number),
             ("clientY".into(), Ty::Number),
             ("detail".into(), Ty::Number),
+            ("offsetX".into(), Ty::Number),
+            ("offsetY".into(), Ty::Number),
         ],
     );
     // DOM's `WheelEvent`, in the order `exact_runner::WheelEvent` writes it: the point from

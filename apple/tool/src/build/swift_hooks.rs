@@ -459,6 +459,7 @@ pub(super) struct SwiftHooks {
     pub gestures: bool,
     pub gesture_commits: bool,
     pub tap_positions: bool,
+    pub press_point: bool,
     pub layout_pan: Option<LayoutPan>,
     pub window_host: bool,
     pub account_view: bool,
@@ -605,12 +606,13 @@ impl SwiftHooks {
         let _ = writeln!(
             out,
             "typealias PlatformControl = {}\ntypealias PlatformScroll = {}\ntypealias PlatformBox = {}\ntypealias PlatformLabel = {}",
-            swift(self.appearance, "SceneControl", "SceneControlBase"),
+            swift(self.press_point && !self.appearance, "PressControl", swift(self.appearance, "SceneControl", "SceneControlBase")),
             swift(self.appearance, "SceneScroll", scroll),
             swift(self.appearance, "SceneBox", "UIView"),
             swift(self.typography, "TypographyLabel", label)
         );
         self.emit_scroll_base(out, scroll);
+        self.emit_press_point(out);
         swift_sources! { out;
             self.scroll_touch && !self.hrefs => ["typealias LinkFeedbackControl = UIControl\n"];
             !self.scroll_touch && self.hrefs => ["typealias SceneControlBase = LinkFeedbackControl\n"];

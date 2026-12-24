@@ -138,11 +138,21 @@ impl SourceMap {
                 ),
             ));
         }
-        if let Some(span) = sites.mouse_detail.filter(|_| target != "macos") {
-            errors.push(refusal(
-                "mouse-detail-target", span,
-                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."),
-            ));
+        if !matches!(target, "ios" | "macos" | "web") {
+            if let Some(span) = sites.mouse_detail {
+                errors.push(refusal(
+                    "mouse-detail-target", span,
+                    format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, iOS or macOS."),
+                ));
+            }
+            for (field, span) in ["offsetX", "offsetY"].into_iter().zip(sites.mouse_offsets) {
+                if let Some(span) = span {
+                    errors.push(refusal(
+                        "mouse-offset-target", span,
+                        format!("`{target}` cannot locate a press within its element. Omit `MouseEvent.{field}` or target web, iOS or macOS."),
+                    ));
+                }
+            }
         }
         if let Some(span) = sites.section_reorder {
             errors.extend(section_reorder_error(target, span));

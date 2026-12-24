@@ -177,7 +177,7 @@ fn frame_sizing_is_specific_to_web_previews() {
             .any(|e| e.message.contains("::backdrop")));
         assert_eq!(
             finding(&out, "[mouse-detail-target]").is_some(),
-            host != "macos"
+            !matches!(host, "macos" | "ios")
         );
     }
 }
@@ -240,11 +240,11 @@ component Pane(paneId: string, enter: action(string)):
 }
 
 #[test]
-fn press_detail_requires_a_host_that_counts_clicks() {
+fn press_fields_require_a_host_that_supplies_the_point_and_count() {
     let app = br#"component App:
   state count = 0
   action pick(e: MouseEvent):
-    count = e.detail
+    count = e.detail + e.offsetX + e.offsetY
   view:
     button "Talk" press=pick
 "#;
@@ -255,19 +255,30 @@ fn press_detail_requires_a_host_that_counts_clicks() {
         ),
         ("app.contract", app),
     ];
-    for cmd in ["exact check web", "exact check macos"] {
+    for cmd in ["exact check web", "exact check macos", "exact check ios"] {
         let (out, _) = run(cmd, files);
         assert_eq!(out.verdict, Verdict::Pass, "{cmd} {:?}", out.findings);
     }
-    for cmd in ["exact check ios", "exact check android"] {
+    for cmd in [
+        "exact check android",
+        "exact check linux",
+        "exact check windows",
+    ] {
         let (out, _) = run(cmd, files);
         assert_eq!(
             finding_sites(&out, "[mouse-detail-target]"),
             [("app.contract", 4)]
         );
+        for field in ["offsetX", "offsetY"] {
+            assert!(
+                out.findings.iter().any(|f| f.message.contains(field)),
+                "{cmd} {:?}",
+                out.findings
+            );
+        }
         let point = std::str::from_utf8(app)
             .unwrap()
-            .replace("e.detail", "e.clientX");
+            .replace("e.detail + e.offsetX + e.offsetY", "e.clientX");
         let (out, _) = run(cmd, &[("app.contract", point.as_bytes())]);
         assert_eq!(out.verdict, Verdict::Pass, "{cmd} {:?}", out.findings);
     }

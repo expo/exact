@@ -17,6 +17,12 @@ use super::{chunk, cold, data_arms::GROUP, Files};
 use crate::control::ColdControls;
 use crate::control_emission::{optional, pick};
 use crate::projection::props::artwork::{pressed, Pressed};
+
+#[derive(Clone, Copy, Default)]
+struct Mouse {
+    event: bool,
+    offsets: bool,
+}
 use crate::{census::Census, plan::Plan, resource};
 use exact_kernel_style::PropId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,7 +46,7 @@ const SCRIPT_END: &str = "})();</script>";
 /// The media events from before the first held press come first.
 fn runtime(
     library: Option<&str>,
-    mouse: bool,
+    mouse: Mouse,
     drawings: Pressed,
     checkbox: bool,
     media: bool,
@@ -155,7 +161,7 @@ fn runtime(
             media,
             "const early=r._media;r._media=null;for(const[,send]of early??[])send();"
         ),
-        event = pick(mouse || media, ",e"),
+        event = pick(mouse.event || media, ",e"),
         // The activation can draw an icon again, under the same parent. The new icon has the
         // printed one's key with a prefix.
         // Find it before a media event or a press can change the image again.
@@ -174,15 +180,15 @@ fn runtime(
         ),
         enabled = if drawings.in_control {
             "&&!n.closest(':disabled,[inert]')"
-        } else if mouse {
+        } else if mouse.event {
             "&&!n.closest(':disabled')"
         } else {
             ""
         },
-        click = if drawings.any && !mouse {
+        click = if drawings.any && !mouse.event {
             "click?.()"
         } else {
-            crate::active::events::replay_click(mouse)
+            crate::active::events::replay_click(mouse.event, mouse.offsets)
         },
         library = library.unwrap_or_default(),
         begin = begin,
@@ -243,7 +249,7 @@ pub(crate) fn tab_panel_active_expr(
 fn boot(
     runtime: &str,
     routes: &[(&str, &str)],
-    mouse: bool,
+    mouse: Mouse,
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
@@ -263,7 +269,7 @@ fn boot(
 fn capture(
     setup: &str,
     open: &str,
-    mouse: bool,
+    mouse: Mouse,
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
@@ -290,7 +296,7 @@ fn capture(
         concat!(
             "<script>{{{setup}const s=document.currentScript,r=s.parentNode,d=e=>{{",
             "if(e){{if(e.target.closest('a[href]'))return;",
-            "e.preventDefault();e.stopImmediatePropagation();{icon}d.held.push([{pressed},d.values(){event}]);}}",
+            "e.preventDefault();e.stopImmediatePropagation();{icon}{point}d.held.push([{pressed},d.values(){event}]);}}",
             "{open}.catch(e=>{{{refuse};console.error(e)}})}};",
             "d.values=()=>{snapshot}{values}{end};",
             "{take}{defer}d.held=[];r.addEventListener('click',d,true);d()}}",
@@ -309,8 +315,9 @@ fn capture(
             drawings.fallback,
             "const t=e.target,a=t.click?t.matches('img')&&t:t.closest('svg[data-k]'),n=a&&a.closest('button,[role]:not([role=img])')||a||t;"
         ),
+        point = crate::active::events::hold_point(mouse.offsets, "e.target.closest('button,[role]:not([role=img])')||e.target"),
         pressed = if drawings.fallback { "n" } else { "e.target" },
-        event = match (drawings.redrawn, mouse) {
+        event = match (drawings.redrawn, mouse.event) {
             (true, _) => ",e,n.parentNode",
             (_, true) => ",e",
             _ => "",
@@ -343,7 +350,7 @@ fn shell_boot(
     runtime: &str,
     manifest: &str,
     codec: &str,
-    mouse: bool,
+    mouse: Mouse,
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
@@ -612,7 +619,10 @@ pub(crate) fn split(
     }
     let manifest = serde_json::to_string(&templates).unwrap();
     let drawings = pressed(plan);
-    let mouse = drawings.in_control || plan.takes_mouse_record();
+    let mouse = Mouse {
+        event: drawings.in_control || plan.takes_mouse_record(),
+        offsets: plan.uses_mouse_offsets(),
+    };
     let checkbox = plan.view_nodes().any(|(site, _)| {
         let kind = crate::projection::props::literal(plan, site, PropId::Type);
         matches!(kind.as_deref(), Some("checkbox" | "switch"))

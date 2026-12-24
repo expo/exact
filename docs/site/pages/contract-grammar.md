@@ -1228,7 +1228,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `press` | A control | | `MouseEvent` | All five. Only the web and macOS accept reads of `detail`, the click count. |
+| `press` | A control | | `MouseEvent` | All five. Web, iOS and macOS supply the [local point and click count](motion.md#locate-a-press). |
 | `input`, `change` | A text field, `textarea` or `select` | `value: string` | `InputEvent` | All five |
 | `input`, `change` | A range `input` | `value: number` | `InputEvent` | Web, iOS, macOS, Linux |
 | `change` | A checkbox or switch | `checked: bool` | `InputEvent` | All five |
@@ -1378,7 +1378,7 @@ The fields of each record, in order. A field is a `number` unless the table says
 
 | Record | Fields |
 | --- | --- |
-| `MouseEvent` | `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool), `clientX`, `clientY`, `detail` |
+| `MouseEvent` | `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool), `clientX`, `clientY`, `detail`, `offsetX`, `offsetY` |
 | `PointerEvent` | `offsetX`, `offsetY`, `button`, `buttons`, `pressure`, `pointerType` (string), `pointerId`, `clientX`, `clientY`, `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool) |
 | `WheelEvent` | `offsetX`, `offsetY`, `deltaX`, `deltaY`, `deltaMode` (0 pixels, 1 lines, 2 pages), `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool), `phase` (string), `momentum` (bool) |
 | `KeyboardEvent` | `key` (string), `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool), `code` (string), `repeat`, `isComposing` (bool) |

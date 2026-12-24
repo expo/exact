@@ -140,6 +140,16 @@ extension ExactMacAppDelegate {
     precondition(host.performAccessiblePress(find("pick")!))
     until("accessibility clears the mouse record") { text("detail") == "pick/0/0/0" }
 
+    let chart = host.views[find("chart")!]!
+    let centre = midpoint(chart)
+    let sample = point(centre.x + 50 * cos(.pi / 6), centre.y + 25)
+    precondition(host.contentHit(at: sample) === chart)
+    chart.mouseDown(with: edge(.leftMouseDown, at: sample))
+    chart.mouseUp(with: edge(.leftMouseUp, at: sample))
+    until("local press inside the border") { text("local") == "134,44,2" }
+    precondition(host.performAccessiblePress(find("chart")!))
+    until("accessible press has no position") { text("local") == "0,0,0" }
+
     let origin = midpoint(thumb)
     let t = floor(ProcessInfo.processInfo.systemUptime)
     send(.leftMouseDown, origin.x, y: origin.y, at: t)

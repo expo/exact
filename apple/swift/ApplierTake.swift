@@ -337,6 +337,10 @@ extension SessionView {
   }
 
   @objc func press(_ control: UIControl) {
+    press(control, value: "")
+  }
+
+  func press(_ control: UIControl, value: String) {
     guard let snapshot = snapshot,
       views[UInt32(clamping: control.tag)] === control,
       let n = snapshot.node(UInt32(control.tag)), !snapshot.inert(n.node),
@@ -371,11 +375,13 @@ extension SessionView {
             else { return nil }
             return node.node
           }
-          self.dispatchPress(node, target: captured, shown: shown)
+          self.dispatchPress(node, target: captured, shown: shown, value: value)
         }
       }
     #endif
-    dispatchPress(n.node, generation: n.generation, snapshot: snapshot)
+    dispatchPress(
+      n.node, target: pressTarget(n.node, n.generation, in: snapshot), snapshot: snapshot,
+      value: value)
   }
 
   private func pressTarget(_ node: UInt32, _ generation: UInt32, in snapshot: Snapshot)
@@ -391,12 +397,12 @@ extension SessionView {
 
   private func dispatchPress(
     _ node: UInt32?, target: ExactSceneTarget, snapshot: Snapshot? = nil,
-    shown: CapturedPress? = nil
+    shown: CapturedPress? = nil, value: String = ""
   ) {
     if let node {
       if followHref(node) { return }
       #if ALERTS
-        if dialogues.activate(node) { return }
+        if dialogues.activate(node, value: value) { return }
       #endif
     }
     #if DEVELOPMENT
@@ -406,9 +412,14 @@ extension SessionView {
       #endif
     #endif
     #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
-      if let input = shown ?? snapshot?.shown(target) { deliverPress(input) }
+      if let input = shown ?? snapshot?.shown(target),
+        !postPressPoint(self, target, input, value)
+      {
+        deliverPress(input)
+      }
     #elseif !CAPTURED_SESSION
       guard let session = session else { return }
+      if postPressPoint(self, target, nil, value) { return }
       var press = target
       guard exact_session_press(session, &press) else { return refuse(sessionError()) }
       runPosted(activation: true)
@@ -548,3 +559,9 @@ private struct NoModalFields {
 }
 
 @inline(__always) private func modalFields(_: some UIView) -> NoModalFields { .init() }
+
+@MainActor func pressSelector(_: some UIView) -> Selector { #selector(SessionView.press(_:)) }
+
+@MainActor private func postPressPoint(
+  _: some UIView, _: ExactSceneTarget, _: SessionView.CapturedPress?, _: String
+) -> Bool { false }

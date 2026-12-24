@@ -53,6 +53,38 @@ pub fn standalone_search_hooks(padded_fields: bool) -> String {
 }
 
 impl SwiftHooks {
+    pub(super) fn emit_press_point(&self, out: &mut String) {
+        return_if!(!self.press_point);
+        out.push_str(include_str!("../../../swift/PressPoint.swift"));
+        let input = swift(
+            self.captured_shown || self.canvas_field_events,
+            "shown",
+            "NativeTarget(target: target)",
+        );
+        let _ = writeln!(out, "@MainActor func pressInput(_ target: ExactSceneTarget, _ shown: SessionView.CapturedPress?) -> NativeTarget? {{ {input} }}");
+        let control = swift(
+            self.appearance,
+            "extension SceneControl",
+            "final class PressControl: SceneControlBase",
+        );
+        for declaration in [
+            Some(control),
+            self.button.then_some("extension SceneButton"),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let _ = writeln!(out, "{declaration} {{");
+            out.push_str(r#"  override func accessibilityActivate() -> Bool {
+    guard isEnabled, allControlEvents.contains(.touchUpInside) else { return super.accessibilityActivate() }
+    sendActions(for: .touchUpInside)
+    return true
+  }
+}
+"#);
+        }
+    }
+
     pub(super) fn emit_control_hooks(&self, out: &mut String) {
         out.when(self.header_search && self.field_selection, HEADER_SELECTION);
         out.when(

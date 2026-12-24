@@ -242,7 +242,14 @@ pub(crate) fn maybe_wrap_documents(
                     .boot
                     .nav_span()
                     .map(|span| cand.boot.initializer(&raw_body[span]));
-                let wrapped = apply_external_wrap(html, &cand, boot_path, sri, init.as_deref());
+                let wrapped = apply_external_wrap(
+                    html,
+                    &cand,
+                    boot_path,
+                    sri,
+                    init.as_deref(),
+                    plan.uses_mouse_offsets(),
+                );
                 pending.insert(cand.file, wrapped.into_bytes());
                 pending
                     .entry(boot_path.clone())
@@ -450,11 +457,12 @@ fn apply_external_wrap(
     boot_path: &str,
     sri: &str,
     nav_init: Option<&str>,
+    offsets: bool,
 ) -> String {
     let capture_door = "const s=document.currentScript,r=s.parentElement;s.remove();\
 const q=r._eq=[],dirty=r._ed=new Map(),ac=r._eac=new AbortController(),sig={capture:1,signal:ac.signal};\
 r.addEventListener('click',e=>{const t=e.target?.closest?.('button,[role=\"button\"],[role=\"tab\"],[role=\"checkbox\"],[role=\"switch\"],[role=\"radio\"]');\
-if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();q.push([0,t,e]);},sig);\
+if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();/*point*/q.push([0,t,e]);},sig);\
 r.addEventListener('submit',e=>{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);},sig);\
 const mk=e=>{const t=e.target;if(t?.matches?.('input,textarea,select')){/*note*/}};\
 r.addEventListener('input',mk,sig);r.addEventListener('change',mk,sig);";
@@ -469,7 +477,14 @@ r.addEventListener('input',mk,sig);r.addEventListener('change',mk,sig);";
     } else {
         out.push_str(head);
     }
-    out.push_str(&capture_door.replace("/*note*/", crate::tx_wake::NOTE_EDIT));
+    out.push_str(
+        &capture_door
+            .replace("/*note*/", crate::tx_wake::NOTE_EDIT)
+            .replace(
+                "/*point*/",
+                &crate::active::events::hold_point(offsets, "t"),
+            ),
+    );
     if let Some(init) = nav_init {
         let init = if cand.boot.wrapped_shape {
             &init["routeShape(".len()..init.len() - 1]

@@ -133,6 +133,46 @@ component Chart(bars: number[]):
   }
 });
 
+test('press uses the transformed padding edge even over a child', async () => {
+  const out = accepted(await publish('release', `component App:
+  state point = ""
+  action pick(e: MouseEvent):
+    point = \`\${e.offsetX},\${e.offsetY},\${e.detail}\`
+  view:
+    column:
+      row width=320 height=240 overflow-x="scroll" testId="strip":
+        box width=360 flex-shrink=0
+        button testId="chart" press=pick width=200 height=100 box-sizing="border-box" border="6px solid red" scale=1.25 rotate="30deg" flex-shrink=0 aria-label="Chart":
+          text "Chart" testId="bar"
+        box width=200 flex-shrink=0
+      text point testId="point"
+`));
+  await open(out);
+  const position = await evaluate(`(() => {
+    const strip = ${query('strip')}, chart = ${query('chart')}, child = ${query('bar')};
+    strip.scrollLeft = 300;
+    chart.style.marginTop = '60px';
+    child.style.cssText = 'position:absolute;left:104px;top:24px;width:60px;height:40px';
+    const r = child.getBoundingClientRect();
+    const x = r.x+r.width/2, y = r.y+r.height/2;
+    if (strip.scrollLeft !== 300 || document.elementFromPoint(x,y) !== child) throw Error('child missed');
+    return {x,y};
+  })()`);
+  for (const type of ['mousePressed','mouseReleased']) {
+    await send('Input.dispatchMouseEvent', {type, ...position, button:'left', clickCount:1});
+  }
+  const read = () => evaluate(`${query('point')}.textContent.split(',').map(Number)`);
+  const [x,y,count] = await read();
+  expect(count).toBe(1);
+  expect(Math.abs(x-134)).toBeLessThanOrEqual(1);
+  expect(Math.abs(y-44)).toBeLessThanOrEqual(1);
+  await evaluate(`${query('chart')}.focus()`);
+  for (const type of ['keyDown','keyUp']) {
+    await send('Input.dispatchKeyEvent', {type, key:'Enter', code:'Enter', windowsVirtualKeyCode:13, text:type==='keyDown'?'\r':''});
+  }
+  expect(await read()).toEqual([0,0,0]);
+});
+
 async function firstPressPage(target, {shared = false, record = false, svg = false} = {}) {
   // Four routes with the same large view share a deferred script. A menu needs
   // the inline keyboard helper. The other pages fetch their script on demand.
@@ -162,7 +202,7 @@ component App:
 ${each(i => `  state n${i} = ${i}`)}
 ${record ? `  state detail = -1
   action hear(e: MouseEvent):
-    detail = e.detail` : '  action hear:'}
+    detail = e.detail + (e.offsetX > 0 && e.offsetY > 0 ? 0 : 100)` : '  action hear:'}
     heard = heard + 1
   action follow(url: string):
     nav = go(nav, url)

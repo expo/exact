@@ -986,6 +986,7 @@ impl<'a> NodeContext<'a> {
                     event,
                     count,
                     event.carried == crate::active::events::Carried::Scroll && window.is_some(),
+                    count > 0 && delivered == EventKind::Press && plan.reads_mouse_offsets(&h),
                 )?;
                 let prefix = values
                     .iter()

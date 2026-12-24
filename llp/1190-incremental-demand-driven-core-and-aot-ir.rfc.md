@@ -1940,14 +1940,17 @@ AppKit admits a layout `pan` without a gesture program or pointer handler. The t
 A press may take a trailing `MouseEvent`. Resolve the mounted component
 action and its bound arguments before checking whether the action needs
 this record. Two uses of one row can have different signatures. Fill an
-unsupplied record with false modifiers, zero client coordinates and a
-zero click count for keyboard or assistive activation without a pointer.
-On web and AppKit, `detail` is the platform click count. Refuse reads at
-check time on hosts that cannot distinguish these activations. An AppKit
-mouse activation carries finite client x and y, the four integral
-modifier bits and a positive integer click count, in that order. Check
-the payload before action delivery. Bind the fields in declaration order
-and retain the original input for replay.
+unsupplied record with false modifiers and zeros for both points and
+`detail` on keyboard or assistive activation. Web, UIKit and AppKit supply
+the platform click or tap count and local `offsetX` and `offsetY`. Other
+hosts refuse reads of those fields. Measure from the handler's padding
+edge in logical pixels, undoing ancestor and element transforms. A child
+hit keeps that origin. For a pointer activation, Apple hosts send finite
+client x and y, four integral modifier bits, a positive integer count
+and finite local x and y from the border box. Validate before delivery.
+Subtract the displayed left and top borders once for both presses and
+double taps. Bind fields in declaration order and retain the original
+input for replay.
 
 On a desktop display, queue a completed primary click as `MousePress`
 (LLP 1231 D11). Require finite layout coordinates and a mask in

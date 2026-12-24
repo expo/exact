@@ -592,7 +592,13 @@ where
                         let sample = self.prepare_input();
                         let session = self.session.as_mut().expect("mounted target");
                         let result = session.dispatch_press_at(id, sample, &|| {
-                            exact_core_plan::mouse_record(modifiers, x.into(), y.into(), 1.)
+                            exact_core_plan::mouse_record(
+                                modifiers,
+                                x.into(),
+                                y.into(),
+                                1.,
+                                [0.; 2],
+                            )
                         });
                         return self.finish_input(id, EventKind::Press, result, writes);
                     }
@@ -1009,8 +1015,15 @@ where
         let session = self.session.as_mut().expect("displayed document");
         let has = session.handler(id, event).is_some();
         let (payload, prior_commands, dialog_cmds_before) = match event {
-            EventKind::Press if cfg!(exact_host_appkit) && !value.is_empty() => {
-                let Some(record) = gesture_commit::mouse(value) else {
+            EventKind::Press
+                if cfg!(any(
+                    exact_host_appkit,
+                    exact_press_point,
+                    exact_dynamic_host
+                )) && !value.is_empty() =>
+            {
+                let edge = gesture_commit::padding_edge(self.view.scene.snapshot(), target.node);
+                let Some(record) = gesture_commit::mouse(value, edge) else {
                     return Verdict::AppRefused;
                 };
                 (Some(record), None, 0)
