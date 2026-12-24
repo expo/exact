@@ -220,6 +220,12 @@ fn a_press_opens_its_newly_mounted_target_once() {
             DialogAction::Show,
         ),
     ] {
+        // UIKit refuses a hint that no control names.
+        let tip = if button.contains("interestfor") {
+            r#"text "Help" id="tip" popover="hint""#
+        } else {
+            r#"text "Help""#
+        };
         let mut host = presented(&format!(
             r#"component App
   state mounted = false
@@ -228,7 +234,7 @@ fn a_press_opens_its_newly_mounted_target_once() {
   view
     column
       button "Open" press=mount {button} testId="show"
-      text "Help" id="tip" popover="hint"
+      {tip}
       if mounted
         {target} id="m" testId="sheet"
           text "Item"
