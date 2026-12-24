@@ -175,6 +175,48 @@ impl ExactApp {
         })
     }
 
+    /// Choose from live windows in presentation order. Before the first scene
+    /// the host reserves the launch URL, even if the worker has yet to register.
+    /// A valid destination without a recipient needs a new rooted window.
+    pub fn inbound_window<'a>(
+        &self,
+        url: &str,
+        candidates: impl IntoIterator<Item = (u64, Option<&'a str>)>,
+    ) -> Result<Option<u64>, String> {
+        use exact_location::WindowPolicy;
+        let routes = exact_core_route::Routes::new(self.plan())?;
+        let (policy, target) = routes.window_target(url)?;
+        if policy == WindowPolicy::New {
+            return Ok(None);
+        }
+        // Resolve the reservations outside the registry lock. Take one
+        // snapshot of live targets even if another worker is navigating.
+        let current = policy == WindowPolicy::Current;
+        let ordered: Vec<_> = candidates
+            .into_iter()
+            .map(|(id, opening)| {
+                let reserved = opening.map(|start| {
+                    current
+                        || routes
+                            .entity_key(start, None, None)
+                            .is_ok_and(|key| key == target)
+                });
+                (id, reserved)
+            })
+            .collect();
+        let windows = self.windows.lock().expect("ExactApp windows lock poisoned");
+        Ok(ordered.into_iter().find_map(|(id, reserved)| {
+            let registered = windows.get(&id);
+            if registered.is_some_and(|reg| reg.waker.is_closed()) {
+                return None;
+            }
+            let matches = reserved.unwrap_or_else(|| {
+                registered.is_some_and(|reg| current || reg.target_id == target)
+            });
+            matches.then_some(id)
+        }))
+    }
+
     /// Number of currently registered windows.
     pub fn window_count(&self) -> usize {
         self.windows
