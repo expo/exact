@@ -11,7 +11,8 @@ mod schema;
 mod web_routes;
 mod widgets;
 pub use web_routes::{
-    admit_external_paths, external_paths, reserved_literals_refusal, WEB_OUTPUT_DIRECTORIES,
+    admit_external_paths, external_paths, reserved_literals_refusal, separate_routes,
+    WEB_OUTPUT_DIRECTORIES,
 };
 pub use widgets::{Configuration, Parameter, Widget};
 mod activities;
@@ -138,7 +139,8 @@ impl Manifest {
         let ios_development = host == "ios" && !release;
         match manifest {
             Ok(m) => {
-                m.data_actor().is_some()
+                m.json.get("controls").is_some()
+                    || m.data_actor().is_some()
                     || (ios_development && m.frame_health_core())
                     || ((ios_development || matches!(host, "macos" | "linux" | "windows"))
                         && m.json.get("share_target").is_some())

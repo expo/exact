@@ -1628,8 +1628,9 @@ and import `live-video` and `VideoSize` as in the viewer. Rebuild the app
 after changing the provider. Other hosts refuse this import.
 
 Point `source` at a trusted HTTPS endpoint. The view makes a GET
-request without shared credentials or cookies and refuses redirects. Only
-literal loopback addresses can use plain HTTP.
+request without shared credentials or cookies. The server must return
+`200 OK` without a redirect. For local testing, plain HTTP works with
+`127.0.0.1` and `[::1]`.
 
 Choose the response body with `format`.
 
@@ -1651,7 +1652,8 @@ pixels. Set `description` to the accessible name. Set `rotation` to 0, 90,
 connection and whenever the dimensions change. `stalled` reports interruption
 or three seconds without a picture. The view retries after half a second.
 Set `paused=true` to close the connection while keeping the view mounted.
-Hiding or removing the view also stops decoding.
+Set `paused=false` to reconnect and wait for `playing` before showing the
+stream as live. Hiding or removing the view also stops decoding.
 
 #### Send input from the picture
 

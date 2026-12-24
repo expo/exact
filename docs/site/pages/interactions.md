@@ -92,7 +92,9 @@ component Keys:
 - iOS sends hardware keyboard presses to the focused editor or a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing. iOS does not send `keyup`.
 - Android accepts both events, but does not send them yet.
 
-A button's `aria-keyshortcuts`, such as `"Control+K Meta+K"`, names the keys that press it. On the web, the manifest's `web_shortcuts` turns it on (see [Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts)). macOS and Linux press a button whose `aria-keyshortcuts` names the keys.
+Write `aria-keyshortcuts="Mod+K"` for Command+K on macOS, iOS and iPadOS and Control+K elsewhere. Use spaces to offer alternatives, as in `"Mod+K /"`. The other modifiers are `Control`, `Alt`, `Shift` and `Meta`. Keep `Control` and `Meta` out of a chord that uses `Mod`.
+
+On the web, add `"web_shortcuts": {}` to `app.json` to activate buttons and links by keyboard (see [Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts)). Apple hosts and Linux support button shortcuts. On Windows, use a standard menu button in the apps runner. Android does not dispatch these shortcuts.
 
 ## Dialogs, menus and sheets
 
@@ -171,6 +173,8 @@ component Sort:
 ```
 
 The Sort menu works on the web, iOS, macOS, Android and Linux. On iOS, the Sort button opens a native pull-down in the page body.
+
+On the web, press Enter or Down on Sort to open the menu at the first available item. Press Up to start at the last one. If you set `autofocus` on an item, it takes focus instead. If the items load later, the menu takes focus when an item becomes available.
 
 For an iOS page menu, put the menu and its only opener under the same parent. Give the menu a unique, nonempty constant ID. Set `popovertarget` on the opener and omit `popovertargetaction` and event handlers. Keep the menu flat, with one text label and a `press` action on each item.
 
@@ -315,7 +319,7 @@ Android has no pull-to-refresh control. Both `exact check android` and `exact bu
 
 ## Long and grouped lists
 
-A `list virtualized=true` draws only the rows on screen. It needs one direct `for` with a `key`, a `height` and an `estimated-item-height`. `reachend` calls an action as the person nears the end, which suits [loading the next page](contract.md#load-more-pages).
+A `list virtualized=true` builds the rows in and near the visible area. Give the list a bounded height and one direct `for` with a `key`. An optional `estimated-item-height` tells the list how much space to reserve for each item before measuring it. `reachend` calls an action as the person nears the end, which suits [loading the next page](contract.md#load-more-pages).
 
 ```contract
 type Item = {
@@ -357,6 +361,21 @@ component Groceries:
 - The web measures the list, so its `height` or `max-height` can be computed, as in `height=max(180, screen.height - 200)`, or a percentage of a parent that has a height. If the parent has no height, a percentage sets no limit and every row stays mounted.
 - The web keeps every row mounted if the list snaps or the row starts with a field, a video or an absolutely positioned element. A negative or computed `margin-block` also keeps every row mounted.
 - To window rows with `min-height` or `max-height`, use literal pixel values. For a height cap, set `overflow="hidden"` if clipping is acceptable. Images can use a cap on their own. If you set `height`, use literal pixels too. A plain view or text row can also vary in height when it has no vertical margins or height limits and the list has no vertical border. Avoid percentage heights because a windowed row cannot size itself against the list.
+
+For a long grouped list, set `virtualized=true` and repeat one `section` per key. Each section loads as a unit, including its header, all its rows and any footer. A single long section still builds every row. Use the section key for `scrollIntoView` and estimate the height of the whole section, including the space between cards.
+
+```contract
+component App:
+  view:
+    list listStyle="inset-grouped" virtualized=true estimated-item-height=190 height=500:
+      for day in range(60) key=day:
+        section:
+          header:
+            text `Day ${day + 1}`
+          for meal in ["Breakfast", "Lunch", "Dinner"] key=meal:
+            row:
+              text meal
+```
 
 To keep a title and a source line above the card, put a column of text
 labels in the section header. Each label can have its own font and colour.
@@ -485,9 +504,9 @@ With a handle focused, press Space to lift, use the arrows to move, then press E
 | `longpress`, `dblclick` | After a long press, or a double click or tap | Yes | Yes | Not yet | Yes | Yes |
 | `swipeleft`, `swiperight` | On release after a sideways drag of at least 64 points by default | Yes | Yes | Not yet | Yes | Yes |
 | `hover` | With `true` and `false` as the pointer enters and leaves | Yes | Yes | Yes | Not yet | Yes |
-| `pan` | With the distance moved | Yes | Yes | Yes | Refused | Refused |
+| `pan` | With the distance moved | Yes | Yes | Yes | Yes | Refused |
 | `pointerdown`, `pointermove`, `pointerup` | With a `PointerEvent` | Yes | Refused | Yes | Refused | Refused |
-| `wheel` | With a `WheelEvent` | Yes | Refused | Refused | Refused | Refused |
+| `wheel` | With a `WheelEvent` | Yes | Refused | Yes | Refused | Refused |
 
 "Not yet" means that `exact check` accepts the event, but the host does not send it yet.
 

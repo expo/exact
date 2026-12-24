@@ -10,6 +10,7 @@ final class VideoSurface: InputSurface {
   private var retry: Timer?
   private var paused = false
   private var stalledOnce = false
+  var stallDeadline: Date? { timeout?.fireDate }
   var disconnected: (() -> Void)?
   var playing: ((CGSize) -> Void)?
   var stalled: ((String) -> Void)?
@@ -37,12 +38,12 @@ final class VideoSurface: InputSurface {
       stalled?("Supply an HTTPS or loopback video URL, mjpeg or avcc, and a quarter turn.")
       return
     }
-    if source != next {
+    if source != next || self.paused != paused {
       disconnect()
       source = next
+      self.paused = paused
       stalledOnce = false
     }
-    self.paused = paused
     self.rotation = Int(rotation)
     layoutPicture()
     reconcile()
@@ -116,11 +117,11 @@ final class VideoSurface: InputSurface {
   }
 
   private func present(_ frame: VideoFrame) {
+    timeout?.fireDate = Date(timeIntervalSinceNow: 3)
     let renderer = display.sampleBufferRenderer
     if renderer.status == .failed { renderer.flush() }
     guard renderer.isReadyForMoreMediaData else { return }
     renderer.enqueue(frame.sample)
-    timeout?.fireDate = Date(timeIntervalSinceNow: 3)
     if frame.size != videoSize {
       videoSize = frame.size
       stalledOnce = false

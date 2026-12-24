@@ -19,6 +19,7 @@ are checked against cli/tables/operations.toml.
 
 ## functions
 at: xs.at(i) -> T?  (-1 is last)
+calendarAdd: calendarAdd(day, n, "days"|"months"|"years") -> string?  (YYYY-MM-DD)
 calendarDiff: calendarDiff(from, to, "years"|"months"|"days") -> number?  (YYYY-MM-DD)
 concat: xs.concat(ys) -> T[]
 filter: xs.filter(x => bool) -> T[]
@@ -174,11 +175,10 @@ column:
       text(e.message)
 ```
 ### a dated record
-Log an `"iso"` day key. Use `formatDay` for Today and Yesterday. Pin `epoch` and `time-zone` in tests.
+Log an `"iso"` day key. Use `formatDay` for Today and Yesterday. For imported dates, use `utcOffsetAt(ms, time.timeZone)`. Pin `epoch` and `time-zone` in tests.
 ```contract
-type Time = { epochAtZero: number, utcOffset: number }
 state days = []
-resource time = exactTime() as shape Time
+resource time = exactTime()
 action log:
   let at = time.epochAtZero + performanceNow()
   days = days.concat([formatDate(at, time.utcOffset, "iso")])

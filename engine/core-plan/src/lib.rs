@@ -118,7 +118,8 @@ pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, delivery_check_key,
     dialog_commands_required, direct_dialog_commands_required, haptic_commands_required,
     has_app_sources, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
-    open_url_required, root_font_command_required, surface_resource_reads, uses_range_frame,
+    open_url_required, paste_html_required, root_font_command_required, share_html_required,
+    surface_resource_reads, uses_range_frame,
 };
 mod mounts;
 mod regions;
@@ -131,7 +132,8 @@ pub use sites::literal_text;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, enclosing_row,
     file_inputs, handles, mount_parents, needs_clips, needs_date_picker, needs_slider_text,
-    needs_switch, node_bindings, permanent_title, range_input, range_inputs, BindingKey, Site,
+    needs_switch, node_bindings, permanent_title, range_input, range_inputs, sizing_titles,
+    BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -669,6 +671,10 @@ impl Links {
             if self.decoder.tables.lives && key == "table.lives" {
                 return Some(Lower::Metadata);
             }
+            #[cfg(exact_time_zones)]
+            if key == "table.time_zones" {
+                return Some(Lower::Metadata);
+            }
             let terminal = self.style_column == Some(StyleColumn::Terminal);
             if cfg!(exact_localized) && support::LOCALIZED.contains(&key) {
                 return metadata(
@@ -681,6 +687,7 @@ impl Links {
             support::lookup_for(key, uikit, host)
                 .filter(|rule| {
                     (canvas_styles || !matches!(key, "style.rotate" | "style.rotate_axis" | "style.background_image" | "style.layout_transition"))
+                        && (!matches!(rule, Lower::Style(exact_core::style_ir::StylePropId::WRITING_MODE)) || self.native.is_some_and(|n| n.vertical_text))
                         && (host == AdmissionHost::UIKit || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16))
                         && (host != AdmissionHost::Portable || uikit || spacing || !matches!(rule, Lower::Style(p) if p.scroll_spacing()))
                         && (appkit || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
@@ -844,7 +851,7 @@ pub use exact_core::vm::{Admission, Counts};
 pub use style_selection::{
     binds_focus_or_link, grid_column_count, grid_guard_in_scope, grid_style_links,
     grid_template_id, grid_templates, measures_typography, needs_offset_bases, needs_paint_order,
-    paragraph_context_menu, paragraph_menu_veto, position_choices, selectable_group,
+    paragraph_context_menu, paragraph_menu_veto, position_choices, reads_runs, selectable_group,
     selectable_text, selection_binding, style_operand, suppress_focus_ring, typography_style,
     unread_rows, unread_style, unsupported_blocks, uses_focus_ring_override,
     uses_selectable_paragraph, uses_selection_group, uses_text_selection, OffsetLink, StyleOptOuts,
