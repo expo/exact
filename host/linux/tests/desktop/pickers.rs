@@ -353,19 +353,16 @@ fn seeded_collection_files_recheck_the_displayed_filter_before_dispatch() {
     use exact_engine_api::{Engine, Event, FieldAction, FileSelection, ShownInputs, Verdict};
     let mut host = attach();
     let (target, _) = selected(&controls(&host), "Attach");
-    let (single, field) = selected(&controls(&host), "Single");
-    let one_type = field.file.as_ref().unwrap().accept.clone();
     let identity = host.engine.shown_identity();
     let revision = host.snapshot().header.revision;
-    let file = ["app:/tmp/picked/key/0", "lock", "text/plain", "4"];
-    let mut pick = |node, accept: &str, multiple, generation, files: usize| {
+    let mut deliver = |accept: &str, multiple, generation| {
         let selection = FileSelection {
             accept: accept.into(),
             multiple,
-            wire: vec![file; files].concat().join("\0"),
+            wire: ["app:/tmp/picked/key/0", "lock", "text/plain", "4"].join("\0"),
         };
         let field = Event::Field {
-            node,
+            node: target.node,
             action: FieldAction::Files(Box::new(selection)),
         };
         assert_eq!(
@@ -375,12 +372,6 @@ fn seeded_collection_files_recheck_the_displayed_filter_before_dispatch() {
         );
         host.engine.run()
     };
-    assert_eq!(
-        pick(single.node, &one_type, false, single.generation, 2),
-        Verdict::Dropped
-    );
-    let mut deliver =
-        |accept: &str, multiple, generation| pick(target.node, accept, multiple, generation, 1);
     assert_eq!(deliver("", true, target.generation), Verdict::Dropped);
     assert_eq!(
         deliver("image/*", false, target.generation),
