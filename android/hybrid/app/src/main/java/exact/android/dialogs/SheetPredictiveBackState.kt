@@ -190,10 +190,10 @@ internal fun decodeDialogTail(
     }
     check(buf.remaining() >= 4) { "truncated EXDG dialog tail header" }
     val count = buf.int
-    check(count >= 0 && count <= buf.remaining() / 13) { "invalid EXDG dialog count $count" }
+    check(count >= 0 && count <= buf.remaining() / 17) { "invalid EXDG dialog count $count" }
     val rows = ArrayList<ExactDialogHost.DialogSpec>(count.coerceAtMost(256))
     for (i in 0 until count) {
-        check(buf.remaining() >= 13) { "truncated EXDG dialog row header" }
+        check(buf.remaining() >= 17) { "truncated EXDG dialog row header" }
         val node = buf.int
         val generation = buf.int
         val kind = buf.get().toInt() and 0xFF
@@ -202,10 +202,11 @@ internal fun decodeDialogTail(
         val presentation = buf.get().toInt()
         val grabber = buf.get().toInt() and 0xFF
         check(grabber <= GRABBER_HIDDEN) { "invalid EXDG dialog grabber $grabber" }
+        val group = buf.int
         val title = readDialogUtf8(buf)
         val detents = readDialogUtf8(buf)
         if (detents.isNotEmpty()) {
-            parseSheetDetents(detents)
+            parseSheetDetents(detents, ordered = group == 0)
         }
         val message = readDialogUtf8(buf)
         check(buf.remaining() >= 4) { "truncated EXDG action count" }
@@ -237,6 +238,7 @@ internal fun decodeDialogTail(
                 closedby = closedby,
                 presentation = presentation,
                 grabber = grabber,
+                group = group,
                 title = title,
                 detents = detents,
                 message = message,

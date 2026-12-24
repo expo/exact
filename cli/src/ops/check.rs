@@ -16,7 +16,7 @@ mod overlays;
 const CANVAS_ROTATION: &str =
     "On a view, text, image or button with no children, use a literal angle around the z axis or choose between literals, as in rotate=(open ? \"180deg\" : \"0deg\").";
 const ANDROID_DETENT: &str =
-    "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets.";
+    "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets. A modal route declares its heights as `detents=\"medium large\"`.";
 
 fn check_standalone(
     request: &Request,
@@ -560,16 +560,6 @@ pub(super) fn check_source(
         }
         if !is_origin {
             findings.extend(admit::app_grants(&ctx));
-        }
-        if host == "android" && request.verb == "check" {
-            for (file, text, span) in map.modal_detents() {
-                let message =
-                    "Android does not yet apply the sheet heights declared on modal routes.";
-                let mut warning =
-                    Diagnostic::new(ids::CHECK_WARNING, message).actual("route.detents");
-                warning.range = locate(file, text, span);
-                findings.push(warning);
-            }
         }
         let previous = findings.len();
         let mut refuse = |message: String, key: Option<String>, hint: Option<String>, sites| {

@@ -154,7 +154,13 @@ impl Session {
         let mut gestures = Vec::new();
         let ids = self.whole_entries(&mut gestures);
         #[cfg(all(exact_native, exact_dialogs))]
-        let _ = self.dialogs.update_hidden_roots(&self.snapshot, None, true);
+        {
+            let _ = self.dialogs.update_hidden_roots(&self.snapshot, None, true);
+            self.dialogs
+                .update_route_sheets(self.engine.plan(), &self.snapshot);
+            self.dialogs
+                .uncover_presenters(&self.snapshot, &mut self.cover_roots);
+        }
         self.encode_nodes(rev, generation, true, None, &[], &[], &ids, &gestures, &[]);
     }
 
@@ -249,11 +255,21 @@ impl Session {
             }
         }
 
-        let covered = self.snapshot.cover_roots().collect();
+        #[allow(unused_mut)]
+        let mut covered = self.snapshot.cover_roots().collect();
         #[cfg(all(exact_native, exact_dialogs))]
-        let flipped_dialogs = self
-            .dialogs
-            .update_hidden_roots(&self.snapshot, Some(rev), whole);
+        let flipped_dialogs = {
+            let mut flipped = self
+                .dialogs
+                .update_hidden_roots(&self.snapshot, Some(rev), whole);
+            flipped.extend(
+                self.dialogs
+                    .update_route_sheets(self.engine.plan(), &self.snapshot),
+            );
+            self.dialogs
+                .uncover_presenters(&self.snapshot, &mut covered);
+            flipped
+        };
         let snapshot = &self.snapshot;
         let mut masks: HashMap<u32, u8> = HashMap::with_capacity(rev.nodes.len() + 16);
         let mut order: Vec<u32> = Vec::with_capacity(rev.nodes.len() + 16);
@@ -1162,7 +1178,7 @@ impl Session {
             );
             #[cfg(all(exact_native, exact_dialogs))]
             for r in &mut entry_rows {
-                if r.node_id != 0 && self.dialogs.hidden_roots.contains(&r.node_id) {
+                if r.node_id != 0 && self.dialogs.has_own_window(r.node_id) {
                     r.is_back_top = false;
                 }
             }
@@ -1186,7 +1202,7 @@ impl Session {
             );
             #[cfg(all(exact_native, exact_dialogs))]
             for r in &mut entry_rows {
-                if r.node_id != 0 && self.dialogs.hidden_roots.contains(&r.node_id) {
+                if r.node_id != 0 && self.dialogs.has_own_window(r.node_id) {
                     r.is_back_incoming = false;
                 }
             }

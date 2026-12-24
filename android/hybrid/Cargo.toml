@@ -90,6 +90,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_video)',
   'cfg(exact_dialogs)',
   'cfg(exact_popovers)',
+  'cfg(exact_route_sheets)',
   'cfg(exact_date_input)',
   'cfg(exact_vectors)',
   'cfg(exact_dynamic_colours)',

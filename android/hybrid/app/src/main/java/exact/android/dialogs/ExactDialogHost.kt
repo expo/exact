@@ -99,6 +99,8 @@ internal class ExactDialogHost(
         val closedby: Int,
         val presentation: Int,
         val grabber: Int = GRABBER_AUTO,
+        /** The modal group of a route. [node] is then the last page of the group. */
+        val group: Int = 0,
         val title: String,
         val detents: String = "",
         val message: String,
@@ -106,7 +108,7 @@ internal class ExactDialogHost(
     ) {
         val open get() = presentation != 0
         val popover get() = POPOVERS && presentation == 2
-        fun syncSheet(state: SheetDetentState): Boolean = state.sync(detents, grabber, closedby != 0)
+        fun syncSheet(state: SheetDetentState): Boolean = state.sync(detents, grabber, closedby != 0, group != 0)
     }
 
     private class PreservedRestore(
@@ -118,7 +120,7 @@ internal class ExactDialogHost(
         val ownFieldFocus: ExactFieldHost.SavedFieldFocus? = null,
         val ownAxFocus: Long = 0L,
         val ownLiveState: CanvasAccessibility.SavedLiveTrackingState? = null,
-        val ownSelectedDetentIndex: Int = 0,
+        val ownSelectedDetent: SheetDetent? = null,
     )
 
     private class PresentedDialog(
@@ -349,14 +351,14 @@ internal class ExactDialogHost(
         }
     }
 
-    private fun dispatchDismissDialog(dialogNode: Int, gen: Int, outsideTarget: Int = 0) {
+    private fun dispatchDismissDialog(dialogNode: Int, gen: Int, outsideTarget: Int = 0, light: Boolean = true) {
         owner.execute {
             val h = handleProvider()
             if (h != 0L) {
                 if (POPOVERS && outsideTarget != 0) {
                     dismissPopover(h, dialogNode, gen, outsideTarget, nowMsProvider())
                 } else {
-                    DialogNative.dismissDialog(h, dialogNode, gen, true, nowMsProvider())
+                    DialogNative.dismissDialog(h, dialogNode, gen, light, nowMsProvider())
                 }
                 onDrainOwner()
             }
@@ -366,12 +368,13 @@ internal class ExactDialogHost(
     private fun dispatchDismissDialogWithSettle(
         dialogNode: Int,
         gen: Int,
+        light: Boolean = true,
         onSettled: () -> Unit,
     ) {
         owner.execute {
             val h = handleProvider()
             if (h != 0L) {
-                DialogNative.dismissDialog(h, dialogNode, gen, true, nowMsProvider())
+                DialogNative.dismissDialog(h, dialogNode, gen, light, nowMsProvider())
             }
             val settle = onDrainOwnerAndSettle
             if (settle != null) {
@@ -507,6 +510,7 @@ internal class ExactDialogHost(
         }
         val desiredOrder = openOrder.filterTo(ArrayList(openOrder.size), ::isDialogOpen)
         val desiredSet = desiredOrder.toHashSet()
+        followRoutes()
 
         for (held in ArrayList(presented.values)) {
             if (held.spec.node in desiredSet) continue
@@ -556,7 +560,7 @@ internal class ExactDialogHost(
                         ownFieldFocus = old.sheetFieldHost?.focusedField(),
                         ownAxFocus = old.sheetCanvas?.focusedAccessibilityTarget() ?: 0L,
                         ownLiveState = old.sheetCanvas?.exportAccessibilityLiveState(),
-                        ownSelectedDetentIndex = old.detentState?.selectedIndex ?: 0,
+                        ownSelectedDetent = old.detentState?.selected,
                     )
                 }
                 dismissProgrammatically(rid)
@@ -590,6 +594,20 @@ internal class ExactDialogHost(
             syncTargetTopmostId = 0
         }
         notifyAllSurfaceActivity()
+    }
+
+    /** A push inside a route's sheet changes the page that its window shows. */
+    private fun followRoutes() {
+        for (spec in specs.values) {
+            if (spec.group == 0 || presented.containsKey(spec.node)) continue
+            val held = presented.values.firstOrNull { it.spec.group == spec.group } ?: continue
+            presented.remove(held.spec.node)
+            for (above in presented.values) {
+                if (above.restoreParentDialogId == held.spec.node) above.restoreParentDialogId = spec.node
+            }
+            held.spec = spec
+            presented[spec.node] = held
+        }
     }
 
     fun onDestroy() {
@@ -679,7 +697,7 @@ internal class ExactDialogHost(
                     if (record.spec.closedby != 0 &&
                         record.predictiveBack?.phase != SheetPredictiveBackState.Phase.COMMITTING
                     ) {
-                        dispatchDismissDialog(record.spec.node, record.spec.generation)
+                        dispatchDismissDialog(record.spec.node, record.spec.generation, light = record.spec.group == 0)
                     }
                 }
                 true
@@ -754,7 +772,7 @@ internal class ExactDialogHost(
                             }
                             record.cancelRunnable = safety
                             record.sheetCard.postDelayed(safety, SHEET_COMMIT_SAFETY_TIMEOUT_MS)
-                            dispatchDismissDialogWithSettle(record.spec.node, record.spec.generation) {
+                            dispatchDismissDialogWithSettle(record.spec.node, record.spec.generation, record.spec.group == 0) {
                                 if (presented[record.spec.node] !== record) return@dispatchDismissDialogWithSettle
                                 if (record.cancelRunnable === safety) {
                                     record.sheetCard.removeCallbacks(safety)
@@ -772,7 +790,7 @@ internal class ExactDialogHost(
                     OnBackInvokedCallback {
                         if (record.backCallbackGen == gen && presented[record.spec.node] === record &&
                             topmostPresentedId() == record.spec.node && record.spec.closedby != 0
-                        ) dispatchDismissDialog(record.spec.node, record.spec.generation)
+                        ) dispatchDismissDialog(record.spec.node, record.spec.generation, light = record.spec.group == 0)
                     }
                 }
         try {
@@ -1050,30 +1068,6 @@ internal class ExactDialogHost(
         }
     }
 
-    private fun resolveSheetAvailSize(backdrop: FrameLayout?, insetsApplied: Boolean): Pair<Int, Int> {
-        val dm = activity.resources.displayMetrics
-        val host = readHostSheetBoundsAndInsets(activity, backdrop, insetsApplied)
-        val availW = resolveSheetAvailableWidthPx(
-            backdropWidthPx = backdrop?.width ?: 0,
-            backdropPaddingLeftPx = backdrop?.paddingLeft ?: 0,
-            backdropPaddingRightPx = backdrop?.paddingRight ?: 0,
-            hostWidthPx = host[0],
-            hostInsetLeftPx = host[2],
-            hostInsetRightPx = host[4],
-            displayWidthPx = dm.widthPixels,
-        )
-        val availH = resolveSheetAvailableHeightPx(
-            backdropHeightPx = backdrop?.height ?: 0,
-            backdropPaddingTopPx = backdrop?.paddingTop ?: 0,
-            backdropPaddingBottomPx = backdrop?.paddingBottom ?: 0,
-            hostHeightPx = host[1],
-            hostInsetTopPx = host[3],
-            hostInsetBottomPx = host[5],
-            displayHeightPx = dm.heightPixels,
-        )
-        return availW to availH
-    }
-
     private fun applySheetCardHeight(record: PresentedDialog, hPx: Int) {
         val card = record.sheetCard ?: return
         val clamped = hPx.coerceAtLeast(1)
@@ -1102,25 +1096,25 @@ internal class ExactDialogHost(
             context = activity,
             detentState = detentState,
             canDrag = {
-                recordRef != null && presented[spec.node] === recordRef && detentState?.canDrag == true
+                recordRef.let { it != null && presented[it.spec.node] === it } && detentState?.canDrag == true
             },
             canDismiss = {
                 val r = recordRef
-                r != null && presented[spec.node] === r && detentState?.canDismiss == true &&
+                r != null && presented[r.spec.node] === r && detentState?.canDismiss == true &&
                     r.predictiveBack?.phase != SheetPredictiveBackState.Phase.COMMITTING
             },
             isBlockedByPredictiveBack = { recordRef?.predictiveBack?.isActive == true },
             resolveStopsPx = {
-                val n = scene.nodes[spec.node]
+                val n = scene.nodes[recordRef?.spec?.node ?: 0]
                 detentState?.resolveStopsPx(n?.height ?: 0f, availableHeight(), density) ?: IntArray(0)
             },
             availableHeightPx = availableHeight,
             onApplyHeightPx = { hPx -> recordRef?.let { applySheetCardHeight(it, hPx) } },
             onDragDismiss = {
                 val r = recordRef
-                if (r != null && presented[spec.node] === r) {
+                if (r != null && presented[r.spec.node] === r) {
                     dispatchDismissDialogWithSettle(r.spec.node, r.spec.generation) {
-                        if (presented[spec.node] === r) {
+                        if (presented[r.spec.node] === r) {
                             r.sheetCard?.animateToSelectedDetent()
                         }
                     }
@@ -1131,7 +1125,7 @@ internal class ExactDialogHost(
         lateinit var sheetCanvas: ExactCanvasView
         lateinit var sheetFields: ExactFieldHost
         val isOwnSurfaceActive: () -> Boolean = {
-            activityActive && recordRef != null && presented[spec.node] === recordRef && isTopmostDialog(spec.node)
+            activityActive && recordRef.let { it != null && presented[it.spec.node] === it && isTopmostDialog(it.spec.node) }
         }
         val recreatedSameSheet = preserved != null && !preserved.wasAlert && preserved.generation == spec.generation
         var sheetNativeViews: NativeViewHostSlot? = null
@@ -1201,12 +1195,13 @@ internal class ExactDialogHost(
         }
         record.sheetBackdrop?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (presented[record.spec.node] !== record) return@addOnLayoutChangeListener
-            val (availW, availH) = resolveSheetAvailSize(backdrop, record.backdropInsetsApplied)
+            val (availW, availH) = resolveSheetAvailSize(activity, backdrop, record.backdropInsetsApplied)
             detentState?.reportSize(availW, availH, sheetCanvas.height) { width, height ->
+                val (node, generation) = record.spec
                 owner.execute {
                     val h = handleProvider()
                     if (h == 0L) return@execute
-                    if (DialogNative.resizeSheet(h, spec.node, spec.generation, width / density, height / density)) {
+                    if (DialogNative.resizeSheet(h, node, generation, width / density, height / density)) {
                         onDrainOwner()
                     }
                 }
@@ -1214,7 +1209,7 @@ internal class ExactDialogHost(
             if (shouldResyncSheetAfterLayout(availW, availH, record.lastAvailW, record.lastAvailH)) {
                 backdrop.post {
                     if (presented[record.spec.node] === record) {
-                        val (w, h) = resolveSheetAvailSize(backdrop, record.backdropInsetsApplied)
+                        val (w, h) = resolveSheetAvailSize(activity, backdrop, record.backdropInsetsApplied)
                         if (shouldResyncSheetAfterLayout(w, h, record.lastAvailW, record.lastAvailH)) {
                             updateSheet(record, record.spec, lastDarkMode, density, publication = false)
                         }
@@ -1286,7 +1281,7 @@ internal class ExactDialogHost(
             }
             if (recreatedSameSheet && detentState != null) {
                 spec.syncSheet(detentState)
-                detentState.selectIndex(preserved!!.ownSelectedDetentIndex)
+                detentState.selectIndex(detentState.detents.indexOf(preserved!!.ownSelectedDetent))
             }
             presented[spec.node] = record
             sheetCanvas.applyAuthoredScroll()
@@ -1327,7 +1322,7 @@ internal class ExactDialogHost(
         val node = scene.nodes[spec.node]
         val card = record.sheetCard
         if (card != null && node != null) {
-            val (availW, availH) = resolveSheetAvailSize(backdrop, record.backdropInsetsApplied)
+            val (availW, availH) = resolveSheetAvailSize(activity, backdrop, record.backdropInsetsApplied)
             record.lastAvailW = availW
             record.lastAvailH = availH
             val detentState = record.detentState
@@ -1336,6 +1331,7 @@ internal class ExactDialogHost(
                 card.cancelDetentAnimation()
                 card.requestLayout()
             }
+            detentState?.arrange(node.height, availH, density)
             val wPx = if (node.width > 0f) ceil(node.width * density).toInt().coerceIn(1, availW) else availW
             val hPx = if (spec.kind == 1 && detentState != null) {
                 detentState.currentHeightPx(node.height, availH, density)

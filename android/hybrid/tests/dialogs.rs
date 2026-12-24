@@ -7,6 +7,10 @@
 mod wire;
 
 #[cfg(all(exact_native, exact_dialogs))]
+#[path = "dialogs/route_sheets.rs"]
+mod route_sheets;
+
+#[cfg(all(exact_native, exact_dialogs))]
 mod dialog_tests {
     use super::wire::{Mirror, DIALOG_ROOT};
     use exact_android::dialogs::DIALOG_TAIL_MAGIC;

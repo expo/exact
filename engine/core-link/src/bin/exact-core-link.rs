@@ -62,7 +62,11 @@ fn main() {
                 "--has-colour-roles" => exact_core_link::plan_uses_colour_roles(&plan),
                 "--has-date-picker" => exact_core_plan::needs_date_picker(&plan),
                 "--has-invokers" => native_tables::uses_invokers(&plan),
-                "--has-dialogs" => exact_core_link::plan_uses_dialogs(&plan),
+                "--has-dialogs" => {
+                    exact_core_link::plan_uses_dialogs(&plan)
+                        || exact_core_link::plan_uses_route_sheets(&plan)
+                }
+                "--has-route-sheets" => exact_core_link::plan_uses_route_sheets(&plan),
                 "--has-popovers" => bindings.iter().any(|b| b.is_prop(PropId::Popover)),
                 "--has-field-sizing" => exact_core_link::plan_uses_growing_textarea(&plan),
                 "--has-paragraphs" => exact_core_link::plan_uses_paragraphs(&plan),
