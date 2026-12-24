@@ -2787,6 +2787,7 @@ grow = [
   [103, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
   [32, "A snap pager can select a page synchronously and publish its changed content without copying unchanged pages."],
   [245, "Hostless tests can read a local view’s current label and deliver taps and timed drags to the typed event handlers of the selected instance."],
+  [126, "A page that opens in an outlet stands where the page below it stood, and that page keeps its size and scroll positions for the way back."],
 ]
 
 [[piece]]
@@ -3915,6 +3916,7 @@ grow = [
   [51, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
   [10, "A button hands the titles it can show to the layout."],
   [2, "A snap pager can select a page synchronously and publish its changed content without copying unchanged pages."],
+  [29, "A page that opens in an outlet stands where the page below it stood, and that page keeps its size and scroll positions for the way back."],
 ]
 
 [[piece]]
