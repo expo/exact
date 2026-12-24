@@ -513,3 +513,30 @@ pub fn exercise(command: &mut Command) {
     assert!(child.wait().unwrap().success());
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+#[cfg(all(target_os = "macos", not(any(exact_host_appkit, exact_android_canvas))))]
+#[test]
+fn shown_rows_on_uikit() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("main.swift");
+    let harness = include_str!("../../../../apple/tool/tests/list/Placement.swift");
+    let hooks = include_str!("../../../../apple/tool/src/build/list_placement.rs")
+        .lines()
+        .filter(|line| line.starts_with("@MainActor") && line.contains("Hook("))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let progress = include_str!("../../../../apple/list-placement/AppliedPlacement.swift");
+    let host = include_str!("../../../../apple/list-placement/ListPlacement.swift")
+        .replace("import UIKit", "");
+    let replay = include_str!("../../../../apple/tool/tests/list/Shown.swift");
+    std::fs::write(
+        &script,
+        format!("{harness}\n{hooks}\n{progress}\n{host}\n{replay}"),
+    )
+    .unwrap();
+    exercise(
+        Command::new("xcrun")
+            .args(["swift", "-swift-version", "6"])
+            .arg(script),
+    );
+}

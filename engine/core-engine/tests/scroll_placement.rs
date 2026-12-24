@@ -1454,33 +1454,29 @@ fn uikit_keeps_the_cached_interval_until_rows_can_change() {
     assert!(hi >= 990., "cached limit {hi}");
 }
 
-#[cfg(all(target_os = "macos", not(any(exact_host_appkit, exact_android_canvas))))]
-mod shown;
+#[cfg(exact_host_appkit)]
+#[test]
+fn writing_the_current_end_does_not_release_following() {
+    let app = source("scrollFollowEnd=true scrollTop=requested", 40)
+        .replace("state before", "state requested = 1401\n  state before")
+        .replace(
+            "scrollIntoView(\"feed\", 0, block=\"start\")",
+            "requested = requested == 1400 ? 1401 : 1400",
+        );
+    // AppKit can round the end by one physical pixel.
+    for offset in [1400., 1399.5] {
+        let mut lab = Lab::from_source(&app, Some(0.5));
+        lab.drag_to(offset, 1400.);
+        // AppKit clamps both writes to the same offset, so neither sends a report.
+        for _ in 0..2 {
+            lab.press("jump");
+            assert_eq!(lab.row(), None);
+        }
+        lab.press("add");
+        assert_eq!(lab.row().map(|row| row.kind), Some(0));
+        assert!(lab.mounted("item-40"));
+    }
+}
 
 #[cfg(all(target_os = "macos", not(any(exact_host_appkit, exact_android_canvas))))]
-#[test]
-fn shown_rows_on_uikit() {
-    use std::process::Command;
-    let dir = tempfile::tempdir().unwrap();
-    let script = dir.path().join("main.swift");
-    let harness = include_str!("../../../apple/tool/tests/list/Placement.swift");
-    let hooks = include_str!("../../../apple/tool/src/build/list_placement.rs")
-        .lines()
-        .filter(|line| line.starts_with("@MainActor") && line.contains("Hook("))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let progress = include_str!("../../../apple/list-placement/AppliedPlacement.swift");
-    let host = include_str!("../../../apple/list-placement/ListPlacement.swift")
-        .replace("import UIKit", "");
-    let replay = include_str!("../../../apple/tool/tests/list/Shown.swift");
-    std::fs::write(
-        &script,
-        format!("{harness}\n{hooks}\n{progress}\n{host}\n{replay}"),
-    )
-    .unwrap();
-    shown::exercise(
-        Command::new("xcrun")
-            .args(["swift", "-swift-version", "6"])
-            .arg(script),
-    );
-}
+mod shown;
