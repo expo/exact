@@ -96,6 +96,7 @@ fn burst_needs_the_hostless_reply_schedule() {
         "exact test web",
         "exact check web app.test.contract",
         "exact check ios app.test.contract",
+        "exact check windows app.test.contract",
     ] {
         let (out, _) = run(command, files);
         let refusal = out

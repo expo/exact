@@ -188,8 +188,10 @@ fn seeded_enter_splits_or_continues_only_the_current_item() {
     let prose = "tea and more tea ".repeat(300);
     for (text, insert) in [
         (format!("{list}7. last"), Some("\n8. ")),
+        (format!("{list}    > note\n2024. next"), Some("\n2025. ")),
         (format!("{table}# tag | 2\ntea | 3\n2. next"), Some("\n3. ")),
         (format!("{table}- tag | 2\n~~~ | 3\n- next"), Some("\n- ")),
+        (format!("{table}Released in\n2024. A year"), None),
         (format!("{prose}\n> Released in\n> 2024."), Some("\n> ")),
     ] {
         let doc = at_end(&text);
