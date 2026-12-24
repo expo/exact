@@ -329,7 +329,6 @@ fn open_resident(_pid: i32, fixture: &str) -> Result<std::os::unix::net::UnixStr
 #[test]
 #[ignore = "presents an image inside a tab panel in release and in the shared development host"]
 fn images_and_accessibility_share_the_published_state() -> Result<()> {
-    hourly::catalogue(true)?;
     let source = mixed_source()?;
     let release = build::build_app_from(
         Options {
