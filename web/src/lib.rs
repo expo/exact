@@ -1264,3 +1264,8 @@ mod agent_manifest_tests;
 mod mode_census_tests;
 #[cfg(test)]
 mod motion_tests;
+
+#[cfg(test)]
+mod persist_tests;
+#[cfg(test)]
+mod swatch_tests;

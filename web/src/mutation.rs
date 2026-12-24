@@ -303,6 +303,7 @@ pub(crate) fn script(
             plan,
             &persisted_slots,
             census.settings.as_ref(),
+            census.app_id.as_deref(),
         )?);
     }
     let adoption_inputs =
