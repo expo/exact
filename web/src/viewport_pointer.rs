@@ -25,16 +25,28 @@ fn field(plan: &exact_plan::Plan, row: &exact_plan::ResourcesRow) -> Option<usiz
 
 #[derive(Clone, Default)]
 pub(crate) struct Sheet {
-    nodes: BTreeMap<u32, &'static str>,
+    nodes: BTreeMap<u32, (&'static str, Paint)>,
     bindings: BTreeSet<u32>,
     // True when the media sheet also supplies the initial declaration.
     styles: BTreeMap<(u32, StyleId), bool>,
     pub css: String,
-    pub paired_paint: bool,
     size_start: Option<usize>,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Paint {
+    pub paired: bool,
+    pub blocks_ground: bool,
+}
+
 impl Sheet {
+    fn mark(&mut self, site: u32, name: &'static str, paint: Paint) -> &'static str {
+        let (marker, all) = self.nodes.entry(site).or_insert((name, Paint::default()));
+        all.paired |= paint.paired;
+        all.blocks_ground |= paint.blocks_ground;
+        marker
+    }
+
     // A change to a media rule can invalidate the other selectors in
     // its sheet. Keep size comparisons separate from document defaults.
     pub fn sheets(&self) -> (&str, &str) {
@@ -45,7 +57,7 @@ impl Sheet {
         self.nodes.contains_key(&site)
     }
 
-    pub fn marker(&self, site: u32) -> Option<&'static str> {
+    pub fn marker(&self, site: u32) -> Option<(&'static str, Paint)> {
         self.nodes.get(&site).copied()
     }
 
@@ -63,7 +75,6 @@ impl Sheet {
 
     fn style_rules(&mut self, site: u32, binding: u32, style: StyleId, values: [String; 3]) {
         use std::fmt::Write;
-        self.nodes.insert(site, "data-exact-pointer");
         let selector = format!("[data-exact-pointer=\"{site}\"]");
         let values = values.map(|value| value.replace('<', "\\3c "));
         self.styles.insert((site, style), style != StyleId::Display);
@@ -94,7 +105,7 @@ impl Sheet {
             .map(|(pointer, _)| format!("(pointer: {})", pointer.keyword()))
             .collect::<Vec<_>>();
         if !queries.is_empty() {
-            self.nodes.insert(site, "data-exact-pointer");
+            self.mark(site, "data-exact-pointer", Paint::default());
             write!(
                 self.css,
                 "@media {}{{[data-exact-pointer=\"{site}\"]{{display:none!important}}}}",
@@ -111,7 +122,7 @@ fn declaration(
     style: StyleId,
     value: &Value,
     preview_grid: bool,
-    paired: &mut bool,
+    paint: &mut Paint,
 ) -> Option<String> {
     let mut patch = exact_kernel_style::StyleProps::default();
     let (applied, names) = exact_kernel_style::style::theme::recorded(|| {
@@ -129,7 +140,9 @@ fn declaration(
     };
     let text = text.strip_suffix(';')?;
     (!text.contains(';')).then_some(())?;
-    *paired |= styles::paired_value(patch.get(style));
+    paint.paired |= styles::paired_value(patch.get(style));
+    paint.blocks_ground |= matches!(style, StyleId::BackgroundColor | StyleId::ColorScheme)
+        || crate::ground::covers(style, &patch) == Some(false);
     Some(text.to_owned())
 }
 
@@ -174,9 +187,17 @@ impl Sheet {
                 if crate::grouped::needs_row_style(&view, index, style) {
                     continue;
                 }
+                // The canvas follows a root's changing color and scheme through its inline style.
+                if matches!(style, StyleId::BackgroundColor | StyleId::ColorScheme)
+                    && crate::mode::parent(&view, &node).is_none()
+                    && crate::mode::style(&view, &node, StyleId::BackgroundColor).is_some()
+                {
+                    continue;
+                }
+                let mut paint = Paint::default();
                 let grid = style == StyleId::Display && crate::preview::pointer_grid(&view, &node);
                 let mut render = |value: &Value| {
-                    declaration(&view, &binding, style, value, grid, &mut self.paired_paint)
+                    declaration(&view, &binding, style, value, grid, &mut paint)
                         .map(|s| s.replace('<', "\\3c "))
                 };
                 let Some(off) = render(&base) else { continue };
@@ -187,7 +208,7 @@ impl Sheet {
                 else {
                     continue;
                 };
-                replacements.push((site, style, id, base, off, rules));
+                replacements.push((site, style, id, base, off, rules, paint));
             }
         }
         drop(theme_tables);
@@ -201,7 +222,7 @@ impl Sheet {
         }
         let reads = Reads::of(&projected);
         let live = reads.reads("width") || reads.reads("height");
-        for (site, style, id, _, off, rules) in replacements {
+        for (site, style, id, _, off, rules, paint) in replacements {
             if rules.iter().all(|(_, on)| *on == off) {
                 continue;
             }
@@ -210,7 +231,7 @@ impl Sheet {
                 continue;
             }
             self.size_start.get_or_insert(self.css.len());
-            let marker = self.nodes.entry(site).or_insert("data-exact-size");
+            let marker = self.mark(site, "data-exact-size", paint);
             let selector = format!("[{marker}=\"{site}\"]");
             // The live template writes inline styles on the first turn, including
             // a rollback. They must win over the initial document's media rules.
@@ -457,15 +478,16 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan) -> Sheet {
                 continue;
             };
             let grid = style == StyleId::Display && crate::preview::pointer_grid(&view, &node);
-            let render = |value: &Value| {
-                declaration(&view, &binding, style, value, grid, &mut sheet.paired_paint)
-            };
+            let mut paint = Paint::default();
+            let render =
+                |value: &Value| declaration(&view, &binding, style, value, grid, &mut paint);
             let [Some(fine), Some(coarse), Some(none)] = values.each_ref().map(render) else {
                 continue;
             };
             let site = site as u32;
             if fine != coarse || fine != none {
                 sheet.style_rules(site, id.0, style, [fine, coarse, none]);
+                sheet.mark(site, "data-exact-pointer", paint);
             }
             lowered.insert(id.0, values[0].clone());
         }

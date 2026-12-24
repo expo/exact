@@ -106,7 +106,6 @@ pub(crate) fn sheets(
     let accent =
         crate::tint::sheet(plan, census.fragment.is_some()).map_err(projection::unsupported)?;
     let paint_scheme = page.paired_paint
-        || census.pointer.paired_paint
         || control_paired_paint
         || accent.paired
         || census.edit_scheme != "light dark";

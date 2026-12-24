@@ -759,11 +759,11 @@ fn stylesheet(plan: &Plan) -> String {
 }
 
 // Row exclusion reads inline visibility. Separator placement needs the
-// authored padding expression to prove that its offset is fixed.
+// original padding and gap expressions to prove that its offsets are fixed.
 pub(crate) fn needs_row_style(plan: &Plan, site: usize, style: StyleId) -> bool {
     if !matches!(
         style,
-        StyleId::Display | StyleId::Visibility | StyleId::PaddingBottom
+        StyleId::Display | StyleId::Visibility | StyleId::PaddingBottom | StyleId::ColumnGap
     ) {
         return false;
     }

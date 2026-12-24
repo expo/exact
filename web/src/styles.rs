@@ -508,15 +508,12 @@ pub(crate) fn node_styles(
         let declaration = if let Some(((_, value), binding)) =
             token.and_then(|token| Some((token, binding()?)))
         {
-            let tuples = (0..exact_plan_kernel_helpers::bridge::tuples(plan)).collect();
-            crate::mode::leaf(
-                plan,
-                &binding,
-                &exact_plan::Value::str(&value),
-                &tuples,
-                census,
-            )
-            .map(|(css, _)| css.text)
+            let site = exact_plan::NodesId(site);
+            let scope = crate::expr::Scope::at_arm(plan, plan.node(site).arm);
+            let value = exact_plan::Value::str(&value);
+            crate::mode::view_mode(plan, site, &scope)
+                .and_then(|(_, tuples)| crate::mode::leaf(plan, &binding, &value, &tuples, census))
+                .map(|(css, _)| css.text)
         } else {
             declaration(node.style, id, plan)
         };

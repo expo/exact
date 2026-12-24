@@ -874,22 +874,6 @@ component App:
     }
 
     #[test]
-    fn media_branch_paints_both_schemes_without_script() {
-        let html = release(
-            r#"type Window = { width: number }
-component App:
-  resource viewport = exactViewport() as shape Window
-  view:
-    text "Ink" color=(viewport.width >= 768 ? "light-dark(#f00, #0f0)" : "blue")
-"#,
-            None,
-        );
-        assert!(html.contains("html{color-scheme:light dark}"));
-        assert!(html.contains("color:light-dark("));
-        assert!(!html.contains("<script"));
-    }
-
-    #[test]
     fn media_scheme_resolves_the_accent_on_the_same_element() {
         let html = release(
             r#"type Window = { width: number }
@@ -903,6 +887,78 @@ component App:
         assert!(html.contains(crate::tint::AGAIN));
         assert!(html.contains("color-scheme:dark"));
         assert!(!html.contains("<script"));
+    }
+
+    #[test]
+    fn only_the_route_with_paired_media_colors_selects_both_schemes() {
+        let source = r#"routes nav:
+  home "/" render=build
+  ink "/ink" render=build
+type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    column:
+      if top(nav).name == "ink":
+        text "Ink" color=(viewport.width >= 768 ? "light-dark(#f00, #0f0)" : "blue")
+      else:
+        text "Home"
+"#;
+        let (_temp, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let scheme = "html{color-scheme:light dark}";
+        let ink = std::str::from_utf8(&site.files["ink/index.html"]).unwrap();
+        assert!(ink.contains(scheme) && ink.contains("color:light-dark("));
+        assert!(!ink.contains("<script"));
+        let home = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(!home.contains(scheme));
+        assert!(!home.contains("data-exact-size"));
+    }
+
+    #[test]
+    fn root_media_preserves_the_canvas_only_when_every_layout_covers_it() {
+        let source = r##"type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    column background-color="#123456" display=(viewport.width >= 768 ? "grid" : "flex"):
+      text viewport.width.toString()
+"##;
+        for text in ["viewport.width.toString()", r#""Title""#] {
+            let source = source.replace("viewport.width.toString()", text);
+            for (display, covers) in [("grid", true), ("none", false)] {
+                let html = release(&source.replace("grid", display), None);
+                assert!(html.contains("@media (width >= 768px)"));
+                assert_eq!(html.contains("body{background-color:#123456ff}"), covers);
+            }
+        }
+    }
+
+    #[test]
+    fn the_canvas_follows_the_roots_responsive_color_and_scheme() {
+        for (property, marker) in [
+            (
+                r#"background-color=(viewport.width >= 768 ? "red" : "blue")"#,
+                "--exact-ground",
+            ),
+            (
+                r#"background-color="light-dark(#fff, #000)" color-scheme=(viewport.width >= 768 ? "dark" : "light")"#,
+                "--exact-scheme",
+            ),
+        ] {
+            let source = format!(
+                r#"type Window = {{ width: number }}
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    column {property}:
+      text viewport.width.toString()
+"#
+            );
+            let html = release(&source, None);
+            assert!(html.contains(marker), "{property}");
+        }
     }
 
     #[test]
@@ -924,7 +980,7 @@ component App:
     }
 
     #[test]
-    fn media_padding_requires_a_fixed_separator_offset() {
+    fn media_choices_cannot_supply_fixed_separator_offsets() {
         let source = r#"type Window = { width: number }
 component App:
   resource viewport = exactViewport() as shape Window
@@ -932,6 +988,7 @@ component App:
     list listStyle="inset-grouped":
       section:
         row padding-bottom=(viewport.width >= 768 ? 16 : 4):
+          image "symbol:add" alt=""
           text "First"
         row:
           text "Last"
@@ -939,6 +996,11 @@ component App:
         let (_temp, mut request) = crate::regressions_tests::fixture(source);
         request.development = false;
         crate::regressions_tests::refused(&request, "groupedListSeparatorPadding");
+        let equal_gap = source
+            .replace("padding-bottom", "column-gap")
+            .replace("16 : 4", "8 : 8");
+        std::fs::write(request.app.join("app.contract"), equal_gap).unwrap();
+        crate::regressions_tests::refused(&request, "groupedListSeparatorGap");
     }
 
     #[test]
@@ -971,7 +1033,7 @@ component App:
     #[test]
     fn a_live_mode_shares_one_class_before_and_after_activation() {
         let source = format!(
-            r#"type Window = {{ width: number }}
+            r#"type Window = {{ width: number, pointer: string }}
 component App:
   resource viewport = exactViewport() as shape Window
   state on = false
@@ -987,14 +1049,19 @@ component App:
         );
         let design = "forma pins
 axes
-  density = compact | roomy
+  density = compact | roomy | extra
 theme
   ink = #111111
     when density=roomy: #999999
+    when density=extra: #ffaa00
 ";
-        let html = release(&source, Some(design));
-        assert!(html.contains("color:var(--exact-mode-"));
-        assert_eq!(html.matches("padding:12px;").count(), 1);
+        let pointer = source.replace("on ? 0.5", r#"viewport.pointer == "coarse" ? 0.5"#);
+        for case in [&source, &pointer] {
+            let html = release(case, Some(design));
+            assert!(html.contains("color:var(--exact-mode-"));
+            assert_eq!(html.matches("padding:12px;").count(), 1);
+            assert!(!html.contains("density=extra"));
+        }
     }
 
     #[test]
