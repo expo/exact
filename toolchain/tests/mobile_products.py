@@ -1035,7 +1035,8 @@ class Products(ActivityRepack, unittest.TestCase):
                     world="plant-life")
         raw = self.root / "raw"
         surface = "lib/arm64-v8a/libexact_surface.so"
-        for name, data in [(release.LIB, b"host"), (surface, b"renderer"), ("dex/classes.dex", b"dex"),
+        for name, data in [("META-INF/services/example.Probe", b"example.Provider\n"),
+                           (release.LIB, b"host"), (surface, b"renderer"), ("dex/classes.dex", b"dex"),
                            ("unstripped/libexact_android.so", b"host-debug"),
                            ("unstripped/libexact_surface.so", b"renderer-debug")]:
             (raw / name).parent.mkdir(parents=True, exist_ok=True)
@@ -1057,6 +1058,7 @@ class Products(ActivityRepack, unittest.TestCase):
             self.assertEqual(self.preview(root, meta)["surface"], "c" * 40)
             with ZipFile(root / "base.zip") as z:
                 complete = {n: z.read(n) for n in z.namelist()}
+            self.assertEqual(complete["root/META-INF/services/example.Probe"], b"example.Provider\n")
             for missing in (surface, "assets/world.name", "assets/plant-life.shaders", "assets/plant-life.assets"):
                 with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, missing):
                     self.preview_module(root, meta, {k: v for k, v in complete.items() if k != missing})

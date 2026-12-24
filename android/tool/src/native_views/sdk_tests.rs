@@ -166,6 +166,17 @@ fn seeded_gradle_verifies_transitives_and_reuses_unchanged_library_builds() {
     let dir = tmp.path();
     let root = dir.join("app");
     repository(dir);
+    fs::create_dir_all(dir.join("META-INF/proguard")).unwrap();
+    fs::write(
+        dir.join("META-INF/proguard/scan.pro"),
+        "-keep class vendor.Leaf",
+    )
+    .unwrap();
+    run(
+        dir,
+        "jar",
+        &["uf", "Scan.jar", "META-INF/proguard/scan.pro"],
+    );
     for slug in ["one", "two"] {
         sdk(dir, slug);
     }
@@ -195,6 +206,16 @@ fn seeded_gradle_verifies_transitives_and_reuses_unchanged_library_builds() {
                 inventory["classes"][leaf["digest"].as_str().unwrap()],
                 serde_json::json!(["vendor.Leaf"])
             );
+        }
+        let rules = inventory["rules"].as_array().unwrap();
+        assert!(!rules.is_empty());
+        for rule in rules {
+            let scope = rule["scope"].as_array().unwrap();
+            assert_eq!(scope.len(), 2);
+            for key in ["example:Leaf", "example:Scan"] {
+                let dep = records.iter().find(|r| r["module"] == key).unwrap();
+                assert!(scope.contains(&dep["digest"]));
+            }
         }
         assert_eq!(fs::read_to_string(dir.join("compiled")).unwrap(), expected);
         assert!(!root.join("modules/one/android/SDK/build").exists());
@@ -675,10 +696,19 @@ fn seeded_component_preview_must_match_the_packaged_tree() {
         host.contains("example.store") && !host.contains("example.sync"),
         "{host}"
     );
-    let marker = release_class(b"app", None, None, digest);
+    let marker = release_class(b"app", None, None, digest, &Default::default(), None);
     let classes = [format!("exact.android.app.{marker}")].into();
-    let verify =
-        |xml: &str| check_release_class(&classes, Some(b"app"), None, None, component_tree(xml).0);
+    let verify = |xml: &str| {
+        check_release_class(
+            &classes,
+            Some(b"app"),
+            None,
+            None,
+            component_tree(xml).0,
+            &Default::default(),
+            None,
+        )
+    };
     verify(tree).unwrap();
     verify(&tree.replace("line=10", "line=11")).unwrap();
     assert!(verify("").is_err());
@@ -765,7 +795,7 @@ fn seeded_aapt2_component_preview_uses_the_final_package_and_approved_rtl() {
     let (digest, _) = component_tree(&tree);
     assert!(digest.is_some());
     let release = fs::read(out.join("ExactModules.json")).unwrap();
-    let expected = super::release_class(&release, None, None, digest);
+    let expected = super::release_class(&release, None, None, digest, &Default::default(), None);
     assert!(fs::read_to_string(out.join("release.kt"))
         .unwrap()
         .contains(&expected));

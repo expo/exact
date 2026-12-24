@@ -259,7 +259,8 @@ def android_input(root, world):
             check(name != "assets/world.name" and not name.endswith((".shaders", ".assets")),
                   f"unexpected world file {name}")
         else:
-            check(name.startswith("res/") or re.fullmatch(r"dex/classes[0-9]+\.dex", name),
+            check(name.startswith("res/") or re.fullmatch(r"dex/classes[0-9]+\.dex", name)
+                  or re.fullmatch(r"root/META-INF/services/[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*", name),
                   f"unexpected base module entry {name}")
     check("assets/exact-origin.txt" not in names, "origin override in bundle")
     with ZipFile(base) as z:
@@ -420,8 +421,12 @@ def sign_android(root, meta, work, out):
     android_manifest(run(*bundletool, "dump", "manifest", "--module=base", f"--bundle={signed}"), meta)
     members(signed)
     with ZipFile(root / "base.zip") as before, ZipFile(signed) as after:
+        services = "root/META-INF/services/"
+        check({"base/" + n for n in before.namelist() if n.startswith(services)} ==
+              {n for n in after.namelist() if n.startswith("base/" + services)},
+              "bundle service descriptors changed")
         for name in before.namelist():
-            if name.startswith(("assets/", "lib/", "dex/")):
+            if name.startswith(("assets/", "lib/", "dex/", services)):
                 check(before.read(name) == after.read("base/" + name), "bundle payload changed")
     with ZipFile(out / "symbols.zip", "x", ZIP_DEFLATED) as archive:
         for lib in android_libraries(meta.get("world"), "updates" in meta).values():

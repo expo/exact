@@ -34,6 +34,7 @@ const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
 pub(crate) const HYBRID_PLAN: &str = "assets/app.plan";
 const INVENTORY: &str = "assets/ExactResources.json";
 const MODULES: &str = "assets/ExactModules.json";
+const KEEP: &str = "assets/ExactKeep.json";
 const NOTICES: &str = "assets/ExactNotices.txt";
 const HYBRID_ADMISSION: &str = "assets/app.plan.admission.json";
 const HYBRID_VECTORS: &str = "assets/vectors.bin";
@@ -772,6 +773,7 @@ pub(crate) fn verify_hybrid_with(
     let mut dex_entries = Vec::new();
     let mut resources = native_views::resources::Receipt::default();
     let mut notices = None;
+    let mut services = native_views::Services::new();
     let mut shader_entry = None;
     let mut asset_entry = None;
     let descriptor =
@@ -797,6 +799,26 @@ pub(crate) fn verify_hybrid_with(
             }
             name if name.starts_with("res/") => {
                 resources.record(&item)?;
+                sizes.resources += len;
+                continue;
+            }
+            KEEP => {
+                item.stored_asset("aapt2 -0 .json")?;
+                sizes.resources += len;
+                continue;
+            }
+            name if name.starts_with(native_views::SERVICES) => {
+                let service = &name[native_views::SERVICES.len()..];
+                let data = item.stored_asset("zip -0")?;
+                let text = std::str::from_utf8(data)
+                    .map_err(|_| format!("Invalid {name}. Rebuild the app."))?;
+                let providers = text
+                    .split_terminator('\n')
+                    .map(String::from)
+                    .collect::<Vec<_>>();
+                reject_if!(!text.ends_with('\n') || text.contains('\0') || service.contains(['/', '\0']) =>
+                    "Invalid service descriptor {name}. Rebuild the app.");
+                services.insert(service.to_owned(), providers);
                 sizes.resources += len;
                 continue;
             }
@@ -1255,6 +1277,8 @@ pub(crate) fn verify_hybrid_with(
         resource_inventory,
         notice_digest,
         components,
+        &services,
+        payload(KEEP),
     )?;
     protocol::verify(&host, HYBRID_ACTIVITY, routes, document)?;
 

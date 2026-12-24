@@ -275,7 +275,7 @@ host_tool exact-android-tool \
 nv_stage=$(mktemp -d "${TMPDIR:-/tmp}/.exact-nv-stage.XXXXXX")
 nv_stage=$(CDPATH= cd -P -- "$nv_stage" && pwd)
 EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" EXACT_ANDROID_PACKAGE="$pkg" \
-    KOTLIN_STDLIB="$kotlin_stdlib" host_tool exact-android-tool \
+    R8_JAR="$r8_jar" KOTLIN_STDLIB="$kotlin_stdlib" host_tool exact-android-tool \
     stage-native-views "$stage/assets/app.plan" "$app_dir" "$nv_stage/src" > "$stage/providers.meta"
 provider_flag() {
     value=$(sed -n "s/^$1=//p" "$stage/providers.meta")
@@ -297,7 +297,7 @@ api_level=$(sed -n 's/^min_sdk=//p' "$stage/providers.meta")
 : "${api_level:?Update exact-android-tool to report the app minimum API}"
 clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/aarch64-linux-android${api_level}-clang"
 [ "$installed" = 1 ] || require_ndk
-for name in ExactModules.json ExactResources.json ExactNotices.txt; do
+for name in ExactModules.json ExactResources.json ExactNotices.txt ExactKeep.json; do
     if [ -f "$nv_stage/src/$name" ]; then
         cp "$nv_stage/src/$name" "$stage/assets/"
     fi
@@ -1189,6 +1189,9 @@ else
     has_app_modules_jar=0
     if [ -d "$stage/app-module-classes" ]; then
         (cd "$stage/app-module-classes" && zip -q -r "$stage/app-modules.jar" .)
+        if [ -d "$nv_stage/src/META-INF/services" ]; then
+            (cd "$nv_stage/src" && zip -q "$stage/app-modules.jar" META-INF/services/*)
+        fi
         has_app_modules_jar=1
     fi
     if [ -f "$r8_jar" ]; then
@@ -1202,6 +1205,45 @@ else
         fi
         if [ "$has_delivery" = 1 ]; then
             set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-delivery.pro"
+        fi
+        if [ -f "$nv_stage/src/consumer-marker" ]; then
+            python3 -I - "$nv_stage/src" "$stage/app-classes.jar" "$stage/app-modules.jar" "$kotlin_stdlib" "$android_jar" <<'PYEOF'
+# Exclude other program classes before the original R8 name filter. Collapse
+# whole packages only when no class in scope belongs to that package.
+import json, re, sys, zipfile
+from pathlib import Path
+src = Path(sys.argv[1])
+graph = json.loads((src / "ExactLibraries.json").read_bytes())
+classes = graph["classes"]
+library = set().union(*classes.values())
+outside = set()
+for path in sys.argv[2:] + list(src.glob("resources.jar")):
+    with zipfile.ZipFile(path) as jar:
+        outside.update(n[:-6].replace("/", ".") for n in jar.namelist()
+                       if n.endswith(".class") and not n.startswith("META-INF/"))
+
+def exclude(scope):
+    allowed = set().union(*(classes[key] for key in scope))
+    prefixes = {name[:i] for name in allowed for i, c in enumerate(name) if c == "."}
+    filters = set()
+    for name in (library - allowed) | outside:
+        for i, c in enumerate(name):
+            if c == "." and name[:i] not in prefixes:
+                name = name[:i] + ".**"
+                break
+        if not re.fullmatch(r"[\w$-]+(?:\.[\w$-]+)*(?:\.\*\*)?", name):
+            sys.exit("Invalid Android class name. Supply JARs with Java binary names.")
+        filters.add("!" + name + ",")
+    return "".join(sorted(filters))
+
+with (src / "consumer.pro").open("x") as out:
+    for group in graph["rules"]:
+        blocked = exclude(group["scope"])
+        for head, spec in group["directives"]:
+            print(head + (blocked + spec if spec else ""), file=out)
+    print("-keep class exact.android.app." + (src / "consumer-marker").read_text(), file=out)
+PYEOF
+            set -- "$@" --pg-conf "$nv_stage/src/consumer.pro"
         fi
         if [ -f "$nv_stage/src/activities.pro" ]; then
             set -- "$@" --pg-conf "$nv_stage/src/activities.pro"
@@ -1290,6 +1332,9 @@ for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
 PYEOF
 fi
 delivery_assets
+if [ -d "$nv_stage/src/META-INF/services" ]; then
+    cp -R "$nv_stage/src/META-INF" "$stage/"
+fi
 
 # A Play worker needs the original module inputs. Stop before APK linking and signing.
 if [ -n "$play_input" ]; then
@@ -1297,6 +1342,9 @@ if [ -n "$play_input" ]; then
     mkdir "$play_input"
     cp -R "$stage/assets" "$stage/lib" "$stage/dex" "$stage/unstripped" "$play_input/"
     cp "$stage/AndroidManifest.xml" "$play_input/"
+    if [ -d "$stage/META-INF" ]; then
+        cp -R "$stage/META-INF" "$play_input/"
+    fi
     if [ -f "$nv_stage/src/resources.zip" ]; then
         cp "$nv_stage/src/resources.zip" "$nv_stage/src/resource-ids.txt" "$play_input/"
     fi
@@ -1340,6 +1388,9 @@ fi
     cd "$stage"
     cp dex/classes*.dex .
     zip -q -0 -u unsigned.apk classes*.dex
+    if [ -d META-INF/services ]; then
+        zip -q -0 -u unsigned.apk META-INF/services/*
+    fi
     zip -q -0 -u unsigned.apk lib/arm64-v8a/*.so
 )
 

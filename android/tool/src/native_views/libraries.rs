@@ -4,7 +4,7 @@ use crate::Result;
 use approvals::{Approvals, APP};
 use exact_module_schema::{local, BundleContribution, ModuleSchema};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::Digest;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::Path;
@@ -29,12 +29,70 @@ struct Artifact {
 
 // Keep every import path, even when several providers share one physical JAR.
 #[derive(Default, Deserialize, Serialize)]
-struct Runtime {
+pub(super) struct Runtime {
     artifacts: Vec<Artifact>,
     classes: BTreeMap<String, Vec<String>>,
+    rules: Vec<Rules>,
+    pub(super) services: super::Services,
+    #[serde(skip_serializing)]
+    origins: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Rules {
+    source: String,
+    scope: Vec<String>,
+    directives: Vec<(String, String)>,
 }
 
 impl Runtime {
+    pub(super) fn receipt(&self, dir: &Path) -> Result<Option<Vec<u8>>> {
+        if self.rules.is_empty() {
+            return Ok(None);
+        }
+        // R8 resolves member, inheritance and conditional matches. A direct
+        // unconditional keep also gives the verifier a required class name.
+        let mut required = BTreeSet::new();
+        for group in &self.rules {
+            for (head, spec) in &group.directives {
+                let mut words = head.split_whitespace();
+                if !matches!(words.next(), Some("-keep" | "-keep,allowoptimization"))
+                    || !matches!(words.next(), Some("class" | "interface" | "enum"))
+                    || words.next().is_some()
+                {
+                    continue;
+                }
+                let name = spec.split('{').next().unwrap().trim();
+                if group
+                    .scope
+                    .iter()
+                    .any(|id| self.classes[id].iter().any(|class| class == name))
+                {
+                    required.insert(name);
+                }
+            }
+        }
+        let rules = serde_json::to_vec(&self.rules).map_err(|e| e.to_string())?;
+        let digest = format!("{:x}", sha2::Sha256::digest(rules));
+        let bytes = serde_json::to_vec(&(digest, required)).map_err(|e| e.to_string())?;
+        super::write(dir, "ExactKeep.json", &bytes)?;
+        Ok(Some(bytes))
+    }
+
+    fn check_services(&self, errors: &mut Vec<String>) {
+        if self.services.is_empty() {
+            return;
+        }
+        let classes = self.classes.values().flatten().collect::<BTreeSet<_>>();
+        for (service, providers) in &self.services {
+            for name in std::iter::once(service).chain(providers) {
+                if !classes.contains(name) {
+                    errors.push(format!("{}: missing service class {name}. Supply its JAR or remove the service declaration.", self.origins[name]));
+                }
+            }
+        }
+    }
+
     fn validate(
         &self,
         dir: &Path,
@@ -61,13 +119,16 @@ impl Runtime {
         let mut constructors = BTreeMap::<_, Vec<String>>::new();
         let mut retain = |kind: &str, name: &String| {
             if let Some(&(via, member, digest)) = owners.get(name) {
-                if matches!(kind, "provider" | "receiver" | "initializer") {
+                if matches!(
+                    kind,
+                    "provider" | "receiver" | "initializer" | "service provider"
+                ) {
                     constructors
                         .entry((via, member, digest))
                         .or_default()
                         .push(name.clone());
                 }
-            } else {
+            } else if !kind.starts_with("service") {
                 errors.push(format!("Missing Android {kind} {name}. Supply its class in a selected library or remove its declaration."));
             }
             keep.push_str(&format!("-keep class {name} {{ public <init>(); }}\n"));
@@ -86,6 +147,12 @@ impl Runtime {
                     }
                 }
                 _ => {}
+            }
+        }
+        for (service, providers) in &self.services {
+            retain("service", service);
+            for name in providers {
+                retain("service provider", name);
             }
         }
         for ((via, member, digest), names) in constructors {
@@ -188,7 +255,7 @@ struct Contribution {
 #[derive(Default)]
 pub(super) struct Libraries {
     approvals: Approvals,
-    runtime: Runtime,
+    pub(super) runtime: Runtime,
     pins: BTreeMap<String, Pin>,
     seen_notices: BTreeSet<String>,
     pub(super) notices: Vec<u8>,
@@ -221,6 +288,9 @@ impl Libraries {
 
     pub(super) fn check(&mut self, package: &str) -> Result<()> {
         self.approvals.check(package, &mut self.refusals);
+        if !self.approvals.pending_sdk {
+            self.runtime.check_services(&mut self.refusals);
+        }
         self.report()
     }
 
@@ -266,12 +336,23 @@ impl Libraries {
         let resolved = package.as_ref().and_then(|value| value.as_deref().ok());
         self.approvals
             .check(resolved.unwrap_or("${applicationId}"), &mut self.refusals);
+        self.runtime.check_services(&mut self.refusals);
         let keep = self
             .runtime
             .validate(dir, &self.approvals.selected, &mut self.refusals);
         self.report()?;
         if !keep.is_empty() {
             super::write(dir, "activities.pro", &keep)?;
+        }
+        if !self.runtime.services.is_empty() {
+            let services = dir.join("META-INF/services");
+            std::fs::create_dir_all(&services).map_err(|e| e.to_string())?;
+            for (name, providers) in &self.runtime.services {
+                let mut file =
+                    std::fs::File::create_new(services.join(name)).map_err(|e| e.to_string())?;
+                use std::io::Write;
+                writeln!(file, "{}", providers.join("\n")).map_err(|e| e.to_string())?;
+            }
         }
         if !self.runtime.artifacts.is_empty() {
             let bytes = serde_json::to_vec(&self.runtime).map_err(|e| e.to_string())?;
@@ -285,7 +366,7 @@ impl Libraries {
         ))
     }
 
-    /// With no output directory, read only manifests already supplied by the app.
+    /// With no output directory, inspect adjacent archives without executing Gradle.
     pub(super) fn inspect(
         &mut self,
         app: &Path,
@@ -298,35 +379,38 @@ impl Libraries {
         let android = module.join("android");
         let sdk = android.join("SDK");
         let inputs = local::inputs(app, id)?;
-        let artifact = |ext: &std::ffi::OsStr| ext != "kt" && (out.is_some() || ext != "jar");
+        let artifact = |ext: &std::ffi::OsStr| ext != "kt";
         let artifacts: Vec<_> = inputs
             .iter()
             .filter(|p| p.parent() == Some(&android) && p.extension().is_some_and(artifact))
             .collect();
         let has_sdk = inputs.iter().any(|p| p.starts_with(&sdk));
         self.approvals.pending_sdk |= has_sdk && out.is_none();
-        let has_binary = has_sdk
+        let has_binary = has_sdk && out.is_some()
             || artifacts
                 .iter()
                 .any(|p| !p.ends_with("AndroidManifest.xml"));
         let mut result = Contribution::default();
-        if let Some(dir) = out.filter(|_| has_binary) {
-            let scratch = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
-            if has_sdk {
-                super::gradle::resolve(&sdk, &inputs, scratch.path())
-                    .map_err(|e| format!("{id}: {e}"))?;
+        if has_binary {
+            let scratch = out
+                .map(tempfile::tempdir_in)
+                .transpose()
+                .map_err(|e| e.to_string())?;
+            let work = scratch.as_ref().map_or(Path::new(""), |dir| dir.path());
+            if has_sdk && out.is_some() {
+                super::gradle::resolve(&sdk, &inputs, work).map_err(|e| format!("{id}: {e}"))?;
             }
             let mut stage = std::process::Command::new("python3");
             stage
                 .args(["-I", "-c", STAGE])
-                .arg(scratch.path())
+                .arg(work)
                 .arg(KOTLIN)
                 .arg(self.pins.get(KOTLIN).map_or("", |p| &p.digest))
                 .args(artifacts);
             let bytes = super::output(&mut stage, id)?;
             result = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
             for digest in result.notices {
-                let entry = scratch.path().join(&digest);
+                let entry = work.join(&digest);
                 if self.seen_notices.insert(digest) {
                     std::fs::File::open(entry)
                         .and_then(|mut file| file.read_to_end(&mut self.notices))
@@ -337,19 +421,7 @@ impl Libraries {
             for path in artifacts {
                 let name = path.file_name().unwrap().to_string_lossy();
                 let data = std::fs::read(path).map_err(|e| format!("{id} -> {name}: {e}"))?;
-                if name.ends_with(".aar") {
-                    let source = format!("{name}!/AndroidManifest.xml");
-                    match crate::verify::aar_manifest(&data) {
-                        Ok(xml) => result.manifests.push((
-                            source,
-                            xml,
-                            Some(format!("{:x}", Sha256::digest(&data))),
-                        )),
-                        Err(e) => result.refusals.push(format!("{name}: {e}")),
-                    }
-                } else {
-                    result.manifests.push((name.into_owned(), data, None));
-                }
+                result.manifests.push((name.into_owned(), data, None));
             }
         }
         let mut requests = Requests::new();
@@ -365,6 +437,20 @@ impl Libraries {
         self.refusals
             .extend(result.refusals.into_iter().map(|r| format!("{id} -> {r}")));
         self.runtime.classes.extend(result.runtime.classes);
+        self.runtime.rules.extend(result.runtime.rules);
+        for (name, member) in result.runtime.origins {
+            self.runtime
+                .origins
+                .insert(name, format!("{id} -> {member}"));
+        }
+        for (name, providers) in result.runtime.services {
+            let selected = self.runtime.services.entry(name).or_default();
+            for provider in providers {
+                if !selected.contains(&provider) {
+                    selected.push(provider);
+                }
+            }
+        }
         for mut artifact in result.runtime.artifacts {
             let owner = if artifact.via == "KOTLIN_STDLIB" {
                 "host"
@@ -551,11 +637,14 @@ const KOTLIN: &str = "org.jetbrains.kotlin:kotlin-stdlib";
 
 const STAGE: &str = r#"
 from pathlib import Path
-import hashlib, io, json, os, re, sys, zipfile
+import hashlib, io, json, os, re, subprocess, sys, zipfile, zlib
 import xml.etree.ElementTree as ET
 
-scratch = Path(sys.argv[1])
-out = scratch.parent
+scratch = Path(sys.argv[1]) if sys.argv[1] else None
+out = scratch.parent if scratch else None
+rules = []
+services = {}
+origins = {}
 manifests = []
 refusals = []
 pins = []
@@ -567,6 +656,126 @@ notices = []
 def refuse(source, problem, remedy):
     line = f'{source}: {problem}. {remedy}.'
     refusals.append(line if line.isprintable() else repr(line))
+
+# A rule consists of an optional condition and a class specification. Preserve
+# the condition's wildcard numbers when adding exclusions to its consequent.
+modifier = r'(?:allow(?:optimization|obfuscation|shrinking|accessmodification|repackage)|includecode)'
+keep = r'-keep(?:names|classmembers|classmembernames|classeswithmembers|classeswithmembernames)?'
+pattern = r'[\w$.*?<>]+'
+kind = rf'(?:!?@{pattern}\s+|!?(?:public|final|abstract|synthetic)\s+)*!?(?:class|interface|@interface|enum)\s+'
+spec = rf'!?{pattern}(?:\s*,\s*!?{pattern})*(?:\s+(?:extends|implements)\s+(?:@{pattern}\s+)?{pattern})?\s*(?:\{{[\w$.*?<>@!,;()\[\]\s%]*\}})?'
+class_rule = re.compile(rf'((?:{keep}|-assumenosideeffects|-assumevalues|-if)(?:\s*,\s*{modifier})*\s+{kind})({spec})')
+
+def consumer(source, data):
+    try:
+        lines = data.decode('utf-8-sig').splitlines()
+    except UnicodeError:
+        refuse(source, 'invalid consumer rules', 'Supply UTF-8 text')
+        return []
+    text = '\n'.join(line.partition('#')[0] for line in lines)
+    result = []
+    condition = ''
+    # R8 accepts multiple options per line. Never pass an unparsed option or
+    # an @file include to the compiler, including after a closing brace.
+    for match in re.finditer(r'-?(?:module-info|[^-])+|-', text):
+        rule = match[0].strip()
+        if not rule:
+            continue
+        number = text.count('\n', 0, match.start()) + 1
+        line = f'{source}:{number}'
+        valid = class_rule.fullmatch(rule)
+        if valid and (not condition or rule.startswith('-keep')):
+            if rule.startswith('-if'):
+                condition = rule + '\n'
+                origin = line
+            else:
+                result.append((condition + valid[1], valid[2]))
+                condition = ''
+            continue
+        warning = r'(?:module-info|[\w$]+(?:\.[\w$*?]+)+)'
+        attribute = r'(?:Signature|InnerClasses|EnclosingMethod|Exceptions|MethodParameters|AnnotationDefault|\*Annotation\*|Runtime(?:V|Inv)isible(?:Parameter|Type)?Annotations)'
+        if not condition and re.fullmatch(rf'-dont(?:warn|note)\s+{warning}(?:\s*,\s*{warning})*', rule):
+            op, names = rule.split(None, 1)
+            result.append((op + ' ', names))
+        elif not condition and re.fullmatch(rf'-keepattributes\s+{attribute}(?:\s*,\s*{attribute})*', rule):
+            result.append((rule, ''))
+        else:
+            refuse(line, 'unsupported consumer rule ' + rule.split()[0], 'Remove it or use a library-scoped keep rule')
+            for i, extra in enumerate(rule.splitlines()[1:], 1):
+                if extra.lstrip().startswith('@'):
+                    refuse(f'{source}:{number + i}',
+                           'unsupported consumer rule ' + extra.strip(), 'Remove the file include')
+    if condition:
+        refuse(origin, 'unpaired -if', 'Follow it with a keep rule')
+    return result
+
+rule_dirs = ('META-INF/proguard/', 'META-INF/com.android.tools/')
+service_dir = 'META-INF/services/'
+binary = re.compile(r'[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*')
+
+def add_rules(source, data, jars):
+    directives = consumer(source, data)
+    if directives:
+        rules.append(dict(source=source, scope=jars, directives=directives))
+
+def targeted_rule(name):
+    tag = re.fullmatch(r'r8(?:-from-([0-9.]+))?(?:-upto-([0-9.]+))?', name)
+    if not tag:
+        if name.startswith('r8'):
+            raise ValueError('invalid targeted R8 directory ' + name)
+        return False
+    if name == 'r8' or not out:
+        return True
+    jar = os.environ.get('R8_JAR', '')
+    if not Path(jar).is_file():
+        return False
+    if not version:
+        tool = subprocess.check_output(['java', '-cp', jar, 'com.android.tools.r8.R8', '--version'])
+        found = re.search(rb'R8 (\d+\.\d+\.\d+)', tool)
+        if not found:
+            raise ValueError('expected an R8 version for targeted consumer rules')
+        version.extend(map(int, found[1].split(b'.')))
+    low, high = tag.groups()
+    return ((not low or version >= list(map(int, low.split('.'))))
+            and (not high or version < list(map(int, high.split('.')))))
+
+version = []
+def metadata(z, source, jars):
+    legacy = []
+    targeted = []
+    for e in z.infolist():
+        n = e.filename
+        if e.is_dir():
+            continue
+        if n.startswith(rule_dirs):
+            if n.startswith(rule_dirs[0]):
+                legacy.append(e)
+            elif targeted_rule(n.split('/')[2]):
+                targeted.append(e)
+        if n.startswith(service_dir):
+            interface = n[len(service_dir):]
+            member = source + '!/' + n
+            if not binary.fullmatch(interface):
+                refuse(member, 'invalid service name', 'Use a Java binary name')
+                continue
+            try:
+                lines = z.read(e).decode().splitlines()
+            except UnicodeError:
+                refuse(member, 'invalid service descriptor', 'Supply UTF-8 text')
+                continue
+            for i, line in enumerate(lines, 1):
+                name = line.partition('#')[0].strip()
+                if not name:
+                    continue
+                if not binary.fullmatch(name):
+                    refuse(f'{member}:{i}', 'invalid provider name', 'Use a Java binary name')
+                else:
+                    services.setdefault(interface, []).append(name)
+                    origins[interface] = member
+                    origins[name] = member
+    for entry in targeted or legacy:
+        add_rules(source + '!/' + entry.filename, z.read(entry), jars)
+    return any(name.startswith(rule_dirs + (service_dir,)) for name in z.namelist())
 
 def notice(source, text):
     digest = hashlib.sha256(text).hexdigest()
@@ -587,8 +796,8 @@ def resources(z, source, digest, xml):
     if not re.fullmatch(r'[a-zA-Z_][a-zA-Z0-9_]*(?:[.][a-zA-Z_][a-zA-Z0-9_]*)+',namespace):
         refuse(source + '!/AndroidManifest.xml', 'expected an Android library package', 'Set a qualified package name')
     pins.append(dict(key=namespace, digest=digest, via=source))
-    base = out / '.resources' / digest
-    extract = not base.exists() and not refusals
+    base = out and out / '.resources' / digest
+    extract = base and not base.exists() and not refusals
     for e in entries:
         name = e.filename
         if not (re.fullmatch(r'res/(?:values|anim|animator|color|drawable|font|interpolator|layout|menu|mipmap|navigation|raw|transition|xml)(?:-[a-zA-Z0-9_+-]+)?/[a-zA-Z0-9_+-]+(?:[.]9)?[.](?:xml|png|jpg|jpeg|webp|gif|ttf|otf|json|txt|ogg|wav|mp3)', name)
@@ -608,6 +817,7 @@ def library(source, data, via, module=None, version=None, digest=None, product=F
     artifacts.append(dict(path=source, module=module, version=version, via=via,
                           digest=digest, jars=jars))
     stage(source, data, jars, digest, product)
+    return jars
 
 def stage(source, data, jars, digest=None, product=False, member=None):
     if not member and Path(source).suffix not in ('.jar', '.aar'):
@@ -616,49 +826,66 @@ def stage(source, data, jars, digest=None, product=False, member=None):
         archive = zipfile.ZipFile(io.BytesIO(data))
     except (zipfile.BadZipFile, ValueError) as error:
         return refuse(source, str(error), 'Supply a valid JAR or AAR')
-    with archive as z:
-        names = z.namelist()
-        if source.endswith('.jar'):
-            definitions = sorted(n[:-6].replace('/', '.') for n in names
-                                 if n.endswith('.class') and n != 'module-info.class'
-                                 and not n.startswith('META-INF/'))
-            if not definitions:
-                if product and all(n.startswith('META-INF/') for n in names):
-                    return
-                return refuse(source, 'expected a compiled Android library', 'Supply a JAR with compiled classes')
-            digest = digest or hashlib.sha256(data).hexdigest()
-            jars[member or source] = digest
-            classes[digest] = definitions
-            if digest == host:
-                return
-            target = out / (digest+'.jar')
-            if not target.exists():
-                target.write_bytes(data)
-            return
-        if len(names) != len(set(names)) or 'AndroidManifest.xml' not in names:
-            refuse(source, 'expected unique Android library entries and manifest', 'Supply a valid AAR with AndroidManifest.xml')
-        else:
-            xml = z.read('AndroidManifest.xml')
-            manifests.append((source + '!/AndroidManifest.xml', list(xml), digest))
-            resources(z, source, digest, xml)
-        for entry in z.infolist():
-            n = entry.filename
-            if entry.is_dir() or n.startswith(('META-INF/', 'res/')) or not entry.file_size:
-                continue
-            # The JSON file only tells where each license starts in the text.
-            if n in ('AndroidManifest.xml', 'R.txt', 'public.txt', 'lint.jar', 'annotations.zip', 'third_party_licenses.json'):
-                continue
-            member = source + '!/' + n
-            if n == 'third_party_licenses.txt':
-                notice(source, z.read(entry))
-            elif n == 'classes.jar' or n.startswith('libs/') and n.endswith('.jar'):
-                stage(member, z.read(entry), jars, member=n)
-            else:
-                kind = 'consumer shrinker rules' if n == 'proguard.txt' else {
-                    'jni': 'native shared objects', 'prefab': 'Prefab files', 'assets': 'embedded assets'
-                }.get(n.split('/')[0], 'this entry')
-                refuse(member, 'unsupported Android library contribution', 'Use a library without ' + kind)
+    try:
+        with archive as z:
+            extract(z, source, data, jars, digest, product, member)
+    except (zipfile.BadZipFile, RuntimeError, zlib.error, EOFError, ValueError) as error:
+        refuse(source, str(error), 'Supply a valid JAR or AAR')
 
+def extract(z, source, data, jars, digest, product, member):
+    names = z.namelist()
+    scan = metadata(z, source, jars)
+    if source.endswith('.jar'):
+        definitions = sorted(n[:-6].replace('/', '.') for n in names
+                             if n.endswith('.class') and n != 'module-info.class'
+                             and not n.startswith('META-INF/'))
+        if not definitions:
+            if (product or names) and all(n.startswith('META-INF/') for n in names):
+                return
+            return refuse(source, 'expected a compiled Android library', 'Supply a JAR with compiled classes')
+        digest = digest or hashlib.sha256(data).hexdigest()
+        jars[member or source] = digest
+        classes[digest] = definitions
+        if not out or digest == host:
+            return
+        target = out / (digest+'.jar')
+        if not target.exists():
+            if scan:
+                # R8 discovers embedded options independently. Only supply the
+                # selected, scoped version through the app's configuration.
+                with zipfile.ZipFile(target, 'x') as jar:
+                    for entry in z.infolist():
+                        if not entry.filename.startswith(rule_dirs + (service_dir,)):
+                            jar.writestr(entry, z.read(entry))
+            else:
+                target.write_bytes(data)
+        return
+    if len(names) != len(set(names)) or 'AndroidManifest.xml' not in names:
+        refuse(source, 'expected unique Android library entries and manifest', 'Supply a valid AAR with AndroidManifest.xml')
+    else:
+        xml = z.read('AndroidManifest.xml')
+        manifests.append((source + '!/AndroidManifest.xml', list(xml), digest))
+        resources(z, source, digest, xml)
+    for entry in z.infolist():
+        n = entry.filename
+        if entry.is_dir() or n.startswith(('META-INF/', 'res/')) or not entry.file_size:
+            continue
+        # The JSON file only tells where each license starts in the text.
+        if n in ('AndroidManifest.xml', 'R.txt', 'public.txt', 'lint.jar', 'annotations.zip', 'third_party_licenses.json'):
+            continue
+        member = source + '!/' + n
+        if n == 'proguard.txt':
+            add_rules(member, z.read(entry), jars)
+        elif n == 'third_party_licenses.txt':
+            if out:
+                notice(source, z.read(entry))
+        elif n == 'classes.jar' or n.startswith('libs/') and n.endswith('.jar'):
+            stage(member, z.read(entry), jars, product=product, member=n)
+        else:
+            kind = {
+                'jni': 'native shared objects', 'prefab': 'Prefab files', 'assets': 'embedded assets'
+            }.get(n.split('/')[0], 'this entry')
+            refuse(member, 'unsupported Android library contribution', 'Use a library without ' + kind)
 def locked(graph):
     root = ET.parse(scratch/'SDK/gradle/verification-metadata.xml')
     if root.findtext('{*}configuration/{*}verify-metadata') != 'true' or root.find('{*}configuration/{*}trusted-artifacts/{*}trust') is not None:
@@ -675,6 +902,7 @@ def locked(graph):
             hashes[key, name] = digest.get('value')
             if name.endswith(('.module','.pom')):
                 metadata.add(key)
+    resolved = {}
     for dep in graph['dependencies']:
         path = Path(dep['file'])
         data = path.read_bytes()
@@ -684,30 +912,48 @@ def locked(graph):
             raise ValueError('expected locked SHA-256 for metadata and binary of ' + dep['via'])
         if dep['module'] == kotlin and not host:
             raise ValueError(dep['via'] + ' requires KOTLIN_STDLIB. Supply the host runtime.')
-        library(path.name, data, dep['via'], *key, digest=digest)
+        jars = library(path.name, data, dep['via'], *key, digest=digest)
+        resolved.setdefault(dep['module'], []).append(jars)
     product = Path(graph['product'])
-    library(product.name, product.read_bytes(), 'android/SDK/' + product.name, product=True)
+    root = library(product.name, product.read_bytes(), 'android/SDK/' + product.name, product=True)
+    owners = {id(jars): key for key, items in resolved.items() for jars in items}
+    for rule in rules:
+        jars = rule['scope']
+        pending = list(resolved) if jars is root else [owners.get(id(jars))]
+        seen = set()
+        scope = set(jars.values())
+        while pending:
+            key = pending.pop()
+            if key and key not in seen:
+                seen.add(key)
+                pending.extend(graph['edges'].get(key, []))
+                for item in resolved.get(key, []):
+                    scope.update(item.values())
+        rule['scope'] = sorted(scope)
 
 runtime = os.environ.get('KOTLIN_STDLIB')
-if runtime and not host:
+if out and runtime and not host:
     if not Path(runtime).is_file():
         sys.exit('Missing kotlin-stdlib.jar. Install Kotlin or set KOTLIN_STDLIB to the host runtime JAR.')
     data = Path(runtime).read_bytes()
     host = hashlib.sha256(data).hexdigest()
     with zipfile.ZipFile(io.BytesIO(data)) as jar:
         manifest = jar.read('META-INF/MANIFEST.MF').decode()
-        version = re.search(r'^Implementation-Version: (\S+)', manifest, re.M)
+        kotlin_version = re.search(r'^Implementation-Version: (\S+)', manifest, re.M)
     library('kotlin-stdlib.jar', data, 'KOTLIN_STDLIB', kotlin,
-            version.group(1).split('-release-')[0] if version else 'unknown', digest=host)
+            kotlin_version.group(1).split('-release-')[0] if kotlin_version else 'unknown', digest=host)
 for path in map(Path, sys.argv[4:]):
     if path.name == 'AndroidManifest.xml':
         manifests.append((path.name, list(path.read_bytes()), None))
     else:
         library(path.name, path.read_bytes(), 'android/' + path.name)
-if (scratch/'graph.json').is_file():
+if scratch and (scratch/'graph.json').is_file():
     locked(json.loads((scratch/'graph.json').read_text()))
+else:
+    for rule in rules:
+        rule['scope'] = sorted(rule['scope'].values())
 print(json.dumps(dict(manifests=manifests, refusals=refusals, pins=pins, notices=notices,
-                      runtime=dict(artifacts=artifacts, classes=classes))))
+                      runtime=dict(artifacts=artifacts, classes=classes, rules=rules, services=services, origins=origins))))
 "#;
 
 #[cfg(test)]

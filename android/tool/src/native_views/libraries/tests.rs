@@ -208,7 +208,17 @@ manifest = '''<manifest xmlns:android="http://schemas.android.com/apk/res/androi
 one = Path('modules/one/android')
 with zipfile.ZipFile(one/'map.aar', 'w') as z:
     z.writestr('AndroidManifest.xml', manifest)
-    for path in ['proguard.txt', 'jni/arm64-v8a/librender.so', 'prefab/modules/render/include/map.hpp',
+    z.writestr('proguard.txt', '''# library
+-dontshrink
+-keep class example.map.Render { *; } -printmapping file
+-dontobfuscate
+-dontoptimize
+-include other.pro
+@file
+-printseeds
+-dontwarn **
+''')
+    for path in ['jni/arm64-v8a/librender.so', 'prefab/modules/render/include/map.hpp',
                  'assets/map.json', 'res/../escape.xml', 'libs/empty.jar',
                  'res/layout/card', 'res/layout/card.binarypb', 'res/raw/info.other.binarypb']:
         z.writestr(path, 'data')
@@ -232,7 +242,7 @@ with zipfile.ZipFile(two/'widgets.aar', 'w') as z:
         let report = stage_android_native_views(&plan, &root, &out).unwrap_err();
         assert!(!out.exists());
         let checked = crate::check_manifests(&plan, &root, 29).unwrap_err();
-        for issue in report.lines().filter(|line| line.contains("!/AndroidManifest.xml")) {
+        for issue in report.lines().filter(|line| ["!/AndroidManifest.xml", "!/proguard.txt", "!/jni/", "!/assets/"].iter().any(|member| line.contains(member))) {
             assert!(checked.lines().any(|line| line == issue), "{issue} missing from {checked}");
         }
         report
@@ -259,7 +269,9 @@ fn seeded_corrupt_manifest_keeps_the_packaging_error() {
     std::fs::write(root.join("modules/one/android/corrupt.aar"), aar).unwrap();
     let err = stage_android_native_views(&plan, &root, &tmp.path().join("out")).unwrap_err();
     assert!(
-        err.starts_with("local/one: Traceback") && err.contains("Bad CRC-32"),
+        err.starts_with("local/one -> corrupt.aar:")
+            && err.contains("Bad CRC-32")
+            && !err.contains("Traceback"),
         "{err}"
     );
     assert!(crate::check_manifests(&plan, &root, 29)
@@ -297,7 +309,18 @@ fn unsupported_entry(file: &str, remedy: &str) {
 
 #[test]
 fn seeded_aar_consumer_rules() {
-    unsupported_entry("proguard.txt", "without consumer shrinker rules");
+    for (line, option) in [
+        (2, "-dontshrink"),
+        (3, "-printmapping"),
+        (4, "-dontobfuscate"),
+        (5, "-dontoptimize"),
+        (6, "-include"),
+        (7, "@file"),
+        (8, "-printseeds"),
+        (9, "-dontwarn"),
+    ] {
+        expect_issue(&format!("map.aar!/proguard.txt:{line}:"), option, "Remove");
+    }
 }
 
 #[test]
@@ -691,5 +714,277 @@ fn seeded_component_approval_matches_callback_addresses_themes_and_schemes() {
     check(provider).unwrap();
     for invalid in ["${applicationId}.", "${unknown}", "*"] {
         assert!(check(&provider.replace("${applicationId}", invalid)).is_err());
+    }
+}
+
+#[test]
+fn seeded_scoped_rules_and_jar_metadata() {
+    use std::fs;
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let path = root.join("modules/one/android/lib.aar");
+    let out = tmp.path().join("stage");
+    let library = |rules: &[u8]| {
+        let jar = crate::hybrid_fixture::zip(
+            &[
+                ("sdk/Bridge.class", b"class", 0),
+                ("sdk/Model.class", b"class", 0),
+                ("META-INF/proguard/bridge.pro", rules, 8),
+            ],
+            false,
+            None,
+        );
+        fs::write(&path, crate::hybrid_fixture::zip(&[
+            ("AndroidManifest.xml", b"<manifest/>", 0),
+            ("classes.jar", &jar, 8),
+            ("proguard.txt", b"# -dontoptimize\n-keep,allowoptimization class sdk.** { public <init>(); }\n-keepclassmembers class * extends sdk.Model { <fields>; }\n-dontwarn javax.annotation.**", 8)
+        ], false, None)).unwrap();
+    };
+    library(b"-keep class sdk.Bridge { *; }\n-printusage other");
+    for error in [
+        crate::check_manifests(&plan, &root, 29).unwrap_err(),
+        stage_android_native_views(&plan, &root, &out).unwrap_err(),
+    ] {
+        assert!(
+            error.contains("lib.aar!/classes.jar!/META-INF/proguard/bridge.pro:2:")
+                && error.contains("-printusage"),
+            "{error}"
+        );
+    }
+    library(b"-keep class sdk.Bridge { *; }");
+    crate::check_manifests(&plan, &root, 29).unwrap();
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let inventory: serde_json::Value =
+        serde_json::from_slice(&fs::read(out.join("ExactLibraries.json")).unwrap()).unwrap();
+    let groups = inventory["rules"].as_array().unwrap();
+    assert_eq!(groups.len(), 2);
+    for group in groups {
+        assert_eq!(
+            group["scope"],
+            serde_json::json!([inventory["artifacts"][0]["jars"]["classes.jar"]])
+        );
+    }
+    let rules = groups
+        .iter()
+        .flat_map(|g| g["directives"].as_array().unwrap())
+        .map(|d| format!("{}{}", d[0].as_str().unwrap(), d[1].as_str().unwrap()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for text in [
+        "-keep class sdk.Bridge { *; }",
+        "allowoptimization",
+        "sdk.Model",
+        "extends sdk.Model",
+        "-dontwarn javax.annotation.**",
+    ] {
+        assert!(rules.contains(text), "{rules}");
+    }
+    assert!(
+        !rules.contains("-dontoptimize") && out.join("consumer-marker").exists(),
+        "{rules}"
+    );
+}
+
+#[test]
+#[ignore = "requires javac, R8_JAR and EXACT_ANDROID_JAR"]
+fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
+    use std::fs;
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let module = root.join("modules/one/android");
+    let out = tmp.path().join("stage");
+    let descriptor = "META-INF/services/sdk.Probe";
+    fs::write(
+        root.join("Probe.java"),
+        "package sdk; public interface Probe {}",
+    )
+    .unwrap();
+    for name in ["First", "Second", "Bridge", "Unrelated"] {
+        fs::write(
+            root.join(format!("{name}.java")),
+            format!("package sdk; public class {name} implements Probe {{}}"),
+        )
+        .unwrap();
+    }
+    run(
+        &root,
+        "javac",
+        &[
+            "--release",
+            "8",
+            "-d",
+            ".",
+            "Probe.java",
+            "First.java",
+            "Second.java",
+            "Bridge.java",
+            "Unrelated.java",
+        ],
+    );
+    let class = |name| fs::read(root.join(format!("sdk/{name}.class"))).unwrap();
+    let jar = crate::hybrid_fixture::zip(
+        &[
+            ("sdk/Bridge.class", &class("Bridge"), 0),
+            ("sdk/First.class", &class("First"), 0),
+            ("sdk/Probe.class", &class("Probe"), 0),
+            (descriptor, b"sdk.First # first\n", 0),
+        ],
+        false,
+        None,
+    );
+    let aar = crate::hybrid_fixture::zip(
+        &[
+            ("AndroidManifest.xml", b"<manifest/>", 0),
+            ("classes.jar", &jar, 0),
+            ("proguard.txt", b"-keep class sdk.** { *; }", 0),
+            (descriptor, b"sdk.Second\nsdk.First\n", 0),
+        ],
+        false,
+        None,
+    );
+    fs::write(module.join("one.aar"), aar).unwrap();
+    let other = crate::hybrid_fixture::zip(
+        &[
+            ("sdk/Unrelated.class", &class("Unrelated"), 0),
+            ("sdk/Second.class", &class("Second"), 0),
+        ],
+        false,
+        None,
+    );
+    fs::write(module.join("two.jar"), other).unwrap();
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    assert_eq!(
+        fs::read_to_string(out.join(descriptor)).unwrap(),
+        "sdk.Second\nsdk.First\n"
+    );
+    let builder = include_str!("../../../../hybrid/build.sh");
+    let render = builder
+        .split_once("\"$stage/app-modules.jar\" \"$kotlin_stdlib\" \"$android_jar\" <<'PYEOF'\n")
+        .unwrap()
+        .1
+        .split_once("\nPYEOF")
+        .unwrap()
+        .0;
+    let android = std::env::var("EXACT_ANDROID_JAR").unwrap();
+    run(&out, "python3", &["-I", "-c", render, ".", &android]);
+    let r8 = std::env::var("R8_JAR").unwrap();
+    let mut args = vec![
+        "-cp",
+        &r8,
+        "com.android.tools.r8.R8",
+        "--classfile",
+        "--release",
+        "--lib",
+        &android,
+        "--pg-conf",
+        "consumer.pro",
+        "--pg-conf",
+        "activities.pro",
+        "--output",
+        "out.jar",
+    ];
+    let mut names = Vec::new();
+    for f in fs::read_dir(&out).unwrap().flatten() {
+        if f.path().extension().is_some_and(|x| x == "jar") {
+            let bytes = fs::read(f.path()).unwrap();
+            assert!(!crate::verify::library_entries(&bytes)
+                .unwrap()
+                .contains_key(descriptor));
+            names.push(f.file_name().into_string().unwrap());
+        }
+    }
+    args.extend(names.iter().map(String::as_str));
+    run(&out, "java", &args);
+    let result = fs::read(out.join("out.jar")).unwrap();
+    let entries = crate::verify::library_entries(&result).unwrap();
+    for name in ["Probe", "First", "Second", "Bridge"] {
+        assert!(
+            entries.contains_key(format!("sdk/{name}.class").as_str()),
+            "{name}"
+        );
+    }
+    assert!(!entries.contains_key("sdk/Unrelated.class"));
+}
+
+#[test]
+fn seeded_service_descriptors_require_selected_classes_and_valid_names() {
+    use std::fs;
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let aar = crate::hybrid_fixture::zip(
+        &[
+            ("AndroidManifest.xml", b"<manifest/>", 0),
+            ("META-INF/services/../entry", b"sdk.Other", 0),
+            (
+                "META-INF/services/sdk.Probe",
+                b"sdk.Provider\nsdk.Broken name\n",
+                0,
+            ),
+        ],
+        false,
+        None,
+    );
+    fs::write(root.join("modules/one/android/entry.aar"), aar).unwrap();
+    for error in [
+        crate::check_manifests(&plan, &root, 29).unwrap_err(),
+        stage_android_native_views(&plan, &root, &tmp.path().join("stage")).unwrap_err(),
+    ] {
+        for text in [
+            "invalid service name",
+            "invalid provider name",
+            "missing service class sdk.Probe",
+            "missing service class sdk.Provider",
+        ] {
+            assert!(
+                error
+                    .lines()
+                    .any(|line| line.contains("entry.aar!/META-INF/services/")
+                        && line.contains(text)),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn seeded_dex_binds_consumer_rules_and_services_to_the_selected_classes() {
+    use crate::native_views::{check_release_class, release_class, Services};
+    let services = Services::from([(
+        "sdk.Probe".into(),
+        vec!["sdk.First".into(), "sdk.Second".into()],
+    )]);
+    let keep = br#"["digest",["sdk.Bridge"]]"#;
+    let marker = release_class(b"release", None, None, None, &services, Some(keep));
+    let mut classes = std::collections::HashSet::from([
+        format!("exact.android.app.{marker}"),
+        "sdk.First".into(),
+        "sdk.Second".into(),
+        "sdk.Probe".into(),
+        "sdk.Bridge".into(),
+    ]);
+    let verify = |classes: &_, services: &_, receipt: Option<&[u8]>| {
+        check_release_class(
+            classes,
+            Some(b"release"),
+            None,
+            None,
+            None,
+            services,
+            receipt,
+        )
+    };
+    verify(&classes, &services, Some(keep)).unwrap();
+    assert!(verify(&classes, &services, None).is_err());
+    assert!(verify(&classes, &services, Some(br#"["other",["sdk.Bridge"]]"#)).is_err());
+    assert!(verify(&classes, &Services::new(), Some(keep)).is_err());
+    let mut reordered = services.clone();
+    reordered.get_mut("sdk.Probe").unwrap().reverse();
+    assert!(verify(&classes, &reordered, Some(keep)).is_err());
+    for name in ["sdk.First", "sdk.Probe", "sdk.Bridge"] {
+        classes.remove(name);
+        assert!(verify(&classes, &services, Some(keep))
+            .unwrap_err()
+            .contains(name));
+        classes.insert(name.into());
     }
 }
