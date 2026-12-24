@@ -5486,6 +5486,7 @@ grow = [
   [7, "Sets the requested weight of Mac system text between regular and bold."],
   [245, "A reader can resize a bounded library beside an article on iPad and Mac, and each named Mac workspace remembers its divider positions and table columns."],
   [10, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
+  [3, "Keep selectable text visible beside glass and video controls on macOS. A text with `user-select=\"text\"` could shrink to nothing on macOS: it showed no words and took no press."],
 ]
 
 [[piece]]
