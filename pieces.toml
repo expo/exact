@@ -463,6 +463,7 @@ grow = [
   [102, "A shared library screen can switch between its list and sidebar shortcuts as the web outlet changes size while keeping the selected detail."],
   [15, "Web pages keep the components of a column current and draw those of a pointer condition in their place."],
   [1, "The web host reserves the data word that carries a routed form's preferred width."],
+  [31, "Split web pages keep edited fields and continue to report focus, scrolling, visibility and list edges when navigation takes over a virtualized list."],
 ]
 
 [[piece]]
