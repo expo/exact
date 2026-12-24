@@ -1125,7 +1125,7 @@ extension SessionView {
     // Keep the paragraph offer intact. Rounding a label's width or height
     // down can wrap a word or hide a line that fit during measurement.
     if n.kind == SceneKind.text.rawValue { drawn.size = frame.size }
-    let border = scrollBorder(resolved)
+    let border = scrollBorder(parent)
     if border != 0 { drawn = drawn.offsetBy(dx: -border, dy: -border) }
     return (resolved, drawn)
   }

@@ -136,9 +136,9 @@ final class Snapshot {
     let source = nameSource[id] ?? id
     return labels[source] ?? text(source)
   }
-  func scrollExtent(_ id: UInt32) -> CGSize {
+  func scrollExtent(_ id: UInt32, inset: CGFloat) -> CGSize {
     let bottom = children(id).compactMap { nodes[$0]?.frame.maxY }.max() ?? 0
-    return CGSize(width: nodes[id]?.frame.width ?? 0, height: bottom)
+    return CGSize(width: nodes[id]?.frame.width ?? 0, height: bottom - inset)
   }
   func font(_ id: UInt32) -> Float? { nil }
   func role(_ id: UInt32) -> SceneRole {
@@ -212,6 +212,10 @@ final class PlatformControl: UIButton {
 typealias SceneScroll = PlatformScroll
 final class PlatformScroll: UIScrollView {
   var portBorder: CGFloat = 0
+  var material: UIVisualEffectView?
+}
+@MainActor func materialMountTargetHook(_: SessionView, _ view: UIView) -> UIView {
+  (view as? PlatformScroll)?.material?.contentView ?? view
 }
 final class SceneProgressView: UIProgressView {}
 final class SceneActivityIndicator: UIActivityIndicatorView {}
@@ -600,6 +604,11 @@ struct FoldApplierProbeMain {
     let scroll = port.views[1] as! PlatformScroll
     scroll.contentOffset.y = 50
     for b: CGFloat in [6, 2, 0] {
+      if b == 2 {
+        let effect = UIVisualEffectView(effect: UIBlurEffect(style: .regular))
+        scroll.addSubview(effect)
+        scroll.material = effect
+      }
       let change = SceneRevision()
       change.header.whole = 0
       change.children = [1]
@@ -607,6 +616,9 @@ struct FoldApplierProbeMain {
       port.border = b
       _ = try! port.apply(change)
       check(scroll.frame == mount.nodes[0].frame.insetBy(dx: b, dy: b), "border missed the port")
+      if let effect = scroll.material {
+        check(port.views[3]?.superview === effect.contentView, "row missed the material")
+      }
       check(port.views[3]?.frame.origin == CGPoint(x: 12 - b, y: 30 - b), "border missed a row")
       check(
         scroll.contentSize.height == 330 - b && scroll.contentOffset.y == 50,

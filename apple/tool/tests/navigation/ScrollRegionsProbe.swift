@@ -29,7 +29,11 @@ final class Snapshot {
   var extents: [UInt32: CGSize] = [:]
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? { rows[id] as? T }
-  func scrollExtent(_ id: UInt32) -> CGSize { extents[id] ?? .zero }
+  var lastInset: CGFloat = 0
+  func scrollExtent(_ id: UInt32, inset: CGFloat) -> CGSize {
+    lastInset = inset
+    return extents[id] ?? .zero
+  }
 }
 
 final class BorderedPort: ViewportScroll {
@@ -343,7 +347,7 @@ struct ProbeMain {
     session.applyReportedInsets()
     check(late.contentSize.width == 466, "clearing plain side inset did not restore port width")
 
-    // A child walk counts the leading border. Published travel includes both.
+    // Insets reach the snapshot before it measures children on either side of the origin.
     let card = BorderedPort(frame: CGRect(x: 6, y: 6, width: 138, height: 88))
     card.tag = 15
     card.safe = UIEdgeInsets(top: 18, left: 0, bottom: 16, right: 2)
@@ -351,20 +355,28 @@ struct ProbeMain {
     session.views[15] = card
     session.locateScrollInset(15, under: session)
     snap.nodes[15] = ExactSceneNode(node: 15, width: 150, height: 100)
-    func fit(_ width: Float, _ height: Float, _ expected: CGSize) {
-      snap.rows[15] = ExactSceneScrollExtent(node: 15, width: width, height: height)
-      snap.extents[15] = CGSize(
-        width: width > 0 ? CGFloat(width) : 136, height: height > 0 ? CGFloat(height) : 91)
+    func fit(_ width: Float, _ height: Float, _ projected: CGSize) {
+      let row = ExactSceneScrollExtent(node: 15, width: width, height: height)
+      snap.rows[15] = row
+      snap.extents[15] = projected
       ids = [15]
+      if width > 0 {
+        session.preGrowScrollExtents([row], frameSet: ids, scrolls: &ids) { port, _, size in
+          port.contentSize = size
+        }
+        check(card.contentSize.width == projected.width, "bordered pre-growth")
+      }
       session.syncScrollExtents(&ids, removals: [ExactSceneRemoval](), snapshot: snap) { s, _, sz in
         s.contentSize = sz
       }
       check(
-        card.contentSize == expected, "bordered extent \(card.contentSize) expected \(expected)")
+        snap.lastInset == 6 && card.contentSize == projected,
+        "bordered extent \(card.contentSize) expected \(projected)")
     }
     fit(0, 0, CGSize(width: 130, height: 85))
     fit(512, 0, CGSize(width: 500, height: 85))
     fit(0, 612, CGSize(width: 130, height: 600))
+    fit(0, 0, CGSize(width: 144, height: 85))
 
     session.termsById[15] = ExactScrollTerms(
       overlap: .init(top: 24, right: 4, bottom: 22, left: 6))

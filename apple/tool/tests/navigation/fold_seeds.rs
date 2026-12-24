@@ -1053,6 +1053,12 @@ pub fn compile_applier_probe(
             "border missed a row",
         ),
         (
+            "material_border",
+            "let border = scrollBorder(parent)",
+            "let border = scrollBorder(resolved)",
+            "border missed a row",
+        ),
+        (
             "leaf_rows_only",
             "sameChildren, let view = views[n.node]",
             "oldKids.isEmpty, sameChildren, let view = views[n.node]",

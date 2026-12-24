@@ -753,8 +753,8 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
         ),
         (
             "exact_column",
-            "abs(size.width - width) < 1",
-            "size.width == width",
+            "size == port || placement(id)?.1.insetBy(dx: border, dy: border).size == port",
+            "size == port",
             "snapped width added a mask",
         ),
         (
@@ -765,8 +765,8 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
         ),
         (
             "resizing",
-            "abs(size.width - width) < 1",
-            "true",
+            "size == port || placement(id)?.1.insetBy(dx: border, dy: border).size == port",
+            "abs(size.width - width) < 1, abs(size.height - view.bounds.height) < 1",
             "resized border used the wrong bounds",
         ),
         (

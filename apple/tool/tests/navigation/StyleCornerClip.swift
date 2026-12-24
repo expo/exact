@@ -121,8 +121,10 @@ final class SessionView: UIView {
   var inkCache: [UInt64: UIColor] = [:]
   var paintOrderNodes = Set<UInt32>()
   var snappedRoute: CGRect?
+  var snappedPort: CGRect?
   func placement(_ id: UInt32) -> (UIView, CGRect)? {
     if id == 7, let snappedRoute { return (self, snappedRoute) }
+    if id == 1, let snappedPort { return (self, snappedPort) }
     return snapshot?.node(id).map { (self, $0.frame) }
   }
   func takePooledLayer() -> CALayer? { nil }
@@ -198,7 +200,7 @@ struct StyleCornerClipMain {
     check(target.x == 118, "border shifted snap")
     beginSnapDrag(host, scroll)
     check(scroll.isPagingEnabled, "border disabled paging")
-    scroll.bounds.size.width = 90
+    scroll.bounds.size.width += 0.5
     check(scroll.layer.mask is CAShapeLayer, "resized border used the wrong bounds")
     scroll.frame = scrollBacking(scroll, box)
     scroll.layoutIfNeeded()
@@ -239,6 +241,7 @@ struct StyleCornerClipMain {
       "elliptical corner lost its shape mask")
     scene.paints[1] = nil
     scene.nodes[1]?.frame.size.width = 120.25
+    host.snappedPort = box
     scene.clips[1] = ExactSceneClipRect(width: 120.25, height: 80)
     host.style(1)
     scroll.frame = scrollBacking(scroll, box)
@@ -248,6 +251,9 @@ struct StyleCornerClipMain {
     host.style(1)
     check(
       scroll.layer.mask == nil && scroll.layer.cornerRadius == 16, "snapped radius added a mask")
+    scroll.bounds.size.height += 0.5
+    check(scroll.layer.mask is CAShapeLayer, "stale height expanded the clip")
+    scroll.frame = box
     scene.clips[1]?.width = 120
     host.style(1)
     check(scroll.layer.mask is CAShapeLayer, "partial clip expanded to the full width")
