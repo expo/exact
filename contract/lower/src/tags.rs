@@ -585,6 +585,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "playbackRate" => Prop(PlaybackRate),
         "currentTime" => Prop(CurrentTime),
         "paused" => Prop(Paused),
+        "audiovisualBackgroundPlaybackPolicy" => Prop(AudiovisualBackgroundPlaybackPolicy),
         "playbackVisibilityThreshold" => Prop(PlaybackVisibilityThreshold),
         "preservesPitch" => Prop(PreservesPitch),
         "canStartPictureInPictureAutomaticallyFromInline" => {
