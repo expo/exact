@@ -3,7 +3,12 @@
 
 has_delivery=0
 if [ -f "$app_dir/delivery.json" ]; then
-    if [ "$installed" = 1 ]; then
+    # An app has one file, which can be for its iOS build. `stage-delivery` refuses an unreadable one.
+    delivery_target=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["target"])' \
+        "$app_dir/delivery.json" 2>/dev/null) || delivery_target=android-arm64
+    if [ "$delivery_target" != android-arm64 ]; then
+        no_delivery="it is for $delivery_target, not android-arm64"
+    elif [ "$installed" = 1 ]; then
         no_delivery="this toolchain has no update library. Build it from a source checkout"
     elif [ "$use_core" != 1 ]; then
         no_delivery="only a build with --core takes them"

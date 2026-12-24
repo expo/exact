@@ -134,10 +134,12 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
                 attempt { DeliveryNative.shown(session) }
                 work.schedule({ attempt { DeliveryNative.healthy(session) } }, 30, TimeUnit.SECONDS)
             }
-            Thread({
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-                attempt { UpdateDownload(app, session).run() }
-            }, "ExactUpdate").start()
+            attempt {
+                Thread({
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                    attempt { UpdateDownload(app, session).run() }
+                }, "ExactUpdate").start()
+            }
         }
     }
 

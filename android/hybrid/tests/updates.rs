@@ -119,8 +119,13 @@ fn a_launch_is_named_first_and_its_first_frame_starts_one_check() {
 /// Runs `delivery.sh` as `build.sh` does, with `set` in place of what the build found.
 #[cfg(unix)]
 fn staged(set: &str) -> (String, String) {
+    staged_for("{}", set)
+}
+
+#[cfg(unix)]
+fn staged_for(bootstrap: &str, set: &str) -> (String, String) {
     let app = tempfile::tempdir().unwrap();
-    std::fs::write(app.path().join("delivery.json"), "{}").unwrap();
+    std::fs::write(app.path().join("delivery.json"), bootstrap).unwrap();
     let build = r#"set -eu
 app_dir=$1; stage=$1; nv_stage=$1; installed=0; use_core=1
 allow_cleartext=0; has_open_url=0; world_game=; back_to_first_tab=0; has_fonts=0; has_tier2=0
@@ -172,6 +177,18 @@ fn a_build_that_cannot_have_updates_says_why() {
         assert_eq!(facts, "", "{set}");
         assert!(warning.contains("leaves out delivery.json"), "{warning}");
         assert!(warning.contains(reason), "{warning}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_app_keeps_its_ios_file_when_it_builds_for_android() {
+    let (facts, warning) = staged_for(r#"{"target": "ios-arm64"}"#, "");
+    assert_eq!(facts, "");
+    assert!(warning.contains("it is for ios-arm64"), "{warning}");
+    for own in [r#"{"target": "android-arm64"}"#, "not JSON"] {
+        let (facts, warning) = staged_for(own, "");
+        assert!(!facts.is_empty() && warning.is_empty(), "{own}: {warning}");
     }
 }
 

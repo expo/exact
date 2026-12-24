@@ -64,7 +64,10 @@ Omit credentials, query strings and fragments from the URL.
 - On Android, build from a source checkout. The builder adds the host
   features it linked to the bundled file's `linked_capabilities`, under
   `host.android.v1` (see [Sign an Android update](#sign-an-android-update)).
-  Do not declare these names yourself. It refuses the file for an app with
+  Do not declare these names yourself. An app has one
+  `delivery.json`: the builder leaves out a file for another target and
+  warns, so put the file for `android-arm64` in place before an Android
+  build. It refuses the file for an app with
   a world, `openURL` or requests that start at launch. An installed
   toolchain has no update library: `exact build android` leaves the file
   out and warns, also with `--plan`. Add `--strict` to stop before
@@ -83,7 +86,7 @@ those of the app. Include any installed `grants` and `linked_capabilities`.
 {
   "domain": "com.example.notes",
   "channel": "stable",
-  "origin": "https://updates.example.com/notes",
+  "origin": "https://updates.example.com/notes/update.json",
   "target": "ios-arm64",
   "runtime_abi": 1,
   "plan_format": 7,

@@ -1073,7 +1073,7 @@ class Products(ActivityRepack, unittest.TestCase):
                 self.preview(root, {k: v for k, v in meta.items() if k not in ("surface", "world")})
 
     def test_play_carries_the_update_library_of_an_app_with_updates(self):
-        own = {"origin": "https://updates.example/app", "grants": ["b", "a"], "linked_capabilities": ["scanner"]}
+        own = {"target": "android-arm64", "origin": "https://updates.example/app", "grants": ["b", "a"], "linked_capabilities": ["scanner"]}
         plan, code = ("host.android.v1.plan:" + n for n in (release.digest(b"plan"), "app.ibc#" + release.digest(b"code")))
         linked = ["host.android.v1", plan, code, "scanner"]
         packaged = own | {"grants": ["a", "b"], "linked_capabilities": linked,
@@ -1116,6 +1116,7 @@ class Products(ActivityRepack, unittest.TestCase):
             for name, whole, key, value, reason in (
                     ("delivery", packaged, "origin", "https://other.example/app", "origin in the bundle"),
                     ("delivery", packaged, "targets_seq_floor", 4, "targets_seq_floor in the bundle"),
+                    ("delivery", packaged, "min_schema_version", 0, "min_schema_version in the bundle"),
                     ("delivery", packaged, "origin", "http://updates.example/app", "without https"),
                     ("delivery", packaged, "linked_capabilities", ["host.android.v1", plan, code], "host features"),
                     ("delivery", packaged, "linked_capabilities", ["scanner", plan, code], "host features"),
@@ -1129,6 +1130,10 @@ class Products(ActivityRepack, unittest.TestCase):
                 with self.subTest(changed=key, value=value), self.assertRaisesRegex(ValueError, reason):
                     self.preview_module(root, meta, complete | changed)
             self.preview_module(root, meta, complete)
+            self.assertTrue(release.takes_updates(self.app))
+            (self.app / "delivery.json").write_text(json.dumps(own | {"target": "ios-arm64"}))
+            self.assertFalse(release.takes_updates(self.app), "an iOS file asks nothing of the bundle")
+            (self.app / "delivery.json").write_text(json.dumps(own))
             with self.assertRaisesRegex(ValueError, "worker metadata"):
                 self.preview(root, {k: v for k, v in meta.items() if k != "updates"})
 

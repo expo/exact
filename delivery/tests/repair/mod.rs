@@ -320,6 +320,24 @@ fn a_new_apk_starts_with_its_own_release_and_refuses_what_that_replaces() {
     );
     let next = fixture.install(&mut store, 5, &[("app.plan", b"next")]);
     boot(&mut store, next);
+    drop(store);
+
+    // The floor comes from the APK at each read, so an older trust record does not lower it.
+    let trust = fixture.dir.path().join("trust.json");
+    let older = fs::read(&trust).unwrap();
+    fixture.envelope.embedded_bundle_id = "an APK with the content of update 7".into();
+    fixture.targets_floor = 7;
+    let replaced = fixture.signed(6, &fixture.manifest(&[("app.plan", b"plan")]));
+    for _ in 0..2 {
+        let mut store = fixture.open();
+        store.begin_launch(SCHEMA).unwrap();
+        assert!(matches!(
+            store.stage_update(replaced.input(), SCHEMA),
+            Err(Error::Trust(_))
+        ));
+        drop(store);
+        fs::write(&trust, &older).unwrap();
+    }
 }
 
 #[test]

@@ -275,6 +275,12 @@ def android_input(root, world):
         return result
 
 
+def takes_updates(app):
+    """An app has one delivery.json, which can be for its iOS build."""
+    path = app / "delivery.json"
+    return path.is_file() and json.loads(path.read_bytes()).get("target") == "android-arm64"
+
+
 def check_updates(base, own):
     """The bundle holds the app's own delivery.json, and names the files of the plan it carries."""
     with ZipFile(base) as z:
@@ -291,9 +297,11 @@ def check_updates(base, own):
           "the bundle's delivery.json does not list the app's host features and plan files")
     check(re.fullmatch("[0-9a-f]{64}", str(packaged.get(built))), "the bundle's delivery.json does not name its build")
     check(str(packaged.get("origin")).startswith("https://"), "the bundle takes updates without https")
+    defaults = {"grants": [], "targets_seq_floor": 0, "time_floor": 0}
+
     def field(source, key):
-        value = source.get(key)
-        return (sorted(value) if isinstance(value, list) else value) or None
+        value = source.get(key, defaults.get(key))
+        return sorted(value) if isinstance(value, list) else value
 
     for key in sorted((own.keys() | packaged.keys()) - {linked, built}):
         check(field(own, key) == field(packaged, key), f"{key} in the bundle's delivery.json is not the app's")
@@ -770,7 +778,7 @@ def approve(app, root, approval, platform, version, build):
         check(world == meta.get("world"), "worker world differs from app.json")
         if world:
             fields.update({"world", "surface"})
-        if (app / "delivery.json").is_file():
+        if takes_updates(app):
             fields.add("updates")
     check(set(meta) == fields and re.fullmatch(r"[0-9a-f]{40}", meta["compiler"])
           and re.fullmatch(r"[0-9a-f]{64}", meta["plan"]), "invalid worker metadata")
