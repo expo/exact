@@ -15,6 +15,7 @@ pub(crate) const KOTLIN: &str = "android/hybrid/app/src/main/java/exact/android"
 pub(crate) struct Features {
     stub_inputs: bool,
     field_length: bool,
+    keyboard: bool,
     images: bool,
     image_sizes: bool,
     paragraphs: bool,
@@ -22,6 +23,7 @@ pub(crate) struct Features {
     decoration: bool,
     rounded_clips: bool,
     gradients: bool,
+    backdrop_blur: bool,
     material_backdrop: bool,
     child_order: bool,
     tier2: bool,
@@ -74,10 +76,12 @@ impl Features {
         Self {
             stub_inputs: !crate::uses_single_line_inputs(plan),
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
+            keyboard: crate::uses_ime(plan),
             images,
             image_sizes,
             tier2,
             gradients: link::plan_uses_gradient(plan),
+            backdrop_blur: link::plan_uses_progressive_blur(plan),
             material_backdrop: crate::needs_material_backdrop(plan),
             rounded_clips: link::plan_uses_android_rounded_clips(plan),
             child_order: crate::needs_child_order(plan),
@@ -104,10 +108,6 @@ impl Features {
 
     pub(crate) fn kotlin_sources(&self, src: &Path, dir: &Path) -> Result<Vec<PathBuf>> {
         let mut sources = kotlin_files(src)?;
-        if self.field_length {
-            sources.retain(|p| !p.ends_with("FieldLengthStub.kt"));
-            sources.push(src.join("fields/FieldLength.kt"));
-        }
         if self.stub_inputs {
             sources.retain(|p| !p.ends_with("InputEditText.kt"));
             sources.push(src.join("fields/InputEditTextStub.kt"));
@@ -124,11 +124,14 @@ impl Features {
             (self.child_order, "order", "ChildOrder"),
             (self.gradients, "gradients", "ExactGradients"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),
+            (self.backdrop_blur, "backdrop", "ExactBackdropBlur"),
             (self.colours, "colours", "ExactDynamicPalette"),
             (self.paragraphs, "paragraph", "Paragraph"),
             (self.inline_controls, "paragraph", "InlineControls"),
             (hit_test, "geometry", "VirtualHitTest"),
             (self.decoration, "text", "TextDecoration"),
+            (self.keyboard, "keyboard", "KeyboardMotion"),
+            (self.field_length, "fields", "FieldLength"),
         ] {
             if selected {
                 let stub = format!("{name}Stub.kt");
@@ -348,6 +351,7 @@ pub(crate) fn compile_rust(
         (features.child_order, "--cfg=exact_android_child_order"),
         (features.gradients, "--cfg=exact_gradients"),
         (features.material_backdrop, "--cfg=exact_material_backdrop"),
+        (features.backdrop_blur, "--cfg=exact_backdrop_blur"),
         (features.material.is_some(), "--cfg=exact_material_type"),
     ] {
         if selected {
