@@ -587,6 +587,7 @@ grow = [
   [24, "The Windows Hello source build locates Cargo offline and rechecks the source after staging so an edit cannot replace the previous executable with a stale build."],
   [17, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
   [45, "The Windows CLI reports iOS source errors before host requirements, redacts signing inputs and preserves release constraints in offline archive checks."],
+  [11, "The Apple builder and module inspector record the same linked Swift calls so updates cannot use operations missing from the installed app."],
 ]
 
 [[piece]]
@@ -1580,6 +1581,7 @@ grow = [
   [60, "After a list refresh, a sheet can return VoiceOver to the current control or the list heading for a deleted item while preserving keyboard focus and text selection."],
   [7, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
   [21, "An iOS file input keeps its selection and cancellation across redraws and prevents a reused button from receiving a late reply or copy error."],
+  [10, "The Apple builder and module inspector record the same linked Swift calls so updates cannot use operations missing from the installed app."],
 ]
 
 [[piece]]
