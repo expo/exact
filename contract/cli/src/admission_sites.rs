@@ -47,6 +47,14 @@ impl SourceMap {
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
+        let split = sites.split_read;
+        if let Some(span) = split.filter(|_| !crate::module_targets::can_read_split(target)) {
+            errors.push(refusal(
+                "route-split-target",
+                span,
+                Plan::SPLIT_REMEDY.into(),
+            ));
+        }
         if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
             errors.push(refusal(
                 "lower-attr-tag", span,
