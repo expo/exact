@@ -547,6 +547,7 @@ grow = [
   [17, "Native paragraphs wrap and clamp conditional and repeated links together, and admission identifies invalid mount parents and non-text runs at their declarations."],
   [4, "Publish inline SVG filters on the web. Let the browser draw highlights and shadows inside a stroke."],
   [22, "Move a Markdown block from a web field shortcut. Let an app bind its keys to moveBlockUp and moveBlockDown through format."],
+  [17, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
 ]
 
 [[piece]]
@@ -2697,6 +2698,7 @@ grow = [
   [112, "Prepare reproducible typed answers under the bounded interpreter (LLP 1231.000 D26)."],
   [5, "Compile packed Windows web modules against the evaluator's Wasm sysroot and check the compiler argument."],
   [4, "Carry a changed border pattern through the painted display list without altering solid paint rows."],
+  [50, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
 ]
 
 [[piece]]
@@ -4971,6 +4973,7 @@ grow = [
   [24, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
   [82, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
   [104, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
+  [135, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
 ]
 
 [[piece]]
