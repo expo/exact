@@ -1762,6 +1762,7 @@ grow = [
   [55, "Gives a watch app's timers a clock that counts the time asleep, and gives its session the device's time before each turn."],
   [10, "Link the location provider and name it when an iOS app cannot host a standard provider."],
   [377, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
+  [40, "Draw per-corner glass radii on iOS and accept open glass tints. Liquid Glass ignores a layer mask, so a glass box with different corner radii drew square corners on iOS 26 and later."],
 ]
 
 [[piece]]
@@ -2726,6 +2727,7 @@ grow = [
   [67, "Select a macOS paragraph with links, loops and conditions among its runs. `user-select=\"text\"` was refused on a paragraph with nested text, a link, an `if` or a `for` among its runs, so an app that renders rich text could not make a paragraph selectable as a whole."],
   [4, "Starts the timers of a state that arrives from another device at the current time."],
   [5, "Files chosen on iOS before an input turned single all reach the app, and a Linux app still refuses several files for a single input."],
+  [3, "Draw per-corner glass radii on iOS and accept open glass tints. Liquid Glass ignores a layer mask, so a glass box with different corner radii drew square corners on iOS 26 and later."],
 ]
 
 [[piece]]
