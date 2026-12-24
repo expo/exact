@@ -613,32 +613,47 @@ echo "$stub_gestures $rustflags"
 
 #[cfg(unix)]
 #[test]
-fn only_position_readers_link_the_android_lift_projection() {
+fn gesture_keyboard_and_tap_position_sources_follow_their_own_flags() {
     let script = include_str!("../build.sh");
     let (_, choices) = script.split_once("case \"$base\" in").unwrap();
     let choices = choices.split_once("esac").unwrap().0;
     let select = format!(
         r#"set -eu
 host_dir=host
-f=$host_dir/TapPositionsStub.kt
-base=TapPositionsStub.kt
+f=$host_dir/$base
 case "$base" in {choices} esac
 echo "$f"
 "#
     );
-    for (reads, expected) in [
-        ("0", "TapPositionsStub.kt"),
-        ("1", "gestures/TapPositions.kt"),
+    for (base, flag, alternate) in [
+        (
+            "TapPositionsStub.kt",
+            "tap_positions",
+            "gestures/TapPositions.kt",
+        ),
+        (
+            "GestureController.kt",
+            "stub_gestures",
+            "gestures/GestureControllerStub.kt",
+        ),
+        (
+            "KeyboardMotionStub.kt",
+            "has_keyboard",
+            "keyboard/KeyboardMotion.kt",
+        ),
     ] {
-        let output = std::process::Command::new("/bin/sh")
-            .args(["-c", &select])
-            .env("tap_positions", reads)
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        assert_eq!(
-            String::from_utf8(output.stdout).unwrap().trim(),
-            format!("host/{expected}")
-        );
+        for (value, expected) in [("0", base), ("1", alternate)] {
+            let output = std::process::Command::new("/bin/sh")
+                .args(["-c", &select])
+                .env("base", base)
+                .env(flag, value)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{flag}={value}");
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap().trim(),
+                format!("host/{expected}")
+            );
+        }
     }
 }

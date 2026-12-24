@@ -824,7 +824,9 @@ for f in "$host_dir"/*.kt; do
         f="$root/android/hybrid/app/src/main/java/exact/android/url/OpenUrl.kt"
     fi
     case "$base" in
+        GestureController.kt) [ "$stub_gestures" = 0 ] || f="$host_dir/gestures/GestureControllerStub.kt" ;;
         TapPositionsStub.kt) [ "$tap_positions" = 0 ] || f="$host_dir/gestures/TapPositions.kt" ;;
+        KeyboardMotionStub.kt) [ "$has_keyboard" = 0 ] || f="$host_dir/keyboard/KeyboardMotion.kt" ;;
         StatusBarStub.kt) [ "$has_status_bar" = 0 ] || f="$host_dir/window/StatusBar.kt" ;;
         BoxShadowStub.kt) [ "$has_shadows" = 0 ] || f="$host_dir/paint/BoxShadow.kt" ;;
         TextBoxStub.kt) [ "$has_text_box" = 0 ] || f="$host_dir/text/TextBox.kt" ;;
@@ -843,9 +845,6 @@ for f in "$host_dir"/*.kt; do
     fi
     if [ "$base" = CaretStub.kt ] && [ "$has_caret_color" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/fields/Caret.kt"
-    fi
-    if [ "$base" = GestureController.kt ] && [ "$stub_gestures" = 1 ]; then
-        f="$host_dir/gestures/GestureControllerStub.kt"
     fi
     if [ "$base" = MaterialBackdropStub.kt ] && [ "$material_backdrop" = 1 ]; then
         f="$host_dir/glass/MaterialBackdrop.kt"
@@ -910,9 +909,6 @@ for f in "$host_dir"/*.kt; do
     fi
     if [ "$has_layout_motion" = "1" ] && [ "$base" = "LayoutMotionStub.kt" ]; then
         f="$host_dir/layout/LayoutMotion.kt"
-    fi
-    if [ "$has_keyboard" = "1" ] && [ "$base" = "KeyboardMotionStub.kt" ]; then
-        f="$host_dir/keyboard/KeyboardMotion.kt"
     fi
     if [ "$has_field_sizing" = "1" ] && [ "$base" = "GrowingFieldStub.kt" ]; then
         f="$host_dir/fields/GrowingField.kt"
