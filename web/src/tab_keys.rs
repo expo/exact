@@ -308,8 +308,12 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     Selection { script, authored }
 }
 
-/// Returns the number of bytes inserted before the document body.
-pub(crate) fn emit(html: &mut Vec<u8>, root: Option<&str>, script: Script) -> usize {
+pub(crate) fn emit(
+    html: &mut Vec<u8>,
+    root: Option<&str>,
+    script: Script,
+    import_map: Option<&mut std::ops::Range<usize>>,
+) {
     use crate::control_emission::optional;
 
     let inline = |js: String, separate_menu| {
@@ -355,9 +359,13 @@ pub(crate) fn emit(html: &mut Vec<u8>, root: Option<&str>, script: Script) -> us
                 .expect("a published document has a head")
         };
         html.splice(at..at, early.bytes());
+        // Transaction maps precede this script in the head. Region maps follow it in the body.
+        if let Some(range) = import_map.filter(|range| range.start >= at) {
+            range.start += early.len();
+            range.end += early.len();
+        }
     }
     html.extend_from_slice(keys.as_bytes());
-    early.len()
 }
 
 // The web projects only focusable button and link members. Plain toolbars
