@@ -1634,6 +1634,7 @@ grow = [
   [33, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
   [8, "A hidden run inside a paragraph is neither measured, drawn nor spoken on any native host."],
   [11, "Publish a macOS line's baseline where its glyphs stand. A label on one line published the fraction that its fonts report: 16.29 points for 14-point text in a 22-point line, and 15.47 for 16-point text with no line height."],
+  [2, "Record a front-camera take with microphone audio on iOS. Write both tracks to one MP4 on the capture clock."],
 ]
 
 [[piece]]
