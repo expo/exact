@@ -91,6 +91,7 @@ pub(crate) struct Page {
     popover_display: bool,
     pub animation_style: String,
     pub paired_paint: bool,
+    pub media_styles: bool,
     pub destructive_ink: props::destructive::Ink,
     pub head: exact_plan_kernel_helpers::head::Head,
     pub hero_preloads: Vec<String>,
@@ -196,6 +197,7 @@ pub(crate) fn project_plan<'p>(
 ) -> Result<Page, Box<Diagnostic>> {
     let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(runner.plan());
     plan.idref_sources = sources.map(|(map, _)| map);
+    plan.event_fields = sources.map(|(map, _)| map.event_fields());
     // The handler census compares this document's records with what it emits.
     census.document_handlers.clear();
     #[cfg(test)]
@@ -274,6 +276,7 @@ pub(crate) fn project_plan<'p>(
     }
     let mut page = Page {
         cold_control: Some(()),
+        media_styles: live,
         head: runner.head(),
         active,
         root_mode: crate::window_mode::initial(plan, runner),
@@ -283,6 +286,8 @@ pub(crate) fn project_plan<'p>(
     page.cold.routed = plan.router.is_some();
     census.layout_defaults = styles::LayoutDefaults::default();
     census.editable_button_layout = false;
+    census.input = false;
+    census.events_multiple = false;
     census.root_height = false;
     census.local_insets = 0;
     census.paired_paint = false;
@@ -761,6 +766,12 @@ fn open(
     let share = (census.native && census.css_sheet.enabled)
         || crate::css_sheet::can_share_class(plan, site, census);
     let split_prefix = share && hoist == Hoist::Prefix;
+    let share_mode = *live
+        && share
+        && hoist != Hoist::None
+        && !excluded.is_empty()
+        && crate::mode::retained(plan)
+        && crate::mode::folded(plan, site).is_none();
     let label = live
         .then(|| crate::resource::range_rows::plain_label(plan, site, tag))
         .flatten();
@@ -770,7 +781,7 @@ fn open(
         site.0,
         plan,
         census,
-        census.literal_window.map(|_| runner),
+        (census.literal_window.is_some() || share_mode).then_some(runner),
         if split_prefix { Some(&excluded) } else { None },
     );
     let (css, prefix_split) = if census.development {
@@ -794,7 +805,7 @@ fn open(
         .mask
         .iter()
         .any(|id| styles::paired_value(node.style.get(id)));
-    if *live && !page.paired_paint {
+    if *live && !page.paired_paint && crate::bindings::styles::has_live_shadow(plan, site) {
         census.mounted_shadows.insert(site.0 as usize);
     }
     if *live && matches!(node.node_type, NodeType::Control | NodeType::TextInput) && kind != 0 {
@@ -830,7 +841,9 @@ fn open(
     if census.control_paint.contains_key(&(site.0 as usize)) {
         attrs.push_str(&format!(" data-exact-control=\"{}\"", site.0));
     }
-    if let Some(name) = census.pointer.marker(site.0) {
+    if let Some((name, paint)) = census.pointer.marker(site.0) {
+        page.paired_paint |= paint.paired;
+        page.media_styles = true;
         attrs.push_str(&format!(" {name}=\"{}\"", site.0));
     }
     attrs.push_if(
@@ -1171,25 +1184,26 @@ fn open(
             .insert(path.clone(), range.expect("development ranges"));
     }
     page.html.push_str(&format!("<{tag}{attrs}"));
-    let shared = share && hoist == Hoist::Site && !css.is_empty();
-    if shared && custom.is_empty() {
-        page.html.push_str(&census.css_sheet.html_attr(&css));
-    } else if prefix_split.is_some() || !css.is_empty() || !custom.is_empty() {
-        let inline = if let Some((fixed, dynamic)) = prefix_split {
+    let (shared, inline) = if let Some((fixed, dynamic)) = prefix_split {
+        (Some(fixed), dynamic)
+    } else if share && hoist == Hoist::Site && !css.is_empty() {
+        (Some(css), String::new())
+    } else {
+        (None, css)
+    };
+    if !inline.is_empty() || !custom.is_empty() {
+        if let Some(fixed) = shared {
             page.html
                 .push_str(&census.css_sheet.html_prefix_attr(&fixed));
-            dynamic
-        } else if shared {
-            page.html.push_str(&census.css_sheet.html_prefix_attr(&css));
-            String::new()
         } else {
             page.html.push_str(" style=\"");
-            css
-        };
+        }
         page.html
             .push_str(&styles::html_css(&inline, styles::HtmlCss::Attribute));
         page.html.push_str(&escape(&custom));
         page.html.push('"');
+    } else if let Some(fixed) = shared {
+        page.html.push_str(&census.css_sheet.html_attr(&fixed));
     }
     // Group the attributes shared across rows before the item identifier.
     page.html.push_str(&row_id);
