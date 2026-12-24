@@ -320,7 +320,9 @@ fn inset_feedback_names_the_wrapping_reader_after_rollback() {
 #[test]
 fn cache_only_changes_the_request_without_changing_the_image_url() {
     let source = include_str!("../../tool/tests/images/offline.contract");
-    let mut host = Host::new(&contract::compile(source).unwrap().encode(), 1);
+    // The portable image session has no native error dispatcher.
+    let plan = contract::compile(&source.replace(" error=missing", "")).unwrap();
+    let mut host = Host::new(&plan.encode(), 1);
     let find = |host: &mut Host, id: &str| {
         let engine = host.session().base.engine().unwrap();
         let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: id.into() })

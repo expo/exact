@@ -78,6 +78,8 @@ fn image_catalogue_owns_refusals_and_a_successful_turn_clears_them() {
 fn cache_only_images_require_an_apple_reader_even_in_a_choice() {
     let path = root().join("apple/tool/tests/images/offline.contract");
     let (plan, map) = contract::compile_path_mapped(&path).unwrap();
+    exact_core_link::admit_ios(&plan, true).unwrap();
+    exact_core_link::admit_appkit(&plan, true, true, true).unwrap();
     let events = exact_apple_tool::build::ImageEvents::select(&plan, true, false);
     assert!(events.load && events.error);
     let mut session = contract::CompileSession::new();
