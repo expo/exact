@@ -19,7 +19,8 @@ through commit.
 The shadow checks cover opacity, spread at fitted corners and a scrolled box
 whose shadow stays visible. A hardware frame checks the edge behind tinted
 glass, its rounded clip and the foreground colour. Another checks that an
-italic letter keeps the ink past its box. Two more
+italic letter keeps the ink past its box, unless the label hides its overflow
+or its line is wider than the box. Two more
 panels check the solid fill with 80% opacity on the panel or its parent.
 Run with blur enabled and disabled on API 37.2 or later to check both
 paints. Older systems check the opaque fallback. The probe needs no native

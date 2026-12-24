@@ -25,6 +25,11 @@ public class Paint {
 
     public Paint() {}
 
+    /** Every letter is 10 pixels wide. */
+    public float measureText(String text) {
+        return text.length() * 10f;
+    }
+
     public Paint(int flags) {
         antiAlias = (flags & ANTI_ALIAS_FLAG) != 0;
     }
