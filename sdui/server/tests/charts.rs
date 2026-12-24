@@ -108,7 +108,8 @@ fn all_six_declarative_chart_marks_emit_valid_runtime_vectors() {
     }
 }
 
-/// The web's chart draws the same table (`web/src/sdui.rs`). Each bar is its top and
+/// The web's chart draws the same table (`web/src/sdui/chart_tests.rs`).
+/// Each bar is its top and
 /// height in a chart of 200 by 200.
 #[test]
 fn bars_rise_and_fall_from_zero() {
