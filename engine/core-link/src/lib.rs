@@ -783,7 +783,9 @@ fn style_entries<const EMIT: bool>(
             Some(expr)
         };
         if id == StyleId::PositionArea
-            && !matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+            && !(host == AdmissionHost::AppKit
+                || host == AdmissionHost::UIKit
+                    && exact_core_plan::native_tables::uikit_popover_side(p))
         {
             continue;
         }

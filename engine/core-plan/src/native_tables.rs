@@ -302,6 +302,19 @@ pub fn is_popover_hide_action(action: &str) -> bool {
     action.eq_ignore_ascii_case("hide")
 }
 
+/// UIKit owns menu placement. Only a panel can use a preferred side.
+pub fn uikit_popover_side(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        let bindings = || node_bindings(plan, &node);
+        bindings().any(|b| b.is_style(exact_schema::StyleId::PositionArea))
+            && bindings().any(|b| b.is_prop(PropId::Popover))
+            && bindings().all(|b| {
+                !b.is_prop(PropId::AccessibilityRole)
+                    || crate::code::word_domain::<true>(plan, &b, uikit_panel_role)
+            })
+    })
+}
+
 pub fn uikit_panel_role(role: &str) -> bool {
     matches!(role, "dialog" | "group" | "generic")
 }

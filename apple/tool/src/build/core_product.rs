@@ -277,6 +277,8 @@ impl Selected {
         if self.module_host {
             self.packages.enable_installed_abi();
         }
+        self.config.popover_side =
+            resident || self.is_dynamic_core() || selection::popover_side(plan);
         self.config.positions = !has_canvas && !resident && keyed_translation(plan);
         let standalone = !resident && !origin && !has_canvas && !self.config.worlds;
         self.select_app_providers(plan, manifest, standalone)

@@ -451,6 +451,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     _ controller: ContentController, _ row: ExactSceneDialog, resized: Bool
   ) {
     let id = row.node
+    updatePopover(controller, row, in: self)
     if row.kind == 3 && row.has_detents == 0 {
       guard resized, !controller.isBeingDismissed else { return }
       let size = host?.snapshot?.node(id)?.frame.size ?? .zero
@@ -629,7 +630,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     return false
   }
   private func configurePopoverAnchor(
-    for controller: UIViewController, dialog: ExactSceneDialog? = nil, opener: SheetOpener? = nil,
+    for controller: UIViewController, opener: SheetOpener? = nil,
     in host: SessionView,
     container: UIView
   ) {
@@ -637,9 +638,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     if let anchor = opener?.view(in: host),
       Self.attachPopover(popover, to: anchor, in: container)
     {
-      placePopover(popover, dialog, anchor, container)
+      placePopover(popover, anchor, container)
       return
     }
+    stopFollowingAnchor(controller)
     popover.sourceItem = nil
     popover.sourceView = container
     popover.sourceRect = CGRect(
@@ -903,7 +905,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     }
     if dialog?.kind == 2 || controller.modalPresentationStyle == .popover {
       configurePopoverAnchor(
-        for: controller, dialog: dialog, opener: opener, in: host,
+        for: controller, opener: opener, in: host,
         container: owner.viewIfLoaded ?? host)
     }
     // A nonzero scene tag sends hit testing around the banner’s pass-through override.
@@ -957,6 +959,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       reportStack()
       if !fromQueue && !pendingShowOrder.isEmpty { retryPendingShows() }
     } else {
+      stopFollowingAnchor(controller)
       queueShow()
     }
   }
@@ -1408,8 +1411,12 @@ func retainDepartingDialogLayers(_ view: SessionView, replaced: [UInt32], animat
   DialogHost.ContentController()
 }
 
+@MainActor private func updatePopover(
+  _: some UIViewController, _: ExactSceneDialog, in _: DialogHost
+) {}
+@MainActor private func stopFollowingAnchor(_: some UIViewController) {}
 @MainActor private func placePopover(
-  _ popover: UIPopoverPresentationController, _: some Any, _: UIView, _: UIView
+  _ popover: UIPopoverPresentationController, _: some UIView, _: UIView
 ) {
   popover.permittedArrowDirections = .any
 }

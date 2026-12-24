@@ -373,6 +373,7 @@ pub(super) struct AccountArchive<'a> {
     pub origin: &'a origin::Origin,
     pub button_hints: bool,
     pub press_detail: bool,
+    pub popover_side: bool,
     pub live_options: bool,
 }
 
@@ -391,6 +392,7 @@ pub(super) fn build_archive(
     let suffix: String = selected([
         (development, "-development"),
         (account.is_some_and(|a| a.press_detail), "-press-detail"),
+        (account.is_some_and(|a| a.popover_side), "-popover-side"),
     ])
     .collect();
     // The account archive publishes the scene. Its array IDs must match Scene.swift.
@@ -412,6 +414,7 @@ pub(super) fn build_archive(
         flags.extend(cfgs([
             (account.button_hints, "exact_advisory"),
             (account.press_detail, "exact_press_detail"),
+            (account.popover_side, "exact_popover_side"),
             (account.live_options, "exact_live_options"),
         ]));
         let clipboard = app.account_clipboard;

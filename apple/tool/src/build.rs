@@ -767,9 +767,7 @@ fn build_at(
             || hooks.transform
             || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
         own.config.shortcut_rows = !native_hints && shortcuts;
-        own.config.popover_side = enabled(selection::popover_side);
         sources.swift(hooks.alerts, "swift/Dialogs");
-        sources.swift(hooks.alerts && own.config.popover_side, "swift/PopoverSide");
         hooks.dialog_access_fixture =
             hooks.alerts && simulator_checks && products::is_dialog_fixture(source);
         sources.swift(hooks.alerts_acceptance, "tool/tests/alerts/Checks");

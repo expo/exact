@@ -15,6 +15,13 @@ impl crate::admit::Playback {
 }
 
 impl swift_hooks::SwiftHooks {
+    pub(super) fn link_popover_side(&self, bridge: &mut String, sources: &mut Vec<PathBuf>) {
+        if self.popover_side {
+            *bridge += "#define EXACT_POPOVER_SIDE 1\n";
+            sources.swift(self.alerts, "swift/PopoverSide");
+        }
+    }
+
     pub(super) fn emit_media_hooks(&self, out: &mut String) {
         use std::fmt::Write;
         if self.video || self.playback.audio {
@@ -243,6 +250,7 @@ pub(super) fn select_opt_in_hosts(
         tier2_text: own.is_tier2(),
         video,
         playback: own.config.playback,
+        popover_side: own.config.popover_side,
         button,
         app_accent,
         window_tint: reloadable || app_accent.is_some(),
@@ -475,9 +483,7 @@ pub(super) fn compile_and_link(
     if ctx.own.links.is_some() && !ctx.own.config.field_length {
         bridge += "#define EXACT_NO_FIELD_LENGTH\n";
     }
-    if ctx.own.config.popover_side {
-        bridge += "#define EXACT_POPOVER_SIDE 1\n";
-    }
+    hooks.link_popover_side(&mut bridge, &mut sources);
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
     }

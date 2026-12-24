@@ -849,7 +849,7 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
 }
 
 const ALERT_POPOVER_LIFECYCLE_HARNESS: &str = r##"
-func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String { "Notice" }
+func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String { "medium large" }
 
 final class Snapshot {
   let raw = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
@@ -874,7 +874,8 @@ final class Snapshot {
     NativeTarget(target: ExactSceneTarget(revision: 1, node: id, generation: 1))
   }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    table == .dialog ? (dialogs[id] as? T) : nil
+    if table == .invocation, id == 50 { return ExactSceneInvocation(target: 2, command: 4) as? T }
+    return table == .dialog ? (dialogs[id] as? T) : nil
   }
 }
 
@@ -889,7 +890,15 @@ final class SessionView: UIView {
   @discardableResult func nativeInput(
     _ t: NativeTarget, _ k: SceneNativeEvent, request: UInt64 = 0, value: String = "",
     reportError: Bool = true
-  ) -> Bool { true }
+  ) -> Bool {
+    if k == .activate && t.target.node == 50 {
+      DispatchQueue.main.async {
+        self.snapshot?.dialogs[2]?.side = 3
+        self.dialogues.refresh(replaced: [])
+      }
+    }
+    return true
+  }
 }
 
 extension DialogHost {
@@ -911,6 +920,14 @@ extension DialogHost {
 }
 
 @MainActor final class LifecycleRootController: UIViewController {
+  var skipOnce = false
+  override func present(_ vc: UIViewController, animated: Bool, completion: (() -> Void)? = nil) {
+    if skipOnce {
+      skipOnce = false
+      return
+    }
+    super.present(vc, animated: animated, completion: completion)
+  }
   var onAppear: (() -> Void)?
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)

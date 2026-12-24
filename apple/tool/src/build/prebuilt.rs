@@ -184,6 +184,7 @@ impl Recipe {
             (true, "exact_native"),
             (shared || app.button_hints, "exact_advisory"),
             (shared || app.press_detail, "exact_press_detail"),
+            (shared || app.popover_side, "exact_popover_side"),
             (true, "exact_scene_admission"),
             (canvas, "exact_canvas_draw"),
             (canvas, "exact_apple_canvas"),

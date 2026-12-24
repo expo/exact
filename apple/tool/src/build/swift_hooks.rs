@@ -343,6 +343,7 @@ pub(super) struct SwiftHooks {
     pub field_keys: bool,
     pub shortcuts: bool,
     pub press_detail: bool,
+    pub popover_side: bool,
     pub menu_commands: bool,
     pub button_hints: bool,
     pub textarea: bool,

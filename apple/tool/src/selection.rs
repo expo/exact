@@ -521,7 +521,9 @@ fn paint_style(style: StyleId) -> bool {
     matches!(field, "background_color" | "background_image") || field.starts_with("border_")
 }
 
-pub fn popover_side(plan: &Plan) -> bool {
+pub(crate) use exact_core_plan::native_tables::uikit_popover_side as popover_side;
+
+pub fn mac_popover_side(plan: &Plan) -> bool {
     selects_style(plan, |style| style == StyleId::PositionArea)
 }
 

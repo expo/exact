@@ -177,7 +177,7 @@ selection_flags! {
         mac_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
         composition: false,
         field_length: false,
-        popover_side: true from selection::popover_side(plan),
+        popover_side: true from selection::mac_popover_side(plan),
         mac_replacements: false,
         mac_focus: true derived(base.focus_events),
         mac_text_export: false [shown] from exact_core_plan::text_export_required(plan),

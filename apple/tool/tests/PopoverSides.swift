@@ -8,11 +8,42 @@
   host.semanticContentAttribute = .forceRightToLeft
   host.snapshot?.sizes[2] = (320, 240)
   anchor.bounds.size = CGSize(width: 40, height: 40)
-  for side: UInt32 in [4, 3, 1, 2, 0, 4] {
-    let edge = !frames.isEmpty && side == 4
-    anchor.center = CGPoint(x: edge ? bounds.maxX - 40 : bounds.midX, y: bounds.midY)
+  guard let root = window.rootViewController as? LifecycleRootController else {
+    return check(false, "missing presenter")
+  }
+  anchor.center = CGPoint(x: bounds.midX, y: bounds.midY)
+  host.snapshot?.dialogs[2]?.side = 4
+  root.skipOnce = true
+  dialogs.show(2, invoker: 50, animated: false)
+  anchor.isHidden = true
+  dialogs.retryPendingShows()
+  anchor.isHidden = false
+  anchor.center.x += 1
+  guard let retry = dialogs.controllers[2]?.popoverPresentationController,
+    await require(
+      "retry", { retry.presentedViewController.view.window === window && !dialogs.moving })
+  else { return }
+  check(retry.sourceItem == nil && retry.permittedArrowDirections.isEmpty, "retry lost fallback")
+  dialogs.close(2)
+  guard await require("retry closed", { root.presentedViewController == nil && !dialogs.moving })
+  else { return }
+  let openings: [(String, UInt32)] = [
+    ("center", 4), ("center", 3), ("center", 1), ("center", 2), ("center", 0),
+    ("adaptive", 4), ("press", 4), ("edge", 4),
+  ]
+  for (name, side) in openings {
+    let adaptive = name == "adaptive"
+    let press = name == "press"
+    let edge = name == "edge"
+    anchor.center.x = adaptive ? bounds.maxX - 120 : edge ? bounds.maxX - 40 : bounds.midX
     host.snapshot?.dialogs[2]?.side = side
-    dialogs.show(2, invoker: 50, animated: false)
+    host.snapshot?.dialogs[2]?.has_detents = adaptive ? 1 : 0
+    if adaptive || press { dialogs.refresh(replaced: [2]) }
+    if press {
+      UIView.performWithoutAnimation { check(dialogs.activate(50), "press") }
+    } else {
+      dialogs.show(2, invoker: 50, animated: false)
+    }
     guard let panel = dialogs.controllers[2], let pop = panel.popoverPresentationController,
       await require("presentation", { panel.view.window === window && !dialogs.moving })
     else { return }
@@ -31,11 +62,21 @@
       check(expected == 0 ? pop.permittedArrowDirections == .any : actual == expected, sample)
       check(abs(p.width - width) < 1, "\(label) width \(p.width)")
     }
-    measure(edge ? "edge" : "center", edge ? 3 : side)
+    if press {
+      guard await require("updated press", { pop.arrowDirection == .right }) else { return }
+    }
+    measure(name, adaptive || press || edge ? 3 : side)
     if edge {
       anchor.center.x = bounds.midX
       guard await require("moved anchor", { pop.arrowDirection == .left }) else { return }
       measure("moved", 4)
+      root.additionalSafeAreaInsets.right = 100
+      host.layoutIfNeeded()
+      guard await require("right inset", { pop.arrowDirection == .right }) else { return }
+      measure("inset \(host.safeAreaInsets)", 3)
+      root.additionalSafeAreaInsets = .zero
+      host.layoutIfNeeded()
+      guard await require("inset removed", { pop.arrowDirection == .left }) else { return }
       anchor.center.x += 35
       host.snapshot?.sizes[2] = (390, 240)
       dialogs.refresh(replaced: [], reframed: [2], animated: false)
