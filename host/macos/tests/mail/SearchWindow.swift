@@ -156,7 +156,8 @@ extension ExactMacAppDelegate {
     check(!editor.hasMarkedText() && editor.string == "fuji")
     editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
     until("submit") { text("events") == "FBFS" }
-    check(text("completions") == "fuji|uj" && editor.string == "fuji")
+    // The scope switch above confirmed one conversion of its own.
+    check(text("completions") == "仮名|仮名fuji|uj" && editor.string == "fuji")
     editor.selectAll(nil)
     editor.setMarkedText(
       "fuji", selectedRange: NSRange(location: 4, length: 0),
