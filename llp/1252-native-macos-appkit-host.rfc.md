@@ -2513,9 +2513,13 @@ They then check the hit targets and all four edges of a stationary overlay (LLP 
 
 Apply changed `scrollLeft` and `scrollTop` axes after the document and its
 insets settle, before commands such as `scrollIntoView` (LLP 1172.023.000).
-A live gesture keeps the clip until settlement. A scroller under an inert
-ancestor waits until it can report its position. On activation a list
-reports its clip once even if the new request leaves the origin unchanged.
+A live gesture keeps the clip until settlement. A newly mounted, visible
+scroller takes its opening position even under an inert ancestor. Keep
+the write for the report on activation. A hidden page waits, and a retained
+inert scroller keeps the reader's place until activation. Inert scrollers
+reject hits even in blank space. Accessibility hiding alone allows hits.
+On activation a list reports its clip once even if the new request leaves
+the origin unchanged.
 The worker may have prepared different rows while the list was inert.
 When an entry changes or disappears, retry pending writes after inset
 layout. A split can uncover a retained list without moving its frame.
@@ -2730,10 +2734,14 @@ Only hosts with images include this code.
 
 For remote SVG images, use AppKit’s SVG decoder on the same decode
 queue. Keep the intrinsic size for layout. Rasterize for the requested
-fit and backing scale, with a limit of 4,096 pixels on the longer edge.
-At its natural size a drawing takes two pixels a point.
-The image extension test checks one response at three sizes and samples
-the opaque and transparent parts of the drawing.
+fit and backing scale, with a limit of 4,096 pixels on the longer edge
+and of 40 MiB, so that the decoded cache can keep the bitmap. At its
+natural size a drawing takes two pixels a point, whatever the size of
+the box. A filled box gets a bitmap of its own shape, and a later change
+of fit draws again.
+The image extension test checks one response at five sizes, samples the
+opaque and transparent parts of the drawing, grows a box without another
+decode, and shows a symbol in the same view.
 
 Configure a recycled image with the incoming frame before AppKit places
 the view. Recheck the required pixels on placement, fit changes and
