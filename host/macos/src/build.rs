@@ -386,6 +386,7 @@ pub struct PresentationFailure {
     pub plan: Plan,
     pub map: contract::SourceMap,
     pub refusals: Vec<crate::MacosAdmissionRefusal>,
+    pub link_error: bool,
 }
 
 fn presentation(
@@ -397,6 +398,7 @@ fn presentation(
         plan,
         map,
         refusals,
+        link_error: false,
     }))
 }
 
@@ -503,12 +505,7 @@ impl PresentedApp {
     }
 
     // Both builders write into a private bundle before signing and publication.
-    fn stage(
-        &self,
-        app: &Path,
-        contents: &Path,
-        config: &MacosAppConfig,
-    ) -> Result<(), String> {
+    fn stage(&self, app: &Path, contents: &Path, config: &MacosAppConfig) -> Result<(), String> {
         let dir = contents.join("Resources");
         let write = |name: &str, bytes: &[u8]| {
             fs::write(dir.join(name), bytes).map_err(|e| format!("write {name}: {e}"))
@@ -771,9 +768,17 @@ fn build_compiled(
         links_swift.push_str(&swift.replace("import AppKit\n", ""));
         Archive::Built(archive)
     } else {
-        let mut links_source = selected
-            .core_links(plan, reuse_host || share)
-            .map_err(|raw| crate::admit::link_refusal(raw).message)?;
+        let mut links_source = match selected.core_links(plan, reuse_host || share) {
+            Ok(links) => links,
+            Err(raw) => {
+                return Err(BuildError::Presentation(Box::new(PresentationFailure {
+                    plan: compiled.plan,
+                    map: compiled.map,
+                    refusals: vec![crate::admit::link_refusal(raw)],
+                    link_error: true,
+                })));
+            }
+        };
         let fixed_ibc = ibc.as_deref().filter(|_| options.release && !use_pack);
         exact_apple_tool::build::select_code(&mut links_source, delivery_json.is_some(), fixed_ibc);
         if share {

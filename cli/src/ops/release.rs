@@ -1062,6 +1062,20 @@ fn macos_build_refusal(cwd: &Path, failure: exact_macos::build::PresentationFail
         host: "macos",
     };
     let mut out = Outcome::default();
+    // Resolve the linker's summary against the same plan and source map as the build.
+    if failure.link_error {
+        let (links, host) = contract::target_links(ctx.host, ctx.plan);
+        if let Ok(Some((missing, sites))) = admit::engine_gaps(ctx.plan, links, host) {
+            admit::push_admission_missing(
+                &ctx,
+                &missing,
+                &sites,
+                |key, _, _| exact_macos::format_refusal_guidance(key).1,
+                &mut out.findings,
+            );
+            return out;
+        }
+    }
     for r in failure.refusals {
         let ranges = admit::refusal_ranges(&ctx, r.key.as_deref(), &r.sites);
         let finding = admit::host_finding(r.message, r.key, r.guidance, ranges);

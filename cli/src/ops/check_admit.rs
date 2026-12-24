@@ -251,6 +251,18 @@ fn push_mixed_filter_repairs(
     true
 }
 
+pub(super) fn engine_gaps(
+    plan: &Plan,
+    links: exact_core_plan::Links,
+    host: exact_core_plan::AdmissionHost,
+) -> Result<Option<(exact_core_plan::Counts, Sites)>, String> {
+    let mut sites = Sites::new();
+    let report = links.admit_on(host, plan, |site, key| {
+        sites.entry(key.to_owned()).or_default().insert(site);
+    })?;
+    Ok((!report.missing.is_empty()).then_some((report.missing, sites)))
+}
+
 /// Emit ranged per-construct diagnostics for a `core-plan` admission refusal.
 pub(super) fn push_admission_missing(
     ctx: &AdmissionContext<'_>,
@@ -302,7 +314,16 @@ pub(super) fn push_admission_missing(
         // One rejected region template can contain several authored sites.
         let region = key == "regions.container" && !ranges.is_empty();
         let uses = occurrences(if region { ranges.len() } else { count });
-        let (msg, hint) = if host == "ios" && key == "handlers.event.paste" {
+        let (msg, hint) = if let Some(name) = key.strip_prefix("video.") {
+            let repair = if name == "disablepictureinpicture" && matches!(host, "ios" | "macos") {
+                "Remove `disablepictureinpicture` or set it to `true`. The player always disables picture in picture.".into()
+            } else {
+                format!("Remove `{name}` from the video.")
+            };
+            let message =
+                format!("The `{host}` player cannot apply `{name}` as written ({uses}). {repair}");
+            (message, Some(repair))
+        } else if host == "ios" && key == "handlers.event.paste" {
             let repair = format!("{} For attachments from Files, use a separate image picker (`input type=\"file\" accept=\"image/*\" change=picked`).", binding_repair(key).unwrap_or_default());
             let message = format!("iOS does not support `paste=` handlers ({uses}). {repair}");
             (message, Some(repair))
