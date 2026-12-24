@@ -287,13 +287,13 @@ pub fn emit_module_development(p: &Plan, images: bool, tier2: bool) -> Result<St
 
 /// Select the reader for replacement plans before compiling the product.
 pub fn enable_plan_updates(links: &mut String) {
-    use exact_plan::code_links::{header, FAMILY_HEADINGS, INLINE_SIDES};
+    use exact_plan::code_links::{header, FAMILY_HEADINGS, INLINE_SIDES, REREADS};
     if links.starts_with(header(false)) {
         links.replace_range(..header(false).len(), header(true));
     } else {
         assert!(links.starts_with(header(true)), "regenerate the core links");
     }
-    for marker in [FAMILY_HEADINGS, INLINE_SIDES] {
+    for marker in [FAMILY_HEADINGS, INLINE_SIDES, REREADS] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);
         }
@@ -1127,6 +1127,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         Range,
         PullToRefresh,
         FrameNavigation,
+        Frame(String),
     }
 
     let mut gaps = BTreeMap::<Gap, BTreeSet<_>>::new();
@@ -1137,10 +1138,25 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     for site in super::refresh_sites(p) {
         record(Gap::PullToRefresh, site);
     }
-    for (id, node) in exact_core_plan::native_tables::listeners(p, exact_plan::EventKind::Navigate)
-    {
-        if node.node_type == exact_core_plan::vocab::NodeType::WebView as u8 {
-            record(Gap::FrameNavigation, AdmissionSite::Node(id));
+    if super::reader::selected(p) {
+        let command = super::reader::android_command(p);
+        for (i, node) in p.nodes.iter().enumerate() {
+            if node.node_type != exact_core_plan::vocab::NodeType::WebView as u8 {
+                continue;
+            }
+            let site = AdmissionSite::Node(NodesId(i as u32));
+            if node
+                .handlers
+                .iter()
+                .any(|id| p.handler(id).event == exact_plan::EventKind::Navigate)
+            {
+                record(Gap::FrameNavigation, site);
+            } else if let Err(error) = super::reader::android(p, node) {
+                record(Gap::Frame(error), site);
+            }
+            if let Some(reason) = &command {
+                record(Gap::Frame(format!("Android iframe {reason}.")), site);
+            }
         }
     }
     let mut border_pattern = super::predicates::border_pattern(p);
@@ -1247,6 +1263,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.pull-to-refresh".into(),
                 "Android has no pull-to-refresh control for a `scroll` or `list`.".into(),
                 REFRESH_REPAIR.into(),
+            ),
+            Gap::Frame(message) => (
+                "host.android.iframe".into(),
+                message,
+                r#"Use an HTTPS or data:text/html source with sandbox="" or sandbox="allow-scripts" and only a load handler."#.into(),
             ),
             Gap::FrameNavigation => (
                 "host.android.iframe-navigate".into(),
