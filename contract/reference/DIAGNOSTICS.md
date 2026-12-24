@@ -6668,6 +6668,12 @@ component App:
 3:26 [lower-font-family-list] double quote characters at the start or end of a font-family name are not implemented
 ```
 
+### `lower-font-family-wide`
+
+```text
+CSS-wide font-family value `…` is not represented by plan stack ids; `inherit` alone takes the surrounding text's family, or name an explicit family list
+```
+
 ### `lower-font-format`
 
 ```text
@@ -9053,6 +9059,10 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 
 The compiler writes this message for each program, so there is no fixed text to show here.
 
+### `contract-module-requirement-unsupported`
+
+The compiler writes this message for each program, so there is no fixed text to show here.
+
 ### `contract-module-shape-name`
 
 The compiler writes this message for each program, so there is no fixed text to show here.
@@ -9207,6 +9217,10 @@ The compiler writes this message for each program, so there is no fixed text to 
 ```text
 …: cannot inspect TypeScript data module imports without `contract`'s `ts-imports` feature; rebuild `contract` with default features
 ```
+
+### `contract-ts-public-env`
+
+The compiler writes this message for each program, so there is no fixed text to show here.
 
 ### `contract-ts-tools-missing`
 
@@ -9513,6 +9527,14 @@ component A:
 ```text
 [bake-transport-field] `t` declares `beat`, which exactTransport does not answer; it answers state, reason, bpm, anchorAt, anchorBeat, clock
 ```
+
+### `bake-undeclared-data`
+
+The compiler writes this message for each program, so there is no fixed text to show here.
+
+### `bake-undeclared-hatch`
+
+The compiler writes this message for each program, so there is no fixed text to show here.
 
 ### `bake-unknown-module`
 
@@ -9922,17 +9944,138 @@ saved entry `…` carries baked answers from an account-scoped source; rebuild t
 
 ## Design files
 
+### `forma-axes`
+
+```text
+a token or param has at most … `when` lines; this one has …
+…: … axes in `themes`: at most …
+```
+
+### `forma-axis-host`
+
+```text
+`…` is the host's trait, not an app axis: a token varies by it through `light-dark()` or a role
+```
+
 ### `forma-base-expression`
 
 ```text
 `…` is `…`, the shadow `…` on …, which no host draws: …
 `…` is `…`, whose lengths don't fold on …: …
+`…` is a base length, each platform's own: a length or a shadow's length names it (`card.pad = …`, `calc(… * 2)`, `0 … 4px black`), but no other value can, unless the design sets it
 ```
+
+### `forma-base-kind`
+
+```text
+`…` is a base length (the scale's `…`): an app sets it to a length (`… = 12px`), not a …
+`…` is a base length (the scale's): an app sets it as a length token, not an icon
+```
+
+### `forma-block`
+
+```text
+`…` stands alone on its line
+`…`: a block is `axes`, `dials`, `theme`, `icons`, `exports`, `params` or `component`
+a second `…` block: a design has one of each
+```
+
+### `forma-component`
+
+The compiler writes this message for each program, so there is no fixed text to show here.
+
+### `forma-contract-edit`
+
+The compiler writes this message for each program, so there is no fixed text to show here.
 
 ### `forma-contrast`
 
 ```text
 `AccentColor` is …:1 under a prominent button's white label in …: below …:1, a control label's ratio; UIKit keeps the label white on any tint, so leave the accent unsaid (the platform's blue) or deepen its … side (the first at line …)
+`…` on `…` is …:1 in… …: below …:1, WCAG's ratio for text…
+```
+
+### `forma-cycle`
+
+```text
+a cycle: …
+```
+
+### `forma-dial`
+
+```text
+`…` is the host's; a dial is a colour the design sets
+`…`: a dial's value is a literal
+`…`: a … dial's value is …
+```
+
+### `forma-dial-inert`
+
+```text
+`…` moves no token; every dial moves at least one
+```
+
+### `forma-dial-range`
+
+```text
+`in …..…`: a range is two …s, low first
+`…` is outside `…`'s range; a value out of range is refused, not clamped
+a colour dial has no range
+a … dial has a closed range: `in low..high`
+```
+
+### `forma-dtcg`
+
+The compiler writes this message for each program, so there is no fixed text to show here.
+
+### `forma-duplicate`
+
+```text
+`…` is a dial's name
+`…` is declared twice
+`…` is declared twice (line …)
+`…` lists `…` twice
+a second axis `…`
+a second dial `…`
+```
+
+### `forma-edit`
+
+```text
+`…` is no file of this design
+… `…` still uses `when …`
+```
+
+### `forma-export`
+
+```text
+`…` has no colour in `…`
+`…` has no value DTCG writes in `…`
+`…` has … of the design's … tokens
+`…` in `…` would not read back as `…`
+```
+
+### `forma-export-import`
+
+The compiler writes this message for each program, so there is no fixed text to show here.
+
+### `forma-fmt`
+
+```text
+forma fmt would break this design here (…): leave it as it is and report it
+```
+
+### `forma-header`
+
+```text
+`forma …`: the design's name is an identifier
+a design starts `forma <name>`
+```
+
+### `forma-icon-axis`
+
+```text
+`…`: an icon has one source per platform, so no `when` (vary the row's symbol instead)
 ```
 
 ### `forma-icon-duplicate`
@@ -9949,16 +10092,55 @@ saved entry `…` carries baked answers from an account-scoped source; rebuild t
 … has no source for …: a watch draws an icon only as an SF Symbol (an `sf` source)
 ```
 
+### `forma-icon-name`
+
+```text
+`…`: an icon's name is dotted (`icon.…`), so no dial, role or CSS word is spelled as one
+```
+
 ### `forma-icon-svg`
 
 ```text
 `…`: … is no one-colour shape (…), and the app ships …, which draws an icon only as …… (the web, Linux, iOS, macOS and tvOS also draw non-template SVG files). To fix it, …; or start from an SVG already in that form (Material Symbols' are)…
 ```
 
+### `forma-import-axis`
+
+```text
+a mode `…` is the host's trait, not an app axis: name it otherwise in the source
+the design's axis `…` defaults to `…`, the source's to `…`
+the design's axis `…` is `under scheme=dark`, which the source's modes are not
+the import's axes would leave the design unfolded: …
+… is written …: name them apart in the source
+```
+
+### `forma-import-count`
+
+```text
+the source has … values but … were mapped and … reported: an importer drops nothing
+```
+
 ### `forma-import-source`
 
 ```text
 a prefix is at most 128 characters
+```
+
+### `forma-import-tuples`
+
+```text
+the proposed axes would take the design past … tuples
+the theme axis would be … (… values), taking the design to … tuples; a design has at most …
+```
+
+### `forma-indent`
+
+```text
+a block's lines are indented under its name
+a deeper line is a `when` under the token above it
+indent with spaces, as Contract does
+this block's lines share one indent
+this block's tokens share one indent
 ```
 
 ### `forma-inherited-axis`
@@ -9981,6 +10163,12 @@ component App:
 3:20 [forma-kind] `opacity="space.md"`: `space.md` is a length token, and `opacity` takes a number
 ```
 
+### `forma-length-size`
+
+```text
+this length over base names expands to more than … terms: the tokens it names name others more than once
+```
+
 ### `forma-mode`
 
 ```contract
@@ -9996,6 +10184,12 @@ component App:
 4:5 [forma-mode] `setMode`: this app's design declares no axes, so `density` is none
 ```
 
+### `forma-motion-axis`
+
+```text
+a duration or an easing is written into its `transition` or `animation` at build, so it has one value: no `when` (vary the row instead)
+```
+
 ### `forma-motion-name`
 
 ```contract
@@ -10009,6 +10203,13 @@ component App:
 
 ```text
 2:3 [forma-motion-name] `fast`: a duration's or an easing's name is dotted (`duration.fast`), so a `transition` or `animation` reads it as the token wherever it stands, never as a property, a keyframes name or a keyword
+```
+
+### `forma-name-reserved`
+
+```text
+`…` is a CSS word; name the dial otherwise
+`…` is a CSS word; name the token otherwise
 ```
 
 ### `forma-package-block`
@@ -10030,6 +10231,16 @@ the packages `…` and `…` both ship a design under `….`: a package's tokens
 
 ```text
 `…` in the design's `params` block names no param of the library: its names are its API, so a renamed or removed one fails the build
+```
+
+### `forma-pair`
+
+```text
+`pair=…` names a …: `pair=` names the colour `…` is drawn on
+`pair=…` names no colour token or role of this design: `pair=` names what `…` is drawn on
+`…` has an empty `pair=` name: `pair=` names what it is drawn on, `pair=surface.page` or several, comma-separated
+`…` is a …: `pair=` says what a colour is drawn on
+`…` says it is drawn on itself: `pair=` names what it is drawn on, another token or a role
 ```
 
 ### `forma-param-ambiguous`
@@ -10213,10 +10424,68 @@ component App:
 3:17 [forma-range-unit] param `app.contract#App.a` is `1rem`: a ranged length is px, so its range is checked at build; a `rem`, `em` or text style is not
 ```
 
+### `forma-reference-depth`
+
+```text
+a chain of tokens naming one another, with the functions their values nest, is at most … deep
+```
+
+### `forma-residual`
+
+```text
+`light-dark()` with the host value `…` as a side is not supported yet
+`…` over the host value `…` does not fold at build, and no device evaluates it yet
+```
+
+### `forma-resolve-batch`
+
+The compiler writes this message for each program, so there is no fixed text to show here.
+
 ### `forma-role-axis`
 
 ```text
 `…` overrides a role and varies by an app axis: a role has one value, which the hosts' own surfaces read; vary a token the rows name instead
+```
+
+### `forma-scheme-fixed`
+
+```text
+`scheme=…`: the one mark is `scheme=fixed`, a token one colour in every scheme
+`…` is a …: `scheme=fixed` marks a colour
+`…` is marked `scheme=fixed` but its value differs between light and dark: drop the mark, or give it one colour
+`…` says `scheme=` more than once: write `scheme=fixed` once
+```
+
+### `forma-syntax`
+
+```text
+`color-mix([in <space>,] <colour> [<percentage>], …)`
+`contrast-color()` takes one colour
+`light-dark()` takes two colours
+`…` is empty
+`…` is not a `color()` space
+`…` is not a calculation
+`…` is not a kind
+`…` takes a colour here
+`…` twice in one `when`
+`…`: `calc()` takes one expression
+`…`: `clamp()` takes three values
+`…`: `color(from X <space> …)`
+`…`: `from` takes a colour
+`…`: a relative colour has no commas
+`…`: an export is a token's name
+`…`: an operand is missing
+`…`: percentages are 0–100%
+`…`: two operands need an operator between them
+`…`: … takes at least one colour
+`…`: …, each platform once; an iOS or macOS name is a documented UIColor/NSColor class colour (`systemTealColor`) or `named:<asset>`
+a missing component (`none`) is not folded yet; write its value
+```
+
+### `forma-tuples`
+
+```text
+the axes … make … tuples; a design has at most …
 ```
 
 ### `forma-two-sources`
@@ -10225,10 +10494,47 @@ component App:
 this app has a design (`app.forma`) and an inline `theme`: an app has one or the other; move the entries into `app.forma`'s `theme` block
 ```
 
+### `forma-type-fixed`
+
+```text
+`…`'s size is px, so it does not follow the person's text size (Dynamic Type, the browser's setting): a text style or `rem` does
+```
+
 ### `forma-type-longhands`
 
 ```text
 `…` writes other longhands than another value `…` may be (`…`): a type token's tuples, and the tokens one row chooses between, write the same longhands, since which rows a token writes is lowered
+```
+
+### `forma-under-kind`
+
+```text
+only a colour may vary by an axis `under scheme=dark`: the kernel picks a length's slice without knowing the scheme
+```
+
+### `forma-under-light`
+
+```text
+the light side `…` is not the default's `…`: an axis `under scheme=dark` varies the dark side only
+```
+
+### `forma-under-role`
+
+```text
+`…` has no light side to keep under an axis `under scheme=dark`, and a `light-dark()` with a role as a side is not supported yet: write the light and dark colours
+```
+
+### `forma-unknown-axis`
+
+```text
+`…` is no declared axis
+`…` is not a value of `…`
+```
+
+### `forma-unknown-role`
+
+```text
+`…` names no role
 ```
 
 ### `forma-unknown-token`
@@ -10255,10 +10561,44 @@ the package `…`'s design `…` is outside the package
 the package `…`'s design `…`: …
 ```
 
+### `forma-value-depth`
+
+```text
+a value nests at most … functions deep
+…; this one nests …
+```
+
+### `forma-value-size`
+
+```text
+a value is at most … bytes
+a value is at most … bytes; this one is …
+… is at most … bytes; this one is …
+```
+
+### `forma-var`
+
+```text
+a token is named bare (`space.row`), not through `var()`
+a token is named bare (`surface.card`), not through `var()`
+```
+
 ### `forma-var-fallback`
 
 ```text
 `…`: `…` is a token of the design, so the fallback is never used and is ignored (Exact never leaves a token undefined): write `var(--…)`…
+```
+
+### `forma-when-ambiguous`
+
+```text
+this `when` and the one on line … both hold and name as many axes
+```
+
+### `forma-whens`
+
+```text
+a token or param has at most … `when` lines; this one has …
 ```
 
 ## Data and sources

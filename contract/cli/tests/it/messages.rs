@@ -10,7 +10,7 @@ use syn::{Expr, Lit, Stmt, Token};
 type Bindings = BTreeMap<String, Expr>;
 pub type Messages = BTreeMap<String, BTreeSet<String>>;
 
-const CRATES: &[&str] = &["syntax", "types", "analyze", "lower", "cli"];
+const CRATES: &[&str] = &["syntax", "types", "analyze", "lower", "cli", "../forma"];
 const STYLE_NAMES: &str = "style_names.rs";
 
 pub fn read() -> Messages {
@@ -336,7 +336,8 @@ impl<'a> Visit<'a> for Reader<'_> {
                 |f: &&syn::FieldValue| matches!(&f.member, syn::Member::Named(n) if n == name);
             item.fields.iter().find(named).map(|f| &f.expr)
         };
-        if let Some(id) = field("id") {
+        let id = ["id", "code", "refusal"].into_iter().find_map(field);
+        if let Some(id) = id {
             let rest = match item.rest.as_deref() {
                 Some(Expr::Call(call)) => call.args.iter().collect(),
                 _ => Vec::new(),
@@ -353,7 +354,13 @@ impl<'a> Visit<'a> for Reader<'_> {
         if name.is_some_and(|n| n.contains("assert") || n == "matches") {
             return;
         }
-        for expr in arguments(mac) {
+        let arguments = arguments(mac);
+        if arguments.is_empty() {
+            let body = mac.tokens.to_string();
+            let quoted = body.split('"').filter(|text| is_id(text));
+            self.record(quoted.map(String::from).collect(), Vec::new());
+        }
+        for expr in arguments {
             self.visit_expr(&expr);
         }
     }

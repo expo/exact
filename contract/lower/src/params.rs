@@ -841,7 +841,7 @@ pub fn unknown(
             Err(e) if e.id == "forma-param-unknown" => Some(LowerError {
                 id: "forma-param-unknown",
                 message: format!(
-                    "`{}` in the design's `params` block names no param of this app, so its value applies to nothing: was its declaring file moved or renamed (a new identity, D15)?",
+                    "`{}` in the design's `params` block names no param of this app, so its value applies to nothing: was its declaring file moved or renamed (a new identity)?",
                     entry.name.value
                 ),
                 span: Span::at(entry.name.line, entry.name.col, entry.name.col + entry.name.value.len() as u32, source_id),

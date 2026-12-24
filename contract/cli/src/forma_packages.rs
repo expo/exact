@@ -201,7 +201,7 @@ pub(crate) fn read_only<'a>(
     let judge = |file: &str, real_file: &std::path::Path| -> Result<(), Value> {
         let refuse = |why: String| {
             Err(
-                json!({"message": format!("`{file}` {why}: not written (D11, read-only); set the token in the app's design")}),
+                json!({"message": format!("`{file}` {why}: not written (read-only); set the token in the app's design")}),
             )
         };
         match in_package(dir, real_file) {
