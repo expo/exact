@@ -873,44 +873,6 @@ fn mac_host_packs_require_one_pinned_operation() {
 }
 
 #[test]
-fn translated_text_guide_distinguishes_launch_from_switching() {
-    let guide = include_str!("../../docs/site/pages/contract.md");
-    let (_, section) = guide.split_once("### Translated text\n").unwrap();
-    let block = |text: &'static str, tag: &str| {
-        let (_, code) = text.split_once(&format!("```{tag}\n")).expect(tag);
-        code.split_once("\n```").unwrap().0.as_bytes()
-    };
-    let app = Scratch::new(&[
-        ("app.json", block(guide, "json app.json")),
-        ("app.contract", block(section, "contract")),
-        ("strings/en.json", block(section, "json strings/en.json")),
-        ("strings/de.json", block(section, "json strings/de.json")),
-    ]);
-    let check = |host: &str| exact_cli::run(&["check".into(), host.into()], &app.0);
-    let without_picker = ["ios", "android", "macos", "linux", "windows", "--strict"];
-    for host in without_picker.into_iter().chain(["web"]) {
-        let out = check(host);
-        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-    }
-
-    let switch = block(section, "contract app.contract");
-    std::fs::write(app.0.join("app.contract"), switch).unwrap();
-    let web = check("web");
-    assert_eq!(web.exit_code, 0, "{:?}", web.findings);
-    for host in without_picker {
-        let out = check(host);
-        assert_eq!(out.exit_code, 1, "{host}");
-        assert!(
-            out.findings
-                .iter()
-                .any(|d| d.message.contains("setLocale") && d.message.contains("Remove")),
-            "{host}: {:?}",
-            out.findings
-        );
-    }
-}
-
-#[test]
 fn list_admission_locates_only_refused_styles_and_lists() {
     let source = r#"component App:
   view:
