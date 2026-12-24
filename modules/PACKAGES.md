@@ -229,17 +229,27 @@ isInternetReachable: bool?, saveData: bool }`, where `connection` is
 
 Add `"@exact/in-app-browser"` to `packages` in `app.json`. Call
 `openBrowser` directly from a press with an absolute `http` or `https`
-URL of up to 4096 UTF-8 bytes.
+URL of up to 4096 UTF-8 bytes. Use `send` to receive the result.
+
+On iOS, macOS and Android, use a standalone app without collections.
+On iOS and macOS, omit `worlds` and use a toolchain that includes the
+package's Swift provider. On iOS, omit app-defined Canvas drawers.
+On Android, build without `--host-pack` so the build can include the
+Custom Tabs provider.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `openBrowser` | `url: string` | `BrowserResult` | none |
 
 `BrowserResult` is `{ dismissed: bool }`. On iOS, a Safari sheet opens
-over the calling screen. Android uses the default browser if it supports
-Custom Tabs, or another installed Custom Tabs provider. Closing the sheet
-or tab returns `dismissed: true`.
-Cancelling the call closes the presentation without a reply.
+over the calling screen. Android prefers the default browser if it supports
+Custom Tabs. Otherwise it looks for another browser that handles the URL
+scheme and supports Custom Tabs. Closing the sheet or tab returns
+`dismissed: true`.
+
+Cancelling the call retires the reply. iOS closes the sheet. Android asks
+the system to finish only the activity started for that call. A browser
+that runs the tab in a separate task may keep it open.
 
 On the web, the call opens a new tab and returns `dismissed: true` when
 the tab closes. A site's opener policy can cut the connection earlier.
