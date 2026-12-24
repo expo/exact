@@ -261,10 +261,11 @@ pub(crate) fn classify_and_compile(
     let mut stock_copy = false;
     let (host, template, flavor) = if let Some(dev) = req.development_host {
         let template = dev.manifest.select_template(req.sdk)?;
+        let unused = unused_local_packages(req.app_dir, &manifest, &packages);
         stock_copy = writer == Ok(true)
             && template.supports_copy_text(req.sdk)
             && packages.is_empty()
-            && manifest.json.get("packages").is_none();
+            && (unused || manifest.json.get("packages").is_none());
         if writer == Ok(true) && !stock_copy {
             contract_reason(
                 &mut reasons,
@@ -272,7 +273,6 @@ pub(crate) fn classify_and_compile(
                 "Use a host with the built-in copyText writer or a per-app link.",
             );
         }
-        let unused = writer != Ok(true) && unused_local_packages(req.app_dir, &manifest, &packages);
         classify_manifest(
             &manifest,
             template,
