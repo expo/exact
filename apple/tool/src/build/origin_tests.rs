@@ -990,15 +990,35 @@ fn origin_archive_selects_the_catalog_reader_from_the_envelope() -> Result<()> {
             format!(r#"{{"title":"{text}"}}"#),
         )?;
     }
-    let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
-    assert!(compiled.plan.plan().locale.is_some());
-    let archive = crate::selection::OriginArchive::for_envelope(&compiled.envelope)?;
-    let (_, args) = origin_product::command(
-        &app.0,
-        catalogue::target(true),
-        ("rust", "shown"),
-        (false, archive, false),
-    )?;
-    assert!(args.iter().any(|s| s.contains("exact_localized")));
+    for (app, localized) in [(App::new("plain-origin", ORIGIN), false), (app, true)] {
+        let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
+        let (_, selected) = origin::Origin::select(
+            &app.source(),
+            origin::Target::Standalone(&app.0, false),
+            compiled,
+            origin::collection_declaration_range,
+        )?;
+        let archive = selected.archive;
+        let target = catalogue::target(true);
+        let account = delivery::AccountArchive {
+            catalogue: "rust",
+            archive,
+            origin: &selected,
+            button_hints: false,
+            live_options: false,
+        };
+        let (_, origin) =
+            origin_product::command(&app.0, target, ("rust", "shown"), (false, archive, false))?;
+        let (_, account) =
+            delivery::archive_command(target, "account-origin", Some(account), false)?;
+        for args in [origin, account] {
+            assert_eq!(
+                args.iter().any(|s| s.contains("exact_localized")),
+                localized
+            );
+            let dir = args.windows(2).find(|a| a[0] == "--target-dir").unwrap();
+            assert_eq!(dir[1].ends_with("-localized"), localized, "{dir:?}");
+        }
+    }
     Ok(())
 }

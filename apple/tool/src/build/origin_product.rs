@@ -188,7 +188,11 @@ pub(super) fn command(
     reject_if!(!matches!((catalogue, piece), ("rust", "shown" | "inputs")) =>
         "origin qualification needs the shown or inputs Rust archive, but this plan selects {catalogue}/{piece}");
     let private = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET").map(PathBuf::from);
-    let directory = archive_directory(out, private.as_deref(), probe, (selected.collection, timer));
+    let mut directory =
+        archive_directory(out, private.as_deref(), probe, (selected.collection, timer));
+    if selected.localized {
+        directory.as_mut_os_string().push("-localized");
+    }
     let directory = directory
         .to_str()
         .ok_or("the origin output path is not UTF-8")?;

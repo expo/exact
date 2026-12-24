@@ -609,6 +609,8 @@ fn a_changed_second_language_and_clock_reach_the_same_frame() {
     assert_eq!(read_text(&mirror, "locale"), "de-DE");
     assert_eq!(read_text(&mirror, "format"), "de-CH");
 
+    assert!(!session.refresh_wall_clock(clock(1000., "de-DE,es-ES,fr-CA"), 0));
+    assert!(session.take_and_acknowledge_delta().is_none());
     session.set_test_clock_ms(500.);
     assert!(session.refresh_wall_clock(clock(3500., "de-DE,de-DE,en-GB,fr"), 500));
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
@@ -642,13 +644,13 @@ fn translations_use_the_device_place_without_exact_time() {
         viewport(),
         SafeAreaInsets::default(),
         FixedMeasure,
-        launch(sample(0., 0., "UTC", "fr-CA", "en-US")),
+        launch(sample(0., 0., "UTC", "fr-CA,de-DE,en-GB", "en-US")),
     )
     .unwrap();
     let mut mirror = Mirror::default();
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     assert_eq!(read_text(&mirror, "plain"), "Sans paramètres");
-    assert!(session.refresh_wall_clock(sample(0., 0., "UTC", "en", "en-US"), 0));
+    assert!(session.refresh_wall_clock(sample(0., 0., "UTC", "en-JP,de-DE,fr-CA", "en-US"), 0));
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     assert_eq!(read_text(&mirror, "plain"), "No placeholders");
 }

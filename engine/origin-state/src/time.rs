@@ -55,33 +55,36 @@ pub fn posix_locales(
         ["LC_ALL", name, "LANG"]
             .into_iter()
             .find_map(|key| env(key).filter(|s| !s.is_empty()))
-            .map(|value| posix_locale(&value))
+    };
+    let messages = category("LC_MESSAGES");
+    let locale = messages.as_deref().and_then(posix_language);
+    let languages = if localized && (messages.is_none() || locale.is_some()) {
+        env("LANGUAGE")
+            .map(|list| list.split(':').filter_map(posix_language).collect())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
     };
     (
-        category("LC_MESSAGES").unwrap_or_else(|| "en-US".into()),
-        category("LC_TIME").unwrap_or_default(),
-        localized
-            .then(|| env("LANGUAGE"))
-            .flatten()
-            .map(|tags| posix_languages(&tags))
+        locale.unwrap_or_else(|| "en-US".into()),
+        category("LC_TIME")
+            .as_deref()
+            .map(posix_locale)
             .unwrap_or_default(),
+        languages,
     )
 }
 
-/// Ordered message languages, independent of the regional format.
-fn posix_languages(value: &str) -> Vec<String> {
-    value
-        .split(':')
-        .filter(|s| !s.is_empty())
-        .map(posix_locale)
-        .collect()
+fn posix_locale(value: &str) -> String {
+    posix_language(value).unwrap_or_else(|| "en-US".into())
 }
 
-fn posix_locale(value: &str) -> String {
+// C and POSIX request default messages. Neither is an English preference.
+fn posix_language(value: &str) -> Option<String> {
     let (head, modifier) = value.split_once('@').unwrap_or((value, ""));
-    let tag = head.split('.').next().unwrap_or("");
-    if tag.is_empty() || matches!(tag, "C" | "POSIX") {
-        return "en-US".into();
+    let tag = head.split('.').next()?;
+    if matches!(tag, "" | "C" | "POSIX") {
+        return None;
     }
     let mut parts = tag.split(['_', '-']);
     let language = parts.next().unwrap_or("").to_ascii_lowercase();
@@ -97,12 +100,13 @@ fn posix_locale(value: &str) -> String {
         "cyrillic" => Some("Cyrl"),
         _ => None,
     };
-    [Some(language), script.map(str::to_string), region]
+    let tag = [Some(language), script.map(str::to_string), region]
         .into_iter()
         .flatten()
         .chain(parts.map(str::to_string))
         .collect::<Vec<_>>()
-        .join("-")
+        .join("-");
+    Some(tag)
 }
 
 /// What the host said about the date. Zero until it says: the bake, and a
@@ -507,6 +511,23 @@ mod tests {
             ("POSIX", "en-US"),
         ] {
             assert_eq!(posix_locale(value), expected);
+        }
+    }
+
+    #[test]
+    fn posix_message_defaults_are_not_language_preferences() {
+        for (messages, list, expected) in [
+            ("de_DE", "fr_FR:C:de_DE", &["fr-FR", "de-DE"][..]),
+            ("de_DE", "POSIX:C.UTF-8", &[]),
+            ("C", "fr_FR", &[]),
+            ("POSIX", "fr_FR", &[]),
+        ] {
+            let (_, _, actual) = posix_locales(true, |key| match key {
+                "LC_MESSAGES" => Some(messages.into()),
+                "LANGUAGE" => Some(list.into()),
+                _ => None,
+            });
+            assert_eq!(actual, expected, "{messages} / {list}");
         }
     }
 

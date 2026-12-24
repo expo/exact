@@ -3,7 +3,6 @@
 
 use crate::Session;
 use exact_core_plan::host_facts::HostFacts;
-use exact_engine_api::Verdict;
 
 /// Maximum finite clock value in milliseconds (`2^53 - 1`, IEEE 754 exact integer ceiling).
 pub const MAX_WALL_CLOCK_MS: f64 = 9_007_199_254_740_991.0;
@@ -62,11 +61,17 @@ impl WallClockSample {
         }
         let display = self.locale.as_str();
         #[cfg(any(not(exact_core_product), exact_localized))]
-        let display = {
-            let mut tags = display.split(',');
-            let first = tags.next().unwrap_or_default();
-            facts.preferred_languages = tags.filter_map(normalize_locale_tag).collect();
+        let display = if let Some((first, _)) = display.split_once(',') {
+            // The display category can override the first system preference.
+            facts.preferred_languages = display
+                .split(',')
+                .filter_map(normalize_locale_tag)
+                .collect();
+            facts.preferred_languages.dedup();
             first
+        } else {
+            facts.preferred_languages.clear();
+            display
         };
         let locale = normalize_locale_tag(display);
         if let Some(loc) = &locale {
@@ -167,15 +172,16 @@ impl Session {
         if candidate == self.wall_clock {
             return false;
         }
-        let verdict = self
-            .engine
-            .update_host_facts(|facts| copy_wall_clock_facts(facts, &candidate));
-        if verdict == Verdict::Accepted {
-            self.wall_clock = candidate;
+        let Ok(changed) = self.engine.try_update_host_facts(|facts| {
+            copy_wall_clock_facts(facts, &candidate);
+            Ok(())
+        }) else {
+            return false;
+        };
+        self.wall_clock = candidate;
+        if changed {
             self.pump_loader(loader_now_ms);
-            true
-        } else {
-            false
         }
+        changed
     }
 }
