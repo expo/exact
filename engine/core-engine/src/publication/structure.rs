@@ -1288,39 +1288,43 @@ fn seed_misnumbered(
     Ok(())
 }
 
-/// A disabled Back or a handler with work to do must intercept before a native pop.
 fn entry_back_guarded(
     reader: &exact_core::scene_delta::ReaderProjection,
     slot_of: &impl Fn(u32) -> Option<SlotId>,
-    guards: &impl Fn(SlotId, bool) -> Option<bool>,
     entry: &Entry,
+    guards: impl Fn(SlotId, bool) -> Option<()>,
+    shared: &mut BTreeMap<SlotId, bool>,
 ) -> bool {
     if entry.node == 0 || entry.outlet == 0 {
         return false;
     }
-    let Some(outlet) = slot_of(entry.outlet).and_then(|s| reader.get(s)) else {
+    let (Some(node), Some(outlet)) = (slot_of(entry.node), slot_of(entry.outlet)) else {
         return false;
     };
-    let Some(name) = outlet.properties.string(StringProperty::NavigationBack) else {
+    let Some(name) = reader
+        .get(outlet)
+        .and_then(|row| row.properties.string(StringProperty::NavigationBack))
+    else {
         return false;
     };
     if name == "" {
         return false;
     }
-    let Some(root) = slot_of(entry.node) else {
-        return false;
-    };
-    let guard = |slot| helpers::find_back(reader, slot, &name, guards);
-    // UIKit dismisses a whole sheet unless a visit in the group intercepts the drag.
-    guard(root)
-        .or_else(|| {
-            if entry.modal_group != 0 && root != outlet.id {
-                guard(outlet.id)
-            } else {
-                None
-            }
-        })
-        .unwrap_or(false)
+    let guarded = |root| crate::state::back_control(reader, root, &name, &guards).is_some();
+    // Swiping a sheet can bypass Back entirely. Check the shared controls once
+    // per outlet, after checking the visit's own controls.
+    guarded(node)
+        || (entry.modal_group != 0
+            && node != outlet
+            && *shared.entry(outlet).or_insert_with(|| {
+                let inert = reader.ancestor(outlet, |id| {
+                    reader
+                        .get(id)
+                        .and_then(|row| row.properties.flag(PropId::Inert as u16))
+                        == Some(true)
+                });
+                inert.is_none() && guarded(outlet)
+            }))
 }
 
 /// An app can remove the empty pane of a split without a route change. The pane is then no
@@ -1345,17 +1349,18 @@ impl<const SELECT: u32> Sites<SELECT> {
         let reader = core.reader();
         let intercepts = |slot, allow_pop: bool| {
             if let Some((_, site)) = self.site(core, slot).filter(|(_, s)| s.press) {
-                return Some(!self.uikit || !allow_pop || !site.plain_back(&self.plan));
+                return !self.uikit || !allow_pop || !site.plain_back(&self.plan);
             }
             #[cfg(all(exact_native, exact_invokers))]
             if self.modal_back {
                 return reader
                     .number(slot)
                     .and_then(|n| crate::native::modal_target(_invocations, n))
-                    .map(|_| true);
+                    .is_some();
             }
-            None
+            false
         };
+        let mut shared = BTreeMap::new();
         for (&visit, (entry, _)) in entries.iter_mut() {
             if visit & exact_route::PLACEHOLDER_VISIT_BIT != 0 {
                 continue;
@@ -1363,8 +1368,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             // Only a push has a predecessor for the gesture. Sheet and inspector
             // dismissal can remove several visits in one turn.
             let single = entry.stack_order() > 0 && entry.modal_group == 0 && entry.column != 3;
-            let guards = |slot, disabled: bool| intercepts(slot, single && !disabled);
-            let guarded = entry_back_guarded(&reader, &slot_of, &guards, entry);
+            let guards = |slot, disabled: bool| intercepts(slot, single && !disabled).then_some(());
+            let guarded = entry_back_guarded(&reader, &slot_of, entry, guards, &mut shared);
             *entry = entry.with_back_guarded(guarded);
         }
     }

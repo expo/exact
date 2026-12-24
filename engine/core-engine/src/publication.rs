@@ -1461,7 +1461,7 @@ impl<const SELECT: u32> Sites<SELECT> {
 #[path = "publication_helpers.rs"]
 pub(crate) mod helpers;
 use helpers::fault;
-pub(super) use helpers::{find_back, is_split_placeholder, navigates, Keyed, Projection, Staged};
+pub(super) use helpers::{is_split_placeholder, navigates, Keyed, Projection, Staged};
 
 #[cfg(test)]
 #[path = "publication_tests.rs"]

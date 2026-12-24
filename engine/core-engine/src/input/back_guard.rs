@@ -132,13 +132,13 @@ where
             roots.push(outlet_slot);
         }
         roots.into_iter().find_map(|root| {
-            crate::publication::find_back(&reader, root, &back_id, |slot, disabled| {
+            crate::state::back_control(&reader, root, &back_id, |slot, disabled| {
                 let guard = session
                     .handler(slot, exact_plan::EventKind::Press)
                     .map(|_| BackGuard::Press(slot));
                 #[cfg(all(exact_native, exact_invokers))]
                 let guard = guard.or_else(|| self.back_invocation(slot, _dispatch));
-                guard.map(|g| if disabled { BackGuard::Disabled } else { g })
+                guard.map(|guard| if disabled { BackGuard::Disabled } else { guard })
             })
         })
     }
