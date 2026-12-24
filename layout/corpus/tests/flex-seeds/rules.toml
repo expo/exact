@@ -191,7 +191,7 @@ remove = [["types.rs", "self.static_space(axis, origin, size).1", "self.static_r
 
 [share-css-order]
 families = ["drawn"]
-remove = [["distribution.rs", "let index = if matches!(self.pass, Pass::Shares) {", "let index = if matches!(self.pass, Pass::Weights) {"]]
+remove = [["distribution.rs", "let index = if matches!(self.pass, Pass::Shares) {", "let index = if !matches!(self.pass, Pass::Shares) {"]]
 
 [share-toward-zero]
 families = ["drawn"]
