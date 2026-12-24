@@ -609,6 +609,35 @@ fn seeded_local_dates_follow_the_device_clock() {
         Value::from_bytes(&result.value_bytes).unwrap()
     };
     if zone == "Asia/Singapore" {
+        let local = package(
+            r#"
+            function zone(key) {
+                const D = Reflect.get(globalThis, "Date");
+                const d = new D(2024, 0, 1);
+                return [d.getTime(), d[key](), d.toString().includes("GMT+0800 (GMT+08:00)")].join("|");
+            }
+            const init = zone(["get", "TimezoneOffset"].join(""));
+            export function run(key) { return init + "/" + zone(key); }
+        "#,
+        );
+        for (grants, expected, reads) in [
+            (StatelessGrants::default(), "1704067200000|0|false", 0),
+            (StatelessGrants::CLOCK, "1704038400000|-480|true", 8),
+        ] {
+            let module = local.clone().with_grants(grants);
+            for _ in 0..2 {
+                let out = engine
+                    .call_stateless(&module, "run", &[Value::str("getTimezoneOffset")], None)
+                    .unwrap();
+                assert_eq!(
+                    Value::from_bytes(&out.value_bytes).unwrap(),
+                    Value::str(&format!("{expected}/{expected}"))
+                );
+                // Local construction, explicit offset, formatted offset and zone name.
+                assert_eq!(out.clock_reads, reads);
+                assert_eq!(engine.last_used_template(), !grants.clock);
+            }
+        }
         let evening = [Value::str("2026-12-17T11:17:00Z")];
         assert_eq!(call(&mut engine, "read", &evening), Value::str("19,11,480"));
         assert_eq!(call(&mut engine, "live", &[]), Value::Bool(true));
@@ -746,4 +775,255 @@ fn seeded_digest_links_require_a_granted_call() {
     let random = links("return crypto.randomUUID()", crypto);
     assert!(random.contains(NO_DIGEST) && random.contains(NO_URL));
     assert_eq!(links("return globalThis[key]", crypto), "");
+}
+
+/// Exercise the carrier below admission. A compiler diagnostic cannot prove
+/// that a package sees the same restrictions as its caller (LLP 1192.001 D1).
+fn package(source: &str) -> CompiledModule {
+    exact_js_ibex_compile::compile_module_graph(
+        "app.mjs",
+        &[
+            ("app.mjs", r#"export * from "fixture";"#),
+            ("fixture", source),
+        ],
+    )
+    .unwrap()
+}
+
+#[test]
+fn seeded_package_string_compilation_requires_the_profile_denial() {
+    let source = r#"
+        function check(key) {
+            const errors = [];
+            function denied(label, fn, reason) {
+                try { fn(""); errors.push(label + " succeeded"); }
+                catch (e) {
+                    if (!(e instanceof TypeError) || !e.message.includes(reason))
+                        errors.push(label + ": " + e);
+                }
+            }
+            denied("eval", eval, "capability-lockdown mode");
+            const reason = "capability-safe mode";
+            denied("Function", Function, reason);
+            for (const fn of [function plain(){}, async function task(){},
+                              function* iter(){}, async function* stream(){}]) {
+                const proto = Object.getPrototypeOf(fn);
+                const proxy = new Proxy(fn, { get(target, k) { return target[k]; } });
+                denied(fn.name + " member", fn[key], reason);
+                denied(fn.name + " reflect", Reflect.get(fn, key), reason);
+                denied(fn.name + " descriptor", Object.getOwnPropertyDescriptor(proto, key).value, reason);
+                denied(fn.name + " descriptors", Object.getOwnPropertyDescriptors(proto)[key].value, reason);
+                denied(fn.name + " proxy", proxy[key], reason);
+                [fn].forEach(f => denied(fn.name + " callback", f[key], reason));
+            }
+            if (!Object.isFrozen(Object.prototype)) errors.push("unfrozen");
+            return errors.join(",");
+        }
+        const init = check(["con", "structor"].join(""));
+        let calls = 0;
+        export function run(k) { return [init, check(k), ++calls].join("|"); }
+    "#;
+    for fresh in [false, true] {
+        let prefix = if fresh { "Date.now();" } else { "" };
+        let module = package(&format!("{prefix}{source}")).with_grants(StatelessGrants::CLOCK);
+        for disable_eval in [true, false] {
+            let mut engine = IbexEngine::new(EngineConfig {
+                disable_eval,
+                ..Default::default()
+            })
+            .unwrap()
+            .with_fixed_now_ms(7);
+            for n in 1..=2 {
+                let out = engine
+                    .call_stateless(&module, "run", &[Value::str("constructor")], None)
+                    .unwrap();
+                let result = Value::from_bytes(&out.value_bytes).unwrap();
+                if disable_eval {
+                    assert_eq!(result, Value::str("||1"));
+                } else {
+                    let parts: Vec<_> = result.as_str().unwrap().split('|').collect();
+                    assert!(
+                        parts[0].starts_with("eval: ") && parts[0] == parts[1],
+                        "{parts:?}"
+                    );
+                }
+                assert_eq!(out.clock_reads, u64::from(fresh));
+                assert_eq!(engine.template_captures(), u64::from(!fresh));
+                assert_eq!(engine.template_resets(), if fresh { 0 } else { n });
+                assert_eq!(engine.fresh_fallbacks(), if fresh { n } else { 0 });
+            }
+        }
+    }
+}
+
+#[test]
+fn seeded_package_effects_match_the_active_grants() {
+    use exact_data_crypto::{format_uuid, AgentStream};
+    let source = r#"
+        async function read(stage) {
+            const pick = (o, k) => Reflect.get(o, k);
+            const date = pick(globalThis, "Date");
+            const buf = new Uint8Array([42, 43]);
+            const results = [];
+            async function observe(run, grant) {
+                try { results.push(await run()); }
+                catch (e) {
+                    if (!String(e.message).includes(grant + " grant")) throw e;
+                    results.push("denied");
+                }
+            }
+            for (const f of [pick(date, "now"), () => date() === new date(12000).toString(),
+                             () => new date().getTime(), pick(globalThis, "__ibex_now_ms")])
+                await observe(f, "clock");
+            const random = pick(Math, "random");
+            await observe(() => { const n = random(); return n >= 0 && n < 1; }, "crypto.random");
+            await observe(() => pick(crypto, "getRandomValues")(buf) === buf, "crypto.random");
+            results.push(buf.join(","));
+            await observe(pick(crypto, "randomUUID"), "crypto.random");
+            const digest = pick(crypto.subtle, "digest");
+            await observe(async () => new Uint8Array(await digest("SHA-256", new Uint8Array())).join(","), "crypto.random");
+            for (const k of ["log", "info", "warn", "error"]) pick(console, k)(stage);
+            for (const k of ["performance", "fetch", "WebSocket", "EventSource", "setTimeout",
+                             "setInterval", "XMLHttpRequest", "indexedDB", "importScripts", "print"]) {
+                if (typeof pick(globalThis, k) !== "undefined") results.push(k);
+            }
+            return results.join("|");
+        }
+        const init = AT_INIT;
+        export async function run() { return (await init) + await read("call"); }
+    "#;
+    let digest = exact_data_crypto::digest(exact_data_crypto::Sha::Sha256, &[])
+        .iter()
+        .map(u8::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    for initialize in [false, true] {
+        let start = if initialize {
+            r#"read("init")"#
+        } else {
+            r#""""#
+        };
+        let module = package(&source.replace("AT_INIT", start)).with_grants(StatelessGrants::BOTH);
+        for grants in [
+            StatelessGrants::default(),
+            StatelessGrants::CLOCK,
+            StatelessGrants::CRYPTO_RANDOM,
+            StatelessGrants::BOTH,
+        ] {
+            let mut engine = IbexEngine::new(EngineConfig {
+                agent_seed: Some(7),
+                grant_limit: Some(grants),
+                ..Default::default()
+            })
+            .unwrap()
+            .with_fixed_now_ms(12000);
+            let mut stream = AgentStream::new(7, "typescript");
+            for _ in 0..2 {
+                let out = engine.call_stateless(&module, "run", &[], None).unwrap();
+                let mut expected = String::new();
+                let mut lines = vec![];
+                for stage in if initialize {
+                    &["init", "call"][..]
+                } else {
+                    &["call"][..]
+                } {
+                    expected.push_str(if grants.clock {
+                        "12000|true|12000|12000|"
+                    } else {
+                        "denied|denied|denied|denied|"
+                    });
+                    if grants.crypto_random {
+                        stream.fill(&mut [0; 8]);
+                        let mut buf = [0; 2];
+                        stream.fill(&mut buf);
+                        let mut uuid = [0; 16];
+                        stream.fill(&mut uuid);
+                        expected.push_str(&format!(
+                            "true|true|{},{}|{}|{digest}",
+                            buf[0],
+                            buf[1],
+                            format_uuid(uuid)
+                        ));
+                    } else {
+                        expected.push_str("denied|denied|42,43|denied|denied");
+                    }
+                    lines
+                        .extend(["log", "info", "warn", "error"].map(|k| format!("[{k}] {stage}")));
+                }
+                assert_eq!(
+                    Value::from_bytes(&out.value_bytes).unwrap(),
+                    Value::str(&expected),
+                    "{grants:?}"
+                );
+                assert_eq!(out.console_lines, lines);
+                let times = 1 + u64::from(initialize);
+                assert_eq!(out.clock_reads, times * 4 * u64::from(grants.clock));
+                assert_eq!(
+                    out.entropy_draws,
+                    times * 3 * u64::from(grants.crypto_random)
+                );
+                assert_eq!(engine.last_used_template(), !initialize);
+            }
+        }
+    }
+}
+
+#[test]
+fn seeded_package_local_calls_require_a_declared_operation() {
+    use exact_js_ibex::IbexAppCarrier;
+    use exact_plan::{builder::PlanBuilder, TypeKind};
+    // Always leave a request pending so the host can observe the entire
+    // queue, even if the guest catches a denial.
+    let module = package(
+        r#"
+        function request(key) {
+            const send = Reflect.get(globalThis, key);
+            try { return send("local/test#read", "{}"); }
+            catch (e) {
+                if (e.message !== "undeclared operation local/test#read") throw e;
+                return "denied";
+            }
+        }
+        const init = request(["__exact", "turn", "host"].join("_"));
+        export function run(key) {
+            const call = request(key);
+            __exact_turn_host("local/test#wait", "{}");
+            if (init !== "denied" ? init !== "1" || call !== "2" : call !== "denied")
+                throw Error("unexpected replies");
+            return new Promise(() => {});
+        }
+        export function __exactLocalPump() { return false; }
+    "#,
+    );
+    for allowed in [false, true] {
+        let mut b = PlanBuilder::new(0, 0);
+        let text = b.primitive(TypeKind::String);
+        b.source("run", &[text], text);
+        for (name, send) in [("read", allowed), ("wait", true)] {
+            let id = b.source(name, &[], text);
+            b.module(id, ("test", "local/test"), name, send, false, "", "", "");
+        }
+        let carrier = IbexAppCarrier::from_plan(
+            b.finish().unwrap(),
+            module.bytes.clone(),
+            EngineConfig::default(),
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let args = Value::list(vec![Value::str("__exact_turn_host")]).to_bytes();
+            let mut call = carrier.start_local_call("run", &args);
+            assert_eq!(call.take_reply(), None);
+            let ops: Vec<_> = call
+                .take_requests()
+                .into_iter()
+                .map(|r| r.operation)
+                .collect();
+            let expected: &[&str] = if allowed {
+                &["read", "read", "wait"]
+            } else {
+                &["wait"]
+            };
+            assert_eq!(ops, expected);
+        }
+    }
 }
