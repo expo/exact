@@ -174,7 +174,7 @@ column:
       text(e.message)
 ```
 ### a dated record
-Read time on write. `"iso"` gives the day key. `formatDay` names Today and Yesterday. Pin `epoch` and `time-zone` in tests.
+Log an `"iso"` day key. Use `formatDay` for Today and Yesterday. Pin `epoch` and `time-zone` in tests.
 ```contract
 type Time = { epochAtZero: number, utcOffset: number }
 state days = []
