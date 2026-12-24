@@ -1360,10 +1360,17 @@ impl<'p> Plan<'p> {
         (uses.is_empty() && slots.is_empty()).then_some((nodes, regions))
     }
 
-    /// Whether a region, component or slot outside any arm draws rows before `order` in a parent.
+    /// Whether a region, component, slot or head outside any arm comes before `order` in a parent.
+    /// The markup leaves a head out, and the first update puts its place holder in.
     pub(crate) fn rows_before(&self, parent: Option<exact_plan::NodesId>, order: u32) -> bool {
-        let (_, regions, uses, slots) = self.children_all(parent, None);
-        regions.iter().any(|i| self.regions[*i].order < order)
+        let (nodes, regions, uses, slots) = self.children_all(parent, None);
+        let head = |node: exact_plan::NodesRow| {
+            node.node_type == exact_kernel_style::NodeType::Head as u8 && node.order < order
+        };
+        nodes
+            .iter()
+            .any(|i| head(self.node(exact_plan::NodesId(*i as u32))))
+            || regions.iter().any(|i| self.regions[*i].order < order)
             || uses.iter().any(|i| self.component_uses[*i].order < order)
             || slots.iter().any(|i| self.component_slots[*i].order < order)
     }

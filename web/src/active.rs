@@ -1313,8 +1313,9 @@ fn can_move_focus(plan: &Plan, embedded: bool) -> bool {
         || plan
             .nodes
             .iter()
-            .filter(|n| crate::regions::emitted_node(plan, n))
-            .any(|node| {
+            .enumerate()
+            .filter(|(_, n)| crate::regions::emitted_node(plan, n))
+            .any(|(site, node)| {
                 let holds = matches!(
                     NodeType::from_wire(node.node_type),
                     Some(Pressable | TextInput | Control | Video | WebView | NativeView | Canvas)
@@ -1322,10 +1323,16 @@ fn can_move_focus(plan: &Plan, embedded: bool) -> bool {
                     b.kind == BindingKind::Prop
                         && matches!(
                             PropId::from_wire(b.id),
-                            Some(PropId::Href | PropId::TabIndex | PropId::ReorderFor)
+                            // The text of a markup can have links.
+                            Some(
+                                PropId::Href
+                                    | PropId::TabIndex
+                                    | PropId::ReorderFor
+                                    | PropId::Markup
+                            )
                         )
                 }) || crate::projection::props::dialog(plan, &node)
-                    || crate::press_keys::widget(plan, &node);
+                    || crate::press_keys::can_stop(plan, site);
                 holds
                     && (embedded
                         || moves(&node)

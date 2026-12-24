@@ -58,6 +58,18 @@ component App
     }
 }
 
+/// A press before the page's script runs is recorded, bound to its row's action, and replayed.
+const EARLY_PRESS: [&str; 4] = [
+    "r._log=[]",
+    "r.onclick=",
+    "acts.set(node,row.press)",
+    "drain(verdict",
+];
+
+fn replays_early_press(html: &str) -> bool {
+    EARLY_PRESS.iter().all(|step| html.contains(step))
+}
+
 #[test]
 fn total_pin_publications() {
     let temp = tempfile::tempdir().unwrap();
@@ -102,6 +114,12 @@ theme
                 let html = std::fs::read_to_string(directory.join("index.html")).unwrap();
                 let words = ["density=cozy", "density=roomy"];
                 failures.extend(pin_delivery_failure(&label, &html, &words));
+                if !development {
+                    assert!(replays_early_press(&html), "{label}");
+                    for step in EARLY_PRESS {
+                        assert!(!replays_early_press(&html.replace(step, "")), "{step}");
+                    }
+                }
             }
         }
     }

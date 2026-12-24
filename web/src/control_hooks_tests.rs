@@ -1305,9 +1305,20 @@ fn only_a_changing_list_pays_to_keep_focus_in_place() {
         ))
     };
     assert_eq!(row(input), [true; 2]);
-    // The page gives a box that takes presses a tab stop.
-    let pressed = "box role=\"button\" press=press(\"c\"):\n          text \"Add\"";
-    assert_eq!(row(pressed), [true; 2]);
+    // The page gives a box that takes presses a tab stop if its role is a control's.
+    for (role, stops) in [
+        ("\"button\"", true),
+        ("(n > 0 ? \"button\" : \"row\")", true),
+        ("\"row\"", false),
+    ] {
+        let pressed = format!("box role={role} press=press(\"c\"):\n          text \"Add\"");
+        assert_eq!(row(&pressed), [stops; 2], "{role}");
+    }
+    let link = "text \"[Help](https://example.org)\" markup=\"markdown\"";
+    assert_eq!(row(link), [true; 2]);
+    // The first update puts a place holder for the head before the field.
+    let head = format!("      head title=`${{n}}`\n      {input}\n{rows}");
+    assert_eq!(publish(&head), [true; 2]);
 }
 
 #[test]

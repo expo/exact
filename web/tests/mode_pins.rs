@@ -1449,7 +1449,8 @@ fn pin_cascade_publications() {
     }
 }
 
-/// A page delivers modes at run time only for a computed pin, and only the `words` it can reach.
+/// A page delivers modes at run time only for a computed pin, and only the `words` that its pins
+/// name.
 fn pin_delivery_failure(name: &str, html: &str, words: &[&str]) -> Option<String> {
     let quoted = |text: &str| -> std::collections::BTreeSet<String> {
         text.split('"')

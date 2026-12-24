@@ -1,7 +1,7 @@
 //! Sources of the covered membership pages, and the reader each page must select.
 
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A shared visit template reads one membership version per route arm. A deeper test, an ordinary
 /// record collection and a single arm keep the ordinary reader.
@@ -24,10 +24,16 @@ pub fn member_reader_failure(name: &str, root: &Path) -> Option<String> {
         page += &std::fs::read_to_string(module.unwrap().path()).unwrap();
     }
     let panes = covered_panes(&page);
-    // A pane keeps its members while its version stays equal, so the version holds what they read.
+    // A pane keeps its members while its version stays equal, so the version of a route arm holds
+    // what the members of that arm read.
     let holds = |[version, members]: &[&str; 2]| {
-        let lists = members.contains("=>[") || members.contains("return [");
-        lists && inputs(version).is_superset(&inputs(members))
+        let versions = arms(&page, version, true);
+        let read = arms(&page, members, false);
+        ["'p|'+", "'l|'+"].iter().any(|key| members.contains(key))
+            && read.iter().all(|(name, read)| {
+                let version = versions.get(name).or(versions.get(""));
+                version.is_some_and(|version| version.is_superset(read))
+            })
     };
     if let Some(pane) = panes.iter().find(|pane| !holds(pane)) {
         return Some(format!(
@@ -47,21 +53,63 @@ pub fn member_reader_failure(name: &str, root: &Path) -> Option<String> {
     })
 }
 
-/// The states and resources that a piece of a page's script reads.
-fn inputs(code: &str) -> BTreeSet<String> {
-    let mut words = code.split(|c: char| !c.is_ascii_alphanumeric() && !"_$.".contains(c));
+/// What each route arm of a version or a members callback reads. Code outside the arms belongs
+/// to every arm. A version with one list for all arms has no arm.
+fn arms(page: &str, code: &str, version: bool) -> BTreeMap<String, BTreeSet<String>> {
+    const ARM: &str = "items[0][1]===\"";
+    let mut found = BTreeMap::new();
+    let mut pieces = code.split(ARM);
+    let common = pieces.next().unwrap();
+    let per_arm = version && code.contains("?m?");
+    if !per_arm {
+        found.insert(
+            String::new(),
+            inputs(page, if version { code } else { common }),
+        );
+    }
+    for piece in pieces.filter(|_| per_arm || !version) {
+        let (name, mut body) = piece.split_once('"').unwrap();
+        if per_arm {
+            // The covered version comes first, and the version of the page on top after it.
+            body = body.strip_prefix("?m?").unwrap();
+            body = body.split_once("items]:").unwrap().0;
+        }
+        found
+            .entry(name.to_owned())
+            .or_insert_with(BTreeSet::new)
+            .extend(inputs(page, body));
+    }
+    found
+}
+
+/// The states, resources and component states that a piece of a page's script reads, also through
+/// a derive.
+fn inputs(page: &str, code: &str) -> BTreeSet<String> {
+    let digits = |text: &str| text.parse::<u32>().is_ok();
     let mut found = BTreeSet::new();
-    while let Some(word) = words.next() {
-        if word == "resources" {
-            found.insert(format!("resources[{}]", words.next().unwrap()));
-        } else if word
-            .strip_prefix('s')
-            .is_some_and(|id| id.parse::<u32>().is_ok())
-        {
-            found.insert(word.to_owned());
+    let mut derives = BTreeSet::new();
+    let mut pending = vec![code];
+    while let Some(code) = pending.pop() {
+        let mut words = code.split(|c: char| !c.is_ascii_alphanumeric() && !"_$.".contains(c));
+        while let Some(word) = words.next() {
+            if word == "resources" {
+                found.insert(format!("resources[{}]", words.next().unwrap()));
+            } else if matches!(word, "routeLocal" | "bindingVersions") {
+                found.insert(format!("bindingVersions[{}]", words.next().unwrap()));
+            } else if word.strip_prefix('s').is_some_and(digits) {
+                found.insert(word.to_owned());
+            } else if word.strip_prefix('d').is_some_and(digits) && derives.insert(word) {
+                pending.extend(function(page, word));
+            }
         }
     }
     found
+}
+
+/// The text of a declared function, up to the next one.
+fn function<'a>(page: &'a str, name: &str) -> Option<&'a str> {
+    let (_, rest) = page.split_once(&format!("function {name}("))?;
+    rest.split("}function ").next()
 }
 
 /// The version and the members callback of each covered pane, the second and fourth arguments
@@ -84,12 +132,7 @@ fn covered_panes(page: &str) -> Vec<[&str; 2]> {
                 _ => {}
             }
         }
-        [found[1], found[3]].map(|callback| {
-            let declared = page.split_once(&format!("function {callback}("));
-            declared.map_or(callback, |(_, rest)| {
-                rest.split("}function ").next().unwrap()
-            })
-        })
+        [found[1], found[3]].map(|callback| function(page, callback).unwrap_or(callback))
     };
     page.match_indices(",k,!(").map(pane).collect()
 }
@@ -119,16 +162,28 @@ fn seeded_member_readers_on_the_wrong_page_are_refused() {
             let [version, rows, members] = names.split(',').collect::<Vec<_>>()[..] else {
                 panic!("{names}");
             };
-            for (seed, refused) in [
-                (format!("j{version},{rows},null"), "null"),
-                (format!("()=>[],{rows},{members}"), "()=>[]"),
+            let mut seeds = [
+                format!("j{version},{rows},null"),
+                format!("j{version},{rows},()=>[]"),
+                format!("()=>[],{rows},{members}"),
+            ]
+            .map(|seed| format!("{}{head}),{seed},items){tail}", &html[..pane]))
+            .to_vec();
+            // The version of the page on top still names the resource and the component's state.
+            for (input, lost) in [
+                ("?m?[resources[0].value,", "?m?["),
+                ("?m?[bindingVersions[9],", "?m?["),
             ] {
-                std::fs::write(
-                    &page,
-                    format!("{}{head}),{seed},items){tail}", &html[..pane]),
-                )
-                .unwrap();
-                assert!(member_reader_failure(own, out).unwrap().contains(refused));
+                if own == "member-shared-release" {
+                    assert_eq!(html.matches(input).count(), 1, "{input}");
+                    seeds.push(html.replace(input, lost));
+                }
+            }
+            for seed in seeds {
+                std::fs::write(&page, seed).unwrap();
+                assert!(member_reader_failure(own, out)
+                    .unwrap()
+                    .contains("the version and members of a pane"));
             }
         });
     }
