@@ -521,6 +521,8 @@ grow = [
   [71, "Send a web command to the page on top. An action can open a page and then focus, scroll or select something on it."],
   [1, "Reserve the web marker of a list section's position. A windowed grouped list on the web marks the wrapper of each section with `data-section-pos`."],
   [152, "Web pages retire hidden component state, refresh copied rows and returning labels, preserve shared drafts and fragment focus, replay early input and close menus when Tab leaves them."],
+  [65, "Paged lists count matching rows by indexing the selected IDs once per evaluation on native and web hosts."],
+  [18, "Apps can edit routes and areas beneath tappable prices on MapKit and MapLibre GL JS while retaining the camera and omitting overlay code from maps that only use the camera."],
 ]
 
 [[piece]]
@@ -1779,6 +1781,7 @@ grow = [
   [37, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
   [7, "Windowed grouped lists preserve section spacing, card edges, separators and accessible row roles as sections enter and leave the screen."],
   [176, "A live iOS session can measure an app’s display intervals against refresh targets and isolate dragging and deceleration during an XCTest scroll."],
+  [41, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
 ]
 
 [[piece]]
@@ -2750,6 +2753,7 @@ grow = [
   [42, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
   [72, "Windowed grouped lists preserve section spacing, card edges, separators and accessible row roles as sections enter and leave the screen."],
   [13, "Accept hover and focus looks on hosts that show the resting style, and still name a resting row that such a host refuses (LLP 1258.003)."],
+  [85, "Paged lists count matching rows by indexing the selected IDs once per evaluation on native and web hosts."],
 ]
 
 [[piece]]
@@ -3972,6 +3976,7 @@ grow = [
   [18, "A list of displays that Windows does not finish is an error, and the question before a screen picture can belong to the window that asks."],
   [389, "An app can read one foreground position on iOS, Android and the web without its own native modules, and a request ends with its caller, its deadline or its screen."],
   [74, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
+  [349, "Apps can edit routes and areas beneath tappable prices on MapKit and MapLibre GL JS while retaining the camera and omitting overlay code from maps that only use the camera."],
 ]
 
 [[piece]]
@@ -5501,6 +5506,7 @@ grow = [
   [3, "Keep selectable text visible beside glass and video controls on macOS. A text with `user-select=\"text\"` could shrink to nothing on macOS: it showed no words and took no press."],
   [57, "Growing Mac editors preserve fractional line spacing after Markdown formatting and keep the last line reachable under a height limit at any page zoom."],
   [120, "Keeps the line a person is reading in place when a list changes width."],
+  [31, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
 ]
 
 [[piece]]
