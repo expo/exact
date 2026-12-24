@@ -806,9 +806,102 @@ fn seeded_numeric_indices() {
         "let i = 0; function f(a) { return a[i]; }",
         "function f(a) { let i = 0; return a[i];",
     ];
+    check_keys(numeric, unknown);
+}
+
+#[test]
+fn seeded_finite_keys() {
+    check_keys(
+        [
+            r#"s[left ? "padStart" : "padEnd"](n, "0");"#,
+            "receiver()[choose() ? 'a' : other ? 'b' : 'c'](argument());",
+            "const k = left ? `padStart` : `padEnd`; s[k](n, '0');",
+            "const k = left ? 'a' : 'b'; obj[k] = 1;",
+            "function f(a) { let k = 'x'; function set() { k = 'y' } return () => a[k] }",
+            "function f(a) { const i = -1; const k = i; return a[k] }",
+            "const i = 1, j = i, k = j, m = k; obj[m];",
+            "function read(i) { return bytes[i] } read(-1); read(2);",
+            "function f(s) { const text = `${s}`; return map[text.charCodeAt(0)] }",
+        ],
+        [
+            "s[left ? 'padStart' : key]();",
+            r#"s[left ? "padStart" : "constr\u0075ctor"]();"#,
+            r#"s[left ? 'padStart' : `\x65val`]();"#,
+            "const k = left ? 'a' : 'Function'; obj[k];",
+            "function f(a) { let k = 'x'; function set() { k = 'eval' } return a[k] }",
+            "function f(a) { let k = 'x'; a[k]; k = 'require' }",
+            "function f(a) { let k = 'con'; k += 'structor'; return a[k] }",
+            "function f(a) { const k = 'con'; return a[k + 'structor'] }",
+            "function f(a) { let k = 'x'; [k] = a; return a[k] }",
+            "function f(a) { let k = 'x'; return k => a[k] }",
+            "function f(a) { const k = 'x'; return { [k]: a } }",
+            "let k = 'x'; obj[k];",
+            "const k = `${input}`; obj[k];",
+            "function read(i) { return a[i] } read(0); function set(k) { read(k) }",
+            "const k = other; const other = k; obj[k];",
+            "const i = 1, j = i, k = j, m = k, n = m; obj[n];",
+            "function read(i = 'constructor') { return a[i] } read(0);",
+        ],
+    );
+}
+
+#[test]
+fn seeded_code_point_key_needs_every_caller_and_write() {
+    let dep = r#"function cat(cp) { if (cp < 0x30a0) return T0[cp] }
+        function* split(input) {
+            let cp = input.codePointAt(0);
+            yield cat(cp);
+            cp = input.codePointAt(1);
+            yield cat(cp);
+        }
+    "#;
+    let app = "export function run(s) { return split(`${s}`) }";
+    for origin in [ModuleOrigin::AppAuthored, ModuleOrigin::NodeModules] {
+        let source = format!("// dependency\n{dep}{app}");
+        let range = source.find(dep).unwrap()..source.find(app).unwrap();
+        let bundle = Bundle::new(&source);
+        let (out, report) = bundle
+            .admit_segment(range.clone(), origin, Default::default())
+            .unwrap();
+        assert!(report.passed());
+        assert_eq!(out, dep);
+        for extra in [
+            "cat(k)",
+            "cat(...a)",
+            "cat()",
+            "export {cat}",
+            "sink(cat)",
+            "cat.call(null, k)",
+            "split(s)",
+            "split({codePointAt() { return 'constructor' }})",
+            "export {split}",
+        ] {
+            let src = format!("{source}\n{extra}");
+            let report = Bundle::new(&src)
+                .admit_segment(range.clone(), origin, Default::default())
+                .unwrap_err();
+            assert_eq!(report.findings[0].symbol, "[<dynamic>]", "{extra}");
+        }
+        for changed in [
+            format!("export {dep}{app}"),
+            source.replace("cat(cp) {", "cat(cp) { cp = key;"),
+            source.replacen("yield cat(cp);", "function change() { cp = key }", 1),
+            source.replace("cp = input.codePointAt(1)", "cp = other.codePointAt(1)"),
+            source.replace("split(input) {", "split(input) { input = other;"),
+        ] {
+            let report = admit_source(&changed, origin, Default::default());
+            assert!(
+                report.findings.iter().any(|f| f.symbol == "[<dynamic>]"),
+                "{changed}"
+            );
+        }
+    }
+}
+
+fn check_keys<const N: usize, const M: usize>(safe: [&str; N], unknown: [&str; M]) {
     // Adding an annotation must preserve every verdict.
     let typed = |src: &str| format!("{src}\nlet typed: number;");
-    let numeric = numeric.map(|src| [src.to_owned(), typed(src)]);
+    let safe = safe.map(|src| [src.to_owned(), typed(src)]);
     let unknown = unknown.map(|src| [src.to_owned(), typed(src)]);
 
     for origin in [ModuleOrigin::AppAuthored, ModuleOrigin::NodeModules] {
@@ -819,7 +912,7 @@ fn seeded_numeric_indices() {
                 "{origin:?} {src} {report:?}"
             );
         }
-        for src in numeric.as_flattened() {
+        for src in safe.as_flattened() {
             let (out, report) = admit_and_rewrite_traps(src, origin, Default::default())
                 .unwrap_or_else(|e| panic!("{origin:?} {src} {e:?}"));
             assert!(report.passed());
@@ -884,6 +977,7 @@ fn seeded_typescript_index_needs_a_runtime_proof() {
         "declare const i = 0; export const read = (a: any) => a[i];",
         "const i = 0; enum E { i = 'x' as any } enum E { b = a[i] }",
         "const i = 0; namespace N { export let i: any = 'x'; } namespace N { a[i]; }",
+        "const i = 0; function read(k: any) { return a[k] } namespace N { export const i = 'constructor' } namespace N { read(i) }",
         "namespace N { export let i = 0; export const read = (a: any) => a[i]; } (N as any).i = 'x';",
     ] {
         let finding = check_standalone(module, GrantedCapabilities::default()).unwrap_err();

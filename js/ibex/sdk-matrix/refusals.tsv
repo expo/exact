@@ -21,7 +21,6 @@ viem	Node zlib	no	1	ws/lib/permessage-deflate.js	3:21
 # viem-esm sha256 9f38735c3cc8c2d175c604b8196a1a106a491ba987ea9ea302d973a3d0d6bf90
 viem-esm	.constructor	no, isView check only	1	@noble/hashes/esm/utils.js	15@273:63
 viem-esm	[<dynamic>]	no	5	@noble/hashes/esm/sha3.js	76@352:15 76@352:29 76@352:40 76@352:52 149@393:10
-viem-esm	[<dynamic>]	no, key limited to padStart or padEnd	1	viem/_esm/utils/data/pad.js	17@69:18
 viem-esm	[<dynamic>]	no, range check only	3	viem/_esm/utils/encoding/toBytes.js	98@129:66 105@135:83 105@135:116
 viem-esm	[<dynamic>]	no	1	viem/_esm/utils/encoding/toHex.js	102@223:22
 # @noble/hashes sha256 92660c0e6fc739ee12a19f0c71d25e672a7d35a332472949b4d7e78f2b6de15a
@@ -47,7 +46,7 @@ zod	Function	default compile falls back, strict rethrows	1	zod/v4/core/compile.j
 zod	Function	yes, allowsEval gates fast parsing	1	zod/v4/core/doc.js	33@2031:13
 zod	Function	yes, allowsEval catches the probe	1	zod/v4/core/util.js	228@824:13
 zod	[<dynamic>]	no, __export reads all[name]	1	generated	-@4:39
-zod	[<dynamic>]	no	16	zod/v4/classic/from-json-schema.js	118@14622:26 121@14624:20 216@14692:35 608@14869:56 791@14958:67 812@14964:32 812@14964:46 818@14967:32 818@14967:46 828@14971:13 828@14971:43 828@14971:57 837@14976:13 837@14976:43 837@14976:57 842@14979:66
+zod	[<dynamic>]	no	15	zod/v4/classic/from-json-schema.js	118@14622:26 121@14624:20 216@14692:35 608@14869:56 812@14964:32 812@14964:46 818@14967:32 818@14967:46 828@14971:13 828@14971:43 828@14971:57 837@14976:13 837@14976:43 837@14976:57 842@14979:66
 zod	[<dynamic>]	no	4	zod/v4/classic/schemas.js	578@13717:84 1108@14162:19 1108@14162:40 1124@14175:26
 zod	[<dynamic>]	no	9	zod/v4/core/checks.js	28@1663:32 33@1666:31 46@1677:32 51@1680:31 87@1707:120 177@1765:48 454@1961:27 478@1978:82 482@1981:51
 zod	[<dynamic>]	no	11	zod/v4/core/compile.js	99@9956:80 103@9959:75 474@10222:92 918@10547:31 978@10572:99 978@10572:132 1006@10588:32 1006@10588:136 1495@10911:42 1783@11061:83 1821@11083:22
@@ -92,7 +91,7 @@ zod	[<dynamic>]	no	4	zod/v4/locales/ka.js	11@6682:19 58@6728:38 58@6728:142 87@6
 zod	[<dynamic>]	no	4	zod/v4/locales/km.js	11@6776:19 56@6820:38 56@6820:142 85@6835:1342
 zod	[<dynamic>]	no	4	zod/v4/locales/kn.js	11@6873:19 56@6916:38 56@6916:142 82@6931:1185
 zod	[<dynamic>]	no	4	zod/v4/locales/ko.js	11@6964:19 53@7005:38 53@7005:142 86@7020:678
-zod	[<dynamic>]	no	10	zod/v4/locales/lt.js	87@7121:25 90@7123:24 91@7124:24 91@7124:40 145@7176:38 145@7176:142 158@7182:36 166@7189:36 175@7197:394 195@7208:36
+zod	[<dynamic>]	no	9	zod/v4/locales/lt.js	87@7121:25 90@7123:24 91@7124:24 145@7176:38 145@7176:142 158@7182:36 166@7189:36 175@7197:394 195@7208:36
 zod	[<dynamic>]	no	4	zod/v4/locales/mk.js	11@7232:19 55@7275:38 55@7275:142 84@7290:1021
 zod	[<dynamic>]	no	4	zod/v4/locales/ms.js	11@7323:19 54@7365:38 54@7365:142 83@7380:413
 zod	[<dynamic>]	no	4	zod/v4/locales/ne.js	11@7413:19 53@7454:38 53@7454:142 78@7469:1010
