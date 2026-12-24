@@ -71,18 +71,29 @@ pub(super) fn inline_each(
         }));
     }
     let gate = if keyed_use { Gate::Keyed } else { Gate::Local };
+    let receiver = ctx.fill.as_ref().is_some_and(|fill| fill.local_ids);
+    let capture = if receiver {
+        local_ids::push_key(&mut ctx.slot_keys, &key, body, keyed_use, *span)
+    } else {
+        None
+    };
     let body = ctx.in_arm(tag, 0, gate, |ctx| inline_nodes(body, subst, ctx));
+    if receiver {
+        ctx.slot_keys.pop();
+    }
     if can_own {
         index = ctx.row.take().and_then(|row| row.index);
     }
     ctx.tabs = tabs;
+    let mut body = body?;
+    local_ids::bind_key(&mut body, capture);
     out.push(Node::Each {
         tag,
         var: var.clone(),
         index,
         list,
         key,
-        body: body?,
+        body,
         span: *span,
     });
     Ok(())
@@ -187,8 +198,14 @@ pub fn inlines_shared_calls(file: &File) -> bool {
 
 /// The slot components that pass [`parts_fill`].
 fn parted_slots(file: &File) -> BTreeSet<&str> {
+    split_slots(file, true)
+}
+
+/// A private target needs a separate owner at each repetition. Requests
+/// also need an owner inside a conditional arm, even if it mounts once.
+pub(crate) fn split_slots(file: &File, include_conditions: bool) -> BTreeSet<&str> {
     use_node::slot_components(file, |view, parted| {
-        parts_fill(view, false, parted, &mut false)
+        parts_fill(view, false, parted, &mut false, include_conditions)
     })
 }
 
@@ -199,20 +216,27 @@ fn parts_fill(
     in_region: bool,
     parted: &BTreeSet<&str>,
     mounted: &mut bool,
+    include_conditions: bool,
 ) -> bool {
     nodes.iter().any(|node| {
         let region = match node {
             Node::Children { .. } | Node::Slot { .. } => {
                 return std::mem::replace(mounted, true) || in_region
             }
-            Node::When { .. } | Node::Each { .. } | Node::Match { .. } | Node::MatchArms { .. } => {
-                true
-            }
+            Node::Each { .. } => true,
+            Node::When { .. } | Node::Match { .. } | Node::MatchArms { .. } => include_conditions,
             Node::Use { name, .. } => parted.contains(name.as_str()),
             _ => false,
         };
-        node.child_lists()
-            .any(|list| parts_fill(list, in_region || region, parted, mounted))
+        node.child_lists().any(|list| {
+            parts_fill(
+                list,
+                in_region || region,
+                parted,
+                mounted,
+                include_conditions,
+            )
+        })
     })
 }
 

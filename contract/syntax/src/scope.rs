@@ -453,7 +453,7 @@ struct Rewriter<'a> {
     seen: Option<&'a mut Seen>,
     defaults: Option<&'a calls::Defaults>,
     command: Option<&'a mut dyn FnMut(&str)>,
-    targets: Option<local_ids::Targets>,
+    targets: Option<local_ids::Targets<'a>>,
 }
 
 /// The written types no declaration can be (`types` reads them first).
@@ -1016,7 +1016,7 @@ impl<'a> Rewriter<'a> {
                         *tag = to.to_owned();
                     }
                     self.exprs(positional)?;
-                    self.element_attrs(tag == "canvas", attrs)?;
+                    self.element_attrs(Some(tag), attrs)?;
                     self.nodes(children)?;
                 }
                 Node::Use {
@@ -1031,7 +1031,7 @@ impl<'a> Rewriter<'a> {
                     for arg in args.iter_mut() {
                         self.expr(&mut arg.value)?;
                     }
-                    self.nodes(children)?;
+                    self.region_nodes(Some(name), children)?;
                 }
                 Node::Children { .. } => {}
                 Node::When {
@@ -1055,14 +1055,7 @@ impl<'a> Rewriter<'a> {
                     self.expr(list)?;
                     let mark = self.bind(std::iter::once(var.clone()).chain(index.clone()));
                     self.expr(key)?;
-                    let outer = self
-                        .targets
-                        .as_mut()
-                        .map(|t| std::mem::replace(&mut t.in_row, true));
-                    self.nodes(body)?;
-                    if let (Some(t), Some(row)) = (&mut self.targets, outer) {
-                        t.in_row = row;
-                    }
+                    self.region_nodes(None, body)?;
                     self.unbind(mark);
                 }
                 Node::Match {
@@ -1131,20 +1124,25 @@ impl<'a> Rewriter<'a> {
     }
 
     fn attrs(&mut self, attrs: &mut [Attr]) -> R {
-        self.element_attrs(false, attrs)
+        self.element_attrs(None, attrs)
     }
 
     /// `canvas` owns `surface` (lower/src/lib.rs): only there is a
     /// `surface=name(args)` head the drawing module's; on any other element
     /// or component argument it is a call like any other.
-    fn element_attrs(&mut self, canvas: bool, attrs: &mut [Attr]) -> R {
+    fn element_attrs(&mut self, tag: Option<&str>, attrs: &mut [Attr]) -> R {
         for a in attrs {
             let name = a
                 .name
                 .strip_prefix(crate::normalize_vnext::WIDTH_PREFIX)
                 .unwrap_or(&a.name);
             match name {
-                "id" if self.targets.is_some() && self.private_target(&a.value, true)? => continue,
+                "id" if tag.is_some()
+                    && self.targets.is_some()
+                    && self.private_target(&a.value, true)? =>
+                {
+                    continue
+                }
                 "class" => self.class(&mut a.value)?,
                 STYLE_LIST_ATTR => {
                     self.style_list(&mut a.value)?;
@@ -1155,7 +1153,7 @@ impl<'a> Rewriter<'a> {
                 "animation-timeline" | "animationTimeline" => self.timeline(&mut a.value)?,
                 // `surface=name(args)`: the name is the drawing module's, not
                 // a function (types/checks.rs); only its arguments are Contract.
-                "surface" if canvas => {
+                "surface" if tag == Some("canvas") => {
                     if let Expr::Call(_, args, _) = &mut a.value {
                         self.exprs(args)?;
                         continue;

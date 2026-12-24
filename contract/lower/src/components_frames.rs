@@ -142,6 +142,9 @@ pub(crate) fn framed_candidate<'a>(
                     return Err("placed-or-ambient-attr");
                 }
             }
+            Node::Use { children, .. } if Node::has_local_id_calls(children) => {
+                return Err("slot-local-id")
+            }
             Node::Use { .. } | Node::Children { .. } | Node::WithStyle { .. } => {
                 saw_framed_feature = true;
             }

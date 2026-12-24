@@ -800,6 +800,26 @@ component App:
 component HomePage:"#,
     );
     lower_with_census(&routed, None, crate::ComponentTier::Frames, false);
+    let tools = format!(
+        r#"{source}
+preview "Entry":
+  for row in ["a", "b"] key=row:
+    Entry(title="Front")
+assert Entry(title="Front"):
+  expect title === "Front"
+"#
+    );
+    lower_with_census(&tools, None, crate::ComponentTier::Frames, false);
+    let placeholders = routed.replace(
+        "routes nav:\n  home \"/\" HomePage",
+        r#"routes nav pending=HomePage:
+  home "/" split HomePage width=240 minWidth=600 empty=HomePage:
+    child "/c" Detail
+component Detail:
+  view:
+    text "Detail""#,
+    );
+    lower_with_census(&placeholders, None, crate::ComponentTier::Frames, false);
     for (from, to, hint) in [
         ("localId(\"field\")", "localId(title)", "literal"),
         ("localId(\"field\")", "localId(\"\")", "nonempty"),
@@ -813,6 +833,29 @@ component HomePage:"#,
             "input id=fieldID",
             "for key in [1, 2] key=key:\n        input id=fieldID",
             "loop",
+        ),
+        (
+            "input id=fieldID aria-label=title\n      button \"Edit\" press=edit",
+            r#"Frame():
+        input id=fieldID aria-label=title
+component Frame:
+  slot
+  view:
+    column:
+      children
+      children"#,
+            "slot",
+        ),
+        (
+            "input id=fieldID aria-label=title\n      button \"Edit\" press=edit",
+            r#"Frame():
+        @body(id=fieldID):
+          input aria-label=title
+component Frame(@body: view):
+  view:
+    column:
+      @body"#,
+            "private",
         ),
         ("button \"Edit\"", "button \"Edit\" id=fieldID", "once"),
         (
@@ -833,4 +876,36 @@ component HomePage:"#,
             "{error:?}"
         );
     }
+}
+
+#[test]
+fn local_id_keeps_list_row_roots() {
+    let source = r#"component App:
+  state marked = ""
+  action move(item: string, before: string?):
+    marked = item
+  action remove(id: string):
+    marked = id
+  view:
+    column:
+      list virtualized=true height=200:
+        for x in ["a", "b"] key=x:
+          column:
+            Entry(title=x)
+      list id="tiles" display="grid" grid-template-columns="100px 100px" reorderdrop=move:
+        for x in ["a", "b"] key=x:
+          column width=100 height=100 reorderFor="tiles":
+            Entry(title=x)
+      list flex=1:
+        for x in ["a", "b"] key=x:
+          row delete=remove(x):
+            Entry(title=x)
+
+component Entry(title: string):
+  derive fieldID = localId("field")
+  view:
+    input id=fieldID aria-label=title
+"#;
+    let (plan, _) = lower_with_census(source, None, crate::ComponentTier::Frames, false);
+    assert!(plan.strings.iter().any(|s| s == "exact-swipe-delete"));
 }

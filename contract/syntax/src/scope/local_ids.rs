@@ -2,8 +2,6 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-const PATH: &str = "@mount";
-
 fn error(span: Span, message: impl Into<String>) -> SyntaxError {
     SyntaxError {
         id: "syntax-local-id",
@@ -12,13 +10,24 @@ fn error(span: Span, message: impl Into<String>) -> SyntaxError {
     }
 }
 
-#[derive(Default)]
-pub(super) struct Targets {
+pub(super) struct Targets<'a> {
     ids: BTreeMap<String, (Span, bool)>,
-    pub(super) in_row: bool,
+    slots: &'a BTreeSet<String>,
+    repeated: bool,
 }
 
 impl Rewriter<'_> {
+    pub(super) fn region_nodes(&mut self, slot: Option<&str>, nodes: &mut [Node]) -> R {
+        let Some(targets) = &mut self.targets else {
+            return self.nodes(nodes);
+        };
+        let outer = targets.repeated;
+        targets.repeated |= slot.is_none_or(|name| targets.slots.contains(name));
+        self.nodes(nodes)?;
+        self.targets.as_mut().unwrap().repeated = outer;
+        Ok(())
+    }
+
     pub(super) fn private_target(
         &mut self,
         expr: &Expr,
@@ -36,8 +45,8 @@ impl Rewriter<'_> {
         if self.bound.get(name) != Some(&1) {
             return Ok(false);
         }
-        if declare && targets.in_row {
-            return Err(error(*span, "A localId needs one element per instance. Declare it inside a component called from the loop."));
+        if declare && targets.repeated {
+            return Err(error(*span, "A localId needs one element per instance. Declare it in a component inside the loop or repeated slot."));
         }
         if declare && std::mem::replace(seen, true) {
             return Err(error(*span, format!("A localId target appears once. Give the other element its own derive and id instead of `id={name}`.")));
@@ -52,7 +61,7 @@ fn path(root: bool, at: Span, suffix: String) -> Expr {
     } else {
         Expr::Template(
             vec![
-                TemplatePart::Expr(Expr::Ident(PATH.into(), at)),
+                TemplatePart::Expr(Expr::Ident(LOCAL_ID_PATH.into(), at)),
                 TemplatePart::Text(suffix),
             ],
             at,
@@ -65,9 +74,11 @@ pub(crate) fn expand(file: &mut File) -> R {
         return Ok(());
     }
     let mut needed = BTreeSet::new();
-    for (i, c) in file.components.iter_mut().enumerate() {
+    let repeated = std::cell::OnceCell::new();
+    for i in 0..file.components.len() {
+        let c = &mut file.components[i];
         let mut names = BTreeSet::new();
-        let mut targets = Targets::default();
+        let mut ids = BTreeMap::new();
         for d in &mut c.derives {
             let Expr::Call(name, args, at) = &d.expr else {
                 continue;
@@ -87,7 +98,7 @@ pub(crate) fn expand(file: &mut File) -> R {
             if !names.insert(key.clone()) {
                 return Err(error(*at, format!("Declare `localId({key:?})` once in this component. Use a different name for each target.")));
             }
-            targets.ids.insert(d.name.clone(), (*at, false));
+            ids.insert(d.name.clone(), (*at, false));
             d.expr = path(i == 0, *at, format!(":f{}", names.len()));
         }
         if names.is_empty() {
@@ -95,7 +106,18 @@ pub(crate) fn expand(file: &mut File) -> R {
         }
         let scope = Scope::default();
         let mut check = Rewriter::new(&scope, None);
-        check.targets = Some(targets);
+        let slots = repeated.get_or_init(|| {
+            crate::inline::split_slots(file, false)
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        });
+        check.targets = Some(Targets {
+            ids,
+            slots,
+            repeated: false,
+        });
+        let c = &mut file.components[i];
         check.component(c, true, None, &c.name.clone())?;
         for (name, (at, seen)) in check.targets.unwrap().ids {
             if !seen {
@@ -138,12 +160,28 @@ pub(crate) fn expand(file: &mut File) -> R {
         }
         if i != 0 {
             c.props.push(Param {
-                name: PATH.into(),
+                name: LOCAL_ID_PATH.into(),
                 ty: Some(TypeExpr::Named("string".into(), c.span)),
                 span: c.span,
             });
         }
         calls(&mut c.view, &needed, i == 0, &mut 0, &mut Vec::new());
+    }
+    if let Some(syntax) = file.names.vnext.as_deref_mut() {
+        needed.remove(&file.components[0].name);
+        for preview in &mut syntax.previews {
+            calls(&mut preview.body, &needed, true, &mut 0, &mut Vec::new());
+        }
+        for scenario in &mut syntax.assert_scenarios {
+            if needed.contains(&scenario.component) {
+                scenario.args.push(Attr {
+                    name: LOCAL_ID_PATH.into(),
+                    value: path(true, scenario.span, String::new()),
+                    span: scenario.span,
+                    written: false,
+                });
+            }
+        }
     }
     Ok(())
 }
@@ -162,24 +200,11 @@ fn calls(
         } = node
         {
             let before = *site;
-            let name = format!("@row{}", keys.len());
-            let value = Expr::Call(LOCAL_ID_KEY.into(), vec![key.clone()], *span);
-            // A keyed call must remain the sole node in its region. A loop
-            // captures its key before inner bindings can shadow the row.
-            keys.push(if keyed_call {
-                value.clone()
-            } else {
-                Expr::Ident(name.clone(), *span)
-            });
+            let capture = push_key(keys, key, body, keyed_call, *span);
             calls(body, needed, root, site, keys);
             keys.pop();
-            if *site != before && !keyed_call {
-                *body = vec![Node::Let {
-                    name,
-                    value,
-                    body: std::mem::take(body),
-                    span: *span,
-                }];
+            if *site != before {
+                bind_key(body, capture);
             }
             continue;
         }
@@ -189,18 +214,10 @@ fn calls(
         {
             if needed.contains(name) {
                 *site += 1;
-                let mut value = path(root, *span, format!(":u{site}"));
-                if !keys.is_empty() {
-                    let mut parts = vec![TemplatePart::Expr(value)];
-                    for key in keys.iter() {
-                        parts.push(TemplatePart::Text(":k".into()));
-                        parts.push(TemplatePart::Expr(key.clone()));
-                    }
-                    value = Expr::Template(parts, *span);
-                }
+                let value = path(root, *span, format!(":u{site}"));
                 args.push(Attr {
-                    name: PATH.into(),
-                    value,
+                    name: LOCAL_ID_PATH.into(),
+                    value: keyed(value, keys, *span),
                     span: *span,
                     written: false,
                 });
@@ -208,6 +225,96 @@ fn calls(
         }
         for children in node.child_lists_mut() {
             calls(children, needed, root, site, keys);
+        }
+    }
+}
+
+// Keep the direct row element visible to collection and swipe lowering.
+// Only a name shadowed on the way to a target needs a separate binding.
+pub(crate) fn push_key(
+    keys: &mut Vec<Expr>,
+    key: &Expr,
+    body: &[Node],
+    keyed_call: bool,
+    span: Span,
+) -> Option<Binding> {
+    let value = Expr::Call(LOCAL_ID_KEY.into(), vec![key.clone()], span);
+    let shadowed = !keyed_call
+        && Node::walk(body).any(|n| {
+            n.scoped_child_lists().any(|(_, binds)| {
+                !binds.is_empty()
+                    && key
+                        .walk()
+                        .any(|e| matches!(e, Expr::Ident(id, _) if binds.contains(id)))
+            })
+        });
+    if shadowed {
+        let name = format!("@row{}", keys.len());
+        keys.push(Expr::Ident(name.clone(), span));
+        Some(Binding {
+            name,
+            expr: value,
+            span,
+        })
+    } else {
+        keys.push(value);
+        None
+    }
+}
+
+pub(crate) fn bind_key(body: &mut Vec<Node>, capture: Option<Binding>) {
+    if let Some(Binding { name, expr, span }) = capture {
+        let body = match body.as_mut_slice() {
+            [Node::Element { children, .. }] => children,
+            _ => body,
+        };
+        *body = vec![Node::Let {
+            name,
+            value: expr,
+            body: std::mem::take(body),
+            span,
+        }];
+    }
+}
+
+fn keyed(value: Expr, keys: &[Expr], span: Span) -> Expr {
+    if keys.is_empty() {
+        return value;
+    }
+    let mut parts = vec![TemplatePart::Expr(value)];
+    for key in keys {
+        parts.push(TemplatePart::Text(":k".into()));
+        parts.push(TemplatePart::Expr(key.clone()));
+    }
+    Expr::Template(parts, span)
+}
+
+impl Node {
+    /// An editor supplied through a slot needs the receiver's yield site and row keys.
+    pub fn has_local_id_calls(nodes: &[Node]) -> bool {
+        Node::walk(nodes).any(|n| {
+            matches!(n, Node::Use { args, .. }
+            if args.iter().any(|a| a.name == LOCAL_ID_PATH))
+        })
+    }
+}
+
+pub(crate) fn qualify_fill(nodes: &mut [Node], site: usize, keys: &[Expr]) {
+    for node in nodes {
+        if let Node::Use { args, span, .. } = node {
+            if let Some(path) = args.iter_mut().find(|a| a.name == LOCAL_ID_PATH) {
+                let value = Expr::Template(
+                    vec![
+                        TemplatePart::Expr(path.value.clone()),
+                        TemplatePart::Text(format!(":s{site}")),
+                    ],
+                    *span,
+                );
+                path.value = keyed(value, keys, *span);
+            }
+        }
+        for children in node.child_lists_mut() {
+            qualify_fill(children, site, keys);
         }
     }
 }

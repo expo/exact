@@ -342,3 +342,54 @@ component Entry(tag: string, remove: action()):
         [HostCommand::Focus(host.node("a"))]
     );
 }
+
+#[test]
+fn local_id_follows_each_slot_yield() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      Pair(tag="front"):
+        Entry()
+      Pair(tag="back"):
+        Entry()
+
+component Pair(tag: string):
+  slot
+  view:
+    column testId=tag:
+      for row in ["a", "b"] key=row:
+        for row in [1] key=row:
+          children
+          children
+
+component Entry:
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  view:
+    column:
+      input id=fieldID aria-label="Same"
+      button "Edit" press=edit
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    host.apply(&Op::Present);
+    for name in ["front", "back"] {
+        let pair = host.node(name);
+        let entries = host.scene.item(pair).unwrap().children.clone();
+        assert_eq!(entries.len(), 4);
+        for entry in entries {
+            let controls = &host.scene.item(entry).unwrap().children;
+            let (field, edit) = (controls[0], controls[1]);
+            host.apply(&Op::PressNode(edit));
+            assert_eq!(
+                host.engine.take_host_commands(),
+                [HostCommand::Focus(field)]
+            );
+        }
+    }
+}
