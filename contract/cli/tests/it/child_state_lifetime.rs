@@ -1,5 +1,9 @@
-//! Child state lives with its row, arm or root instance. A child with a
-//! task keeps its state at the root so its timer can update it (LLP 1191 S4b).
+//! Child state lives with its row, arm or root instance. An inlined task
+//! needs root state. A keyed child runs its tasks in its own frame.
+
+mod keyed;
+mod mutations;
+mod task_schedule;
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{
@@ -44,6 +48,10 @@ impl DataSource for Items {
 
 fn boot(src: &str) -> Runner<Items> {
     let plan = contract::compile(src).unwrap_or_else(|e| panic!("{e:?}"));
+    boot_plan(plan)
+}
+
+fn boot_plan(plan: exact_plan::Plan) -> Runner<Items> {
     Runner::boot(
         plan,
         Items,
@@ -1414,223 +1422,4 @@ component Clock(onTick: action):
     let mut r = boot(&valid);
     r.advance_timed(1_000.0);
     assert_eq!(text(&r, "count"), "1");
-}
-
-#[test]
-fn a_childs_task_keeps_its_schedule_literals() {
-    let source = r#"component App:
-  view:
-    Clock(idle=5)
-component Clock(idle: number):
-  state n = 0
-  action tick:
-    n = n + 1
-  task refresh mount:
-    after(500, tick, wait=idle)
-  view:
-    text(n.toString())
-"#;
-    contract::compile(source).unwrap();
-    for (schedule, id) in [
-        ("after(500, tick, tolerance=idle)", "lower-timer-wait"),
-        ("every(idle, tick)", "lower-timer-literal"),
-        ("after(idle, tick)", "lower-timer-computed"),
-    ] {
-        let invalid = source.replace("after(500, tick, wait=idle)", schedule);
-        let error = contract::compile(&invalid).expect_err(schedule);
-        assert_eq!(error.id, id, "{error}");
-    }
-}
-
-#[test]
-fn a_childs_task_reads_the_gate_key_delay_and_live_props_of_its_use() {
-    let mut r = boot(
-        r#"component App:
-  state amount = 3
-  action tick:
-    amount = 9
-  view:
-    Clock(step=amount)
-component Clock(step: number):
-  state delay = 100
-  state n = 0
-  action tick:
-    n = n + step
-  action restart:
-    delay = delay + 100
-  task refresh when n == 0 key=delay:
-    after(delay, tick)
-  view:
-    text(n.toString(), testId="clock", press=restart, role="button")
-"#,
-    );
-    r.advance_timed(50.0);
-    press(&mut r, "clock").unwrap();
-    r.act("tick", vec![]).unwrap();
-    assert_eq!(r.timer_due_ms(), Some(250.0));
-    r.advance_timed(250.0);
-    assert_eq!(text(&r, "clock"), "9");
-    press(&mut r, "clock").unwrap();
-    assert_eq!(r.timer_due_ms(), None);
-}
-
-#[test]
-fn a_childs_task_cannot_run_outside_its_owner() {
-    for site in [
-        "component App\n  view\n    for row in [1, 2] key=row\n      Clock()",
-        "component App\n  view\n    match some(1)\n      case some(n)\n        Clock()\n      case none\n        text \"none\"",
-        "component App\n  view\n    main navigationKey=\"tabs\"\n      column role=\"tabpanel\"\n        Clock()",
-        "routes nav\n  home \"/\" Clock\ncomponent App\n  view\n    main\n      outlet",
-    ] {
-        let src = format!("{site}\ncomponent Clock\n  state n = 0\n  action tick\n    n = n + 1\n  task refresh mount\n    every(1000, tick)\n  view\n    text n.toString()\n");
-        let err = contract::compile(&src).unwrap_err();
-        assert_eq!(err.id, "syntax-child-request-place", "{site}: {err}");
-    }
-}
-
-const EDITOR: &str = r#"type Reply = { ok: bool }
-api store:
-  url "https://example.invalid"
-  source save(title: string) -> Reply:
-    post "/notes"
-    body json
-
-component App:
-  state editing = true
-  action toggle:
-    editing = !editing
-  view:
-    column:
-      button "Edit" press=toggle testId="toggle"
-      if editing:
-        Editor(dismiss=toggle)
-
-component Editor(dismiss: action):
-  state title = ""
-  mutation saved as shape Reply then done
-    on failed(e):
-      title = "retry"
-  action done:
-    if match saved { case some(v) => v.ok, case none => false }:
-      dismiss()
-  action save:
-    send saved = store.save(title)
-  view:
-    column:
-      input bind=title aria-label="Title"
-      button "Save" disabled=pending(saved) press=save testId="save"
-      text `${title}|${pending(saved)}|${failed(saved)}|${match saved { case some(v) => v.ok, case none => false }}` testId="status"
-"#;
-
-#[test]
-fn closing_the_editor_detaches_the_save_until_its_own_reply() {
-    let reply = |ok| {
-        Outcome::Response(Response {
-            status: if ok { 200 } else { 500 },
-            headers: vec![],
-            body: br#"{"ok":true}"#.to_vec(),
-        })
-    };
-    for a_succeeds in [true, false] {
-        let mut r = boot(EDITOR);
-        let save = |r: &mut Runner<Items>| {
-            press(r, "save").unwrap();
-            assert_eq!(text(r, "status"), "|true|false|false");
-            let requests = r.take_requests();
-            assert_eq!(requests.len(), 1);
-            requests[0].ticket
-        };
-        let a = save(&mut r);
-        press(&mut r, "toggle").unwrap();
-        assert!(texts(&r, "status").is_empty());
-        press(&mut r, "toggle").unwrap();
-        assert_eq!(text(&r, "status"), "|false|false|false");
-        let b = save(&mut r);
-        assert!(r.holds(a) && r.holds(b));
-        assert_eq!(r.fulfill(a, reply(a_succeeds)).unwrap(), Some(()));
-        assert!(r.holds(b));
-        assert_eq!(text(&r, "status"), "|true|false|false");
-        assert_eq!(r.fulfill(b, reply(!a_succeeds)).unwrap(), Some(()));
-        if a_succeeds {
-            assert_eq!(text(&r, "status"), "retry|false|true|false");
-            press(&mut r, "toggle").unwrap();
-        } else {
-            assert!(texts(&r, "status").is_empty());
-        }
-        press(&mut r, "toggle").unwrap();
-        assert_eq!(text(&r, "status"), "|false|false|false");
-        assert!(r.take_requests().is_empty());
-    }
-}
-
-#[test]
-fn a_lifted_child_timer_cannot_send_an_arm_owned_mutation() {
-    let source = EDITOR.replace(
-        "  action save:",
-        "  task later mount:\n    after(1, save)\n  action save:",
-    );
-    let err = contract::compile(&source).expect_err("timer has no editor frame");
-    assert_eq!(err.id, "syntax-child-request-state", "{err}");
-    assert!(err.message.contains("saved"));
-}
-
-fn editor_panel(body: &str, plain_uses: usize) -> String {
-    let plain = "      Panel(show=true):\n        text(\"other\")\n".repeat(plain_uses);
-    format!(
-        r#"type P = {{ n: number }}
-component App:
-  state editing = true
-  state open = true
-  action flip:
-    open = !open
-  view:
-    column:
-      if editing:
-        Panel(show=open):
-          Editor()
-{plain}
-component Panel(show: bool):
-  slot
-  view:
-    column:
-      {body}
-component Editor:
-  mutation saved as shape P[]
-  action save:
-    send saved = wait()
-  view:
-    column:
-      button("Save", press=save, testId="save")
-      text(`${{pending(saved)}}`, testId="pending")
-"#
-    )
-}
-
-#[test]
-fn a_mutation_only_fill_follows_the_panels_inner_condition() {
-    let mut r = boot(&editor_panel("if show:\n        children", 2));
-    press(&mut r, "save").unwrap();
-    let a = r.take_requests()[0].ticket;
-    assert_eq!(text(&r, "pending"), "true");
-    r.act("flip", vec![]).unwrap();
-    assert!(texts(&r, "pending").is_empty());
-    r.act("flip", vec![]).unwrap();
-    assert!(r.holds(a));
-    assert_eq!(text(&r, "pending"), "false");
-    assert_eq!(r.plan().component_uses.len(), 2, "plain panels stay shared");
-}
-
-#[test]
-fn a_mutation_only_fill_gets_a_slot_per_yield() {
-    let mut r = boot(&editor_panel("children\n      children", 2));
-    press(&mut r, "save").unwrap();
-    assert_eq!(texts(&r, "pending"), ["true", "false"]);
-}
-
-#[test]
-fn a_mutation_only_fill_in_a_row_is_refused_even_when_checking_shared_panels() {
-    // Eight uses allow the type checker to keep a shared panel.
-    let rows = editor_panel("for n in [1, 2] key=n:\n        children", 7);
-    let err = contract::compile(&rows).err().expect("a mutation in a row");
-    assert_eq!(err.id, "syntax-child-request-place", "{err}");
 }
