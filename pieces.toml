@@ -47,6 +47,7 @@ grow = [
   [126, "Validate finite route domains and match their slugs, literal neighbors and retired redirects."],
   [9, "Keep literal path reservations opt-in for dynamic routes."],
   [32, "Check literal reservations in the compiler and route table and omit a shadowed ancestor on cold entry (LLP 1212 D1)."],
+  [4, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
 ]
 
 [[piece]]
@@ -1582,6 +1583,7 @@ grow = [
   [60, "After a list refresh, a sheet can return VoiceOver to the current control or the list heading for a deleted item while preserving keyboard focus and text selection."],
   [7, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
   [21, "An iOS file input keeps its selection and cancellation across redraws and prevents a reused button from receiving a late reply or copy error."],
+  [62, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
 ]
 
 [[piece]]
@@ -2480,6 +2482,7 @@ grow = [
   [97, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
   [34, "Windows follows component calls and slot fills to find a reachable shortcut button and preserves the first change a screen reader needs to report."],
   [15, "Move blocks out of four engine and Android files near the limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
+  [44, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
 ]
 
 [[piece]]
@@ -5111,6 +5114,7 @@ grow = [
   [1, "iOS apps can keep a live heading beside Back and show accessible menu sections with symbols and subtitles while macOS omits the UIKit presenter."],
   [155, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
   [137, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
+  [166, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
 ]
 
 [[piece]]
