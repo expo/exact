@@ -7,3 +7,4 @@ pub const VIDEO: &str = "video";
 pub const START_VIDEO: &str = "startVideoRecording";
 pub const STOP_VIDEO: &str = "stopVideoRecording";
 pub const MUTE_VIDEO: &str = "setVideoRecordingMuted";
+pub const VIDEO_CALLS: &[&str] = &[START_VIDEO, STOP_VIDEO, MUTE_VIDEO];

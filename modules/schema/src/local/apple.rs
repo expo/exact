@@ -213,10 +213,7 @@ pub fn apple_provider(
             media_schema(),
             &[
                 (media::AUDIO, &[media::START, media::STOP]),
-                (
-                    media::VIDEO,
-                    &[media::START_VIDEO, media::STOP_VIDEO, media::MUTE_VIDEO],
-                ),
+                (media::VIDEO, media::VIDEO_CALLS),
             ],
             include_bytes!("../../../registry/declarations/media.json"),
         )?;

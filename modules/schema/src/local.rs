@@ -642,6 +642,18 @@ pub fn app_owned(id: &str) -> bool {
     provider_interface(id).starts_with("local/")
 }
 
+pub fn standalone_ios_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (&str, &str)> {
+    plan.modules.iter().filter_map(|call| {
+        let package = provider_interface(plan.str(call.package));
+        let name = plan.str(call.declared);
+        match package {
+            browser::PACKAGE_ID => Some((package, name)),
+            media::PACKAGE_ID if media::VIDEO_CALLS.contains(&name) => Some((package, name)),
+            _ => None,
+        }
+    })
+}
+
 pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
     let ios = target == "ios";
     for m in &mut file.modules {
@@ -654,11 +666,7 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
         };
         let linked = match (m.package.as_str(), slice, m.declared.as_str()) {
             (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP) => ios,
-            (
-                media::PACKAGE_ID,
-                media::VIDEO,
-                media::START_VIDEO | media::STOP_VIDEO | media::MUTE_VIDEO,
-            ) => ios,
+            (media::PACKAGE_ID, media::VIDEO, name) => ios && media::VIDEO_CALLS.contains(&name),
             (browser::PACKAGE_ID, browser::CORE, browser::OPEN) => {
                 matches!(target, "ios" | "macos" | "android")
             }

@@ -354,25 +354,14 @@ pub fn check_ios_plan(
     if !standalone {
         check(exact_apple_stamp::classify::unlinked_wakelock(plan));
         check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
-        use exact_module_schema::local::{browser, media, provider_interface};
-        for call in &plan.modules {
-            let package = provider_interface(plan.str(call.package));
-            let name = plan.str(call.declared);
-            if package == browser::PACKAGE_ID
-                || (package == media::PACKAGE_ID
-                    && matches!(
-                        name,
-                        media::START_VIDEO | media::STOP_VIDEO | media::MUTE_VIDEO
-                    ))
-            {
-                refusals.push(app_error(
-                    Some("modules.send".into()),
-                    format!("{name} from {package} requires a standalone UIKit app"),
-                    Some(format!(
-                        "Use {name} without collections, Canvas drawers or worlds."
-                    )),
-                ));
-            }
+        for (package, name) in exact_module_schema::local::standalone_ios_calls(plan) {
+            refusals.push(app_error(
+                Some("modules.send".into()),
+                format!("{name} from {package} requires a standalone UIKit app"),
+                Some(format!(
+                    "Use {name} without collections, Canvas drawers or worlds."
+                )),
+            ));
         }
     }
     if let Err(message) = audio(plan, &manifest.json, standalone) {
