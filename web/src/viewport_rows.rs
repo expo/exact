@@ -469,7 +469,16 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     if projected || scalar_resize {
         crate::expr::Helper::Equal.require(plan);
     }
+    // A resize can queue its frame before scroll events on the outgoing layout.
+    // Deliver those coalesced offsets while their nodes still own the events.
+    let scroll = resize
+        && plan
+            .handlers
+            .iter()
+            .any(|h| h.event == exact_plan::EventKind::Scroll);
+    runtime.push_if(scroll, "let beforeResize;function scrollFrame(send){if(platformFrame===null)requestAnimationFrame(send);else(beforeResize??=[]).push(send)}");
     runtime.push_str(PLATFORM_SAMPLE_START);
+    runtime.push_if(scroll, "if(beforeResize){const batch=beforeResize;beforeResize=null;for(const send of batch)send()}");
     if projected {
         runtime.push_if(plan.facts.development, PLATFORM_SAMPLE_COUNT);
         runtime.push_str("const facts=platformMeasure();if(!first&&equal(facts,platformFacts)");

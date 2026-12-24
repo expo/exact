@@ -923,6 +923,10 @@ pub(crate) fn script(
         census.list_windows.measured_end,
     );
     row_hooks.window_scroll = census.list_windows.scroll;
+    let viewport = plan.viewport_reads();
+    if delivery && platform && (viewport.reads("width") || viewport.reads("height")) {
+        row_hooks.scroll_frame = "scrollFrame";
+    }
     row_hooks.window_margin = (census.list_windows.edge_margin, census.list_windows.margin);
     row_hooks.contained_reach =
         !row_hooks.window_reach || crate::list_window::unwindowed_reach(plan);

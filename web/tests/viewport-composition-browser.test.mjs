@@ -45,6 +45,35 @@ test('a routed TypeScript read follows a viewport declared after it', async () =
   }, {'app.ts': appTs});
 }, 30000);
 
+test('a resize keeps the final scroll before removing the pane', async () => {
+  await publications(`type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  state offset = 0
+  action moved(x: number, y: number):
+    offset = y
+  view:
+    column:
+      if viewport.width >= 640:
+        scroll id="pane" height=100 scrollTop=offset scroll=moved:
+          box height=500 flex-shrink=0
+      else:
+        text "Narrow" id="narrow"
+`, {}, async (page, url) => {
+    const wide = {width:800, height:600};
+    await page.setViewportSize(wide);
+    await page.goto(url);
+    const pane = page.locator('#pane');
+    await pane.waitFor();
+    // Queue both observations before the browser runs the resize frame.
+    await pane.evaluate(node => addEventListener('resize', () => node.scrollTop = 75, {once:true}));
+    await page.setViewportSize({width:480, height:600});
+    await page.locator('#narrow').waitFor();
+    await page.setViewportSize(wide);
+    expect(await pane.evaluate(node => node.scrollTop)).toBe(75);
+  });
+}, 30000);
+
 test('world and platform observations stay mounted alongside a declared fetch', async () => {
   await publications(fixture('world'), {worlds:{world:'exact-game-vector-swarm'}}, async (page, url) => {
     const requests = [];
