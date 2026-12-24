@@ -304,9 +304,6 @@ pub fn check_ios_plan(
         )]
     })?;
     let mut refusals = Vec::new();
-    if let Err(message) = build::share_target::check(&manifest.json, plan, is_origin) {
-        refusals.push(app_error(Some("share_target".into()), message, None));
-    }
     if let Err(message) = fresh_entry(plan, &manifest.json) {
         refusals.push(app_error(
             Some("start_url".into()),
@@ -332,6 +329,9 @@ pub fn check_ios_plan(
         .is_some_and(|worlds| !worlds.is_empty());
     let canvas = !has_world && selection::app_drawers_requested(plan, app_dir, false);
     let standalone = !is_origin && !canvas && !has_world;
+    if let Err(message) = build::share_target::check(&manifest.json, plan, standalone) {
+        refusals.push(app_error(Some("share_target".into()), message, None));
+    }
     if let Err(message) = manifest.admit_data_actor(standalone, true) {
         refusals.push(app_error(Some("dataActor".into()), message, None));
     }

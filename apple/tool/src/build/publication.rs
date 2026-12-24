@@ -5,12 +5,12 @@ use exact_session_host::{BuildInput, BuildRecord};
 pub(super) fn check_extensions(
     manifest: &serde_json::Value,
     plan: &exact_plan::Plan,
-    shared: bool,
+    standalone: bool,
 ) -> Result<()> {
     reject_if!(manifest.pointer("/widgets/0").is_some() => Failure::check(
         "The iOS builder cannot package a WidgetKit extension (.appex). Remove `widgets` from app.json to build the app alone."
     ));
-    share_target::check(manifest, plan, shared).map_err(Failure::check)
+    share_target::check(manifest, plan, standalone).map_err(Failure::check)
 }
 
 /// Resolve the ID before linking because the Simulator reads its Keychain

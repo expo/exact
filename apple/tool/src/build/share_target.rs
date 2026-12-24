@@ -13,7 +13,7 @@ fn prefix(target: &Value) -> String {
 pub(crate) fn check(
     manifest: &Value,
     plan: &exact_plan::Plan,
-    shared: bool,
+    standalone: bool,
 ) -> std::result::Result<(), String> {
     let_or_return!(Some(target) = manifest.get("share_target") => Ok(()));
     let refuse = |why: &str| {
@@ -22,8 +22,8 @@ pub(crate) fn check(
              Remove `share_target` from app.json to build the app alone."
         )
     };
-    reject_if!(shared || publication::supports_multiple_scenes(plan) =>
-        refuse("a standalone, single-window app with the ordinary scene delegate"));
+    reject_if!(!standalone || publication::supports_multiple_scenes(plan) =>
+        refuse("a standalone, single-window app without collections, Canvas drawers or worlds"));
     let action = target["action"].as_str().unwrap_or_default();
     reject_if!(!action.starts_with('/') || action.starts_with("//") ||
         action.contains(['?', '#', '\\']) || action.chars().any(char::is_control) =>
@@ -89,10 +89,11 @@ pub(super) fn package(
     let plist = bundle.join("Info.plist");
     fs::write(&plist, serde_json::to_vec(&info).unwrap())?;
     run(
-        "plutil",
+        "/usr/bin/plutil",
         &strings(&["-convert", "binary1", &plist.display().to_string()]),
     )?;
     let mut args = swift_link::optimized_module("ExactShare", "5", ctx.sdk, ctx.triple);
+    source_paths(&mut args, ctx.swift_cache_root, ctx.sdk);
     args.extend(strings(&[
         "-application-extension",
         "-emit-executable",
@@ -131,10 +132,13 @@ pub(super) fn signing_inputs(
     app: &Entitlements,
 ) -> Result<BTreeMap<PathBuf, Entitlements>> {
     let mut extensions = BTreeMap::new();
+    let file = out.join("share-entitlements.plist");
     if !app.application_groups.is_empty() {
         let extension = app.share_extension();
-        fs::write(out.join("share-entitlements.plist"), extension.plist(false))?;
+        fs::write(file, extension.plist(false))?;
         extensions.insert(EXTENSION.into(), extension);
+    } else if file.try_exists()? {
+        fs::remove_file(file)?;
     }
     Ok(extensions)
 }

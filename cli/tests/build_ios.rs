@@ -1369,19 +1369,18 @@ fn frame_health_selects_a_standalone_link_only_for_core() {
 fn a_text_share_needs_a_standalone_ios_link_and_a_readable_parameter() {
     let app = TempDir::new().unwrap();
     let dir = app.path();
-    fs::write(
-        dir.join("app.contract"),
-        r#"routes nav:
+    let source = dir.join("app.contract");
+    let original = r#"routes nav:
   home "/"
   share "/share"
   box "/box/:id" render=build pages=["saved"]
   notfound
 component App:
   view:
-    text searchParam(top(nav), "score")
-"#,
-    )
-    .unwrap();
+    main:
+      text searchParam(top(nav), "score")
+"#;
+    fs::write(&source, original).unwrap();
     let mut manifest = serde_json::json!({
         "app": {"id": "org.example.league", "name": "League"},
         "share_target": {"action": "/share", "method": "GET", "params": {"text": "score"}}
@@ -1417,7 +1416,15 @@ component App:
         .unwrap()
         .contains("<string>group.org.example.league.share</string>"));
     refuses("check ios --host-pack pack", "standalone");
-    refuses("check android", "Remove");
+    for host in ["android", "macos", "windows", "linux"] {
+        refuses(&format!("check {host}"), "Remove");
+        refuses(&format!("build {host} --plan"), "Remove");
+    }
+    for profile in ["app-store", "app-drop"] {
+        let release = run(&format!("build ios --release --profile {profile} --plan"));
+        assert_eq!(release.result["state"], "blocked", "{:?}", release.findings);
+        assert_eq!(release.result["profile"], profile);
+    }
     assert!(run("check --strict").findings.is_empty());
     assert!(
         exact_apple_tool::build::resident::Resident::preflight("share", dir)
@@ -1425,6 +1432,24 @@ component App:
             .to_string()
             .contains("share_target")
     );
+    manifest["worlds"] = serde_json::json!({"world": "exact-game-plant-life"});
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    for command in ["check ios", cmd] {
+        refuses(command, "worlds");
+    }
+    manifest.as_object_mut().unwrap().remove("worlds");
+    fs::create_dir(dir.join("data")).unwrap();
+    fs::write(dir.join("data/Cargo.toml"), "").unwrap();
+    fs::write(
+        &source,
+        format!("{original}      canvas surface=rectangle(2) width=12 height=12\n"),
+    )
+    .unwrap();
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    for command in ["check ios", cmd] {
+        refuses(command, "Canvas");
+    }
+    fs::write(source, original).unwrap();
     manifest["share_target"]["params"]["text"] = "unread".into();
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     for command in ["check ios", cmd] {

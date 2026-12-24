@@ -333,15 +333,13 @@ fn build_at(
         haptics = haptics::Patterns::for_plan(app_dir, &manifest.json, &compiled.0)
             .map_err(|e| Failure::finding(e, &["exact", "check", "ios"]))?;
         origin = selected;
+        let standalone = !shared_host
+            && origin.is_none()
+            && selected_canvas.is_none()
+            && app_worlds.is_empty()
+            && !selection::app_drawers_requested(&compiled.0, app_dir, compile_only);
         manifest
-            .admit_data_actor(
-                resident.is_none()
-                    && !own.is_shared_host()
-                    && selected_canvas.is_none()
-                    && app_worlds.is_empty()
-                    && !selection::app_drawers_requested(&compiled.0, app_dir, compile_only),
-                development,
-            )
+            .admit_data_actor(standalone, development)
             .map_err(|why| Failure::finding(why, &fix))?;
         own.config.data_actor = manifest.data_actor().map(str::to_owned);
         let bytes = compiled.0.encode();
@@ -356,11 +354,7 @@ fn build_at(
             .map_err(|why| Failure::finding(why, &fix))?;
         }
         if resident.is_none() && (!compile_only || manifest.json.get("share_target").is_some()) {
-            publication::check_extensions(
-                &manifest.json,
-                &compiled.0,
-                shared_host || origin.is_some(),
-            )?;
+            publication::check_extensions(&manifest.json, &compiled.0, standalone)?;
         }
         let has_world = !app_worlds.is_empty();
         reject_if!(has_world && resident.is_some() =>

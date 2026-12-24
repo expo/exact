@@ -42,8 +42,8 @@ fn check_standalone(
         if host != "ios" {
             return Err("Remove share_target for this host. Only the web and standalone iOS apps receive shares.".into());
         }
-        if !standalone || !direct || arg("sign-identity").is_some() {
-            return Err("share_target needs a standalone iOS build. Run `exact build ios --sdk simulator` from source or sign the app and extension separately.".into());
+        if !release && (!standalone || !direct || arg("sign-identity").is_some()) {
+            return Err("share_target needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.".into());
         }
     }
     manifest.admit_data_actor(standalone, !release && direct)?;

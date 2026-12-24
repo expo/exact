@@ -25,8 +25,16 @@ struct ShareInbox {
 
   func save(_ text: String) throws {
     guard !text.isEmpty, text.utf8.count <= 65536 else { throw CocoaError(.fileReadTooLarge) }
-    guard try pending().count < 32 else { throw CocoaError(.fileWriteOutOfSpace) }
-    let name = "\(Date().timeIntervalSince1970)-\(UUID().uuidString).txt"
+    // Separate extensions can save at once. Assign the next position under the same lock
+    // as the capacity check so changing the device clock cannot reorder the inbox.
+    let lock = open(directory.path, O_RDONLY)
+    guard lock >= 0 else { throw CocoaError(.fileWriteUnknown) }
+    defer { close(lock) }
+    guard flock(lock, LOCK_EX) == 0 else { throw CocoaError(.fileWriteUnknown) }
+    let files = try pending()
+    let last = files.compactMap { Int64($0.lastPathComponent.prefix(19)) }.max() ?? 0
+    guard files.count < 32, last < Int64.max else { throw CocoaError(.fileWriteOutOfSpace) }
+    let name = String(format: "%019lld", last + 1) + "-\(UUID().uuidString).txt"
     try Data(text.utf8).write(
       to: directory.appendingPathComponent(name), options: [.atomic, .completeFileProtection])
   }

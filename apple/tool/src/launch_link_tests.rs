@@ -229,6 +229,10 @@ component Share:
     app["share_target"] = json!({"action": "/share", "params": {"text": "draft"}});
     fs::write(&path, app.to_string()).unwrap();
     assert_eq!(prepare_simulator(&source).to_string(), "reached prebuild");
+    app["worlds"] = json!({"world": "exact-game-plant-life"});
+    fs::write(&path, app.to_string()).unwrap();
+    assert_missing_extension(&source, "share_target", "worlds");
+    app.as_object_mut().unwrap().remove("worlds");
     for params in [
         json!({"text": "unknown"}),
         json!({"text": "draft", "url": "link"}),
@@ -297,6 +301,7 @@ fn unsigned_share_product_separates_app_and_extension_grants() {
         false,
         false,
     );
+    let plain = expected.clone();
     expected.application_groups = vec!["group.org.example.receiver.share".into()];
     assert_eq!(signing["entitlements"], json!(app));
     assert_eq!(signing["extensions"], json!({extension:expected}));
@@ -314,6 +319,12 @@ fn unsigned_share_product_separates_app_and_extension_grants() {
             "{file}"
         );
     }
+    publication::prepare_bundle(&product.bundle).unwrap();
+    assert!(!product.bundle.join(extension).exists());
+    assert!(share_target::signing_inputs(out, &plain)
+        .unwrap()
+        .is_empty());
+    assert!(!out.join("share-entitlements.plist").exists());
 }
 
 #[test]

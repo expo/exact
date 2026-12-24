@@ -30,17 +30,34 @@ let sharePrefix = "/share?text="
         fatalError("unexpected acceptance")
       } catch let error as CocoaError where error.code == code {}
     }
+    let previous = inbox.directory.appendingPathComponent("9000000000000000000-first.txt")
+    try Data("first".utf8).write(to: previous)
+    try inbox.save("second")
+    for expected in ["first", "second"] {
+      try await inbox.deliver { text in
+        precondition(text == expected, "a later save overtook an older share")
+        return true
+      }
+    }
     let full = String(repeating: "é", count: 32768)
     try refuses("", .fileReadTooLarge)
     try refuses(full + "x", .fileReadTooLarge)
-    try Data([0xff]).write(to: inbox.directory.appendingPathComponent("0.txt"))
+    try Data([0xff]).write(to: inbox.directory.appendingPathComponent("!0.txt"))
     try Data(repeating: 65, count: 65537).write(
-      to: inbox.directory.appendingPathComponent("0a.txt"))
-    try Data("a+b".utf8).write(to: inbox.directory.appendingPathComponent("0b.txt"))
+      to: inbox.directory.appendingPathComponent("!0a.txt"))
+    try Data("a+b".utf8).write(to: inbox.directory.appendingPathComponent("!0b.txt"))
     try inbox.save(full)
-    for i in 3...30 {
+    for i in 3...29 {
       try Data("next".utf8).write(to: inbox.directory.appendingPathComponent("z\(i).txt"))
     }
+    DispatchQueue.concurrentPerform(iterations: 8) { _ in
+      do {
+        try inbox.save("next")
+      } catch let error as CocoaError where error.code == .fileWriteOutOfSpace {
+      } catch { fatalError(String(describing: error)) }
+    }
+    let saved = try inbox.pending().count
+    precondition(saved == 32, "concurrent saves exceeded the limit")
     try refuses("too many", .fileWriteOutOfSpace)
     let screen = ScreenController()
     let session = SessionView()
