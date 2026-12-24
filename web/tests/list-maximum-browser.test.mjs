@@ -10,7 +10,7 @@ import { tool } from '../../tools/browser/paths.mjs';
 import { fixtureReady } from './support/browser.mjs';
 import { once } from './support/differential.mjs';
 
-import { interestCopies, interestHints, keyboardPress, intrinsicWidths, tooltipContent, tooltipFixture } from './support/tooltip-content.mjs';
+import { interestCopies, interestHints, keyboardPress, intrinsicBounds, intrinsicWidths, tooltipContent, tooltipFixture } from './support/tooltip-content.mjs';
 import { dialogHints, followingHints, pointerHints, pointerPolicies, shortcutHints } from './support/shortcut-hints.mjs';
 import { componentPercent, functionIcons, imageAlternatives, symbolTests } from './support/component-values.mjs';
 import { numericStyles } from './support/numeric-styles.mjs';
@@ -527,33 +527,7 @@ for (const engine of ['chromium', 'firefox']) {
 }
 test('a dialog reopened under a still pointer keeps its keyboard tooltip on resize', () => dialogHints(build, visit));
 test('a visual shortcut hint leaves focus and dialog Escape with the control', () => shortcutHints(build, visit));
-test('intrinsic bounds match the engine rectangles and follow state', async () => {
-  const fixture = ext => readFileSync(new URL(
-    `../../engine/core-engine/tests/fixtures/intrinsic-bounds.${ext}`, import.meta.url), 'utf8');
-  await visit(publish('intrinsic-bounds', fixture('contract'), false), async (page, url) => {
-    await page.goto(url.href);
-    // Match the engine fixture's 8 px advances, 16 px lines and control metrics.
-    await page.addStyleTag({ content: `
-      body * { font: 0/16px monospace !important; letter-spacing: 8px !important }
-      input, button { appearance: none; padding: 0; border: 0 }
-      input { field-sizing: content }
-      button { padding-inline: 12px }
-      button, button * { line-height: 34px !important }
-    ` });
-    const frames = await page.locator('[data-testid]').evaluateAll(nodes =>
-      Object.fromEntries(nodes.map(node => {
-        const {x, y, width, height} = node.getBoundingClientRect();
-        const parent = node.parentElement.getBoundingClientRect();
-        return [node.dataset.testid, [x - parent.x, y - parent.y, width, height]];
-      })));
-    expect(frames).toEqual(JSON.parse(fixture('json')));
-    for (const width of [200, 128]) {
-      await page.getByTestId('toggle').click();
-      expect((await page.getByTestId('live').boundingBox()).width).toBe(width);
-    }
-  });
-});
-
+test('intrinsic bounds match the engine rectangles and follow state', () => intrinsicBounds(publish, visit));
 test('intrinsic widths reach ordinary views and manual tooltips', () => intrinsicWidths(publish, visit));
 test('keyed tooltips wrap to the authored width and open only for live content', () =>
   visit(publish('keyed-tooltip-content', tooltipFixture(), false), tooltipContent));
