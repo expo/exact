@@ -1399,6 +1399,31 @@ fn route_scroll_keeps_declared_and_computed_scrollers() {
 }
 
 #[test]
+fn route_scroll_skips_window_reset_when_document_scroller_is_inert() {
+    let source = r#"routes nav:
+  home "/"
+  detail "/detail"
+component App:
+  view:
+    column:
+      scroll height=120:
+        text "Feed"
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = plan::Plan::new(&compiled);
+    let kinds = route_scroll::scroll_kinds(&plan);
+    let emitted =
+        route_scroll::scroll_session(&plan, &kinds, false, true, false, false, (false, false))
+            .unwrap();
+    assert!(
+        emitted.contains(
+            "if(saved||(!restore&&!r.querySelector('[data-exact-scroll-document][inert],[inert] [data-exact-scroll-document]')))place(window,left,top);"
+        ),
+        "expected inert document-scroller guard before place(window, left, top)"
+    );
+}
+
+#[test]
 fn native_scroll_adjustments_emit_no_web_attributes_or_effects() {
     let page = |attrs: &str| {
         let source = format!("component App\n  state mode = \"automatic\"\n  view\n    scroll height=120 {attrs}\n      text \"Body\"\n");
