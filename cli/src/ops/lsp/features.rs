@@ -39,7 +39,7 @@ impl Server {
         }
         let mut changes = BTreeMap::new();
         for edit in files {
-            let file = cwd.join(&edit.file);
+            let file = canonical(&cwd.join(&edit.file))?;
             let text = self.text(&file)?;
             if exact_diag::revision(text.as_bytes()) != edit.revision {
                 return None;
@@ -92,13 +92,22 @@ impl Server {
             return Some(json!([{"range":self.range(&doc.text,0,doc.text.len()),"newText":new}]));
         }
 
-        let root = self.root(file);
-        let graph = match self.compiler.symbols_json(&root, None) {
-            Ok(json) => json,
-            Err(partial) if !rename => partial.json,
-            Err(_) => return None,
+        let app = self.root(file);
+        let mut root = app.as_path();
+        let symbols = loop {
+            let graph = match self.compiler.symbols_json(root, None) {
+                Ok(json) => json,
+                Err(partial) if !rename => partial.json,
+                Err(_) => return None,
+            };
+            let symbols: Symbols = serde_json::from_str(&graph).ok()?;
+            let mut sites = symbols.definitions.iter().chain(&symbols.references);
+            if root == file || sites.any(|s| s.file == file) {
+                break symbols;
+            }
+            // The app does not use this file, so read it as its own entry.
+            root = file;
         };
-        let symbols: Symbols = serde_json::from_str(&graph).ok()?;
         let location = |s: &Symbol| {
             let text = self
                 .docs
@@ -149,6 +158,10 @@ impl Server {
             }
             return Some(Value::Array(locations));
         }
+        // A file outside the app cannot see the app's other uses of an imported name.
+        if root != app && def.file != file {
+            return None;
+        }
         let new = p["newName"].as_str()?;
         if !matches!(lex_raw::scan_raw(new).as_slice(), [t] if t.kind == lex_raw::RawKind::Ident) {
             return None;
@@ -182,7 +195,7 @@ impl Server {
         }
         // A valid spelling can still capture a reference or collide with another declaration.
         let after: Symbols =
-            serde_json::from_str(&self.compiler.symbols_json(&root, None).ok()?).ok()?;
+            serde_json::from_str(&self.compiler.symbols_json(root, None).ok()?).ok()?;
         if after.definitions.get(index)?.name != new
             || after
                 .references

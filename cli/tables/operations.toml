@@ -117,7 +117,7 @@ verbs = 57 # Serve editor sessions over LSP (LLP 1209.009 D3).
 # +1657 documents offline key generation and signing (LLP 1172.014 E5).
 # +19 lists the module inspection refusal (LLP 1172.008.003 D6).
 # Native cache management and build tracing guidance (LLP 1172.008.002).
-# The LSP command adds 450 bytes for its help page and list entry (LLP 1209.009 D3).
+# The LSP command adds 435 bytes for its help page and list entry (LLP 1209.009 D3).
 help_bytes = 51214
 
 [[flag]]

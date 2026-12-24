@@ -1,12 +1,14 @@
 //! Contract language server over LSP 3.17 full-document sync (LLP 1209.009 D3).
 
 mod features;
+#[cfg(test)]
+mod tests;
 
 use super::check;
-use exact_diag::{Diagnostic, Severity};
+use exact_diag::{Class, Diagnostic, Severity};
 use exact_op::{Outcome, Request};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
@@ -16,10 +18,13 @@ pub fn run(request: &Request) -> Outcome {
     let mut server = Server::default();
     if !request.flag("json") {
         if let Err(e) = server.serve(request) {
-            return Outcome::refused(vec![Diagnostic::new(
+            let mut error = Diagnostic::new(
                 exact_diag::ids::CLI_ARGUMENT_MALFORMED,
                 format!("Restart the LSP connection. {e}"),
-            )]);
+            );
+            // LSP requires exit code 1 unless the client sent shutdown first.
+            error.class = Class::Finding;
+            return Outcome::refused(vec![error]);
         }
     }
     Outcome::new(server.capabilities(), "")
@@ -65,11 +70,17 @@ struct Buffer {
     uri: String,
 }
 
+type Queue = VecDeque<io::Result<Value>>;
+type Inbox = mpsc::Receiver<io::Result<Value>>;
+type Files = BTreeMap<PathBuf, Vec<Value>>;
+
 #[derive(Default)]
 struct Server {
     compiler: contract::CompileSession,
     docs: BTreeMap<PathBuf, Buffer>,
     published: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
+    /// The editor's path for each canonical folder it reached through a link.
+    aliases: BTreeMap<PathBuf, PathBuf>,
     hosts: Vec<&'static str>,
     utf8: bool,
     shutdown: bool,
@@ -81,10 +92,27 @@ fn path(params: &Value) -> Option<PathBuf> {
     if url.scheme() != "file" || !check::overlays::contract_path(&file) {
         return None;
     }
+    canonical(&file)
+}
+
+/// The key of an open buffer, which may not have been saved yet.
+fn canonical(file: &Path) -> Option<PathBuf> {
     let parent = file.parent()?.canonicalize().ok()?;
-    Some(
-        file.canonicalize()
-            .unwrap_or(parent.join(file.file_name()?)),
+    let unsaved = parent.join(file.file_name()?);
+    Some(file.canonicalize().unwrap_or(unsaved))
+}
+
+/// Refusals that can come from checking a file without the app that will use it.
+fn needs_app(d: &Diagnostic) -> bool {
+    matches!(
+        d.actual.as_deref(),
+        Some(
+            "[analyze-no-component]"
+                | "[analyze-root-props]"
+                | "[contract-members-unlisted]"
+                | "[forma-unknown-token]"
+                | "[syntax-missing-provide]"
+        )
     )
 }
 
@@ -104,59 +132,73 @@ impl Server {
                 }
             }
         });
-        let mut dirty = BTreeSet::new();
-        let mut next = rx.recv().ok();
-        while let Some(msg) = next.transpose()? {
-            let method = msg["method"].as_str().unwrap_or_default();
-            let params = &msg["params"];
-            if method == "exit" {
-                break;
-            }
-            let response = msg
-                .get("id")
-                .map(|id| (id, self.request(method, params, &request.cwd)));
-            if response.is_none() && !self.shutdown {
-                if let Some(root) = self.edit(&msg) {
-                    dirty.insert(root);
+        let mut dirty = BTreeSet::<PathBuf>::new();
+        let mut queue = Queue::new();
+        loop {
+            queue.extend(rx.try_iter());
+            let msg = if let Some(msg) = queue.pop_front() {
+                msg?
+            } else if let (false, Some(root)) = (self.shutdown, dirty.pop_first()) {
+                match self.check_latest(request, &root, &mut queue, &rx) {
+                    Some(files) => self.publish(root, files)?,
+                    None => _ = dirty.insert(root),
                 }
-            }
-            next = rx.try_recv().ok();
-            if let Some((id, mut result)) = response {
-                // Do not hand out edits against a revision the client has already replaced.
-                while let Some(Ok(pending)) = &next {
-                    if self.shutdown || pending.get("id").is_some() {
-                        break;
-                    }
-                    let Some(root) = self.edit(pending) else {
-                        break;
-                    };
-                    if path(params).is_some_and(|file| self.root(&file) == root) {
-                        result = Err((-32801, "Document changed"));
-                    }
-                    dirty.insert(root);
-                    next = rx.try_recv().ok();
-                }
-                let reply = match result {
-                    Ok(value) => json!({"jsonrpc":"2.0","id":id,"result":value}),
-                    Err((code, message)) => {
-                        json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
-                    }
+                continue;
+            } else if let Ok(msg) = rx.recv() {
+                msg?
+            } else {
+                return Ok(());
+            };
+            if msg["method"] == "exit" {
+                return if self.shutdown {
+                    Ok(())
+                } else {
+                    Err(io::Error::other("The client sent exit before shutdown."))
                 };
-                send(reply)?;
             }
-            while next.is_none() && !self.shutdown {
-                let Some(root) = dirty.pop_first() else { break };
-                let files = self.check(request, &root);
-                next = rx.try_recv().ok();
-                if next.is_some() {
-                    dirty.insert(root);
-                    break;
-                }
-                self.publish(root, files)?;
+            if msg.get("id").is_some() {
+                send(self.reply(&msg, &request.cwd, &mut queue, &rx))?;
+            } else if !self.shutdown {
+                dirty.extend(self.edit(&msg));
             }
-            next = next.or_else(|| rx.recv().ok());
         }
-        Ok(())
+    }
+
+    /// Whether the client has already sent another edit to a file of `root`.
+    fn overtaken(&self, root: &Path, queue: &mut Queue, rx: &Inbox) -> bool {
+        queue.extend(rx.try_iter());
+        queue.iter().flatten().any(|msg| {
+            matches!(
+                msg["method"].as_str(),
+                Some("textDocument/didOpen" | "textDocument/didChange" | "textDocument/didClose")
+            ) && path(&msg["params"]).is_some_and(|file| self.root(&file) == root)
+        })
+    }
+
+    fn check_latest(
+        &mut self,
+        request: &Request,
+        root: &Path,
+        queue: &mut Queue,
+        rx: &Inbox,
+    ) -> Option<Files> {
+        let files = self.check(request, root);
+        (!self.overtaken(root, queue, rx)).then_some(files)
+    }
+
+    fn reply(&mut self, msg: &Value, cwd: &Path, queue: &mut Queue, rx: &Inbox) -> Value {
+        let params = &msg["params"];
+        let mut result = self.request(msg["method"].as_str().unwrap_or_default(), params, cwd);
+        // Do not hand out edits against a revision the client has already replaced.
+        if path(params).is_some_and(|file| self.overtaken(&self.root(&file), queue, rx)) {
+            result = result.and(Err((-32801, "Document changed")));
+        }
+        match result {
+            Ok(value) => json!({"jsonrpc":"2.0","id":msg["id"],"result":value}),
+            Err((code, message)) => {
+                json!({"jsonrpc":"2.0","id":msg["id"],"error":{"code":code,"message":message}})
+            }
+        }
     }
 
     fn capabilities(&self) -> Value {
@@ -244,6 +286,12 @@ impl Server {
             }
             _ => return None,
         };
+        let mut shown = Url::parse(doc["uri"].as_str()?).ok()?.to_file_path().ok()?;
+        let mut real = file.clone();
+        while real.file_name() == shown.file_name() && real.pop() && shown.pop() {}
+        if real != shown {
+            self.aliases.insert(real, shown);
+        }
         let text: Arc<str> = text.into();
         let parsed = match self.docs.get(&file) {
             Some(old) if contract_syntax::parse_source_partial_raw(&text, 0).is_err() => {
@@ -265,10 +313,15 @@ impl Server {
     }
 
     fn uri(&self, file: &Path) -> String {
-        self.docs
-            .get(file)
-            .map(|d| d.uri.clone())
-            .unwrap_or_else(|| Url::from_file_path(file).unwrap().into())
+        if let Some(doc) = self.docs.get(file) {
+            return doc.uri.clone();
+        }
+        let shown = self.aliases.iter().find_map(|(real, shown)| {
+            let path = shown.join(file.strip_prefix(real).ok()?);
+            (canonical(&path)? == file).then_some(path)
+        });
+        let shown = shown.as_deref().unwrap_or(file);
+        Url::from_file_path(shown).unwrap().into()
     }
 
     fn text(&self, file: &Path) -> Option<Arc<str>> {
@@ -292,8 +345,31 @@ impl Server {
         json!({"start":pos(start),"end":pos(end)})
     }
 
-    fn check(&mut self, request: &Request, root: &Path) -> BTreeMap<PathBuf, Vec<Value>> {
-        let mut files = BTreeMap::<PathBuf, Vec<Value>>::new();
+    /// The findings of `exact check` on one entry, and the files it read.
+    fn findings(
+        &mut self,
+        request: &Request,
+        entry: &Path,
+        hosts: &[&'static str],
+    ) -> (Vec<Diagnostic>, Vec<PathBuf>) {
+        // A module's interface has its own grammar, which `exact check` does not read.
+        if entry.ends_with("module.contract") {
+            return Default::default();
+        }
+        let mut check = request.clone();
+        check.verb = "check";
+        let (out, read) = self.compiler.observe_source_paths(|compiler| {
+            check::for_hosts(hosts, |host| {
+                check.host = host;
+                let entry = entry.to_string_lossy();
+                check::check_source(&check, &entry, false, Some(&mut *compiler)).0
+            })
+        });
+        (out.findings, read)
+    }
+
+    fn check(&mut self, request: &Request, root: &Path) -> Files {
+        let mut files = Files::new();
         for path in self.docs.keys().filter(|p| self.root(p) == root) {
             files.entry(path.clone()).or_default();
         }
@@ -306,24 +382,22 @@ impl Server {
                     doc.fixes.clear();
                 }
             }
-            let mut check = request.clone();
-            check.verb = "check";
-            let out = check::for_hosts(&self.hosts, |host| {
-                check.host = host;
-                check::check_source(
-                    &check,
-                    &root.to_string_lossy(),
-                    false,
-                    Some(&mut self.compiler),
-                )
-                .0
-            });
-            for d in out.findings {
+            let (mut findings, read) = self.findings(request, root, &self.hosts.clone());
+            // The app does not use its tests, other entries or a component without a `use`.
+            for file in files.keys().filter(|f| *f != root && !read.contains(f)) {
+                for d in self.findings(request, file, &[]).0 {
+                    if !needs_app(&d) && !findings.contains(&d) {
+                        findings.push(d);
+                    }
+                }
+            }
+            for d in findings {
                 let mut file = root.to_owned();
                 let mut range = self.range("", 0, 0);
                 if let Some(r) = &d.range {
                     if !r.file.starts_with("exact:") {
                         file = request.cwd.join(&r.file);
+                        file = canonical(&file).unwrap_or(file);
                         range = self.range(&self.text(&file).unwrap_or_default(), r.start, r.end);
                     }
                 }
@@ -341,11 +415,7 @@ impl Server {
         files
     }
 
-    fn publish(
-        &mut self,
-        root: PathBuf,
-        mut files: BTreeMap<PathBuf, Vec<Value>>,
-    ) -> io::Result<()> {
+    fn publish(&mut self, root: PathBuf, mut files: Files) -> io::Result<()> {
         // Clear all files from the last published revision, including removed imports.
         let previous = self.published.remove(&root).unwrap_or_default();
         if !files.is_empty() {

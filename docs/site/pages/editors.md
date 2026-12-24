@@ -2,9 +2,11 @@
 
 Have your editor run `exact lsp` over standard input and output. Check that `exact help lsp` works in the editor's terminal. If the editor cannot find `exact`, use the full path to the executable.
 
-Open a `.contract` file. The server checks the nearest `app.contract` with your unsaved changes, including files named by `use` and `members`. Outside an app it checks the file alone. Closing a buffer restores the saved version.
+Open a `.contract` file. The server checks the nearest `app.contract` with your unsaved changes, including files named by `use` and `members`. Closing a buffer restores the saved version.
 
-Try **Go to Definition** on a state read, then **Find References**. You can also list document symbols, rename a symbol, format the file or apply a quick fix from `exact fix`. While a file has a syntax error, navigation can use its last parseable text. Repair the error before renaming.
+A file that the app does not use, such as `app.test.contract`, a widget's entry or a new component, gets the language checks on its own. Errors that depend on the app, such as an unknown design token, appear after you add its `use` line. Outside an app the server checks each file alone.
+
+Try **Go to Definition** on a state read, then **Find References**. You can also list document symbols, rename a symbol, format the file or apply a quick fix from `exact fix`. While a file has a syntax error, navigation can use its last parseable text. Repair the error before renaming. In a file that the app does not use, you can rename only the names it declares.
 
 ## Zed
 

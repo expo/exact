@@ -60,6 +60,9 @@ impl Editor {
     fn request(&mut self, method: &str, params: Value) -> Value {
         self.send(json!({"method":method,"params":params,"id":"query"}));
         let mut reply = self.1.recv_timeout(TIMEOUT).unwrap();
+        while reply.get("method").is_some() {
+            reply = self.1.recv_timeout(TIMEOUT).unwrap();
+        }
         assert_eq!(reply["id"], "query", "{reply}");
         assert!(reply.get("result").is_some(), "{reply}");
         reply["result"].take()
@@ -321,4 +324,74 @@ fn utf8_and_out_of_order_changes_use_the_latest_text() {
         "App"
     );
     editor.finish();
+}
+
+#[test]
+fn files_the_app_does_not_use_are_checked_on_their_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app.contract");
+    let root = "component App:\n  view:\n    text \"ok\" testId=\"greeting\"\n";
+    std::fs::write(&app, root).unwrap();
+    let test = uri(&dir.path().join("app.test.contract"));
+    let row = uri(&dir.path().join("row.contract"));
+    let mut editor = Editor::start(json!({}), json!([]));
+
+    let good = "test \"greets\":\n  expect text \"greeting\" == \"ok\"\n";
+    editor.edit(&test, 1, good);
+    assert_eq!(editor.diagnostics(&uri(&app))["diagnostics"], json!([]));
+    assert_eq!(editor.diagnostics(&test)["diagnostics"], json!([]));
+    editor.edit(
+        &test,
+        2,
+        "test \"greets\":\n  expect text \"greeting\" ==\n",
+    );
+    assert_eq!(editor.diagnostics(&uri(&app))["diagnostics"], json!([]));
+    let found = editor.diagnostics(&test);
+    assert_eq!(found["diagnostics"].as_array().unwrap().len(), 1, "{found}");
+    editor.edit(&test, 0, "");
+    editor.diagnostics(&uri(&app));
+    editor.diagnostics(&test);
+
+    let part = "component Row(title: string):\n  view:\n    text `${title} ${missing}`\n";
+    editor.edit(&row, 1, part);
+    assert_eq!(editor.diagnostics(&uri(&app))["diagnostics"], json!([]));
+    let found = editor.diagnostics(&row);
+    let found = found["diagnostics"].as_array().unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0]["message"].as_str().unwrap().contains("missing"));
+    editor.edit(&row, 2, &part.replace(" ${missing}", ""));
+    assert_eq!(editor.diagnostics(&uri(&app))["diagnostics"], json!([]));
+    assert_eq!(editor.diagnostics(&row)["diagnostics"], json!([]));
+    let symbols = editor.request(
+        "textDocument/documentSymbol",
+        json!({"textDocument":{"uri":row}}),
+    );
+    assert_eq!(symbols[0]["name"], "Row");
+
+    // The app may also use an imported name, so only a file's own names can change here.
+    let root = "use Row from \"./row.contract\"\ncomponent App:\n  view:\n    Row(title=\"ok\")\n";
+    editor.edit(&uri(&app), 1, root);
+    let other = uri(&dir.path().join("other.contract"));
+    editor.edit(&other, 1, &root.replace("App", "Other"));
+    let mut rename = |line, character| {
+        editor.request(
+            "textDocument/rename",
+            json!({"textDocument":{"uri":other},"newName":"Item",
+                "position":{"line":line,"character":character}}),
+        )
+    };
+    assert_eq!(rename(3, 4), Value::Null);
+    assert_eq!(rename(1, 10)["changes"].as_object().unwrap().len(), 1);
+    editor.send(json!({"method":"shutdown","id":"last"}));
+    editor.send(json!({"method":"exit"}));
+    editor.2.join().unwrap();
+    assert!(editor.0.wait().unwrap().success());
+}
+
+#[test]
+fn exit_without_shutdown_reports_an_error() {
+    let mut editor = Editor::start(json!({}), json!([]));
+    editor.send(json!({"method":"exit"}));
+    editor.2.join().unwrap();
+    assert_eq!(editor.0.wait().unwrap().code(), Some(1));
 }
