@@ -279,13 +279,7 @@ export const heading: TypeScriptSources["heading"] = preview;"#,
     }
 }
 
-#[test]
-fn seeded_collection_reminder_can_handle_external_navigation() {
-    use std::fs;
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    fs::write(root.join("app.json"),r#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#).unwrap();
-    let source = r#"use scheduleLocal as post from "@exact/notifications"
+const COLLECTION_REMINDER: &str = r#"use scheduleLocal as post from "@exact/notifications"
 routes nav:
   home "/":
     note "/notes/:id"
@@ -305,15 +299,56 @@ component Notes:
           row height=48:
             text n.title
 "#;
-    let entry = root.join("app.contract");
-    fs::write(&entry, source).unwrap();
-    let (app, plan, _) = super::compile(root, false, None).unwrap();
-    assert_eq!(app.provider(&plan), super::api::Provider::Providers);
-    fs::write(
-        &entry,
-        source.replace(", tapUrl=path(\"note\", \"42\")", ""),
-    )
-    .unwrap();
-    let reason = super::compile(root, false, None).err().unwrap();
+
+fn collection_reminder(source: &str) -> Result<super::api::Provider, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let manifest = serde_json::json!({
+        "app":{"id":"org.example.notes","name":"Notes"},
+        "packages":["@exact/notifications"],
+        "grants":["notifications.deliver","clipboard.write"]
+    });
+    std::fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(root.join("app.contract"), source).unwrap();
+    let (app, plan, _) = super::compile(root, false, None)?;
+    Ok(app.provider(&plan))
+}
+
+#[test]
+fn seeded_collection_reminder_can_handle_external_navigation() {
+    assert_eq!(
+        collection_reminder(COLLECTION_REMINDER).unwrap(),
+        super::api::Provider::Providers
+    );
+    let untargeted = COLLECTION_REMINDER.replace(", tapUrl=path(\"note\", \"42\")", "");
+    let reason = collection_reminder(&untargeted).unwrap_err();
     assert!(reason.contains("Navigate"), "{reason}");
+}
+
+#[test]
+fn seeded_collection_reminder_checks_menus_and_shortcuts() {
+    for (control, diagnostic) in [
+        (
+            r#"button "Options" popovertarget="menu"
+      column id="menu" popover="auto" role="menu" position="absolute":
+        button "Remind" role="menuitem" press=remind"#,
+            "popover",
+        ),
+        (r#"text "Notes" aria-keyshortcuts="Escape""#, "shortcut"),
+    ] {
+        let source = COLLECTION_REMINDER.replace(
+            "list virtualized",
+            &format!("{control}\n      list virtualized"),
+        );
+        let reason = collection_reminder(&source).unwrap_err();
+        assert!(reason.contains(diagnostic), "{reason}");
+    }
+}
+
+#[test]
+fn seeded_collection_reminder_refuses_copy_text_even_with_the_grant() {
+    let source =
+        COLLECTION_REMINDER.replace("  action remind:", "  action remind:\n    copyText(\"42\")");
+    let reason = collection_reminder(&source).unwrap_err();
+    assert!(reason.contains("copyText"), "{reason}");
 }

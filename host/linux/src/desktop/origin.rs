@@ -680,8 +680,7 @@ impl Display {
             }
             #[cfg(feature = "notifications")]
             Action::Reminder(url) => {
-                use exact_engine_api::Engine;
-                engine.open(&url).map_err(|e| format!("{e:?}"))?;
+                reminders::open(engine, &url);
                 return Ok(());
             }
             Action::Back(_) => {

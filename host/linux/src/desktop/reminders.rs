@@ -1,9 +1,14 @@
 //! An installed app exports the action. An uninstalled build receives the portal signal.
 use super::*;
 use crate::providers::notifications::{self, DESKTOP, INTERFACE, PATH};
-use futures_util::stream::FusedStream;
 use gtk4::gio;
 use std::path::PathBuf;
+
+pub(super) fn open(engine: &mut impl exact_engine_api::Engine, url: &str) {
+    if let Err(refusal) = engine.open(url) {
+        eprintln!("Could not open the reminder. {}", refusal.fix);
+    }
+}
 
 enum Request {
     Present,
@@ -106,16 +111,18 @@ impl Receiver {
     }
 
     async fn next(&mut self) -> Option<Option<String>> {
-        match self.requests.next().await? {
-            Request::Present => Some(None),
-            Request::Open(token, id) => {
-                let directory = self.directory.clone();
-                gio::spawn_blocking(move || {
-                    notifications::consume(&directory, &token, id.as_deref())
-                })
-                .await
-                .ok()?
-                .map(Some)
+        loop {
+            let Request::Open(token, id) = self.requests.next().await? else {
+                return Some(None);
+            };
+            let directory = self.directory.clone();
+            if let Some(url) = gio::spawn_blocking(move || {
+                notifications::consume(&directory, &token, id.as_deref())
+            })
+            .await
+            .ok()?
+            {
+                return Some(Some(url));
             }
         }
     }
@@ -123,10 +130,7 @@ impl Receiver {
     pub fn listen(mut self, window: &Window, input: Sender<Action>) -> glib::JoinHandle<()> {
         let window = window.downgrade();
         glib::spawn_future_local(async move {
-            while !self.requests.is_terminated() {
-                let Some(url) = self.next().await else {
-                    continue;
-                };
+            while let Some(url) = self.next().await {
                 let Some(window) = window.upgrade() else {
                     break;
                 };
@@ -138,4 +142,23 @@ impl Receiver {
             }
         })
     }
+}
+
+#[test]
+fn seeded_rejected_ticket_does_not_end_activation() {
+    let (send, requests) = unbounded();
+    let mut receiver = Receiver {
+        directory: PathBuf::new(),
+        requests,
+        app: None,
+        signal: None,
+    };
+    send.unbounded_send(Request::Open("invalid".into(), None))
+        .unwrap();
+    send.unbounded_send(Request::Present).unwrap();
+    drop(send);
+    glib::MainContext::new().block_on(async {
+        assert_eq!(receiver.next().await, Some(None));
+        assert_eq!(receiver.next().await, None);
+    });
 }

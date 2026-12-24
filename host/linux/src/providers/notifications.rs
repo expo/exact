@@ -201,6 +201,7 @@ impl Service for Reminders {
             fields.insert("body", text.to_variant());
         }
         let bus = self.connect(ctx)?;
+        self.bus = Some(bus.clone());
         if ctx.cancelled() {
             return Err("Cancelled".into());
         }
@@ -239,7 +240,6 @@ impl Service for Reminders {
                 .as_ref()
                 .is_err_and(|e| e.matches(gio::IOErrorEnum::TimedOut))
         {
-            self.bus = Some(bus);
             discard(self.posted.insert(id, ticket).flatten());
         } else {
             discard(ticket);

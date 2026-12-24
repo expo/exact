@@ -602,12 +602,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     {
         return Err("Linux application requires a data provider".into());
     }
+    let collection = presenter.collection();
+    #[cfg(feature = "providers")]
+    let collection = collection || providers::collection(app);
     if collection_commands || other_commands || app.workspace.is_some() {
         match presenter.base() {
             Provider::Commands => {}
-            #[cfg(feature = "providers")]
-            Provider::Providers if providers::collection(app) && !other_commands => {}
-            provider if provider.collection() && !other_commands && app.workspace.is_none() => {}
+            _ if collection && !other_commands && app.workspace.is_none() => {}
             provider if DATA && provider.data_commands() => {}
             #[cfg(feature = "script")]
             Provider::Script | Provider::Documents => {}
@@ -710,7 +711,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             .find(|b| b.kind == BindingKind::Style && b.id == StyleId::PositionArea as u16);
         let button = kind == NodeType::Pressable
             || (kind == NodeType::Control && literal(PropId::Type, "button"));
-        if presenter.collection() {
+        if collection {
             let command = prop_value(PropId::Command).is_some();
             if command != prop_value(PropId::Commandfor).is_some() || (command && !button) {
                 return Err("A collection dialog command needs a button and commandfor".into());
@@ -728,8 +729,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             }
         }
         if root || target || action || popup || area.is_some() {
-            if presenter.collection()
-                || presenter == Provider::Regions
+            if collection {
+                return Err("Use buttons without popover menus in a Linux collection.".into());
+            }
+            if presenter == Provider::Regions
                 || (root
                     && (kind != NodeType::View
                         || !literal(PropId::Popover, "auto")

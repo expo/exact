@@ -87,6 +87,9 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
             "Use Linux providers for local operations, views, reminders or clipboard writes without streams.".into(),
         );
     }
+    if data.collection.is_some() && exact_core_plan::clipboard_writer_required(plan) {
+        return Err("Remove copyText from the Linux collection to use local reminders.".into());
+    }
     if data.collection.is_some() || data.module.is_some() {
         if !reminders(plan)
             || !plan.views.is_empty()
