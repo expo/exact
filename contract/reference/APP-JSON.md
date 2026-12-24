@@ -69,7 +69,7 @@ Use the optional `host.web.head` array for extra tags. Omitting it has the same 
 | `display_override` | list of display modes | Preferred display modes in order, such as `window-controls-overlay` for content beside the window controls. |
 | `orientation` | Screen Orientation value, such as `portrait` | The default orientation. iPhone and Android lock to it; iPad keeps every orientation, as its multitasking requires. |
 | `lang` | BCP 47 tag | Sets the page's initial `<html lang>` and the macOS bundle's development region. On the web it defaults to the base `strings` table's language, or `en` without tables. A live page with a `setLocale` picker starts in the base table’s language even when `lang` is set. While another table is active, the page uses its language. The active table determines `dir`, even when `lang` overrides the base tag. On macOS the default is `en`. Exact titles its standard macOS menus in Japanese for `ja` and tags such as `ja-JP`, and in English for other languages. |
-| `icons` | list of `{ src, sizes, type, purpose }` | Put icons under `assets/`. Static web accepts PNG, SVG, ICO and WebP and uses the first icon as the favicon. For an iOS distribution build, supply an Icon Composer project in `host.ios.icon` or a square `maskable` or `any` icon of at least 1024 px. |
+| `icons` | list of `{ src, sizes, type, purpose }` | Put icons under `assets/`. Static web accepts PNG, SVG, ICO and WebP and uses the first icon as the favicon. macOS and local Android builds use the largest PNG. macOS prefers one for `any` and Android one for `maskable`. For an iOS distribution build, supply an Icon Composer project in `host.ios.icon` or a square `maskable` or `any` icon of at least 1024 px. |
 | `alternate_icons` | list of `{ name, icons }` | iOS only. For example, `[{"name":"Alt","icons":[{"src":"assets/alt.png","sizes":"1024x1024"}]}]`. For the primary icon and each alternate, iOS picks the first opaque 1024 × 1024 PNG without the `monochrome` purpose. The store archive worker takes the primary icon from `--icon`. Use ASCII letters and digits, starting with a letter. Names must be unique ignoring case. `AppIcon` is reserved. Build on macOS with Xcode. |
 | `background_color` | `#RGB`, `#RRGGBB` or `#RRGGBBAA` | The first frame's background: the web page, the iOS launch screen and the Android launch window. Unset, each platform uses its own. |
 | `theme_color` | color | The web manifest's theme color, which a browser uses for its toolbar and an installed app's title bar. |
@@ -277,7 +277,7 @@ For example, a web app that takes photos and copies text includes these entries 
 }
 ```
 
-On iOS and macOS, import the [`Map` view](../../modules/PACKAGES.md#exactmaps) from `@exact/maps`. Contract accepts the `audioLevel` stream from `@exact/media` and, on the web, the [`pushEvents` stream](../../modules/PACKAGES.md#web-push) from `@exact/notifications`. It refuses imports of other standard package streams (`contract-module-stream-unsupported`), other views (`contract-module-view-unsupported`) and operations that require bytes, such as `writePng` (`contract-module-bytes`).
+On iOS, macOS and the web, import the [`Map` view](../../modules/PACKAGES.md#exactmaps) from `@exact/maps`. Contract accepts the `audioLevel` stream from `@exact/media` and, on the web, the [`pushEvents` stream](../../modules/PACKAGES.md#web-push) from `@exact/notifications`. It refuses imports of other standard package streams (`contract-module-stream-unsupported`), other views (`contract-module-view-unsupported`) and operations that require bytes, such as `writePng` (`contract-module-bytes`).
 
 | Capability | Package | Needed by |
 |---|---|---|
@@ -364,7 +364,7 @@ If the app uses a Rust data crate instead, return the literal from `grants()` in
 | `browser.automation` | None | Driving a partitioned web view for a module interface that requests it. |
 | `payment.apple-pay merchant.com.example.shop`, `payment.google-pay` | A merchant ID for Apple Pay, no target for Google Pay | Platform payment sheets for a module interface that requests them. |
 
-No beta target supports MIDI in Contract. For `exactMIDI()`, `requestMIDIAccess` or `sendMIDI`, `exact check` still warns if the `device.midi` grant or its purpose string is missing. Supplying both clears `grant-device-missing`. The target still refuses the app.
+No beta target supports the built-in MIDI commands. For the notes of a keyboard on standalone iOS, Android and web, [install the MIDI module](../../modules/AUTHORING.md#read-notes-from-a-midi-keyboard) and add `device.midi` to `grants` in `app.json`, without a purpose key. For `exactMIDI()`, `requestMIDIAccess` or `sendMIDI`, `exact check` still warns if the `device.midi` grant or its purpose string is missing. Supplying both clears `grant-device-missing`. The target still refuses the app.
 
 `exact check` also warns when the app starts a program through `@exact/child-process` without a `process.spawn` line, or calls a native module that asks permission without the line its interface names (`grant-missing`). Each warning gives the line to add. A passing check does not validate every grant line.
 

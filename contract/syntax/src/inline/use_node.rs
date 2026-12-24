@@ -208,9 +208,26 @@ fn refuse_recursion(ctx: &mut Ctx<'_>, name: &str, at: usize, span: crate::Span)
     };
     ctx.refuse(
         "syntax-inline-depth",
-        format!("component `{name}` uses itself{via}: a component cannot recurse (LLP 1017.002); draw a tree's levels as rows of a `for` over its flattened list"),
+        format!("component `{name}` uses itself{via}: a component cannot recurse; draw a tree's levels as rows of a `for` over its flattened list"),
         span,
     );
+}
+
+/// Protect file data only where the destination would capture its name.
+fn data_reads(c: &Component, span: crate::Span, ctx: &Ctx<'_>) -> BTreeMap<String, Expr> {
+    let file = ctx.file;
+    let hidden = ctx.hidden_data.get_or_init(|| {
+        file.data_decls()
+            .iter()
+            .map(|d| d.name.as_str())
+            .filter(|name| file.shadows_data(&file.components[0], name))
+            .collect()
+    });
+    hidden
+        .iter()
+        .filter(|name| !file.shadows_data(c, name))
+        .map(|name| (name.to_string(), Expr::Ident(format!("{name}@"), span)))
+        .collect()
 }
 
 /// A component use, ready to inline: what [`prepare_use`] made of it.
@@ -448,7 +465,10 @@ fn prepare_use<'a>(
         );
         return None;
     };
-    let mut child_subst: BTreeMap<String, Expr> = BTreeMap::new();
+    let mut child_subst = data_reads(c, *span, ctx);
+    let mut value_names = value_names(c);
+    value_names.extend(child_subst.keys().cloned());
+    let action_data = (!c.actions.is_empty()).then(|| child_subst.clone());
     if c.props.iter().any(|p| {
         !args.iter().any(|a| a.name == p.name) && ctx.file.prop_default(&c.name, &p.name).is_none()
     }) {
@@ -519,7 +539,6 @@ fn prepare_use<'a>(
             Expr::Ident(super::hoisted(&c.name, &r.name), *span),
         );
     }
-    let value_names = value_names(c);
     // Closure-convert child props/injects into hidden action
     // parameters. A handler evaluates these curried arguments
     // at its exact node site, so intervening `if`/`match`
@@ -638,7 +657,7 @@ fn prepare_use<'a>(
     // over the route's active visits, so concurrent visits own independent
     // request lifecycles and cross-entity `replace`/Back retire them cleanly.
     let mut lifted_resources = subst::Resources::default();
-    let mut action_resource_lookups: Vec<(String, Expr)> = Vec::new();
+    let mut action_bindings: Vec<(String, Expr)> = Vec::new();
     let data_resources: Vec<&ResourceDecl> = c
         .resources
         .iter()
@@ -653,10 +672,25 @@ fn prepare_use<'a>(
             routes
                 .rows
                 .iter()
-                .any(|r| r.name == visit.route)
-                .then_some((routes, visit))
+                .position(|r| r.name == visit.route)
+                .map(|index| (routes, visit, index))
         });
     let routed = route.is_some();
+    if let Some((routes, visit, index)) =
+        route.filter(|(_, v, _)| v.parent_instance == ctx.instance)
+    {
+        if !ctx.file.fns.iter().any(|f| f.name == "path") {
+            super::routes::bind_child_paths(
+                routes,
+                index,
+                &visit.entry,
+                n,
+                &mut child_subst,
+                &mut action_bindings,
+                &mut captures,
+            );
+        }
+    }
     // Every other request the child declares is its instance's own
     // (`owned`): read by its root name at this use.
     let mut owned = super::owned::names(c, n);
@@ -674,7 +708,7 @@ fn prepare_use<'a>(
         }
     }
     let file = ctx.file;
-    if let Some((routes_decl, visit)) = route.filter(|_| !data_resources.is_empty()) {
+    if let Some((routes_decl, visit, _)) = route.filter(|_| !data_resources.is_empty()) {
         let entry_var = visit.entry.clone();
         let visits_expr =
             super::routes::route_visits_expr(ctx.file, routes_decl, &visit.route, *span);
@@ -684,7 +718,7 @@ fn prepare_use<'a>(
         let mut rename = Subst::values(&visit_row, records);
         let mut visit_subst: BTreeMap<_, _> = child_subst
             .iter()
-            .filter(|(name, _)| value_names.contains(*name))
+            .filter(|(name, _)| value_names.contains(*name) || name.starts_with("./"))
             .map(|(name, value)| (name.clone(), subst_expr(value, &mut rename)))
             .collect();
         for r in &data_resources {
@@ -787,7 +821,7 @@ fn prepare_use<'a>(
             });
             lifted_resources.names.insert(r.name.clone(), lifted_name);
             child_subst.insert(r.name.clone(), view_lookup);
-            action_resource_lookups.push((r.name.clone(), action_lookup));
+            action_bindings.push((r.name.clone(), action_lookup));
         }
     } else if let Some(row) = ctx.request_row(c).filter(|_| !data_resources.is_empty()) {
         lifted_resources.row_operation = Some(Default::default());
@@ -816,8 +850,7 @@ fn prepare_use<'a>(
             .collect::<Vec<_>>()
     };
     let mut actions = Vec::with_capacity(c.actions.len());
-    if !c.actions.is_empty() {
-        let mut scope = BTreeMap::new();
+    if let Some(mut scope) = action_data {
         for (p, _, source) in &captures {
             if !source.is_empty() {
                 scope.insert(source.clone(), Expr::Ident(p.name.clone(), p.span));
@@ -835,7 +868,7 @@ fn prepare_use<'a>(
                 Expr::Ident(super::hoisted(&c.name, &r.name), r.span),
             );
         }
-        scope.extend(action_resource_lookups);
+        scope.extend(action_bindings);
         for (name, root) in &owned {
             scope
                 .entry(name.clone())

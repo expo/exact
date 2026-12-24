@@ -34,7 +34,8 @@ fn reached(plan: &Plan) -> impl Iterator<Item = (&str, &str, &str, &str)> {
         }
         let digest = plan
             .str(view.extension)
-            .strip_prefix("schema:core:")
+            .strip_prefix(local::maps::CAMERA)
+            .or_else(|| plan.str(view.extension).strip_prefix(local::maps::OVERLAYS))
             .unwrap_or_default();
         Some((local::MAPS, plan.str(view.tag), "core", digest))
     }))
@@ -193,6 +194,10 @@ pub(crate) fn list_action_refusal(target: &str, span: Span) -> Option<CompileErr
     }.into())
 }
 
+pub(crate) fn can_select_rows(target: &str) -> bool {
+    matches!(target, "ios" | "macos")
+}
+
 pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
     contract_lower::LowerError {
         id: "lower-attr-tag",
@@ -247,7 +252,7 @@ fn check_target_with(
     if let Some(error) = reminder_refusal(plan, target) {
         return Err(vec![error]);
     }
-    if target != "macos" && exact_core_plan::lists::uses_selection(plan) {
+    if !can_select_rows(target) && exact_core_plan::lists::uses_selection(plan) {
         return Err(vec![list_selection_refusal(target, Span::default())]);
     }
     let mut seen = BTreeSet::new();
