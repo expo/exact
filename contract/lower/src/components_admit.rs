@@ -134,6 +134,7 @@ fn shared_inputs<'a>(
     file: &contract_syntax::File,
     family_tokens: &FamilyTokens<'_>,
     keep_ids: bool,
+    styles: &BTreeMap<&str, &[Attr]>,
 ) -> Option<SharedInputs<'a>> {
     use crate::{
         tags::{self, AttrTarget},
@@ -180,6 +181,21 @@ fn shared_inputs<'a>(
             return None;
         }
         for a in attrs {
+            // AppKit decides whether to show the text menu from the caller's action.
+            if a.name == "contextmenu"
+                && tag == "text"
+                && props.values().any(|ty| matches!(ty, Ty::Action(_)))
+            {
+                let style = |name: &str| styles.get(name).copied();
+                let class = crate::class::rows(attrs, &style, &[]).ok()?;
+                let rows = class.as_ref().map_or(&[][..], |(_, rows)| rows.as_slice());
+                if attrs.iter().chain(rows).any(|row| {
+                    row.name == "user-select"
+                        && !matches!(&row.value, Expr::Str(s, _) if s == "none")
+                }) {
+                    return None;
+                }
+            }
             // The web publisher counts literal targets after substituting the caller's props.
             // A shared declaration would hide repeated IDs from that check.
             if keep_ids && a.name == "id" {
@@ -890,6 +906,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 .collect()
         })
     };
+    let page_roots = contract_types::page_roots(file, types);
     let mut keep = BTreeSet::new();
     let mut no_label_template = BTreeSet::new();
     let mut candidates = BTreeMap::new();
@@ -926,7 +943,9 @@ pub(crate) fn prepare_with_expanded_tier(
         let typed = (ct.props.iter())
             .all(|t| !matches!(t, contract_types::Ty::Action(_)) && t.is_complete())
             && ct.derives.iter().all(contract_types::Ty::is_complete);
-        let candidate = if !allow_frames && (!shareable || !stateless) {
+        let candidate = if page_roots.contains(c.name.as_str()) && !single_use(&c.name) {
+            Err("page-root")
+        } else if !allow_frames && (!shareable || !stateless) {
             Err("has-state-action-or-host-decls")
         } else if !shareable {
             Err("has-host-or-ambient-decls")
@@ -954,7 +973,7 @@ pub(crate) fn prepare_with_expanded_tier(
             }
             // A negative size stops a shared page as it starts, and an expanded page ignores
             // it. Admission can refuse a constant one only if the prop is the number.
-            let inputs = shared_inputs(c, ct, types, file, &family_tokens, keep_ids)
+            let inputs = shared_inputs(c, ct, types, file, &family_tokens, keep_ids, &style_map)
                 .filter(|inputs| !inputs.number_within)
                 .ok_or("literal-input")?;
             Ok((framed, untyped, inputs))
@@ -992,10 +1011,20 @@ pub(crate) fn prepare_with_expanded_tier(
             .flat_map(crate::components_frames::direct_use_targets)
             .collect();
         for (c, ct) in file.components.iter().zip(&types.components).skip(1) {
-            if !held.contains(c.name.as_str()) || !crate::components_frames::copyable(c, classes) {
+            // Only the root owns the router, which a component that a route names can read.
+            if !held.contains(c.name.as_str())
+                || types.shapes.route_components.contains(&c.name)
+                    && file
+                        .routes
+                        .as_ref()
+                        .is_some_and(|r| crate::components_frames::mentions(c, &r.slot))
+                || !crate::components_frames::copyable(c, classes)
+            {
                 continue;
             }
-            if let Some(mut inputs) = shared_inputs(c, ct, types, file, &family_tokens, keep_ids) {
+            if let Some(mut inputs) =
+                shared_inputs(c, ct, types, file, &family_tokens, keep_ids, &style_map)
+            {
                 // The body's label would include text that the caller's value hides.
                 if !inputs.hidden_prop {
                     copied.insert(c.name.as_str());
