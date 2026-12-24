@@ -127,6 +127,32 @@ struct SharedInputs<'a> {
     number_within: bool,
 }
 
+/// Whether AppKit decides from the caller's action to show the menu of a text in `c`.
+fn text_menu_needs_caller(
+    c: &Component,
+    types: &contract_types::ComponentTypes,
+    styles: &BTreeMap<&str, &[Attr]>,
+) -> bool {
+    let action = |ty| matches!(ty, &contract_types::Ty::Action(_));
+    types.props.iter().any(action)
+        && Node::walk(&c.view).any(|n| {
+            let Node::Element { tag, attrs, .. } = n else {
+                return false;
+            };
+            if tag != "text" || !attrs.iter().any(|a| a.name == "contextmenu") {
+                return false;
+            }
+            let style = |name: &str| styles.get(name).copied();
+            let Ok(class) = crate::class::rows(attrs, &style, &[]) else {
+                return true;
+            };
+            let rows = class.as_ref().map_or(&[][..], |(_, rows)| rows.as_slice());
+            attrs.iter().chain(rows).any(|row| {
+                row.name == "user-select" && !matches!(&row.value, Expr::Str(s, _) if s == "none")
+            })
+        })
+}
+
 fn shared_inputs<'a>(
     c: &'a Component,
     types: &contract_types::ComponentTypes,
@@ -141,6 +167,9 @@ fn shared_inputs<'a>(
         values::{self, PropSyntax},
     };
     use contract_types::Ty;
+    if text_menu_needs_caller(c, types, styles) {
+        return None;
+    }
     let mut inputs = SharedInputs::default();
     let props: BTreeMap<_, _> = component_inputs(c)
         .zip(&types.props)
@@ -181,21 +210,6 @@ fn shared_inputs<'a>(
             return None;
         }
         for a in attrs {
-            // AppKit decides whether to show the text menu from the caller's action.
-            if a.name == "contextmenu"
-                && tag == "text"
-                && props.values().any(|ty| matches!(ty, Ty::Action(_)))
-            {
-                let style = |name: &str| styles.get(name).copied();
-                let class = crate::class::rows(attrs, &style, &[]).ok()?;
-                let rows = class.as_ref().map_or(&[][..], |(_, rows)| rows.as_slice());
-                if attrs.iter().chain(rows).any(|row| {
-                    row.name == "user-select"
-                        && !matches!(&row.value, Expr::Str(s, _) if s == "none")
-                }) {
-                    return None;
-                }
-            }
             // The web publisher counts literal targets after substituting the caller's props.
             // A shared declaration would hide repeated IDs from that check.
             if keep_ids && a.name == "id" {
@@ -832,7 +846,7 @@ pub(crate) fn prepare_with_expanded_tier(
 ) -> Option<Prepared> {
     // Without the checks that `keep_keyed_calls` leaves out, a shared body can lose a style or
     // a native look of its caller.
-    let strict = !file.vnext().is_some_and(|v| v.keep_keyed_calls);
+    let strict = !allow_frames || !file.vnext().is_some_and(|v| v.keep_keyed_calls);
     let anchored = |c: &Component| {
         Node::walk(&c.view).any(|n| {
             matches!(n, Node::Element { attrs, .. } if attrs.iter().any(|a| a.name == "contextTarget"))
@@ -1060,9 +1074,11 @@ pub(crate) fn prepare_with_expanded_tier(
         // A wheel veto depends on the caller's action, even through a wrapper.
         let wheel = |a: &Attr| a.name == "wheel";
         let wheel = |n: &Node| matches!(n, Node::Element { attrs, .. } if attrs.iter().any(wheel));
-        let bodies = file.components.iter();
-        let plain = bodies.filter(|c| !Node::walk(&c.view).any(wheel));
-        copied = plain.map(|c| c.name.as_str()).collect();
+        let bodies = file.components.iter().zip(&types.components);
+        let plain = bodies.filter(|(c, ct)| {
+            !Node::walk(&c.view).any(wheel) && !text_menu_needs_caller(c, ct, &style_map)
+        });
+        copied = plain.map(|(c, _)| c.name.as_str()).collect();
     }
     if allow_frames {
         let before = census.is_some().then(|| keep.clone());

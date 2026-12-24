@@ -1019,10 +1019,10 @@ fn compile_file_lowered_with_holes<'a>(
             cx.retention.clone(),
         )
     });
+    let mut tried = false;
     let compile = |shared: &File| {
-        if let Some((warnings, paths, holes, retention)) =
-            held.as_ref().filter(|_| !std::ptr::eq(shared, file))
-        {
+        let later = std::mem::replace(&mut tried, true);
+        if let Some((warnings, paths, holes, retention)) = held.as_ref().filter(|_| later) {
             if let Some(warned) = &mut warned {
                 warned.truncate(*warnings);
             }
@@ -1062,8 +1062,8 @@ fn has_keyed_call(file: &File) -> bool {
 
 /// Run `compile` on `file` through [`contract_syntax::inline::or_shared`]. A call with a key
 /// cannot expand. If the file is refused because such a call lost its frame, compile it again
-/// without the checks that keep other components inline for a value of their caller. So the
-/// checks refuse no file, and change none that compiles with them.
+/// without the checks that keep other components inline for a value of their caller. If a call
+/// still loses its frame, compile it as at first, for the errors and warnings of that compile.
 pub(crate) fn or_keyed<T>(
     file: &File,
     mut compile: impl FnMut(&File) -> Result<T, Vec<CompileError>>,
@@ -1073,14 +1073,13 @@ pub(crate) fn or_keyed<T>(
     if !result.as_ref().is_err_and(lost) {
         return result;
     }
-    let mut file = file.clone();
-    file.names.vnext_mut().keep_keyed_calls = true;
-    let kept = contract_syntax::inline::or_shared(&file, compile);
-    if kept.as_ref().is_err_and(lost) {
-        result
-    } else {
-        kept
+    let mut kept = file.clone();
+    kept.names.vnext_mut().keep_keyed_calls = true;
+    let result = contract_syntax::inline::or_shared(&kept, &mut compile);
+    if !result.as_ref().is_err_and(lost) {
+        return result;
     }
+    contract_syntax::inline::or_shared(file, compile)
 }
 
 /// One compile of `file`, which is `authored` with the calls shared that it says.

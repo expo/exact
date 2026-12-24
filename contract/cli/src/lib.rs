@@ -438,15 +438,11 @@ pub fn compile_at_tier(src: &str, tier: ComponentTier) -> Result<Plan, CompileEr
     vars(&mut file)?;
     sources::check_text_inputs(&file)?;
     check_text_profile(&file)?;
-    lowered::or_keyed(&file, |file| {
-        let checked = contract_types::check(file, contract_lower::tags::style)
-            .map_err(|e| vec![CompileError::from(e)])?;
-        let analysis =
-            contract_analyze::check(&checked).map_err(|e| vec![CompileError::from(e)])?;
-        contract_lower::lower_at_tier(&checked, &analysis, None, tier)
-            .map_err(|e| vec![CompileError::from(e)])
+    contract_syntax::inline::or_shared(&file, |file| {
+        let checked = contract_types::check(file, contract_lower::tags::style)?;
+        let analysis = contract_analyze::check(&checked)?;
+        contract_lower::lower_at_tier(&checked, &analysis, None, tier).map_err(CompileError::from)
     })
-    .map_err(first)
 }
 
 /// [`compile`] with full inline component expansion for targets not yet reading `component_defs`.
