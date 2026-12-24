@@ -37,7 +37,9 @@ function published(title, name, source, path, check) {
       const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
         const {pathname} = new URL(request.url);
         const file = Bun.file(join(site, /\.\w+$/.test(pathname) ? pathname : join(pathname, 'index.html')));
-        return await file.exists() ? new Response(file) : new Response(null, {status: 404});
+        if (await file.exists()) return new Response(file);
+        const missing = Bun.file(join(site, '404.html'));
+        return new Response(await missing.exists() ? missing : null, {status: 404});
       }});
       const context = await browser.newContext(), page = await context.newPage(), errors = [];
       page.setDefaultTimeout(5000);
@@ -768,3 +770,71 @@ component App:
     await page.waitForFunction(() =>
       document.querySelector('[data-testid=own]').scrollLeft === 0);
   });
+
+// A release page of this size takes its published elements as they are in the first patch.
+const trusted = (state, view) => `
+routes nav:
+  home "/" render=build:
+    item "/item" render=build
+  other "/other" render=build
+  notfound render=build
+
+component App:
+${state}
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow:
+      link "Item" href="/item"
+      link "Other" href="/other"
+${view}
+${Array.from({length: 45}, (_, i) => `      text "Paragraph ${i}"`).join('\n')}
+`;
+
+published('a reloaded page shows the stack of its history entry', 'reloaded-stack', trusted(
+  '  derive deep = nav.tabs.some(tab => tab.stack.length > 2)',
+  `      button "Back" press=follow("/") disabled=(!deep)
+      column aria-label=(deep ? "Deep" : "Shallow"):
+        for tab in nav.tabs key=tab.name:
+          for visit in tab.stack key=visit.id:
+            text visit.name testId="page"
+      row overflow-x="auto" width=300 testId="box":
+        text "Wide" width=900 flex-shrink=0`), '/', async page => {
+  await page.getByRole('link', {name: 'Item'}).click();
+  await page.waitForURL('**/item');
+  await page.getByRole('link', {name: 'Other'}).click();
+  await page.waitForURL('**/other');
+  const shown = async () => ({
+    back: await page.getByRole('button', {name: 'Back'}).isEnabled(),
+    label: await page.locator('[aria-label=Deep]').count(),
+    pages: await page.getByTestId('page').allTextContents(),
+    scrolled: await page.getByTestId('box').evaluate(node => node.scrollLeft),
+  });
+  // The arrival first puts the box of the new page at its start.
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const deep = {back: true, label: 1, pages: ['home', 'item', 'other'], scrolled: 200};
+  await page.getByTestId('box').evaluate(node => { node.scrollLeft = 200; });
+  expect(await shown()).toEqual(deep);
+  // The page keeps its published elements: a person can already have focused one.
+  await page.addInitScript(() => document.addEventListener('readystatechange', () => {
+    document.querySelector('a').published = true;
+    document.querySelector('[data-testid=page]').published = true;
+  }, {once: true}));
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('[data-testid=box]').scrollLeft);
+  expect(await shown()).toEqual(deep);
+  expect(await page.evaluate(() => [document.querySelector('a').published,
+    document.querySelector('[data-testid=page]').published])).toEqual([true, true]);
+});
+
+published('a page opens with what its view reads of the address', 'opened-address', trusted(
+  '', '      text `${top(nav).url} ${searchParam(top(nav), "q")} ${top(nav).fragment}` testId="address"'), '/other', async (page, mode) => {
+  const shown = async path => {
+    await page.goto(new URL(path, page.url()).href);
+    return await page.getByTestId('address').textContent();
+  };
+  for (const [path, text] of [['/other', '/other  '], ['/item#part', '/item  part'],
+    ['/other?q=blue', '/other?q=blue blue '], ['/no/such/page', '/no/such/page  ']]) {
+    expect(await shown(path), mode).toBe(text);
+  }
+});

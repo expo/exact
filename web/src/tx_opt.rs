@@ -300,9 +300,13 @@ pub(crate) fn emit_cold_boot(
     js: &mut String,
     controls: &crate::control::Hooks,
     presses: bool,
-    keep_hydration: bool,
+    first: &crate::tx_patch::First,
 ) {
-    if keep_hydration {
+    if let Some(reopen) = &first.reopen {
+        js.push_str("if(");
+        js.push_str(reopen);
+        js.push_str("turn(()=>{});}finally{coldPatch=false;}");
+    } else if first.kept {
         js.push_str("const keptBoot=keptHasAny();if(keptBoot){coldPatch=true;try{patch(r,view());}finally{coldPatch=false;}turn(()=>{});}else{coldPatch=true;try{turn(()=>{});}finally{coldPatch=false;}}");
     } else {
         js.push_str("coldPatch=true;try{turn(()=>{});}finally{coldPatch=false;}");

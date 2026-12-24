@@ -28,6 +28,48 @@ pub(crate) fn frame_step(plan: &Plan) -> &'static str {
     )
 }
 
+/// The first patch of a page that trusts the markup.
+pub(crate) struct First {
+    pub kept: bool,
+    /// The condition under which a routed page does not trust the markup.
+    pub reopen: Option<String>,
+}
+
+impl First {
+    /// The history entry of a page can record a router with another address or another stack than
+    /// the markup shows. Nor does the markup know a reply that the browser kept, the parameters,
+    /// the query and the fragment that a view reads, or a path that was not found. The elements
+    /// then take their row keys by site, and the patch compares every value. A split document
+    /// selects its rows before this point.
+    pub fn new(plan: &Plan, boot: &mut crate::tx_lazy::Boot, routed: bool, kept: bool) -> Self {
+        let reopens = routed && !plan.facts.tx_split;
+        boot.reads_address = reopens && crate::url_inputs::in_view(plan);
+        let address = optional(boot.reads_address, || {
+            let lost = plan
+                .route_index()
+                .fallback()
+                .map(|i| plan.str(plan.routes[i].name));
+            format!(
+                "||(t=>t[5]||t[4].join('')||t[2].includes('?')||t[1]==={})(routeTop())",
+                crate::resource::quote(lost.unwrap_or_default())
+            )
+        });
+        let stored = pick(kept, "||keptHasAny()");
+        let reopen = reopens.then(|| {
+            format!("historyEntry().getState()?.router{stored}{address})adopt(r,view());else coldPatch=true;try{{")
+        });
+        Self { kept, reopen }
+    }
+
+    /// Rows of one site take its elements in their order. `mount` is for each element that stays.
+    pub fn adoption(first: &Option<Self>, mount: &str) -> String {
+        let reopens = first.as_ref().is_some_and(|first| first.reopen.is_some());
+        optional(reopens, || {
+            format!("function adopt(parent,rows){{const old={{}},site=k=>parseInt(k?.slice(1));for(const node of parent.children)(old[site(node.dataset.k)]??=[]).push(node);for(const row of rows){{const node=old[site(row.key)]?.shift();if(node){{node.dataset.k=row.key;{mount}if(row.children)adopt(node,row.children);}}}}}}")
+        })
+    }
+}
+
 /// Wire single-pass settled cold activation (`coldPatch`), lazy `_door` allocation,
 /// dead-before-place keyed reconciliation, and in-place single-loop fresh specialization
 /// into `patch()`.

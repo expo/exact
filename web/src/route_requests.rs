@@ -553,11 +553,12 @@ pub(crate) fn startup_activation(
     cold_press: bool,
     shared_media: bool,
     guards: bool,
-    cold_patch: bool,
-    keep_hydration: bool,
+    first: Option<&crate::tx_patch::First>,
     replay_locals: bool,
     controls: &crate::control::Hooks,
 ) -> usize {
+    let cold_patch = first.is_some();
+    let reopen = first.and_then(|first| first.reopen.as_ref());
     let (entry, show, wake, wait) = if restore_controls && !controls.ordinary {
         crate::control::admission::writer();
         (
@@ -585,6 +586,8 @@ pub(crate) fn startup_activation(
             .replace("/*control.wait*/", wait),
     );
     js.push_if(scroll, "let startupScroll;");
+    // Back can leave the address that the markup shows before the page starts.
+    js.push_if(reopen.is_some(), "const shown=routeAddress();");
     js.push_str("function activate(){");
     // Run adoption and replay together, even when startup waits for a navigation.
     js.push_if(
@@ -609,8 +612,11 @@ pub(crate) fn startup_activation(
         js.push_str("if(globalThis.exactSessionCold)return;");
     }
     js.push_str("cold=startupBoundary();");
-    if cold_patch {
-        if keep_hydration {
+    if let Some(first) = first {
+        if let Some(reopen) = reopen {
+            js.push_str("if(routeAddress()!==shown||");
+            js.push_str(reopen);
+        } else if first.kept {
             js.push_str("const keptBoot=keptHasAny();if(keptBoot){coldPatch=true;try{patch(r,view());}finally{coldPatch=false;}}else coldPatch=true;try{");
         } else {
             js.push_str("coldPatch=true;try{");

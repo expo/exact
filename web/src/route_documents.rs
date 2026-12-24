@@ -584,6 +584,7 @@ pub(crate) fn project(
             if page.boot.split.is_some() || page.boot.cold {
                 page.boot.cold &= viewport.is_empty();
                 page.boot.launch = page.request_head.external;
+                page.boot.pattern = pattern_shell;
                 census.boots.insert(file.clone(), page.boot);
             }
             output::open_document(
