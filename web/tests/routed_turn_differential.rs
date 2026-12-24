@@ -1,7 +1,7 @@
 //! The browser supplies host inputs. The runner owns accepted turns and projections.
 
-use exact_core_engine::SsrNode as NodeRef;
 use exact_data_seam::{Outcome, Response};
+use exact_core_engine::SsrNode as NodeRef;
 use exact_kernel_style::{ControlKind, NodeType, PropId};
 use exact_plan_analysis::viewport::Viewport;
 use serde::Deserialize;
@@ -433,8 +433,7 @@ impl Projection {
             if let Some(text) = props.str(PropId::Text) {
                 facts.insert("text", json!(text));
             } else if node.node_type == NodeType::Pressable
-                || exact_kernel_style::control::control_kind(node.node_type, props)
-                    == Some(ControlKind::Button)
+                || exact_kernel_style::control::control_kind(node.node_type, props) == Some(ControlKind::Button)
             {
                 let label: String = node
                     .child_nodes()
