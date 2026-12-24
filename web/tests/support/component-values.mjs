@@ -328,6 +328,40 @@ component App:
     expect(await page.getByRole('img', {name: 'Badge'}).count()).toBe(1);
   }, path => file(out, path));
 
+  // With a portable icon, a name that exists only at run time can be a template, an icon or a URL.
+  const names = build('badge-names-' + engine, `component App:
+  state name = "stamp"
+  action edit(value: string):
+    name = value
+  view:
+    column:
+      input value=name input=edit aria-label="Name"
+      image name width=32 height=16 alt="Badge"
+      image (name.startsWith("/") ? "symbol:icon.sun" : name) width=32 height=16 -exact-tint-color="#ff00ff" alt="Tinted"
+`, false, {
+    ...files,
+    'app.forma': `forma badges
+icons
+  icon.sun = icon(sf "sunrise.fill", svg "icons/sun.svg")
+`,
+    'assets/icons/sun.svg': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 2H22V22H2Z"/></svg>\n',
+  });
+  expect(names.result.exitCode, names.result.stdout.toString()).toBe(0);
+  await visit(readFileSync(join(names.out, 'index.html'), 'utf8'), async (page, url) => {
+    await page.goto(url.href);
+    const badge = page.getByRole('img', {name: 'Badge'});
+    const tinted = page.getByRole('img', {name: 'Tinted'});
+    expect(await badge.locator('image').getAttribute('href')).toMatch(/stamp/);
+    await page.getByRole('textbox').fill('seal');
+    expect(await badge.locator('image').getAttribute('href')).toMatch(/seal/);
+    const {data, width} = decodePng(await tinted.screenshot());
+    const inside = 4 * (8 * width + 3);
+    expect(Array.from(data.subarray(inside, inside + 3))).toEqual([255, 0, 255]);
+    await page.getByRole('textbox').fill('/photo.png');
+    expect(await badge.getAttribute('src')).toBe('/photo.png');
+    expect(await tinted.locator('path').count()).toBe(1);
+  }, path => file(names.out, path));
+
   // This page has no other changing styles or rows.
   const choice = build('badge-choice-' + engine, `component App:
   state other = false

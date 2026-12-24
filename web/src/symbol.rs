@@ -5,9 +5,9 @@ use crate::projection::escape;
 use crate::resource::quote;
 use exact_core_engine::{DevStyleSnapshot, SsrNode};
 use exact_kernel_style::{NodeType, StyleId};
-use exact_plan::{Code, NodesId, NodesRow};
+use exact_plan::{ArmsId, Code, NodesId, NodesRow, Opcode};
 use exact_scene::Role;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) enum SymbolControl {
     Outside,
@@ -28,28 +28,57 @@ struct Sources {
     open: bool,
     /// The refusal for a listed symbol without web artwork.
     missing: Option<String>,
+    symbols: BTreeSet<String>,
 }
 
 impl Sources {
     fn of(plan: &Plan, node: &NodesRow, code: Code) -> Self {
         let mut found = Self::default();
+        found.read(plan, node.arm, code, &mut BTreeSet::new());
+        found
+    }
+
+    fn read(&mut self, plan: &Plan, arm: Option<ArmsId>, code: Code, props: &mut BTreeSet<u32>) {
         if let Ok(Some(source)) = crate::lowering::text(plan, code) {
-            found.add(plan, &source);
-            return found;
+            return self.add(plan, &source);
+        }
+        match crate::bindings::stops::direct_read(plan, code) {
+            Some((Opcode::LoadSlot, slot)) => {
+                if let Some(names) = crate::option_color::literals(plan, slot) {
+                    for &name in names.iter() {
+                        self.add(plan, plan.str(name));
+                    }
+                    return;
+                }
+            }
+            // A component compiled once reads the argument of each of its uses.
+            Some((Opcode::LoadDerive, id)) => {
+                if let Some((def, prop)) = plan.component_prop(id) {
+                    if props.insert(id) {
+                        for site in plan.component_uses.iter().filter(|site| site.def == def) {
+                            let arg = site.args.iter().nth(prop as usize);
+                            let arg = plan.arg(arg.expect("a use has every argument"));
+                            self.read(plan, plan.caller_arm(site), arg.expr, props);
+                        }
+                    }
+                    return;
+                }
+            }
+            _ => {}
         }
         // Keep the probe's expression helpers out of the publication. The probe has no
         // templates: choosing its writer would ask for these sources again.
         let mut probe = plan.unselected();
         probe.facts.templates = Default::default();
-        let mut scope = Scope::at_arm(&probe, node.arm);
+        let mut scope = Scope::at_arm(&probe, arm);
         scope.finite_items = true;
         scope.string_choices = true;
-        found.open = expr::finite(&probe, code, &scope, &mut |value| {
-            found.add(plan, value.as_str().unwrap_or_default());
+        let open = expr::finite(&probe, code, &scope, &mut |value| {
+            self.add(plan, value.as_str().unwrap_or_default());
             Ok(String::new())
         })
         .is_err();
-        found
+        self.open |= open;
     }
 
     fn add(&mut self, plan: &Plan, source: &str) {
@@ -57,6 +86,7 @@ impl Sources {
             self.template = true;
         } else if source.starts_with("symbol:") {
             self.missing = self.missing.take().or(symbol(plan, source).err());
+            self.symbols.insert(source.into());
         } else {
             self.url = true;
         }
@@ -224,7 +254,13 @@ pub(crate) fn decorative(plan: &Plan, site: usize, initial: Option<bool>) -> boo
             .into_iter()
             .map(|b| b.expr)
             .chain(role_inputs(plan, id))
-            .any(|code| crate::active::depends(plan, code));
+            .any(|code| {
+                crate::active::depends(plan, code)
+                    || !plan.facts.templates.is_empty()
+                        && crate::active::access(plan, code, Opcode::LoadSlot)
+                            .iter()
+                            .any(|&slot| !crate::bindings::fixed_slot(plan, slot))
+            });
         if !changing {
             return true;
         }
@@ -404,7 +440,7 @@ pub(crate) fn template(url: &str, (width, height): (u32, u32)) -> Symbol {
             "url(/{url}) center/var(--exact-mask-size) no-repeat"
         )),
         content: format!(
-            r#"<image href="/{url}" width="100%" height="100%" style="display:var(--exact-original,inline)"></image><rect width="100%" height="100%" fill="var(--exact-template,transparent)"></rect>"#
+            r#"<image href="/{url}" width="100%" height="100%" display="var(--exact-original,inline)"></image><rect width="100%" height="100%" fill="var(--exact-template,transparent)"></rect>"#
         ),
     }
 }
@@ -463,7 +499,8 @@ pub(crate) fn symbol(plan: &Plan, source: &str) -> Result<Symbol, String> {
 /// through the static symbol and URL checks.
 pub(crate) fn dynamic(plan: &Plan, node: &NodesRow) -> bool {
     crate::plan::first_prop(plan, node, PropId::ImageSource).is_some_and(|b| {
-        !matches!(crate::lowering::text(plan, b.expr), Ok(Some(_)))
+        (!plan.icons.is_empty() || !plan.facts.templates.is_empty())
+            && !matches!(crate::lowering::text(plan, b.expr), Ok(Some(_)))
             && (!plan.icons.is_empty() || templated(plan, node))
     })
 }
@@ -541,7 +578,19 @@ pub(crate) fn runtime(plan: &Plan, deferred: bool) -> String {
                     .or_else(|| exact_kernel_style::generated::symbol_role(s).map(|_| s))
             }));
     let symbols = keys.map(|name| format!("symbol:{name}"));
-    for source in symbols.chain(plan.facts.templates.keys().cloned()) {
+    // A choice beside a template can build a symbol name that is no literal of the app.
+    let mut built = BTreeSet::new();
+    if !plan.facts.templates.is_empty() {
+        for (_, node) in plan.view_nodes() {
+            if node.node_type == NodeType::Image as u8 {
+                if let Some(b) = crate::plan::first_prop(plan, &node, PropId::ImageSource) {
+                    built.append(&mut Sources::of(plan, &node, b.expr).symbols);
+                }
+            }
+        }
+    }
+    let templates = plan.facts.templates.keys().cloned();
+    for source in symbols.chain(templates).chain(built) {
         if let Ok(art) = symbol(plan, &source) {
             masks |= art.mask.is_some();
             let mut row = vec![art.view_box, art.content];

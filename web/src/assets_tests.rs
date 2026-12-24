@@ -293,6 +293,25 @@ component App:
     let result = crate::build(&options);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     published(&options.out, "index.html");
+
+    // A path with a query is no template name.
+    let source = r#"component App:
+  state path = "assets/poster.svg"
+  action change:
+    path = "assets/badge.svg"
+  view:
+    column:
+      image (path + "?v=1") alt="Poster"
+      button "Change" press=change
+"#;
+    fs::write(options.app.join("app.contract"), source).unwrap();
+    options.out = dir.path().join("query");
+    options.fragment = None;
+    let result = crate::build(&options);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let page = fs::read_to_string(options.out.join("index.html")).unwrap();
+    assert!(page.contains(&format!("{poster}?v=1")), "{page}");
+    assert!(options.out.join(&poster).is_file());
 }
 
 #[test]
@@ -305,23 +324,33 @@ fn seeded_template_names_keep_the_image_checks() {
     fs::write(app.join("assets/badge.svg"), svg).unwrap();
     fs::write(
         app.join("app.json"),
-        r#"{"app":{"name":"Badges","id":"dev.exact.badges"},"web_image_templates":{"stamp":"assets/badge.svg","icons/seal":"assets/badge.svg","icons/badge":"assets/badge.svg","assets/plain":"assets/badge.svg"}}"#,
+        r#"{"app":{"name":"Badges","id":"dev.exact.badges"},"web_image_templates":{"stamp":"assets/badge.svg","assets/seal":"assets/badge.svg","assets/badge":"assets/badge.svg","assets/plain":"assets/badge.svg"}}"#,
     )
     .unwrap();
     let mut write = |image: &str| {
         let source = format!(
             r#"component App:
   state on = false
+  state ready = false
   state name = "stamp"
+  state listed = "stamp"
+  action arrive:
+    ready = true
   action flip:
     on = !on
+    listed = "assets/seal"
   action edit(value: string):
     name = value
+  task arrival mount:
+    after(1000, arrive)
   view:
     column:
       input value=name input=edit aria-label="Name"
       button aria-label="Change" press=flip:
         {image}
+component Badge(source: string):
+  view:
+    image source alt="Badge" -exact-tint-color="currentColor"
 "#
         );
         fs::write(app.join("app.contract"), source).unwrap();
@@ -349,7 +378,7 @@ fn seeded_template_names_keep_the_image_checks() {
             "template image mask",
         ),
         (
-            format!(r#"image ("icons/" + (on ? "photo.png" : "seal")) alt="Badge" {TINT}"#),
+            format!(r#"image ("assets/" + (on ? "photo.png" : "seal")) alt="Badge" {TINT}"#),
             "template image mask",
         ),
         (
@@ -357,6 +386,15 @@ fn seeded_template_names_keep_the_image_checks() {
             "template image mask",
         ),
         (r#"image name"#.into(), "no text alternative"),
+        (
+            r#"image (ready ? "/photo.png" : "stamp")"#.into(),
+            "no text alternative",
+        ),
+        (
+            "Badge(source=\"stamp\")\n        Badge(source=(on ? \"stamp\" : \"/photo.png\"))"
+                .into(),
+            "template image mask",
+        ),
     ] {
         write(&image);
         let refused = crate::build(&options);
@@ -367,19 +405,32 @@ fn seeded_template_names_keep_the_image_checks() {
         );
         assert!(!options.out.exists());
     }
+    let mut built = 0;
     for image in [
-        r#"image (on ? "stamp" : "icons/seal")"#.to_owned(),
-        format!(r#"image ("icons/" + (on ? "badge" : "seal")) alt="Badge" {TINT}"#),
+        r#"image (on ? "stamp" : "assets/seal")"#.to_owned(),
+        format!(r#"image ("assets/" + (on ? "badge" : "seal")) alt="Badge" {TINT}"#),
         r#"image name alt="Badge""#.into(),
+        r#"image listed"#.into(),
+        format!(r#"image listed alt="Badge" {TINT}"#),
+        "Badge(source=listed)\n        Badge(source=(on ? \"stamp\" : \"assets/seal\"))".into(),
+        r#"image (on ? "stamp" : "symbol:sf/chevron." + (ready ? "backward" : "forward"))"#.into(),
         r#"image "assets/plain" alt="Badge""#.into(),
         r#"image (on ? "assets/plain" : "stamp") alt="Badge""#.into(),
     ] {
         write(&image);
         for fragment in [None, Some("App".to_owned())] {
             options.fragment = fragment;
-            options.out = dir.path().join("site");
+            options.out = dir.path().join(format!("site-{built}"));
+            built += 1;
             let result = crate::build(&options);
             assert_eq!(result.exit_code, 0, "{image}: {:?}", result.findings);
+            if image.contains("chevron") {
+                let page = fs::read_to_string(options.out.join("index.html")).unwrap();
+                for way in ["backward", "forward"] {
+                    let row = format!(r#""symbol:sf/chevron.{way}":["#);
+                    assert!(page.contains(&row), "{page}");
+                }
+            }
         }
         options.fragment = None;
     }

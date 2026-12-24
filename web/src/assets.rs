@@ -953,8 +953,17 @@ pub(crate) fn collect(
     }
     for (named, seeds) in dynamic_seeds.iter().enumerate() {
         if !seeds.is_empty() {
-            let found = dynamic_asset_sources(plan, seeds).into_iter();
-            sources.extend(found.filter(|source| named == 0 || !template(source)));
+            // A path can carry a query that the walk leaves out, so a file of that name counts.
+            sources.extend(
+                dynamic_asset_sources(plan, seeds)
+                    .into_iter()
+                    .filter(|source| {
+                        named == 0
+                            || !template(source)
+                            || local_asset(source)
+                                .is_some_and(|(name, _)| resolve(&app.join(name)).is_ok())
+                    }),
+            );
         }
     }
     let fonts: BTreeSet<_> = plan
