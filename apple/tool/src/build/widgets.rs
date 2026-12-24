@@ -197,7 +197,7 @@ pub(super) fn package(
         &mut args,
         &bundle,
         ctx.options.simulator,
-        &app.widget_extension(),
+        &app.widget_extension(ctx.manifest),
     )?;
     run_swift(&args, ctx.swift_cache_root)?;
     sections.remove()?;

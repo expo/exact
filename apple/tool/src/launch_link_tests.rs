@@ -422,8 +422,14 @@ fn unsigned_product_separates_app_and_extension_grants() {
         info["NSExtension"]["NSExtensionPointIdentifier"],
         "com.apple.share-services"
     );
-    let product =
-        publication::record_product(out, bundle, executable, id.into(), Some(app.clone())).unwrap();
+    let product = publication::record_product(
+        out,
+        bundle,
+        executable,
+        id.into(),
+        Some((app.clone(), &manifest)),
+    )
+    .unwrap();
     let receipt: serde_json::Value =
         serde_json::from_slice(&fs::read(out.join("product.json")).unwrap()).unwrap();
     let signing = &receipt["signing_inputs"];
@@ -438,7 +444,7 @@ fn unsigned_product_separates_app_and_extension_grants() {
     let plain = expected.clone();
     expected.application_groups = vec!["group.org.example.receiver.share".into()];
     assert_eq!(signing["entitlements"], json!(app));
-    let widget = app.widget_extension();
+    let widget = app.widget_extension(&manifest);
     assert_eq!(
         widget.application_identifier,
         format!("{}.widgets", app.application_identifier)
@@ -465,9 +471,11 @@ fn unsigned_product_separates_app_and_extension_grants() {
     }
     publication::prepare_bundle(&product.bundle).unwrap();
     assert!(!product.bundle.join(extension).exists());
-    assert!(publication::signing_inputs(&product.bundle, &plain)
-        .unwrap()
-        .is_empty());
+    assert!(
+        publication::signing_inputs(&product.bundle, &plain, &manifest)
+            .unwrap()
+            .is_empty()
+    );
     assert!(!out.join("share-entitlements.plist").exists());
     assert!(!out.join("widgets-entitlements.plist").exists());
 }

@@ -271,7 +271,7 @@ pub(super) fn package(
     }
     args.extend(["-o".into(), executable.display().to_string()]);
     let simulator = ctx.options.simulator;
-    let extension = app.share_extension();
+    let extension = app.share_extension(ctx.manifest);
     let sections = swift_link::entitle_simulator(&mut args, &bundle, simulator, &extension)?;
     run_swift(&args, ctx.swift_cache_root)?;
     sections.remove()?;

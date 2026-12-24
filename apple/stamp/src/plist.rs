@@ -796,15 +796,23 @@ pub struct Entitlements {
     pub application_groups: Vec<String>,
 }
 
+const APP_PREFIX: &str = "$(AppIdentifierPrefix)";
+
 fn keychain_groups(
+    manifest: &contract::Manifest,
     identifier: &str,
     needs_private: bool,
-    shared: impl Iterator<Item = String>,
 ) -> Vec<String> {
-    let mut shared = shared.peekable();
-    if !needs_private && shared.peek().is_none() {
+    let declared = &manifest.json["host"]["ios"]["keychainGroups"];
+    if !needs_private && entries(declared).is_empty() {
         return Vec::new();
     }
+    let prefix = if identifier.starts_with(APP_PREFIX) {
+        APP_PREFIX
+    } else {
+        ""
+    };
+    let shared = strings(declared).map(|name| format!("{prefix}{name}"));
     std::iter::once(identifier.to_owned())
         .chain(shared.filter(|group| group != identifier))
         .collect()
@@ -824,14 +832,14 @@ impl Entitlements {
         account_origin: bool,
     ) -> Self {
         let device = sdk == SdkTarget::Device;
-        let prefix = if device { "$(AppIdentifierPrefix)" } else { "" };
+        let prefix = if device { APP_PREFIX } else { "" };
         let application_identifier = format!("{prefix}{identifier}");
         let ios = &manifest.json["host"]["ios"];
         Self {
             keychain_access_groups: keychain_groups(
+                manifest,
                 &application_identifier,
                 local_modules || account_origin,
-                strings(&ios["keychainGroups"]).map(|name| format!("{prefix}{name}")),
             ),
             application_groups: if manifest.json.get("share_target").is_some() {
                 vec![share_group(identifier)]
@@ -850,24 +858,25 @@ impl Entitlements {
         }
     }
 
-    /// The extension can deliver text but cannot use the app's account or push grants.
-    pub fn share_extension(&self) -> Self {
-        self.extension("share", self.application_groups.clone())
+    /// The share extension uses the app group for text delivery.
+    pub fn share_extension(&self, manifest: &contract::Manifest) -> Self {
+        self.extension(manifest, "share", self.application_groups.clone())
     }
 
-    pub fn widget_extension(&self) -> Self {
-        self.extension("widgets", Vec::new())
+    pub fn widget_extension(&self, manifest: &contract::Manifest) -> Self {
+        self.extension(manifest, "widgets", Vec::new())
     }
 
-    fn extension(&self, suffix: &str, application_groups: Vec<String>) -> Self {
+    fn extension(
+        &self,
+        manifest: &contract::Manifest,
+        suffix: &str,
+        application_groups: Vec<String>,
+    ) -> Self {
         let application_identifier = format!("{}.{suffix}", self.application_identifier);
         Self {
-            // The app's default group stays private even when an extension shares other items.
-            keychain_access_groups: keychain_groups(
-                &application_identifier,
-                false,
-                self.keychain_access_groups.iter().skip(1).cloned(),
-            ),
+            // The app's own ID can also be an explicitly declared group.
+            keychain_access_groups: keychain_groups(manifest, &application_identifier, false),
             application_identifier,
             team: self.team.clone(),
             get_task_allow: self.get_task_allow,

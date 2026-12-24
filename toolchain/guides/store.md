@@ -274,11 +274,11 @@ is missing, rebuild and approve a fresh input.
 
 To share Keychain items between apps on one team, include the same group
 in each app's `host.ios.keychainGroups`, for example `["org.example.signin"]`.
-Leave out the App ID prefix. Check that the app's own group comes first in
-the signing request, followed by the declared groups in order. The profile
-must allow each group explicitly or through the team's wildcard. The publisher
-checks the signed list in the archive and the exported app, including an
-imported `ios-archive` with declared groups.
+Leave out the App ID prefix. Check that the signing request lists the
+app's own group first, then each remaining group once in declaration
+order. The profile must allow each group explicitly or through the team's
+wildcard. The publisher checks the signed list in the archive and the
+exported app, including an imported `ios-archive` with declared groups.
 
 If you prepare the input with `ios` and the app's `grants` include
 `notifications.push`, the profile must set `aps-environment` to

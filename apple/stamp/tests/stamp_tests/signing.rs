@@ -331,29 +331,30 @@ fn seeded_shared_keychain_groups_keep_each_bundles_default_first() {
     ] {
         let plain = development_plan(app.path(), sdk, manifest(json!([])));
         assert!(plain.stampable && !plain.entitlements.contains("keychain-access-groups"));
-        let plan = development_plan(
-            app.path(),
-            sdk,
-            manifest(json!(["org.example.signin", "org.example.files"])),
-        );
-        assert_eq!(plan.stampable, sdk == SdkTarget::Device);
-        assert_eq!(plan.module_link, sdk == SdkTarget::Simulator);
-        let source = contract::Manifest::read(app.path()).unwrap();
-        let grants = Entitlements::new(&source, "org.example.store", sdk, true, false, false);
-        assert_eq!(plan.entitlements, grants.plist(false));
-        for (target, suffix) in [
-            (grants.share_extension(), ".share"),
-            (grants.widget_extension(), ".widgets"),
-            (grants, ""),
-        ] {
-            assert_eq!(
-                target.keychain_access_groups,
-                [
-                    format!("{prefix}org.example.store{suffix}"),
-                    format!("{prefix}org.example.signin"),
-                    format!("{prefix}org.example.files"),
-                ]
-            );
+        let own = "org.example.store";
+        let shared = "org.example.signin";
+        let files = "org.example.files";
+        for declared in [vec![shared, files], vec![own], vec![shared, own, files]] {
+            let plan = development_plan(app.path(), sdk, manifest(json!(declared)));
+            assert_eq!(plan.stampable, sdk == SdkTarget::Device);
+            assert_eq!(plan.module_link, sdk == SdkTarget::Simulator);
+            let source = contract::Manifest::read(app.path()).unwrap();
+            let grants = Entitlements::new(&source, own, sdk, true, false, false);
+            assert_eq!(plan.entitlements, grants.plist(false));
+            for (target, suffix) in [
+                (grants.share_extension(&source), ".share"),
+                (grants.widget_extension(&source), ".widgets"),
+                (grants, ""),
+            ] {
+                let id = format!("{own}{suffix}");
+                let mut expected = vec![format!("{prefix}{id}")];
+                for group in &declared {
+                    if *group != id {
+                        expected.push(format!("{prefix}{group}"));
+                    }
+                }
+                assert_eq!(target.keychain_access_groups, expected);
+            }
         }
     }
 }
