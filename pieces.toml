@@ -598,6 +598,7 @@ grow = [
   [9, "Direct Android APKs carry the app’s version and build number, and Android checks, build plans and signed package verification enforce the same values before publication."],
   [195, "Building an app for Windows replaces only folders and archives that an earlier build made, keeps the last release when an archive fails, refuses names that Windows reserves, and follows every file an app imports."],
   [11, "The Apple builder and module inspector record the same linked Swift calls so updates cannot use operations missing from the installed app."],
+  [22, "A failed Android build quotes the first compiler error instead of trailing warnings."],
 ]
 
 [[piece]]

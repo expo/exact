@@ -3,6 +3,8 @@
 
 #[cfg(windows)]
 use exact_android_tool::windows_host as android;
+#[cfg(any(unix, test))]
+mod build_log;
 mod expressions;
 mod installed;
 #[path = "sets.rs"]
@@ -907,11 +909,10 @@ fn build_android(
             if let Some((_, report)) = diagnostic.split_once("exact-android-tool: ") {
                 return Err(report.trim_end().into());
             }
-            let lines = diagnostic.lines().rev().take(18).collect::<Vec<_>>();
             return Err(format!(
                 "Android build failed ({}).\n{}",
                 built.status,
-                lines.into_iter().rev().collect::<Vec<_>>().join("\n")
+                build_log::cause(&diagnostic)
             ));
         }
     }
