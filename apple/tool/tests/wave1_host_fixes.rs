@@ -355,6 +355,7 @@ final class SessionView: UIView {
     return true
   }
   func open(_ location: String, launching: Bool = false) {}
+  func flushWindowResize() {}
   func dispose() {}
   func exportWindowRestorationActivity() -> NSUserActivity? { nil }
   func restoreWindowActivity(_ activity: NSUserActivity) -> Bool { false }
@@ -735,6 +736,7 @@ struct ExactSceneHeader { var session: UInt64 = 1; var revision: UInt64 = 1; var
 struct ExactSceneEntry { var node: UInt32 = 0; var visit: UInt64 = 0; var outlet: UInt32 = 0 }
 struct ExactSceneMetrics { var width: Float = 0; var height: Float = 0; var baseline: Float = 0 }
 struct ExactSceneTarget { var revision: UInt64 = 1; var node: UInt32 = 1; var generation: UInt32 = 1 }
+struct ExactSceneScrollExtent { var keyboard_dismissal: UInt32 = 0 }
 final class RadioGroups {
   private(set) var disposed = false
   func dispose() { disposed = true }
@@ -820,6 +822,7 @@ extension SessionView: UINavigationControllerDelegate, UITextFieldDelegate {
 }
 func bindLinkDestination(_: SessionView, _: UIView) {}
 extension DialogHost {
+  func installDefault(_ part: ExactSceneDialogPart, _ action: UIAlertAction, on alert: UIAlertController) {}
   func allowsRetiredAlertHandler() -> Bool { false }
   func auditDialogDetached(_ host: SessionView) {}
   func auditDialogInnerCover(_ content: SceneContent) {}

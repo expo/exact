@@ -50,6 +50,7 @@ fn operation(name: &str, result: &str, contention: ContentionPolicy, doc: &str) 
         slice: CORE.into(),
         affinity: ExecutionAffinity::Main,
         sync_from_owner: false,
+        read_only: false,
         args: vec![],
         result: named(result),
         errors: vec!["Cancelled".into()],

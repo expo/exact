@@ -98,6 +98,8 @@ object AndroidHybridRegressionTest {
         testSingleLineStyleChanges()
         testDrawPaintDecorations()
         testLabelInsets()
+        testNowrapInk()
+        testTranslucentLayers()
         testPlainLineWidth()
         // A 40px trailing span puts the baseline below the requested 20px line box.
         requireHybridEquals(48f, paragraphHeight(48, 1, 20f, true, true), "retain the larger run's descent")
@@ -129,9 +131,11 @@ object AndroidHybridRegressionTest {
         testKeptSnapshotReplacement()
         testRootSettingsEntry()
         testNativeViewAndVideoGeometryProjectionParity()
+        testClosingPanel()
         testDialogSheetDetentsAndGrabber()
         testGrowingFieldSizing()
         testCaretColour()
+        testHitSlop()
         Wave3AccessibilityTest.runAll()
         println("AndroidHybridRegressionTest passed")
     }

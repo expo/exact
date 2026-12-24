@@ -27,6 +27,7 @@ gate = true
 package = "exact-macos"
 paths = [
     "host/macos",
+    "apple/scene/GeometryObservers.swift",
     "contract/tests/fixtures/tap-positions.contract",
     "apple/wakelock/WakeCombiner.swift",
     "apple/clipboard/ClipboardCommands.swift",
@@ -64,6 +65,7 @@ paths = [
     "apple/kinds.rs",
     "engine/core-link/src/reader.rs",
     "apple/scene/SceneReads.swift",
+    "apple/swift/FittingWidth.swift",
     "scene/images/generator",
     "scene/tables/scene.json",
     "apple/include",

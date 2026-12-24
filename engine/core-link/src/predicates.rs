@@ -296,6 +296,13 @@ pub fn plan_uses_accent_color(p: &Plan) -> bool {
     binds_style(p, &[StyleId::AccentColor])
 }
 
+pub fn plan_uses_hit_slop(p: &Plan) -> bool {
+    use exact_core_plan::presentation::slop_edge;
+    p.bindings
+        .iter()
+        .any(|b| b.style_id().and_then(slop_edge).is_some())
+}
+
 pub fn plan_uses_text_decoration(p: &Plan) -> bool {
     p.bindings
         .iter()
@@ -451,10 +458,15 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
             let role = p.str(row.role);
             let matches_row = p.str(row.name).eq_ignore_ascii_case(trimmed)
                 || (!role.is_empty() && role.eq_ignore_ascii_case(trimmed));
-            matches_row
-                && (row.slices.len != 0
-                    || !role.is_empty()
-                    || exact_core_plan::theme_fixed_literal(p, trimmed).is_none())
+            if !matches_row {
+                return false;
+            }
+            let fixed = if row.kind == 0 {
+                crate::style::theme_colour_value(p, trimmed)
+            } else {
+                exact_core_plan::theme_fixed_literal(p, trimmed)
+            };
+            row.slices.len != 0 || !role.is_empty() || fixed.is_none()
         })
     };
     let parse_checked = |b: &BindingsRow, v: &Value| {

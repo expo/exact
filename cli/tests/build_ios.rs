@@ -549,7 +549,10 @@ fn clipboard_app() -> TempDir {
     fs::write(app.path().join("app.json"), settings.to_string()).unwrap();
     fs::write(
         app.path().join("app.contract"),
-        r#"component App:
+        r#"routes nav:
+  home "/"
+  open "/open" ?source: string = ""
+component App:
   action copy:
     copyText("Diary")
   view:
@@ -1284,8 +1287,14 @@ fn seeded_catalogue_and_stamper_agree_on_every_template_row() {
     admission::check(|_| true);
 }
 
+#[path = "build_ios/controls.rs"]
+mod controls;
+
 #[path = "build_ios/data_actor.rs"]
 mod data_actor;
+
+#[path = "build_ios/protocol.rs"]
+mod protocol;
 
 fn frame_health_app(dir: &Path, mode: &str) {
     fs::write(
@@ -1465,3 +1474,7 @@ component App:
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     refuses("check ios", "action");
 }
+
+#[cfg(target_os = "macos")]
+#[path = "build_ios/icons.rs"]
+mod icons;

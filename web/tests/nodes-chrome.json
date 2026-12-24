@@ -283,7 +283,7 @@
   },
   {
    "property": "scrollRestoration",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the session of a site with routes reads it"
   },
   {
    "property": "scrollStart",
@@ -384,10 +384,6 @@
   {
    "property": "headRobots",
    "reason": "document metadata needs its supported head field projection"
-  },
-  {
-   "property": "scrollDocument",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
   },
   {
    "property": "headStatus",

@@ -2,7 +2,11 @@
 use crate::build::swift_link::{self, SimulatorJobs};
 use crate::{root, run_swift, strings};
 pub use exact_apple_stamp::plist::APPLE_SIGN_IN;
-use exact_apple_stamp::{plist::Entitlements, SdkTarget};
+use exact_apple_stamp::{
+    plist::{requires_healthkit, Entitlements},
+    SdkTarget,
+};
+pub use exact_module_schema::local::protocol_routes;
 use exact_module_schema::{codegen, local, Target};
 use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,8 +18,10 @@ use std::path::{Path, PathBuf};
 pub struct Packages {
     providers: Vec<Provider>,
     temporary_files: bool,
+    pub(in crate::build) picked_files: bool,
     safari_services: bool,
     pub apple_sign_in: bool,
+    healthkit: bool,
     pub(in crate::build) receipt: Option<Vec<u8>>,
     graph: super::sdk::Graph,
     lock: PathBuf,
@@ -148,6 +154,7 @@ pub struct ViewRefusal {
 pub(crate) enum RefusalCause {
     MissingProvider,
     MissingPurpose(&'static str),
+    ProtocolHandler,
     Configuration,
 }
 
@@ -193,7 +200,7 @@ pub(crate) fn check_with_requests(
     let general = |message: String| vec![ViewRefusal::from(message)];
     let mut result = Packages {
         calls: has_calls(plan),
-        routes: local::protocol_routes(app).map_err(general)?,
+        routes: protocol_routes(app).map_err(general)?,
         lock: app.join("modules/Package.resolved"),
         views: has_views(plan) || !uses.is_empty(),
         ..Packages::default()
@@ -258,11 +265,18 @@ fn resolve_packages(
         );
         let mut provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
         let schema = provider.schema;
+        local::check_operation_modes(plan, &schema)?;
         if cfg!(test)
             && schema.package_id == local::media::PACKAGE_ID
-            && app == root().join("modules/packages/media/tests/ios")
+            && ["ios", "record-control"]
+                .iter()
+                .any(|name| app == root().join("modules/packages/media/tests").join(name))
         {
-            provider.sources.push(app.join("AudioInput.swift"));
+            provider
+                .sources
+                .push(root().join("modules/packages/media/tests/ios/AudioInput.swift"));
+            // The test reads its clips as an app's own provider would.
+            provider.picked_files = true;
         }
         let module = codegen::pascal_slug(&schema.package_id);
         let mut provider_type = codegen::swift_provider(&module);
@@ -274,7 +288,10 @@ fn resolve_packages(
         }
         let access = provider.access;
         result.apple_sign_in |= access.names.iter().any(|name| name == APPLE_SIGN_IN);
+        result.healthkit |=
+            target == Target::Ios && access.names.iter().any(|name| requires_healthkit(name));
         result.temporary_files |= provider.temporary_files;
+        result.picked_files |= provider.picked_files;
         result.safari_services |=
             target == Target::Ios && schema.package_id == local::browser::PACKAGE_ID;
         result.purposes.extend(access.purposes);
@@ -387,6 +404,13 @@ fn resolve_packages(
     result
         .routes
         .retain(|scheme, _| !result.callbacks.contains(scheme));
+    contract::native::check_protocol_routes(plan, &result.routes).map_err(|message| {
+        ViewRefusal {
+            node: None,
+            message,
+            cause: RefusalCause::ProtocolHandler,
+        }
+    })?;
     if result.background_modes.contains("voip") {
         exact_apple_stamp::classify::check_call_audio(plan)?;
     }
@@ -533,6 +557,7 @@ impl Packages {
             self.views || self.calls,
             account,
         );
+        entitlements.healthkit = self.healthkit;
         if self.apple_sign_in {
             entitlements.enable_apple_sign_in();
         }
@@ -967,6 +992,10 @@ impl Packages {
             }
             if self.temporary_files {
                 runtime.push(sdk.join("ExactTemporaryFiles.swift"));
+            }
+            if self.picked_files {
+                runtime.push(sdk.join("ExactPickedFiles.swift"));
+                runtime.push(root().join("apple/image-pipeline/ExactAppFiles.swift"));
             }
             if self.installed_abi || !self.callbacks.is_empty() {
                 runtime.push(sdk.join("ExactAuthentication.swift"));
