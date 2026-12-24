@@ -415,6 +415,7 @@ grow = [
   [7, "Web forms receive autofilled values without running key actions or starting a deferred session on a browser event that carries no key."],
   [156, "Web lists keep typed text and local state with each row when a shared component displays its caller's children."],
   [30, "Split web pages remember the focused control while the router loads so Back restores the right link even when static rows share a key or another link interrupts navigation."],
+  [28, "Draw live routes and areas below tappable prices on the web. Install a local MapLibre view with an app-supplied style."],
 ]
 
 [[piece]]
