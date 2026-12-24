@@ -141,12 +141,21 @@ mod native {
         let frame = render_at(super::SEGMENTS, (156, 320), 96);
         let factory: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
         let format = exact_windows::LabelStyle {
-            size: 24.,
-            weight: 400,
-            italic: false,
+            face: exact_windows::LabelFace {
+                size: 24.,
+                weight: 400,
+                italic: false,
+                family: 0,
+                spacing: 0.,
+                tabular: false,
+                decoration: 0,
+            },
             rtl: false,
             space: exact_scene::text::WhiteSpace::PreWrap,
             break_words: false,
+            clamp: 0,
+            balance: false,
+            height: None,
         }
         .format(&factory)?;
         let text: Vec<_> = "🌊WWאבג\nWWWW WWWW WWWW WWWW WWWW WWWW"
@@ -194,23 +203,17 @@ mod native {
 
     #[cfg(feature = "quads")]
     #[test]
-    fn seeded_joined_runs_reach_the_device_or_fall_back_in_order() {
-        for (source, on_device) in [(super::MATCHES, true), (super::STYLED, false)] {
+    fn seeded_joined_runs_reach_the_device_in_order() {
+        for source in [super::MATCHES, super::STYLED] {
             let program = compile(source).with_directwrite();
-            let open = || Display::open(&program, (380, 162), 96, || {}).unwrap();
-            let (mut cpu, mut device) = (open(), open());
-            let expected = &show(&mut cpu, Expose).frame;
+            let mut device = Display::open(&program, (380, 162), 96, || {}).unwrap();
             let message = device.targets().capture(Expose);
             let check = |base: Frame,
                          quads: Vec<display::paint::Quad>,
                          _,
                          text: exact_windows::TextLayer| {
-                assert_eq!(text.len() > 0, on_device);
-                if on_device {
-                    assert!(quads.iter().any(|q| q.rgba == 0x00ff00ff), "missing mark");
-                } else {
-                    assert!(&base == expected);
-                }
+                assert!(text.len() > 0);
+                assert!(quads.iter().any(|q| q.rgba == 0x00ff00ff), "missing mark");
                 Ok((base, quads))
             };
             device.composed_text(message, None, check).unwrap();
@@ -273,6 +276,23 @@ mod native {
         let joined =
             page("text width=372 font-size=24:\n        strong \"Find \"\n        text \"Ticket\"");
         assert!(joined == page("text \"Find Ticket\" width=372 font-size=24 font-weight=700"));
+    }
+
+    #[test]
+    fn seeded_directwrite_marks_only_the_lines_that_a_clamp_shows() {
+        let page = |clamp: &str| {
+            let frame = render(&format!(
+                r##"component App:
+  view:
+    column width=372 background-color="#ffffff":
+      text width=120 font-size=24 color="transparent" {clamp}:
+        text "one two three "
+        text "four five six" background-color="#00ff00"
+"##
+            ));
+            frame.pixels.contains(&0xff00ff00)
+        };
+        assert!(page("") && !page("line-clamp=1"));
     }
 
     #[test]
@@ -525,6 +545,34 @@ mod native {
                 "a line of {width} was painted below the box layout gave it"
             );
         }
+    }
+
+    #[test]
+    fn seeded_a_word_wider_than_its_box_breaks_only_when_asked() {
+        let source = |wrap: &str| {
+            format!(
+                r##"component App:
+  view:
+    column width=240 height=200 background-color="#ffffff" align-items="start":
+      text "WWWWWWWWWWWWWWWWWWWWWWWW" width=100 font-size=21 {wrap} testId="word"
+"##
+            )
+        };
+        let height = |wrap: &str| {
+            let app = compile(&source(wrap)).with_directwrite();
+            let mut view = Display::open(&app, (240, 200), 96, || {}).unwrap();
+            show(&mut view, Expose);
+            let node = view.host.find("word").unwrap();
+            view.host.snapshot().window_frame(node).unwrap().3
+        };
+        let whole = height("");
+        for wrap in ["break-word", "anywhere"] {
+            assert!(height(&format!("overflow-wrap=\"{wrap}\"")) >= 3. * whole);
+        }
+        // Painting breaks it where measuring did.
+        let frame = render_at(&source("overflow-wrap=\"anywhere\""), (240, 200), 96);
+        let inked = |x: usize| (0..200).any(|y| frame.pixels[y * 240 + x] != 0xffffffff);
+        assert!(inked(50) && !(102..240).any(inked));
     }
 
     #[test]

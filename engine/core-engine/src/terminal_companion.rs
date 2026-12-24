@@ -147,7 +147,7 @@ fn presentation<const SPARSE: bool>(
     core: &exact_core::CoreSession,
     row: &TextNode,
     style: &exact_core::style_ir::ComputedStyle,
-    run: bool,
+    typed: bool,
     meta: &mut TerminalNodeMeta,
 ) {
     use exact_core::style_ir::literal::{scroll_snap_align_along, scroll_snap_type_axes};
@@ -168,8 +168,9 @@ fn presentation<const SPARSE: bool>(
     meta.text_decoration_line = style.text_decoration_line();
     meta.white_space = style.white_space();
     meta.text_overflow = style.text_overflow();
-    // An empty run can give its paragraph the font, and a paragraph of runs its wrapping.
-    if let Some(layout) = row.layout.filter(|_| !SPARSE || run || row.text != "") {
+    // A field needs the type for its placeholder and editor. An empty run can give its
+    // paragraph the font, and a paragraph of runs its wrapping.
+    if let Some(layout) = row.layout.filter(|_| !SPARSE || typed || row.text != "") {
         let text = layout.text;
         let size = text.size(layout.font_size);
         let typo = style.measurement_typography().unwrap_or_default();
@@ -614,6 +615,14 @@ where
         })
     }
 
+    /// What the plan says of a dialog, or of a part of one: its `closedby` rule
+    /// and which part of an alert it is.
+    #[cfg(feature = "dialog-facts")]
+    pub fn dialog_facts(&self, node: u32, generation: u32) -> [Option<String>; 2] {
+        let row = self.shown_row(node, generation);
+        [PropId::Closedby, PropId::AlertPart].map(|id| carried_str(row.as_ref()?, id))
+    }
+
     pub(super) fn shown_row(&self, node: u32, generation: u32) -> Option<TextNode> {
         let (session, slot) = self.shown_node(node, generation)?;
         session.reader().get(slot)
@@ -703,7 +712,7 @@ where
             {
                 return true;
             }
-            let Some((_, site)) = self.view.sites.site(session.core(), row.id) else {
+            let Some((kind, site)) = self.view.sites.site(session.core(), row.id) else {
                 continue;
             };
             let frame = reader.host_frame(row);
@@ -734,8 +743,8 @@ where
             if let Some(style) = reader.computed_style(row.id) {
                 opacity = style.opacity();
                 let mut next = TerminalNodeMeta::default();
-                let run = prev.paragraph.is_some();
-                presentation::<SPARSE>(session.core(), row, &style, run, &mut next);
+                let typed = kind == exact_scene::Kind::Field || prev.paragraph.is_some();
+                presentation::<SPARSE>(session.core(), row, &style, typed, &mut next);
                 if next.paragraph != prev.paragraph
                     || next.snap != prev.snap
                     || next.sticky != prev.sticky
@@ -1264,7 +1273,8 @@ where
                 if run {
                     runs.extend(&item.children);
                 }
-                presentation::<SPARSE>(session.core(), row, &style, run, &mut meta);
+                let typed = run || item.node.kind == Kind::Field as u32;
+                presentation::<SPARSE>(session.core(), row, &style, typed, &mut meta);
             }
             let paint =
                 site_info.and_then(|(_, site)| reader.paint(site.declaration, row, box_size));

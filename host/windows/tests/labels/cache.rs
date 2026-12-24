@@ -1,4 +1,3 @@
-use super::*;
 use crate::{Display, Input::*, Program};
 use windows::core::Interface;
 
@@ -20,8 +19,8 @@ const MARKS: &str = r##"component App:
 /// The layouts held for one text, by identity.
 fn held(display: &Display, text: &str) -> Vec<*mut std::ffi::c_void> {
     let labels = display.view.labels.as_ref().unwrap();
-    let held = labels.layouts.iter().filter(|(s, ..)| s.as_ref() == text);
-    held.map(|(_, _, layout)| layout.as_raw()).collect()
+    let held = labels.layouts.values().filter(|l| l.text.as_ref() == text);
+    held.map(|l| l.layout.as_raw()).collect()
 }
 
 #[test]

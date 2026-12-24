@@ -12,6 +12,8 @@ The [Windows preview](../host/windows/README.md) defaults to the CPU comparison 
 
 One `ExactApp` owns shared data. Each window has a session and URL. Use direct Win32, a retained scene and one TSF editor. Prove admission, input, accessibility, text and application behavior on the CPU path. LLP 1197.000 supplies the failure cases. A preview qualifies only the combinations exercised.
 
+[LLP 1271](1271-windows-as-an-app-target.research.md) makes Windows an app target. Its sub-RFCs own the general app runner, its package and admission, the `check`, `dev` and `build` commands, and what that runner draws and operates. This document keeps every decision about the platform underneath, and the executables built for one app.
+
 The optional D3D11 and DirectComposition tally measures presentation. W1 still requires M3 authorization under LLP 1172.023.006 D7. The workspace lacks the proposed Ink implementation. Direct3D 12 remains deferred.
 
 ## 1. Decisions (D1–D7)
@@ -5671,9 +5673,9 @@ for the boxes on each line and in each writing direction. Reuse the layout
 when only the background moves
 (`seeded_a_moving_mark_reuses_its_layout_and_mixed_ink_stays_out`).
 Recompute the fills in the current scheme and submit them before the glyphs
-in the same clip. A paragraph with
-different foreground colours uses a private layout with brushes from the
-software target. Check the glyphs against a plain label after moving the
+in the same clip. The display joins the runs once. The painter gives each
+run its own face and ink, and caches the layout only when every run has the
+paragraph's. Check the glyphs against a plain label after moving the
 highlight (`seeded_directwrite_repaints_ranges_on_cached_text`). Compare
 each marked segment to individual character positions after an emoji,
 across a direction change and on wrapped lines

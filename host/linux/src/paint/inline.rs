@@ -1,9 +1,14 @@
 //! Passive text descendants use the paragraph's box. Byte ranges refer to
 //! the displayed string, after whitespace shared by adjacent runs collapses.
 use super::*;
+use exact_scene::text::WhiteSpace;
 
 pub struct Run {
+    /// The node with the run's face.
+    pub node: u32,
     pub bytes: std::ops::Range<usize>,
+    /// The lines of the run and of the texts around it, as in `text_decoration_line`.
+    pub decoration: u8,
     pub ink: u32,
     pub backgrounds: Vec<u32>,
 }
@@ -18,17 +23,36 @@ pub(super) struct Paragraph {
     hidden: bool,
     /// The nodes read, for the count of a frame's work.
     pub visited: usize,
+    /// The painter shapes a run of any kind.
+    shapes: bool,
+    decoration: u8,
     backgrounds: Vec<u32>,
 }
 
+/// As in layout, children replace a node's own text, but not a formatted time.
+pub(super) fn own_text<'a>(view: &View<'a>, id: u32, children: &[u32]) -> Option<&'a str> {
+    let meta = view.companion.node(id);
+    let time = meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("time"));
+    let (_, text) = view.snapshot.row::<Text>(id)?;
+    (time || children.is_empty()).then_some(text)
+}
+
+/// Join the texts under `id`. Without `shapes`, stop at a part that has its own box or takes
+/// input.
 pub(super) fn paragraph<'a>(
     view: &View<'a>,
-    children: &[u32],
+    id: u32,
     from: Inherited,
     space: WhiteSpace,
+    shapes: bool,
     sample: &mut impl FnMut(u32) -> (Effect, Option<&'a Paint>),
 ) -> Option<Paragraph> {
-    let mut paragraph = Paragraph::default();
+    let mut paragraph = Paragraph {
+        shapes,
+        decoration: (view.companion.node(id)).map_or(0, |m| m.text_decoration_line),
+        ..Default::default()
+    };
+    let children = &view.snapshot.item(id)?.children;
     paragraph.collect(view, children, from, space, sample)?;
     if !space.preserves() {
         paragraph.trim();
@@ -50,10 +74,9 @@ impl Paragraph {
             self.visited += 1;
             let item = view.snapshot.item(id)?;
             let node = item.node;
-            if Kind::of(node.kind) != Some(Kind::Text)
-                || (node.width, node.height) != (0., 0.)
-                || node.flags & interactive != 0
-            {
+            let run = Kind::of(node.kind) == Some(Kind::Text);
+            let boxed = (node.width, node.height) != (0., 0.) || node.flags & interactive != 0;
+            if !self.shapes && (!run || boxed) {
                 return None;
             }
             let palette = from.palette.enter(view.companion, id);
@@ -61,7 +84,8 @@ impl Paragraph {
             let meta = view.companion.node(id);
             let alpha = opacity(from.alpha, meta);
             let depth = self.backgrounds.len();
-            let hidden = self.hidden;
+            let (hidden, decoration) = (self.hidden, self.decoration);
+            self.decoration |= meta.map_or(0, |m| m.text_decoration_line);
             let authored = view.snapshot.row::<Authored>(id);
             self.hidden |= authored.is_some_and(|(r, _)| r.state & state::DISPLAYNONE != 0);
             let (change, paint) = sample(id);
@@ -74,10 +98,7 @@ impl Paragraph {
                     self.backgrounds.push(fill);
                 }
             }
-            // As in layout, children replace a node's own text, but not a formatted time.
-            let time = meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("time"));
-            let text = view.snapshot.row::<Text>(id);
-            let text = text.filter(|_| time || item.children.is_empty());
+            let text = own_text(view, id, &item.children);
             if text.is_none() && !item.children.is_empty() {
                 let below = Inherited {
                     palette,
@@ -86,20 +107,20 @@ impl Paragraph {
                     ..from
                 };
                 self.collect(view, &item.children, below, space, sample)?;
-            } else {
+            } else if run || text.is_some() {
                 self.face.get_or_insert(id);
             }
-            if let Some((_, raw)) = text.filter(|_| !self.hidden) {
+            if let Some(raw) = text.filter(|_| !self.hidden) {
                 let ink = faded(ink.unwrap_or_else(|| palette.canvas_text()), alpha);
-                self.append(raw, space, ink);
+                self.append(id, raw, space, ink);
             }
             self.backgrounds.truncate(depth);
-            self.hidden = hidden;
+            (self.hidden, self.decoration) = (hidden, decoration);
         }
         Some(())
     }
 
-    fn append(&mut self, raw: &str, space: WhiteSpace, ink: u32) {
+    fn append(&mut self, node: u32, raw: &str, space: WhiteSpace, ink: u32) {
         for (i, part) in raw
             .split(|c| space == WhiteSpace::PreLine && c == '\n')
             .enumerate()
@@ -118,6 +139,8 @@ impl Paragraph {
             );
             if self.text.len() > start {
                 self.runs.push(Run {
+                    node,
+                    decoration: self.decoration,
                     bytes: start..self.text.len(),
                     ink,
                     backgrounds: self.backgrounds.clone(),

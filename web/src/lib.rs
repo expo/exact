@@ -85,6 +85,7 @@ pub(crate) mod provenance;
 pub(crate) mod recorded;
 pub(crate) mod region_tx;
 pub(crate) mod regions;
+pub mod request;
 pub(crate) mod resource;
 mod resource_heading;
 pub(crate) mod route_documents;
@@ -176,6 +177,7 @@ impl OpenStage {
 
 #[derive(Default)]
 pub(crate) struct Prepared {
+    server: Option<Box<request::Server>>,
     regions: Option<serde_json::Value>,
     reader_policies: Option<(serde_json::Value, Option<String>)>,
     /// Authored statuses of a publication without a route table, which would carry them.
@@ -333,8 +335,11 @@ fn prepare_for(
         )
     };
     let mut result = prepare(census, cold_entries);
-    if census.literal_regions
-        && (result.is_err() || census.regions.is_none() || !census.refusals.is_empty())
+    // A shell with no large route views keeps the ordinary cached script, byte for byte.
+    let unsplit_shell = result.is_ok() && census.shell_codec.is_some() && census.regions.is_none();
+    if unsplit_shell
+        || census.literal_regions
+            && (result.is_err() || census.regions.is_none() || !census.refusals.is_empty())
     {
         // The deferred draft has no publication effects. Re-emit through the
         // full session with a fresh census so a refusal cannot change its bytes.
@@ -346,6 +351,7 @@ fn prepare_for(
         } else {
             "The navigation bindings emitted no cold activation".into()
         };
+        census.prepare_requests = previous.prepare_requests;
         census.asset_cache = previous.asset_cache;
         census.app_bundle = previous.app_bundle;
         census.agent_manifest = previous.agent_manifest;
@@ -360,7 +366,7 @@ fn prepare_for(
             census.scan_route_patterns = previous.scan_route_patterns;
         }
         result = prepare(census, ColdEntries::Full);
-        if let Ok(prepared) = &mut result {
+        if let (Ok(prepared), false) = (&mut result, unsplit_shell) {
             prepared.warnings.push(Diagnostic::new(
                 diagnostic::REGION_FALLBACK,
                 format!("The full route session is published because the cold emission was refused. {reason}"),
@@ -399,10 +405,6 @@ fn lower_plan(
     manifest: &contract::Manifest,
     production: bool,
 ) -> Result<(), Box<Diagnostic>> {
-    if !plan.theme.is_empty() {
-        // A new plan can reuse the buffer addresses that key the bridge's theme tables.
-        exact_plan_kernel_helpers::bridge::role_overrides(plan);
-    }
     admission::auth::lower(plan, &manifest.json);
     app_data::delivery(plan, manifest, production)?;
     admission::authored_data(&manifest.json)?;
@@ -609,6 +611,7 @@ fn prepare_inner(
     let location_params = routes::location_params(&compiled);
     let location_rows = routes::location_rows(&compiled, &location_params);
     let locations = routes::CheckedLocations::new(&location_rows);
+    let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(&compiled);
     let mut plan = plan::Plan::new(&compiled);
     readers.check_baked(&plan, &mut replies, map, app)?;
     plan.facts.replies = replies;
@@ -718,7 +721,6 @@ fn prepare_inner(
         !options.development && options.fragment.is_none() && window_mode::bare(&plan).is_some();
     let style_candidate = resource::has_live_style(&plan);
     let previews = preview::Previews::admit(&plan, manifest, map, app, standalone)?;
-    let preview_head = previews.document_head(&mut assets);
     let drag = height_drag::admit(&plan, map, app, snapshot.is_some())?;
     admission::admit(
         &plan,
@@ -729,6 +731,7 @@ fn prepare_inner(
         style_candidate || drag,
         census,
     )?;
+    let preview_head = previews.document_head(&census.frame_sizing, &mut assets);
     let control_mode_css = std::mem::take(&mut census.mode_css);
     let control_paired_paint = census.paired_paint;
     let base_live = (drag || resource::live(&plan, snapshot.is_some())) && !literal_mode;
@@ -952,7 +955,9 @@ fn prepare_inner(
     census.tx_split = tx_split;
     let release_single_session = tx_opt::release_single_session(&plan, options, census, tx_split);
     let account = admission::auth::declared(&plan);
-    census.data_regions = full_documents
+    let split_shell =
+        cache_session && snapshot.is_none() && !uses_sdui && !routes::split::selected(&plan);
+    census.data_regions = (full_documents || split_shell)
         && !account
         && drawing::Drawings::can_share_data(&plan)
         && routed
@@ -1065,7 +1070,8 @@ fn prepare_inner(
         &mut activations,
         &mut census.boots,
     );
-    if cache_session {
+    if cache_session && census.shell_codec.is_none() {
+        census.data_regions = false;
         output::cache_session(&mut files, &activations);
     }
     let document_statuses = head::apply_statuses(&mut files, statuses)
@@ -1177,7 +1183,12 @@ fn prepare_inner(
     }
     OpenStage::Publish.report(options, census)?;
     let lowering_witness = Some(witness::build_witness_for_files(&compiled, &files, &hash));
+    let server = census
+        .prepare_requests
+        .then(|| request::Server::from_publication(&plan, census, &shared, &files).map(Box::new))
+        .transpose()?;
     Ok(Prepared {
+        server,
         regions: census.regions.clone(),
         reader_policies: if plan.facts.replies.editor || !plan.facts.replies.sites.is_empty() {
             let docs = document_files.into_iter().collect::<Vec<_>>();
