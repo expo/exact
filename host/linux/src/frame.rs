@@ -320,17 +320,19 @@ impl Clip {
     }
 }
 
-// Only the one-pixel band at the rim needs a distance. Interior samples
-// keep the original opacity, including when a picture is partially visible.
-fn circle_alpha(radius: f32, x: usize, y: usize, alpha: u32) -> u32 {
-    let x = x as f32 + 0.5 - radius;
-    let y = y as f32 + 0.5 - radius;
+// Only the one-pixel band at the rim needs a square root.
+fn circle_alpha(circle: Rect, x: i32, y: i32, alpha: u32) -> u32 {
+    let radius = f64::from(circle.w) * 0.5;
+    let x = f64::from(x - circle.x) + 0.5 - radius;
+    let y = f64::from(y - circle.y) + 0.5 - radius;
     let d = x * x + y * y;
     if d <= (radius - 0.5).powi(2) {
         return alpha;
     }
-    let covered = (radius + 0.5 - d.sqrt()).max(0.);
-    (alpha as f32 * covered).round() as u32
+    if d >= (radius + 0.5).powi(2) {
+        return 0;
+    }
+    (f64::from(alpha) * (radius + 0.5 - d.sqrt())).round() as u32
 }
 
 /// A picture an app gives for an image: its pixels row by row from the top left, each a
@@ -682,18 +684,26 @@ impl Frame {
         if w == 0 || h == 0 || w.checked_mul(h) != Some(src.pixels.len()) {
             return;
         }
-        let circle = |&(r, corners): &(Rect, Radii)| {
-            r == dest && r.w == r.h && r.w >= 2 && fitted(r, corners) == [(r.w / 2, r.h / 2); 4]
+        // A cover image can extend past its circular box.
+        // Crop to that box, but keep sampling relative to the full picture.
+        let bounds = match mask {
+            [(rect, _)] => *rect,
+            _ => dest,
         };
-        // Remove only the circle we blend below. Keep the rectangular crop
-        // and any independent parent clip or border.
+        let circle = |&(r, corners): &(Rect, Radii)| {
+            r == bounds && r.w == r.h && r.w >= 2 && fitted(r, corners) == [(r.w / 2, r.h / 2); 4]
+        };
         let round = clip.round.as_ref().is_some_and(circle);
-        let clip = if round { Clip::to(clip.rect) } else { clip };
         let own = mask.first().is_some_and(circle);
-        let mask = if own { &mask[1..] } else { mask };
+        let clip = if round { Clip::to(clip.rect) } else { clip };
+        let (mask, clip) = if own {
+            (&mask[1..], clip.within(bounds))
+        } else {
+            (mask, clip)
+        };
         let draw = |pixel: &mut u32, rgba, x, y| {
             let opacity = if round || own {
-                circle_alpha(dest.w as f32 * 0.5, x, y, alpha)
+                circle_alpha(bounds, dest.x + x as i32, dest.y + y as i32, alpha)
             } else {
                 alpha
             };

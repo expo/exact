@@ -189,6 +189,7 @@ fn system_buttons_and_resize_edges_answer_as_they_did_before() {
                     let left = page.right - width;
                     let reported = buttons.iter().map(|(r, _)| r.left - top.x).min();
                     assert_eq!(Some(left), reported, "{what}");
+                    let close = buttons[2].0;
                     for (r, code) in buttons {
                         assert!(r.bottom - top.y <= height, "{what}");
                         let (x, y) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
@@ -208,6 +209,25 @@ fn system_buttons_and_resize_edges_answer_as_they_did_before() {
                         ..page
                     };
                     check_cutout(&cutout, wider, (left + 80, height));
+
+                    if style == ALL && !zoomed {
+                        assert!(bar.set_margins(hwnd, (120, height + 10)));
+                        let mut window = RECT::default();
+                        assert_ne!(GetWindowRect(hwnd, &mut window), 0);
+                        let w = window.right - window.left + width;
+                        let h = window.bottom - window.top;
+                        let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+                        SendMessageW(hwnd, WM_ENTERSIZEMOVE, 0, 0);
+                        assert_ne!(SetWindowPos(hwnd, null_mut(), 0, 0, w, h, flags), 0);
+                        // The old Close position now belongs to the page.
+                        let x = (close.left + close.right) / 2;
+                        let y = (close.top + close.bottom) / 2;
+                        assert_eq!(hit(hwnd, x, y), HTCLIENT, "{what}");
+                        assert_eq!(hit(hwnd, x + width, y), HTCLOSE, "{what}");
+                        SendMessageW(hwnd, WM_EXITSIZEMOVE, 0, 0);
+                        assert_eq!(bar.inset(), (width, height), "{what}");
+                        check_cutout(&cutout, client(hwnd), (left + width, height));
+                    }
 
                     // F11 takes the frame away, and the page gets the room under it.
                     let mut placement = WINDOWPLACEMENT {

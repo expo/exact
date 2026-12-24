@@ -229,9 +229,36 @@ fn the_same_picture_fits_each_box_and_stays_inside_it() {
     assert_eq!(row(12), [white; 4]);
     assert_eq!(row(13), [black, black, white, white]);
     assert_eq!(row(16), [grey, black, white, white]);
-    assert_eq!(row(17), [white, black, black, white]);
-    assert_eq!(row(18), [black, black, black, white]);
+    // The square clips the middle of the wide picture. The parent cuts off
+    // the last column without moving the circle or its samples.
+    assert_eq!(row(17), [0x9e_9e9e, 0x15_1515, 0x15_1515, white]);
+    assert_eq!(row(18), [0x15_1515, black, black, white]);
     assert_eq!(row(23), [0xff0000, grey, black, black]);
+}
+
+#[cfg(feature = "smooth-pictures")]
+#[test]
+fn seeded_circular_cover_keeps_source_and_box_opacity_with_both_filters() {
+    let (mut host, _) = boot(
+        r#"component App
+  view
+    image "scope" width=8 height=8 border-radius=4 object-fit="cover" opacity=0.5 aria-label="Photo"
+"#,
+    );
+    for height in [1, 64] {
+        host.smooth_pictures_with(Box::new(move |_| {
+            Some(Picture {
+                width: 2 * height,
+                height,
+                pixels: vec![0x0000_0080; (2 * height * height) as usize],
+            })
+        }));
+        let frame = host.frame().unwrap();
+        assert_eq!(frame.pixel(0, 0), Some(0xffff_ffff));
+        assert_eq!(frame.pixel(1, 0), Some(0xfff3_f3f3));
+        assert_eq!(frame.pixel(4, 4), Some(0xffbf_bfbf));
+        assert_eq!(frame.pixel(8, 4), Some(0xffff_ffff));
+    }
 }
 
 #[test]

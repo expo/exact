@@ -90,13 +90,15 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   This keeps all three in client pixels at any scale. A disabled button keeps
   its place because Windows still draws it. Exclude the area from each blit,
   so a frame of any size leaves it clear, and give the window frame behind it
-  the colour of the page beside it. A transparent page leaves the system
-  backdrop visible through the caption. Keep the left and top frame margins
-  on activation and anchor the buttons to the live client width through a drag.
-  Windows handles the buttons first, and the
-  resize edge if the window can be resized. Blank space in the remaining band
-  moves the window when none of the buttons this window last displayed is
-  under the pointer. A window without a caption, as in full screen, gives the
+  the colour of the opaque page beside it. When the left panel or toolbar
+  shows the backdrop, or high contrast is on, restore the
+  [system caption colour](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute).
+  Reapply the panel and toolbar margins together on activation. During a
+  drag, anchor both the cutout and the hit rectangles to the live right
+  edge. Measure again when the drag ends. Windows handles the buttons
+  first, and the resize edge if the window can be resized. Blank space in
+  the remaining band moves the window when none of the buttons this window
+  last displayed is under the pointer. A window without a caption, as in full screen, gives the
   page its whole client area. Check the [native window](../host/windows/tests/titlebar.rs)
   against what Windows reports before the frame is extended, then maximize
   and restore a page.
