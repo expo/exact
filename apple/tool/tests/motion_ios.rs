@@ -207,6 +207,21 @@ fn ios_linked_products_verify_p9_motion_symbol_isolation() {
     let hello_product = build::build_app_core_from(opts, "hello-p9-motion", &hello_contract)
         .expect("link apps/hello core product");
     let hello_syms = nm_symbols(&hello_product.executable);
+    let hello_bytes = fs::read(&hello_product.executable).unwrap();
+    for name in [
+        "style.scroll_timeline_name",
+        "style.animation_timeline",
+        "style.timeline_scope",
+        "style.scroll_timeline_axis",
+        "style.animation_range",
+    ] {
+        assert!(
+            !hello_bytes
+                .windows(name.len())
+                .any(|w| w == name.as_bytes()),
+            "Hello retained {name} in its admission table"
+        );
+    }
     let hello_map = String::from_utf8_lossy(
         &fs::read(hello_product.bundle.parent().unwrap().join("link.map"))
             .expect("read apps/hello link.map"),

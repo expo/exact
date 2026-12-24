@@ -88,3 +88,16 @@ paint_fields! {
     "scroll_timeline_axis" => ScrollTimelineAxis(closed),
     "scroll_edge_effect_hidden" => ScrollEdgeHidden(open),
 }
+
+impl PaintField {
+    pub fn is_timeline(self) -> bool {
+        matches!(
+            self,
+            Self::AnimationTimeline
+                | Self::AnimationRange
+                | Self::ScrollTimelineName
+                | Self::ScrollTimelineAxis
+                | Self::TimelineScope
+        )
+    }
+}
