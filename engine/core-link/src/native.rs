@@ -741,24 +741,30 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
         }
     }
     for (key, b, texts) in pending {
+        // The values that shared writers assemble for this line height cover its parts.
+        let joined = std::cell::LazyCell::new(|| {
+            b.is_style(StyleId::LineHeight) && exact_core_plan::LineHeights::covers_fragments(p, &b)
+        });
         for (text, tail) in texts {
             let linked = readers[&(b.id, b.written)]
                 .iter()
                 .any(|(owner, prefix, suffix)| {
                     let head = text.trim_end_matches('-') == prefix;
+                    let whole = |tail| {
+                        suffix.is_empty() && prefix.starts_with(text) && prefix.contains(tail)
+                    };
                     match tail {
                         Missing::Invalid => false,
-                        Missing::Template(tail) => head && *suffix == tail,
+                        Missing::Template(tail) => {
+                            head && *suffix == tail || *joined && whole(tail)
+                        }
                         Missing::Partial(tail) => {
                             head && suffix.starts_with(tail)
-                                || suffix.is_empty()
-                                    && *owner != key
-                                    && prefix.starts_with(text)
-                                    && prefix.contains(tail)
+                                || (*owner != key || *joined) && whole(tail)
                         }
-                        Missing::Part => {
-                            head || suffix.contains(text)
-                                || *owner != key && prefix.contains(text.trim())
+                        Missing::Whole | Missing::Part => {
+                            let covered = *owner != key || matches!(tail, Missing::Part) && *joined;
+                            head || suffix.contains(text) || covered && prefix.contains(text.trim())
                         }
                     }
                 });

@@ -26,8 +26,12 @@ pub(crate) mod theme_batch;
 pub(crate) fn line_height_reader(p: &Plan) -> &'static str {
     if exact_core_plan::LineHeights::needs_theme(p) {
         "Some(exact_core_plan::LineHeights::THEMED)"
-    } else {
+    } else if p.bindings.iter().any(|b| {
+        b.is_style(StyleId::LineHeight) && exact_core_plan::LineHeights::needs_writers(p, &b)
+    }) {
         "Some(exact_core_plan::LineHeights::PLAIN)"
+    } else {
+        "Some(exact_core_plan::LineHeights::PLAIN_NO_WRITERS)"
     }
 }
 
@@ -796,6 +800,7 @@ pub(super) fn metric_with_roles(
         d @ Declaration::Paint(_) if is_paint => Some(d),
         d @ Declaration::Set(StyleValue::Em(_)) if row_length => Some(d),
         d @ Declaration::Set(StyleValue::Rem(_)) if id == StyleId::FontSize => Some(d),
+        d @ Declaration::Set(StyleValue::Math(_)) if id == StyleId::LineHeight => Some(d),
         Declaration::Set(
             v @ (StyleValue::Length(_)
             | StyleValue::ControllerMargin(_)
@@ -1067,6 +1072,7 @@ pub(super) struct OpenLengths<'a> {
 
 pub(super) enum Missing<'a> {
     Invalid,
+    Whole,
     Part,
     Partial(&'a str),
     Template(&'a str),
@@ -1108,7 +1114,7 @@ pub(super) fn open_lengths<'a>(
                 {
                     continue;
                 }
-                (text, Missing::Part)
+                (text, Missing::Whole)
             }
             Source::Template(head, tail) => {
                 let (prefix, suffix) = (plan.str(head), plan.str(tail));
