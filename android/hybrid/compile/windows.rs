@@ -15,6 +15,7 @@ pub(crate) const KOTLIN: &str = "android/hybrid/app/src/main/java/exact/android"
 pub(crate) struct Features {
     stub_inputs: bool,
     field_length: bool,
+    caret: bool,
     keyboard: bool,
     images: bool,
     image_sizes: bool,
@@ -57,7 +58,9 @@ impl Features {
         let decoration = link::plan_uses_text_decoration(plan);
         let typography =
             tier2 || images || material.is_some() || link::plan_uses_android_typography(plan);
-        let admission = link::plan_uses_color_scheme(plan) || link::plan_uses_accent_color(plan);
+        let caret = link::binds_style(plan, &[exact_core_plan::vocab::StyleId::CaretColor]);
+        let admission =
+            caret || link::plan_uses_color_scheme(plan) || link::plan_uses_accent_color(plan);
         let mut flags = vec!["--cfg=exact_android_canvas", "--cfg=exact_native"];
         flags.extend((!colours).then_some("--cfg=exact_no_scene_colours"));
         flags.extend(typography.then_some("--cfg=exact_typography"));
@@ -66,9 +69,11 @@ impl Features {
         flags.extend(images.then_some("--cfg=exact_canvas_images"));
         flags.extend(image_sizes.then_some("--cfg=exact_android_image_sizes"));
         flags.extend(admission.then_some("--cfg=exact_scene_admission"));
+        flags.extend(caret.then_some("--cfg=exact_caret_color"));
         Self {
             stub_inputs: !crate::uses_single_line_inputs(plan),
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
+            caret,
             keyboard: crate::uses_ime(plan),
             images,
             image_sizes,
@@ -135,6 +140,7 @@ impl Features {
             (self.decoration, "text", "TextDecoration"),
             (self.keyboard, "keyboard", "KeyboardMotion"),
             (self.field_length, "fields", "FieldLength"),
+            (self.caret, "fields", "Caret"),
         ] {
             if selected {
                 let stub = format!("{name}Stub.kt");
