@@ -258,7 +258,7 @@ mod files {
     pub(super) struct Tree {
         id: Identity,
         children: Vec<(String, Tree)>,
-        header: Option<Box<[u8]>>,
+        pub(super) header: Option<Box<[u8]>>,
     }
 
     pub(super) fn inspect(app: &Path, from: &str, helper: bool) -> io::Result<Tree> {

@@ -175,10 +175,10 @@ A signed direct release can map one executable to `Helpers/<name>` in
 `host.macos.resources`. Apply the same source checks and require one thin
 arm64 macOS executable targeting the app's minimum OS or earlier. Its library
 loads must resolve directly under `/usr/lib/` or `/System/Library/`.
-Allow only the system loader and a single `LC_MAIN` entry point. Refuse
-embedded loader environment settings. Bound inspection to the header and
-at most 1 MiB of load commands. Check the source identity after reading
-and compare the admitted bytes again during staging.
+Require exactly one `LC_LOAD_DYLINKER` naming `/usr/lib/dyld` and one
+`LC_MAIN` entry point. Refuse embedded loader environment settings.
+Inspect only the header and up to 1 MiB of load commands. Check the source
+identity after reading and compare the admitted bytes again during staging.
 The app's Swift provider owns the process and shutdown. Omission adds no
 bundle entry, entitlement, link input or launch work. LLP 1258.002 D3
 governs signing.

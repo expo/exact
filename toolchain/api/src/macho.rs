@@ -252,6 +252,7 @@ pub fn mac_helper_header(mut file: impl std::io::Read) -> std::io::Result<Vec<u8
 
 const MH_OBJECT: u32 = 1;
 const MH_EXECUTE: u32 = 2;
+const LC_LOAD_DYLINKER: u32 = 0xe;
 const LC_SEGMENT_64: u32 = 0x19;
 const LC_CODE_SIGNATURE: u32 = 0x1D;
 const LC_VERSION_MIN_MACOSX: u32 = 0x24;
@@ -313,6 +314,7 @@ pub fn verify_slice(cpu: u32, bytes: &[u8], path: &str, policy: MachoPolicy) -> 
     let rust_device_object = !simulator && object && path == "apple/modules/libExactSession.a";
     let mut found_platform = false;
     let mut found_entry = false;
+    let mut loaders = 0u32;
     for _ in 0..read(bytes, 16) {
         if commands.len() < 8 {
             return Err(bad(path, "truncated Mach-O load command", fix));
@@ -354,13 +356,14 @@ pub fn verify_slice(cpu: u32, bytes: &[u8], path: &str, policy: MachoPolicy) -> 
                     .and_then(|s| s.to_str().ok())
             };
             match cmd {
-                0xe if name(12) != Some("/usr/lib/dyld") => {
+                LC_LOAD_DYLINKER if name(12) != Some("/usr/lib/dyld") => {
                     return Err(bad(
                         path,
                         "invalid LC_LOAD_DYLINKER",
                         "link with /usr/lib/dyld",
                     ));
                 }
+                LC_LOAD_DYLINKER => loaders += 1,
                 0x27 => {
                     return Err(bad(
                         path,
@@ -460,8 +463,17 @@ pub fn verify_slice(cpu: u32, bytes: &[u8], path: &str, policy: MachoPolicy) -> 
             found_platform = true;
         }
     }
-    if matches!(policy, MacHelper { .. }) && !found_entry {
-        return Err(bad(path, "missing helper entry point", fix));
+    if matches!(policy, MacHelper { .. }) {
+        if !found_entry {
+            return Err(bad(path, "missing helper entry point", fix));
+        }
+        if loaders != 1 {
+            return Err(bad(
+                path,
+                "expected exactly one LC_LOAD_DYLINKER",
+                "link with /usr/lib/dyld",
+            ));
+        }
     }
     if (executable || matches!(policy, IosUnsigned { .. }))
         && (read(bytes, 16) == 0 || !commands.is_empty())

@@ -180,18 +180,18 @@ fn executable() -> Vec<u8> {
     with_command(0xc, 24, "/usr/lib/libSystem.B.dylib")
 }
 
-// A thin arm64 MH_EXECUTE with a macOS build version, LC_MAIN and one command under test.
+// A thin arm64 MH_EXECUTE with a macOS build version, LC_MAIN and the system loader.
 fn with_command(cmd: u32, offset: usize, name: &str) -> Vec<u8> {
     let size = match cmd {
         0x19 => 72 + 80,
         _ => (offset + name.len() + 1).next_multiple_of(8) as u32,
     };
-    let mut words = vec![0xfeed_facfu32, 0x0100_000c, 0, 2, 3, 48 + size, 0, 0];
+    let mut words = vec![0xfeed_facfu32, 0x0100_000c, 0, 2, 4, 80 + size, 0, 0];
     words.extend([0x32, 24, 1, 14 << 16, 0, 0]);
-    words.extend([0x8000_0028, 24, 80 + size, 0, 0, 0]);
+    words.extend([0x8000_0028, 24, 112 + size, 0, 0, 0]);
     words.extend([cmd, size]);
     let mut bytes: Vec<u8> = words.into_iter().flat_map(u32::to_le_bytes).collect();
-    bytes.resize(84 + size as usize, 0);
+    bytes.resize(80 + size as usize, 0);
     if cmd == 0x19 {
         bytes[80 + 64] = 1; // nsects
     } else if !name.is_empty() {
@@ -199,6 +199,9 @@ fn with_command(cmd: u32, offset: usize, name: &str) -> Vec<u8> {
     }
     let start = 80 + offset;
     bytes[start..start + name.len()].copy_from_slice(name.as_bytes());
+    bytes.extend([0xe_u32, 32, 12].into_iter().flat_map(u32::to_le_bytes));
+    bytes.extend_from_slice(b"/usr/lib/dyld");
+    bytes.resize(116 + size as usize, 0);
     bytes
 }
 
@@ -355,13 +358,20 @@ fn seeded_macos_helper_checks_loader_libraries_and_sections() {
         assert!(check(cmd, 8, "").unwrap_err().contains("unexpected"));
     }
     check(0x8000_001c, 12, "/usr/lib/swift").unwrap();
-    check(0xe, 12, "/usr/lib/dyld").unwrap();
-    for (cmd, name) in [
-        (0xe, "/opt/loader"),
-        (0x27, "DYLD_LIBRARY_PATH=/opt"),
-        (5, ""),
-    ] {
+    for (cmd, name) in [(0x27, "DYLD_LIBRARY_PATH=/opt"), (5, "")] {
         assert!(check(cmd, 12, name).is_err(), "{cmd:x} {name}");
+    }
+    let mut missing = executable();
+    let loader = missing.len() - 4 - 32;
+    let mut custom = missing.clone();
+    custom[loader + 12..loader + 25].copy_from_slice(b"/opt/lib/dyld");
+    // LC_RPATH has the same layout and leaves the command table well formed.
+    missing[loader..loader + 4].copy_from_slice(&0x8000_001cu32.to_le_bytes());
+    let duplicate = with_command(0xe, 12, "/usr/lib/dyld");
+    for bytes in [missing, duplicate, custom] {
+        fs::write(&file, bytes).unwrap();
+        let error = plan(app, true).err().expect("invalid loader admitted");
+        assert!(error.contains("LC_LOAD_DYLINKER"), "{error}");
     }
 }
 
@@ -382,16 +392,22 @@ fn seeded_macos_helper_inspection_stops_after_the_commands_and_checks_identity()
         .open(&path)
         .unwrap();
     file.set_len(size.into()).unwrap();
-    let bundle = declare(app, json!([mapping("Helpers/tool")])).unwrap();
-    let tree = &bundle.rows[0].1;
+    let mut bundle = declare(app, json!([mapping("Helpers/tool")])).unwrap();
+    let tree = &mut bundle.rows[0].1;
     tree.helper_header(&file).unwrap();
-    assert_eq!(file.stream_position().unwrap(), 136);
+    assert_eq!(file.stream_position().unwrap(), 168);
+    // Change only the recorded command so both file identity checks still pass.
+    tree.header.as_mut().unwrap()[32] ^= 1;
+    let contents = app.join("Contents");
+    fs::create_dir_all(contents.join("Resources")).unwrap();
+    assert!(bundle
+        .stage(&contents)
+        .unwrap_err()
+        .contains("source changed"));
     file.rewind().unwrap();
     file.set_len(u64::from(size) + 1).unwrap();
-    assert!(tree
-        .helper_header(&file)
-        .err()
-        .is_some_and(|e| e.to_string().contains("changed")));
+    let error = bundle.rows[0].1.helper_header(&file).unwrap_err();
+    assert!(error.to_string().contains("changed"), "{error}");
     let mut bytes = executable();
     bytes[20..24].copy_from_slice(&u32::MAX.to_le_bytes());
     fs::write(path, bytes).unwrap();
