@@ -462,6 +462,7 @@ grow = [
   [25, "Each built page keeps values written only on other pages in its HTML and chooses a script that can update its own labels after a press."],
   [102, "A shared library screen can switch between its list and sidebar shortcuts as the web outlet changes size while keeping the selected detail."],
   [15, "Web pages keep the components of a column current and draw those of a pointer condition in their place."],
+  [1, "The web host reserves the data word that carries a routed form's preferred width."],
 ]
 
 [[piece]]
