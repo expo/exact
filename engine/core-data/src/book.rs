@@ -405,13 +405,17 @@ book! {
     }
 
     #[cfg(exact_live_reads)]
-    fn feed_hides(&self, index: usize) -> bool {
-        self.feeds.hides(index)
+    fn feed_hides(&self, index: usize, same: bool) -> bool {
+        self.feeds.hides(index, same)
     }
 
     #[cfg(exact_live_reads)]
     fn feed_heard(&mut self, index: usize, heard: feeds::Heard<'_>, now: f64) {
-        self.feeds.heard(index, heard, now);
+        // Settling the reply can close the resource or ask it something else.
+        let held = &self.resources[index].held;
+        if held.asked.is_some() && held.active.is_none() {
+            self.feeds.heard(index, heard, now);
+        }
     }
 
     #[cfg(exact_live_reads)]

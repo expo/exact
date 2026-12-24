@@ -856,6 +856,8 @@ where
         self.wake.open();
         #[cfg(any(exact_orientationlock, feature = "development"))]
         self.orientation.open();
+        #[cfg(exact_live_reads)]
+        session.hide_feeds(self.window_page().hidden);
         self.session = Some(session);
         #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
         {

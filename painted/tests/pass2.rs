@@ -20,7 +20,9 @@ fn a_scroll_descendant_carries_its_clip() {
 fn check_clips(s: &Snapshot, output: &exact_painted::Read) -> Result<(), String> {
     use exact_painted::Clip;
     for item in &output.display {
-        let expected = s.scroll_clip(item.node).map_or(Clip::Unclipped, Clip::Rectangle);
+        let expected = s
+            .scroll_clip(item.node)
+            .map_or(Clip::Unclipped, Clip::Rectangle);
         if item.clip != expected {
             return Err(format!("clip differs for {}", item.node));
         }
@@ -60,7 +62,10 @@ fn scroll_fixture_keeps_items_outside_their_clip() {
     );
     press(&mut runner, "above");
     let after = exact_painted::read(runner.snapshot()).unwrap();
-    assert_eq!(after.display, output.display, "scrollTop intent is not an observed offset");
+    assert_eq!(
+        after.display, output.display,
+        "scrollTop intent is not an observed offset"
+    );
 }
 
 const NESTED: &str = "component Nested\n  view\n    column padding=12\n      scroll width=100 height=50\n        column padding=20\n          scroll width=100 height=80\n            text \"Nested\"\n      text \"Sibling\"\n";
@@ -304,7 +309,11 @@ fn bordered_scroll_clips_to_the_padding_box() {
         let s = runner.snapshot();
         let output = exact_painted::read(s).unwrap();
         check_clips(s, &output).unwrap();
-        let child = output.display.iter().find(|d| d.clip != exact_painted::Clip::Unclipped).unwrap();
+        let child = output
+            .display
+            .iter()
+            .find(|d| d.clip != exact_painted::Clip::Unclipped)
+            .unwrap();
         assert_eq!(
             child.clip,
             exact_painted::Clip::Rectangle((expected_x, 3.0, 120.0, 80.0)),

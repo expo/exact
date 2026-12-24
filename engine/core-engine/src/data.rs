@@ -368,7 +368,10 @@ where
 
     fn publish_window_page(&mut self, page: Page) -> Result<bool, ActionError> {
         #[cfg(exact_live_reads)]
-        let woke = (self.session.as_mut()).is_some_and(|s| s.hide_feeds(page.hidden));
+        let woke = match self.session.as_mut() {
+            Some(session) => session.hide_feeds(page.hidden),
+            None => page.hidden && self.plan.has_live_sources(),
+        };
         #[cfg(not(exact_live_reads))]
         let woke = false;
         let previous = self.window_sample();
@@ -388,7 +391,7 @@ where
             })
         };
         // A focus-only reader still needs to reject focus between stop and start.
-        if changed || previous.is_some() {
+        if changed || woke || previous.is_some() {
             self.host
                 .facts
                 .get_or_insert_with(Default::default)
@@ -945,6 +948,12 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(not(exact_core_no_std))]
         session.clear_last_write_pcs();
         let target = session.work_target(cap.record).expect("admitted ticket");
+        // A reply that changes nothing on screen still spends its condition.
+        let cond_kept = self
+            .kept
+            .as_deref_mut()
+            .filter(|_| http)
+            .and_then(|s| s.conditional.remove(&cap.info.ticket));
         #[cfg(exact_live_reads)]
         let mut clock = || sampled_now.or_else(|| self.timing.clock.as_mut().map(|clock| clock()));
         #[cfg(exact_live_reads)]
@@ -960,11 +969,6 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             _ => Vec::new(),
         };
         let forbids_keep = http && kept::forbids_keep(&resp_headers);
-        let cond_kept = self
-            .kept
-            .as_deref_mut()
-            .filter(|_| http)
-            .and_then(|s| s.conditional.remove(&cap.info.ticket));
         let asked_for_kept = resource
             .filter(|&i| http && kept::kept_declared(&self.plan, i))
             .and_then(|i| session.resource_asked(i).map(|a| (i, a.to_vec())));

@@ -265,6 +265,9 @@ pub struct MutationChanges<const F: usize> {
     drops: Vec<Capability>,
     refresh_writers: BTreeMap<usize, usize>,
     sent: u64,
+    /// A send was answered or withdrawn, so the server may have applied it.
+    #[cfg(exact_live_reads)]
+    ended: bool,
     pub value: Option<(SlotsId, Value)>,
     pub refresh: Vec<usize>,
 }
@@ -399,6 +402,10 @@ impl<
             result.adjust_refreshes(self, plan, index, -1, Some(false))?;
             let candidate = self.staged(&mut rows, index);
             candidate.conclude::<OWNERS>(plan, index, seq, Some(cause.clone()));
+            #[cfg(exact_live_reads)]
+            {
+                result.ended = true;
+            }
         }
         if let Some((cap, value)) = landed {
             let Some(Target::Mutation { index, .. }) = self.target(cap) else {
@@ -411,6 +418,10 @@ impl<
                 Ok(value) => (Some(value), None),
                 Err(cause) => (None, Some(cause)),
             };
+            #[cfg(exact_live_reads)]
+            {
+                result.ended = true;
+            }
             result.adjust_refreshes(self, plan, index, -1, Some(answer.is_some()))?;
             if candidate.conclude::<OWNERS>(plan, index, seq, cause) {
                 result.value = answer.map(|value| (row.slot, Value::some(value)));
@@ -546,6 +557,10 @@ impl<
             .cancelled
             .try_reserve(changes.drops.len() + changes.opens.len())?;
         prepared.sends.try_reserve(changes.opens.len())?;
+        #[cfg(exact_live_reads)]
+        {
+            prepared.write_ended = changes.ended || !changes.drops.is_empty();
+        }
         for cap in changes.drops {
             prepared.retire(turn, cap)?;
         }

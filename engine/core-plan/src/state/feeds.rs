@@ -43,10 +43,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         (self.resource_value(index)).is_some_and(|v| exact_core_eval::equivalent(v, answer))
     }
 
-    /// Whether a failure of `target` that may pass is kept from the screen.
-    pub fn hides_failure(&self, target: Target) -> bool {
+    /// Whether a reply to `target` is kept from the screen: the `same` answer again, or a
+    /// failure that may pass.
+    pub fn hides_reply(&self, target: Target, same: bool) -> bool {
         self.feed(target)
-            .is_some_and(|(data, index)| data.feed_hides(index))
+            .is_some_and(|(data, index)| data.feed_hides(index, same))
     }
 
     /// Spend `cap` at `now` and leave the resource as it is.

@@ -107,9 +107,17 @@ impl Feeds {
         })
     }
 
-    /// Whether a failure stays unseen: the first in a row, with an answer on screen.
-    pub fn hides(&self, resource: usize) -> bool {
-        (self.rows.iter()).any(|row| row.resource == resource && !row.open && row.failures == 0)
+    /// Whether the reply to a quiet ask stays unseen: the answer already on screen, or the
+    /// first failure in a row.
+    pub fn hides(&self, resource: usize, same: bool) -> bool {
+        (self.rows.iter()).any(|row| {
+            let unseen = if same {
+                row.body.is_some()
+            } else {
+                row.failures == 0
+            };
+            row.resource == resource && !row.open && unseen
+        })
     }
 
     pub fn heard(&mut self, resource: usize, heard: Heard<'_>, now: f64) {

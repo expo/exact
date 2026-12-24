@@ -795,6 +795,8 @@ struct Prepared<const F: usize> {
     sends: Vec<(Capability, Target, Work)>,
     mutations: BTreeMap<usize, mutations::Mutation<F>>,
     refresh_writers: BTreeMap<usize, usize>,
+    #[cfg(exact_live_reads)]
+    write_ended: bool,
 }
 
 impl<const F: usize> Prepared<F> {
@@ -982,7 +984,7 @@ impl<
         self.member_rows = prepared.member_rows;
         self.sent = prepared.sent;
         #[cfg(exact_live_reads)]
-        if !prepared.mutations.is_empty() {
+        if prepared.write_ended || !prepared.sends.is_empty() {
             let rows = &self.resources;
             self.feeds.wrote(
                 prepared.sends.is_empty(),

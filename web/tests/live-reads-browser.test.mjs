@@ -52,6 +52,7 @@ async function open(body,server=shared){
     if(request.method()==='OPTIONS')return route.fulfill({status:204,headers:cors});
     asked.push({path:new URL(request.url()).pathname,body:request.postData(),token:request.headers().authorization,route});
   });
+  await page.route(/static\.example/,route=>route.fulfill({status:404,headers:cors}));
   const app={page,asked,
     async next(n){
       for(let i=0;i<400&&asked.length<=n;i++)await Bun.sleep(5);
@@ -264,6 +265,50 @@ test('a hidden page stops asking and asks at once on its return',()=>open(async 
   await app.show({title:'two'});
 }),30000);
 
+// The page keeps an ask that is out while it hides, and reads its answer as any other.
+test('an answer that arrives on a hidden page counts',()=>open(async app=>{
+  await app.answer(0,'one');
+  await watch(app.page);
+  await app.wait(1000);
+  await app.hide(true);
+  await app.answer(1,'one');
+  expect(await app.page.evaluate(()=>[window.read,window.drawn])).toEqual([0,0]);
+  await app.hide(false);
+  await app.next(2);
+  await app.hide(true);
+  await app.answer(2,'',503);
+  await app.show({title:'one',failed:'fine'});
+  await app.hide(false);
+  await app.next(3);
+  await app.hide(true);
+  await app.answer(3,'',403);
+  await app.show({failed:'failed'});
+  await app.hide(false);
+  await app.quiet(60000);
+}),30000);
+
+test('a write that waits behind another cancels no ask of its own making',()=>open(async app=>{
+  await app.answer(0,'one');
+  await app.click('Queue');
+  await app.click('Queue');
+  await app.answer(1,'first');
+  expect((await app.next(2)).path).toBe('/rename');
+  await app.answer(2,'second');
+  expect((await app.next(3)).path).toBe('/room');
+}),30000);
+
+test('an answer the page cannot show backs off',()=>open(async app=>{
+  await app.answer(0,'one');
+  await app.wait(1000);
+  await app.answer(1,'x'.repeat(40));
+  await app.show({title:'one',failed:'failed'});
+  await app.wait(1000);
+  await app.answer(2,'x'.repeat(40));
+  await app.wait(2000);
+  await app.answer(3,'two');
+  await app.show({title:'two',failed:'fine'});
+}),30000);
+
 // Each form of page has its own request runtime.
 const scalar=`source peek() -> string:
   url "https://rooms.example/peek"
@@ -290,10 +335,37 @@ component App:
       text feed testId="title"
       text account.subject testId="subject"
 `;
+// A paged or repeated resource beside the live one changes how the page builds its request.
+const beside=(rows,view)=>`type Feed = { title: string }
+type Items = { rows: string[], next: string? }
+source peek(id: string) -> Feed:
+  url "https://rooms.example/peek/{id}"
+  live
+source items(after: string?) -> Items:
+  url "https://static.example/items"
+  method "POST"
+  body json
+source item(id: string) -> Feed:
+  url "https://static.example/item/{id}"
+component App:
+  state id = "one"
+  resource feed = peek(id) as shape Feed else empty(title="")
+${rows}  view:
+    column:
+      text feed.title testId="title"
+${view}`;
+const pagesOf=`  resource list = items(cursor)
+    pages cursor: string
+    next page => page.next
+    limit 4
+`;
+const paged=beside(pagesOf,'      text `${list.length}`\n');
+const both=beside(pagesOf+'  resource one = item(u) for u in ["a", "b"] as shape Feed\n',
+  '      text `${list.length} ${one.length}`\n');
 // This read is asked for whoever is signed in, so the login check holds it.
 const unguarded=account.replace(' when account.state == "signed-in" else',' else');
 const {auth}=JSON.parse(readFileSync(join(import.meta.dir,'auth-cookie/app.json'),'utf8'));
-for(const [name,source] of Object.entries({scalar,routed,account,unguarded}))for(const dev of [false,true]){
+for(const [name,source] of Object.entries({scalar,routed,account,unguarded,paged,both}))for(const dev of [false,true]){
   test(name+' page, dev='+dev,async()=>{
     const app=join(root,name+dev);
     mkdirSync(app);
@@ -306,6 +378,7 @@ for(const [name,source] of Object.entries({scalar,routed,account,unguarded}))for
         await app.answer(0,'one');
         await app.show({title:'one'});
         await app.wait(1000);
+        expect(app.asked[1].path).toBe(app.asked[0].path);
         await app.answer(1,'two');
         await app.show({title:'two'});
         await app.wait(250);

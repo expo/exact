@@ -64,7 +64,7 @@ impl Reading {
         }))
     }
 
-    /// Compare the decoded answer with what is on screen. `Err` is the verdict of a failure
+    /// Compare the decoded answer with what is on screen. `Err` is the verdict of a reply
     /// that stays unseen.
     pub fn decoded<const DATA: bool, const SELECT: u32>(
         &mut self,
@@ -75,12 +75,20 @@ impl Reading {
     ) -> Result<(), Verdict> {
         if let (Some(answer), WorkTarget::Resource(index)) = (answer, self.target) {
             self.changed = !session.shows(index, answer);
-        } else if self.quiet && self.passing && session.hides_failure(self.target) {
-            pass_over(session, cap, now())?;
-            session.heard(self.target, Heard::Retry);
-            return Err(Verdict::Accepted);
         }
-        Ok(())
+        let same = answer.is_some() && !self.changed;
+        let unseen = same || answer.is_none() && self.passing;
+        if !(self.quiet && unseen && session.hides_reply(self.target, same)) {
+            return Ok(());
+        }
+        pass_over(session, cap, now())?;
+        let heard = if same {
+            Heard::Answer(self.body.as_deref(), false)
+        } else {
+            Heard::Retry
+        };
+        session.heard(self.target, heard);
+        Err(Verdict::Accepted)
     }
 
     /// Schedule the next ask once the reply has settled.

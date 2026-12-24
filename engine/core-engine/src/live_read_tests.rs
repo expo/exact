@@ -454,3 +454,95 @@ component App:
     app.answer(&first, "one");
     assert_eq!(app.engine.issued_deadline(), None);
 }
+
+#[test]
+fn an_equal_answer_in_other_bytes_settles_nothing() {
+    let source = ROOM
+        .replacen("  method \"POST\"\n", "", 1)
+        .replacen("  body json\n", "", 1)
+        .replace(
+            "loadRoom(room) with (token) when here",
+            r#"loadRoom("a", "t")"#,
+        )
+        .replace(
+            r#"empty(title="loading")"#,
+            r#"empty(title="loading") keep"#,
+        );
+    let mut app = App::shown(&source);
+    app.engine.kept.as_mut().expect("the kept answer").dirty = false;
+    for at in [7, 8] {
+        let again = app.asks_after(1000.);
+        let body = format!(r#"{{"title":"one","servedAt":{at}}}"#);
+        app.deliver(&again, response(200, &body));
+        assert!(!app.engine.kept.as_ref().unwrap().dirty, "nothing to save");
+    }
+    // After a failure showed, the same answer clears it.
+    for _ in 0..2 {
+        let again = app.asks_after(1000.);
+        app.refuse(&again, 503);
+    }
+    app.sees(["one", "ready", "failed", "current"]);
+    let again = app.asks_after(2000.);
+    app.answer(&again, "one");
+    app.sees(["one", "ready", "fine", "current"]);
+}
+
+/// Only a write that ended may have changed what the server answers.
+#[test]
+fn a_write_that_waits_its_turn_or_is_cleared_asks_nothing() {
+    let source = ROOM
+        .replace(
+            "mutation saved as shape Note",
+            "mutation saved as shape Note queue",
+        )
+        .replace(
+            "  view:\n    view:",
+            "  action clear():\n    saved = none\n  view:\n    view:",
+        )
+        .replace(
+            "      button \"move\"",
+            "      button \"clear\" press=clear testId=\"clear\"\n      button \"move\"",
+        );
+    let mut app = App::shown(&source);
+    app.press("clear");
+    assert!(app.wait(0.).is_empty(), "nothing was written");
+    app.press("save");
+    let first = app.engine.take_work().remove(0);
+    app.press("save");
+    assert!(app.wait(0.).is_empty(), "the second write waits");
+    app.answer(&first, "mine");
+    let next = app.wait(0.);
+    assert_eq!(next[0].url, "https://rooms.example/rename");
+}
+
+#[test]
+fn focus_does_not_wake_a_hidden_page() {
+    let mut app = App::shown(ROOM);
+    app.engine.set_window_visibility(false, true).unwrap();
+    assert_eq!(app.engine.set_window_focus(false), Verdict::Accepted);
+    assert!(app.wait(60_000.).is_empty());
+    app.engine.set_window_visibility(true, false).unwrap();
+    assert_eq!(app.wait(0.).len(), 1);
+}
+
+#[test]
+fn a_page_that_opens_hidden_waits_to_be_seen() {
+    let plan = contract::compile(ROOM).unwrap();
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut app = App {
+        engine: CoreEngine::new(&plan, 1, test_host(viewport)).unwrap(),
+        scene: Default::default(),
+    };
+    app.engine.set_window_visibility(false, true).unwrap();
+    app.engine.open("/").unwrap();
+    app.draw();
+    let first = app.engine.take_work().remove(0);
+    app.answer(&first, "one");
+    assert!(app.wait(60_000.).is_empty());
+    app.engine.set_window_visibility(true, false).unwrap();
+    assert_eq!(app.wait(0.).len(), 1);
+}

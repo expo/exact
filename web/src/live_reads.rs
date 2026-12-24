@@ -19,20 +19,27 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String) -> Result<String, String> {
     }
     runtime.after("const wanted=[", "...feedAsks(),")?;
     const UNCHANGED: &str = "if(!answer)return verdict='Accepted';";
+    const REFUSED: &str = "if(result==='CommitRefused')feedRefused(entry);";
     if crate::admission::auth::declared(plan) {
         runtime.patch(
             "const answer=decodeReply(entry,reply),request=entry.request;",
             &format!("const answer=feedAnswer(entry,reply),request=entry.request;{UNCHANGED}"),
         )?;
+        runtime.patch(
+            "const result=turn(apply(answer));",
+            &format!("const result=turn(apply(answer));{REFUSED}"),
+        )?;
     } else {
         runtime.patch(
             "const result=turn(apply(decodeReply(entry,reply)));",
             &format!(
-                "const answer=feedAnswer(entry,reply);{UNCHANGED}const result=turn(apply(answer));"
+                "const answer=feedAnswer(entry,reply);{UNCHANGED}const result=turn(apply(answer));{REFUSED}"
             ),
         )?;
     }
-    let request = if sources::keyed(plan) {
+    let request = if !plan.resource_pages.is_empty() {
+        "row.request(row.identity)"
+    } else if sources::keyed(plan) {
         "row.request(JSON.parse(row.signature))"
     } else {
         "row.request()"
