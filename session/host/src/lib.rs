@@ -246,6 +246,8 @@ pub enum Record {
     Url,
     /// Released requests not yet answered or cancelled, in release order.
     Requests,
+    /// Read pending work only if this host is already running on live time.
+    LiveRequests,
     /// Requests cancelled since the last `Cancelled`, in order.
     Cancelled,
     /// Deliver a completion to a request, named as `Requests` named it.
@@ -359,7 +361,11 @@ impl Record {
     pub fn needs_live_host(&self) -> bool {
         matches!(
             self,
-            Self::StartFrames { .. } | Self::StopFrames(_) | Self::Drag { .. } | Self::FinishDrag
+            Self::LiveRequests
+                | Self::StartFrames { .. }
+                | Self::StopFrames(_)
+                | Self::Drag { .. }
+                | Self::FinishDrag
         )
     }
 
@@ -379,7 +385,7 @@ impl Record {
             Record::Texts(_) => "show",
             Record::Screenshot { .. } | Record::Enter(_) | Record::Has(_) => "test",
             Record::State(_) => "wait",
-            Record::Requests => "requests",
+            Record::Requests | Record::LiveRequests => "requests",
             Record::Reply { .. } => "answer",
             Record::Inspect(_) | Record::PublishedSite(_) => "inspect",
             Record::SelectNode(_) => "select",

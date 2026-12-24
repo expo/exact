@@ -158,6 +158,7 @@ fn live_ios_open_keeps_input_and_reads_out_of_replay() {
         fn send(&mut self, record: Record) -> Answer {
             let result = match record {
                 Record::Requests => Answered::Requests(vec![]),
+                Record::LiveRequests if self.live => Answered::Requests(vec![]),
                 Record::Cancelled => Answered::Cancelled(vec![]),
                 Record::Url => Answered::Url("/".into()),
                 Record::OpenLive(url) => {
@@ -174,26 +175,49 @@ fn live_ios_open_keeps_input_and_reads_out_of_replay() {
                     Answered::Opened(Ok(url))
                 }
                 Record::Open(url) if !self.live => Answered::Opened(Ok(url)),
+                Record::Drag {
+                    test_id,
+                    by,
+                    duration_ms,
+                } if self.live => {
+                    assert_eq!((test_id.as_str(), by, duration_ms), ("s", 100., 100));
+                    Answered::Scrolled {
+                        position: exact_session_host::ScrollPosition {
+                            offset: 123.,
+                            maximum: 500.,
+                        },
+                        through: Through::Platform,
+                    }
+                }
                 Record::StartFrames { span, scroll } if self.live => {
-                    assert_eq!(span, "pager");
-                    assert_eq!(scroll.as_deref(), Some("s"));
+                    assert_eq!(scroll.as_deref(), (span != "display").then_some("s"));
                     Answered::Recording
                 }
-                Record::StopFrames(span) if self.live && span == "pager" => {
-                    // The second interval misses a refresh after a change in cadence.
-                    let samples = [(10., 30.), (30., 40.), (50., 60.), (60., 70.)].map(
-                        |(timestamp_ms, target_ms)| exact_session_host::DisplayFrame {
-                            timestamp_ms,
-                            target_ms,
-                            offset: Some(timestamp_ms),
-                            dragging: timestamp_ms == 30.,
-                            decelerating: timestamp_ms == 50.,
-                        },
-                    );
+                Record::StopFrames(span) if self.live => {
+                    let scroll = (span != "display").then(|| "s".to_string());
+                    let moving = span == "pager";
+                    // A late interval before the pan and another after the cadence changes.
+                    let mut samples: Vec<_> = [(0., 15.), (30., 40.), (50., 70.), (60., 80.)]
+                        .map(
+                            |(timestamp_ms, target_ms)| exact_session_host::DisplayFrame {
+                                timestamp_ms,
+                                target_ms,
+                                offset: scroll.as_ref().map(|_| timestamp_ms),
+                                dragging: moving && timestamp_ms == 30.,
+                                decelerating: moving && timestamp_ms == 50.,
+                            },
+                        )
+                        .into();
+                    match span.as_str() {
+                        "short" => samples.truncate(1),
+                        "bad-budget" => samples[0].target_ms = 0.,
+                        "bad-gap" => samples[1].timestamp_ms = 0.,
+                        _ => {}
+                    }
                     Answered::Frames(exact_session_host::FrameSpan {
-                        samples: samples.into(),
+                        samples,
                         observer_ms: 0.25,
-                        scroll: Some("s".into()),
+                        scroll,
                     })
                 }
                 Record::Press(_) if self.live => Answered::Input {
@@ -250,6 +274,11 @@ fn live_ios_open_keeps_input_and_reads_out_of_replay() {
     assert_ne!(run("open ios /bad --live").exit_code, 0);
     assert_eq!(run("open ios /").exit_code, 0);
     assert_eq!(run("close ios").exit_code, 0);
+    let drag = "scroll ios s --by 100 --drag-ms 100";
+    let refused = run(drag);
+    assert_eq!(refused.findings[0].id, "session.refused", "{refused:?}");
+    assert!(refused.findings[0].message.contains("--live"));
+    assert_eq!(refused.result["checkpoint"], "", "{refused:?}");
     let capture = "record ios pager --frames start --scroll s";
     let refused = run(capture);
     assert_eq!(refused.findings[0].id, "session.refused", "{refused:?}");
@@ -282,22 +311,46 @@ fn live_ios_open_keeps_input_and_reads_out_of_replay() {
         envelope.result
     };
     assert_eq!(frames(capture)["recording"], true);
+    let dragged = run(drag);
+    assert_eq!(dragged.result["through"], "platform", "{dragged:?}");
+    assert_eq!(dragged.result["position"]["offset"], 123.);
+    assert_eq!(dragged.result["checkpoint"], "live");
     let press = run("press ios start");
     assert_eq!(press.result["through"], "platform", "{press:?}");
     assert_eq!(press.result["checkpoint"], "live");
     let report = frames("record ios pager --frames stop --json");
     assert_eq!(report["checkpoint"], "live");
     assert_eq!(report["span"], "pager");
-    assert_eq!(report["duration_ms"], 50.);
+    assert_eq!(report["duration_ms"], 60.);
     assert_eq!(report["observer_ms"], 0.25);
-    assert_eq!(report["worst_ms"], 20.);
-    assert_eq!(report["late_share"], 1. / 3.);
-    assert_eq!(report["frames"][0]["hitch_ms"], 0.);
+    assert_eq!(report["worst_ms"], 30.);
+    assert_eq!(report["late_share"], 2. / 3.);
+    assert_eq!(report["frames"][0]["hitch_ms"], 15.);
     assert_eq!(report["frames"][1]["target_ms"], 40.);
     assert_eq!(report["frames"][1]["hitch_ms"], 10.);
     assert_eq!(report["scroll_frames"], 2);
     assert_eq!(report["scroll_worst_ms"], 20.);
     assert_eq!(report["scroll_late_share"], 0.5);
+    for (span, option) in [("display", ""), ("idle", "--scroll s")] {
+        assert_eq!(
+            frames(&format!("record ios {span} --frames start {option}"))["recording"],
+            true
+        );
+        let idle = frames(&format!("record ios {span} --frames stop --json"));
+        assert_eq!(idle["scroll_frames"], 0);
+        for key in ["scroll_worst_ms", "scroll_late_share"] {
+            assert_eq!(idle.get(key), Some(&serde_json::Value::Null));
+        }
+    }
+    for (span, why) in [
+        ("short", "longer span"),
+        ("bad-budget", "Invalid display"),
+        ("bad-gap", "Invalid display"),
+    ] {
+        let refused = run(&format!("record ios {span} --frames stop"));
+        assert_ne!(refused.exit_code, 0, "{refused:?}");
+        assert!(refused.findings[0].message.contains(why), "{refused:?}");
+    }
     // Three observations require the wait to notice changes without another input.
     let wait = run("wait ios reading --shows 3 --within 2000");
     assert_eq!(wait.exit_code, 0, "{wait:?}");

@@ -8,6 +8,8 @@ pub(super) fn check(host: &mut Ios) {
     };
     let stop = Record::StopFrames("pager".into());
     assert!(host.send(start("missing")).result.is_err());
+    let hidden = host.send(start("hidden"));
+    assert!(hidden.result.unwrap_err().message.contains("visible"));
     assert!(matches!(
         host.send(start("s")).result,
         Ok(Answered::Recording)

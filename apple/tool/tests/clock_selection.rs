@@ -392,3 +392,36 @@ fn frame_health_runs_without_a_visible_card() -> Result<()> {
     simulator.delete()?;
     result.map(drop)
 }
+
+#[test]
+#[ignore = "checks the live display link on an iOS simulator"]
+fn live_frame_span_requires_complete_intervals() -> Result<()> {
+    use exact_apple_tool::{run, simulator::Simulator, strings};
+    let out = tempfile::tempdir()?;
+    let bin = out.path().join("frames");
+    let sampler = out.path().join("FrameSpan.swift");
+    let source = include_str!("../../development/FrameSpan.swift");
+    let seed = source.replace("samples.count < 7201", "samples.count < 7202");
+    assert_ne!(source, seed);
+    let simulator = Simulator::named("frame-span")?;
+    for (swift, expected) in [(source, 0), (seed.as_str(), 3)] {
+        fs::write(&sampler, swift)?;
+        run(
+            "xcrun",
+            &strings(&[
+                "--sdk",
+                "iphonesimulator",
+                "swiftc",
+                "-target",
+                "arm64-apple-ios18.0-simulator",
+                sampler.to_str().unwrap(),
+                "apple/tool/tests/clock/CheckFrames.swift",
+                "-o",
+                bin.to_str().unwrap(),
+            ]),
+        )?;
+        let result = simulator.run_probe(&bin)?;
+        assert_eq!(result.status.code(), Some(expected), "{result:?}");
+    }
+    Ok(())
+}

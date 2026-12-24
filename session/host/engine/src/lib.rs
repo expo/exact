@@ -227,6 +227,7 @@ impl Interim {
             }
             Record::Open(url) => Answered::Opened(said!(self, Op::Open(url), Said::Opened)),
             Record::OpenLive(_)
+            | Record::LiveRequests
             | Record::StartFrames { .. }
             | Record::StopFrames(_)
             | Record::Drag { .. }

@@ -222,7 +222,7 @@ impl Listener {
                 Answered::Texts(serde_json::from_value(shown).map_err(|e| e.to_string())?)
             }
             Record::Url => Answered::Url(s.engine()?.url()),
-            Record::Requests => {
+            Record::Requests | Record::LiveRequests => {
                 let work = self
                     .work
                     .iter()

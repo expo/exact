@@ -402,11 +402,20 @@ fn other(answered: Hosted) -> Diagnostic {
 /// The requests outstanding on the request's host, or the engine.
 fn listed(r: &Request, client: &Client) -> Result<Vec<Work<CapabilityInfo>>, Diagnostic> {
     r.host
-        .map_or_else(|| outstanding(client), |h| host_requests(client, h))
+        .map_or_else(|| outstanding(client), |h| host_requests(client, h, false))
 }
 
-fn host_requests(client: &Client, host: &str) -> Result<Vec<Work<CapabilityInfo>>, Diagnostic> {
-    match on(client, host, Record::Requests)? {
+fn host_requests(
+    client: &Client,
+    host: &str,
+    live: bool,
+) -> Result<Vec<Work<CapabilityInfo>>, Diagnostic> {
+    let read = if live {
+        Record::LiveRequests
+    } else {
+        Record::Requests
+    };
+    match on(client, host, read)? {
         Hosted::Requests(work) => Ok(work),
         answered => Err(other(answered)),
     }
@@ -414,7 +423,10 @@ fn host_requests(client: &Client, host: &str) -> Result<Vec<Work<CapabilityInfo>
 
 /// An open, input or reply on a host, and what the host released and cancelled since.
 fn step(client: &Client, host: &str, record: Record) -> Done {
-    let before: Vec<u64> = (host_requests(client, host)?.iter())
+    // An ordinary requests read can launch a replayable host before a drag is refused.
+    let live = record.needs_live_host();
+    let before: Vec<u64> = host_requests(client, host, live)?
+        .iter()
         .map(|w| w.capability.ticket)
         .collect();
     let mut position = None;
@@ -459,7 +471,7 @@ fn step(client: &Client, host: &str, record: Record) -> Done {
         }
         _ => None,
     };
-    let after = host_requests(client, host)?;
+    let after = host_requests(client, host, live)?;
     let new = |w: &&Work<CapabilityInfo>| !before.contains(&w.capability.ticket);
     let released: Vec<Value> = after.iter().filter(new).map(released).collect();
     let (Hosted::Cancelled(cancelled), Hosted::Url(url)) = (
