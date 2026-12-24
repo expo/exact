@@ -51,7 +51,7 @@ class MediaController(context: Context, val sessionToken: MediaSession.Token) {
     }
 }
 
-class PlaybackState(val state: Int) {
+class PlaybackState(val state: Int, val position: Long) {
     companion object {
         const val STATE_PLAYING = 3
         const val STATE_PAUSED = 2
@@ -61,8 +61,12 @@ class PlaybackState(val state: Int) {
     }
     class Builder {
         private var state = 0
+        private var position = 0L
         fun setActions(actions: Long) = this
-        fun setState(value: Int, position: Long, rate: Float) = apply { state = value }
-        fun build() = PlaybackState(state)
+        fun setState(value: Int, position: Long, rate: Float) = apply {
+            state = value
+            this.position = position
+        }
+        fun build() = PlaybackState(state, position)
     }
 }

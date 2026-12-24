@@ -487,7 +487,7 @@ pub(crate) fn check_cleartext(tree: &str, allow_cleartext: bool) -> Result<()> {
     Ok(())
 }
 
-const PLAYBACK_PERMISSIONS: [&str; 2] = [
+pub(crate) const PLAYBACK_PERMISSIONS: [&str; 2] = [
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
 ];

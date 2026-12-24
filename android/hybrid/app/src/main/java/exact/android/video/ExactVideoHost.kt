@@ -676,10 +676,7 @@ internal class ExactVideoHost(
     private fun syncStory(b: VideoBinding, mp: MediaPlayer) {
         if (!b.spec.background || effectiveMuted(b) || b.spec.volume <= 0f) {
             releaseStory(mp)
-            if (pausedByLifecycle && b.started) {
-                b.userPausedOverride = true
-                pause(b)
-            }
+            if (pausedByLifecycle && b.started) pause(b)
             return
         }
         if (!b.started && !owns(mp)) return
@@ -922,6 +919,11 @@ internal class ExactVideoHost(
                 binding.videoWidth = w
                 binding.videoHeight = h
                 updateTransform(binding)
+            }
+            if (BACKGROUND_VIDEO) {
+                mp.setOnSeekCompleteListener { player ->
+                    if (owns(player)) syncStory(binding, player)
+                }
             }
             mp.setOnCompletionListener { player ->
                 if (binding.player !== player || destroyed) return@setOnCompletionListener

@@ -5,6 +5,7 @@ import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.session.MediaSession
 import android.os.Handler
 import android.view.TextureView
 import android.view.View
@@ -127,9 +128,11 @@ internal object VideoPlaybackTest {
         press("Pause")
         check(clip.manager.focus == null)
         clip.told("pause", "notification Pause")
+        val expiry = Handler.delayed.single()
         clip.row(64 or 128, file = "clip.mp4\u0000New title\u0000Reader\u0000")
         clip.told("", "a new title restarted the story")
         check(service.notification.title == "New title")
+        check(Handler.delayed.single() === expiry) { "a new title extended the pause deadline" }
         press("Play")
         check(Handler.delayed.isEmpty())
         clip.told("start", "notification Play")
@@ -148,10 +151,18 @@ internal object VideoPlaybackTest {
         check(!clip.host.owns(player))
         clip.row(65)
         clip.row(64)
-        clip.host.onPause()
-        clip.row(0)
-        clip.host.onResume()
-        clip.told("start pause", "switch off while hidden")
+        clip.told("start", "explicit Play after focus loss")
+        for ((flags, volume) in listOf(0 to 1f, 68 to 1f, 64 to 0f)) {
+            clip.host.onPause()
+            clip.row(flags, volume)
+            check(!clip.host.owns(player))
+            clip.told(if (flags == 0) "pause" else "volume 0.0,0.0 pause", "ineligible while hidden")
+            clip.host.onResume()
+            clip.told("start", "return after flags=$flags volume=$volume")
+            clip.row(64)
+            check(clip.host.owns(player))
+            player.take()
+        }
         clip.host.onDestroy()
         check(player.released)
         for ((flags, volume) in listOf(68 to 1f, 64 to 0f, 0 to 1f)) {
@@ -363,6 +374,14 @@ internal object VideoPlaybackTest {
     }
 
     private fun fromTheControls() {
+        val story = Clip { row(64 or CONTROLS) }
+        story.player.prepare()
+        val token = story.context.serviceIntent.getParcelableExtra<MediaSession.Token>("session")!!
+        ExactVideoControls.latest.onSeekTo(12_000)
+        story.player.finishSeek(11_900)
+        check(token.session.state?.position == 11_900L) { "session at ${token.session.state?.position} after scrub" }
+        story.host.onDestroy()
+
         val clip = Clip()
         clip.player.prepare()
         clip.row(PLAYING or CONTROLS)

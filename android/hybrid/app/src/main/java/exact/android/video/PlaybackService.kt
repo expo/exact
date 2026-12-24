@@ -110,6 +110,7 @@ class PlaybackService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var controller: MediaController? = null
     private var observer: MediaController.Callback? = null
+    private var wasPlaying = true
     private val expire = Runnable { controller?.transportControls?.stop() }
 
     override fun onBind(intent: Intent?) = null
@@ -164,11 +165,13 @@ class PlaybackService : Service() {
             .addAction(Notification.Action.Builder(icon, action.replaceFirstChar { it.uppercase() }, press).build())
             .build()
         startForeground(1, notification)
-        main.removeCallbacks(expire)
-        if (!playing) main.postDelayed(expire, 300_000)
+        if (playing == wasPlaying) return
+        wasPlaying = playing
+        if (playing) main.removeCallbacks(expire) else main.postDelayed(expire, 300_000)
     }
 
     private fun detach() {
+        wasPlaying = true
         main.removeCallbacks(expire)
         observer?.let { controller?.unregisterCallback(it) }
         controller = null
