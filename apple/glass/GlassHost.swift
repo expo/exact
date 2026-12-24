@@ -113,7 +113,7 @@ private final class GlassEffectView: UIVisualEffectView {
   var isGroup = false
   var applied: ExactSceneMaterial?
   var press: GlassPress?
-  var cornerRadii: (CGFloat, CGFloat, CGFloat, CGFloat)?
+  var cornerRadii: [CGFloat]?
 
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     let hit = super.hitTest(point, with: event)
@@ -219,32 +219,25 @@ private final class GlassHost {
 
   func clipCorners(_ id: UInt32, from paintLayer: CALayer?, paint: ExactScenePaint? = nil) {
     guard let ev = entries[id] else { return }
-    if #available(iOS 26.0, *), !ev.isGroup, let p = paint {
-      let tl = CGFloat(max(0, p.top_left_x))
-      let tr = CGFloat(max(0, p.top_right_x))
-      let br = CGFloat(max(0, p.bottom_right_x))
-      let bl = CGFloat(max(0, p.bottom_left_x))
-      if tl > 0 || tr > 0 || br > 0 || bl > 0 {
+    if #available(iOS 26.0, *) {
+      // Glass draws a square under a layer mask. It takes its corners from the configuration only.
+      var radii: [CGFloat]?
+      if let p = paint, isGlassMaterial(ev.applied?.material ?? 0) {
+        let corners = [p.top_left_x, p.top_right_x, p.bottom_left_x, p.bottom_right_x]
+        if corners.contains(where: { $0 > 0 }) { radii = corners.map { CGFloat(max(0, $0)) } }
+      }
+      if ev.cornerRadii != radii {
+        ev.cornerRadii = radii
+        let fixed = radii?.map { UICornerRadius.fixed($0) }
+        ev.cornerConfiguration = .corners(
+          topLeftRadius: fixed?[0], topRightRadius: fixed?[1], bottomLeftRadius: fixed?[2],
+          bottomRightRadius: fixed?[3])
+      }
+      if radii != nil {
         if ev.layer.mask != nil { ev.layer.mask = nil }
         if ev.layer.cornerRadius != 0 { ev.layer.cornerRadius = 0 }
-        let next = (tl, tr, br, bl)
-        if ev.cornerRadii.map({ $0 != next }) ?? true {
-          ev.cornerRadii = next
-          ev.cornerConfiguration = .corners(
-            topLeftRadius: .fixed(tl),
-            topRightRadius: .fixed(tr),
-            bottomLeftRadius: .fixed(bl),
-            bottomRightRadius: .fixed(br))
-        }
-        if !ev.clipsToBounds { ev.clipsToBounds = true }
+        ev.clipsToBounds = true
         return
-      }
-    }
-    if ev.cornerRadii != nil {
-      ev.cornerRadii = nil
-      if #available(iOS 26.0, *) {
-        ev.cornerConfiguration = .corners(
-          topLeftRadius: nil, topRightRadius: nil, bottomLeftRadius: nil, bottomRightRadius: nil)
       }
     }
     if let m = paintLayer?.mask as? CAShapeLayer, let p = m.path {
