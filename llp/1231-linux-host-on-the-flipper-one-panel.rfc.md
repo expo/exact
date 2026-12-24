@@ -120,7 +120,10 @@ These are the system interface's own rules, from its guide to writing an app (`d
     fitting. A rounded square with a straight segment keeps its original edges.
     Composite the picture over its background before applying coverage once
     so an opaque photo hides its placeholder. A circular clip with the same
-    bounds also supplies the rim. Sample from the full fitted picture,
+    bounds also supplies the rim. A bordered picture keeps the hard edges
+    of its border and padding even when the fitted image spans the outer box
+    (`seeded_opposite_borders_keep_the_picture_inside_the_padding_edge`).
+    Sample from the full fitted picture,
     even when `object-fit="cover"` extends past the box. Preserve the inherited
     crop, source alpha and box opacity with nearest and filtered sampling
     (`circular_picture_blends_the_rim_without_painting_outside_the_clip`,

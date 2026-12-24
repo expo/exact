@@ -485,3 +485,25 @@ fn seeded_odd_rounded_squares_keep_their_straight_edges() {
     assert_eq!(pixels, [0xffffff, 0, 0]);
     assert_eq!(at(&mut host, 0, 8), 0xd3d3d3);
 }
+
+#[test]
+fn seeded_opposite_borders_keep_the_picture_inside_the_padding_edge() {
+    let (mut host, drawn) = boot(
+        r#"component App
+  view
+    column
+      image "scope" width=6 height=8 border-left="1px solid blue" border-right="1px solid blue" border-radius=4 background-color="red" object-fit="cover" aria-label="Photo"
+      column width=8 height=8 border-radius=4 overflow="hidden"
+        image "scope" width=6 height=8 border-left="1px solid blue" border-right="1px solid blue" border-radius=4 background-color="red" object-fit="none" aria-label="Clipped"
+"#,
+    );
+    let rim = |host: &mut Host| [0, 8].map(|y| at(host, 3, y));
+    assert_eq!(rim(&mut host), [0xff0000; 2]);
+    drawn.borrow_mut().next = Some(Picture {
+        width: 8,
+        height: 8,
+        pixels: vec![BLACK; 64],
+    });
+    assert_eq!(rim(&mut host), [0; 2]);
+    assert_eq!(at(&mut host, 0, 4), 0xff);
+}

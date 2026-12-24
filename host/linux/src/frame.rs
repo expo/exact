@@ -687,9 +687,11 @@ impl Frame {
             [(rect, _)] => *rect,
             _ => dest,
         };
+        // A second mask is the padding edge of a border already painted with its background.
         let circle = |&(r, corners): &(Rect, Radii)| {
             let radius = corners[0].0;
-            r == bounds
+            mask.len() <= 1
+                && r == bounds
                 && r.w == r.h
                 && r.w >= 2
                 && radius.saturating_mul(2) >= r.w
