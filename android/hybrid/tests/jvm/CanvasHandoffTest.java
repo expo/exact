@@ -1048,11 +1048,14 @@ final class CanvasHandoffTest {
                     "editor did not return to its original scale");
 
             // A panel in a layout transition carries the editor with it on every frame.
+            var rest = (android.widget.FrameLayout.LayoutParams) edit.getLayoutParams();
+            var left = rest.leftMargin;
+            var top = rest.topMargin;
             box.setLayoutSample$main(new double[]{box.getX() + 30, box.getY() + 10, 200, 80});
             canvas.layoutFrame$main();
             var moved = (android.widget.FrameLayout.LayoutParams) edit.getLayoutParams();
-            test.expect(moved.leftMargin == 30 + 40 && moved.topMargin == 10 + 15, "editor left behind by its panel "
-                    + moved.leftMargin + "," + moved.topMargin);
+            test.expect(moved.leftMargin == left + 30 && moved.topMargin == top + 10,
+                    "editor left behind by its panel " + moved.leftMargin + "," + moved.topMargin);
         }
     }
 
