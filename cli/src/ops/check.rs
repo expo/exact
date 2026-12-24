@@ -217,7 +217,7 @@ pub(super) fn browser_refusal(
     let target = "app.contract";
     let path = request.cwd.join(target);
     let mut report = contract::check_path(&path);
-    let checked = check_report(request, target, path, None, &mut report);
+    let checked = check_report(request, target, path, Default::default(), &mut report);
     // Target compilation also checks for unused packages. Only a target refusal
     // takes precedence over a missing host or signing prerequisite.
     let apple_plan = request.host != Some("android") && request.flag("plan");
@@ -311,7 +311,7 @@ fn check_report(
     request: &Request,
     target: &str,
     path: std::path::PathBuf,
-    mut session: Option<contract::CompileSession>,
+    mut session: contract::CompileSession,
     report: &mut contract::CheckReport,
 ) -> Outcome {
     let is_error = |d: &Diagnostic| d.severity == exact_diag::Severity::Error;
