@@ -407,6 +407,7 @@ grow = [
   [130, "Let web users reorder mounted tiles across rows. Reuse reorderFor and reorderdrop on wrapping flex rows and grids."],
   [1, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
   [342, "Web token fields preserve the draft, caret and undo history as labels load and replies change the text."],
+  [219, "A web app can shrink a departing composer independently on each axis while preserving its contents and native hosts with one scale track reject the first unequal stop."],
 ]
 
 [[piece]]
@@ -2384,6 +2385,7 @@ grow = [
   [113, "Apps can select wrapping text, reserve hidden space beside navigation items, animate scroll offsets and blur solid indicators on UIKit."],
   [50, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
   [49, "Hostless tests catch a lost key when focus moves before a reply arrives."],
+  [2, "A web app can shrink a departing composer independently on each axis while preserving its contents and native hosts with one scale track reject the first unequal stop."],
 ]
 
 [[piece]]
