@@ -406,6 +406,7 @@ grow = [
   [53, "The publisher decides which pages keep the records that an answer repeats, and emits the function for them."],
   [130, "Let web users reorder mounted tiles across rows. Reuse reorderFor and reorderdrop on wrapping flex rows and grids."],
   [1, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
+  [24, "A responsive page can save the last scroll offset and first visible list row before a viewport change removes the pane."],
 ]
 
 [[piece]]
