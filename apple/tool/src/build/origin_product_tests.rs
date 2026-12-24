@@ -368,10 +368,11 @@ fn check_origin_clock(map: &[u8], open: &str, wake: bool) -> Result<()> {
     if entries != [expected.as_bytes()]
         || (!elapsed && names.iter().any(|name| contains(name, b"5clock9open_live")))
         || names.iter().any(|name| {
+            // Every opener routes the URL through clock::open_location, even without a clock.
+            let setup = contains(name, b"exact_apple_origin5clock")
+                && !contains(name, b"exact_apple_origin5clock13open_location");
             !wall && (contains(name, b"5clock9wall_time") || contains(name, b"5clock9open_wall"))
-                || plain
-                    && (contains(name, b"exact_apple_origin5clock")
-                        || contains(name, b"16extending_launch"))
+                || plain && (setup || contains(name, b"16extending_launch"))
         })
     {
         return Err(
@@ -399,7 +400,17 @@ fn clock_setup_entries_are_refused_when_their_facts_are_unused() -> Result<()> {
     }
     let plain =
         b"# Symbols:\n# Address\tSize\tFile  Name\n0x1000\t0x10\t[  1] _exact_origin_view_open\n";
-    check_origin_clock(plain, "exact_origin_view_open", false)?;
+    let mut routed = plain.to_vec();
+    routed.extend_from_slice(
+        b"0x1010\t0x10\t[  1] __RNvNtC0_18exact_apple_origin5clock13open_location\n",
+    );
+    check_origin_clock(&routed, "exact_origin_view_open", false)?;
+    routed
+        .extend_from_slice(b"0x1020\t0x10\t[  1] __RNvNtC0_18exact_apple_origin5clock9monotonic\n");
+    refuse(
+        check_origin_clock(&routed, "exact_origin_view_open", false),
+        "Notebook clock setup selection differs",
+    );
     let mut linked = plain.to_vec();
     linked.extend_from_slice(b"0x1010\t0x10\t[  1] __RINv16extending_launch\n");
     refuse(
