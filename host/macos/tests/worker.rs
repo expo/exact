@@ -1347,6 +1347,9 @@ fn only_routed_header_search_links_the_toolbar_editor() {
 #[test]
 fn appkit_date_picker_links_with_its_bounds_reader() {
     let config = MacosAppConfig::defaults_for("Calendar");
+    let reloadable = exact_macos::select::dynamic_dev_selection(&config.minimum_os);
+    let (_, swift) = emit_links(&reloadable);
+    assert!(swift.contains("MacTimePicker") && swift.contains("MacDatePicker"));
     let dir = tempfile::tempdir().unwrap();
     for (kind, expected) in [
         ("date", true),
@@ -1354,14 +1357,18 @@ fn appkit_date_picker_links_with_its_bounds_reader() {
         ("range", false),
         ("text", false),
     ] {
-        let input = format!(r#"input type="{kind}" aria-label="Entry""#);
+        let input = if kind == "time" {
+            r#"input type="time" bind=reminder aria-label="Reminder""#.to_owned()
+        } else {
+            format!(r#"input type="{kind}" aria-label="Entry""#)
+        };
         let list = r#"
       list virtualized=true height=200:
         for i in range(40) key=i:
           text "Row""#;
         for suffix in ["", list] {
             let plan = contract::compile(&format!(
-                "component App:\n  view:\n    column:\n      {input}{suffix}\n"
+                "component App:\n  state reminder = \"\"\n  view:\n    column:\n      {input}{suffix}\n"
             ))
             .unwrap();
             exact_macos::admit_plan(&plan, dir.path(), false).unwrap();
@@ -1375,6 +1382,8 @@ fn appkit_date_picker_links_with_its_bounds_reader() {
                 assert_eq!(header.contains(symbol), worker && expected, "{kind}");
                 assert_eq!(swift.contains(symbol), worker && expected, "{kind}");
                 assert_eq!(swift.contains("NSDatePicker"), expected, "{kind}");
+                assert_eq!(swift.contains("MacTimePicker"), kind == "time", "{kind}");
+                assert_eq!(swift.contains("MacDatePicker"), kind == "date", "{kind}");
                 if expected {
                     assert!(
                         swift.contains("snapshot.acceptsTarget(nodeId, generation: generation)")
@@ -1397,7 +1406,8 @@ fn appkit_date_picker_round_trips_native_actions_after_reuse() {
         .args([
             "swiftc",
             "../../apple/scene/PickerValue.swift",
-            "swift/MacDatePicker.swift"
+            "swift/MacDatePicker.swift",
+            "swift/MacTimePicker.swift"
         ])
         .arg(main)
         .arg("-o")
