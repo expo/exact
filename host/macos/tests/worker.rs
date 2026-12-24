@@ -1050,6 +1050,14 @@ fn multi_window_lists_share_the_app_but_each_window_owns_its_engine() {
             !worker
         );
         assert_eq!(swift.contains("exact_session_take_window_intent("), !worker);
+        assert!(!header.contains("exact_app_protocol_window"));
+        let mut linked = config.clone();
+        linked.url_schemes.push("orders-demo".into());
+        let (header, swift) = emit_links(&select_for_plan(&plan, &linked, true));
+        assert!(
+            header.contains("exact_app_protocol_window") && swift.contains("protocolCandidates")
+        );
+        assert_eq!(header.contains("exact_worker_take_protocol"), worker);
     }
 }
 

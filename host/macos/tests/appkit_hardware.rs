@@ -1321,6 +1321,9 @@ fn build_window_fixture(
             .arg(host.join("VideoView.swift"))
             .args(["-framework", "AVFoundation"]);
     }
+    if !config.url_schemes.is_empty() {
+        compile.arg(work.join("ProtocolRoutes.swift"));
+    }
     if name == "ProcessIdentity" {
         compile
             .arg(work.join("AppModules.swift"))

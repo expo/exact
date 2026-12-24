@@ -135,6 +135,28 @@ impl WorkerCore {
 
 worker_ffi! {
     /// # Safety
+    /// Supply a live session and readable bytes for a mapped local route.
+    unsafe fn exact_worker_protocol_open(&s, url: *const u8, len: usize) -> u64 {
+        let_or_return!(Some(worker) = &s.worker => 0);
+        let_or_return!(Ok(route) = core::str::from_utf8(slice::from_raw_parts(url, len)) => 0);
+        worker.open(route).unwrap_or(0)
+    }
+
+    /// # Safety
+    /// Main owns the session and both outputs. Only the requested open
+    /// can grant permission to bring this window forward.
+    unsafe fn exact_worker_take_protocol(
+        &mut s, waiting: *mut u64, accepted: *mut bool
+    ) -> *mut c_void {
+        s.drain_with_opens(|sequence, success| {
+            if sequence == *waiting {
+                *waiting = 0;
+                *accepted = success;
+            }
+        }).map_or(ptr::null_mut(), |rev| Box::into_raw(Box::new(rev)).cast())
+    }
+
+    /// # Safety
     /// Main owns the session and writable out parameters. Only main replaces the
     /// output strings. Their storage remains valid until the next take or teardown.
     #[cfg(all(exact_host_appkit, exact_core_product))]
