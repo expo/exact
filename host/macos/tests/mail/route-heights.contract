@@ -9,6 +9,9 @@ component App:
   state covered = false
   state shifted = false
   state edge = false
+  state caption = false
+  action toggleCaption:
+    caption = !caption
   action toggleEdge:
     edge = !edge
   action shift:
@@ -51,8 +54,12 @@ component App:
                 text "Details"
               button press=options testId="choose":
                 text "Options"
+              button press=toggleCaption testId="caption":
+                text "Caption"
               button press=close position="absolute" bottom=0 testId="finish":
                 text "Finish"
+            if caption:
+              text "Weekly results show the number of journeys for each day, Monday through Sunday." font-size=16 testId="days"
         if e.name == "detail":
           column navigationKey=`${e.id}` position="absolute" inset=0 testId="detail":
             button press=close testId="pop":

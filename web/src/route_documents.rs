@@ -132,12 +132,10 @@ pub(crate) fn sheets(
     layout_css.push_str(html_css(pointer, HtmlCss::StyleElement).as_ref());
     layout_css.push_str(html_css(&page.part_style, HtmlCss::StyleElement).as_ref());
     let whole = census.embed.is_none() && census.fragment.is_none();
-    let sheets = if whole {
-        routes::split::sheet_style(plan)
-    } else {
-        String::new()
-    };
-    layout_css.push_str(&sheets);
+    let sheet = routes::split::sheet_selector(plan).filter(|_| whole);
+    if let Some(selector) = sheet {
+        layout_css.push_str(&routes::split::sheet_style(plan, selector));
+    }
     layout_css.push_str(html_css(&page.animation_style, HtmlCss::StyleElement).as_ref());
     layout_css.push_str(html_css(&page.grouped_style, HtmlCss::StyleElement).as_ref());
     layout_css.push_str(html_css(&page.drag_style, HtmlCss::StyleElement).as_ref());
@@ -150,7 +148,7 @@ pub(crate) fn sheets(
         | projection::styles::reads_local_inset(&page.grouped_style);
     if insets != 0 {
         let selector = census.fragment.as_ref().map_or(":root", |_| ":scope");
-        local_insets(&mut layout_css, selector, insets, !sheets.is_empty());
+        local_insets(&mut layout_css, selector, insets, sheet);
     }
     let cover = page.covered || census.embed.is_some() && routes::joined(plan);
     let route_css = if cover && page.split_style.is_empty() {

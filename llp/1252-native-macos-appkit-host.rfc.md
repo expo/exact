@@ -778,11 +778,14 @@ template lacks the table (LLP 1258.002 D2). A route without detents
 keeps its opening size until AppKit resizes it.
 
 For a form with a preferred width, limit the opening width to the
-presenter’s content area. Resolve the original request again when the
+presenter’s content frame in window points. A zoomed document can have
+different bounds. Resolve the original request again when the
 presenter changes width, even while a pushed page occupies the sheet.
 A manual resize sets the width until dismissal. In `mail::dialog::route_heights`, narrow
 the presenter to 420 points and restore it. Require the 640-point form
-to recover its width, then keep the user's 560-point resize.
+to fit a wrapping caption and recover its width and height, then keep
+the user's 560-point resize. Open it again over a scaled content view
+and check the width in window points.
 
 While the declared height governs the sheet, observe changes in the
 immediate presenter’s `contentLayoutRect` height. Resolve the same detent

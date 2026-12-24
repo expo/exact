@@ -19,7 +19,11 @@ routes nav:
   home "/":
     results "/results" modal sizing="form" width=640 detents="fit-content"
     plain "/plain" modal sizing="form" detents="fit-content"
+    page "/page" modal sizing="page" detents="medium,large"
 component App:
+  state mode = "modal"
+  action change(value: string):
+    mode = value
   action show(url: string):
     nav = push(nav, url)
   action follow(url: string):
@@ -31,9 +35,14 @@ component App:
           column navigationKey=entry.id.toString():
             button "Results" press=show("/results")
             button "Plain" press=show("/plain")
+            button "Page" press=show("/page")
         else:
-          column navigationKey=entry.id.toString() navigationPresentation="modal":
+          column navigationKey=entry.id.toString() navigationPresentation=mode testId="pane":
             Sheet()
+            if entry.name == "results":
+              button "Full" press=change("fullscreen")
+              button "Clear" press=change("")
+              button "Restore" press=change("modal")
 `;
       const inputs = {...shell, 'body.contract':readFileSync(join(import.meta.dir,'../dimensions/sheet-stop.contract'),'utf8')};
       await open(`form-width-${dev}`, source, dev, inputs, async (page, url) => {
@@ -50,6 +59,14 @@ component App:
         expect(narrow.height).toBeGreaterThan(wide.height);
         await resize(1024);
         expect(await dialog.boundingBox()).toEqual(wide);
+        for (const name of ['Full','Clear']) {
+          await page.getByRole('button',{name}).click();
+          const pane = page.getByTestId('pane');
+          expect(await pane.getAttribute('data-sheet-width')).toBeNull();
+          expect(await pane.getAttribute('navigationdetent')).toBeNull();
+        }
+        await page.getByRole('button',{name:'Restore'}).click();
+        expect(await dialog.boundingBox()).toEqual(wide);
         await page.keyboard.press('Escape');
         await page.getByRole('button',{name:'Plain'}).click();
         const plain = await dialog.boundingBox();
@@ -59,6 +76,9 @@ component App:
         expect((await dialog.boundingBox()).width).toBe(420);
         await resize(1024);
         expect(await dialog.boundingBox()).toEqual(plain);
+        await page.keyboard.press('Escape');
+        await page.getByRole('button',{name:'Page'}).click();
+        expect((await dialog.boundingBox()).width).toBe(1024);
       });
     });
 
@@ -102,6 +122,37 @@ component ResultsSheet:
     });
   }
 
+  for (const tabs of [false,true]) {
+    test(`form in a stateless document reads the URL (tabs=${tabs})`, async () => {
+      const source = `routes nav:
+  ${tabs ? 'tab ' : ''}home "/" render=build:
+    results "/results" modal sizing="form" width=640 detents="fit-content" render=build
+${tabs ? '  tab other "/other" render=build' : ''}
+component App:
+  view:
+    main navigationKey=top(nav).id.toString() navigationBack="back":
+      if top(nav).name == "results":
+        Results(keyId=top(nav).id.toString(), query=searchParam(top(nav), "q"))
+component Results:
+  props:
+    keyId: string
+    query: string
+  view:
+    column navigationKey=keyId navigationPresentation="modal":
+      text query
+`;
+      await open(`url-form-${tabs}`, source, false, {}, async (page, url) => {
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        await page.goto(new URL('/results?q=Weekly',url).href);
+        expect(errors).toEqual([]);
+        const dialog = page.getByRole('dialog');
+        expect(await dialog.textContent()).toBe('Weekly');
+        expect(await dialog.getAttribute('data-sheet-width')).toBe('640');
+      }, 'results/index.html');
+    });
+  }
+
   test('form in a fixed document reads the top visit', async () => {
     const source = `routes nav:
   home "/" render=build:
@@ -119,10 +170,11 @@ component App:
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
       await page.setViewportSize({width:1000,height:900});
-      await page.goto(new URL('/results',url).href);
+      const response = await page.goto(new URL('/results',url).href);
       expect(errors).toEqual([]);
       await page.getByText('1000', {exact:true}).waitFor();
       expect(await page.getByRole('dialog').getAttribute('data-sheet-width')).toBe('640');
+      expect(await response.text()).not.toContain('stack:[[');
     }, 'results/index.html');
   });
 }

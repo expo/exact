@@ -111,9 +111,9 @@ final class AppRouteSheets {
           var width = MacFormWidth()
           var height = MacRouteHeight()
           let initial = height.open(root.route, CGFloat(node.height), parent)
+          let defaultWidth = min(available.width, max(1, CGFloat(node.width)))
           let size = CGSize(
-            width: min(
-              available.width, max(1, width.open(root.route, CGFloat(node.width), parent))),
+            width: width.open(root.route, defaultWidth, parent),
             height: min(available.height, max(1, initial)))
           // AppKit constrains resizable sheets to the available screen.
           var style: NSWindow.StyleMask = [.titled]

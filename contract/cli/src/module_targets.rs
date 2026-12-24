@@ -171,7 +171,7 @@ pub(crate) fn check_target(
     sources: Option<&Sources>,
     input: &Path,
 ) -> Result<(), Vec<CompileError>> {
-    if plan.route_sheet_sizes.iter().any(|s| s.width > 0.) {
+    if !plan.route_form_widths.is_empty() {
         if let Some(error) = form_width_refusal(target, Span::default()) {
             return Err(vec![error]);
         }

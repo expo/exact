@@ -257,13 +257,13 @@ pub(crate) fn has_route_modal(plan: &Plan) -> bool {
 }
 
 pub(crate) fn has_form_width(plan: &Plan) -> bool {
-    plan.route_sheet_sizes.iter().any(|s| s.width > 0.)
+    !plan.route_form_widths.is_empty()
 }
 
 // The sheet stylesheet applies to siblings too. Keep a fitted first stop
 // independent of whether that route requests a width.
 fn sheet_rows<'a>(plan: &'a Plan<'a>, site: usize) -> impl Iterator<Item = (&'a str, f64, bool)> {
-    let mut sizes = plan.route_sheet_sizes.iter().peekable();
+    let mut sizes = plan.route_form_widths.iter().peekable();
     let infer = !props::has_prop(plan, site, PropId::NavigationDetent);
     plan.routes
         .iter()
@@ -277,24 +277,29 @@ fn sheet_rows<'a>(plan: &'a Plan<'a>, site: usize) -> impl Iterator<Item = (&'a 
         })
 }
 
-fn has_sheet(plan: &Plan) -> bool {
-    plan.router.is_some()
-        && (has_form_width(plan)
-            || crate::plan::has_prop(plan.view_bindings(), PropId::NavigationDetent))
+const MODAL: &str = "[navigationpresentation=modal]";
+
+pub(crate) fn sheet_selector(plan: &Plan) -> Option<&'static str> {
+    plan.router?;
+    if crate::plan::has_prop(plan.view_bindings(), PropId::NavigationDetent) {
+        Some(MODAL)
+    } else {
+        // A width alone must not turn unrelated modal pages into cards.
+        has_form_width(plan).then_some(
+            "[navigationpresentation=modal]:where([data-sheet-width],[navigationdetent])",
+        )
+    }
 }
 
-pub(crate) fn sheet_style(plan: &Plan) -> String {
+pub(crate) fn sheet_style(plan: &Plan, selector: &str) -> String {
     use std::fmt::Write;
-    if !has_sheet(plan) {
-        return String::new();
-    }
     let css = include_str!("route-sheet.css");
     if !has_form_width(plan) {
         return css.replace("var(--sheet-width,35rem)", "35rem");
     }
-    let mut out = css.to_owned();
+    let mut out = css.replace(MODAL, selector);
     let mut seen = std::collections::BTreeSet::new();
-    for size in plan.route_sheet_sizes.iter().filter(|s| s.width > 0.) {
+    for size in &plan.route_form_widths {
         let width = size.width;
         if !seen.insert(width.to_bits()) {
             continue;
@@ -313,10 +318,9 @@ pub(crate) fn form_attrs(
     code: exact_plan::Code,
     scope: &crate::expr::Scope,
     key: &str,
-    attrs: &mut Vec<String>,
-) {
-    if !owns_modal_presentation(plan, site) || !has_form_width(plan) {
-        return;
+) -> String {
+    if !has_form_width(plan) || !owns_modal_presentation(plan, site) {
+        return String::new();
     }
     let mut rows = serde_json::Map::new();
     for (name, width, fitted) in sheet_rows(plan, site) {
@@ -336,18 +340,40 @@ pub(crate) fn form_attrs(
     });
     let name = match entry {
         Some(item) => format!("{item}[1]"),
+        None if top_only(plan) => {
+            format!("(id=>String(routeTop()[0])===id?routeTop()[1]:null)({key})")
+        }
         None if super::expanded(plan) => format!(
             "(id=>{{for(const [,s] of nav[1])for(const v of s)\
              if(String(v[0])===id)return v[1]}})({key})"
         ),
         None => format!("(id=>nav.stack.find(v=>String(v[0])===id)?.[1])({key})"),
     };
-    attrs.push(format!("...({forms})[{name}]"));
+    let clear = pick(
+        !props::has_prop(plan, site, PropId::NavigationDetent),
+        ",navigationdetent:null",
+    );
+    format!(",'data-sheet-width':null{clear},...$p==='modal'&&({forms})[{name}]")
 }
 
-pub(crate) fn modal_attrs(value: &str, key: &str, role: bool) -> String {
+// Cold regions and stateless URL readers expose just one visit. A fixed
+// document that reads only the top visit needs no serialized stack either.
+pub(crate) fn top_only(plan: &Plan) -> bool {
+    if plan.facts.cold_region.is_some() {
+        return true;
+    }
+    if super::activated(plan, plan.facts.development) {
+        return !plan.facts.development && !super::stateful(plan);
+    }
+    let ops = crate::active::reached(plan);
+    ops.top && !ops.stack && !ops.record
+}
+
+pub(crate) fn modal_attrs(value: &str, key: &str, role: bool, sizing: &str) -> String {
     let dialog = pick(!role, ",role:m?'dialog':null,'aria-modal':m?'true':null");
-    format!("...((v,m=v==='modal'||v==='sheet'||v==='fullscreen')=>({{navigationpresentation:v,'data-route-modal':m?{key}:null{dialog}}}))({value})")
+    // A stack row can already bind v in the size expression.
+    let mode = if sizing.is_empty() { "v" } else { "$p" };
+    format!("...(({mode},m={mode}==='modal'||{mode}==='sheet'||{mode}==='fullscreen')=>({{navigationpresentation:{mode},'data-route-modal':m?{key}:null{dialog}{sizing}}}))({value})")
 }
 
 /// Compact Escape-key dismissal runtime for modal route panes (`LLP 1245`, P9: 0 B when unused).
@@ -371,11 +397,9 @@ pub(crate) fn append_cold_modal_attrs(
             .is_some_and(|v| matches!(v, "modal" | "sheet" | "fullscreen"))
     {
         attrs.push_str(" data-route-modal=\"\"");
-        if let Some(key) = node
-            .props
-            .str(PropId::NavigationKey)
-            .filter(|_| has_form_width(plan))
-        {
+        if let Some(key) = node.props.str(PropId::NavigationKey).filter(|_| {
+            node.props.str(PropId::NavigationPresentation) == Some("modal") && has_form_width(plan)
+        }) {
             let name = tabs(plan, runner).and_then(|tabs| {
                 tabs.flat_map(|tab| tab.stack.iter())
                     .find(|visit| visit_key(visit).as_deref() == Some(key))
@@ -429,11 +453,8 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
         plan.facts.container_units.get(),
         "container-type:inline-size;",
     );
-    let sheet = !embed && has_sheet(plan);
-    let sheet_ex = pick(
-        sheet,
-        ",:has(+[data-route-top=true][navigationpresentation=modal])",
-    );
+    let sheet = sheet_selector(plan).filter(|_| !embed);
+    let sheet_ex = sheet.map_or_else(String::new, |s| format!(",:has(+[data-route-top=true]{s})"));
     if !plan.route_splits.is_empty() {
         #[derive(Default)]
         struct Layout {
@@ -447,10 +468,9 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
                 layout.widths.push(split.width);
             }
         }
-        let sheet_not = pick(
-            sheet,
-            ":not(:has(+[data-route-top=true][navigationpresentation=modal]))",
-        );
+        let sheet_not = sheet.map_or_else(String::new, |s| {
+            format!(":not(:has(+[data-route-top=true]{s}))")
+        });
         let mut style = format!(
             "@layer{{[data-route-top]{{transition-behavior:normal!important}}\
 [data-route-top=false]:not([data-route-list]{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}"

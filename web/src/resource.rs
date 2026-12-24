@@ -490,6 +490,7 @@ impl<'a> NodeContext<'a> {
         let login = crate::control::submit::live(plan, id, census.fragment.as_deref(), &mut attrs);
         let mut form_attrs = (form && !plan.route_splits.is_empty()).then(Vec::new);
         let mut always_shown = false;
+        let mut sizing = String::new();
         let (mut presentation, mut modal_key) = (None, String::from("''"));
         let level = shape.map(|(_, site)| site.level);
         let site_expr = || level.map_or_else(|| id.to_string(), |level| format!("s[{level}]"));
@@ -724,13 +725,8 @@ impl<'a> NodeContext<'a> {
                             scroll_frame = format!(",scrollFrame:items[{index}][0]");
                         }
                         let value = keep(census, value)?;
-                        crate::routes::split::form_attrs(
-                            plan,
-                            node_site,
-                            b.expr,
-                            scope,
-                            &value,
-                            form_attrs.as_mut().unwrap_or(&mut attrs),
+                        sizing = crate::routes::split::form_attrs(
+                            plan, node_site, b.expr, scope, &value,
                         );
                         inert = format!(",inert:{value}!=={outlet}");
                         always_shown = outlet_literal.is_some_and(|key| {
@@ -1062,6 +1058,7 @@ impl<'a> NodeContext<'a> {
                 &value,
                 &modal_key,
                 props::has_prop(plan, id, PropId::AccessibilityRole),
+                &sizing,
             ));
         }
         let shell = !outlet.is_empty() && navigation_shell(plan, NodesId(id as u32));

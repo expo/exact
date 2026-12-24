@@ -630,9 +630,8 @@ pub(crate) fn select_with_modules(
     s.image_data = images && exact_apple_tool::build::uses_image_data(plan);
     if s.route_sheets {
         s.form_widths.extend(
-            plan.route_sheet_sizes
+            plan.route_form_widths
                 .iter()
-                .filter(|s| s.width > 0.)
                 .map(|s| (s.route.0 + 1, s.width)),
         );
         for (index, route) in plan.routes.iter().enumerate() {

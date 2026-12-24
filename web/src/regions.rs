@@ -497,8 +497,11 @@ fn inline(value: &Value) -> String {
 pub(crate) fn fixed_reads(plan: &Plan, runner: &DevStyleSnapshot) -> Result<String, String> {
     let ops = active::reached(plan);
     // A component can key a sheet by visit without reading the stack itself.
-    let sheet =
-        crate::routes::split::has_form_width(plan) && crate::routes::split::has_route_modal(plan);
+    let sheet = crate::routes::split::has_form_width(plan)
+        && !crate::routes::split::top_only(plan)
+        && plan.view_nodes().any(|(site, node)| {
+            emitted_node(plan, &node) && crate::routes::split::owns_modal_presentation(plan, site)
+        });
     let record = ops.record || sheet && crate::routes::expanded(plan);
     let stack = ops.stack || sheet && !record;
     if !(ops.tab || record || stack || ops.depth) {

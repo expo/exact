@@ -5,8 +5,9 @@ struct MacFormWidth {
   private var observation: NSKeyValueObservation?
 
   @MainActor private func resolve(_ width: CGFloat, _ parent: NSWindow) -> CGFloat {
+    // A zoomed content view has logical bounds. The sheet uses window points.
     let available = min(
-      parent.contentView?.bounds.width ?? parent.contentLayoutRect.width,
+      parent.contentView?.frame.width ?? parent.contentLayoutRect.width,
       parent.contentLayoutRect.width)
     return max(1, min(available, PixelGrid(scale: parent.backingScaleFactor).snap(width)))
   }

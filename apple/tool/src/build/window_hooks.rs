@@ -80,7 +80,7 @@ pub(super) fn emit_initial_detent_hook(
 
 pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
     if hooks.live_routes()
-        || hooks.window_host && hooks.route_sheet_sizes.iter().any(|s| s.width > 0.)
+        || hooks.window_host && hooks.route_sheet_sizes.iter().any(|s| s.2.is_some())
     {
         out.push_str(
             r#"@MainActor func updateFormSheetHeights(_ view: SessionView) {
