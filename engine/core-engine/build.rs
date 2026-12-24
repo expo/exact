@@ -21,6 +21,7 @@ fn enabled(name: &str) -> bool {
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
     println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
     println!("cargo:rustc-check-cfg=cfg(exact_interest)");
@@ -28,6 +29,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_android_open_url)");
     println!("cargo:rustc-check-cfg=cfg(exact_popovers)");
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_paste)");
     println!("cargo:rustc-check-cfg=cfg(exact_composition)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_text)");
     println!("cargo:rustc-check-cfg=cfg(exact_dynamic_slider_text)");
@@ -67,6 +69,14 @@ fn main() {
         if enabled("NATIVE") && !enabled("HOST_APPKIT") {
             println!("cargo:rustc-cfg=exact_dynamic_slider_text");
         }
+    }
+    // Origin cannot receive copies of a Mac's pasted files.
+    println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
+    if enabled("HOST_APPKIT")
+        && (!product || enabled("CORE_DYNAMIC"))
+        && env::var_os("EXACT_ORIGIN_CODE").is_none()
+    {
+        println!("cargo:rustc-cfg=exact_mac_paste");
     }
     if general {
         println!("cargo:rustc-cfg=exact_dynamic_host");
