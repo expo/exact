@@ -45,9 +45,7 @@ pub(super) fn root_defaults(
     for r in &mut root.resources {
         let mut subst = Subst::values(&defaults, ctx.records);
         // A paged request's gate sees no row; a list request's does.
-        if r.pages.is_some() {
-            r.gate.iter_mut().for_each(replace);
-        }
+        r.gate.iter_mut().for_each(replace);
         if let Some(each) = &mut r.each {
             replace(&mut each.list);
             subst.shadow(&each.item);
