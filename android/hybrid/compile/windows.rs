@@ -15,11 +15,13 @@ pub(crate) const KOTLIN: &str = "android/hybrid/app/src/main/java/exact/android"
 pub(crate) struct Features {
     stub_inputs: bool,
     field_length: bool,
+    field_scheme: bool,
     keyboard: bool,
     images: bool,
     image_sizes: bool,
     paragraphs: bool,
     inline_controls: bool,
+    link_role: bool,
     progress: bool,
     decoration: bool,
     overflow: bool,
@@ -56,7 +58,9 @@ impl Features {
         let decoration = link::plan_uses_text_decoration(plan);
         let typography =
             tier2 || images || material.is_some() || link::plan_uses_android_typography(plan);
-        let admission = link::plan_uses_color_scheme(plan) || link::plan_uses_accent_color(plan);
+        let keyboard = crate::uses_ime(plan);
+        let scheme = link::plan_uses_color_scheme(plan);
+        let admission = scheme || link::plan_uses_accent_color(plan);
         let mut flags = vec!["--cfg=exact_android_canvas", "--cfg=exact_native"];
         flags.extend((!colours).then_some("--cfg=exact_no_scene_colours"));
         flags.extend(typography.then_some("--cfg=exact_typography"));
@@ -68,7 +72,8 @@ impl Features {
         Self {
             stub_inputs: !crate::uses_single_line_inputs(plan),
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
-            keyboard: crate::uses_ime(plan),
+            keyboard,
+            field_scheme: scheme && keyboard,
             images,
             image_sizes,
             tier2,
@@ -81,6 +86,7 @@ impl Features {
             child_order: crate::needs_child_order(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
             inline_controls: link::plan_uses_inline_controls(plan),
+            link_role: link::plan_uses_link_role(plan),
             progress: link::plan_uses_android_progress(plan),
             decoration,
             colours,
@@ -127,10 +133,13 @@ impl Features {
             (self.colours, "colours", "ExactDynamicPalette"),
             (self.paragraphs, "paragraph", "Paragraph"),
             (self.inline_controls, "paragraph", "InlineControls"),
+            (self.link_role, "links", "LinkRole"),
+            (self.images && self.image_sizes, "images", "ImageSizes"),
             (hit_test, "geometry", "VirtualHitTest"),
             (self.decoration, "text", "TextDecoration"),
             (self.keyboard, "keyboard", "KeyboardMotion"),
             (self.field_length, "fields", "FieldLength"),
+            (self.field_scheme, "fields", "FieldScheme"),
         ] {
             if selected {
                 let stub = format!("{name}Stub.kt");
@@ -150,10 +159,6 @@ impl Features {
             sources.retain(|p| {
                 !p.ends_with("ExactSymbolStub.kt") && !p.ends_with("ImageStoreStub.kt")
             });
-            if self.image_sizes {
-                sources.retain(|p| !p.ends_with("ImageSizesStub.kt"));
-                sources.push(src.join("images/ImageSizes.kt"));
-            }
             sources.push(src.join("symbols/ExactSymbolRenderer.kt"));
             for name in [
                 "AppFiles.kt",
@@ -345,6 +350,7 @@ pub(crate) fn compile_rust(
     )?;
     for (selected, flag) in [
         (features.field_length, "--cfg=exact_field_length"),
+        (features.field_scheme, "--cfg=exact_field_scheme"),
         (!features.stub_inputs, "--cfg=exact_single_line_inputs"),
         (features.colours, "--cfg=exact_dynamic_colours"),
         (features.child_order, "--cfg=exact_android_child_order"),

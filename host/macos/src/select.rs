@@ -54,6 +54,7 @@ macro_rules! selection_flags {
             pub reader_messages: Vec<usize>,
             pub reader_closes: Vec<usize>,
             pub launch: Vec<String>,
+            pub tooltip_delays: [Option<u16>; 2],
             pub(crate) world_selector: String,
             pub captured: Option<CapturedInputs>,
             $(pub $flag: bool,)*
@@ -101,6 +102,7 @@ macro_rules! selection_flags {
                     reader_closes: crate::reader::listeners($plan, Close),
                     worker_font_weights: worker_font_weights($plan),
                     launch: $config.launch.clone(),
+                    tooltip_delays: $config.tooltip_delays,
                     world_selector: exact_apple_tool::build::world_surface_selector($plan, "world"),
                     ..Self::default()
                 };
@@ -144,6 +146,7 @@ macro_rules! selection_flags {
                 add("captured_shown", self.captured.is_some_and(|c| c.shown));
                 add("store", mac_store.is_some() || mac_store_package.is_some() || !mac_store_sources.is_empty());
                 add("launch", !self.launch.is_empty());
+                add("tooltip_delays", self.archive_plan.interest && self.tooltip_delays != [None; 2]);
                 add("route_heights", !self.route_heights.is_empty());
                 add("reader", !self.reader_loads.is_empty() || !self.reader_navigations.is_empty()
                     || !self.reader_messages.is_empty() || !self.reader_closes.is_empty());
@@ -196,6 +199,7 @@ selection_flags! {
         shortcut_rows: false,
         button_hints: false,
         invokers: true,
+        interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),
         arrangement: false,
         hatches: false,
         key_routes: false,
@@ -206,6 +210,7 @@ selection_flags! {
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
         date_picker: true from selection::date_picker(plan, false, false),
         select_control: true from exact_core_link::plan_uses_select(plan),
+        live_options: false,
         switch_control: false,
         grouped_rows: false,
         localized: false from plan.locale.is_some(),
@@ -213,6 +218,7 @@ selection_flags! {
         bundle_version: false from exact_core_plan::host_facts::reads_bundle_version(plan),
         button_metrics: false,
         sheet_return: false,
+        modal_blur: false,
         root_settings: false from plan.root_settings_required(),
         shared_settings: false derived(base.multi_window && base.archive_plan.root_settings),
         timer_delays: true from plan.has_timer_delays(),
@@ -334,6 +340,7 @@ selection_flags! {
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
             || exact_core_link::plan_uses_glass_button(plan),
         button_face: true [hint] from exact_core_link::plan_uses_button_face(plan),
+        button_accent: true derived(base.button_face && uses_accent_button(plan)),
         box_shadow: true [hint] from exact_core_link::plan_uses_box_shadow(plan),
         gradient: true from exact_core_link::plan_uses_gradient(plan),
         text_selection: true from exact_core_plan::uses_text_selection(plan),
@@ -455,6 +462,20 @@ fn has_style(plan: &Plan, id: StyleId) -> bool {
     plan.bindings.iter().any(|b| b.is_style(id))
 }
 
+fn uses_accent_button(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .filter(|b| b.is_prop(PropId::ButtonStyle))
+        .any(|b| {
+            let mut accent = false;
+            let closed = exact_core_plan::closed_words(plan, &b, |name| {
+                accent |= exact_schema::button_style(name)
+                    .is_some_and(|style| style.macos.trim_start_matches('~') == "push-accent");
+            });
+            accent || !closed
+        })
+}
+
 pub(crate) fn select_with_modules(
     plan: &Plan,
     config: &MacosAppConfig,
@@ -468,7 +489,11 @@ pub(crate) fn select_with_modules(
     let context_popover = has_prop(PropId::ContextPopover);
     use exact_plan::EventKind::*;
     s.context_menus = context_popover || handles(plan, &[Contextmenu]);
-    s.dialogs = selection::alerts(plan) || s.dialog_commands || s.toggle_events || context_popover;
+    s.dialogs = selection::alerts(plan)
+        || s.dialog_commands
+        || s.toggle_events
+        || context_popover
+        || s.archive_plan.interest;
     s.dialog_sheets = s.dialogs && selection::dialog_sheet(plan);
     s.prompt_fields = s.dialogs && s.field && selection::prompt_fields(plan);
     (s.layout_transitions, s.transitions, s.transform) = selection::appkit::motion(plan);
