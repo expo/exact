@@ -10,6 +10,7 @@ mod sets;
 #[path = "store.rs"]
 mod store;
 mod windows;
+mod xcode;
 pub use store::publish;
 
 use super::check_admit::{self as admit, check_source_fix, source_finding};
@@ -21,7 +22,7 @@ use exact_apple_stamp::stamp::{
 };
 use exact_apple_stamp::{SdkTarget, StepEvent};
 use exact_apple_tool::build::module_pack;
-use exact_apple_tool::developer_dir::{self, has_sdk, Source, XCODE};
+use exact_apple_tool::developer_dir::{self, has_sdk};
 use exact_apple_tool::sign;
 use exact_delivery::{check_beta_ota_evolution, symbolicate as resolve_fault, EvolutionManifest};
 use exact_diag::{ids, Applicability, Diagnostic, Fix};
@@ -34,75 +35,7 @@ use serde_json::json;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-
-/// An SDK that builds read from the selected Xcode.
-#[derive(Clone, Copy)]
-struct XcodeSdk {
-    builds: &'static str,
-    name: &'static str,
-    platform: &'static str,
-}
-
-fn xcode_sdk(platform: ReleasePlatform) -> Option<XcodeSdk> {
-    let (builds, name, platform) = match platform {
-        ReleasePlatform::Macos => ("macOS builds", "macOS", "MacOSX"),
-        ReleasePlatform::Ios => ("Local iOS builds", "iOS", "iPhoneOS"),
-        _ => return None,
-    };
-    Some(XcodeSdk {
-        builds,
-        name,
-        platform,
-    })
-}
-
-/// Explains a missing SDK on an Apple silicon Mac by the directory that was
-/// checked and what selected it. Setup prints it on one line, so the directory
-/// is quoted with its control characters escaped.
-fn xcode_selection_reason(
-    XcodeSdk { builds, name, .. }: XcodeSdk,
-    dir: &Path,
-    source: Source,
-    xcode_ready: bool,
-) -> String {
-    let found = match source {
-        Source::Environment => format!("DEVELOPER_DIR selects {dir:?}"),
-        Source::XcodeSelect => format!("xcode-select selects {dir:?}"),
-        Source::Default => format!("none is selected and {dir:?} has no {name} SDK"),
-    };
-    let fix = match (source, xcode_ready) {
-        (Source::Environment, true) => {
-            format!("Set DEVELOPER_DIR={XCODE}/Contents/Developer.")
-        }
-        (Source::Environment, false) => "Install Xcode if this Mac has none, then set DEVELOPER_DIR=<Xcode.app>/Contents/Developer.".to_owned(),
-        (_, true) => format!(
-            "Run with DEVELOPER_DIR={XCODE}/Contents/Developer, or select Xcode for every process with sudo xcode-select -s {XCODE}."
-        ),
-        (_, false) => "Install Xcode if this Mac has none, then run with DEVELOPER_DIR=<Xcode.app>/Contents/Developer or select it with sudo xcode-select -s <Xcode.app>.".to_owned(),
-    };
-    format!("{builds} need an Xcode developer directory with the {name} SDK, but {found}. {fix}")
-}
-
-/// The matrix knows only that Xcode is not ready. On an Apple silicon Mac the
-/// cause is the developer directory, so name it.
-fn xcode_not_selected(platform: ReleasePlatform, refusal: Refusal) -> Refusal {
-    let missing = matches!(
-        refusal.code,
-        "setup.macos-requires-xcode" | "setup.missing-xcode"
-    );
-    let Some(sdk) = xcode_sdk(platform).filter(|_| missing && TARGET == Target::MacArm64.tag())
-    else {
-        return refusal;
-    };
-    let (dir, source) = developer_dir::selected();
-    let shown = developer_dir::shown(dir, source);
-    let ready = has_sdk(Path::new(XCODE), sdk.platform);
-    let mut reason = xcode_selection_reason(sdk, &shown, source, ready);
-    if platform == ReleasePlatform::Ios {
-        reason.push_str(" A configured LLP 1172.010 E1 remote iOS host also works.");
-    }
-    Refusal::new("setup.xcode-not-selected", reason)
-}
+use xcode::{xcode_not_selected, xcode_sdk};
 
 const WINDOWS_IOS: &str = "Run the iOS build on macOS with Xcode. EXACT_REMOTE_IOS_HOST identifies a planned host only. This CLI cannot start a remote job.";
 
