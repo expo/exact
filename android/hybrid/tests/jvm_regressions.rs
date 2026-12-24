@@ -562,6 +562,8 @@ object PlainStubParityTest {
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
     fs::remove_file(android.join("TextDecorationStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactControlsStubKt.class")).unwrap();
+    fs::remove_file(android.join("ExactFrameHostStubKt.class")).unwrap();
+    fs::remove_file(android.join("ExactFrameHost.class")).unwrap();
     assert!(!android.join("SettingsNative.class").exists());
     // D8 keeps unused methods and the callbacks Kotlin generates for them.
     let mut keyboard_callers = Vec::new();
@@ -635,6 +637,8 @@ object PlainStubParityTest {
             selected
         );
         for name in [
+            "ExactFrameHost.class",
+            "FrameDocument.class",
             "CaretBinding.class",
             "CaretHint.class",
             "GestureController$StyleSlot.class",
