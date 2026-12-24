@@ -130,7 +130,7 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
         document.querySelector('#editor-size').sheet.cssRules[0].style.width = ${width} + 'ch';
         requestAnimationFrame(() => requestAnimationFrame(() => done(entry.scrollTop)));
       })`);
-      // Widen the field, scroll it, then narrow it. A scroll can come with the narrower width.
+      // Widen the field, scroll it, then narrow it. Browsers can move the text as they wrap it anew.
       const narrow = async (top, together = '') => {
         await evaluate('entry.style.width = ""');
         await resize(32);
@@ -167,7 +167,7 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
       kept.away = await narrow(0) === 0;
       // Only the first few pixels of the caret line are in the viewport.
       kept.sliver = await narrow(68) === 68;
-      kept.scrolled = await narrow(120, 'entry.scrollTop = 100') === 100;
+      kept.moved = visible(await narrow(120, 'entry.scrollTop = 140'), 320);
       // The height changes and the caret line stays in view.
       await evaluate('entry.style.width = ""');
       await resize(32);
@@ -190,15 +190,16 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
       return kept;
     };
     const all = {typing:true, widened:true, composing:true, selection:true, away:true, sliver:true,
-      scrolled:true, still:true, focused:true, taller:true};
+      moved:true, still:true, focused:true, taller:true};
     test(`${mode} a textarea keeps the visible caret line when it resizes`, async () => {
       expect(await page(mode, source, run)).toEqual(all);
     }, 30000);
     for (const [name, anchor, change, lost] of [
       ['without the watcher', "if(n.localName==='textarea')watchCaret(n);", '',
-        ['typing','widened','composing','selection','focused','taller']],
+        ['typing','widened','composing','selection','moved','focused','taller']],
       ['that ignores the viewport', 'if(middle>=0&&middle<seen.height){', '{', ['away','sliver']],
-      ['that undoes a scroll', 'n.scrollHeight-1)n._caret=null;', 'n.scrollHeight-1);', ['scrolled']],
+      ['that takes a move of the text for a scroll', 'if(seen&&seen.width===n.clientWidth&&seen.height===n.clientHeight)',
+        'if(seen)', ['moved']],
       ['that follows the wrong end', "n.selectionDirection==='backward'?n.selectionStart:", '', ['selection']],
       ['that starts at the first resize', 'const start=()=>{n._caret=caretView(n);', 'const start=()=>{', ['focused']],
       ['with stale styles', 'seen.height===n.clientHeight)n._caret=caretView(n);',

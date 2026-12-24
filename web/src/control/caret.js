@@ -7,9 +7,7 @@ function watchCaret(n){
   n.addEventListener('blur',()=>{caretResize.unobserve(n);n._caret=null;});
   n.addEventListener('scroll',()=>{
     const seen=n._caret;
-    if(!seen)return;
-    if(seen.width===n.clientWidth&&seen.height===n.clientHeight)n._caret=caretView(n);
-    else if(n.scrollTop+n.clientHeight<n.scrollHeight-1)n._caret=null;
+    if(seen&&seen.width===n.clientWidth&&seen.height===n.clientHeight)n._caret=caretView(n);
   });
   if(n===n.getRootNode().activeElement)start();
 }

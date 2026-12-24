@@ -991,6 +991,8 @@ impl Hooks {
             &self.text_writer_script(),
             &choices,
             pick(live_helper, "function controlLive(n){return !n._retired&&n.isConnected&&r.contains(n);}"),
+            // A scroll that comes with a new size is not taken for the user's: browsers move the text
+            // themselves as they wrap it anew.
             pick(self.caret, include_str!("control/caret.js")),
             &editor,
             &hold_helper,
