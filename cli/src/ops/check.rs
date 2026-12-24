@@ -372,7 +372,7 @@ pub(super) fn check_source(
     };
     if let (Some(host), Some(text)) = (request.host, report.files.get(&report.file)) {
         for span in unsupported_bursts(text, target, host) {
-            let why = exact_session::test_driver::burst_refusal(host);
+            let why = exact_session_api::burst_refusal(host);
             let mut diag = Diagnostic::new(ids::CHECK_FINDING, why);
             diag.range = locate(&path, text, span);
             findings.push(diag);
