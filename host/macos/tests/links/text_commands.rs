@@ -299,8 +299,10 @@ component Reader(onMenu: action()):
         .map(|n| exact_core_plan::paragraph_menu_veto(&plan, &n))
         .collect();
     assert_eq!(vetoes, [Some(true), Some(false)]);
-    let plain = contract::compile(&source.replace(" user-select=\"text\"", "")).unwrap();
-    assert_eq!(plain.component_uses.len(), 2);
+    for style in ["", " user-select=\"none\""] {
+        let plain = contract::compile(&source.replace(" user-select=\"text\"", style)).unwrap();
+        assert_eq!(plain.component_uses.len(), 2, "{style}");
+    }
     let conditional = source.replace("preventDefault()", "if marked:\n      preventDefault()");
     let plan = contract::compile(&conditional).unwrap();
     let report = exact_core_link::DYNAMIC.admit_appkit(&plan).unwrap();

@@ -189,11 +189,10 @@ fn shared_inputs<'a>(
                 let style = |name: &str| styles.get(name).copied();
                 let class = crate::class::rows(attrs, &style, &[]).ok()?;
                 let rows = class.as_ref().map_or(&[][..], |(_, rows)| rows.as_slice());
-                if attrs
-                    .iter()
-                    .chain(rows)
-                    .any(|row| row.name == "user-select")
-                {
+                if attrs.iter().chain(rows).any(|row| {
+                    row.name == "user-select"
+                        && !matches!(&row.value, Expr::Str(s, _) if s == "none")
+                }) {
                     return None;
                 }
             }
