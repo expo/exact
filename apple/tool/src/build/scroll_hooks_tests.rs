@@ -1,6 +1,26 @@
 use super::SwiftHooks;
 
 #[test]
+fn timelines_without_keyframes_still_select_native_admission() {
+    let source = r#"component App:
+  view:
+    scroll height=100 scroll-timeline="--swipe x":
+      text "Food" animation-timeline="--swipe" animation-range="0px 16px"
+"#;
+    let plain = r#"component App:
+  view:
+    scroll height=100:
+      text "Food"
+"#;
+    for (app, native) in [(source, true), (plain, false)] {
+        let plan = contract::compile(app).unwrap();
+        crate::admit::admit_ios_plan(&plan, &crate::root(), false).unwrap();
+        assert!(!exact_core_link::plan_uses_animations(&plan));
+        assert_eq!(crate::selection::native_hints(&plan), native);
+    }
+}
+
+#[test]
 fn scroll_drag_start_selects_only_the_uikit_delegate_and_shown_input() {
     let source = r#"component App:
   state moving = false
