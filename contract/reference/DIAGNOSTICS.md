@@ -1500,6 +1500,34 @@ expected `-> <targetRoute>` after redirect pattern
 unknown field `…` on `redirect`
 ```
 
+### `syntax-sizing-default`
+
+```text
+`style: sizing?` takes no default: write the sizes of `…` on its outer element, before `style`
+```
+
+### `syntax-sizing-name`
+
+```text
+`…` takes `style: sizing?`, so `style=[style]` is the size that a call passes: give this style another name
+```
+
+### `syntax-sizing-place`
+
+```text
+`style` sizes `…` for its caller, so it goes once, as an item of its own, on the one outer element: `style=[style]`. Put one element around a view that starts with several nodes, an `if` or a loop
+`…` takes `style: sizing?` and places it nowhere: write `style=[style]` on its outer element
+```
+
+### `syntax-sizing-style`
+
+```text
+`flex` expects none, auto, or <grow> [<shrink>] [<basis>]
+`…` in a call's style is a literal or a choice of literals: `cond ? a : b`
+`…` is not a size, and a call's style sets only the size of a component's outer element: `flex`, …. Set `…` inside the component, or on an element around the call
+a computed `…` in a call's style is a number; write a percentage or a keyword as a literal, or choose between literals: `cond ? "100%" : "50%"`
+```
+
 ### `syntax-slashdash-placement`
 
 ```contract
