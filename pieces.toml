@@ -563,6 +563,7 @@ grow = [
   [7, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
   [49, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
   [7, "A standalone iOS app can receive plain text through the share sheet, keep it in a shared App Group and open its declared route on foreground entry."],
+  [11, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
 ]
 
 [[piece]]
@@ -1536,6 +1537,7 @@ grow = [
   [38, "An iOS editor can pull the keyboard down from inside a short or scrolling textarea and reverse the drag without losing the caret."],
   [46, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
   [353, "A standalone iOS app can receive plain text through the share sheet, keep it in a shared App Group and open its declared route on foreground entry."],
+  [32, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
 ]
 
 [[piece]]
@@ -2411,7 +2413,7 @@ grow = [
   [17, "Web lists keep typed text and local state with each row when a shared component displays its caller's children."],
   [130, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
   [26, "Android checks transition lists, gesture ownership, scale pivots and the packaged controller so apps can tell before launch which fades and slides will play."],
-  [245, "Routed editors can switch Cancel to a discard prompt while Back, Escape and interactive dismissal follow the same live button and dialog."],
+  [52, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
 ]
 
 [[piece]]
@@ -4065,7 +4067,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 978
+ceiling = 984
 
 [[piece]]
 path = "host/windows/app"
@@ -4613,6 +4615,7 @@ grow = [
   [3, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
   [1, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
   [13, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
+  [12, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
 ]
 
 [[piece]]
@@ -5018,6 +5021,7 @@ grow = [
   [22, "Shows the text after a page's heading as the subtitle of the Mac window or sheet, where the title bar covers the header, and links that code only for an app that may have such a text."],
   [63, "Mac apps can emphasize a primary action in the system accent and keep native button feedback, selection and keyboard behavior."],
   [170, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
+  [1, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
 ]
 
 [[piece]]
