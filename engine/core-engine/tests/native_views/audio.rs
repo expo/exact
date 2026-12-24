@@ -68,8 +68,9 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
         |engine: &mut CoreEngine, snapshot: &Snapshot, node, kind, seconds: f64, source: &str| {
             let generation = snapshot.item(node).unwrap().node.generation;
             let target = Target::new(snapshot.header.revision, node, generation);
+            let shown = engine.shown_identity();
             let posted = engine.post_shown(
-                engine.shown_identity(),
+                shown,
                 target.revision,
                 target.generation,
                 ShownInput::from(Event::Native {
