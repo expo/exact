@@ -24,10 +24,8 @@ fn stock_copy_requires_the_writer_and_only_its_grant() {
         assert!(plan.stampable && !plan.module_link, "{sdk:?} {plan:?}");
         assert_eq!(plan.grants, grant);
         // An empty package list declares nothing.
-        write_hello_app(
-            root,
-            serde_json::json!({"app":{"id":"org.example.copy","name":"Copy"},"grants":grant,"packages":[]}),
-        );
+        let listed = r#"{"app":{"id":"org.example.copy","name":"Copy"},"grants":["clipboard.write"],"packages":[]}"#;
+        fs::write(root.join("app.json"), listed).unwrap();
         assert!(classify_template(root, sdk, &current).stampable);
         let mut old = serde_json::to_value(&current).unwrap();
         old["hosts"][0]
