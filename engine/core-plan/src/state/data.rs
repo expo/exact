@@ -620,6 +620,7 @@ impl<const SELECT: u32> Session<true, SELECT> {
         &mut self,
         cap: Capability,
         value: Value,
+        now: Option<f64>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         let Some(crate::WorkTarget::Resource(index)) = self.work_target(cap) else {
             return Err(ActionError::MissingRouter);
@@ -630,15 +631,17 @@ impl<const SELECT: u32> Session<true, SELECT> {
         if !value.conforms(&self.plan, self.plan.resources[index].ty) {
             return Err(ActionError::MissingRouter);
         }
-        let writes = self.settle_with_reply(
-            &Context::default(),
-            |_, _| Ok(ActionIntents::default()),
-            |_, _| Ok(()),
-            None,
-            false,
-            [],
-            Some((index, value)),
-        )?;
+        let writes = self.sampled(now, ActionError::MissingRouter, |s| {
+            s.settle_with_reply(
+                &Context::default(),
+                |_, _| Ok(ActionIntents::default()),
+                |_, _| Ok(()),
+                None,
+                false,
+                [],
+                Some((index, value)),
+            )
+        })?;
         if let Some(data) = self.data_mut() {
             data.confirm_sample(index, cap, sequence);
         }
