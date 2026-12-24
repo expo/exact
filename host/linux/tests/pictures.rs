@@ -441,3 +441,47 @@ fn clipped_picture_keeps_its_source_coordinates() {
     }
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn seeded_opaque_circle_hides_its_placeholder_even_at_the_rim() {
+    let (mut host, drawn) = boot(
+        r#"component App
+  view
+    column
+      image "scope" width=8 height=8 border-radius=4 aria-label="Plain"
+      image "scope" width=8 height=8 border-radius=4 background-color="red" aria-label="Photo"
+      image "scope" width=8 height=8 border-radius=4 background-color="red" object-fit="contain" aria-label="Letterbox"
+"#,
+    );
+    assert_eq!(at(&mut host, 2, 8), 0xff0000);
+    drawn.borrow_mut().next = Some(picture([BLACK; 8]));
+    host.settle().unwrap();
+    let frame = host.frame().unwrap();
+    for y in 0..8 {
+        for x in 0..8 {
+            assert_eq!(frame.pixel(x, y + 8), frame.pixel(x, y), "pixel {x},{y}");
+        }
+    }
+    assert_eq!(frame.pixel(2, 16), Some(0xffff_4f4f));
+    assert_eq!(frame.pixel(2, 18), Some(0xff00_0000));
+    drawn.borrow_mut().next = Some(picture([0x0000_0080; 8]));
+    assert_eq!(at(&mut host, 4, 12), 0x7f0000);
+    assert_eq!(at(&mut host, 2, 8), 0xa74f4f);
+}
+
+#[test]
+fn seeded_odd_rounded_squares_keep_their_straight_edges() {
+    let (mut host, drawn) = boot(
+        r#"component App
+  view
+    column
+      image "scope" width=5 height=5 border-radius=2 aria-label="Five"
+      image "scope" width=3 height=3 border-radius=1 aria-label="Three"
+      image "scope" width=5 height=5 border-radius=3 aria-label="Circle"
+"#,
+    );
+    drawn.borrow_mut().next = Some(picture([BLACK; 8]));
+    let pixels = [(0, 0), (1, 0), (0, 5)].map(|(x, y)| at(&mut host, x, y));
+    assert_eq!(pixels, [0xffffff, 0, 0]);
+    assert_eq!(at(&mut host, 0, 8), 0xd3d3d3);
+}

@@ -115,8 +115,12 @@ These are the system interface's own rules, from its guide to writing an app (`d
     then costs bounded work per visible row and the products fit.
   - For opaque fills with four equal corners under a rectangular clip, fit the radii once. Each row has equal insets on both sides. Write the intersection of that span and the visible rectangle. The filled pixels must match those selected by inversion, including a clipped or oversized corner.
   - A presenter can collect opaque fills with equal circular corners under rectangular clips. Keep the fitted radius, unclipped box and visible edges in paint order. Cap the list at 65,536 and the longest box edge at 16,384 pixels so doubled distances fit the shader's integer arithmetic. At the first unsupported draw or exceeded bound, replay the prefix into the frame and finish there in the same walk. Input and scroll records are collected on either path.
-  - Blend the rim of a circular picture over one pixel centred on the edge.
-    Measure coverage from the circle and sample from the full fitted picture,
+  - Blend the rim of an unbordered circular picture over one pixel centred
+    on the edge. Four equal circular radii must reach half the square before
+    fitting. A rounded square with a straight segment keeps its original edges.
+    Composite the picture over its background before applying coverage once
+    so an opaque photo hides its placeholder. A circular clip with the same
+    bounds also supplies the rim. Sample from the full fitted picture,
     even when `object-fit="cover"` extends past the box. Preserve the inherited
     crop, source alpha and box opacity with nearest and filtered sampling
     (`circular_picture_blends_the_rim_without_painting_outside_the_clip`,
