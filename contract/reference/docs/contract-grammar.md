@@ -235,12 +235,13 @@ preparing the request. For a mutation named `saved`, writing `saved = none`
 in its handler acknowledges only that failure. It preserves the last answer
 and any newer send.
 
-A child component under an `if` or a view `match` arm can own a mutation,
-outside a `for` row, an option `match` arm, a tab panel, a route screen or a
-component `key=`. If the child unmounts during a send, the session still
-finishes the write, as long as its window stays open. The result, status and
-handlers of that send end with the child: when the child is shown again, it
-starts without them. The mutation's `refreshes` can name only the child's own
+A child component can own a mutation at a fixed use, under an `if` and under
+an arm of a view `match` on an enum or a resource. It cannot in a `for` row,
+an arm of a `match` on an option, a tab panel, a route screen or a component
+`key=`. If the child unmounts during a send, the session still finishes the
+write, as long as its window stays open. The result, status and handlers of
+that send end with the child: when the child is shown again, it starts
+without them. The mutation's `refreshes` can name only the child's own
 resources, which request nothing while the child is hidden.
 
 The static web build refuses a mutation in a child under an `if` or view
