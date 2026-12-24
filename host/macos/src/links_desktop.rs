@@ -519,6 +519,12 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
             "(host.menuHostStorage as? MacMenuHost)?.requestMenu(for: id, at: point) ?? false", "false";
     }
     hooks! { swift, selected.collects_menu_rows();
+        "macSubmenu(_ snapshot: Snapshot, _ id: UInt32) -> UInt32?" => [r#"{
+  guard let inv: ExactSceneInvocation = snapshot.row(id, .invocation),
+    inv.command == 4 || inv.command == 6, snapshot.role(inv.target) == .menu
+  else { return nil }
+  return inv.target
+}"#], "nil";
         r#"collectAppContextMenuItems(
   _ snapshot: Snapshot, _ menuId: UInt32
 ) -> [(title: String, nodeId: UInt32, enabled: Bool, destructive: Bool, checked: Bool)]"# => [r#"{
