@@ -388,7 +388,7 @@ extension SessionView {
           if paragraphOwner(self, aid) { touched.insert(aid) }
           let role = snapshot.role(aid)
           #if BUTTON || SELECT_CONTROL
-            if v is UIButton { touched.insert(aid) }
+            if v is UIButton || isSearchSegments(v) { touched.insert(aid) }
           #endif
           if role != .none && role != .list && role != .listitem,
             v.accessibilityLabel != snapshot.name(aid)
@@ -1455,6 +1455,7 @@ private func applyForegroundBlur(_: some UIView, _: UInt32) {}
 private func applyTextSelection(_: some UIView, _: UInt32, _: UIView, _: Bool) {}
 private func retireTextSelection(_: some UIView, _: UIView) {}
 private func refreshTextSelection(_: some UIView) {}
+private func isSearchSegments(_: some UIView) -> Bool { false }
 private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
 private func tracksFieldSwaps(_: some UIView) -> Bool { false }
 private func replacesBlurLabel(_: some UIView, _: UIView, _: UIView.Type) -> Bool { false }

@@ -412,14 +412,18 @@ fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
             let prefix = if index == 0 { "  " } else { "    || " };
             writeln!(swift, "{prefix}kind == SceneKind.{kind}.rawValue").unwrap();
         }
+        swift.push_str(
+            r#"}
+@MainActor func macFormControlView(_ kind: UInt32, _ old: NSView?, _ id: UInt32, _ scene: Snapshot) -> NSView? {
+  switch kind {
+"#,
+        );
         swift_sources! { swift;
-            true => [r#"}
-@MainActor func macFormControlView(_ node: ExactSceneNode, _ old: NSView?, _ scene: Snapshot) -> NSView? {
-  let id = node.node
-  switch node.kind {
-"#];
             selected.archive_plan.control_label => [r#"  case SceneKind.box.rawValue where (scene.row(id, .formcontrol) as ExactSceneFormControl?) != nil:
     return old as? MacControlLabel ?? MacControlLabel(nodeId: id, frame: .zero)
+"#];
+            selected.search_controls => [r#"  case SceneKind.select.rawValue where (scene.row(id, .formcontrol) as ExactSceneFormControl?)?.flags == 256:
+    return old as? MacSearchScopes ?? MacSearchScopes()
 "#];
         }
         for (_, kind, view, args) in controls {
@@ -430,7 +434,7 @@ fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
     } else {
         swift.push_str(
             r#"@inline(__always) func isFormControlSceneKind(_ kind: UInt32) -> Bool { false }
-@inline(__always) func macFormControlView(_ node: ExactSceneNode, _ old: NSView?, _ scene: Snapshot) -> NSView? { nil }
+@inline(__always) func macFormControlView(_ kind: UInt32, _ old: NSView?, _ id: UInt32, _ scene: Snapshot) -> NSView? { nil }
 @inline(__always) func macFormControlNodeId(_ view: NSView) -> UInt32? { nil }
 @inline(__always) func macFocusTargetView(_ view: NSView) -> NSView { (view as? NSScrollView)?.documentView ?? view }
 @inline(__always) func resetRecycledMacFormControl(_ view: NSView, newId: UInt32) {}
