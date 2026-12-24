@@ -928,3 +928,36 @@ component App:
     engine.reset("/article");
     check(&mut engine, 500, 700);
 }
+
+#[test]
+fn dragging_the_outer_split_can_shrink_the_inner_split_to_its_minimum() {
+    let plan = compile(
+        r#"
+routes nav:
+  folders "/" split width=240 minPane=200 maxPane=600:
+    folder "/folder" split width=300 minPane=220 maxPane=420:
+      note "/note"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width=1000 height=800:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          text e.name
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(1200., 800.).viewport())).unwrap();
+    engine.open("/note").unwrap();
+    let widths = |e: &CoreEngine| {
+        e.column_rects()
+            .into_iter()
+            .map(|c| c.width_px)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(widths(&engine), [240, 300, 460]);
+    assert_eq!(engine.set_split_width(1, 600), Verdict::Accepted);
+    assert_eq!(widths(&engine), [540, 220, 240]);
+    assert_eq!(engine.set_split_width(1, 240), Verdict::Accepted);
+    assert_eq!(widths(&engine), [240, 300, 460]);
+    assert_eq!(engine.set_split_width(2, 420), Verdict::Accepted);
+    assert_eq!(widths(&engine), [240, 420, 340]);
+}

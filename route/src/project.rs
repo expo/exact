@@ -299,6 +299,8 @@ pub fn compute_column_rects(
 pub struct ActiveSplitLayout {
     /// Active column rectangles in outlet-local coordinates (`1..=3` entries).
     pub columns: Vec<ColumnRect>,
+    /// Space for each leading pane and the detail after reserving sibling widths.
+    pub pane_room: [u32; 2],
     /// Active `empty=` placeholder `(route_one_based, column_ordinal)` when the selected tab's
     /// topmost non-modal visit is an open split route at `column < 2` and no modal is presented.
     pub placeholder: Option<(u32, u8)>,
@@ -367,6 +369,7 @@ pub fn active_split_layout(
     let num_cols = (usize::from(max_col) + 1).min(3);
     // Give a nested column its minimum before fitting either preference.
     let mut room = outlet_width;
+    let mut pane_room = [0; 2];
     let mut col_specs = [None; 3];
     for i in 0..num_cols - 1 {
         if let Some(pane) = panes[i] {
@@ -377,7 +380,8 @@ pub fn active_split_layout(
                     p.min_pane
                 }
             });
-            let width = pane.fitted(pane.width, room.saturating_sub(reserved));
+            pane_room[i] = room.saturating_sub(reserved);
+            let width = pane.fitted(pane.width, pane_room[i]);
             col_specs[i] = Some(width);
             room = room.saturating_sub(width);
         }
@@ -385,6 +389,7 @@ pub fn active_split_layout(
     let columns = compute_column_rects(outlet_x, outlet_width, &col_specs[..num_cols], geom, rtl);
     ActiveSplitLayout {
         columns,
+        pane_room,
         placeholder,
         active_start: start,
         active_end: end,

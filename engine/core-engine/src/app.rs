@@ -536,21 +536,19 @@ where
             routes.splits().iter().enumerate().find(|(_, s)| {
                 s.route + 1 == route as usize && s.max_pane > 0 && s.is_open(geom)
             })?;
-        let (columns, visits) = self.split_projection()?;
+        let (layout, visits) = self.split_projection()?;
         let visit = visits
             .iter()
             .find(|p| !p.inert && p.route == route && p.modal_group.is_none())?;
-        let pane = columns.get(visit.column as usize)?;
-        let detail = columns.last()?;
-        (pane.column != detail.column)
-            .then(|| (index, spec.fitted(width, pane.width_px + detail.width_px)))
+        let room = *layout.pane_room.get(visit.column as usize)?;
+        (room > 0).then(|| (index, spec.fitted(width, room)))
     }
 
     /// Compute the settled outlet-local split column rectangles for the current committed
     /// router and viewport/fold geometry (`LLP 1212.003` D1, D3).
     pub fn column_rects(&self) -> Vec<exact_route::ColumnRect> {
-        if let Some((columns, _)) = self.split_projection() {
-            return columns;
+        if let Some((layout, _)) = self.split_projection() {
+            return layout.columns;
         }
         vec![exact_route::ColumnRect {
             column: 0,
@@ -563,7 +561,7 @@ where
     fn split_projection(
         &self,
     ) -> Option<(
-        Vec<exact_route::ColumnRect>,
+        exact_route::ActiveSplitLayout,
         Vec<exact_route::ProjectedVisit>,
     )> {
         if !ROUTES || self.plan.route_splits.is_empty() {
@@ -593,7 +591,7 @@ where
             rtl,
             has_placeholder,
         );
-        Some((active.columns, projected))
+        Some((active, projected))
     }
 
     /// Configure the optional origin prefix used when deriving `targetContentIdentifier`
