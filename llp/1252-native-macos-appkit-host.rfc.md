@@ -548,6 +548,10 @@ that only reads the zone needs the notifications without a timer.
 
 For a selectable paragraph (LLP 1263.001 D2), one read-only `NSTextView` draws the text and handles pointer selection, accessibility and Copy. Suppress the static glyph image and duplicate accessibility element. Remove the reader on reuse. Make the paragraph read-only from creation and give it no text input context. Turning off editing on a new view can wait for keyboard services on the main thread. Set its enabled text checking types to zero before installing the first string. Checking static text starts spelling services on the main thread and can delay the next document. Install populated TextKit 2 storage for the first string. Editing empty storage and setting a redundant range can start keyboard input discovery on the main thread. Keep subsequent updates in place and leave editable fields under their own checking policy. Test the initial storage, checking mask, range retention on repaint and clearing on replacement on both delivery paths.
 
+The reader makes no autoresizing constraints. The text around it has none, so
+in a window that uses any, AppKit would size that text to zero to satisfy
+those of the reader. Its frame follows the text in `layout()`.
+
 Check paragraph selection geometry on both delivery paths (LLP 1258.001
 D3.1). In `selection_commands_on_appkit`, expose just the middle of three
 lines. End the first line with a paragraph break and the second with a
@@ -3598,10 +3602,14 @@ breaks keeps its intrinsic advance up to the available width. If it
 overflows, use the full offer. A word break can fall short of the
 room AppKit needs to tighten the title and place the ellipsis.
 
-Measure height and baseline from the visible lines. A fallback font in
-the first line can change both, while one beyond the clamp must change
-neither. Publish the baseline on the whole point where AppKit and Core
-Text draw the line: round the ascent and descent, then center them in
+Measure height and baseline from the visible lines. A fallback font on
+the first line can change its natural height and baseline. Keep the
+fractional part of an explicit line height through measurement on
+both the worker and the direct path (LLP 1245.001 D2). A fallback
+font beyond the clamp changes neither height nor baseline.
+
+Publish the baseline on the whole point where AppKit and Core Text
+draw the line. Round the ascent and descent, then center them in
 the line height with a half point upwards. For one-line titles, try a frame first if the first 64 UTF-8
 bytes contain non-ASCII text. This bounds the cost of choosing which
 measurement to try. On the line path reuse an overflowing line only
