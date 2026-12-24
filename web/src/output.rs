@@ -179,28 +179,36 @@ pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
             r#"[data-route-pane=""][inert]"#
         };
         let inactive = r#"[role=tabpanel]:has(>[data-route-pane=""][inert]):not(:has(>[data-route-pane]:not([data-route-pane=""][inert])))"#;
-        // `fixed` keeps a covered page out of the scroll range as well. A page that the script has
-        // not measured keeps its own styles; a fallback of `revert-layer` would drop them.
-        let flow = page_in_flow(plan);
-        let out = "position:fixed!important;";
-        let clip = "clip-path:polygon(0 0)!important";
-        let mut panel = String::new();
-        if plan_has_tabpanel(plan) {
-            let place = pick(flow, format!("{out}{clip};"));
-            panel = format!("{inactive}{{{place}pointer-events:none!important}}");
-        }
-        if flow && overlay {
-            panel.push_str(&format!(
-                "{covered}[style*=\"--exact-page\"]{{width:var(--exact-page-w)!important;\
-                 height:var(--exact-page-h)!important}}"
+        let tabs = plan_has_tabpanel(plan);
+        let panel = pick(
+            tabs,
+            format!("{inactive}{{pointer-events:none!important}}"),
+        );
+        let mut css = format!(
+            "@layer{{:where({covered}){{visibility:hidden}}\
+             [data-route-pane]{{transition-behavior:normal!important}}\
+             {covered}{{clip-path:polygon(0 0)!important}}{panel}}}"
+        );
+        if page_in_flow(plan) {
+            // `fixed` keeps a covered page out of the scroll range as well. A page that the script
+            // has not measured keeps its own styles; a fallback of `revert-layer` would drop them.
+            let out = "position:fixed!important";
+            let panel = pick(
+                tabs,
+                format!("{inactive}{{{out};clip-path:polygon(0 0)!important}}"),
+            );
+            let size = pick(
+                overlay,
+                format!(
+                    "{covered}[style*=\"--exact-page\"]{{width:var(--exact-page-w)!important;\
+                     height:var(--exact-page-h)!important}}"
+                ),
+            );
+            css.push_str(&format!(
+                "@layer{{{covered}{{inset-inline:0;{out}}}{size}{panel}}}"
             ));
         }
-        let (inset, out) = (pick(flow, ";inset-inline:0"), pick(flow, out));
-        format!(
-            "@layer{{:where({covered}){{visibility:hidden{inset}}}\
-             [data-route-pane]{{transition-behavior:normal!important}}\
-             {covered}{{{out}{clip}}}{panel}}}"
-        )
+        css
     })
 }
 
