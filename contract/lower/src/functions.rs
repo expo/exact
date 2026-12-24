@@ -29,7 +29,16 @@ fn arithmetic_bytes(f: &FnDecl, shapes: &Shapes) -> Option<usize> {
 }
 
 impl FnBudget {
-    pub(crate) fn new(file: &File, root: &Component, shapes: &Shapes) -> Self {
+    pub(crate) fn new(
+        file: &File,
+        root: &Component,
+        compiled: Option<&crate::components::Prepared>,
+        shapes: &Shapes,
+    ) -> Self {
+        // EXCL readers admit only the collection body tables.
+        if !file.collections().is_empty() {
+            return Self::default();
+        }
         let mut candidates: std::collections::HashMap<_, _> = file
             .fns
             .iter()
@@ -42,7 +51,14 @@ impl FnBudget {
             .collect();
         let mut budget = Self::default();
         if !candidates.is_empty() {
-            for e in contract_types::routes::component_expressions(std::iter::once(root)) {
+            // Count a retained component once per emitted body, regardless of its use count.
+            let mut bodies = vec![root];
+            if let Some(prep) = compiled {
+                let called: std::collections::HashMap<_, _> =
+                    prep.called.iter().map(|c| (&c.name, c)).collect();
+                bodies.extend(prep.defs.keys().map(|(name, _)| called[name]));
+            }
+            for e in contract_types::routes::component_expressions(bodies.into_iter()) {
                 if let Expr::Call(name, _, _) = e {
                     if let Some((_, _, count)) = candidates.get_mut(name.as_str()) {
                         *count += 1;

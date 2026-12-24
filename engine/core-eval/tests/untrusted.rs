@@ -779,6 +779,8 @@ fn function_bodies_are_checked_when_a_plan_is_built_or_decoded() {
     Plan::decode(&p.encode()).unwrap();
     let mut accepted = Vec::new();
     for (name, seed) in [
+        ("NaN", Asm::new().number(f64::NAN)),
+        ("infinity", Asm::new().number(f64::INFINITY)),
         ("foreign local", Asm::new().load_local(1)),
         ("state", Asm::new().load_slot(SlotsId(0))),
         ("boolean", Asm::new().bool(true)),
@@ -798,7 +800,9 @@ fn function_bodies_are_checked_when_a_plan_is_built_or_decoded() {
         };
         p.code_mut().extend(bytes);
         p.functions[0].body = body;
-        assert!(p.validate_semantics().is_err(), "{name}");
+        if p.validate_semantics().is_ok() {
+            accepted.push((name, "semantics"));
+        }
         if p.validate().is_ok() {
             accepted.push((name, "validate"));
         }

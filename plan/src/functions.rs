@@ -25,7 +25,7 @@ impl Plan {
             while let Some(op) = ops.next() {
                 let op = op.map_err(|_| bad("body"))?;
                 let (pops, pushes) = match op.op {
-                    Opcode::Number => (0, 1),
+                    Opcode::Number if op.number.is_finite() => (0, 1),
                     Opcode::LoadLocal if op.args[0] < u64::from(row.arity) => (0, 1),
                     Opcode::Neg => (1, 1),
                     Opcode::Add | Opcode::Sub | Opcode::Mul | Opcode::Div | Opcode::Rem => (2, 1),

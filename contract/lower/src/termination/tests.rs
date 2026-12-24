@@ -538,3 +538,39 @@ fn a_computed_delay_counts_toward_the_timer_bound() {
         .unwrap();
     assert_eq!(timer.steps, Bound::AtMost(24));
 }
+
+#[test]
+fn shared_arithmetic_preserves_range_bounds() {
+    let plan = compile(
+        r#"fn score(x: number, y: number) -> number = x * 31 + y * 17 - x % 7
+component App:
+  state out = 0
+  action fixed:
+    out = range(score(2, 3)).length
+  action live(n: number):
+    out = range(score(n, 1)).length
+  action large:
+    out = range(score(3000, 0)).length
+  view:
+    text `${out}`
+"#,
+    );
+    assert_eq!(plan.functions.len(), 1);
+    let (sites, _) = Pass::new(&plan).run();
+    let steps = |i| {
+        sites
+            .iter()
+            .find(|s| s.site == Site::Action(ActionsId(i)))
+            .unwrap()
+            .steps
+            .clone()
+    };
+    assert_eq!(
+        [steps(0), steps(1), steps(2)],
+        [
+            Bound::AtMost(111),
+            Bound::FromInput(Input::Parameter(ActionsId(1), 0)),
+            Bound::AtMost(92996),
+        ]
+    );
+}

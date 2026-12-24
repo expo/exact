@@ -428,7 +428,9 @@ fn lower_checked(
     let mut joins: Vec<Join> = vec![];
     // Open callbacks remember the caller's stack and the start of their statements.
     let mut callbacks: Vec<(usize, Vec<Entry>, String, usize, bool)> = vec![];
-    let transactional = scope.turns || transactional(plan);
+    // Deciding whether a page needs transactions can itself lower a derive
+    // that calls this pure body.
+    let transactional = scope.turns || scope.fn_arity == 0 && transactional(plan);
     let pop = |s: &mut Vec<Entry>| s.pop().ok_or("resource expression stack".to_string());
     let ops = crate::plan::decode(plan, code).map_err(|e| format!("{e:?}"))?;
     let action = plan.is_action_body(code);
@@ -1112,9 +1114,11 @@ fn lower_checked(
                     let row = plan.functions.get(id as usize).ok_or("function index")?;
                     let at = (stack.len().checked_sub(usize::from(row.arity)))
                         .ok_or("call_fn arguments")?;
-                    let args: Vec<String> = stack.drain(at..).map(|arg| arg.js).collect();
+                    let scalar_text = stack[at..].iter().all(|a| a.scalar_text);
+                    let args = stack.drain(at..).map(|arg| arg.js).collect();
                     let form = arithmetic_fn(plan, row)?;
                     let mut value = entry(arithmetic_call(&form, args), true);
+                    value.scalar_text = scalar_text;
                     if ordered {
                         materialize(format!("$v{}", i.pc), &mut value, &mut statements);
                     }

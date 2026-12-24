@@ -550,7 +550,7 @@ impl Pass<'_> {
                         ..State::default()
                     };
                     let len = row.body.len as usize;
-                    let at = self.block(&mut body, len, scope, called, depth + 1, reads_scope)?;
+                    let at = self.block(&mut body, len, scope, called, 0, reads_scope)?;
                     work.steps = self.graph.pair(Op::Sum, work.steps, at.steps);
                     at.value
                 }

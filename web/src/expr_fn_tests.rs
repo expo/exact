@@ -56,3 +56,98 @@ component App:
     assert_eq!(shown["label"], "132|162", "{shown:?}");
     assert_eq!(engine(source, &ids), shown);
 }
+
+#[test]
+fn shared_calls_in_a_live_derive_keep_nested_arguments_in_scope() {
+    let source = r#"fn score(x: number, y: number) -> number = x * 31 + y * 17 - x % 7
+component App:
+  state n = 2
+  derive label = `${score(score(n + 1, 2), n + 3)} ${score(n + 1, score(n + 2, n + 1))}`
+  action more:
+    n = n + 1
+  view:
+    column:
+      text label
+      button "More" press=more
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(plan.functions.len(), 1);
+    let js = super::expr(&crate::plan::Plan::new(&plan), plan.derives[0].body).unwrap();
+    let run = crate::tests::bun::run(&format!("const s0=2; console.log({js})"));
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"3924 2997\n");
+}
+
+#[test]
+fn shared_arithmetic_initializes_live_state_and_folds_fixed_styles() {
+    let source = r#"fn score(x: number, y: number) -> number = x * 31 + y * 17 - x % 7
+component App:
+  state n = score(1, 2)
+  state base = 1
+  derive size = score(base, 2)
+  action more:
+    n = score(n, 3)
+  view:
+    column:
+      text `${n} ${score(n, 5)}` width=size
+      button "More" press=more
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(plan.functions.len(), 1);
+    let web = crate::plan::Plan::new(&plan);
+    assert_eq!(
+        crate::bindings::evaluate(&web, plan.derives[0].body),
+        Some(exact_plan::Value::Number(64.))
+    );
+    let page = build(source).unwrap();
+    assert!(page.contains("64 2068"), "{page}");
+}
+
+#[test]
+fn shared_calls_keep_turn_order_and_checked_numeric_segments() {
+    let source = r#"routes nav
+  home "/"
+    item "/items/:id"
+  notfound
+type Row = { n: number }
+fn score(x: number, y: number) -> number = x * 31 + y * 17 - x % 7
+component App
+  state n = 1e21
+  state row = Row(n=1)
+  state out = 0
+  action more
+    let next = score(n, 3)
+    n = 0
+    out = next
+  action openNum
+    nav = push(nav, path("item", `${score(n, 1)}`))
+  action openRow
+    nav = push(nav, path("item", `${score(row.n, 1)}`))
+  view
+    column
+      text `${out}`
+      button "More" press=more
+      button "Number" press=openNum
+      button "Field" press=openRow
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(plan.functions.len(), 1);
+    let web = crate::plan::Plan::new(&plan);
+    let mut scope = super::Scope::default();
+    scope.turns = true;
+    let js = |i: usize| super::lower(&web, plan.actions[i].body, &scope).unwrap();
+    let (write, num, field) = (js(0), js(1), js(2));
+    assert!(
+        write.find('%').unwrap() < write.find("write(").unwrap(),
+        "{write}"
+    );
+    assert!(
+        num.contains(".replace('+','%2B')") && !num.contains("urlEncode("),
+        "{num}"
+    );
+    assert!(field.contains("urlEncode("), "{field}");
+}

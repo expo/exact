@@ -135,7 +135,7 @@ impl Constants<'_> {
                 Number | Bool | Str | None | Some | Unit | Field | Record | List | Add | Concat
                 | Sub | Mul | Div | Rem | Neg | Eq | Ne | Lt | Le | Gt | Ge | Not | Jump
                 | JumpIfFalse | JumpIfNone | Unwrap | Pop | BindLocal | DropLocal | LoadLocal
-                | Return | Map | Filter => {}
+                | Return | Map | Filter | CallFn => {}
                 Call if Stdlib::from_wire(id as u8).is_some_and(pure) => {}
                 _ => return Option::None,
             }

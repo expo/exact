@@ -404,3 +404,38 @@ fn a_single_call_does_not_add_a_function_table() {
     let source = "fn one(x: number) -> number = x * 31 + x * 17 - x % 7\ncomponent App:\n  state n = 2\n  action run:\n    n = one(n)\n  view:\n    text `${n}`\n";
     assert!(contract::compile(source).unwrap().functions.is_empty());
 }
+
+#[test]
+fn resolved_nodes_read_shared_arithmetic_in_a_compiled_component() {
+    let plan = contract::compile_at_tier(
+        r#"fn score(x: number, y: number) -> number = x * 31 + y * 17 - x % 7
+component App:
+  view:
+    column:
+      Badge(n=1)
+      Badge(n=2)
+component Badge:
+  props:
+    n: number
+  derive first = score(n, 2)
+  view:
+    text `${first} ${score(n, 3)} ${score(n, 4)}`
+"#,
+        contract::ComponentTier::Frames,
+    )
+    .unwrap();
+    assert_eq!(plan.component_defs.len(), 1);
+    assert_eq!(plan.functions.len(), 1);
+    let views = contract::resolved_use::UseViews::new(&plan);
+    let labels: Vec<_> = views
+        .nodes()
+        .filter_map(|node| {
+            let text = node.bindings().find(|b| {
+                b.kind == exact_plan::BindingKind::Prop
+                    && b.id == exact_kernel_style::PropId::Text as u16
+            })?;
+            node.literal_value(text.expr)
+        })
+        .collect();
+    assert_eq!(labels, [Value::str("64 81 98"), Value::str("94 111 128")]);
+}
