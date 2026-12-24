@@ -316,15 +316,23 @@ fn seeded_an_action_can_leave_a_button() {
         r##"component App:
   action leave:
     blur()
+  action pass:
+    focus("leave")
+    blur()
   view:
-    button press=leave testId="leave":
-      text "Leave"
+    column:
+      button press=leave id="leave" testId="leave":
+        text "Leave"
+      button press=pass testId="pass":
+        text "Pass"
 "##,
     );
-    let button = window.node("leave");
-    window.display.host.set_focus(Some(button));
-    window.display.host.press(button).unwrap();
-    assert_eq!(window.display.host.focus(), None);
+    for name in ["leave", "pass"] {
+        let button = window.node(name);
+        window.display.host.set_focus(Some(button));
+        window.display.host.press(button).unwrap();
+        assert_eq!(window.display.host.focus(), None, "{name}");
+    }
 }
 
 #[test]
