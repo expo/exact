@@ -85,6 +85,26 @@ pub struct RoutesDecl {
     pub span: Span,
 }
 
+impl RoutesDecl {
+    /// Components the outlet can draw, with the route or field that names each one.
+    pub fn components(&self) -> impl Iterator<Item = (&str, Span)> {
+        let screens = self
+            .rows
+            .iter()
+            .filter_map(|r| Some((r.component.as_deref()?, r.span)));
+        let fields = self
+            .fields
+            .iter()
+            .chain(self.rows.iter().flat_map(|r| &r.fields))
+            .filter(|f| matches!(f.name.as_str(), "shell" | "pending" | "empty"))
+            .filter_map(|f| match &f.value {
+                Expr::Ident(name, _) => Some((name.as_str(), f.span)),
+                _ => None,
+            });
+        screens.chain(fields)
+    }
+}
+
 /// One route line. Parent indices refer to earlier rows of the same table.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RouteDecl {

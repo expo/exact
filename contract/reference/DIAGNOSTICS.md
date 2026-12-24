@@ -2116,6 +2116,27 @@ component A:
 4:5 [lower-one-root] wrap the view's 2 top-level nodes (`text`, `text`) in one `column` to stack them, or one `row` to put them side by side, each node unchanged under it: the root view is exactly one node
 ```
 
+### `lower-component-key`
+
+```contract
+component App:
+  view:
+    column:
+      Card() key=1
+component Card:
+  state shown = false
+  action show:
+    shown = true
+  task hint mount:
+    after(3000, show, wait=idle)
+  view:
+    text (shown ? "Hint" : "Hidden")
+```
+
+```text
+4:7 [lower-component-key] This call cannot keep a component frame for `key=`. Put the display in `for id in [selected] key=id:` and keep any task in the parent with `key=selected`.
+```
+
 ### `lower-timer-literal`
 
 ```contract
