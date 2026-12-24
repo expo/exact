@@ -513,3 +513,37 @@ fn simultaneous_row_turns_present_once() {
     }
     assert_eq!(presentations, 1);
 }
+
+#[test]
+fn a_manual_route_stack_is_not_a_data_row() {
+    let source = format!(
+        "routes nav:\n  home \"/\"\n  detail \"/detail\"\n{}",
+        include_str!("bells.contract")
+    )
+    .replace("id in range(200) key=id", "e in stack(nav) key=e.id");
+    assert_eq!(
+        contract::compile(&source).unwrap_err().id,
+        "syntax-child-request-place"
+    );
+}
+
+#[test]
+fn a_timed_row_does_not_change_other_lists() {
+    let source = include_str!("bells.contract").replace(
+        "        Bell()",
+        r#"        Bell()
+      list virtualized=true height=144 estimated-item-height=48:
+        for i in range(20) key=i:
+          column:
+            Label()
+            Label()
+component Label:
+  view:
+    text "item""#,
+    );
+    let plan = contract::compile(&source).unwrap();
+    assert!(plan
+        .component_defs
+        .iter()
+        .all(|d| plan.str(d.name) != "Label"));
+}

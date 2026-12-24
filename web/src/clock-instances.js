@@ -54,7 +54,7 @@ let clockRunning = false;
 function clockLimit(task, fired) {
   if (fired < clockFireLimit) return;
   const count = T.filter(t => t.name === task.name).length;
-  const owner = task.name ? ` for ${task.name} (${count} instances)` : '';
+  const owner = task.name ? ` for ${task.name} (${count} mounted instances)` : '';
   throw Error(`The clock reached ${clockFireLimit} fires${owner}. Gate the task with when or stagger its deadlines.`);
 }
 function clockRun(task, fire) {

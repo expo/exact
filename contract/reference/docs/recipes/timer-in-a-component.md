@@ -65,7 +65,7 @@ test "the capsule charges until it is paused":
 
 **Targets** Web, iOS, Android, macOS, Linux. The row example also works on Windows.
 
-A keyed row can own the same timers as a keyed call. Each avatar below
+A child that keeps its own frame in a keyed row can use the same timers as a keyed call. Each avatar below
 shows its initials 600 ms after it mounts. Moving a row or changing a prop
 keeps the deadline. Removing the row cancels its timer.
 
@@ -95,6 +95,10 @@ test "each avatar reveals its initials":
   expect text "AB" == "AB"
   expect text "CD" == "CD"
 ```
+
+In a `column` or a virtualized list, call `Avatar` directly in the loop.
+For a non-virtualized list, use `list listStyle="none":` and wrap the
+call in a `column`, `row` or `view` inside the loop.
 
 The timer lives as long as the row's state. On native hosts, a virtualized
 list can keep nearby rows mounted outside the visible area. Once it drops

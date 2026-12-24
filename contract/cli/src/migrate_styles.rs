@@ -74,7 +74,7 @@ impl crate::CompileSession {
             let Ok(source) = crate::sources::read_entry_source(cx, &root, entry) else {
                 return Vec::new();
             };
-            let Ok((mut file, sources)) = crate::sources::load_partial_in(
+            let Ok((file, sources)) = crate::sources::load_partial_in(
                 cx,
                 entry,
                 &source.text,
@@ -83,26 +83,47 @@ impl crate::CompileSession {
             ) else {
                 return Vec::new();
             };
-            // Resources and mutations share the task placement diagnostic.
-            // Omit them here so a refusal cannot flag a valid task or hide nested uses.
-            for child in file.components.iter_mut().skip(1) {
-                child.mutations.clear();
-                child.resources.clear();
-            }
             let Some((app, children)) = file.components.split_first() else {
                 return Vec::new();
             };
             if children.iter().all(|c| c.tasks.is_empty()) {
                 return Vec::new();
             }
+            // Resources and mutations share the task placement diagnostic.
+            // Omit them here so a refusal cannot flag a valid task or hide nested uses.
+            let mut placement = file.clone();
+            for child in placement.components.iter_mut().skip(1) {
+                child.mutations.clear();
+                child.resources.clear();
+            }
             // Use the inliner's placement decision, including regions around slot fills.
             // Several refused uses still require just one edit per declaration.
-            let (expanded, errors) = contract_syntax::inline::expand_checked(&file, true);
-            let sites: BTreeSet<_> = errors
+            let (expanded, errors) = contract_syntax::inline::expand_checked(&placement, true);
+            let mut sites: BTreeSet<_> = errors
                 .iter()
                 .filter(|e| e.id == "syntax-child-request-place")
                 .map(|e| e.span)
                 .collect();
+            // Only lowering knows which row calls can keep a component frame.
+            if !expanded.task_frames.is_empty() {
+                if let Err(errors) = crate::compile_file_output(
+                    &file,
+                    None,
+                    None,
+                    true,
+                    contract_lower::Profile::Web,
+                ) {
+                    sites.extend(
+                        errors
+                            .into_iter()
+                            .filter(|e| {
+                                e.id == "syntax-child-request-place"
+                                    && expanded.task_frames.values().any(|&s| s == e.span)
+                            })
+                            .map(|e| e.span),
+                    );
+                }
+            }
             let misplaced: BTreeSet<_> = expanded
                 .instances
                 .iter()

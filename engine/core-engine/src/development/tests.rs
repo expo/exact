@@ -535,7 +535,7 @@ fn row_timer_limit_names_the_task_and_its_instances() {
         &dir,
         r#"component App:
   view:
-    column:
+    view id="tip" popover="manual":
       for id in range(5000) key=id:
         Avatar()
 component Avatar:
@@ -553,7 +553,7 @@ component Avatar:
     assert_eq!(engine.session.as_ref().unwrap().armed_timers().len(), 5000);
     let error = engine.test_clock(TestClock::Advance(600.)).unwrap_err();
     assert!(
-        error.contains("Avatar") && error.contains("fallback") && error.contains("5000"),
+        error.contains("Avatar.fallback") && error.contains("5000 mounted instances"),
         "{error}"
     );
 }

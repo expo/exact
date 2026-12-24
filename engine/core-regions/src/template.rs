@@ -697,7 +697,7 @@ fn arm_flags(p: &Plan, scopes: &[ComponentScope], initializers: &[(u32, SlotsId)
         .visit_inputs
         .iter()
         .filter_map(|input| p.slot(input.slot).owner);
-    for start in roots.chain(visits) {
+    for start in roots.chain(visits).chain(p.timed_arms()) {
         for arm in core::iter::successors(Some(start), |&a| p.region(p.arm(a).region).arm) {
             if !arms.mark(arm.0 as usize, ArmFlags::SCOPED) {
                 break;

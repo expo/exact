@@ -1020,7 +1020,9 @@ Declare a timer with `task`. Each use of a child component gets its own timer. I
 
 A keyed child owns its state and timers until its key changes or it leaves the view. A child with local state can use `after`, `every` or `every(frame)` without scheduling options. If the compiler refuses the component frame, keep the task in the parent with `key=selected` and put the display inside `for id in [selected] key=id:`.
 
-In a keyed `for` row, the same child can own a timer. Moving a row or editing a prop preserves a `mount` deadline. Removing the row cancels its timer. In a virtualized list, native hosts discard the timer with the row's state when it leaves the mounted window. Scrolling back starts a fresh timer. On the web, stateful rows keep their state and timers offscreen.
+A keyed `for` row can call a timed child directly in a `column` or a virtualized list. In a non-virtualized list, set `listStyle="none"` on the list and wrap the call in a `column`, `row` or `view` so the child can keep its own frame.
+
+Moving a row or editing a prop preserves a `mount` deadline. Removing the row cancels its timer. In a virtualized list, native hosts discard the timer with the row's state when it leaves the mounted window. Scrolling back starts a fresh timer. On the web, stateful rows keep their state and timers offscreen.
 
 For an optional `match` arm, a tab panel or a route screen, declare the task in the root and pass values and actions as props.
 

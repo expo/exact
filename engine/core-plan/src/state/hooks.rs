@@ -207,7 +207,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .filter(|(id, _)| *id == i)
             .count();
         Some((
-            self.plan.str(self.plan.component_def(row.def).name),
+            self.plan.component_name(row.def),
             self.plan.str(self.plan.timers[i].name),
             instances,
         ))

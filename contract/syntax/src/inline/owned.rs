@@ -51,9 +51,11 @@ pub(super) fn inline_each(
     let list = subst_expr(list, subst);
     let tabs = ctx.tabs;
     let stack = ctx
-        .declared_router
-        .is_some_and(|slot| routes::is_stack_list(&list, slot));
-    if stack {
+        .file
+        .routes
+        .as_ref()
+        .is_some_and(|r| routes::is_stack_list(&list, &r.slot));
+    if stack && ctx.declared_router.is_some() {
         ctx.tabs = false;
     }
     let key = subst_expr(key, subst);

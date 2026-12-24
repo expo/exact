@@ -435,7 +435,7 @@ impl CoreEngine {
                     .and_then(Session::pending_component_timer)
                 {
                     return Err(format!(
-                        "The clock reached {TIMER_FIRE_LIMIT} fires with `{name}.{task}` still due ({count} instances). Gate the task with `when` or stagger its deadlines."
+                        "The clock reached {TIMER_FIRE_LIMIT} fires with `{name}.{task}` still due ({count} mounted instances). Gate the task with `when` or stagger its deadlines."
                     ));
                 }
                 return Err(format!(

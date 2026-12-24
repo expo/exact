@@ -69,9 +69,7 @@ pub(super) fn image(plan: &Plan, node: &NodesRow) -> bool {
 
 fn arm_has_owned(plan: &Plan, root: exact_plan::ArmsId) -> bool {
     let inside = |arm| plan.arm_path(arm).any(|(id, _)| id == root);
-    plan.slots.iter().any(|slot| inside(slot.owner))
-        || (!plan.component_def_timers.is_empty()
-            && plan.component_uses.iter().any(|site| inside(site.arm)))
+    plan.slots.iter().any(|slot| inside(slot.owner)) || plan.timed_arms().contains(&root)
 }
 
 pub(crate) fn lazy_parent(
@@ -495,6 +493,32 @@ component Row:
             assert!(w.recycle, "control-free rows must admit slot recycling");
             assert!(w.item_only_key, "item.id key must be item-only");
         }
+
+        let separate_timer = r#"component App:
+  view:
+    column:
+      Clock() key=1
+      list virtualized=true height=144 estimated-item-height=48 listStyle="none":
+        for i in range(200) key=i:
+          column:
+            text i.toString()
+            Label()
+            Label()
+component Label:
+  view:
+    text "item"
+component Clock:
+  state n = 0
+  task refresh mount:
+    every(1000, tick)
+  action tick:
+    n = n + 1
+  view:
+    text n.toString()
+"#;
+        let other = window(separate_timer);
+        assert!(other.lazy);
+        assert!(other.recycle);
 
         let html = crate::expr_tests::build(routed).unwrap();
         for helper in ["windowEach(", "windowTakePool("] {

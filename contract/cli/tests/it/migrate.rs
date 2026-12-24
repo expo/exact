@@ -766,3 +766,18 @@ fn migration_writes_an_inlined_control_character_as_an_escape_contract_reads() {
         "component App:\n  view:\n    column:\n      text \"a\" font-family=\"a\\u{8}b\"\n"
     );
 }
+
+#[test]
+fn migration_warns_when_a_row_cannot_keep_its_timer() {
+    let app = App::new("migrate-row-frames");
+    let source = include_str!("../compiled_components/bells.contract")
+        .replace("    text ", "    scroll:\n      text ");
+    assert_eq!(
+        contract::compile(&source).unwrap_err().id,
+        "syntax-child-request-place"
+    );
+    let path = app.write("app.contract", &source);
+    let warnings = contract::CompileSession::new().migration_task_warnings(&path, []);
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("`task bell`"));
+}

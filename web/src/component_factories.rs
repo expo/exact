@@ -179,7 +179,7 @@ fn def_timers(
         let action = census.action_expression(plan, t.action, &action_scope, &site);
         let name = quote(&format!(
             "{}.{}",
-            plan.str(plan.component_def(def).name),
+            plan.component_name(def),
             plan.str(t.name)
         ));
         out.push_str(&format!(
