@@ -1,6 +1,6 @@
 use super::{
-    handles, in_header, literal_string, names_role, native, node_props, ComponentCache, Mounts,
-    NodesId,
+    handles, is_header, literal_string, names_role, native, node_props, projects_bar,
+    ComponentCache, Mounts, NodesId,
 };
 use exact_core_plan::{node_bindings, BindingKey};
 use exact_plan::{BindingsRow, EventKind, NodesRow, Plan};
@@ -232,9 +232,16 @@ pub fn alert_default(plan: &Plan) -> bool {
 }
 
 pub fn header_default(plan: &Plan) -> bool {
-    in_header(
-        plan,
-        plan.nodes.iter().filter(|n| is_default(plan, n)),
-        true,
-    )
+    if plan.router.is_none() {
+        return false;
+    }
+    let mut cache = ComponentCache::default();
+    let mut selected = false;
+    Mounts::new(plan, &mut cache).visit_child_sites(|child, parent, _| {
+        if !selected && is_default(plan, &plan.node(child)) {
+            let header = plan.node(parent);
+            selected = is_header(plan, &header) && projects_bar(plan, &header);
+        }
+    });
+    selected
 }

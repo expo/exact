@@ -463,7 +463,6 @@ final class SessionView: SessionViewBase {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         try apply(revision)
-        fieldReturn.applied()
         let accepted = acknowledgeAppRevision(self, session, &ack)
         geometryObservers.applied(self, revision, accepted)
         MacImageResults.finish(self, accepted)
@@ -471,6 +470,7 @@ final class SessionView: SessionViewBase {
         settleMacAccessory(self)
         viewport.applied(self, session, revision)
         routeSheets.settle(self)
+        fieldReturn.applied()
         pointerInput.revalidate(self)
         if accepted {
           scrollGeometry.schedule(self)

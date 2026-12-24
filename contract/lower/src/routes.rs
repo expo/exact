@@ -1075,8 +1075,9 @@ impl NavPlace {
                 _ => {
                     return Ok(NavPlace::InRoute {
                         scroll: check_scroll(tag, attrs, children)?,
-                        bar_child: !attrs.iter().any(|a| a.name == "navigationBar"
-                            && matches!(&a.value, Expr::Str(v, _) if v == "none")),
+                        bar_child: attrs.iter().rev().find(|a| a.name == "navigationBar")
+                            .is_none_or(|a| shorthands::literals(&a.value)
+                                .is_some_and(|modes| modes.iter().all(|(mode, _)| *mode != "none"))),
                         cover_sides: attrs.iter().any(covers_sides),
                     });
                 }

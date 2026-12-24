@@ -9,6 +9,7 @@
   if let item, button == nil, let image = item.image {
     let icon = NSButton(image: image, target: item.target, action: item.action)
     icon.setAccessibilityLabel(item.label)
+    icon.toolTip = item.toolTip
     icon.tag = item.tag
     icon.isEnabled = item.isEnabled
     item.view = icon

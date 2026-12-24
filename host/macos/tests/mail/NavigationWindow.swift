@@ -917,6 +917,7 @@ extension ExactMacAppDelegate {
     guard editor.isHidden, !labels().contains("Save"), labels().contains("Accept") else {
       fatalError("covered modal page hidden=\(editor.isHidden), toolbar \(labels())")
     }
+    precondition(paneWindow.defaultButtonCell == nil, "Address inherited Save")
     let address = mounted("address")!
     let addressKey = ExactContentOwnerId(
       node: find("address")!, generation: host.snapshot!.node(find("address")!)!.generation)
@@ -1217,7 +1218,12 @@ extension ExactMacAppDelegate {
     checkPointer("ED14/9/\(y)U")
     host.updatePointerTarget(windowPoint: .zero)
     checkPointer("ED14/9/\(y)UL")
-    button(paneWindow, "All").performClick(nil)
+    let all = button(paneWindow, "All")
+    precondition(all.image != nil && all.accessibilityLabel() == "All")
+    precondition(paneWindow.defaultButtonCell === all.cell)
+    precondition(all.toolTip == "Show all addresses", "Missing default symbol tooltip")
+    precondition(paneWindow.makeFirstResponder(nil))
+    precondition(paneWindow.performKeyEquivalent(with: stroke("\r", 36, paneWindow)))
     until("return to all addresses") {
       mounted("address")?.bounds.size == resized && find("recent") == nil
     }
@@ -1228,6 +1234,7 @@ extension ExactMacAppDelegate {
       mounted("address")?.window === paneWindow, recent.window == nil
     else { fatalError("returning to all addresses lost the sheet") }
     precondition(paneWindow.title == "Address" && labels().contains("Accept"))
+    precondition(paneWindow.defaultButtonCell == nil, "Address inherited All")
     paneWindow.setContentSize(allocation.size)
     paneWindow.layoutIfNeeded()
     until("restore allocation for all addresses") {
@@ -1266,6 +1273,20 @@ extension ExactMacAppDelegate {
     else { fatalError("cannot focus subject") }
     sendKey("\r", code: 36, to: compose)
     precondition(compose.defaultButtonCell?.isEnabled == false)
+    sendKey("a", code: 0, to: compose)
+    until("valid subject") { compose.defaultButtonCell?.isEnabled == true && macEditsSettled(host) }
+    guard let recipient = mounted("recipient") as? NSTextField,
+      compose.makeFirstResponder(recipient)
+    else { fatalError("cannot focus recipient") }
+    sendKey("\r", code: 36, to: compose)
+    expectMore("T")
+    precondition(compose.makeFirstResponder(subject))
+    let input = subject.currentEditor() as! NSTextView
+    input.selectAll(nil)
+    input.deleteBackward(nil)
+    sendKey("\r", code: 36, to: compose)
+    until("empty subject disables Save") { compose.defaultButtonCell?.isEnabled == false }
+    precondition(host.fieldReturn.pending == nil, "Pending Return survived disable")
     sendKey("a", code: 0, to: compose)
     sendKey("\r", code: 36, to: compose)
     until("confirm the latest subject") {

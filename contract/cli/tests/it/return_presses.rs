@@ -153,12 +153,22 @@ component App:
             }
         }
     }
-    for bad in [
-        source.replace("header:", "column:"),
+    let bar = |mode: &str| {
         source.replace(
             "column navigationKey",
-            "column navigationBar=\"none\" navigationKey",
-        ),
+            &format!("column navigationBar={mode} navigationKey"),
+        )
+    };
+    contract::compile(
+        &bar(r#"(invalid ? "auto" : "transparent")"#)
+            .replace("header:", "head title=\"Draft\"\n          header:"),
+    )
+    .unwrap();
+    for bad in [
+        source.replace("header:", "column height=10\n          header:"),
+        bar(r#"(invalid ? "none" : "auto")"#),
+        source.replace("header:", "column:"),
+        bar(r#""none""#),
         source
             .replace(
                 "          header:",

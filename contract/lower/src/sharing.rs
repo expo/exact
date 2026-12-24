@@ -179,6 +179,7 @@ impl Lowerer<'_> {
         } else {
             (Vec::new(), nodes)
         };
+        let mut passed_bar = false;
         for (n, svg_limit) in folded.into_iter().chain(plain.iter().map(|n| (n, None))) {
             if self.cx.stops_at_refusal() && !self.errors.is_empty() {
                 break;
@@ -227,6 +228,18 @@ impl Lowerer<'_> {
             if let Err(e) = self.node(n, parent, arm, order, scope, locals, parent_tag, svg_limit) {
                 self.errors.push(e);
             }
+            // A fixed element takes the bar's place for the rest of this branch.
+            // A conditional sibling may leave the next header first.
+            if let crate::routes::NavPlace::InRoute { bar_child, .. } = &mut self.nav_place {
+                if *bar_child && matches!(n, Node::Element { .. }) && !crate::warnings::metadata(n)
+                {
+                    *bar_child = false;
+                    passed_bar = true;
+                }
+            }
+        }
+        if let crate::routes::NavPlace::InRoute { bar_child, .. } = &mut self.nav_place {
+            *bar_child |= passed_bar;
         }
         (self.sharing.arm, self.sharing.instance) = outer;
         Ok(())

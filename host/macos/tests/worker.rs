@@ -225,10 +225,18 @@ fn return_presses_links_the_default_only_for_a_marked_header() {
 #[test]
 fn return_presses_links_only_for_plans_with_a_policy() {
     let config = MacosAppConfig::defaults_for("Keys");
-    let prompt = contract::compile(include_str!("mail/rename.contract")).unwrap();
-    let selected = select_for_plan(&prompt, &config, true);
-    assert!(selected.alert_default && !selected.archive_plan.header_default);
-    assert!(!emit_links(&selected).1.contains("row.flags >> 2"));
+    let rename = include_str!("mail/rename.contract");
+    let header = rename.replace("column:", "header:");
+    for source in [
+        rename,
+        &header,
+        &format!("routes nav:\n  home \"/\"\n{header}"),
+    ] {
+        let prompt = contract::compile(source).unwrap();
+        let selected = select_for_plan(&prompt, &config, true);
+        assert!(selected.alert_default && !selected.archive_plan.header_default);
+        assert!(!emit_links(&selected).1.contains("row.flags >> 2"));
+    }
 
     for (attr, policy) in [
         ("", false),

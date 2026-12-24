@@ -584,12 +584,17 @@ or a gesture.
 
 #### Confirmation in a native header
 
-A routed header can give one direct `button` with a `press` handler
-`-exact-return-presses="default"`. The label and disabled state come
-from that button. UIKit gives the action the prominent style on iOS 26
-and later and the Done style on earlier systems. AppKit assigns the
-button to the window that presents its toolbar. Replace or clear that
-window’s default when its page or actions change.
+In a keyed route, put the native `header` first after any `head` metadata.
+Leave `navigationBar` unset or choose between `auto` and `transparent`.
+One direct `button` with a `press` handler can take
+`-exact-return-presses="default"`. The button supplies its label, tooltip
+and disabled state. A default inside a dialog belongs to the dialog.
+
+UIKit gives the action the prominent style on iOS 26 and later and the
+Done style on earlier systems, even when the app needs no native button
+in its content. AppKit assigns the text or symbol button to the window
+that presents its toolbar. Replace or clear that window’s default when
+its page or actions change.
 
 Return in a multiline editor inserts a newline. A single-line field
 with a submit handler keeps Return. Otherwise commit its draft and
