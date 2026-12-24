@@ -89,9 +89,9 @@ where
         Ok(())
     }
 
-    /// The same for a host that keeps a list's offset when a resize puts it past the end.
-    /// `saved` gives that offset. The rows follow it as the end moves down again, which is
-    /// no scroll and fires no handler.
+    /// The same for a host that keeps a list's offset when the end moves above it. `saved`
+    /// gives that offset. The rows follow it as the end moves down again, which is no
+    /// scroll and fires no handler.
     #[cfg(not(exact_core_no_std))]
     pub fn prepare_list_viewports_at(
         &mut self,
@@ -109,9 +109,10 @@ where
         for id in lists {
             let session = self.session.as_ref().ok_or(Verdict::Ended)?;
             let saved = self.view.numbers.held(id).and_then(&saved);
-            if let (Some(at), Some((from, _))) = (saved, session.window_preparation(id)) {
+            // Start at the target. A pass at the shorter offset could rearm the end event.
+            if let Some(at) = saved.and_then(|at| session.window_short_of(id, at)) {
                 let target = WindowTarget::Prepare(Some(at));
-                self.scroll_window(id, target, from, &mut Vec::new())?;
+                self.scroll_window(id, target, at, &mut Vec::new())?;
             } else {
                 self.prepare_list_viewport(id, false)?;
             }

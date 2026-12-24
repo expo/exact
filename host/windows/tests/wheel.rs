@@ -270,7 +270,66 @@ fn seeded_a_restored_window_shows_the_rows_of_its_old_place() {
         window.dispatch(Size(180, 120), shown).unwrap();
         assert!(frames > 0);
         assert_eq!(offset(&window), 4680.);
+        // The reader never left the end, so a small turn up reaches it no second time.
+        let mut reference = open(end);
+        for window in [&mut window, &mut reference] {
+            window.dispatch(Wheel(20, 10, -12.), |f, _| Ok(f)).unwrap();
+        }
+        assert!(same(&window, &reference), "{end} up after a turn of {turn}");
     }
+}
+
+fn same(a: &Display, b: &Display) -> bool {
+    let [a, b] = [a, b].map(|w| &w.host.presented().unwrap().frame.pixels);
+    a == b
+}
+
+#[test]
+fn seeded_rows_follow_the_old_place_when_the_content_changes() {
+    let press = |window: &mut Display, y| {
+        for input in [Down(20, y), Up(20, y)] {
+            window.dispatch(input, |f, _| Ok(f)).unwrap();
+        }
+    };
+    // Each press changes the number of rows to `other` or back.
+    let open = |other: u32| {
+        let source = list_source()
+            .replace("state picked = -1", "state count = 200")
+            .replace(
+                "picked = n",
+                &format!("count = count == 200 ? {other} : 200"),
+            )
+            .replace("picked = picked + 1", "count = 0")
+            .replace("${picked}", "row")
+            .replace(
+                "] key=n",
+                ", 200, 201, 202, 203, 204].slice(0, count) key=n",
+            );
+        let mut window = display(&source);
+        window.dispatch(Wheel(20, 10, 9000.), |f, _| Ok(f)).unwrap();
+        assert_eq!(offset(&window), 4680.);
+        window
+    };
+    // Rows arrive in the taller window, after a turn at its end.
+    let (mut window, mut reference) = (open(205), open(205));
+    for input in [Size(180, 720), Wheel(20, 10, 48.)] {
+        window.dispatch(input, |f, _| Ok(f)).unwrap();
+    }
+    press(&mut window, 30);
+    assert_eq!(offset(&window), 4200.);
+    window.dispatch(Size(180, 120), |f, _| Ok(f)).unwrap();
+    press(&mut reference, 30);
+    assert_eq!(offset(&window), 4680.);
+    assert!(same(&window, &reference), "after new rows");
+
+    // Most rows leave and return in one window.
+    let (mut window, reference) = (open(10), open(10));
+    press(&mut window, 30);
+    assert_eq!(offset(&window), 120.);
+    window.dispatch(Wheel(20, 10, 48.), |f, _| Ok(f)).unwrap();
+    press(&mut window, 30);
+    assert_eq!(offset(&window), 4680.);
+    assert!(same(&window, &reference), "after the old rows");
 }
 
 #[cfg(feature = "list-seek")]

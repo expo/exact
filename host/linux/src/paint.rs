@@ -906,6 +906,7 @@ fn node<'scene, const HARDWARE: bool>(
         }
         let mut range = 0..children.len();
         // Kept rows can only move up and down.
+        #[cfg(feature = "pointing")]
         let previous = previous.filter(|old| old.scrollers[0].across == out.scrollers[0].across);
         if let Some(old) = previous {
             let run = old.rows.as_ref().unwrap();

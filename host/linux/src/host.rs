@@ -733,15 +733,8 @@ where
         if self.unshown.is_some() || self.awaiting_display {
             return Ok(());
         }
-        let (scene, scroll) = (&self.snapshot, &self.scroll);
         self.engine
-            .prepare_list_viewports_at(|node| {
-                let end = scroll_limit(scene, &scene.item(node)?.node);
-                scroll
-                    .get(&node)
-                    .filter(|&&at| at > end)
-                    .map(|&at| at.into())
-            })
+            .prepare_list_viewports_at(|node| self.scroll.get(&node).map(|&at| at.into()))
             .map_err(|v| format!("list viewport measurement failed: {v:?}"))?;
         // A projection admits only passive views with fixed membership
         // and metadata. A fallback takes a fresh companion in the same turn.
