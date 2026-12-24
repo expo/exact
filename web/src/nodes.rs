@@ -380,6 +380,7 @@ pub(crate) fn input_attributes(
     plan: &crate::plan::Plan,
     id: exact_plan::NodesId,
     tag: &str,
+    role: Option<&str>,
     mut emit: impl FnMut(&str, &str),
 ) {
     if tag == "iframe" {
@@ -390,6 +391,21 @@ pub(crate) fn input_attributes(
     crate::height_drag::attributes(plan, id, |name, target| emit(name, &target.to_string()));
     if let Some(name) = crate::press_haptic::marker(plan, id, tag) {
         emit(name, "");
+    }
+    let site = id.0 as usize;
+    if crate::press_keys::widget(plan, &plan.node(id))
+        && (role.is_some() || !super::props::has_prop(plan, site, PropId::AccessibilityRole))
+    {
+        let applied = role.and_then(crate::press_keys::applied);
+        emit(
+            "data-exact-press",
+            if applied == Some("link") { "link" } else { "" },
+        );
+        if crate::press_keys::tab_stop(applied)
+            && !super::props::has_prop(plan, site, PropId::TabIndex)
+        {
+            emit("tabindex", "0");
+        }
     }
 }
 
@@ -462,6 +478,7 @@ pub(crate) struct LiveRows {
     pub image: bool,
     pub media: bool,
     pub needs_href: bool,
+    pub shortcuts: bool,
     pub motion: bool,
     pub symbols: bool,
     pub artwork: bool,
@@ -490,6 +507,7 @@ impl LiveRows {
             image: self.has_image() && other.has_image(),
             media: self.media && other.media,
             needs_href: self.needs_href && other.needs_href,
+            shortcuts: self.shortcuts && other.shortcuts,
             motion: self.motion && other.motion,
             symbols: self.symbols && other.symbols,
             artwork: self.has_artwork() && other.has_artwork(),
@@ -521,6 +539,9 @@ impl LiveRows {
         }
         if self.needs_href && !shared.needs_href {
             helpers.push_str(&crate::sanitize::href_runtime_js(&[]));
+        }
+        if self.shortcuts && !shared.shortcuts {
+            helpers.push_str(&crate::shortcuts::runtime());
         }
         if self.motion && !shared.motion {
             helpers.push_str(crate::motion::DYNAMIC_STYLE_HELPER_JS);
@@ -606,6 +627,7 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
         Some(PropId::AccessibilityRole) => {
             crate::plan::literal_string(plan, b.expr).is_none()
                 && (crate::grouped::part(plan, site).wrapper.is_some()
+                    || crate::press_keys::auto_index(plan, site)
                     || super::props::literal(plan, site, PropId::Type).as_deref() == Some("select"))
         }
         Some(PropId::NavigationPresentation) => crate::routes::split::has_route_modal(plan),
