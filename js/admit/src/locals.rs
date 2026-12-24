@@ -118,9 +118,6 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
         return Locals::default();
     }
     let mut locals = Locals::default();
-    if matches!(scope, Scope::Module) && might_use_intl(src) {
-        intl_usage(src, &built.semantic, &mut locals);
-    }
     let typescript = parsed.program.source_type.is_typescript();
     let nodes = built.semantic.nodes();
     if typescript {
@@ -179,7 +176,7 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
                     facts.get_or_insert_with(|| key_references(&built.semantic, typescript));
                 if matches!(
                     classify(&member.expression, known, 0),
-                    Some(Fact::Index | Fact::Name)
+                    Some(Fact::Index | Fact::Name(_))
                 ) && !(typescript && in_merged(&built.semantic, node.id()))
                 {
                     locals.safe_brackets.insert(member.span.end as usize);
@@ -226,6 +223,14 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
             .names
             .insert((span.start as usize, span.end as usize));
     }
+    if matches!(scope, Scope::Module) && might_use_intl(src) {
+        intl_usage(
+            src,
+            &built.semantic,
+            facts.as_deref().unwrap_or_default(),
+            &mut locals,
+        );
+    }
     locals
 }
 
@@ -259,9 +264,33 @@ fn in_merged(semantic: &Semantic<'_>, node: NodeId) -> bool {
     })
 }
 
+const FORMATTERS: [&str; 3] = ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"];
+
+// Keep the strongest requirement (the minimum) when names meet. A single
+// formatter index is enough to name a refused call at the member site.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum IntlUse {
+    Formatter(u8),
+    Manifest,
+    Global,
+    None,
+}
+
+fn intl_property(name: &str) -> IntlUse {
+    match name {
+        "Intl" => IntlUse::Global,
+        "localeCompare" | "toLocaleLowerCase" | "toLocaleUpperCase" | "formatToParts"
+        | "formatRangeToParts" => IntlUse::Manifest,
+        _ => match FORMATTERS.iter().position(|&s| s == name) {
+            Some(i) => IntlUse::Formatter(i as u8),
+            None => IntlUse::None,
+        },
+    }
+}
+
 /// The manifest records possible uses. Only a runtime dependency on the
 /// missing provider prevents the native app carrier from running a bundle.
-fn intl_usage(src: &str, semantic: &Semantic<'_>, locals: &mut Locals) {
+fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals: &mut Locals) {
     let nodes = semantic.nodes();
     let scopes = semantic.scoping();
     for node in nodes.iter() {
@@ -299,12 +328,19 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, locals: &mut Locals) {
                 let Some(member) = kind.as_member_expression_kind() else {
                     continue;
                 };
-                let Some(name) = member.static_property_name().and_then(|name| name.as_str())
-                else {
-                    continue;
-                };
-                match name {
-                    "toLocaleString" | "toLocaleDateString" | "toLocaleTimeString" => {
+                let usage =
+                    if let Some(name) = member.static_property_name().and_then(|n| n.as_str()) {
+                        intl_property(name)
+                    } else if let AstKind::ComputedMemberExpression(m) = kind {
+                        let Some(Fact::Name(usage)) = classify(&m.expression, known, 0) else {
+                            continue;
+                        };
+                        usage
+                    } else {
+                        continue;
+                    };
+                match usage {
+                    IntlUse::Formatter(i) => {
                         locals.uses_intl = true;
                         let Some(AstKind::CallExpression(call)) = parent() else {
                             continue;
@@ -312,18 +348,14 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, locals: &mut Locals) {
                         if call.callee.get_inner_expression().span() != node.span() {
                             continue;
                         }
-                        name.to_owned()
+                        FORMATTERS[i as usize].to_owned()
                     }
-                    "Intl" if member.object().is_specific_id("globalThis") => {
+                    IntlUse::Global if !member.object().is_specific_id("globalThis") => continue,
+                    IntlUse::Global | IntlUse::Manifest => {
                         locals.uses_intl = true;
                         continue;
                     }
-                    "localeCompare" | "toLocaleLowerCase" | "toLocaleUpperCase"
-                    | "formatToParts" | "formatRangeToParts" => {
-                        locals.uses_intl = true;
-                        continue;
-                    }
-                    _ => continue,
+                    IntlUse::None => continue,
                 }
             }
         };
@@ -352,15 +384,27 @@ enum Fact {
     // Numbers, BigInts and the undefined result of an out-of-range code
     // point read. None can concatenate with another index under binary +.
     Index,
-    Name,
+    Name(IntlUse),
     // Any primitive string is a valid receiver, but only a finite set
     // of unrestricted literals can establish a property name.
     Text,
 }
 
+impl Fact {
+    fn join(self, other: Self) -> Option<Self> {
+        use Fact::{Index, Name, Text};
+        match (self, other) {
+            (Index, Index) => Some(Index),
+            (Index, _) | (_, Index) => None,
+            (Name(a), Name(b)) => Some(Name(a.min(b))),
+            _ => Some(Text),
+        }
+    }
+}
+
 fn string_fact(literal: Option<&str>) -> Fact {
     match literal {
-        Some(name) if !super::restricted_property(name) => Fact::Name,
+        Some(name) if !super::restricted_property(name) => Fact::Name(intl_property(name)),
         _ => Fact::Text,
     }
 }
@@ -393,8 +437,7 @@ fn classify(expr: &Expression<'_>, known: &[Option<Fact>], depth: usize) -> Opti
             operator => (operator.is_arithmetic() || operator.is_bitwise()).then_some(Index),
         },
         Expression::ConditionalExpression(cond) => {
-            let yes = operand(&cond.consequent)?;
-            (operand(&cond.alternate)? == yes).then_some(yes)
+            operand(&cond.consequent)?.join(operand(&cond.alternate)?)
         }
         Expression::CallExpression(call) => {
             // The native realm freezes string intrinsics. An arbitrary
@@ -403,24 +446,25 @@ fn classify(expr: &Expression<'_>, known: &[Option<Fact>], depth: usize) -> Opti
                 return None;
             };
             (matches!(method.property.name.as_str(), "codePointAt" | "charCodeAt")
-                && matches!(operand(&method.object), Some(Name | Text)))
+                && matches!(operand(&method.object), Some(Name(_) | Text)))
             .then_some(Index)
         }
         _ => None,
     }
 }
 
-fn preserves(parent: AstKind<'_>, fact: Fact, known: &[Option<Fact>]) -> bool {
+fn after_write(parent: AstKind<'_>, fact: Fact, known: &[Option<Fact>]) -> Option<Fact> {
     use AssignmentOperator::{Addition, Assign, Subtraction};
     match parent {
-        AstKind::UpdateExpression(_) => fact == Fact::Index,
-        AstKind::AssignmentExpression(a) => {
-            matches!(a.left, AssignmentTarget::AssignmentTargetIdentifier(_))
+        AstKind::UpdateExpression(_) if fact == Fact::Index => Some(fact),
+        AstKind::AssignmentExpression(a)
+            if matches!(a.left, AssignmentTarget::AssignmentTargetIdentifier(_))
                 && (a.operator == Assign
-                    || fact == Fact::Index && matches!(a.operator, Addition | Subtraction))
-                && classify(&a.right, known, 0) == Some(fact)
+                    || fact == Fact::Index && matches!(a.operator, Addition | Subtraction)) =>
+        {
+            fact.join(classify(&a.right, known, 0)?)
         }
-        _ => false,
+        _ => None,
     }
 }
 
@@ -447,7 +491,7 @@ fn parameter_fact(semantic: &Semantic<'_>, decl: NodeId, known: &[Option<Fact>])
     if !scopes.symbol_redeclarations(symbol).is_empty() {
         return None;
     }
-    let mut result = None;
+    let mut result: Option<Fact> = None;
     for r in scopes.get_resolved_references(symbol) {
         let AstKind::CallExpression(call) = nodes.parent_kind(r.node_id()) else {
             return None;
@@ -456,10 +500,10 @@ fn parameter_fact(semantic: &Semantic<'_>, decl: NodeId, known: &[Option<Fact>])
             return None;
         }
         let value = classify(call.arguments.first()?.as_expression()?, known, 0)?;
-        if result.is_some_and(|previous| previous != value) {
-            return None;
-        }
-        result = Some(value);
+        result = Some(match result {
+            Some(previous) => previous.join(value)?,
+            None => value,
+        });
     }
     result
 }
@@ -542,12 +586,15 @@ fn key_references(semantic: &Semantic<'_>, typescript: bool) -> Vec<Option<Fact>
             let Some((fact, hoisted)) = binding_fact(semantic, symbol, &known) else {
                 continue;
             };
-            if scopes
+            let Some(fact) = scopes
                 .get_resolved_references(symbol)
-                .any(|r| r.is_write() && !preserves(nodes.parent_kind(r.node_id()), fact, &known))
-            {
+                .filter(|r| r.is_write())
+                .try_fold(fact, |f, r| {
+                    after_write(nodes.parent_kind(r.node_id()), f, &known)
+                })
+            else {
                 continue;
-            }
+            };
             for &id in refs {
                 let r = scopes.get_reference(id);
                 // A captured function can run before the hoisted initializer.

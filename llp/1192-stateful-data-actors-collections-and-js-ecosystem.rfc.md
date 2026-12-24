@@ -120,7 +120,7 @@ Fix the shared actor contract in **`data/actor-api/`** (W3) and add a separate g
    - Separate JS/TS bundle analysis from `contract/analyze/` (`.ct` ASTs only). Pre-bundle module-graph provenance tags every module as **app-authored (`app.ts`/project source)** or **third-party (`node_modules`)**.
    - Borrow unchanged token text from the source. A colon in a complete JavaScript module needs no type annotation lookup. Resolve bindings when a rule needs them.
    - A browser name is local only at a declaration or reference resolved to that binding in a fully parsed origin segment. Keep checking unresolved references, including uses of that name in another scope.
-   - In either origin, a static method name such as `process` or `with` on a class or object defines a property. Use the parsed key span so calls, computed names, parameter defaults and method bodies still receive their own checks. Refuse a `with` statement.
+   - In either origin, recognize static names such as `process` and `with` on class methods and object method shorthands in a fully parsed segment. Use the key span so calls, computed names, parameter defaults and method bodies still receive their own checks. Refuse a `with` statement.
    - Resolve `crypto` in the complete emitted module because a dependency can declare the binding and the app can read it. Only declarations, resolved references and export names pass as local data. Apply the grant table to each free reference at its own origin.
    - Apply app rules to unmapped code. When a refusal falls inside a generated helper in the unmapped bundle prefix, report the helper name and bundle line.
    - For standalone TypeScript, skip parsed type annotations before checking runtime expressions. An array type such as `unknown[]` performs no lookup. A `number` annotation cannot prove a key is numeric at runtime.
@@ -140,7 +140,8 @@ Fix the shared actor contract in **`data/actor-api/`** (W3) and add a separate g
 Native app builds check the emitted module for uses of `Intl` (LLP 1172.005 E14).
 The stateless app carrier has no locale catalogue. Before emitting app bytecode,
 reject reads of the global and direct calls to `toLocaleString`, `toLocaleDateString`
-and `toLocaleTimeString`. Name the use and point to Contract's `formatNumber` and
+and `toLocaleTimeString`. Apply the same checks to every name a computed key
+can select (LLP 1192.000 D1). Name the use and point to Contract's `formatNumber` and
 `formatDate`. Apply the same rule to standalone test entries. A local binding
 named `Intl` and a bare `typeof Intl` probe need no catalogue. Reading
 `typeof Intl.NumberFormat` evaluates `Intl` and requires it.

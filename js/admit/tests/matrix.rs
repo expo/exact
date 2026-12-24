@@ -23,6 +23,35 @@ fn seeded_native_intl_distinguishes_type_names_and_runtime_values() {
 }
 
 #[test]
+fn seeded_finite_keys_keep_locale_requirements() {
+    for (src, formatter) in [
+        ("d[date ? 'toLocaleDateString' : 'toLocaleTimeString']('en-US')", "toLocaleDateString"),
+        (r#"const m = "toLoc\u0061leString"; d[m]()"#, "toLocaleString"),
+        ("function f(m) { return d[m]() } f('other'); f('toLocaleString')", "toLocaleString"),
+        ("function f() { let m = 'other'; function set() { m = 'toLocaleTimeString' } return d[m]() }", "toLocaleTimeString"),
+    ] {
+        let bundle = Bundle::new(src);
+        let (used, required) = bundle.intl();
+        assert!(used, "{src}");
+        let finding = required.unwrap();
+        assert_eq!(finding.symbol, formatter);
+        assert!(finding.reason.contains("formatDate"));
+        assert_eq!(check_standalone(src, Default::default()).unwrap_err(), *finding);
+    }
+    for (src, used) in [
+        (
+            "s[upper ? 'toLocaleUpperCase' : 'toLocaleLowerCase']()",
+            true,
+        ),
+        ("const m = 'toLocaleString'; d[m]", true),
+        ("const m = 'toLocaleString'; d[left ? 'a' : 'b']()", false),
+    ] {
+        assert_eq!(Bundle::new(src).intl(), (used, None), "{src}");
+        check_standalone(src, Default::default()).unwrap();
+    }
+}
+
+#[test]
 fn only_cooked_fetch_grant_lines_reach_the_app_check() {
     let source = r#"
         const example = "net.fetch https:";
@@ -750,6 +779,7 @@ fn seeded_method_names_are_not_expressions() {
 #[test]
 fn seeded_numeric_indices() {
     let numeric = [
+        "const i = 1n; obj[i];",
         "for (let i = 0; i < 2; i++) a[i] = i;",
         "function f(a) { const start = 1, offset = 2; return a[start + offset]; }",
         "function f(a) { const i = -1; return a[i]; }",
@@ -822,6 +852,8 @@ fn seeded_finite_keys() {
             "const i = 1, j = i, k = j, m = k; obj[m];",
             "function read(i) { return bytes[i] } read(-1); read(2);",
             "function f(s) { const text = `${s}`; return map[text.charCodeAt(0)] }",
+            "function f(s) { let t = 'a'; t = `${s}`; return map[t.codePointAt(0)] }",
+            "function f(t) { return map[t.charCodeAt(0)] } f('a'); f('constructor');",
         ],
         [
             "s[left ? 'padStart' : key]();",
@@ -837,6 +869,8 @@ fn seeded_finite_keys() {
             "function f(a) { const k = 'x'; return { [k]: a } }",
             "let k = 'x'; obj[k];",
             "const k = `${input}`; obj[k];",
+            "function f(k) { return obj[k] } f('a'); f('constructor');",
+            "const k = input ? `${input}` : ''; obj[k];",
             "function read(i) { return a[i] } read(0); function set(k) { read(k) }",
             "const k = other; const other = k; obj[k];",
             "const i = 1, j = i, k = j, m = k, n = m; obj[n];",
@@ -855,7 +889,7 @@ fn seeded_code_point_key_needs_every_caller_and_write() {
             yield cat(cp);
         }
     "#;
-    let app = "export function run(s) { return split(`${s}`) }";
+    let app = "export function run(s) { split('abc'); return split(s ? `${s}` : '') }";
     for origin in [ModuleOrigin::AppAuthored, ModuleOrigin::NodeModules] {
         let source = format!("// dependency\n{dep}{app}");
         let range = source.find(dep).unwrap()..source.find(app).unwrap();
