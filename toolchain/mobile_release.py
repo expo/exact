@@ -635,15 +635,18 @@ def apple_declarations(bundle):
             if key.endswith("UsageDescription") or key == "UIBackgroundModes"}
 
 
-def check_apple_declarations(archive, config):
+def check_apple_declarations(archive, config, product):
     declared = config.get("apple", {}).get("permissions", {})
     check(isinstance(declared, dict), "Use an object for app.json apple.permissions.")
     modes = config.get("host", {}).get("ios", {}).get("backgroundModes", [])
     check(isinstance(modes, list), "Use an array for host.ios.backgroundModes.")
-    if not declared and "audio" not in modes:
+    audio = "audio" in modes
+    if not declared and not audio:
         return
+    check(not audio or product == "ios-archive",
+          "For background audio, use ios-archive to import an externally signed archive with audio in UIBackgroundModes.")
     info = apple_declarations(only(archive / "Products/Applications", "*.app"))
-    if "audio" in modes:
+    if audio:
         actual = info.get("UIBackgroundModes")
         check(isinstance(actual, list) and "audio" in actual,
               "Rebuild the archive with UIBackgroundModes containing audio as requested in host.ios.backgroundModes.")
@@ -750,7 +753,7 @@ def approve(app, root, approval, platform, version, build):
         reject_extra_files(extra)
         check(re.fullmatch(r"[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", meta["native"]),
               "invalid archive UUID")
-        check_apple_declarations(root / "App.xcarchive", config)
+        check_apple_declarations(root / "App.xcarchive", config, meta["product"])
         domains = config.get("host", {}).get("ios", {}).get("associatedDomains", False)
         if not isinstance(domains, bool):
             check(isinstance(domains, list) and all(isinstance(v, str) and v for v in domains),

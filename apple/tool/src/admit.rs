@@ -9,6 +9,7 @@ use exact_apple_stamp::popovers::{self, all_closed_words, node_scope, single_con
 use exact_core_link::{self as link, PaintGap, COMPUTED, FILTER_VALUE};
 use exact_core_plan::{AdmissionSite, BindingKey};
 use exact_diag::Range;
+use exact_module_schema::local as modules;
 use exact_plan::{NodesId, NodesRow, Plan};
 use exact_scene::{Host, Kind, Role};
 use exact_schema::{ControlKind, NodeType, PropId, StyleId};
@@ -246,7 +247,7 @@ pub(crate) fn audio(
     manifest: &serde_json::Value,
     standalone: bool,
 ) -> Result<bool, &'static str> {
-    let background = exact_module_schema::local::requests_background_audio(manifest);
+    let background = modules::requests_background_audio(manifest);
     if background && !standalone {
         return Err("Remove audio from host.ios.backgroundModes or build a standalone UIKit app with a local/ audio provider.");
     }
@@ -254,9 +255,7 @@ pub(crate) fn audio(
         Ok(false));
     reject_if!(!standalone => unlinked);
     if background {
-        return Err(
-            "Remove audio from host.ios.backgroundModes. UIKit audio plays only in the foreground.",
-        );
+        return Err("Remove host.ios.backgroundModes. UIKit audio plays only in the foreground.");
     }
     if plan.nodes.iter().any(|n| {
         exact_core_plan::native_tables::is_audio(plan, &n)
@@ -367,14 +366,6 @@ pub fn check_ios_plan(
             ));
         }
     }
-    let player = audio(plan, &manifest.json, standalone);
-    if let Err(message) = player {
-        refusals.push(app_error(
-            Some("node.Audio".into()),
-            message.into(),
-            Some(message.into()),
-        ));
-    }
     if let Some((node, message)) = build::button_metrics::target_error(plan, &manifest) {
         let binding = plan
             .node(node)
@@ -449,7 +440,29 @@ pub fn check_ios_plan(
     if is_origin {
         requests.uses.clear();
     }
-    if !requests.hatches.is_empty()
+    let background = modules::requests_background_audio(&manifest.json);
+    let mode_error = match audio(plan, &manifest.json, standalone) {
+        Err(message) if background => Some(message.to_owned()),
+        Err(message) => {
+            refusals.push(app_error(
+                Some("node.Audio".into()),
+                message.into(),
+                Some(message.into()),
+            ));
+            None
+        }
+        Ok(_) if background => {
+            modules::ios_background_audio(&manifest.json, modules::provider_ids(plan)).err()
+        }
+        Ok(_) => None,
+    };
+    if let Some(message) = mode_error {
+        refusals.push(app_error(
+            Some("host.ios.backgroundModes".into()),
+            message,
+            None,
+        ));
+    } else if !requests.hatches.is_empty()
         || !requests.uses.is_empty()
         || (!is_origin
             && (link::plan_uses_native_views(plan)
@@ -473,19 +486,8 @@ pub fn check_ios_plan(
             }
             Err(errors) => refusals.extend(errors.into_iter().map(IosAdmissionRefusal::from)),
         }
-    } else {
-        use exact_module_schema::local::{check_ios_location, ios_background_audio};
-        if let Err(message) = check_ios_location(&manifest.json, false) {
-            refusals.push(app_error(None, message, None));
-        } else if player.is_ok() {
-            if let Err(message) = ios_background_audio(&manifest.json, []) {
-                refusals.push(app_error(
-                    Some("host.ios.backgroundModes".into()),
-                    message,
-                    None,
-                ));
-            }
-        }
+    } else if let Err(message) = modules::check_ios_location(&manifest.json, false) {
+        refusals.push(app_error(None, message, None));
     }
     return_if!(is_origin || !check_links => refusals.is_empty().then_some(omitted).ok_or(refusals));
     let images = selection::native(plan, "Image") || selection::native(plan, "Svg");

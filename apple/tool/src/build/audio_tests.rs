@@ -16,18 +16,16 @@ fn seeded_background_audio_requires_a_linked_app_provider() {
     )
     .unwrap();
     let source = app.join("app.contract");
-    fs::write(
-        &source,
-        r#"use ring from "local/alarm"
+    let alarm = r#"use ring from "local/alarm"
 component App:
   mutation ringing as shape bool
   action start:
     send ringing = ring()
   view:
-    button "Start" press=start
-"#,
-    )
-    .unwrap();
+    column:
+      button "Start" press=start
+"#;
+    fs::write(&source, alarm).unwrap();
     let write = |modes: &[&str]| {
         let manifest = serde_json::json!({
             "app":{"id":"org.example.alarm","name":"Alarm"},
@@ -57,9 +55,22 @@ component App:
         .delivery_capabilities()
         .is_subset(&foreground.delivery_capabilities()));
     background.check(&foreground).unwrap();
+    write(&["location", "audio"]);
+    let errors = crate::admit_ios_plan(&plan, app, false).unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].message.contains("geolocation.background-updates"));
     write(&["audio", "voip"]);
     let error = native_views::local::ios(&plan, app).err().unwrap();
     assert!(error.contains("voip") && error.contains("host.ios.backgroundModes"));
+    let errors = crate::admit_ios_plan(&plan, app, false).unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].key.as_deref(), Some("host.ios.backgroundModes"));
+    assert_eq!(errors[0].message, error);
+    fs::write(&source, format!("{alarm}      audio \"assets/song.mp3\"\n")).unwrap();
+    let mixed = contract::compile_path(&source).unwrap();
+    let errors = crate::admit_ios_plan(&mixed, app, false).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].key.as_deref(), Some("host.ios.backgroundModes"));
 
     write(&["audio"]);
     fs::write(&source, "component App:\n  view:\n    text \"Silent\"\n").unwrap();
@@ -72,6 +83,34 @@ component App:
         .err()
         .unwrap()
         .contains("host.ios.backgroundModes"));
+}
+
+#[test]
+fn resident_and_collection_hosts_refuse_background_audio_without_a_player_node() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let manifest = serde_json::json!({
+        "app":{"id":"org.example.alarm","name":"Alarm"},
+        "host":{"ios":{"backgroundModes":["audio"]}}
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    let source = app.join("app.contract");
+    fs::write(&source, "component App:\n  view:\n    text \"Alarm\"\n").unwrap();
+    let resident = resident::Resident::check("alarm", app)
+        .unwrap_err()
+        .to_string();
+    assert!(resident.contains("host.ios.backgroundModes") && resident.contains("standalone"));
+
+    let plan = contract::compile_path(&source).unwrap();
+    let mut own = Selected::of(&BuildAction::Link);
+    let message = own
+        .select_app_providers(&plan, &manifest, false)
+        .unwrap_err();
+    assert!(message.contains("standalone") && message.contains("host.ios.backgroundModes"));
+    let errors = crate::admit_ios_plan(&plan, app, true).unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].key.as_deref(), Some("host.ios.backgroundModes"));
+    assert_eq!(errors[0].message, message);
 }
 
 #[test]

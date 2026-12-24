@@ -100,14 +100,15 @@ pub fn ios_background_audio<'a>(
     if !requests_background_audio(manifest) {
         return Ok(false);
     }
-    if !providers.into_iter().any(app_owned) {
-        return Err("Remove audio from host.ios.backgroundModes or link a local/ package that plays audio. The UIKit audio element plays only in the foreground.".into());
-    }
     if let Some(other) = background_modes(manifest)
         .iter()
         .find(|mode| *mode != "audio")
     {
+        location_keys(manifest)?;
         return Err(format!("Remove {other} from host.ios.backgroundModes. Only audio can be set here. Declare scheduled work in background_tasks."));
+    }
+    if !providers.into_iter().any(app_owned) {
+        return Err("Remove audio from host.ios.backgroundModes or link a local/ package that plays audio. The UIKit audio element plays only in the foreground.".into());
     }
     Ok(true)
 }

@@ -1403,9 +1403,14 @@ screen locks, request background audio in `app.json`.
 }
 ```
 
-Call the module from the app or select it in `link`. Listing the package
-alone leaves it unlinked. Build a standalone app. The builder writes
-`audio` once in `UIBackgroundModes`. Adding it requires a new binary.
+Call the module from the app. Listing the package alone leaves it unlinked.
+You can also select the module through `link` in a source build. For
+the installed module SDK, use the call and leave out `link`.
+
+Build a standalone app. The builder writes `audio` once in
+`UIBackgroundModes`. Check the selection with `exact module inspect ios`.
+Adding the mode requires a new binary. For the App Store, use
+`ios-archive` to import an externally signed archive.
 The built-in [`audio` element](BUILTINS.md) plays only in the foreground
 and cannot be used with this setting.
 
