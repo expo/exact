@@ -115,18 +115,22 @@ fn input_value<'a>(
         return Some(value);
     }
     let value = ascribe_input(value, ty, defaulted);
-    if let (true, Expr::Str(_, span)) = (defaulted, &value) {
-        // Keep the literal's source. Forwarding needs an annotation only
-        // when it changes the type, as from an enum to a string.
-        let original = *ctx.string_inputs.entry(*span).or_insert(ty);
-        let same = match (original, ty) {
-            (TypeExpr::Named(a, _), TypeExpr::Named(b, _)) => a == b,
-            (TypeExpr::Enum(a, _), TypeExpr::Enum(b, _)) => a == b,
-            _ => false,
-        };
-        if !same {
-            return Some(ascribe_input(value, ty, false));
-        }
+    // Keep each literal's source. A forwarded value needs an annotation
+    // only when the input changes its type, as from an enum to a string.
+    if defaulted
+        && !value.all_results(&mut |e| {
+            let Expr::Str(_, span) = e else {
+                return true;
+            };
+            let original = *ctx.string_inputs.entry(*span).or_insert(ty);
+            match (original, ty) {
+                (TypeExpr::Named(a, _), TypeExpr::Named(b, _)) => a == b,
+                (TypeExpr::Enum(a, _), TypeExpr::Enum(b, _)) => a == b,
+                _ => false,
+            }
+        })
+    {
+        return Some(ascribe_input(value, ty, false));
     }
     Some(value)
 }

@@ -455,9 +455,11 @@ fn a_string_input_with_a_literal_default_cannot_fill_an_enum() {
   view:
     button status press=reset
 "#;
-    for src in default_inputs("initial", "string", r#""open""#, body) {
-        let refusal = contract::compile(&src).unwrap_err();
-        assert_eq!(refusal.id, "type-assign", "{refusal}");
+    for value in [r#""open""#, r#"true ? "open" : "done""#] {
+        for src in default_inputs("initial", "string", value, body) {
+            let refusal = contract::compile(&src).unwrap_err();
+            assert_eq!(refusal.id, "type-assign", "{refusal}");
+        }
     }
 }
 
@@ -553,6 +555,21 @@ component Card(kind: string = "{default}"):
             r#""buton""#
         );
     }
+}
+
+#[test]
+fn a_choice_of_literal_styles_survives_an_override() {
+    let src = r#"component App:
+  state wide = false
+  view:
+    Card(inset=(wide ? "4px 8px" : "8px 4px"), size=(wide ? "2 0 10px" : "1 1 20px"))
+component Card(inset: string = "0px", size: string = "none"):
+  view:
+    view padding=inset flex=size
+"#;
+    let plain = src.replace(" = \"0px\"", "").replace(" = \"none\"", "");
+    let plan = |s| contract::compile(s).unwrap().encode();
+    assert_eq!(plan(src), plan(&plain));
 }
 
 #[test]

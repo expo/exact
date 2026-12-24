@@ -394,7 +394,7 @@ fn ascribe_use_args(nodes: &mut [Node], file: &File, declarations: &BTreeMap<&st
 
 /// Keep matching scalar literals visible to lowering.
 fn ascribe_input(value: Expr, ty: &TypeExpr, defaulted: bool) -> Expr {
-    if defaulted && value.is_literal_of(ty) {
+    if defaulted && value.all_results(&mut |e| e.is_literal_of(ty)) {
         return value;
     }
     let span = value.span();

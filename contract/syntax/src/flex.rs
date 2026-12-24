@@ -1,6 +1,6 @@
 //! The `flex` shorthand and its longhands (CSS Flexbox 1 §7.1.1).
 
-use crate::{Expr, Span};
+use crate::{Expr, Span, TypeExpr};
 
 /// The longhands that `flex` sets, in its own order.
 pub const FLEX_LONGHANDS: [&str; 3] = ["flex-grow", "flex-shrink", "flex-basis"];
@@ -11,7 +11,12 @@ pub const FLEX_SYNTAX: &str = "`flex` expects none, auto, or <grow> [<shrink>] [
 /// Longhand `index` of a `flex` value, through its choices. The error is the span of a
 /// malformed literal.
 pub fn flex_component(value: &Expr, index: usize) -> Result<Expr, Span> {
-    let mut out = value.style_argument().unwrap_or(value).clone();
+    let mut value = value;
+    // An enum argument constrains its call, not the longhand.
+    while let Expr::Typed(inner, TypeExpr::Enum(..), _) = value {
+        value = inner;
+    }
+    let mut out = value.clone();
     match &mut out {
         Expr::None(_) => {}
         Expr::Ternary(_, yes, no, _) => {

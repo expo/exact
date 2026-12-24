@@ -203,6 +203,17 @@ impl Expr {
         }
     }
 
+    /// Visit the possible values of a choice, leaving its condition alone.
+    pub(crate) fn all_results(&self, check: &mut impl FnMut(&Expr) -> bool) -> bool {
+        match self {
+            Self::Ternary(_, a, b, _)
+            | Self::Match {
+                some: a, none: b, ..
+            } => a.all_results(check) && b.all_results(check),
+            _ => check(self),
+        }
+    }
+
     /// A scalar whose value needs no further type information to lower.
     pub(crate) fn is_literal_of(&self, ty: &TypeExpr) -> bool {
         match (self, ty) {
@@ -218,24 +229,6 @@ impl Expr {
             (_, TypeExpr::Named(name, _)) => name == "number" && self.numeric_literal().is_some(),
             _ => false,
         }
-    }
-
-    /// The argument beneath scalar input annotations. A style shorthand
-    /// checks its literal and splits it into longhands with their own types.
-    pub fn style_argument(&self) -> Option<&Expr> {
-        let mut value = self;
-        let mut argument = None;
-        while let Self::Typed(inner, ty, _) = value {
-            match ty {
-                TypeExpr::Enum(..) => {}
-                TypeExpr::Named(name, _)
-                    if matches!(name.as_str(), "string" | "number" | "bool") => {}
-                _ => break,
-            }
-            value = inner;
-            argument = Some(value);
-        }
-        argument
     }
 
     /// The existing token range used by diagnostics and source identities.
