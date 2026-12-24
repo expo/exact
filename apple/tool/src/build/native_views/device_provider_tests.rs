@@ -215,7 +215,7 @@ fn speech_reader_retires_voice_lookups_and_rejects_stale_ranges() {
         .1;
     // Compile the reader with a controllable voice service in place of AVFoundation.
     let reader = &source[source.find("@MainActor").unwrap()..];
-    let fixture = include_str!("SpeechReaderTest.swift");
+    let fixture = include_str!("../../../tests/SpeechReaderTest.swift");
     let dir = tempfile::tempdir().unwrap();
     let main = dir.path().join("Reader.swift");
     fs::write(&main, format!("{fixture}\n{reader}")).unwrap();
