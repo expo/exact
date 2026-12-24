@@ -127,6 +127,7 @@ final class MovieWriter {
       try session.publish(url, as: path)
       return output
     } catch {
+      if writer.status == .writing { writer.cancelWriting() }
       try? FileManager.default.removeItem(at: url)
       throw error
     }

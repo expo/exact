@@ -696,13 +696,13 @@ impl ModuleRequirements {
         }
         for target in targets {
             if let Some(reason) = self.target_refusals.get(*target) {
+                let usage =
+                    crate::module_targets::package_usage(name, package.operations.keys().copied());
                 issues.named(
                     "contract-module-target-unsupported",
                     pointer,
                     name,
-                    format!(
-                        "Remove `{name}` for `{target}` or choose a supported target. {reason}"
-                    ),
+                    format!("Remove {usage} for `{target}` or choose a supported target. {reason}"),
                 );
             }
         }

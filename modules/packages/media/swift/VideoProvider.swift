@@ -4,6 +4,9 @@ import ExactModules
 import UIKit
 import os
 
+private let notRecording = ModuleCallError.custom(
+  code: "NotRecording", message: "Start a video recording first.")
+
 final class ExactMediaModule: RecordingProvider, ExactMediaVideoSlice {
   nonisolated let packageId = "@exact/media"
   nonisolated let sliceName = "video"
@@ -12,6 +15,7 @@ final class ExactMediaModule: RecordingProvider, ExactMediaVideoSlice {
     if self.sessionId == sessionId { destroy() }
   }
 
+  private let queue = DispatchQueue(label: "media.movie")
   private var movie: MovieCapture?
   private var finishing = false
   private var opening: Task<Void, Error>?
@@ -27,7 +31,7 @@ final class ExactMediaModule: RecordingProvider, ExactMediaVideoSlice {
       throw ModuleCallError.busy(resource: "microphone")
     }
     sessionId = call.sessionId
-    let take = MovieCapture()
+    let take = MovieCapture(queue: queue)
     movie = take
     let start = Task { [context, session] in
       guard try await context.request(.camera, for: call) else {
@@ -69,7 +73,7 @@ final class ExactMediaModule: RecordingProvider, ExactMediaVideoSlice {
 
   private func current() throws -> MovieCapture {
     guard let movie, !movie.discarded, opening == nil, !finishing else {
-      throw ModuleCallError.custom(code: "NotRecording", message: "Start a video recording first.")
+      throw notRecording
     }
     return movie
   }
@@ -102,11 +106,11 @@ final class ExactMediaModule: RecordingProvider, ExactMediaVideoSlice {
   }
 }
 
-// Each take has its own delegate and queue. A late callback cannot enter a later take.
+// Separate delegates isolate late samples. The provider queue orders teardown before restart.
 private final class MovieCapture: NSObject, @unchecked Sendable,
   AVCaptureAudioDataOutputSampleBufferDelegate, AVCaptureVideoDataOutputSampleBufferDelegate
 {
-  private let queue = DispatchQueue(label: "media.movie")
+  private let queue: DispatchQueue
   private let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).mp4")
   private let cancelled = OSAllocatedUnfairLock(initialState: false)
   var discarded: Bool { cancelled.withLock { $0 } }
@@ -118,6 +122,10 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
     reason: "Start again with a front camera and a microphone in the foreground.")
 
   private var now: CMTime { capture?.synchronizationClock?.time ?? .invalid }
+
+  init(queue: DispatchQueue) {
+    self.queue = queue
+  }
 
   private func perform(_ work: @escaping @Sendable () throws -> Void) async throws {
     try await withCheckedThrowingContinuation { done in
@@ -216,7 +224,7 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
 
   func mute(_ muted: Bool) async throws {
     try await perform { [self] in
-      guard let movie, !discarded else { throw failed }
+      guard let movie, !discarded else { throw notRecording }
       try movie.sound.setMuted(muted, at: now)
     }
   }
@@ -230,8 +238,11 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
   }
 
   func cancel() {
-    cancelled.withLock { $0 = true }
-    queue.async { [self] in discard() }
+    cancelled.withLock { cancelled in
+      guard !cancelled else { return }
+      queue.async { [self] in discard() }
+      cancelled = true
+    }
   }
 
   private func discard() {
@@ -246,7 +257,7 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
   func finish(_ session: ExactMediaSession) async throws -> RecordingOutput {
     let encoder: MovieWriter = try await withCheckedThrowingContinuation { done in
       queue.async { [self] in
-        guard let movie, !discarded else { return done.resume(throwing: failed) }
+        guard let movie, !discarded else { return done.resume(throwing: notRecording) }
         close()
         self.movie = nil
         done.resume(returning: movie)

@@ -262,6 +262,53 @@ fn an_account_app_with_delivery_names_the_account_scene() {
 }
 
 #[test]
+fn account_collection_names_unavailable_movie_calls() {
+    let app = account_app(true);
+    let source = app.path().join("app.contract");
+    let manifest = app.path().join("app.json");
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    doc["packages"] = serde_json::json!(["@exact/media"]);
+    doc["grants"] = serde_json::json!(["media.camera", "media.microphone"]);
+    doc["apple"] = serde_json::json!({"permissions":{
+        "NSCameraUsageDescription":"Video","NSMicrophoneUsageDescription":"Sound"
+    }});
+    fs::write(manifest, doc.to_string()).unwrap();
+    let calls = exact_module_schema::local::media::VIDEO_CALLS;
+    let text = fs::read_to_string(&source).unwrap().replace(
+        "  action signIn:",
+        "  mutation take as shape RecordingOutput
+  action signIn:
+    startVideoRecording()
+    setVideoRecordingMuted(muted=true)
+    send take = stopVideoRecording()",
+    );
+    fs::write(
+        &source,
+        format!(
+            "use {}, RecordingOutput from \"@exact/media\"\n{text}",
+            calls.join(", ")
+        ),
+    )
+    .unwrap();
+    let contract::PortCompiled::Collection(compiled) =
+        contract::compile_path_ported_for_target(&source, "ios").unwrap()
+    else {
+        panic!("expected an account collection")
+    };
+    let error = origin::admit_ios_collection(&source, compiled)
+        .err()
+        .unwrap()
+        .to_string();
+    for word in calls
+        .iter()
+        .copied()
+        .chain(["standalone", "without collections"])
+    {
+        assert!(error.contains(word), "{error}");
+    }
+}
+
+#[test]
 fn account_sources_require_the_selected_account_archive() {
     let app = account_app(true);
     let source = app.path().join("app.contract");

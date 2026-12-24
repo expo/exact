@@ -233,9 +233,9 @@
     }
   },
   "targetRefusals": {
-    "linux": "No camera or microphone capture on this host. Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app.",
-    "tvos": "No camera or microphone capture on this host. Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app.",
-    "windows": "No camera or microphone capture on this host. Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app."
+    "linux": "No camera or microphone capture on this host. Record on iOS or take photos on the web.",
+    "tvos": "No camera or microphone capture on this host. Record on iOS or take photos on the web.",
+    "windows": "No camera or microphone capture on this host. Record on iOS or take photos on the web."
   },
   "version": "0.1.0",
   "views": {

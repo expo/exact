@@ -146,6 +146,11 @@ struct Probe {
     let incomplete = try? await silent.finish(in: session)
     checks.that(incomplete == nil, "published a movie with no microphone track")
     checks.that(!FileManager.default.fileExists(atPath: url.path), "a partial take survived")
+    // The writer started, but its video input could not accept the first frame.
+    let blocked = try MovieWriter(url: url)
+    checks.that(blocked.writer.startWriting(), "could not start the empty writer")
+    let empty = try? await blocked.finish(in: session)
+    checks.that(empty == nil && blocked.writer.status == .cancelled, "stop left a writer running")
     #if os(iOS)
       try await ExactMediaModule.probeCapture(checks)
     #endif

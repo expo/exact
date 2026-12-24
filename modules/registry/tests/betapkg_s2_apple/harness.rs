@@ -302,7 +302,7 @@ pub fn run_probe(
                 ("try await context.request(.camera, for: call)", "try await context.cameraPermission(call)"),
                 ("try await context.request(.microphone, for: call)", "call.requestId != 3"),
                 ("try configure(session, orientation: orientation)", "movie = try MovieWriter(url: url)"),
-                ("let take = MovieCapture()", "let take = MovieCapture()\n    take.scenario = call.requestId"),
+                ("movie = take", "movie = take\n    take.scenario = call.requestId"),
                 ("private var now: CMTime { capture?.synchronizationClock?.time ?? .invalid }",
                  "var scenario: UInt64 = 0\n  private var now: CMTime { scenario == 4 ? .invalid : CMClockGetTime(CMClockGetHostTimeClock()) }"),
                 ("deadline: .now() +", "deadline: scenario == 5 ? .now() : .now() +"),

@@ -158,7 +158,9 @@ impl CaptureSession {
 pub fn schema() -> ModuleSchema {
     let video_hint =
         format!("Use {START_VIDEO}, {MUTE_VIDEO} and {STOP_VIDEO} only in an iOS app.");
-    let no_capture = format!("No camera or microphone capture on this host. {video_hint}");
+    let no_capture =
+        "No camera or microphone capture on this host. Record on iOS or take photos on the web."
+            .to_owned();
     let mut schema = ModuleSchema {
         package_id: PACKAGE_ID.into(),
         kind: ModuleKind::FirstParty,

@@ -26,11 +26,20 @@ fn recording_providers(check: impl Fn(&Packages)) {
         fs::write(&entry, source).unwrap();
         doc["grants"] = serde_json::json!(["media.microphone", "media.camera"]);
         fs::write(&manifest, doc.to_string()).unwrap();
-        let contract::PortCompiled::Ordinary(plan, _) =
+        let contract::PortCompiled::Ordinary(plan, map) =
             contract::compile_path_ported_for_target(&entry, "ios").unwrap()
         else {
             panic!("expected a standalone recorder")
         };
+        let errors = contract::check_plan_target(&plan, "windows", Some(&map), &entry).unwrap_err();
+        assert_eq!(errors.len(), 1);
+        for call in [START, START_VIDEO] {
+            assert_eq!(
+                errors[0].message.contains(call),
+                calls.contains(&call),
+                "{errors:?}"
+            );
+        }
         let pkg = ios(&plan, app.path()).unwrap();
         let provider = &pkg.providers[0];
         assert_eq!(pkg.purposes.contains_key("NSCameraUsageDescription"), video);

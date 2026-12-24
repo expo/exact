@@ -676,6 +676,15 @@ fn reply_at(
     operation: &str,
     now_ms: u64,
 ) -> (ReducerState, Vec<ReducerEffect>) {
+    call_at(state, operation, now_ms, BTreeMap::new())
+}
+
+fn call_at(
+    state: &ReducerState,
+    operation: &str,
+    now_ms: u64,
+    args: BTreeMap<String, Json>,
+) -> (ReducerState, Vec<ReducerEffect>) {
     let env = StepEnv {
         now_ms,
         target: Target::Ios,
@@ -686,9 +695,34 @@ fn reply_at(
     let call = ReducerInput::Call {
         request_id: now_ms,
         operation: operation.into(),
-        args: BTreeMap::new(),
+        args,
     };
     MediaReducer.step(state, &call, &env)
+}
+
+#[test]
+fn mute_changes_only_an_active_movie() {
+    let idle = MediaReducer.initial_state();
+    let mute = |state: &ReducerState, muted: bool, expected| {
+        let args = BTreeMap::from([("muted".into(), json!(muted))]);
+        let (next, replies) = call_at(state, MUTE_VIDEO, 2, args);
+        assert_eq!(
+            replies,
+            [ReducerEffect::Reply {
+                request_id: 2,
+                result: expected
+            }]
+        );
+        next
+    };
+    let audio = reply_at(&idle, START, 1).0;
+    for state in [&idle, &audio] {
+        assert_eq!(mute(state, true, Err("NotRecording".into())), *state);
+    }
+    let video = reply_at(&idle, START_VIDEO, 1).0;
+    let muted = mute(&video, true, Ok(Json::Null));
+    assert_eq!(muted.session["muted"], true);
+    assert_eq!(mute(&muted, false, Ok(Json::Null)), video);
 }
 
 #[test]
@@ -817,12 +851,9 @@ fn video_needs_both_inputs_and_a_writer_on_the_target() {
         let refusal = target.refusal_for_slice("video");
         assert_eq!(refusal.is_none(), target.target == Target::Ios);
         if let Some(reason) = refusal {
-            for name in [START_VIDEO, MUTE_VIDEO, STOP_VIDEO, "iOS"] {
-                assert!(
-                    reason.contains(name),
-                    "{:?} omits {name}: {reason}",
-                    target.target
-                );
+            assert!(reason.contains("iOS"));
+            for name in [START_VIDEO, MUTE_VIDEO, STOP_VIDEO] {
+                assert_eq!(reason.contains(name), target.supported, "{reason}");
             }
         }
     }

@@ -150,6 +150,15 @@ pub(crate) fn can_read_split(target: &str) -> bool {
     matches!(target, "ios" | "macos" | "linux" | "windows")
 }
 
+pub(crate) fn package_usage<'a>(package: &str, names: impl Iterator<Item = &'a str>) -> String {
+    let calls = names.collect::<Vec<_>>();
+    if calls.is_empty() {
+        format!("`{package}`")
+    } else {
+        format!("`{package}` ({})", calls.join(", "))
+    }
+}
+
 pub(crate) fn check_target(
     plan: &Plan,
     target: &str,
@@ -192,7 +201,11 @@ fn check_target_with(
                     if !reported.insert((pkg, digest)) {
                         continue;
                     }
-                    ("contract-module-target-unsupported", format!("`{pkg}` is not supported on `{target}`: {why}"))
+                    let names = reached(plan)
+                        .filter(|(p, _, _, d)| (*p, *d) == (pkg, digest))
+                        .map(|(_, name, _, _)| name);
+                    let usage = package_usage(pkg, names);
+                    ("contract-module-target-unsupported", format!("{usage} is not supported on `{target}`: {why}"))
                 } else if let Some(why) = decl["slices"][slice]["targetRefusals"][target].as_str() {
                     ("contract-module-target-unsupported", format!("`{pkg}` slice `{slice}` is not supported on `{target}`: {why}"))
                 } else {

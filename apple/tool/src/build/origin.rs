@@ -156,6 +156,18 @@ pub(super) fn select_collection(
     compiled: CompiledCollection,
     qualify: bool,
 ) -> Result<((Plan, SourceMap), Origin)> {
+    let unavailable = crate::admit::standalone_call_refusals(compiled.plan.plan())
+        .map(|(message, guidance)| {
+            diagnostic(
+                source,
+                collection_declaration_range(&compiled.map),
+                format!("{message}. {guidance}"),
+            )
+        })
+        .collect::<Vec<_>>();
+    if !unavailable.is_empty() {
+        return Err(Failure::Findings(unavailable));
+    }
     if compiled
         .map
         .admitted_manifest()
