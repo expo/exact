@@ -1270,9 +1270,13 @@ fn keeps_focus_in(fragment: Option<&str>, source: &str, development: bool) -> bo
     request.fragment = fragment.map(str::to_owned);
     let result = crate::build(&request);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let mut placement = crate::control_emission::FOCUSED_PLACEMENT.to_owned();
+    if fragment.is_some() {
+        placement = placement.replace("document.activeElement", "focusHere()");
+    }
     std::fs::read_to_string(request.out.join("index.html"))
         .unwrap()
-        .contains(crate::control_emission::FOCUSED_PLACEMENT)
+        .contains(&placement)
 }
 
 #[test]
