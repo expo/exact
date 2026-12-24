@@ -66,9 +66,11 @@ impl Runtime {
                 BundleContribution::AndroidActivity { name, .. } => retain("activity", name),
                 BundleContribution::AndroidComponent(c) if c.element != "activity-alias" => {
                     retain(&c.element, &c.name);
-                    if c.name == approvals::STARTUP {
-                        for initializer in c.metadata.keys() {
-                            retain("initializer", initializer);
+                    if c.element == "provider" && c.name == approvals::STARTUP {
+                        for (name, value) in &c.metadata {
+                            if value == "androidx.startup" {
+                                retain("initializer", name);
+                            }
                         }
                     }
                 }

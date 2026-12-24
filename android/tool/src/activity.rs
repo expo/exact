@@ -240,8 +240,7 @@ pub(crate) fn assemble_hybrid(
     }) {
         return Ok((manifest, false));
     }
-    let package = std::env::var("EXACT_ANDROID_PACKAGE").map_err(|_| "missing Android package")?;
-    let package = crate::hybrid_verify::normalize_package(&package)?;
+    let package = crate::hybrid_verify::build_package()?;
     let mut authorities = std::collections::BTreeSet::new();
     for item in modules {
         if let BundleContribution::AndroidComponent(c) = item {

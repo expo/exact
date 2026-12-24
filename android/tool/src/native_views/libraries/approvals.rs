@@ -61,8 +61,8 @@ impl Approvals {
                         if !authorities.insert(authority) {
                             errors.push(format!("Duplicate provider authority {authority}. Use distinct authorities."));
                         }
-                        if c.name == STARTUP && self.removed_startup && !c.metadata.is_empty() {
-                            errors.push(format!("Keep {STARTUP} from androidx.startup for the remaining initializers {:?}.", c.metadata.keys()));
+                        if c.name == STARTUP && self.removed_startup {
+                            errors.push(format!("Keep {STARTUP} from androidx.startup or remove every library declaration of this provider."));
                         }
                     }
                     _ => {}
@@ -289,6 +289,9 @@ fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
 }
 
 fn address(value: &str) -> bool {
+    if value == "${applicationId}" {
+        return true;
+    }
     if matches!(value, "EXACT_PACKAGE" | "EXACT_APP_NAME") {
         return false;
     }
@@ -329,7 +332,11 @@ fn component(node: Node, tag: &str) -> Option<BundleContribution> {
             (ANDROID, "grantUriPermissions") if tag == "provider" => value == "false",
             (ANDROID, "authorities") if tag == "provider" => address(value),
             (ANDROID, "targetActivity") if tag == "activity-alias" => identifier(value),
-            (ANDROID, "theme") if tag == "activity" => identifier(value.strip_prefix("@style/")?),
+            (ANDROID, "theme") if tag == "activity" => identifier(
+                value
+                    .strip_prefix("@style/")
+                    .or_else(|| value.strip_prefix("@android:style/"))?,
+            ),
             _ => false,
         };
         if !valid {
@@ -409,7 +416,7 @@ fn filter(node: Node) -> Option<String> {
             "data" if child.attributes().len() == 2 => {
                 let scheme = child.attribute((ANDROID, "scheme"))?;
                 let host = child.attribute((ANDROID, "host"))?;
-                if !identifier(scheme) || !address(host) {
+                if !exact_module_schema::local::valid_scheme(scheme) || !address(host) {
                     return None;
                 }
                 xml.push_str(&format!(

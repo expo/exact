@@ -36,14 +36,7 @@ impl Resources {
         let aapt2 = std::env::var_os("EXACT_AAPT2")
             .ok_or("expected the SDK aapt2 from the Android builder")?;
         let android = std::env::var_os("EXACT_ANDROID_JAR").ok_or("missing android.jar")?;
-        let package =
-            std::env::var("EXACT_ANDROID_PACKAGE").map_err(|_| "missing Android package")?;
-        if !package
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'))
-        {
-            return Err("invalid Android package".into());
-        }
+        let package = crate::hybrid_verify::build_package()?;
         let tmp = dir.join(".resources");
         let resources = tmp.join("res");
         for (idx, archive) in self.0.values().enumerate() {

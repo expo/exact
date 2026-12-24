@@ -507,37 +507,7 @@ component App:
     .unwrap();
     let out = temp.path().join("staged");
     stage_android_native_views(&plan, &app, &out).unwrap();
-    let file = out.join("AndroidManifest.xml");
-    let xml = fs::read_to_string(&file).unwrap();
-    fs::write(file, xml.replace("EXACT_PACKAGE", "dev.exact.orders")).unwrap();
-
-    let aapt = std::env::var("EXACT_AAPT2").unwrap();
-    let jar = std::env::var("EXACT_ANDROID_JAR").unwrap();
-    run(
-        &out,
-        &aapt,
-        &[
-            "link",
-            "-I",
-            &jar,
-            "--manifest",
-            "AndroidManifest.xml",
-            "-o",
-            "app.apk",
-        ],
-    );
-    let dump = run(
-        &out,
-        &aapt,
-        &[
-            "dump",
-            "xmltree",
-            "app.apk",
-            "--file",
-            "AndroidManifest.xml",
-        ],
-    );
-    let tree = String::from_utf8(dump).unwrap();
+    let tree = linked_manifest(&out, "dev.exact.orders");
     let library = "          E: uses-library ";
     let name = crate::verify::attribute(&tree, library, "name(0x01010003)").unwrap();
     assert!(
@@ -677,7 +647,11 @@ with zipfile.ZipFile("runtime.jar") as src, zipfile.ZipFile("vendor.jar", "w") a
 fn seeded_component_preview_must_match_the_packaged_tree() {
     use super::{check_release_class, release_class};
     use crate::hybrid_verify::component_tree;
-    let tree = r#"          E: provider (line=10)
+    let tree = r#"      E: queries (line=7)
+          E: package (line=8)
+            A: http://schemas.android.com/apk/res/android:name(0x01010003)="example.store"
+      E: application (line=9)
+          E: provider (line=10)
             A: http://schemas.android.com/apk/res/android:exported(0x01010010)=false
             A: http://schemas.android.com/apk/res/android:authorities(0x01010018)="example.sync"
               E: meta-data (line=11)
@@ -688,14 +662,143 @@ fn seeded_component_preview_must_match_the_packaged_tree() {
                   E: action (line=14)
                     A: http://schemas.android.com/apk/res/android:name(0x01010003)="example.INSTALL"
 "#;
-    let marker = release_class(b"app", None, None, component_tree(tree).0);
+    let (digest, host) = component_tree(tree);
+    assert!(
+        host.contains("example.store") && !host.contains("example.sync"),
+        "{host}"
+    );
+    let marker = release_class(b"app", None, None, digest);
     let classes = [format!("exact.android.app.{marker}")].into();
     let verify =
         |xml: &str| check_release_class(&classes, Some(b"app"), None, None, component_tree(xml).0);
     verify(tree).unwrap();
     verify(&tree.replace("line=10", "line=11")).unwrap();
     assert!(verify("").is_err());
-    for field in ["false", "example.sync", "Initializer", "DUMP", "INSTALL"] {
+    for field in [
+        "false",
+        "example.sync",
+        "Initializer",
+        "DUMP",
+        "INSTALL",
+        "example.store",
+    ] {
         assert!(verify(&tree.replace(field, "changed")).is_err(), "{field}");
     }
+}
+
+#[test]
+#[ignore = "requires the Android SDK and aapt2"]
+fn seeded_aapt2_component_preview_uses_the_final_package_and_approved_rtl() {
+    use crate::hybrid_verify::{component_tree, normalize_package};
+    use crate::tests::zip;
+    let package = normalize_package(&std::env::var("EXACT_ANDROID_PACKAGE").unwrap()).unwrap();
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let out = tmp.path().join("stage");
+    let approval = root.join("android/AndroidManifest.xml");
+    fs::create_dir(root.join("android")).unwrap();
+    let xml = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+        <application android:supportsRtl="true">
+          <provider android:name="androidx.startup.InitializationProvider" android:exported="false"
+            android:authorities="${applicationId}.sync">
+            <meta-data android:name="sdk.Init" android:value="androidx.startup"/>
+            <meta-data android:name="sdk.mode" android:value="local"/>
+          </provider>
+          <activity android:name="sdk.Callback" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="https" android:host="${applicationId}.login"/></intent-filter>
+          </activity>
+        </application></manifest>"#;
+    let jar = zip(
+        &[
+            ("androidx/startup/InitializationProvider.class", b"stub", 0),
+            ("sdk/Init.class", b"stub", 0),
+            ("sdk/Callback.class", b"stub", 0),
+        ],
+        false,
+        None,
+    );
+    let library = |text: &str| {
+        let aar = zip(
+            &[
+                ("AndroidManifest.xml", text.as_bytes(), 0),
+                ("classes.jar", &jar, 0),
+            ],
+            false,
+            None,
+        );
+        fs::write(root.join("modules/one/android/auth.aar"), aar).unwrap();
+        fs::write(&approval, text).unwrap();
+    };
+    library(xml);
+    fs::write(&approval, xml.replace(r#" android:supportsRtl="true""#, "")).unwrap();
+    let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
+    assert!(error.contains("supportsRtl"), "{error}");
+
+    let duplicate = format!(
+        r#"<provider android:name="sdk.Init" android:authorities="{package}.sync" android:exported="false"/>"#
+    );
+    library(&xml.replace("</application>", &format!("{duplicate}</application>")));
+    let error = stage_android_native_views(&plan, &root, &out).unwrap_err();
+    assert!(
+        error.contains(&format!("Duplicate provider authority {package}.sync")),
+        "{error}"
+    );
+
+    library(xml);
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let keep = fs::read_to_string(out.join("activities.pro")).unwrap();
+    assert!(!keep.contains("sdk.mode"));
+    for class in [
+        "androidx.startup.InitializationProvider",
+        "sdk.Init",
+        "sdk.Callback",
+    ] {
+        assert!(keep.contains(&format!("-keep class {class} {{ public <init>(); }}")));
+    }
+    let manifest = fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    assert!(manifest.contains(r#"android:supportsRtl="true""#));
+    assert!(manifest.contains(&format!(r#"android:authorities="{package}.sync""#)));
+    assert!(manifest.contains(&format!(r#"android:host="{package}.login""#)));
+    let tree = linked_manifest(&out, &package);
+    let (digest, _) = component_tree(&tree);
+    assert!(digest.is_some());
+    let release = fs::read(out.join("ExactModules.json")).unwrap();
+    let expected = super::release_class(&release, None, None, digest);
+    assert!(fs::read_to_string(out.join("release.kt"))
+        .unwrap()
+        .contains(&expected));
+}
+
+fn linked_manifest(out: &Path, package: &str) -> String {
+    let file = out.join("AndroidManifest.xml");
+    let xml = fs::read_to_string(&file).unwrap();
+    fs::write(file, xml.replace("EXACT_PACKAGE", package)).unwrap();
+    let aapt = std::env::var("EXACT_AAPT2").unwrap();
+    let jar = std::env::var("EXACT_ANDROID_JAR").unwrap();
+    run(
+        out,
+        &aapt,
+        &[
+            "link",
+            "-I",
+            &jar,
+            "--manifest",
+            "AndroidManifest.xml",
+            "-o",
+            "app.apk",
+        ],
+    );
+    let dump = run(
+        out,
+        &aapt,
+        &[
+            "dump",
+            "xmltree",
+            "app.apk",
+            "--file",
+            "AndroidManifest.xml",
+        ],
+    );
+    String::from_utf8(dump).unwrap()
 }

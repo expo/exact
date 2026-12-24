@@ -415,7 +415,7 @@ with zipfile.ZipFile("store.aar", "w") as z:
         .contains("example.ProxyV2"));
 }
 
-fn approved(app: &str, inputs: &[(&str, &str)]) -> Result<String, String> {
+fn selected(app: &str, inputs: &[(&str, &str)]) -> Result<Libraries, String> {
     let mut libs = Libraries::default();
     for (package, elements) in std::iter::once(("", app)).chain(inputs.iter().copied()) {
         let xml = format!(
@@ -434,6 +434,11 @@ fn approved(app: &str, inputs: &[(&str, &str)]) -> Result<String, String> {
         );
     }
     libs.check()?;
+    Ok(libs)
+}
+
+fn approved(app: &str, inputs: &[(&str, &str)]) -> Result<String, String> {
+    let libs = selected(app, inputs)?;
     exact_module_schema::android::assemble_android_manifest(
         &crate::hybrid_verify::hybrid_manifest(29),
         &libs.approvals.selected,
@@ -518,6 +523,9 @@ fn seeded_startup_removal_respects_other_initializers() {
     assert!(!approved(&both, &inputs[..2]).unwrap().contains("<provider"));
     assert!(approved(&both, &inputs).is_err());
     assert!(approved(&format!("{both}{other}"), &inputs).is_err());
+    let empty = [("androidx.startup", base), ("other", base)];
+    let runtime = remove.replace("androidx.profileinstaller", "androidx.startup");
+    assert!(approved(&format!("{runtime}{base}"), &empty).is_err());
     let merged = approved(&format!("{remove}{other}"), &inputs).unwrap();
     assert_eq!(merged.matches("<provider").count(), 1);
     assert!(merged.contains("other.Start") && !merged.contains("profile.Install"));
@@ -532,4 +540,53 @@ fn seeded_startup_removal_respects_other_initializers() {
     assert!(!approved(&all, &inputs[..2])
         .unwrap()
         .contains("other.Start"));
+}
+
+#[test]
+fn seeded_selected_components_require_classes_only_for_real_entry_points() {
+    let xml = r#"<provider android:name="androidx.startup.InitializationProvider"
+        android:authorities="${applicationId}.startup" android:exported="false">
+        <meta-data android:name="sdk.Init" android:value="androidx.startup"/>
+        <meta-data android:name="sdk.mode" android:value="local"/>
+    </provider>"#;
+    let libs = selected(xml, &[("sdk", xml)]).unwrap();
+    let mut errors = Vec::new();
+    libs.runtime.validate(&libs.approvals.selected, &mut errors);
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    for (kind, name) in [
+        ("provider", super::approvals::STARTUP),
+        ("initializer", "sdk.Init"),
+    ] {
+        assert!(errors
+            .iter()
+            .any(|e| e.contains(&format!("Missing Android {kind} {name}"))));
+    }
+}
+
+#[test]
+fn seeded_component_approval_matches_callback_addresses_themes_and_schemes() {
+    let xml = r#"<activity android:name="sdk.Callback" android:exported="true" android:theme="@style/Auth">
+        <intent-filter><action android:name="android.intent.action.VIEW"/>
+        <data android:scheme="https" android:host="callback"/></intent-filter>
+    </activity>"#;
+    let check = |input: &str| approved(input, &[("sdk", input)]);
+    for (field, value) in [
+        ("callback", "${applicationId}"),
+        ("@style/Auth", "@android:style/Theme.Translucent.NoTitleBar"),
+        ("https", "my-app"),
+        ("https", "auth+login"),
+        ("https", "x"),
+    ] {
+        let changed = xml.replace(field, value);
+        assert!(check(&changed).unwrap().contains(value));
+        assert!(approved(xml, &[("sdk", &changed)]).is_err());
+    }
+    for invalid in ["my_app", "1auth", "+pay", ""] {
+        assert!(check(&xml.replace("https", invalid)).is_err());
+    }
+    let provider = r#"<provider android:name="sdk.Sync" android:authorities="${applicationId}" android:exported="false"/>"#;
+    check(provider).unwrap();
+    for invalid in ["${applicationId}.", "${unknown}", "*"] {
+        assert!(check(&provider.replace("${applicationId}", invalid)).is_err());
+    }
 }

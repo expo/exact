@@ -261,6 +261,11 @@ pub(crate) fn normalize_package(raw: &str) -> Result<String> {
     Ok(folded)
 }
 
+pub(crate) fn build_package() -> Result<String> {
+    let raw = std::env::var("EXACT_ANDROID_PACKAGE").map_err(|_| "missing Android package")?;
+    normalize_package(&raw)
+}
+
 fn valid_package(id: &str) -> bool {
     id.contains('.')
         && id.split('.').all(|part| {
@@ -483,21 +488,30 @@ pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
     let mut host = String::new();
     let mut components = Sha256::new();
     let mut required = false;
+    let mut application = false;
     let mut lines = tree.split_inclusive('\n').peekable();
     while let Some(line) = lines.next() {
         let tag = line.split_whitespace().nth(1);
-        let app_child = line.starts_with("          E: ");
-        let rtl =
-            line.starts_with("        A: http://schemas.android.com/apk/res/android:supportsRtl(");
-        let permission = line.starts_with("      E: uses-permission ");
-        if !(app_child || rtl || permission) {
+        if line.starts_with("      E: ") {
+            application = tag == Some("application");
+        }
+        let app_child = application && line.starts_with("          E: ");
+        let rtl = application
+            && line
+                .starts_with("        A: http://schemas.android.com/apk/res/android:supportsRtl(");
+        let queries = line.starts_with("      E: queries ");
+        let root = queries || line.starts_with("      E: uses-permission ");
+        if !(app_child || rtl || root) {
             host.push_str(line);
             continue;
         }
         let mut block = line.to_owned();
-        let indent = if permission { "       " } else { "           " };
+        let indent = if root { "       " } else { "           " };
         while let Some(row) = lines.next_if(|r| r.starts_with(indent)) {
             block.push_str(row);
+        }
+        if queries {
+            host.push_str(&block);
         }
         if tag == Some("activity") {
             let attr = |key| verify::attribute(&block, "          E: activity ", key);
