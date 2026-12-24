@@ -127,7 +127,7 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
                 ("platforms/android-36/android.jar", b""),
                 (
                     "android/hybrid/build.sh",
-                    b"cat android-stderr >&2\nexit 1\n",
+                    b"command -v java >/dev/null || exit 1\ncat android-stderr >&2\nexit 1\n",
                 ),
             ]);
             let root = &scratch.0;
