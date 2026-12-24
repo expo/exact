@@ -17,7 +17,7 @@ fn date_picker_release_links_only_for_date_inputs() {
     let time = dir.path().join("time.contract");
     fs::write(
         &time,
-        "component App:\n  view:\n    input type=\"time\" aria-label=\"Start\"\n",
+        "component App:\n  state reminder = \"\"\n  view:\n    input type=\"time\" bind=reminder aria-label=\"Reminder\"\n",
     )
     .unwrap();
     let picker = dir.path().join("pick.contract");
@@ -65,7 +65,7 @@ fn date_picker_release_links_only_for_date_inputs() {
         }
         assert_eq!(
             symbols.contains("ScenePickerButton"),
-            matches!(name, "date-control" | "file-control"),
+            name != "date-plain",
             "{name}"
         );
         for (kind, controls) in [
@@ -83,13 +83,7 @@ fn date_picker_release_links_only_for_date_inputs() {
 fn date_picker_round_trips_iso_days_without_feedback() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("main.swift");
-    let picker =
-        fs::read_to_string(exact_apple_tool::root().join("apple/swift/TimePicker.swift")).unwrap();
-    fs::write(
-        &source,
-        picker.replace("import UIKit", include_str!("DatePickerHarness.swift")),
-    )
-    .unwrap();
+    fs::write(&source, include_str!("DatePickerHarness.swift")).unwrap();
     let binary = dir.path().join("date-test");
     assert!(Command::new("xcrun")
         .arg("swiftc")
@@ -144,7 +138,7 @@ fn file_picker_copies_all_files_or_none() {
 }
 
 #[test]
-#[ignore = "presents the native calendar and document picker on an iOS Simulator"]
+#[ignore = "presents the native calendar, time and document pickers on an iOS Simulator"]
 fn empty_day_is_unselected_until_chosen() {
     use exact_apple_tool::simulator::{simctl, Simulator};
     let sim = Simulator::create().unwrap();
@@ -195,6 +189,7 @@ fn empty_day_is_unselected_until_chosen() {
             .arg(apple.join("scene/PickedFiles.swift"))
             .arg(apple.join("swift/PickerButton.swift"))
             .arg(apple.join("swift/FilePicker.swift"))
+            .arg(apple.join("swift/TimePicker.swift"))
             .arg(&picker)
             .arg(&main)
             .arg("-o")

@@ -99,6 +99,100 @@ final class SessionView {
     scene.day = day
     picker.apply(host, 7)
   }
+  func checkTime() async {
+    let time = SceneTimePicker()
+    time.frame = picker.frame
+    time.tag = 9
+    host.views[9] = time
+    owner.view.addSubview(time)
+    host.events.removeAll()
+    scene.limits = nil
+    func update(_ text: String) {
+      scene.day = text
+      time.apply(host, 9)
+      time.layoutIfNeeded()
+    }
+    func empty() {
+      precondition(time.window != nil && !time.isHidden && time.configuration?.image != nil)
+      precondition(time.configuration?.title == nil && time.titleLabel?.window == nil)
+      precondition(time.accessibilityLabel == "Sample date" && time.accessibilityValue == nil)
+    }
+    func openTime() async -> (UIDatePicker, UIBarButtonItem, UIBarButtonItem) {
+      await wait { self.owner.presentedViewController == nil }
+      time.sendActions(for: .primaryActionTriggered)
+      await wait {
+        self.owner.presentedViewController?.view.window != nil
+          && self.owner.presentedViewController?.isBeingPresented == false
+      }
+      let panel = owner.presentedViewController as! UINavigationController
+      let page = panel.topViewController!
+      let wheel = page.view as! UIDatePicker
+      precondition(wheel.datePickerMode == .time && wheel.preferredDatePickerStyle == .wheels)
+      precondition(wheel.calendar.identifier == .gregorian && wheel.timeZone == .gmt)
+      return (
+        wheel, page.navigationItem.leftBarButtonItem!, page.navigationItem.rightBarButtonItem!
+      )
+    }
+    func tap(_ item: UIBarButtonItem) {
+      UIApplication.shared.sendAction(item.action!, to: item.target, from: item, for: nil)
+    }
+    update("")
+    empty()
+    let (draft, cancel, cancelled) = await openTime()
+    precondition(draft.minimumDate == nil && draft.maximumDate == nil)
+    draft.setDate(Date(timeIntervalSince1970: 3660), animated: false)
+    draft.sendActions(for: .valueChanged)
+    update("")
+    tap(cancel)
+    await wait { self.owner.presentedViewController == nil }
+    empty()
+    let (suggestion, _, done) = await openTime()
+    let minute = PickerValue.display(suggestion.date, isTime: true)!
+    tap(cancelled)
+    precondition(host.events.isEmpty)
+    tap(done)
+    tap(done)
+    precondition(host.events == ["controlinput " + minute, "controlchange " + minute])
+    empty()
+    host.events.removeAll()
+    update(minute)
+    precondition(time.configuration?.image == nil && time.titleLabel?.window != nil)
+    precondition(time.titleLabel?.text == time.configuration?.title)
+    precondition(time.accessibilityValue == minute)
+    let (_, _, saved) = await openTime()
+    update("")
+    await wait { self.owner.presentedViewController == nil }
+    empty()
+    let (_, _, stale) = await openTime()
+    scene.generation += 1
+    update("")
+    let (_, _, unbounded) = await openTime()
+    scene.limits = .init(flags: 24, min: 60, max: 90)
+    update("09:30")
+    let (wheel, _, accept) = await openTime()
+    precondition(wheel.minimumDate?.timeIntervalSince1970 == 3600)
+    precondition(wheel.maximumDate?.timeIntervalSince1970 == 5400)
+    precondition(wheel.date.timeIntervalSince1970 == 5400 && time.accessibilityValue == "01:30")
+    for old in [saved, stale, unbounded] { tap(old) }
+    wheel.setDate(Date(timeIntervalSince1970: 3660), animated: false)
+    wheel.sendActions(for: .valueChanged)
+    precondition(host.events.isEmpty)
+    tap(accept)
+    precondition(host.events == ["controlinput 01:01", "controlchange 01:01"])
+    host.events.removeAll()
+    let (_, _, disabled) = await openTime()
+    time.isEnabled = false
+    tap(disabled)
+    time.isEnabled = true
+    let (_, _, blocked) = await openTime()
+    scene.blocked = true
+    tap(blocked)
+    scene.blocked = false
+    let (_, _, detached) = await openTime()
+    time.removeFromSuperview()
+    tap(detached)
+    precondition(host.events.isEmpty)
+  }
   func checkFileCancellation() async {
     let file = SceneFilePicker()
     file.tag = 8
@@ -225,6 +319,7 @@ final class SessionView {
     let far = await open()
     precondition(far.selectedDate?.year == 9999)
     await cancel()
+    await checkTime()
     await checkFileCancellation()
     print("Calendar checks passed")
     fflush(stdout)
