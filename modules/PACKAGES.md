@@ -509,7 +509,13 @@ with Apple in this session and `"not-found"` for an unknown user.
 Translate a sentence inline on iOS 26 and macOS 26 or later. Use a
 standalone app without collections. On iOS, leave out Canvas drawers and
 `worlds` too. Add `"packages": ["@exact/translation"]` in `app.json`.
-No grant is required. Pass both languages as BCP 47 tags.
+Pass both languages as BCP 47 tags.
+
+| Operation | Options | Result | Grants |
+|---|---|---|---|
+| `translationStatus` | `source: string`, `target: string` | `string` | none |
+| `prepareTranslation` | `source: string`, `target: string` | `string` | none |
+| `translate` | `source: string`, `target: string`, `text: string`, `id: string` | `TranslatedText` | none |
 
 ```contract
 use translationStatus, prepareTranslation, translate, TranslatedText from "@exact/translation"
