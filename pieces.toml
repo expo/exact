@@ -407,6 +407,7 @@ grow = [
   [130, "Let web users reorder mounted tiles across rows. Reuse reorderFor and reorderdrop on wrapping flex rows and grids."],
   [1, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
   [342, "Web token fields preserve the draft, caret and undo history as labels load and replies change the text."],
+  [193, "The static web publisher checks computed image URLs against published assets and routes so an app can catch missing images at build time while keeping working redirects."],
 ]
 
 [[piece]]
