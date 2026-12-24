@@ -71,10 +71,15 @@ pub mod window;
 mod wire;
 
 pub use delta::{wire_role, POSN_MAGIC};
+#[cfg(all(exact_rust_sources, any(target_os = "android", exact_android_open_url)))]
+#[doc(hidden)]
+pub use jni::source_jni;
 pub(crate) use measure::CachedMeasure;
 pub use measure::{AndroidMeasure, FixedMeasure};
 #[cfg(exact_rust_sources)]
-pub use sources::{SourceFactory, SourceProvider, SourceResult, SourceSession, SourceWake};
+pub use sources::{
+    SourceFactory, SourceProvider, SourceRegistration, SourceResult, SourceSession, SourceWake,
+};
 
 #[cfg(not(exact_core_product))]
 pub use core_engine::check_colour_boot_admission;
@@ -466,7 +471,7 @@ impl Session {
         #[cfg(exact_rust_sources)]
         let provider = inputs
             .source_provider
-            .filter(|_| exact_core_plan::has_app_sources(plan));
+            .filter(|_| !inputs.rust_sources.is_empty());
         let mut session = Self {
             engine,
             #[cfg(exact_native)]

@@ -270,7 +270,7 @@ pub(crate) fn refuse_unlinked_ibc(
     }
     #[cfg(exact_rust_sources)]
     if !exact_core_plan::app_source_names(engine.plan()).eq(inputs.rust_sources.iter().copied()) {
-        return Err("plan and linked Rust app sources differ".into());
+        return Err("plan and linked Rust app sources differ. Register the plan's app sources in order with register_rust_sources!".into());
     }
     #[cfg(not(exact_rust_sources))]
     if exact_core_plan::has_app_sources(engine.plan()) {

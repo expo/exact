@@ -1,12 +1,11 @@
 //! The selected clock bridge supplies the sample in the call that opens this window.
 use super::{
     read_jstring, JBoolean, JByteArray, JClass, JDouble, JFloat, JLong, JNIEnv, JObject, JString,
+    JWindowFont,
 };
 use crate::{Session, WallClockSample};
 
-#[no_mangle]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn Java_exact_android_WallClockNative_create(
+launch_jni!(Java_exact_android_WallClockNative_create(
     env: JNIEnv,
     _class: JClass,
     plan: JByteArray,
@@ -20,7 +19,7 @@ pub unsafe extern "C" fn Java_exact_android_WallClockNative_create(
     ibc: JByteArray,
     width: JFloat,
     height: JFloat,
-    font: super::JWindowFont,
+    font: JWindowFont,
     top: JFloat,
     right: JFloat,
     bottom: JFloat,
@@ -35,7 +34,7 @@ pub unsafe extern "C" fn Java_exact_android_WallClockNative_create(
     format_locale: JString,
     version: JString,
     build: JString,
-) -> JLong {
+) with sources {
     let clock = Some(WallClockSample {
         installed_version: (!version.is_null() && !build.is_null())
             .then(|| (read_jstring(env, version), read_jstring(env, build))),
@@ -56,6 +55,8 @@ pub unsafe extern "C" fn Java_exact_android_WallClockNative_create(
         dark,
         measurer,
         waker,
+        #[cfg(exact_rust_sources)]
+        sources,
     };
     if app == 0 {
         super::create_with_kept_and_ibc_inner(env, plan, window)
@@ -64,7 +65,7 @@ pub unsafe extern "C" fn Java_exact_android_WallClockNative_create(
             env, app, sid, primary, rooted, url, nav, window,
         )
     }
-}
+});
 
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]

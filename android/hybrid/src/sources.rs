@@ -2,7 +2,6 @@
 use crate::{BootInputs, Session};
 use exact_core_engine::{Capability, DataPath};
 use exact_engine_api::{Call, CallFailure, Engine, Reply, Ticket, Verdict};
-use exact_plan::Value;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -13,6 +12,7 @@ pub type SourceResult = Result<Vec<u8>, CallFailure>;
 pub type SourceWake = Arc<dyn Fn() + Send + Sync>;
 pub type SourceProvider = Box<dyn FnMut(&mut dyn SourceSession, u64)>;
 pub type SourceFactory = fn(SourceWake) -> SourceProvider;
+pub type SourceRegistration = (&'static [&'static str], SourceFactory);
 
 pub trait SourceSession {
     /// Release calls in issue order after servicing transport at the host's current time.
@@ -21,30 +21,54 @@ pub trait SourceSession {
     fn take_source_cancels(&mut self) -> Vec<Ticket>;
     /// A registered provider can answer a call only on a later turn.
     fn complete_source(&mut self, cap: &Capability, result: SourceResult, now_ms: u64) -> Verdict;
-    fn publish_surface(&mut self, name: &str, json: &str) -> Verdict;
-    fn source_slot(&self, name: &str) -> Option<&Value>;
 }
 
-/// Link names and a per-session provider factory into the JNI launcher.
-/// The returned closure runs on the owner. Run every app function on a worker,
-/// enqueue each result before calling wake(), and stop the worker on drop.
-/// Link the application and host with the same Rust toolchain.
+/// Invoke once in the app's cdylib with the plan's ordered app source names.
+/// Build the app and host together with `--cfg exact_rust_sources`.
+/// The factory returns a dispatcher that runs on the session owner. Drain
+/// cancellations and replies before sending new calls to a worker. Queue
+/// each result before calling `wake()` and stop the worker on drop.
 #[macro_export]
 macro_rules! register_rust_sources {
     ($names:expr, $factory:expr) => {
-        #[unsafe(no_mangle)]
-        pub fn exact_android_source_factory() -> (&'static [&'static str], $crate::SourceFactory) {
+        fn exact_android_source_factory() -> $crate::SourceRegistration {
             (&$names, |wake| Box::new(($factory)(wake)))
         }
+        $crate::__exact_android_launchers!(exact_android_source_factory);
     };
 }
 
+#[cfg(any(target_os = "android", exact_android_open_url))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __exact_android_launchers {
+    ($factory:ident) => {
+        $crate::Java_exact_android_Native_createWithKept!($factory);
+        $crate::Java_exact_android_Native_createInApp!($factory);
+        $crate::Java_exact_android_WallClockNative_create!($factory);
+    };
+}
+
+#[cfg(not(any(target_os = "android", exact_android_open_url)))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __exact_android_launchers {
+    ($factory:ident) => {};
+}
+
+#[cfg(not(exact_wall_clock))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! Java_exact_android_WallClockNative_create {
+    ($factory:ident) => {};
+}
+
 impl BootInputs<'_> {
-    pub fn with_linked_sources(mut self, wake: SourceWake) -> Self {
-        unsafe extern "Rust" {
-            fn exact_android_source_factory() -> (&'static [&'static str], SourceFactory);
-        }
-        let (names, factory) = unsafe { exact_android_source_factory() };
+    pub fn with_linked_sources(
+        mut self,
+        (names, factory): SourceRegistration,
+        wake: SourceWake,
+    ) -> Self {
         self.rust_sources = names;
         self.source_provider = Some((wake, factory));
         self
@@ -127,15 +151,5 @@ impl SourceSession for Session {
         self.drain_engine();
         self.service_loader(now_ms);
         verdict
-    }
-
-    fn publish_surface(&mut self, name: &str, json: &str) -> Verdict {
-        self.engine.set_surface_record(name, Some(json))
-    }
-
-    fn source_slot(&self, name: &str) -> Option<&Value> {
-        self.engine
-            .slot_by_name(name)
-            .or_else(|| self.engine.derive_by_name(name))
     }
 }

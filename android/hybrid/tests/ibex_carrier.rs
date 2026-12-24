@@ -16,6 +16,21 @@ fn viewport() -> Viewport {
     }
 }
 
+#[cfg(exact_rust_sources)]
+fn open_linked(plan: &[u8], rust_sources: &[&str]) -> Result<Session, String> {
+    Session::boot_with_inputs(
+        plan,
+        1,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+        exact_android::BootInputs {
+            rust_sources,
+            ..Default::default()
+        },
+    )
+}
+
 #[test]
 fn non_ibc_boot_and_stub_isolation_contracts_hold() {
     let plan = contract::compile("component App\n  view\n    text \"hello\"\n")
@@ -125,30 +140,16 @@ fn without_ibex_reject_bytecode_and_require_exactly_the_linked_sources() {
         let other = contract::compile(&source.replace("greet", "welcome"))
             .unwrap()
             .encode();
-        let open = |bytes: &[u8], rust_sources: &[&str]| {
-            let inputs = exact_android::BootInputs {
-                rust_sources,
-                ..Default::default()
-            };
-            Session::boot_with_inputs(
-                bytes,
-                1,
-                viewport(),
-                SafeAreaInsets::default(),
-                FixedMeasure,
-                inputs,
-            )
-        };
         for bad in [
-            open(&plan, &["greet"]),
-            open(&src_plan, &["welcome"]),
-            open(&other, &["greet"]),
-            open(&src_plan, &["greet", "welcome"]),
+            open_linked(&plan, &["greet"]),
+            open_linked(&src_plan, &["welcome"]),
+            open_linked(&other, &["greet"]),
+            open_linked(&src_plan, &["greet", "welcome"]),
         ] {
             assert!(bad.err().unwrap().contains("sources differ"));
         }
-        let first = open(&src_plan, &["greet"]).unwrap();
-        let second = open(&other, &["welcome"]).unwrap();
+        let first = open_linked(&src_plan, &["greet"]).unwrap();
+        let second = open_linked(&other, &["welcome"]).unwrap();
         for (mut session, name, answer) in [
             (first, "greet", "hello"),
             (second, "welcome", "good morning"),
@@ -555,9 +556,12 @@ export function greet(seed: string): { value: string } {
         #[cfg(exact_rust_sources)]
         let (notify, wakes) = std::sync::mpsc::channel();
         #[cfg(exact_rust_sources)]
-        let inputs = inputs.with_linked_sources(std::sync::Arc::new(move || {
-            notify.send(std::thread::current().id()).unwrap();
-        }));
+        let inputs = inputs.with_linked_sources(
+            exact_android_source_factory(),
+            std::sync::Arc::new(move || {
+                notify.send(std::thread::current().id()).unwrap();
+            }),
+        );
         let mut session = Session::boot_with_inputs(
             &plan,
             1,
@@ -618,21 +622,47 @@ export function greet(seed: string): { value: string } {
 
     #[cfg(exact_rust_sources)]
     #[test]
+    fn linked_names_follow_plan_order_and_a_mistyped_reply_spends_only_its_call() {
+        use exact_engine_api::Verdict;
+        use exact_plan::Value;
+        let plan = contract::compile(
+            r#"component App:
+  resource a = greet() as shape string
+  resource b = farewell() as shape string
+  view:
+    text `${a} / ${b}`
+"#,
+        )
+        .unwrap()
+        .encode();
+        assert!(open_linked(&plan, &["greet", "farewell"])
+            .err()
+            .unwrap()
+            .contains("sources differ"));
+        let mut session = open_linked(&plan, &["farewell", "greet"]).unwrap();
+        let [first, second]: [_; 2] = session.take_source_calls(1).try_into().unwrap();
+        let mut answer =
+            |call, value: Value| session.complete_source(call, Ok(value.to_bytes()), 2);
+        assert_eq!(
+            answer(&second.capability, Value::str("bye")),
+            Verdict::Accepted
+        );
+        assert_eq!(
+            answer(&first.capability, Value::Bool(true)),
+            Verdict::ReplyRefused
+        );
+        assert_eq!(
+            answer(&first.capability, Value::str("hi")),
+            Verdict::Consumed
+        );
+        assert!(session.take_source_cancels().is_empty());
+    }
+
+    #[cfg(exact_rust_sources)]
+    #[test]
     fn switching_queries_cancels_only_the_revoked_worker_ticket() {
         let plan = contract::compile(NOTES_CONTRACT).unwrap().encode();
-        let inputs = exact_android::BootInputs {
-            rust_sources: &["summarizeNote"],
-            ..Default::default()
-        };
-        let mut session = Session::boot_with_inputs(
-            &plan,
-            1,
-            viewport(),
-            SafeAreaInsets::default(),
-            FixedMeasure,
-            inputs,
-        )
-        .unwrap();
+        let mut session = open_linked(&plan, &["summarizeNote"]).unwrap();
         let [old]: [_; 1] = session.take_source_calls(1).try_into().unwrap();
         assert!(session.take_and_acknowledge_delta().is_some());
         let (id, generation) = button_id_and_gen(session.snapshot());

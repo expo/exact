@@ -280,13 +280,18 @@ pub(super) unsafe fn create_in_app_with_kept_and_ibc_inner(
     let Some(wake_fn) = owner_wake(env, window.waker) else {
         return 0;
     };
+    #[cfg(exact_rust_sources)]
+    let sources = window.sources;
     let Some((inputs, viewport, measure)) = window.read(env, &kept) else {
         return 0;
     };
     #[cfg(exact_rust_sources)]
     let (inputs, wake_fn) = {
         let wake = std::sync::Arc::new(wake_fn);
-        (inputs.with_linked_sources(wake.clone()), move || wake())
+        (
+            inputs.with_linked_sources(sources, wake.clone()),
+            move || wake(),
+        )
     };
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     let (vm, measurer) = (measure.vm, measure.measurer);
