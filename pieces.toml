@@ -494,6 +494,7 @@ grow = [
   [181, "A form keeps its own properties beside a field whose id is one of them: the publisher follows each field's id through the source, publishes a clashing one with an ending, and gives the app the authored id."],
   [3, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
   [571, "A web page can be scrolled by the window itself, so Page Down works from the first moment, a phone's browser hides its toolbar, and a header stays in place."],
+  [18, "A weekly activity grid can step Gregorian day keys across clock changes and shorter months on every host and in published pages."],
 ]
 
 [[piece]]
@@ -2685,6 +2686,7 @@ grow = [
   [4, "The viewport keeps the last report of a screen reader."],
   [21, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
   [41, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
+  [39, "A weekly activity grid can step Gregorian day keys across clock changes and shorter months on every host and in published pages."],
 ]
 
 [[piece]]
