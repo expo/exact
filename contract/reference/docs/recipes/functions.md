@@ -37,6 +37,10 @@ what to write for a name Contract lacks. The web's methods are called on their v
 - **Values:** `some(x)`, `none` · `Shape(field=value, …)` · `base with { field: value, … }` ·
   `empty(field=value)` (a resource placeholder).
 
+If you declare `fn log`, calls to `log(x)` use your function. Rename it to call
+the natural logarithm. You can still use `log` as a page source in
+`pages=log()` or as a write result in `write log = notes.add(Note(title="new"))`.
+
 Host commands are statements: `focus(id)`, `blur()`, `showModal(id)`,
 `close(id)`, `copyText(s)`, `openURL(url)`, `share(…)`, `haptic(…)`, `scrollIntoView(id)`
 ([grammar](../contract-grammar.md#host-commands)); in actions, `frame(id)`, `measure("id")` too.
