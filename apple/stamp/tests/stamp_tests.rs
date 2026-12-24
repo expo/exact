@@ -517,18 +517,7 @@ fn stock_copy_requires_the_writer_and_only_its_grant() {
                 "component App:\n  action copy:\n    copyText(\"Diary\")\n  view:\n    button \"Copy\" press=copy\n",
             )
             .unwrap();
-            classify(&ClassifyRequest {
-                app_dir: root,
-                overrides: Default::default(),
-                sdk,
-                host_target: Target::LinuxX64,
-                host_env: HostEnvironment::default(),
-                development_host: Some(DevelopmentHost {
-                    manifest,
-                    part_pin: None,
-                }),
-            })
-            .unwrap()
+            classify_template(root, sdk, manifest)
         };
         let grant = &["clipboard.write"];
         let plan = classify_copy(&current, grant);
