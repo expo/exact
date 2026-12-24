@@ -80,6 +80,11 @@ pub(crate) fn section_reorder_error(target: &str, span: Span) -> Option<CompileE
 }
 
 impl SourceMap {
+    /// Reads in the actions that survived publication pruning.
+    pub fn event_fields(&self) -> &contract_lower::EventFields {
+        &self.sites.event_fields
+    }
+
     /// Name each authored construct that `target` cannot run.
     pub(crate) fn check_host_support(
         &self,
@@ -187,11 +192,10 @@ impl SourceMap {
                 errors.push(alert_checkbox_refusal(target, span));
             }
         }
-        if sites.mouse_detail.is_some() && matches!(target, "ios" | "android") {
+        let detail = sites.event_fields.get("MouseEvent.detail");
+        if let Some(read) = detail.filter(|_| matches!(target, "ios" | "android")) {
             let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
-            if let Some((node, kind)) =
-                press_detail::unsupported(plan, &sites.mouse_detail_actions, target)
-            {
+            if let Some((node, kind)) = press_detail::unsupported(plan, &read.actions, target) {
                 errors.push(refusal(
                     "mouse-detail-target", sites.nodes[node].span,
                     format!("On `{target}` a native {kind} supplies no pointer count for `press`. Omit `MouseEvent.detail` here or use an ordinary button in the page."),
@@ -199,32 +203,36 @@ impl SourceMap {
             }
         }
         let counts = matches!(target, "macos" | "ios" | "android");
-        if let Some(span) = sites.mouse_detail.filter(|_| !counts) {
+        if let Some(read) = detail.filter(|_| !counts) {
             errors.push(refusal(
-                "mouse-detail-target", span,
+                "mouse-detail-target", read.first,
                 format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android."),
             ));
         }
-        for (axis, field) in ["offsetX", "offsetY"].into_iter().enumerate() {
-            let Some(span) = sites.mouse_offsets[axis] else {
+        for field in ["MouseEvent.offsetX", "MouseEvent.offsetY"] {
+            let Some(read) = sites.event_fields.get(field) else {
                 continue;
             };
             if target == "ios" {
                 let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
-                if let Some((node, kind)) =
-                    press_detail::unsupported(plan, &sites.mouse_offset_actions[axis], target)
-                {
+                if let Some((node, kind)) = press_detail::unsupported(plan, &read.actions, target) {
                     errors.push(refusal(
                         "mouse-offset-target", sites.nodes[node].span,
-                        format!("On iOS a native {kind} supplies no press point. Omit `MouseEvent.{field}` here or use an ordinary button in the page."),
+                        format!("On iOS a native {kind} supplies no press point. Omit `{field}` here or use an ordinary button in the page."),
                     ));
                 }
             } else if !matches!(target, "macos" | "web") {
                 errors.push(refusal(
-                    "mouse-offset-target", span,
-                    format!("`{target}` cannot locate a press within its element. Omit `MouseEvent.{field}` or target web, iOS or macOS."),
+                    "mouse-offset-target", read.first,
+                    format!("`{target}` cannot locate a press within its element. Omit `{field}` or target web, iOS or macOS."),
                 ));
             }
+        }
+        if let Some(read) = sites.event_fields.get("FocusEvent.within") {
+            errors.push(refusal(
+                "focus-within-target", read.first,
+                format!("`{target}` does not report the other focused element. Comparing whole events also reads `FocusEvent.within`. Use the ID fields or target web."),
+            ));
         }
         if let Some(span) = sites.section_reorder {
             errors.extend(section_reorder_error(target, span));
