@@ -216,9 +216,7 @@ pub(crate) fn project_plan<'p>(
     plan.facts.modules = census.modules.clone();
     plan.facts.motion = census.motion.clone();
     plan.facts.media = census.media.clone();
-    plan.facts
-        .authored_tab_keys
-        .clone_from(&census.authored_tab_keys);
+    plan.facts.tab_keys.clone_from(&census.tab_keys);
     plan.facts.viewport_bake = plan
         .resources
         .iter()
@@ -358,6 +356,7 @@ pub(crate) fn project_plan<'p>(
         page.cold.leave();
     } else {
         let fragment = context.census.fragment.is_some();
+        page.cold.fragment = fragment;
         let facts = crate::control::Hooks::for_plan(plan, plan, false, fragment);
         page.cold.cut(plan, &facts);
     }
@@ -409,6 +408,9 @@ pub(crate) fn project_plan<'p>(
             .script(plan, page.cold, context.census)
             .map_err(unsupported)?;
     }
+    if context.census.fragment.is_some() {
+        crate::embed_build::fragment_focus(&mut page.activation).map_err(unsupported)?;
+    }
     let before = page.html.len();
     let active = !page.activation.is_empty() || page.inline_press;
     if active && live {
@@ -431,7 +433,7 @@ pub(crate) fn project_plan<'p>(
         let fragment = context.census.fragment.as_deref();
         // A routed page adopts its children by position too.
         page.adopts |= plan.router.is_some() && fragment.is_none();
-        let root = fragment.map_or(props::SCRIPT_ROOT.into(), crate::embed_build::fragment_root);
+        let root = crate::embed_build::script_root(fragment);
         page.run_once(&props::slider_paint(&root));
     }
     // Route templates reuse the opening document's styles and tooltip handler.
@@ -861,16 +863,20 @@ fn open(
         page.media_styles = true;
         attrs.push_str(&format!(" {name}=\"{}\"", site.0));
     }
-    attrs.push_if(
-        plan.facts.authored_tab_keys.contains(&site.0),
-        " data-exact-key=\"\"",
-    );
+    if let Some(name) = plan.facts.tab_keys.marker(site.0) {
+        attrs.push_str(&format!(" {name}=\"\""));
+    }
     let mask = node.style.mask.union(node.style.written);
-    if let Some(m) = census
-        .layout_defaults
-        .mark(tag, heading.is_some(), pressable, mask)
-    {
+    if let Some(m) = census.layout_marker(plan, site, tag, heading.is_some(), pressable, mask) {
         attrs.push_str(&format!(" data-exact-layout=\"{m}\""));
+    }
+    if authored
+        .handlers
+        .iter()
+        .any(|id| plan.reads_mouse_offsets(&plan.handler(id)))
+    {
+        attrs.push_str(" data-exact-point");
+        page.cold.press_point |= records_press;
     }
     if records_press && control_press && !crate::control::admission::outside(plan) {
         crate::control::admission::writer();
@@ -1309,6 +1315,7 @@ fn emit_checked(
     let disabled = node.props.str(PropId::SemanticTag) == Some("fieldset")
         && node.props.bool(PropId::Disabled) == Some(true);
     let mut saw_legend = false;
+    let items = window.is_some_and(|w| w.section_spacing.is_none());
     for (index, child) in node.child_nodes().enumerate() {
         if label {
             page.html
@@ -1321,10 +1328,9 @@ fn emit_checked(
             page.disabled_fieldset = outer || !exempt;
         }
         // A complete static list needs item roles, but no rail or script to place its rows.
-        page.html
-            .push_if(window.is_some(), "<div role=\"listitem\">");
+        page.html.push_if(items, "<div role=\"listitem\">");
         emit(child, index, page, context, collect_links, interactive);
-        page.html.push_if(window.is_some(), "</div>");
+        page.html.push_if(items, "</div>");
     }
     page.disabled_fieldset = outer;
     if let Some(len) = saved_preloads {
@@ -1355,8 +1361,12 @@ fn emit_window(
     if total == 0 {
         return Ok(());
     }
+    let gap = window
+        .section_spacing
+        .map(|(n, _)| format!(";--exact-section-top:{n}px"))
+        .unwrap_or_default();
     page.html.push_str(&format!(
-        "<div data-k=\"window-rail\" style=\"position:relative;overflow-anchor:none;flex:none;height:{}px\">",
+        "<div data-k=\"window-rail\" style=\"position:relative;overflow-anchor:none;flex:none;height:{}px{gap}\">",
         total as f64 * window.pitch
     ));
     let mut occurrences = BTreeMap::new();
@@ -1376,9 +1386,15 @@ fn emit_window(
             })
             .ok_or_else(|| unsupported("A baked row needs its item key"))?;
         let ordinal = occurrences.entry(key.clone()).or_insert(0);
+        let position = index + 1;
+        let attrs = if window.section_spacing.is_some() {
+            format!(r#"data-section-pos="{position}""#)
+        } else {
+            format!(r#"role="listitem" aria-posinset="{position}" aria-setsize="{total}""#)
+        };
         page.html.push_str(&format!(
-            "<div role=\"listitem\" aria-posinset=\"{}\" aria-setsize=\"{total}\" data-window-item=\"{}:{ordinal}\"",
-            index + 1, escape(&key),
+            r#"<div {attrs} data-window-item="{}:{ordinal}""#,
+            escape(&key),
         ));
         *ordinal += 1;
         if !window.measured {

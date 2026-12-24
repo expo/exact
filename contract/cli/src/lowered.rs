@@ -473,7 +473,7 @@ fn compile_loaded_lowered_with_holes(
         }
     }
     if let Some(target @ ("ios" | "macos" | "android" | "linux")) = host {
-        if file.collections().is_empty() {
+        if target == "linux" || file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
         }
     }
@@ -685,6 +685,16 @@ fn compile_loaded_lowered_with_holes(
                         return Err(refuse(&format!("redirect {from}"), row.span));
                     }
                 }
+            }
+            if sources.allow_web_options {
+                crate::separate_routes(&manifest.json, plan).map_err(|message| {
+                    let err = contract_lower::LowerError {
+                        id: "route-unknown",
+                        message,
+                        span: routes.span,
+                    };
+                    vec![sources.resolve(err.into())]
+                })?;
             }
             let conflict = |later, enabled| {
                 contract_types::routes::conflict(
