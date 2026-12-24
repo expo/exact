@@ -459,14 +459,16 @@ pub(crate) fn forwards_link(plan: &Plan, handler: &exact_plan::HandlersRow) -> b
 fn navigation(plan: &Plan, hints: &mut BTreeSet<String>) -> bool {
     let scope = Plan::new(plan);
     // A guard decides in the turn, after the handler, which view the visit shows.
-    let mut redirects = !plan.route_guards.is_empty();
+    let guarded = !plan.route_guards.is_empty();
+    let mut redirects = false;
     for handler in navigate_handlers(plan) {
         let body = plan.action(handler.action).body;
         if exact_plan::bytecode::instructions(plan.code(body))
             .flatten()
             .any(|op| writes_router(plan, &op))
         {
-            redirects |= !crate::expr::navigation_hints(&scope, body, handler.args.len, hints);
+            redirects |=
+                guarded | !crate::expr::navigation_hints(&scope, body, handler.args.len, hints);
         }
     }
     redirects
@@ -481,7 +483,8 @@ pub(crate) fn continues(plan: &Plan, runner: &DevStyleSnapshot) -> Result<bool, 
     selected.facts.route_arms = Some(selection(plan, runner));
     let timers = cold_timers(&selected, runner, false);
     let stack_views = stack_views(&selected);
-    Ok(!stack_views.is_empty()
+    Ok(refusable(plan, &route_name(runner)?)
+        || !stack_views.is_empty()
         || needs_router(&selected, &timers, &stack_views)
         || !scalar::script(&selected, runner, !timers.is_empty(), None, false, false)?
             .is_some_and(|js| js.is_empty()))

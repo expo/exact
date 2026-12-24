@@ -3,6 +3,7 @@ import {copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
+import {documentFor} from './routes-publication.mjs';
 import {webPublisher} from './support/browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
@@ -34,9 +35,11 @@ function published(title, name, source, path, check) {
   test(title, async () => {
     for (const dev of [false, true]) {
       const site = publish(name, source, dev);
+      const routes = Bun.file(join(site, 'routes.json'));
+      const table = await routes.exists() ? await routes.json() : [{pattern: '/', document: 'index.html'}];
       const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
         const {pathname} = new URL(request.url);
-        const file = Bun.file(join(site, /\.\w+$/.test(pathname) ? pathname : join(pathname, 'index.html')));
+        const file = Bun.file(join(site, /\.\w+$/.test(pathname) ? pathname : documentFor(table, pathname).document));
         return await file.exists() ? new Response(file) : new Response(null, {status: 404});
       }});
       const context = await browser.newContext(), page = await context.newPage(), errors = [];
@@ -304,9 +307,12 @@ for (const [what, name, field] of [
     await heading(page, 'Home');
   });
 
-published('a link to a guarded page opens the page that its guard names', 'guard-link', `routes nav:
+for (const [kind, routerRead] of [['', ''], [' that reads the router', '        text nav.tab\n']]) {
+  published(`a guard decides every visit to a page${kind}`, `guard-visits${routerRead && '-router'}`, `routes nav:
   home "/" render=request
   private "/private" render=request
+    when allowed else redirect login
+  item "/item/:id"
     when allowed else redirect login
   login "/login" render=request
 component App:
@@ -314,6 +320,8 @@ component App:
   state count = 0
   action allow:
     allowed = true
+  action leave:
+    allowed = false
   action add:
     count = count + 1
   action follow(url: string):
@@ -325,24 +333,56 @@ component App:
         button \`Add \${count}\` press=add
       if top(nav).name == "private":
         h1 "Private"
-      if top(nav).name == "login":
+${routerRead}      if top(nav).name == "item":
+        h1 "Item"
+        button "Leave" press=leave
+${routerRead}      if top(nav).name == "login":
         h1 "Login"
         button "Allow" press=allow
       text \`Count \${count}\`
       link "Open" href="/private"
+      link "Show" href="/item/7"
 `, '/',
-  async page => {
-    // The page follows links itself once this module is there.
-    if (await page.evaluate("typeof regionPress === 'string'")) await page.evaluate('import(regionPress).then(() => {})');
-    await page.getByRole('button', {name: 'Add 0'}).click();
-    await page.getByRole('link', {name: 'Open'}).click();
-    await heading(page, 'Login');
-    expect(new URL(page.url()).pathname).toBe('/login');
-    await page.getByRole('button', {name: 'Allow'}).click();
-    await page.getByRole('link', {name: 'Open'}).click();
-    await heading(page, 'Private');
-    await page.getByText('Count 1', {exact: true}).waitFor();
-  });
+    async page => {
+      const button = name => page.getByRole('button', {name}).click();
+      const link = name => page.getByRole('link', {name}).click();
+      const refused = async () => {
+        await heading(page, 'Login');
+        expect(await page.getByRole('heading').allTextContents()).toEqual(['Login']);
+        expect(new URL(page.url()).pathname).toBe('/login');
+      };
+      for (const path of ['/private', '/item/7']) {
+        await page.goto(new URL(path, page.url()).href);
+        await refused();
+      }
+      await page.goto(new URL('/', page.url()).href);
+      // The page follows links itself once this module is there.
+      if (await page.evaluate("typeof regionPress === 'string'")) await page.evaluate('import(regionPress).then(() => {})');
+      await button('Add 0');
+      await link('Open');
+      await refused();
+      await page.goBack();
+      await heading(page, 'Home');
+      await link('Show');
+      await refused();
+      await button('Allow');
+      await link('Open');
+      await heading(page, 'Private');
+      await page.getByText('Count 1', {exact: true}).waitFor();
+      await link('Show');
+      await heading(page, 'Item');
+      await page.goBack();
+      await heading(page, 'Private');
+      await page.goForward();
+      await heading(page, 'Item');
+      await button('Leave');
+      await refused();
+      // The refused visits have left the history.
+      await page.goBack();
+      await heading(page, 'Home');
+      await page.getByText('Count 1', {exact: true}).waitFor();
+    });
+}
 
 published('a measured list is the only box, and the app places it', 'manual-list', `routes nav:
   home "/" render=build

@@ -429,6 +429,7 @@ component Edit(id: number):
 - The default must match the query parameter's type, even on a route without a component. For a non-string parameter, `""` can mean missing only when a `string` or `Id<Book>` prop reads that query.
 - If no parameter has the same name, the outlet supplies `url` and `visitId` as text and `entry` as an `Entry`.
 - `when signedIn else redirect login`, indented under a route, is its guard. A route has at most one. Query, field and guard lines come before the indented routes (`syntax-route-clause-order`).
+- A guard chooses the screen and protects no data. The published files of a web app contain the text of guarded screens, so your server must check who asks before it sends an answer.
 - The status of a redirect is 301, 302, 307 or 308, and 302 unless you set it.
 
 `exact check web` can refuse a routed app that the other hosts accept, for example when a screen reads a query as it opens, or when the root keeps state. Run it for your routes.

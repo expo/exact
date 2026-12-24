@@ -299,10 +299,11 @@ pub(crate) fn script(
     js.push_str(&crate::texts::runtime(plan, census)?);
     if census.split_regions && crate::texts::loads(plan) {
         // The continuation's first view already reads the language that the document loaded.
+        // It requests a table again that the document still waits for.
         page.region_edits.push(Edit::at(
             js.len(),
             "",
-            "Object.assign($texts,regionState.texts);".into(),
+            "for(const l in regionState.texts)$texts[l]=regionState.texts[l]||undefined;".into(),
         ));
     }
     let persisted_slots = crate::web_persist::eligible_slots(plan, census, &reached);

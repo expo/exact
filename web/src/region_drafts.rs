@@ -2,8 +2,8 @@
 use super::press::{press_rows, PressRows};
 use super::{
     chunk, codes_for, cold, cold_timers, continuation, included, literal, loader, navigation,
-    needs_router, quote_rows, route_name, scalar, selection, stack_views, template_selection,
-    writes_router, Document, Files, Handoff, GUARD,
+    needs_router, quote_rows, refusable, route_name, scalar, selection, stack_views,
+    template_selection, writes_router, Document, Files, Handoff, GUARD,
 };
 use crate::control_emission::optional;
 use crate::events::Template;
@@ -235,7 +235,8 @@ pub(super) fn split_drafts(
             kept()?;
             continue;
         }
-        let needs_entry = needs_router(&selected_plan, timers, &stack_views);
+        let needs_entry =
+            refusable(plan, &name) || needs_router(&selected_plan, timers, &stack_views);
         if literal_build && (dynamic_url || needs_entry) {
             return Err("The document needs the full route entry".into());
         }

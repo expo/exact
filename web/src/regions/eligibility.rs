@@ -22,7 +22,7 @@ pub(crate) fn own_selection(
     if plan.facts.publication_work.restrict_kept_documents {
         return Some(selection(plan, runner));
     }
-    if guarded_frames(plan) {
+    if guarded_frames(plan) || refusable(plan, &route_name(runner).ok()?) {
         return None;
     }
     let arms = selection(plan, runner);
@@ -225,6 +225,13 @@ pub(super) fn reads_entry_fragment(plan: &Plan, codes: Vec<Code>) -> bool {
                                             == entry)
                         }))
         })
+}
+
+/// Whether a guard can refuse the route. Only the full entry asks guards.
+pub(super) fn refusable(plan: &Plan, name: &str) -> bool {
+    plan.route_guards
+        .iter()
+        .any(|guard| plan.str(plan.routes[guard.route.0 as usize].name) == name)
 }
 
 // A cold entry has the current route projection only.

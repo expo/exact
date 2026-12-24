@@ -286,6 +286,18 @@ for (const [kind, source, flags] of [
           await expectSpoken(detail, 'مرحبا', 'ar', 'rtl');
           await detail.getByText('Home').click();
           await shows(detail, 'More');
+          // A link can come before the language.
+          const table = Promise.withResolvers();
+          await detail.route('**/exact-texts/ar.json', async route => {
+            await table.promise;
+            await route.continue();
+          });
+          await detail.goto(server.url.href);
+          await detail.evaluate('import(regionPress).then(() => {})');
+          await detail.getByText('Detail').click();
+          await shows(detail, 'Home');
+          table.resolve();
+          await expectSpoken(detail, 'مرحبا', 'ar', 'rtl');
         }
         if (kind === 'routed') {
           await page.getByText('Item').click();
