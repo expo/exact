@@ -167,7 +167,7 @@ internal class LocalCalls(context: Activity) {
 
     private fun retire(id: Long, expected: ExactModuleContext? = leases[id]): Boolean {
         if (expected == null || !leases.remove(id, expected)) return false
-        expected.postMain { expected.close() }
+        expected.retire()
         return true
     }
 

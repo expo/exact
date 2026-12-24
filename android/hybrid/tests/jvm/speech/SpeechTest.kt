@@ -16,8 +16,8 @@ fun main() {
     fun call() = ExactModuleContext(androidContext = Context(), session = session)
     val marks = mutableListOf<SpeechSynthesisState>()
     val replies = mutableListOf<Result<SpeechUtteranceInfo>>()
-    fun readTea(lease: ExactModuleContext = call()) {
-        val request = suspend { speak(lease, "🍵を飲む", "ja-JP") }
+    fun readTea(lease: ExactModuleContext = call(), lang: String = "ja-JP") {
+        val request = suspend { speak(lease, "🍵を飲む", lang) }
         request.startCoroutine(Continuation(EmptyCoroutineContext) { replies.add(it) })
         Handler.drain()
     }
@@ -38,6 +38,13 @@ fun main() {
     retired.close()
     Handler.drain()
     check(late.closed && replies.single().isFailure) { "retired lookup still active" }
+    val queued = call()
+    readTea(queued)
+    val ready = TextToSpeech.current
+    ready.ready(0)
+    kotlin.concurrent.thread { queued.retire() }.join()
+    expect()
+    check(ready.id.isEmpty() && ready.closed && replies.last().isFailure)
     readTea()
     val replaced = TextToSpeech.current
     readTea()
@@ -62,6 +69,17 @@ fun main() {
     expect(next, 4, 1)
     events.onDone(next)
     events.onRangeStart(next, 2, 3, 0)
+    expect()
+    readTea()
+    val failed = replies.last().getOrThrow().id
+    expect(failed, 2, 1)
+    events.onError(failed)
+    events.onRangeStart(failed, 2, 3, 0)
+    expect()
+    readTea()
+    val previous = voice.id
+    readTea(lang = "und")
+    check(replies.last().isFailure && voice.id == previous)
     expect()
     readTea()
     val stop = suspend { cancelSpeech(call()) }

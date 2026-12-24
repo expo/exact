@@ -510,8 +510,14 @@ internal object NativeViewHardeningTest {
         val other = ExactModuleContext()
         val call = ExactModuleContext(session = session)
         val stream = ExactModuleContext(session = session)
-        val first = call.service(Service::class.java, ::Service)
-        call.close()
+        val first = Service()
+        val result = runCatching {
+            call.service(Service::class.java) {
+                kotlin.concurrent.thread { call.close() }.join()
+                first
+            }
+        }
+        check(result.isFailure)
         check(stream.service(Service::class.java, ::Service) === first && first.closes == 0)
         val second = other.service(Service::class.java, ::Service)
         session.close()

@@ -16,8 +16,13 @@ enum ModuleCallError: Error {
 protocol AVSpeechSynthesizerDelegate {}
 struct AVSpeechSynthesisVoice {
   static let unblock = DispatchSemaphore(value: 0)
+  static let started = AsyncStream<Void>.makeStream()
   init?(language: String) {
-    if language == "blocked" { Self.unblock.wait() }
+    if language == "missing" { return nil }
+    if language == "blocked" {
+      Self.started.continuation.yield()
+      Self.unblock.wait()
+    }
   }
 }
 
@@ -44,18 +49,14 @@ struct ReadAlong {
     let reader = SpeechReader()
     var states = reader.states().makeAsyncIterator()
     let idle = await states.next()!
-    let pending = Task { try await reader.speak("pending", lang: "blocked") }
-    let waiting = await states.next()!
-    precondition(!waiting.utterance.isEmpty)
-    pending.cancel()
-    guard case .failure(is CancellationError) = await pending.result else { fatalError() }
-    let cancelled = await states.next()
-    precondition(cancelled == idle)
-    AVSpeechSynthesisVoice.unblock.signal()
-
+    var lookups = AVSpeechSynthesisVoice.started.stream.makeAsyncIterator()
+    let stalled = Task { try await reader.speak("stalled", lang: "blocked") }
+    await lookups.next()
     let first = try await reader.speak("🍵を飲む", lang: "ja-JP")
+    guard case .failure(is CancellationError) = await stalled.result else { fatalError() }
     let voice = reader.output
     precondition(voice.spoken.count == 1)
+    AVSpeechSynthesisVoice.unblock.signal()
     let old = voice.spoken[0]
     func range(_ u: AVSpeechUtterance, _ start: Int, _ length: Int) {
       reader.speechSynthesizer(
@@ -88,7 +89,23 @@ struct ReadAlong {
     reader.stop()
     range(voice.spoken[2], 0, 2)
     await check()
-    _ = await states.next()
+    do {
+      _ = try await reader.speak("🍵", lang: "missing")
+      fatalError("Accepted a missing voice")
+    } catch ModuleCallError.declaredRefusal {
+      await check()
+      precondition(voice.spoken.count == 3)
+    }
+
+    let pending = Task { try await reader.speak("pending", lang: "blocked") }
+    await lookups.next()
+    let waiting = await states.next()!
+    precondition(!waiting.utterance.isEmpty)
+    pending.cancel()
+    guard case .failure(is CancellationError) = await pending.result else { fatalError() }
+    let cancelled = await states.next()
+    precondition(cancelled == idle)
+    AVSpeechSynthesisVoice.unblock.signal()
     reader.close()
     let end = await states.next()
     precondition(end == nil)

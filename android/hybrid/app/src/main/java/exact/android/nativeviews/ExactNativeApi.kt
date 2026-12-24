@@ -534,9 +534,11 @@ class ExactModuleContext internal constructor(
         synchronized(owner.cleanup) {
             check(!closed && !owner.closed)
             val map = owner.services ?: HashMap<Class<*>, AutoCloseable>().also { owner.services = it }
-            return checkNotNull(type.cast(map.getOrPut(type) {
+            val service = map.getOrPut(type) {
                 create().also { owner.cleanup.add(it::close) }
-            }))
+            }
+            check(!closed) { "Call retired" }
+            return checkNotNull(type.cast(service))
         }
     }
 
@@ -549,6 +551,12 @@ class ExactModuleContext internal constructor(
             }
         }
         stop()
+    }
+
+    internal fun retire() {
+        // A queued SDK callback can run before main reaches the cleanup work.
+        contextRef = null
+        postMain { close() }
     }
 
     internal fun close() {

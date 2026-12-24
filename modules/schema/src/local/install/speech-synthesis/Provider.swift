@@ -29,7 +29,6 @@ final class SpeechSynthesisModule: ExactModule {
 @MainActor
 final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
   private let voice = AVSpeechSynthesizer()
-  private let voices = DispatchQueue(label: "speech.voice.lookup")
   private var pending: CheckedContinuation<SpeechUtteranceInfo, Error>?
   private var active: AVSpeechUtterance?
   private var text: NSString = ""
@@ -60,11 +59,11 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
     stop()
     let id = UUID().uuidString
     state = SpeechSynthesisState(utterance: id, charIndex: 0, charLength: 0)
-    // Language lookup can wait on the system voice service. Keep Stop available.
+    // A stalled voice lookup must leave Stop and the next lookup free to run.
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { reply in
         pending = reply
-        voices.async { [weak self] in
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
           let selected = AVSpeechSynthesisVoice(language: lang)
           DispatchQueue.main.async { [weak self] in
             self?.begin(text, id: id, voice: selected)

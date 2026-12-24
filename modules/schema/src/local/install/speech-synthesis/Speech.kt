@@ -104,7 +104,7 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
                 initializing = reply
                 context.onStop { onMain { if (initializing === reply) stop() } }
             }
-            if (status != TextToSpeech.SUCCESS) {
+            if (status != TextToSpeech.SUCCESS || context.androidContext == null) {
                 engine?.shutdown()
                 engine = null
                 error("Speech engine unavailable")
@@ -114,6 +114,7 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
         check(voice.setOnUtteranceProgressListener(this) == TextToSpeech.SUCCESS)
         check(voice.setLanguage(Locale.forLanguageTag(lang)) >= 0) { "Speech language unavailable" }
         val id = UUID.randomUUID().toString()
+        checkNotNull(context.androidContext) { "Speech request retired" }
         check(voice.speak(input, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS)
         text = input
         state = idle.copy(utterance = id)

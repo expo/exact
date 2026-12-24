@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {implementation} from "./index.mjs";
 
-test("only the speaking utterance can move or clear a UTF-16 mark", async () => {
+async function readAlong(seed) {
   let current;
   let cancels = 0;
   const reader = implementation({}, {
@@ -21,7 +21,7 @@ test("only the speaking utterance can move or clear a UTF-16 mark", async () => 
   const tea = reader.speak({text: "🍵を飲む", lang: "ja-JP"});
   const first = current;
   assert.equal(first.lang, "ja-JP");
-  first.onboundary({charIndex: 2, charLength: 1});
+  first.onboundary({charIndex: seed === "code point offset" ? 1 : 2, charLength: 1});
   const mark = await take();
   assert.equal(mark.utterance, tea.id);
   assert.equal(first.text.slice(mark.charIndex, mark.charIndex + mark.charLength), "を");
@@ -34,6 +34,7 @@ test("only the speaking utterance can move or clear a UTF-16 mark", async () => 
   assert.deepEqual(await take(), {...idle, utterance: next.id});
   current.onboundary({charIndex: 0, charLength: 1});
   first.onboundary({charIndex: 3, charLength: 1});
+  if (seed === "wrong completion") first.onend = current.onend;
   first.onend();
   first.onerror();
   current.onboundary({charIndex: 3, charLength: 2});
@@ -55,4 +56,10 @@ test("only the speaking utterance can move or clear a UTF-16 mark", async () => 
   const pending = stream.next();
   reader.destroy();
   assert.equal((await pending).done, true);
+}
+
+test("only the speaking utterance can move or clear a UTF-16 mark", async () => {
+  await readAlong();
+  await assert.rejects(readAlong("code point offset"), {code: "ERR_ASSERTION"});
+  await assert.rejects(readAlong("wrong completion"), {code: "ERR_ASSERTION"});
 });
