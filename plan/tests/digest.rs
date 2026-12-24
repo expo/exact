@@ -130,7 +130,14 @@ fn page_target_decoder_and_counts_follow_the_page_provider() {
     let plan = exact_plan::builder::PlanBuilder::new(12, 34)
         .finish()
         .unwrap();
-    assert_eq!(exact_plan::table_id::BASE_MASK & (1 << 66) != 0, linked);
+    let tables = &table()["tables"];
+    let id = tables
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|table| table["name"] == "page_targets")
+        .unwrap();
+    assert_eq!(exact_plan::table_id::BASE_MASK & (1 << id) != 0, linked);
     assert_eq!(
         plan.section_counts().contains(&("table.page_targets", 0)),
         linked
