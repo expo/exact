@@ -1040,15 +1040,14 @@ const PLAIN_HEADING: &[(&str, &str)] = &[
 
 // A top-level destination opens above the first tab, implicit when none is declared.
 pub(crate) fn stack_parent(plan: &Plan) -> impl Fn(&RoutesRow) -> Option<u32> {
-    let root = first_root(plan);
-    // The first tab can stand on pages itself. They do not stand on it.
-    let below = root.map(|i| std::iter::once(i).chain(declared_ancestors(plan, i)));
-    let below: Vec<_> = (below.into_iter().flatten())
-        .map(|i| plan.routes[i].name)
-        .collect();
+    let root = first_root(plan).map(|i| (plan.routes[i].name, i as u32));
     move |r| {
-        let implicit = root.filter(|_| !r.tab && !r.notfound && !below.contains(&r.name));
-        r.parent.map(|p| p.0).or(implicit.map(|i| i as u32))
+        // The first tab can be declared under a page, which stands on that tab all the same.
+        if root.is_some_and(|(name, _)| r.name == name) {
+            return None;
+        }
+        let implicit = root.filter(|_| !r.tab && !r.notfound);
+        r.parent.map(|p| p.0).or(implicit.map(|(_, i)| i))
     }
 }
 
