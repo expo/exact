@@ -394,3 +394,29 @@ fn a_derive_too_deep_to_bind_its_props_compiles_until_the_view_reads_it() {
         .join()
         .unwrap();
 }
+
+#[test]
+fn one_binding_can_read_a_large_computed_prop_directly_and_through_a_derive() {
+    for label in ["count + values.length", "count + count", "count + after"] {
+        let source = format!(
+            "component App:\n  state n = 40000\n  view:\n    Child(values=range(n))\ncomponent Child(values: number[]):\n  derive count = values.length\n  derive after = values.length + 1\n  view:\n    text `${{{label}}}` testId=\"size\"\n"
+        );
+        let plan = contract::compile_at_tier(&source, contract::ComponentTier::Inline).unwrap();
+        let runner = Runner::boot(
+            plan,
+            Empty,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let key = runner.kernel().find_by_test_id("size")[0];
+        let node = runner.kernel().node_by_key(key).unwrap();
+        let expected = if label.ends_with("after") {
+            "80001"
+        } else {
+            "80000"
+        };
+        assert_eq!(node.props.str(PropId::Text), Some(expected), "{label}");
+    }
+}
