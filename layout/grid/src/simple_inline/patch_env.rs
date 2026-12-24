@@ -9,6 +9,7 @@ use crate::simple_inline::support::{
     can_reuse_prebuilt, col_span_area_x, insert_or_reuse_childless, positioned_item_offset,
     record_grid_child_obs, solve_childless_item,
 };
+use crate::style::ContentAlign;
 use crate::tracks::Track;
 use exact_layout::*;
 
@@ -22,16 +23,6 @@ pub(super) struct ItemCell {
     pub(super) row_end: u16,
     pub(super) col_start: u8,
     pub(super) col_end: u8,
-}
-
-#[inline]
-pub(super) fn rect_fits_in_box(ov: LayoutRect, off: LayoutPoint, size: LayoutSize) -> bool {
-    i64::from(off.x.raw()) + i64::from(ov.x.raw()) >= 0
-        && i64::from(off.y.raw()) + i64::from(ov.y.raw()) >= 0
-        && i64::from(off.x.raw()) + i64::from(ov.x.raw()) + i64::from(ov.width.raw())
-            <= i64::from(size.width.raw())
-        && i64::from(off.y.raw()) + i64::from(ov.y.raw()) + i64::from(ov.height.raw())
-            <= i64::from(size.height.raw())
 }
 
 /// When normalization drops the area basis, undo the margin subtraction
@@ -131,8 +122,8 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
     }
 
     pub(super) fn item_eligible(&self, ch: NodeKey, cinfo: &NodeInfo<'_>) -> Option<(bool, bool)> {
-        self.solvers
-            .eligible(self.ctx.tree, self.s, self.calc, ch, cinfo)
+        let (tree, s) = (self.ctx.tree, self.s);
+        Some(self.solvers.eligible(tree, s, self.calc, ch, cinfo)?.0)
     }
 
     pub(super) fn expected_offset(
@@ -260,6 +251,15 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
             in_slot,
             fitted,
         })
+    }
+
+    /// Whether the first row starts at the content edge and only the gap separates the rows:
+    /// `align-content` has moved none.
+    pub(super) fn rows_are_packed(&self) -> bool {
+        let aligned = self.geom.align[1];
+        matches!(aligned, ContentAlign::Start | ContentAlign::Stretch)
+            || self.geom.basis[1].is_none()
+                && self.geom.limits[1] == [LayoutUnit::ZERO, LayoutUnit::MAX]
     }
 
     pub(super) fn recover_cell_row(

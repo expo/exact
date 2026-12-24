@@ -57,10 +57,13 @@ pub(crate) struct CodecSpec {
 pub(crate) struct Options {
     pub(crate) external_paths: contract_syntax::ExternalPaths,
     pub(crate) client_shell: bool,
+    pub(crate) slide: bool,
     preserve_query_order: bool,
     pub(crate) reserve_literals: bool,
     pub(crate) stack_hash: bool,
     numbered_queries: Vec<String>,
+    /// Routes the author requires to load separately (LLP 1177.022.000 D3).
+    pub(crate) separate: Vec<String>,
 }
 
 pub(crate) fn read_options(plan: &mut Plan, manifest: &Json) -> Result<(), String> {
@@ -68,9 +71,11 @@ pub(crate) fn read_options(plan: &mut Plan, manifest: &Json) -> Result<(), Strin
     plan.facts.route_options.external_paths = contract::external_paths(manifest)?;
     plan.facts.route_options.preserve_query_order = opts["preserve_query_order"] == true;
     plan.facts.route_options.client_shell = opts["client_shell"] == true;
+    plan.facts.route_options.slide = opts["transition"] == "slide";
     if plan.facts.route_options.client_shell && plan.router.is_none() {
         return Err("web_routes.client_shell requires a router at /".into());
     }
+    plan.facts.route_options.separate = contract::separate_routes(manifest, plan)?;
     plan.facts.route_options.reserve_literals = opts["reserved_literals"] == true;
     if plan.facts.route_options.reserve_literals {
         if let Some(why) = contract::reserved_literals_refusal(plan) {
@@ -227,11 +232,11 @@ pub(crate) fn prelude_encodes(plan: &Plan) -> bool {
         || plan.route_params.iter().any(|p| p.is_query)
         || !plan.redirects.is_empty()
         || crate::route_window::enabled(plan)
-        || plan.routes.iter().filter(|r| !r.notfound && r.tab).count() >= 2
+        || super::tab_contexts(plan)
         || routes.any(|r| r.notfound || parameterized(plan.str(r.pattern)))
 }
 
-pub(super) fn parameterized(pattern: &str) -> bool {
+pub(crate) fn parameterized(pattern: &str) -> bool {
     pattern.split('/').any(|p| p.starts_with(':'))
 }
 
@@ -297,14 +302,14 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
             "const routeSettled=new Set();let routeHolding=false;function routeSetHold(v){{routeHolding=!!v;{hold_set}}}"
         ));
     }
-    js.push_str("const routeGuards={");
+    js.push_str("const routeGuards=new Map([");
     for (i, (rname, rules)) in by_route.iter().enumerate() {
         if i > 0 {
             js.push(',');
         }
-        js.push_str(&format!("{}:[{}]", quote(rname), rules.join(",")));
+        js.push_str(&format!("[{},[{}]]", quote(rname), rules.join(",")));
     }
-    js.push_str("};");
+    js.push_str("]);");
     let (hold_check, set_hold_true, set_hold_false, hold_replace) = if has_settled {
         (
             if super::operations(plan).reset {
@@ -330,13 +335,12 @@ if(target.row.name!==cur.row.name&&g[2]&&!t.includes('next='))t+=(t.includes('?'
     };
     // The session opens the initial URL before the slots and guard table exist.
     // Hoist only the binding so routeMove's typeof check waits for this assignment.
-    // routeGuardEnforce checks the initial stack before the first view.
     js.push_str(&format!(
         "var routeAdmit=d=>{{\
 {original}\
 let cur=d,hop=0,red=false;\
 while(hop++<routeRows.length){{\
-const gs=routeGuards[cur.row.name];if(!gs)break;\
+const gs=routeGuards.get(cur.row.name);if(!gs)break;\
 let moved=false;\
 for(const g of gs){{\
 {hold_check}\

@@ -251,3 +251,70 @@ fn eager_flex_columns_keep_their_scroll_range_at_the_row_minimum() {
         assert_eq!(extent.height - list.node.height, 32.);
     }
 }
+
+#[test]
+fn a_full_width_list_keeps_its_scroll_range_in_a_root_row() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    row:
+      list listStyle="none" width="100%" height=40:
+        for i in range(3) key=i:
+          view height=24
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    for width in [VIEWPORT.width, 0.015625, 768.] {
+        if width != VIEWPORT.width {
+            assert_eq!(engine.resize(sample(width)), Verdict::Accepted);
+        }
+        let ack = received(&mut engine, &mut scene);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        let row = scene.item(scene.tables().roots[0]).unwrap();
+        let list = scene.item(row.children[0]).unwrap();
+        assert_eq!(list.node.width, width);
+        let extent = scene
+            .row::<exact_scene::ScrollExtent>(list.node.node)
+            .unwrap()
+            .0;
+        assert_eq!(extent.height - list.node.height, 32.);
+    }
+}
+
+#[test]
+fn inline_cell_padding_reserves_only_the_authored_edges_even_when_absent() {
+    let plan = contract::compile(
+        r#"component App:
+  state padded = false
+  view:
+    list width=200 height=200:
+      view width=80 direction="rtl" padding-inline=(padded ? 8 : none):
+        view height=10
+      for i in range(2) key=i:
+        view width=80 direction="rtl" padding-inline-start=(i == 0 ? 8 : none):
+          view height=10
+      if !padded:
+        view width=80 direction="rtl" padding-inline-end=(padded ? 8 : none):
+          view height=10
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    received(&mut engine, &mut scene);
+    let list = scene.item(scene.tables().roots[0]).unwrap();
+    let content: Vec<_> = list
+        .children
+        .iter()
+        .map(|&id| {
+            let row = scene.item(id).unwrap();
+            let child = &scene.item(row.children[0]).unwrap().node;
+            (child.x, child.width)
+        })
+        .collect();
+    assert_eq!(content, [(0., 80.), (16., 56.), (16., 64.), (0., 64.)]);
+}

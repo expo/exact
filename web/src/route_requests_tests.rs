@@ -495,6 +495,7 @@ component App:
         js_for_kind(&Term::Param(2), TypeKind::String),
         "routeTop()[4][2]"
     );
+    assert_eq!(js(&Term::Literal(Value::Number(-1e300))), "(-1e+300)");
 }
 
 #[test]
@@ -602,7 +603,7 @@ fn a_large_built_page_starts_its_reads_before_whole_scripts() {
     let site = crate::prepare(&build).unwrap();
     let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
     let launch = html.find("<script data-exact-route-requests>").unwrap();
-    let feedback = crate::press_haptic::install("document.currentScript.parentElement");
+    let feedback = crate::press_haptic::install("document.currentScript.parentElement", false);
     assert!(launch < html.find(&format!("<script>{feedback}</script>")).unwrap());
     // A saved copy of a built page has no server for a second file.
     assert!(html.contains("function startupBoundary("));

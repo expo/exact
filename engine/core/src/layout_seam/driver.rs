@@ -237,7 +237,6 @@ impl OwnerBlock {
 pub enum LayoutRefusalKey {
     GridTrackLimit,
     WritingMode,
-    PositionedBlockAlignment,
     UnlinkedFlex,
     UnlinkedGrid,
     UnlinkedInline,
@@ -284,10 +283,6 @@ impl LayoutRefusalKey {
     const KEYS: &'static [(Self, &'static str)] = &[
         (Self::GridTrackLimit, "layout.grid-track-limit"),
         (Self::WritingMode, "layout.writing-mode"),
-        (
-            Self::PositionedBlockAlignment,
-            "layout.positioned-block-alignment",
-        ),
         (Self::UnlinkedFlex, "layout.solver.flex"),
         (Self::UnlinkedGrid, "layout.solver.grid"),
         (Self::UnlinkedInline, "layout.solver.inline"),
@@ -433,9 +428,38 @@ pub type LayoutFlush<'a> =
 /// A closing host keeps polling this queue until it reports that storage is empty.
 pub type LayoutRetirement = Box<dyn FnMut() -> bool>;
 
+/// A reader that changed its computed layout on the final pass. Depths are
+/// top, right, bottom, left and keyboard clearance in layout units.
+pub type InsetChange = (SlotId, usize, i32, i32);
+
+// The session, driver and host share the core's diagnostic selection.
+#[cfg(exact_layout_diagnostics)]
+#[derive(Default)]
+pub struct InsetChanges {
+    pub reads: u8,
+    pub changes: alloc::vec::Vec<InsetChange>,
+}
+#[cfg(not(exact_layout_diagnostics))]
+pub type InsetChanges = ();
+
+#[cfg(exact_layout_diagnostics)]
+#[macro_export]
+macro_rules! layout_diagnostics {
+    ($($body:tt)*) => { $($body)* };
+}
+#[cfg(not(exact_layout_diagnostics))]
+#[macro_export]
+macro_rules! layout_diagnostics {
+    ($($body:tt)*) => {};
+}
+
 /// Per-session persistent layout driver. All mutations and flushes between `begin`
 /// and `commit`/`rollback` are transactional (LLP 1190 C5).
 pub trait LayoutDriver: core::any::Any {
+    #[cfg(exact_layout_diagnostics)]
+    fn inset_changes(&self) -> &[InsetChange] {
+        &[]
+    }
     fn retire(self: Box<Self>) -> LayoutRetirement;
     /// Install the session's text measurer before its first turn.
     fn set_text_source(&mut self, source: &TextSource);
