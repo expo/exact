@@ -66,9 +66,9 @@ pub(crate) fn control_args(
             all(feature = "form-controls", not(exact_core_no_std))
         ))]
         Some(Kind::File) => {
-            let multiple =
-                properties().is_some_and(|props| props.flag(PropId::Multiple as u16) == Some(true));
-            let files = picked_files(value, multiple)?;
+            // UIKit's open picker holds the count. The input can turn single before the files
+            // arrive. The desktop entries compare the count with the input themselves.
+            let files = picked_files(value, true)?;
             (files, control_event(&Value::str(""), false))
         }
         Some(Kind::Range) => {
@@ -147,6 +147,34 @@ pub(super) fn clipboard_event(wire: &str) -> Option<exact_plan::Value> {
             Value::list(paths.into_iter().map(Value::str).collect()),
         ])
     })
+}
+
+/// The host sends `bytes` of HTML before the text. A plan whose handlers do not read it has no
+/// field for it.
+#[cfg(any(test, all(exact_native, exact_mac_paste_html)))]
+pub(super) fn clipboard_html_event(
+    wire: &str,
+    bytes: u64,
+    field: bool,
+) -> Option<exact_plan::Value> {
+    use exact_plan::Value;
+    let at = wire.find('\0')? + 1;
+    let end = at.checked_add(usize::try_from(bytes).ok()?)?;
+    let html = wire.get(at..end)?;
+    let event = clipboard_event(&[&wire[..at], &wire[end..]].concat())?;
+    let Value::Record(fields) = &event else {
+        return None;
+    };
+    if !field {
+        return Some(event);
+    }
+    let html = match html {
+        "" => Value::NONE,
+        html => Value::some(Value::str(html)),
+    };
+    Some(Value::record(
+        fields.iter().cloned().chain([html]).collect(),
+    ))
 }
 
 #[cfg(any(not(exact_core_product), exact_date_input))]
@@ -595,7 +623,9 @@ where
                 if !picker.as_ref().is_some_and(|p| {
                     !p.read_only
                         && p.file.as_ref().is_some_and(|file| {
-                            file.accept == selection.accept && file.multiple == selection.multiple
+                            file.accept == selection.accept
+                                && file.multiple == selection.multiple
+                                && file.admits(&selection.wire)
                         })
                 }) {
                     return Verdict::Dropped;
@@ -840,5 +870,28 @@ fn a_paste_carries_its_text_and_only_the_files_the_host_copied() {
         "/etc/passwd\0",
     ] {
         assert_eq!(clipboard_event(refused), None, "{refused}");
+        assert_eq!(clipboard_html_event(refused, 0, true), None, "{refused}");
+    }
+    let html = |wire: &str, bytes, field| {
+        clipboard_html_event(wire, bytes, field).map(|event| match event {
+            Value::Record(fields) => fields.to_vec(),
+            other => panic!("{other:?}"),
+        })
+    };
+    let wire = format!("{a}\0<b>日本</b>日本");
+    let (text, files) = (Value::str("日本"), Value::list(vec![Value::str(a)]));
+    let fragment = Value::some(Value::str("<b>日本</b>"));
+    assert_eq!(
+        html(&wire, 13, true),
+        Some(vec![text.clone(), files.clone(), fragment])
+    );
+    assert_eq!(html(&wire, 13, false), Some(vec![text, files]));
+    assert_eq!(
+        html("\0plain", 0, true),
+        Some(vec![Value::str("plain"), Value::list(vec![]), Value::NONE])
+    );
+    // A length inside a character, past the end or past the machine's range.
+    for bytes in [4, 99, u64::MAX] {
+        assert_eq!(html(&wire, bytes, true), None, "{bytes}");
     }
 }
