@@ -1,30 +1,106 @@
-use super::{fs, html, plain_length_publications, publish, Path, SHEET};
-use std::collections::BTreeMap;
+use super::{fs, html, publish, Path, SHEET};
+
+/// A length that nothing changes is written out in the document, and once more where a script
+/// draws its element. A choice that cannot be reached is not in the page.
+struct Written<'a> {
+    source: &'a str,
+    lengths: &'a [&'a str],
+    unreached: &'a str,
+    /// The largest release document, in bytes. `None` for a page that activates.
+    raw: Option<usize>,
+}
+
+impl Written<'_> {
+    fn failures(&self) -> Vec<String> {
+        let mut failures = Vec::new();
+        for development in [false, true] {
+            let (dir, result) = publish(self.source, development);
+            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+            let document = html(dir.path());
+            let mut check = |holds: bool, what: &str| {
+                if !holds {
+                    failures.push(format!("{what}, development={development}"));
+                }
+            };
+            let copies = 1 + usize::from(document.contains("<script"));
+            for length in self.lengths {
+                let found = document.matches(&format!("{length};")).count();
+                check(found == copies, &format!("{length}: {found} of {copies}"));
+            }
+            check(!document.contains(self.unreached), self.unreached);
+            if let (Some(raw), false) = (self.raw, development) {
+                check(copies == 1, "a release script");
+                check(
+                    document.len() <= raw,
+                    &format!("{} of {raw} B", document.len()),
+                );
+            }
+        }
+        failures
+    }
+}
 
 #[test]
-fn unwritten_child_lengths_keep_their_publications() {
-    let cases = [
-        ("child-number", include_str!("child-number.contract")),
-        ("child-choice", include_str!("child-choice.contract")),
-        ("loop-choice", include_str!("loop-choice.contract")),
-    ];
-    let expected = include_str!("child-lengths.sha256")
-        .lines()
-        .filter(|line| !line.starts_with('#'))
-        .map(|line| {
-            let (digest, path) = line.split_once("  ").unwrap();
-            (path.to_owned(), digest.to_owned())
-        })
-        .collect::<BTreeMap<_, _>>();
-    let actual = cases
-        .into_iter()
-        .flat_map(|(name, source)| {
-            plain_length_publications(source)
-                .into_iter()
-                .map(move |(path, digest)| (format!("{name}/{path}"), digest))
-        })
-        .collect::<BTreeMap<_, _>>();
-    assert_eq!(actual, expected, "complete child-length publications");
+fn seeded_lengths_that_nothing_changes_are_written_out() {
+    let plain = Written {
+        source: include_str!("plain-lengths.contract"),
+        lengths: &["width:300px", "height:200px", "padding-left:8px"],
+        unreached: "--exact-inset",
+        raw: Some(419),
+    };
+    let number = Written {
+        source: include_str!("child-number.contract"),
+        lengths: &["width:12px"],
+        raw: Some(310),
+        ..plain
+    };
+    let choice = Written {
+        source: include_str!("child-choice.contract"),
+        lengths: &["width:60px"],
+        unreached: "30px",
+        raw: Some(310),
+    };
+    // The button changes a height, so this page activates.
+    let row = Written {
+        source: include_str!("loop-choice.contract"),
+        lengths: &["width:12px", "width:30px"],
+        unreached: "60px",
+        raw: None,
+    };
+    for page in [&plain, &number, &choice, &row] {
+        assert_eq!(page.failures(), Vec::<String>::new(), "{}", page.source);
+    }
+    let seed = |page: &Written, from: &str, to: &str| {
+        assert_eq!(page.source.matches(from).count(), 1, "{from}");
+        let source = page.source.replace(from, to);
+        let failures = Written {
+            source: &source,
+            ..*page
+        }
+        .failures();
+        assert!(!failures.is_empty(), "{to}");
+        failures
+    };
+    seed(&plain, "\"8px\"", "\"9px\"");
+    let grown = seed(&plain, "authored env(", "authored  env(");
+    assert_eq!(grown, ["420 of 419 B, development=false"]);
+    // A handler that writes the state binds the length and activates the page.
+    let written = "  action change:\n    size = 20\n  view:\n    button press=change:\n      text \"Change\"\n";
+    seed(
+        &number,
+        "  state size = 12\n  view:\n",
+        &format!("  state size = 12\n{written}"),
+    );
+    seed(
+        &row,
+        "    tall = !tall\n",
+        "    tall = !tall\n    size = 20\n",
+    );
+    seed(
+        &row,
+        "    tall = !tall\n",
+        "    tall = !tall\n    wide = !wide\n",
+    );
 }
 
 #[test]
