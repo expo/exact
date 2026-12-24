@@ -42,6 +42,8 @@ const PAGE: &str = r##"component App:
             text `Row ${i}`
             text "Moved" display="none"
             text "Mark" aria-hidden=true
+            text:
+              text "Old" display="none"
       button command="show-modal" commandfor="ask" testId="open":
         text "Ask"
       dialog id="ask" aria-label="Sure?":

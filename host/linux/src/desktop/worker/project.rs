@@ -283,10 +283,11 @@ pub(super) fn project<const MOTION: bool>(
                 .is_some_and(|name| panes.contains(name));
         let mut runs = Vec::new();
         let mut caption = || {
-            if let Some(&child) = item.children.first() {
+            let mut shown = item.children.iter().filter(|&&id| !scene.display_none(id));
+            if let Some(&child) = shown.next() {
                 let mut text = String::new();
                 runs = text::runs(scene, companion, palette, child, &mut text);
-                if item.children.len() == 1 && !runs.is_empty() {
+                if shown.next().is_none() && !runs.is_empty() {
                     return text;
                 }
             }
@@ -344,7 +345,7 @@ pub(super) fn project<const MOTION: bool>(
                 delegated.extend(item.children.iter().copied());
                 let title = caption();
                 if role==Role::Menuitem && scene.row::<exact_scene::Label>(node).is_none() {
-                    name=item.children.iter().filter(|&&id|scene.row::<Authored>(id).is_none_or(|(a,_)|a.state & state::HIDDEN ==0))
+                    name=item.children.iter().filter(|&&id|scene.row::<Authored>(id).is_none_or(|(a,_)|a.state & (state::HIDDEN | state::DISPLAYNONE) == 0))
                         .filter_map(|&id|scene.row::<Text>(id).map(|(_,text)|text.as_str())).collect::<Vec<_>>().join(" ");
                 }
                 if name.is_empty() {
