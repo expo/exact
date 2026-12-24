@@ -15,7 +15,10 @@ let sharePrefix = "/share?text="
   var session: Int? = 1
   var failure: String?
   var opened: [String] = []
-  func open(_ url: String) { opened.append(url) }
+  var refuse = false
+  func open(_ url: String) {
+    if refuse { failure = "refused" } else { opened.append(url) }
+  }
 }
 
 @main struct ShareTest {
@@ -31,10 +34,13 @@ let sharePrefix = "/share?text="
     try refuses("", .fileReadTooLarge)
     try refuses(full + "x", .fileReadTooLarge)
     try Data([0xff]).write(to: inbox.directory.appendingPathComponent("0.txt"))
-    try Data(repeating: 65, count: 65537).write(to: inbox.directory.appendingPathComponent("1.txt"))
-    try inbox.save("a+b")
+    try Data(repeating: 65, count: 65537).write(
+      to: inbox.directory.appendingPathComponent("0a.txt"))
+    try Data("a+b".utf8).write(to: inbox.directory.appendingPathComponent("0b.txt"))
     try inbox.save(full)
-    for i in 3...30 { try inbox.save(String(i)) }
+    for i in 3...30 {
+      try Data("next".utf8).write(to: inbox.directory.appendingPathComponent("z\(i).txt"))
+    }
     try refuses("too many", .fileWriteOutOfSpace)
     let receiver = shareReceiver(ScreenController.self)
     let screen = ScreenController()
@@ -47,6 +53,10 @@ let sharePrefix = "/share?text="
     session.failure = "refused"
     await receiver.receive(screen, foreground: true)?.value
     precondition(session.opened.count == 1)
+    session.failure = nil
+    session.refuse = true
+    await receiver.receive(screen, foreground: true)?.value
+    precondition(session.failure != nil)
     var count = try inbox.pending().count
     precondition(count == 29)
     try await inbox.deliver { text in text == full }

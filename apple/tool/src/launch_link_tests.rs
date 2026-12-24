@@ -276,8 +276,7 @@ fn unsigned_share_product_separates_app_and_extension_grants() {
     app.enable_push(true);
     app.enable_apple_sign_in();
     app.associated_domains.push("applinks:example.org".into());
-    let opts =
-        publication::plist_options(id, "Sample", false, false, false, vec![], &manifest).unwrap();
+    let opts = publication::plist_options(id, "Sample", false, false, vec![], &manifest).unwrap();
     let info = share_target::info(&opts, &app);
     assert_eq!(info["CFBundleIdentifier"], "org.example.receiver.share");
     assert_eq!(info["ExactShareGroup"], "group.org.example.receiver.share");
