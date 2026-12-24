@@ -1336,3 +1336,36 @@ fn android_product_recovers_invalid_text_ink_only_at_mount() {
     );
     assert_eq!(session.journal().len(), 1);
 }
+
+#[cfg(exact_android_canvas)]
+#[test]
+fn a_field_without_a_size_follows_the_text_size_of_the_phone() {
+    let plan = compile_plan(
+        r#"component App:
+  state name = ""
+  action typed(next: string):
+    name = next
+  view:
+    column:
+      text "Name" testId="text"
+      input value=name input=typed aria-label="Line" testId="line" height=48
+      textarea value=name input=typed aria-label="Area" testId="area" height=96
+      input value=name input=typed aria-label="Sized" testId="sized" height=48 font-size=20
+"#,
+    );
+    let mut session =
+        Session::boot(&plan, 1, viewport(), Default::default(), FixedMeasure).unwrap();
+    let mut scene = Mirror::default();
+    let mut sizes = |session: &mut Session| {
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        ["text", "line", "area", "sized"]
+            .map(|id| scene.nodes[&scene.by_test_id(id).unwrap()].font_size)
+    };
+    assert_eq!(sizes(&mut session), [16., 16., 16., 20.]);
+    let larger = Viewport {
+        font: 28.,
+        ..viewport()
+    };
+    assert!(session.resize(larger, SafeAreaInsets::default(), 1));
+    assert_eq!(sizes(&mut session), [28., 28., 28., 20.]);
+}
