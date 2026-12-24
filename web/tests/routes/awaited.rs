@@ -33,9 +33,9 @@ pub fn observations() -> Vec<Value> {
         }
     }).collect()
 }
-/// Writes `module` for the name of each module and leaves out the plan digest in the key of saved
-/// replies. Both are digests, whose letters alone move the Brotli size of a page. The module with
-/// that key is listed as `kept`, because its name changes with every plan format.
+/// Writes the same letters for the name of each module, and zeros for the plan digest in the key of
+/// saved replies. Both are digests, whose letters alone move the Brotli size of a page. The module
+/// with that key is listed as `kept`, because its name changes with every plan format.
 fn without_digests(site: &std::path::Path, files: &Value) -> Vec<Value> {
     let files = files.as_array().unwrap().iter();
     let files = files.map(|row| row["file"].as_str().unwrap());
@@ -48,11 +48,11 @@ fn without_digests(site: &std::path::Path, files: &Value) -> Vec<Value> {
         .map(|file| {
             let mut text = std::fs::read_to_string(site.join(file)).unwrap();
             for module in &modules {
-                text = text.replace(*module, "module");
+                text = text.replace(*module, &"module".repeat(8)[..module.len()]);
             }
             let digest = text.find(key).map(|at| at + key.len());
             if let Some(at) = digest {
-                text.replace_range(at..at + 12, "");
+                text.replace_range(at..at + 12, "000000000000");
             }
             let file = digest.map_or(file, |_| "regions/kept.js");
             json!({"file":file,"raw":text.len(),"brotli":super::script_brotli(&text)})
