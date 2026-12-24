@@ -2162,8 +2162,8 @@
         "wrong-pop-outlet"
       ],
       "infrastructure": false,
-      "find": "        let count = Int(dismissModal?.1 ?? 1)\n        for _ in 0..<max(1, count) { sink(outlet) }\n        return\n",
-      "replace": "        let count = Int(dismissModal?.1 ?? 1)\n        for _ in 0..<max(1, count) { sink(seed == \"wrong-pop-outlet\" ? outlet &+ 1 : outlet) }\n        return\n"
+      "find": "        for _ in 0..<max(1, count) { sink(outlet) }\n",
+      "replace": "        for _ in 0..<max(1, count) { sink(seed == \"wrong-pop-outlet\" ? outlet &+ 1 : outlet) }\n"
     },
     {
       "file": "ModalPresent.swift",
