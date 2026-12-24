@@ -105,6 +105,11 @@ impl SessionArchive {
             features.push(format!("{prefix}ibex-carrier"));
         }
 
+        let share = catalogue == "rust-share";
+        if share {
+            features.push("share-handler".into());
+        }
+
         let mut flags = super::session_readers(
             self.field_defaults,
             self.functions,
@@ -117,7 +122,7 @@ impl SessionArchive {
         if self.field_defaults {
             dir.push_str("-defaults");
         }
-        if self.field_defaults || self.functions {
+        if self.field_defaults || self.functions || share {
             flags.extend_from_slice(super::release_size_flags(target, self.development));
         }
         if self.live_reads {
