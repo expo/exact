@@ -899,6 +899,7 @@ fn build_android(
             .arg("--out")
             .arg(&apk)
             .args(["--profile", flavor, "--core"])
+            .envs(exact_android_tool::builder_java()?)
             .output()
             .map_err(|e| format!("Cannot start the Android builder: {e}"))?;
         if !built.status.success() {
