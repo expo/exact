@@ -58,14 +58,13 @@ private final class MapSurface: ExactNativeView, MKMapViewDelegate {
 
   func request(_ center: MapCenter, zoom: Double, bottom: CGFloat) {
     if requested?.0 != center || requested?.1 != zoom {
-      // A region echo may change the padding. It cannot undo a later pan
-      // or replace a camera move waiting for a visible viewport.
       let now = ProcessInfo.processInfo.systemUptime
       left.removeAll { now - $0.at > 1 }
-      let echo =
-        (last?.center == center && last?.zoom == zoom)
-        || left.contains { $0.region.center == center && $0.region.zoom == zoom }
-      if !pending || !echo {
+      let current = last?.center == center && last?.zoom == zoom
+      let echo = current || left.contains { $0.region.center == center && $0.region.zoom == zoom }
+      // New padding may carry the displayed region back with it. A camera-only
+      // return to that region cancels a move waiting for a visible viewport.
+      if !pending || !echo || (current && padding == bottom) {
         requested = (center, zoom)
         pending = !echo
       }
@@ -103,7 +102,7 @@ private final class MapSurface: ExactNativeView, MKMapViewDelegate {
     let visible = CGRect(
       x: safe.left, y: safe.top, width: bounds.width - safe.left - safe.right,
       height: height - bottom)
-    guard !visible.isEmpty else { return }
+    guard visible.size.width > 0, visible.size.height > 0 else { return }
     guard pending || viewport != visible || map.frame != bounds || appliedPadding != bottom else {
       return
     }

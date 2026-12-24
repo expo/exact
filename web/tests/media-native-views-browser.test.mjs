@@ -888,6 +888,8 @@ test('metro overlays update beneath a retained price button', async () => {
 test('the price card lifts both control corners and pads only the part of the safe area inside the map', async () => {
   await openUrl(`http://127.0.0.1:${server.port}/metro/?card`, 'window.metro?.pin');
   await evaluate(`const host = metro.container.getRootNode().host;
+    const spacer = document.createElement('div');
+    host.before(spacer);
     host.style.cssText = 'position:fixed;bottom:0;width:400px;height:300px';
     window.clearance = () => [metro.padding ?? 0, ...metro.corners.map(c =>
       host.getBoundingClientRect().bottom - c.getBoundingClientRect().bottom)];
@@ -897,14 +899,17 @@ test('the price card lifts both control corners and pads only the part of the sa
     await fixtureReady({ evaluate }, 'map clearance ' + px, `clearance().every(v => v === ${px})`);
     expect(await evaluate('metro.camera')).toEqual({center: [21, 11], zoom: 14});
   };
-  const resize = height => send('Emulation.setDeviceMetricsOverride',
-    {width: 800, height, deviceScaleFactor: 1, mobile: false});
+  const resize = (height, deviceScaleFactor = 1) => send('Emulation.setDeviceMetricsOverride',
+    {width: 800, height, deviceScaleFactor, mobile: false});
   try {
+    await resize(600, 1.25);
     await check(88);
     await send('Emulation.setSafeAreaInsetsOverride', {insets: {bottom: 34}});
     await check(122);
     await evaluate("host.style.bottom = '-1px'");
     await check(88);
+    await evaluate("host.style.bottom = '-0.25px'");
+    await check(122);
     await evaluate("host.style.bottom = '0px'");
     await check(122);
     await evaluate("host.style.bottom = '34px'");
@@ -913,10 +918,14 @@ test('the price card lifts both control corners and pads only the part of the sa
     await check(105);
     // The bottom strip stays clipped while its parent scrolls and the window grows.
     await evaluate(`const clip = host.parentElement;
-      clip.style.cssText = 'position:fixed;top:300px;width:400px;height:240px;overflow:hidden';
+      clip.style.cssText = 'position:fixed;top:300px;width:400px;height:240px;overflow:hidden;overflow-anchor:none';
       host.style.position = 'relative'; host.style.bottom = ''; host.style.height = '300px'`);
     await check(122);
     await evaluate('clip.scrollTop = 17');
+    await check(105);
+    await evaluate("spacer.style.height = '17px'");
+    await check(122);
+    await evaluate("spacer.style.height = '0px'");
     await check(105);
     await resize(617);
     await check(88);

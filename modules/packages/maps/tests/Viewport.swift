@@ -110,20 +110,41 @@ import enum ExactModules.ModuleCallError
     check(0)
     precondition(abs(camera.centerCoordinate.longitude - panned.center.longitude) < 0.001)
 
+    func setBottomInset(_ inset: CGFloat) {
+      map.view.additionalSafeAreaInsets.bottom = inset
+      map.view.layoutSubtreeIfNeeded()
+    }
     // While the safe area covers the map, an echo can bring new padding
     // without replacing the move waiting for the next visible layout.
     let echo = regions.last!
-    map.view.additionalSafeAreaInsets.bottom = map.view.bounds.height
-    map.view.layoutSubtreeIfNeeded()
+    setBottomInset(map.view.bounds.height)
     try map.update(
       .init(
         center: MapCenter(latitude: 10, longitude: 75), zoom: 12,
         cameraPaddingBottom: nil))
     try map.update(.init(center: echo.center, zoom: echo.zoom, cameraPaddingBottom: 88))
-    map.view.additionalSafeAreaInsets.bottom = 0
-    map.view.layoutSubtreeIfNeeded()
+    setBottomInset(0)
     precondition(abs(camera.centerCoordinate.longitude - 75) < 0.001)
     precondition(abs(regions.last!.zoom - 12) < 0.001 && camera.safeAreaInsets.bottom == 88)
+
+    // A camera-only update back to the displayed region cancels a queued move.
+    let current = regions.last!
+    setBottomInset(map.view.bounds.height)
+    let moveEast = MapInstance.Props(
+      center: MapCenter(latitude: 10, longitude: 90), zoom: 13, cameraPaddingBottom: 88)
+    try map.update(moveEast)
+    try map.update(.init(center: current.center, zoom: current.zoom, cameraPaddingBottom: 88))
+    setBottomInset(0)
+    precondition(abs(camera.centerCoordinate.longitude - 75) < 0.001)
+    precondition(abs(regions.last!.zoom - 12) < 0.001)
+
+    // Insets can exceed the view's height while its container collapses.
+    setBottomInset(map.view.bounds.height + 10)
+    try map.update(moveEast)
+    precondition(abs(camera.centerCoordinate.longitude - 75) < 0.001)
+    setBottomInset(0)
+    precondition(abs(camera.centerCoordinate.longitude - 90) < 0.001)
+    precondition(abs(regions.last!.zoom - 13) < 0.001)
 
     window.contentView = nil
     map.destroy()
