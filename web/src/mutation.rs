@@ -1,4 +1,5 @@
 //! Transactional mutation lowering, compared with the runner (LLP 1172.011 E10).
+use crate::bindings::{custom_step, data_attr_step};
 use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
 use crate::plan::Plan;
@@ -1017,12 +1018,8 @@ pub(crate) fn script(
         routes.push_str(&runtime);
         inert = format!("if(!row.split){{{inert}}}");
     }
-    row_hooks
-        .attrs
-        .insert_str(0, crate::bindings::data_attr_step(plan));
-    row_hooks
-        .attrs
-        .insert_str(0, crate::bindings::custom_step(plan));
+    row_hooks.attrs.insert_str(0, data_attr_step(plan));
+    row_hooks.attrs.insert_str(0, custom_step(plan));
     row_hooks.attrs.insert_str(0, guard);
     if census.sdui_document {
         row_hooks
@@ -1201,20 +1198,7 @@ pub(crate) fn script(
                 crate::projection::nodes::scoped_ids(plan),
             ),
         )?;
-        if census.list_windows.recycle && crate::expr::Helper::Custom.needed(plan) {
-            windows.after(
-                "function windowReuse(node,row){",
-                if census.sdui_document {
-                    "node._x3st=node._customAttrs=node._row=null;"
-                } else {
-                    "node._customAttrs=node._row=null;"
-                },
-            )?;
-            windows.after(
-                "const value=attrs[name];",
-                crate::bindings::custom_step(plan),
-            )?;
-        }
+        crate::list_window::recycle_styles(&mut windows, plan, census)?;
         js.push_str(&windows);
     } else if kinds.contains(&E::Intersect) {
         js.push_str(include_str!("list-window-intersection.js"));

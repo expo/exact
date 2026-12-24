@@ -18,7 +18,8 @@
 //!   are left for the kernel, which reads them.
 //! - A component's argument, a `fn`'s result and a `derive`'s value that is
 //!   one `var()` naming a token is that token, as a row reads it once the
-//!   component is expanded or the call made. Any other argument is
+//!   component is expanded or the call made. A prop published as a CSS
+//!   custom property keeps the original text. Any other argument is
 //!   left as written, since it may be text; where it reaches a style row, a
 //!   `var()` in it naming no token is refused there ([`carried`]).
 
@@ -28,6 +29,7 @@ use crate::{tags, LowerError};
 use contract_syntax::{Attr, DesignSource, Expr, File, Node, Span, TemplatePart, ThemeDecl};
 use contract_types::Checked;
 use exact_forma as forma;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The tokens an app declares, as a `var()` may name them.
 #[derive(Debug, Clone, Default)]
@@ -166,11 +168,12 @@ pub fn rewrite(file: &mut File, tokens: &Tokens) -> Rewritten {
     for f in &mut file.fns {
         value(&mut f.body, tokens, Mode::Whole, &mut out, &mut refused);
     }
+    let published = published_inputs(file);
     for c in file.components.iter_mut().chain(file.members.as_mut()) {
         for d in &mut c.derives {
             value(&mut d.expr, tokens, Mode::Whole, &mut out, &mut refused);
         }
-        nodes(&mut c.view, tokens, &mut out);
+        nodes(&mut c.view, tokens, &mut out, &published);
     }
     out
 }
@@ -435,27 +438,46 @@ fn call_name(call: &str) -> &str {
     inner.split([',', ')']).next().unwrap_or_default().trim()
 }
 
-fn nodes(list: &mut [Node], tokens: &Tokens, out: &mut Rewritten) {
+type Published = BTreeMap<String, BTreeSet<String>>;
+
+fn published_inputs(file: &File) -> Published {
+    let mut inputs = Published::new();
+    for c in file.components.iter().chain(&file.members) {
+        for node in Node::walk(&c.view) {
+            let Node::Element { tag, attrs, .. } = node else {
+                continue;
+            };
+            for a in attrs
+                .iter()
+                .filter(|a| crate::dataset::custom(tag, &a.name))
+            {
+                contract_syntax::inline::routes::collect_expr_idents(
+                    &a.value,
+                    &mut BTreeSet::new(),
+                    inputs.entry(c.name.clone()).or_default(),
+                );
+            }
+        }
+    }
+    inputs
+}
+
+fn nodes(list: &mut [Node], tokens: &Tokens, out: &mut Rewritten, published: &Published) {
     for node in list {
         match node {
-            Node::Element {
-                attrs, children, ..
-            } => {
-                rows(attrs, tokens, out);
-                nodes(children, tokens, out);
-            }
-            Node::Use { args, children, .. } => {
-                for a in args.iter_mut() {
-                    let mut refused = None;
-                    value(&mut a.value, tokens, Mode::Whole, out, &mut refused);
-                }
-                nodes(children, tokens, out);
-            }
-            node => {
-                for list in node.child_lists_mut() {
-                    nodes(list, tokens, out);
+            Node::Element { attrs, .. } => rows(attrs, tokens, out),
+            Node::Use { name, args, .. } => {
+                let css = published.get(name);
+                for a in args {
+                    if !css.is_some_and(|names| names.contains(&a.name)) {
+                        value(&mut a.value, tokens, Mode::Whole, out, &mut None);
+                    }
                 }
             }
+            _ => {}
+        }
+        for list in node.child_lists_mut() {
+            nodes(list, tokens, out, published);
         }
     }
 }

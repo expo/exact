@@ -437,6 +437,36 @@ fn literal_custom_properties_need_no_manifest_words_or_script() {
 }
 
 #[test]
+fn a_component_argument_publishes_the_same_css_as_a_direct_declaration() {
+    let root = tempfile::tempdir().unwrap();
+    let request = prepare(
+        root.path(),
+        &data_manifest(&[], false),
+        r#"component App:
+  view:
+    column --direct="var(--ink)":
+      Badge(tint="var(--ink)")
+component Badge:
+  props:
+    tint: string
+  view:
+    box --badge=tint
+"#,
+        false,
+    );
+    std::fs::write(
+        request.app.join("app.forma"),
+        "forma t\n\ntheme\n  ink = #112233\n",
+    )
+    .unwrap();
+    let result = build(&request);
+    assert_eq!(result.exit_code, 0, "{result:?}");
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(html.contains("--direct:var(--ink);"), "{html}");
+    assert!(html.contains("--badge:var(--ink);"), "{html}");
+}
+
+#[test]
 fn absent_custom_property_needs_no_writer_beside_live_data() {
     let root = tempfile::tempdir().unwrap();
     let request = prepare(
@@ -640,6 +670,7 @@ component App:
               text `item ${i}` height=(i >= 0 ? 40 : 20) --b=i
 "#;
     let recycled = format!("{rows}      remote-surface testId=\"slot\":\n        text \"Slot\"\n");
+    let plain_row = recycled.replace("40 : 20) --b=i", "32 : 20)");
     let viewport = r#"type Viewport = {
   width: number,
   height: number,
@@ -670,6 +701,9 @@ component App:
     button "Show" press=reveal --window-top=(show ? `var(--exact-safe-area-inset-${edge}, 91px)` : "23px")
 "#;
     let fixed_edge = live_inset.replace("${edge}", "top");
+    let named_edge = live_inset
+        .replace(r#""top""#, r#""--exact-safe-area-inset-top""#)
+        .replace("var(--exact-safe-area-inset-", "VAR(");
     let values = r#"component App:
   state samples = ["DEEP", "hello!", "red!x", "red!important", "red;position:fixed", "a<b", "a}", "f(]", "a[", "/*", "'x", "green", "'ok!;'", "fn(!)", "a\\!"]
   state show = true
@@ -689,10 +723,12 @@ component App:
         ("surface-dev", &surface, true),
         ("recycle", rows, false),
         ("surface-recycle", &recycled, false),
+        ("surface-plain", &plain_row, false),
         ("range", RANGE, false),
         ("inset", inset, false),
         ("live-inset", live_inset, false),
         ("fixed-edge", &fixed_edge, false),
+        ("named-edge", &named_edge, false),
         ("values", &values, false),
         ("viewport", viewport, false),
     ] {
@@ -724,7 +760,7 @@ component App:
     ink = "red;position:fixed"
   view:
     column:
-      box testId="slider" width=200 --slider-progress=(progress > 0 ? some(`${progress}%`) : none) --ink=ink --ratio=1.25 data-tone=progress:
+      box testId="slider" width=(progress == 75 ? 240 : 200) --slider-progress=(progress > 0 ? some(`${progress}%`) : none) --ink=ink --ratio=1.25 data-tone=progress:
         box testId="fill" height=4
       button "Change" press=change
       button "Clear" press=clear

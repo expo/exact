@@ -438,17 +438,31 @@ fn migration_preserves_published_properties_in_slate() {
       box --2-axis=2
       text "Label" color="var(--ink)"
 "#;
-    for text in [source, "component App:\n  view:\n    box --2-axis=2\n"] {
-        assert_eq!(contract::migrate_source(text).unwrap(), text);
-    }
+    let after = contract::migrate_source(source).unwrap();
+    assert_eq!(after, source.replace("var(--ink)", "red"));
+    contract::compile(&after).unwrap();
+    assert_eq!(contract::migrate_source(&after).unwrap(), after);
+}
+
+#[test]
+fn migration_preserves_module_inputs_in_legacy_files() {
+    let source = r#"shape Note
+  id: string
+component App:
+  view:
+    map-view --2-axis="horizontal"
+"#;
+    let after = contract::migrate_source(source).unwrap();
+    assert!(
+        after.contains(r#"map-view --2-axis="horizontal""#),
+        "{after}"
+    );
 }
 
 #[test]
 fn migrate_scoped_properties_reaches_the_compiler_and_preserves_shadowing() {
     let app = App::new("scoped-css");
-    let before = r##"shape Note
-  id: string
-component App:
+    let before = r##"component App:
   state on = true
   view:
     column --ink="#112233" --gap="12px":
@@ -524,7 +538,8 @@ component App:
 #[test]
 fn scoped_properties_keep_source_trivia_and_unrelated_design_reads() {
     let before = "component App:\r\n  view:\r\n    column:\r\n      column:\r\n        --ink=\"red\" // keep the comment\r\n        text \"été\" color=\"var(--ink)\"\r\n      text \"outside\" color=\"var(--ink)\"\r\n";
-    assert_eq!(contract::migrate_source(before).unwrap(), before);
+    let after = contract::migrate_source(before).unwrap();
+    assert_eq!(after, before.replacen("var(--ink)", "red", 1));
     let legacy = format!("shape Note\r\n  id: string\r\n{before}");
     let after = contract::migrate_source(&legacy).unwrap();
     assert!(after.contains("// keep the comment\n"));

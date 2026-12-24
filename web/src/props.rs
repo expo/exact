@@ -641,12 +641,10 @@ pub(crate) fn dataset_attributes(
     value: &PropValue,
     custom: &mut String,
 ) -> Result<String, String> {
-    let data: std::collections::BTreeMap<String, String> = serde_json::from_str(
-        value
-            .as_str()
-            .ok_or("dataset needs a record of text values")?,
-    )
-    .map_err(|_| "dataset needs a record of text values")?;
+    let invalid = "dataset needs a record of text values";
+    let text = value.as_str().ok_or(invalid)?;
+    let data: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(text).map_err(|_| invalid)?;
     let mut out = String::new();
     for (word, value) in data {
         if contract_lower::part_colors::property(&word).is_some() {
@@ -665,8 +663,7 @@ pub(crate) fn dataset_attributes(
         if value.contains('\0') {
             return Err(format!("{name} needs text without NUL"));
         }
-        let escaped = super::escape(&value).replace('\r', "&#13;");
-        out.push_str(&format!(" {name}=\"{escaped}\""));
+        out.push_str(&html_attribute(&name, &value).replace('\r', "&#13;"));
     }
     Ok(out)
 }

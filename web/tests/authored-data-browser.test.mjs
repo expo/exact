@@ -624,7 +624,7 @@ for (const development of modes) test(`custom properties reach a linked styleshe
     style.setProperty('--ratio','2');
   }`);
   await evaluate("document.querySelector('button').click()");
-  expect(await read(evaluate)).toEqual(['75%', 150, 'blue', '', '2', '75']);
+  expect(await read(evaluate)).toEqual(['75%', 180, 'blue', '', '2', '75']);
   await evaluate("document.querySelectorAll('button')[1].click()");
   expect(await read(evaluate)).toEqual(['', 20, '', '', '2', '0']);
   expect(await evaluate("document.querySelector('[data-testid=slider]').style.getPropertyValue('--external')")).toBe('keep');
@@ -632,9 +632,9 @@ for (const development of modes) test(`custom properties reach a linked styleshe
     await evaluate("document.querySelector('button').click()");
     expect(await evaluate(`(() => {
       const node = document.querySelector('[data-testid=slider]');
-      document.body.sessionHost.setTokens({[node.dataset.site]:'width:160px;'}, document.body.exactInspector?.sites ?? []);
-      return [node.offsetWidth, getComputedStyle(node).getPropertyValue('--slider-progress')];
-    })()`)).toEqual([160, '75%']);
+      document.body.sessionHost.setTokens({[node.dataset.site]:'height:16px;'}, document.body.exactInspector?.sites ?? []);
+      return [node.offsetHeight, getComputedStyle(node).getPropertyValue('--slider-progress')];
+    })()`)).toEqual([16, '75%']);
   }
 });
 
@@ -669,7 +669,7 @@ test('a custom property alone selects the host inset', async () => {
   const {evaluate} = await propertyPage('inset', '[data-testid=pane]', {cold: true});
   const read = selector => `getComputedStyle(document.querySelector('${selector}')).getPropertyValue('--window-top').trim()`;
   expect(await evaluate(read('[data-testid=pane]'))).toBe('0px');
-  for (const fixture of ['fixed-edge', 'live-inset']) {
+  for (const fixture of ['fixed-edge', 'live-inset', 'named-edge']) {
     const live = await propertyPage(fixture, 'button');
     expect(await live.evaluate(read('button'))).toBe('23px');
     await live.evaluate("document.querySelector('button').click()");
@@ -765,7 +765,7 @@ for (const name of ['surface', 'surface-dev']) test(`${name} preserves static an
   expect(await clip()).toBe(path);
 });
 
-for (const name of ['recycle', 'surface-recycle']) test(`${name} drops custom properties owned by the previous row`, async () => {
+for (const name of ['recycle', 'surface-recycle', 'surface-plain']) test(`${name} drops custom properties owned by the previous row`, async () => {
   const page = await propertyPage(name, '[data-testid=list]');
   // The list installs its first window in an animation frame. Only later scrolls reuse rows.
   await page.evaluate('new Promise(requestAnimationFrame)');
@@ -775,6 +775,9 @@ for (const name of ['recycle', 'surface-recycle']) test(`${name} drops custom pr
     list.scrollTop=4300;
   }`);
   await fixtureReady(page, 'recycled rows', "[...firstRows].some(n=>n.isConnected && Number(n.textContent.slice(5)) >= 60)");
+  const next = name === 'surface-plain'
+    ? "n.style.height==='32px'"
+    : "n.style.getPropertyValue('--b')===n.textContent.slice(5)";
   expect(await page.evaluate(`[...firstRows].filter(n=>n.isConnected).every(n=>
-    !n.style.getPropertyValue('--a') && n.style.getPropertyValue('--b')===n.textContent.slice(5))`)).toBe(true);
+    !n.style.getPropertyValue('--a') && ${next})`)).toBe(true);
 });

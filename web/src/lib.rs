@@ -572,11 +572,12 @@ fn prepare_inner(
     let readers_plan = plan::Plan::new(&compiled);
     // A later action can select an inset expression absent from the opening markup.
     if expr::dataset::has_custom_properties(&readers_plan) {
-        for text in compiled
-            .strings
-            .iter()
-            .filter(|s| s.contains("--exact-") || s.contains("var("))
-        {
+        for text in compiled.strings.iter().filter(|s| {
+            s.contains("--exact-")
+                || s.as_bytes()
+                    .windows(4)
+                    .any(|w| w.eq_ignore_ascii_case(b"var("))
+        }) {
             // A template can split an inset name across strings. Never feed an
             // unbounded fragment to the recursive CSS reader.
             if !contract_lower::dataset::custom_value(text) {

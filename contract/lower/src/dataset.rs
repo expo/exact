@@ -154,7 +154,8 @@ pub fn word(name: &str) -> Option<&str> {
     name.strip_prefix("data-")
 }
 
-pub(crate) fn custom(tag: &str, name: &str) -> bool {
+/// A declaration on a built-in element, excluding registered style rows.
+pub fn custom(tag: &str, name: &str) -> bool {
     name.starts_with("--") && !crate::tags::style(name) && !crate::native::is_module_tag(tag)
 }
 

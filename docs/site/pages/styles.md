@@ -107,7 +107,7 @@ Put `#fill { width: var(--slider-progress, 0%) }` in `assets/slider.css` and add
 
 In a Contract style row, `var(--name)` still names a [design token](forma.md). Native hosts check the declaration and omit it from the plan.
 
-`contract migrate` preserves declarations in current-format Slate files. When converting older syntax to Slate, it inlines local CSS values in Contract styles where it can.
+`contract migrate` preserves declarations in current-format Slate files. In both current and older files it replaces local `var()` reads in Contract styles with the declared literals. It removes the declarations only when converting older syntax to Slate.
 
 ## States
 
