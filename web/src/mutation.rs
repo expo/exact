@@ -571,7 +571,9 @@ pub(crate) fn script(
         ""
     });
     let viewport_lists = crate::viewport_list::enabled(plan);
-    let mode_sheet = census.fragment.is_some() && !census.mode_css.is_empty() && !viewport_lists;
+    let mode_sheet = census.fragment.is_some()
+        && (!census.mode_css.is_empty() || crate::tint::enabled(plan))
+        && !viewport_lists;
     let ordered = root_only
         && plan.facts.fixed_buttons.get().is_none()
         && !mode_sheet

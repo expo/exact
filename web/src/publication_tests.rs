@@ -496,28 +496,42 @@ fn each_string_of_a_match_case_takes_one_test() {
 
 #[test]
 fn only_a_design_with_an_accent_writes_one() {
-    let (_temp, request) = crate::regressions_tests::fixture(
-        "component App\n  view\n    column accent-color=\"#224466\" color-scheme=\"dark\"\n      text \"Fill\" background-color=\"AccentColor\"\n",
+    let (_temp, mut request) = crate::regressions_tests::fixture(
+        "component App\n  state on = true\n  action flip\n    on = !on\n  view\n    column accent-color=\"#224466\" color-scheme=\"dark\"\n      button press=flip\n        text on ? \"On\" : \"Off\" background-color=\"AccentColor\"\n",
     );
-    let page = || {
-        let site = crate::prepare(&request).unwrap();
+    let page = |request: &crate::Build| {
+        let site = crate::prepare(request).unwrap();
         String::from_utf8(site.files["index.html"].clone()).unwrap()
     };
-    assert!(!page().contains("--exact-accent:"));
+    assert!(!page(&request).contains("--exact-accent:"));
     std::fs::write(
         request.app.join("app.forma"),
         "forma plain\ntheme\n  AccentColor = light-dark(#654321, #cba987)\n",
     )
     .unwrap();
-    let html = page();
+    let html = page(&request);
     for rule in [
         ":root{--exact-accent:light-dark(#654321ff, #cba987ff);--exact-linktext:var(--exact-accent);",
         "html,body{accent-color:var(--exact-accent)}",
+        "html{color-scheme:light dark}",
         "accent-color:#224466ff;--exact-accent:#224466ff;",
         "accent-color:var(--exact-accent,auto);",
     ] {
         assert!(html.contains(rule), "{rule}\n{html}");
     }
+    // A live fragment keeps its sheet, which no development edit can replace.
+    request.fragment = Some("host".into());
+    let html = page(&request);
+    for part in [
+        "<style data-exact-mode-sheet>",
+        ":scope{accent-color:var(--exact-accent)}",
+        "if(n!==modeSheet)",
+    ] {
+        assert!(html.contains(part), "{part}\n{html}");
+    }
+    let fragment = crate::tokens::Design::read_fragment(&request.app, "host").unwrap();
+    let refusal = fragment.prepare_token_edit("AccentColor", "#006400");
+    assert!(refusal.err().unwrap().contains("a fragment's accent"));
     let design = crate::tokens::Design::read(&request.app).unwrap();
     let edit = design.prepare_token_edit("AccentColor", "#006400").unwrap();
     let sheet = edit.table["edit_css"].as_str().unwrap();

@@ -453,19 +453,6 @@ pub(crate) fn leaf(
     tuples: &Tuples,
     census: &mut Census,
 ) -> Lowered<(Declaration, bool)> {
-    let (mut css, themed) = own_leaf(plan, b, value, tuples, census)?;
-    let id = StyleId::from_bit(b.id as u32).expect("validated style");
-    css.text.push_str(&crate::tint::beside(plan, id, &css.text));
-    Ok((css, themed))
-}
-
-fn own_leaf(
-    plan: &Plan,
-    b: &BindingsRow,
-    value: &Value,
-    tuples: &Tuples,
-    census: &mut Census,
-) -> Lowered<(Declaration, bool)> {
     let first_tuple = *tuples.first().expect("a style has a tuple");
     let (style, names) = read(plan, b, value, first_tuple)?;
     let id = StyleId::from_bit(b.id as u32).expect("validated style");
@@ -477,6 +464,7 @@ fn own_leaf(
     };
     census.local_insets |= plan.facts.local_insets.get();
     let Some(name) = names.first().filter(|_| tuples.len() > 1) else {
+        first.text += &crate::tint::beside(plan, id, &first.text);
         return Ok((first, !names.is_empty()));
     };
     let refuse = || {
@@ -501,8 +489,11 @@ fn own_leaf(
     }
     census.local_insets |= plan.facts.local_insets.get();
     if arms.iter().all(|(_, css)| *css == first.text) {
+        first.text += &crate::tint::beside(plan, id, &first.text);
         return Ok((first, true));
     }
+    // A variable that reads the accent in one mode cannot also define it.
+    let own_accent = !arms.iter().any(|(_, css)| css.contains("--exact-accent"));
     let token = token_index(plan, name).ok_or_else(refuse)?;
     let row = &plan.theme[token];
     let property = styles::css_name(id);
@@ -575,5 +566,8 @@ fn own_leaf(
         }
     }
     first.text = format!("{property}:var({var}{fallback});");
+    if own_accent {
+        first.text += &crate::tint::beside(plan, id, &first.text);
+    }
     Ok((first, true))
 }

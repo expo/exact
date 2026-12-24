@@ -192,7 +192,7 @@ fn sanitize_embed_body(
 pub(crate) fn fragment_document(
     root: &str,
     scheme: Option<&str>,
-    mode_css: &str,
+    keep_sheet: bool,
     layout_css: &str,
     page_html: &str,
 ) -> String {
@@ -200,7 +200,7 @@ pub(crate) fn fragment_document(
         .map(|s| format!(";color-scheme:{s}"))
         .unwrap_or_default();
     const SHEET: &str = " data-exact-mode-sheet";
-    let sheet = if mode_css.is_empty() { "" } else { SHEET };
+    let sheet = if keep_sheet { SHEET } else { "" };
     let style_body = crate::sanitize::escape_inline_style(&format!(
         "@scope (#{root}){{:scope{{font:1rem system-ui,sans-serif{scheme}}}{layout_css}}}"
     ));

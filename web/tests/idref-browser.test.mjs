@@ -574,59 +574,6 @@ component App:
   }
 }, 60000);
 
-test("a design's accent colours the controls, links and fills in its scheme and mode", async () => {
-  const design = `forma accent
-axes
-  brand = brown | green
-theme
-  AccentColor = light-dark(#654321, #cba987)
-  brand.tint = light-dark(#000080, #add8e6)
-    when brand=green: light-dark(#006400, #90ee90)
-`;
-  const parts = id => `
-        input type="checkbox" checked=on change=setOn aria-label="Check" testId="${id}-check"
-        text "Fill" background-color="AccentColor" color="AccentColorText" testId="${id}-fill"
-        link href="https://example.org" testId="${id}-link":
-          text "Link"`;
-  const source = `component App:
-  state on = true
-  action setOn(v: bool):
-    on = v
-  view:
-    column background-color="light-dark(#ffffff, #121212)":
-      column:${parts('page')}
-      column color-scheme="dark":${parts('dark')}
-      column -exact-mode="brand=green" accent-color="brand.tint":${parts('green')}
-      column accent-color="#ffdd00":${parts('own')}
-      column accent-color="auto":${parts('auto')}
-`;
-  const [white, black] = ['rgb(255, 255, 255)','rgb(0, 0, 0)'];
-  const brown = {light:'rgb(101, 67, 33)', dark:'rgb(203, 169, 135)'};
-  const green = {light:'rgb(0, 100, 0)', dark:'rgb(144, 238, 144)'};
-  const yellow = 'rgb(255, 221, 0)';
-  for (const mode of modes) for (const scheme of ['light','dark']) {
-    await open(accepted(await publish(mode, source, scheme, undefined, design)));
-    const read = id => evaluate(`(() => {
-      const style = part => getComputedStyle(document.querySelector('[data-testid=${id}-' + part + ']'));
-      // A canvas turns every colour space into the pixel that the page shows.
-      const paint = document.createElement('canvas').getContext('2d');
-      const pixel = value => {
-        paint.fillStyle = value;
-        paint.fillRect(0, 0, 1, 1);
-        return 'rgb(' + [...paint.getImageData(0, 0, 1, 1).data].slice(0, 3).join(', ') + ')';
-      };
-      const fill = style('fill');
-      return [style('check').accentColor, fill.backgroundColor, pixel(fill.color), style('link').color];
-    })()`);
-    const ink = scheme === 'light' ? white : black;
-    expect(await read('page'), `${mode} ${scheme}`).toEqual([brown[scheme], brown[scheme], ink, brown[scheme]]);
-    expect(await read('dark')).toEqual([brown.dark, brown.dark, black, brown.dark]);
-    expect(await read('green')).toEqual([green[scheme], green[scheme], ink, brown[scheme]]);
-    expect(await read('own')).toEqual([yellow, yellow, black, brown[scheme]]);
-    expect((await read('auto'))[0]).toBe('auto');
-  }
-}, 60000);
-
 test('a live width choice wraps at fit-content and expands at max-content', async () => {
   const source = `component App:
   state wrap = true
@@ -647,6 +594,81 @@ test('a live width choice wraps at fit-content and expands at max-content', asyn
   await click('flip');
   expect(await width()).toBe(120);
 });
+
+test("a design's accent colours the controls, links and fills in its scheme and mode", async () => {
+  const design = `forma accent
+axes
+  brand = brown | green
+theme
+  AccentColor = light-dark(#654321, #cba987)
+  brand.tint = #000080  scheme=fixed
+    when brand=green: #006400
+  brand.ink = #000080
+    when brand=green: AccentColorText
+`;
+  const parts = id => `
+        input type="checkbox" checked=on change=setOn aria-label="Check" testId="${id}-check"
+        text "Fill" background-color="AccentColor" color="AccentColorText" testId="${id}-fill"
+        link href="https://example.org" testId="${id}-link":
+          text "Link"`;
+  // The accent is the only pair of either page, so they follow the scheme because of it.
+  const source = `component App:
+  state on = true
+  action setOn(v: bool):
+    on = v
+  view:
+    column accent-color="#ffdd00" background-color="AccentColor" testId="root":
+      column accent-color="auto":${parts('auto')}
+      column accent-color="#00000080":${parts('clear')}
+      column -exact-mode=(on ? "brand=green" : "brand=brown") accent-color="brand.tint":${parts('green')}
+      column:${parts('root')}
+`;
+  const plain = `component App:
+  state on = true
+  action setOn(v: bool):
+    on = v
+  view:
+    column:
+      column:${parts('page')}
+      column color-scheme="dark":${parts('dark')}
+      column color-scheme="dark" accent-color=(on ? "inherit" : "#ffdd00"):${parts('again')}
+      column -exact-mode=(on ? "brand=green" : "brand=brown") accent-color="brand.ink":${parts('ink')}
+`;
+  const [white, black] = ['rgb(255, 255, 255)','rgb(0, 0, 0)'];
+  const brown = {light:'rgb(101, 67, 33)', dark:'rgb(203, 169, 135)'};
+  const [green, yellow] = ['rgb(0, 100, 0)','rgb(255, 221, 0)'];
+  const read = id => evaluate(`(() => {
+    const style = part => getComputedStyle(document.querySelector('[data-testid=${id}-' + part + ']'));
+    // A canvas turns every colour space into the pixel that the page shows.
+    const shown = color => {
+      const paint = document.createElement('canvas').getContext('2d');
+      paint.fillStyle = color;
+      paint.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = paint.getImageData(0, 0, 1, 1).data;
+      return a === 255 ? 'rgb(' + [r, g, b].join(', ') + ')' : 'translucent';
+    };
+    const check = style('check').accentColor;
+    return [check === 'auto' ? check : shown(check), style('fill').backgroundColor, shown(style('fill').color), style('link').color];
+  })()`);
+  for (const mode of modes) for (const scheme of ['light','dark']) {
+    await send('Emulation.setEmulatedMedia', {features:[{name:'prefers-color-scheme',value:scheme}]});
+    const ink = scheme === 'light' ? white : black;
+    await open(accepted(await publish(mode, plain, 'automatic', undefined, design)));
+    expect(await read('page'), `${mode} ${scheme}`).toEqual([brown[scheme], brown[scheme], ink, brown[scheme]]);
+    expect(await read('dark')).toEqual([brown.dark, brown.dark, black, brown.dark]);
+    expect(await read('again')).toEqual([brown.dark, brown.dark, black, brown.dark]);
+    // A variable cannot be defined by its own ink: the fill keeps the accent around it.
+    expect(await read('ink')).toEqual([ink, brown[scheme], ink, brown[scheme]]);
+    await open(accepted(await publish(mode, source, 'automatic', undefined, design)));
+    expect((await read('auto'))[0]).toBe('auto');
+    expect(await read('clear')).toEqual(['translucent','rgba(0, 0, 0, 0.5)', white, brown[scheme]]);
+    expect(await read('green')).toEqual([green, green, white, brown[scheme]]);
+    expect(await read('root')).toEqual([yellow, yellow, black, brown[scheme]]);
+    // The canvas behind a short page shows the root's accent and not the design's.
+    expect(await evaluate('getComputedStyle(document.body).backgroundColor')).toBe(yellow);
+  }
+  await send('Emulation.setEmulatedMedia', {features:[]});
+}, 60000);
 
 test('Tab returns to the first popover control only while the author opts in', async () => {
   const source = `component App:
