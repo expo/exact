@@ -308,7 +308,7 @@ component App:
     ios(&plan, app).unwrap();
 
     let media = local::media::PACKAGE_ID;
-    doc["packages"].as_array_mut().unwrap().push(media.into());
+    doc["packages"][1] = media.into();
     for grant in ["fs.read app:/tmp", "fs.write app:/tmp"] {
         doc["grants"].as_array_mut().unwrap().push(grant.into());
     }
