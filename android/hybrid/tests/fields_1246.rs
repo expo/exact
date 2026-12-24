@@ -1241,3 +1241,45 @@ fn caret_ink_tracks_the_composited_accent() {
     scene.apply(&session.take_and_acknowledge_delta().unwrap());
     assert_eq!(scene.nodes[&field].caret_color, Some(0xff000000));
 }
+
+#[cfg(exact_android_canvas)]
+#[test]
+fn android_product_recovers_invalid_text_ink_only_at_mount() {
+    use exact_core_link::ANDROID_STYLES;
+    use exact_core_plan::{bind_scalar_style, parse_scalar_open_with, Links, StyleUnit};
+    use exact_plan::{ActionsId, Value};
+
+    const PRODUCT: Links = Links {
+        styles: Some(&StyleUnit {
+            parse: parse_scalar_open_with::<true>,
+            bind: Some(bind_scalar_style),
+            ..*ANDROID_STYLES.styles.unwrap()
+        }),
+        ..ANDROID_STYLES
+    };
+    let plan = contract::compile(
+        r#"component App:
+  state ink = "bad-ink"
+  action set(next: string):
+    ink = next
+  view:
+    text "Hello" color=ink
+"#,
+    )
+    .unwrap();
+    let mut session =
+        exact_core_plan::boot_selected(&plan, 1, Default::default(), "/", 0., PRODUCT).unwrap();
+    assert_eq!(session.journal().len(), 1);
+    assert!(session.journal()[0].contains("using inherited ink"));
+    session
+        .action(ActionsId(0), &[Value::str("#123456")])
+        .unwrap();
+    assert!(session
+        .action(ActionsId(0), &[Value::str("bad-ink")])
+        .is_err());
+    assert_eq!(
+        session.reader().node_at(0).unwrap().layout.unwrap().color,
+        0x123456ff
+    );
+    assert_eq!(session.journal().len(), 1);
+}
