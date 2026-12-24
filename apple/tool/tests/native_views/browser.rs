@@ -181,6 +181,7 @@ fn ios_browser_delegate_replies_and_cancellation() -> exact_apple_tool::Result<(
 #[ignore = "builds the AppKit provider and drives two private WebKit pages"]
 fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
     use exact_apple_tool::run_swift;
+    use exact_module_schema::{local::webview, Target};
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     let package = super::repo_root().join("modules/packages/webview");
@@ -204,10 +205,7 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
     };
     let packages = local::macos(&plan, &app)?;
     assert!(packages.views && packages.selected());
-    let receipt = local::inspect(&app, &plan, exact_module_schema::Target::Macos)?;
-    assert!(receipt
-        .implementations
-        .contains_key("@exact/webview/swift/BrowserProvider.swift"));
+    let receipt = local::inspect(&app, &plan, Target::Macos)?;
     plan.modules[0].request = plan.views[0].tag;
     assert!(local::macos(&plan, &app).is_err());
     packages.attach(&ctx, &mut vec![])?;
@@ -225,13 +223,15 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
         "-lExactModules",
         out.join("ExactWebviewBindings.swift").to_str().unwrap(),
     ]);
-    let schema = exact_module_schema::local::webview::schema();
+    let schema = webview::schema();
     for source in schema
-        .slice("browser")
+        .slice(webview::BROWSER)
         .unwrap()
-        .adapter_sources(exact_module_schema::Target::Macos)
+        .adapter_sources(Target::Macos)
         .unwrap()
     {
+        let key = format!("{}/{source}", webview::PACKAGE_ID);
+        assert!(receipt.implementations.contains_key(&key), "{key}");
         args.push(package.join(source).display().to_string());
     }
     args.extend(strings(&[
