@@ -17,8 +17,15 @@ fn repository() -> App {
         ("modules/barcode/rust/lib.rs", "mod digits;"),
         ("modules/barcode/rust/digits.rs", ""),
         ("modules/barcode/rust/vendor/bars/Cargo.toml", ""),
-        ("modules/barcode/rust/vendor/bars/src/lib.rs", ""),
-        ("modules/barcode/rust/vendor/bars/.cargo-checksum.json", ""),
+        (
+            "modules/barcode/rust/vendor/bars/src/lib.rs",
+            r#"const WORD: &str = include_str!(".word");"#,
+        ),
+        ("modules/barcode/rust/vendor/bars/src/.word", "17"),
+        (
+            "modules/barcode/rust/vendor/bars/.cargo-checksum.json",
+            r#"{"files":{}}"#,
+        ),
         (
             ".cargo/config.toml",
             "include = [\"../../../settings/ios.toml\"]",
@@ -113,6 +120,7 @@ fn a_release_covers_the_rust_provider_and_the_crates_it_reaches() {
         "apps/shop/modules/barcode/rust/digits.rs",
         "apps/shop/modules/barcode/rust/Cargo.lock",
         "apps/shop/modules/barcode/rust/vendor/bars/src/lib.rs",
+        "apps/shop/modules/barcode/rust/vendor/bars/src/.word",
         "apps/shop/modules/barcode/rust/vendor/bars/.cargo-checksum.json",
         "apps/shop/.cargo/config.toml",
         "apps/shop/rust-toolchain.toml",
@@ -175,12 +183,18 @@ fn a_release_covers_what_a_build_script_can_read() {
         let named = named(&reader).unwrap();
         assert_eq!(named.contains(&reader.join(file)), checked, "{file}");
     }
-    // Any new file counts in the folders of this crate, and only there.
+    // A build script or a vendored crate can read any file under its root.
     let reader = reader.canonicalize().unwrap();
     let inputs = inputs(repository.0.join(PROVIDER).parent().unwrap()).unwrap();
     let mut folders = inputs.iter().filter(|path| path.is_dir()).peekable();
     assert!(folders.peek().is_some());
-    assert!(folders.all(|folder| folder.starts_with(&reader)));
+    let vendor = repository
+        .0
+        .join(PROVIDER)
+        .join("vendor/bars")
+        .canonicalize()
+        .unwrap();
+    assert!(folders.all(|folder| folder.starts_with(&reader) || folder.starts_with(&vendor)));
 }
 
 #[test]

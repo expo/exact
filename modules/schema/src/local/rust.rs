@@ -288,22 +288,17 @@ fn workspace(dir: &Path, manifest: &Table) -> Result<(PathBuf, Table), String> {
 }
 
 fn inherits(value: &Toml) -> bool {
-    match value {
-        Toml::Table(table) => {
-            table.get("workspace").and_then(Toml::as_bool) == Some(true)
-                || table.values().any(inherits)
-        }
-        _ => false,
-    }
+    value.as_table().is_some_and(|table| {
+        table.get("workspace").and_then(Toml::as_bool) == Some(true) || table.values().any(inherits)
+    })
 }
 
 /// Whether a walk leaves out `path`, which is `depth` folders below its start.
 type Skip = fn(path: &Path, name: &str, depth: u8) -> bool;
 
-/// What is not the provider's in its own folder, where it can also keep crates. Cargo compares
-/// every file of a vendored crate, hidden ones too, with the checksums beside its manifest.
+/// Files outside vendored crates that the provider leaves out of its release.
 fn foreign(_: &Path, name: &str, depth: u8) -> bool {
-    (name.starts_with('.') && !matches!(name, ".cargo" | ".cargo-checksum.json"))
+    (name.starts_with('.') && name != ".cargo")
         || matches!((depth, name), (0, "target" | "Cargo.lock"))
 }
 
@@ -353,7 +348,12 @@ fn tree(dir: &Path, files: &mut BTreeSet<PathBuf>, depth: u8, skip: Skip) -> Res
         if info.is_file() {
             files.insert(path);
         } else if info.is_dir() {
-            tree(&path, files, depth + 1, skip)?;
+            // Cargo omits vendored inputs from the build record. The checksum list can be empty.
+            if path.join(".cargo-checksum.json").is_file() {
+                tree(&path, files, depth + 1, |_, _, _| false)?;
+            } else {
+                tree(&path, files, depth + 1, skip)?;
+            }
         }
     }
     Ok(())
