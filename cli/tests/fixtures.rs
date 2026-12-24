@@ -344,9 +344,17 @@ fn explain_answers_every_compiler_id_within_its_schema() {
 #[test]
 fn explain_refuses_an_unknown_id_and_names_the_nearest() {
     for (id, expected, nearest) in [
-        ("type-unknown-nam", "a diagnostic id", "type-unknown-name"),
-        ("cli.unknown-verbb", "a diagnostic id", "cli.unknown-verb"),
-        ("web.static-required", "web/REFERENCE.md#refusals", ""),
+        (
+            "type-unknown-nam",
+            "a diagnostic id",
+            Some("type-unknown-name"),
+        ),
+        (
+            "cli.unknown-verbb",
+            "a diagnostic id",
+            Some("cli.unknown-verb"),
+        ),
+        ("web.static-required", "web/REFERENCE.md#refusals", None),
     ] {
         let envelope = explain(id);
         assert_eq!(envelope.verdict, Verdict::Usage);
@@ -355,6 +363,10 @@ fn explain_refuses_an_unknown_id_and_names_the_nearest() {
         assert_eq!(finding["id"], "explain.unknown-id");
         let said = finding["expected"].as_str().unwrap();
         assert!(said.contains(expected), "{id}: {said}");
-        assert!(finding["fixes"].to_string().contains(nearest), "{finding}");
+        let fixes = finding["fixes"].to_string();
+        match nearest {
+            Some(guess) => assert!(fixes.contains(guess), "{finding}"),
+            None => assert!(!fixes.contains("Did you mean"), "{finding}"),
+        }
     }
 }

@@ -214,6 +214,7 @@ const NOT_DIAGNOSTICS: &[&str] = &[
     "button-context",
     "contract-cli",
     "forma-check",
+    "forma-dtcg",
     "module-schema",
     "padding-left",
     "padding-right",
@@ -270,9 +271,7 @@ fn entry(id: &str, fixture: Option<&Fixture>, messages: &BTreeSet<String>) -> St
             format!("{context}```contract\n{source}```\n\n```text\n{report}\n```")
         }
         None if messages.is_empty() => {
-            "The compiler writes this message for each program, so there is no fixed text to \
-             show here."
-                .into()
+            "This reference does not list the messages for this ID.".into()
         }
         None => {
             let messages: Vec<_> = messages.iter().map(String::as_str).collect();
@@ -295,8 +294,9 @@ fn page(fixtures: &[Fixture], messages: &messages::Messages) -> String {
          `contract/corpus/warnings.txt` and the compiler's source. An entry with an example \
          shows the first program for that ID and the report from compiling it or baking its \
          first frame. The report includes the line and column when available. An entry \
-         without an example lists the messages the compiler gives for that ID, with `…` in \
-         place of each value.\n\n\
+         without an example lists the messages this generator reads from the compiler's \
+         source, with `…` in place of each value; the list may be incomplete, and some \
+         entries list none.\n\n\
          Choose a section by ID prefix.\n\n",
     );
     for section in SECTIONS {
@@ -364,4 +364,91 @@ fn the_compiler_diagnostic_page_is_current() {
          give; regenerate it with \
          `EXACT_BLESS=1 cargo test -p contract --test all behavior::rejects::`"
     );
+    let check_message = |id: &str, expected: &str, forbidden: Option<&str>| {
+        let texts = messages
+            .get(id)
+            .unwrap_or_else(|| panic!("missing messages for `{id}`"));
+        assert!(
+            texts.iter().any(|text| text.contains(expected)),
+            "`{id}` missing `{expected}` in {texts:?}"
+        );
+        if let Some(forbidden) = forbidden {
+            assert!(
+                !texts.iter().any(|text| text.contains(forbidden)),
+                "`{id}` unexpectedly contains `{forbidden}` in {texts:?}"
+            );
+        }
+    };
+    check_message(
+        "share-file-target",
+        "cannot share files yet",
+        Some("cannot draw SVG"),
+    );
+    check_message(
+        "contract-members-twice",
+        "is already listed by the `members` line",
+        Some("lists this file"),
+    );
+    check_message(
+        "contract-members-owner",
+        "holds members of",
+        Some("lists this file"),
+    );
+    check_message(
+        "forma-axes",
+        "a design has at most … axes",
+        Some("`when` lines"),
+    );
+    check_message("manifest-unknown-key", "Remove unknown key", None);
+    check_message("manifest-unknown-key", "Replace unknown key", None);
+    check_message("manifest-value", "Use ….", None);
+    check_message("forma-resolve-batch", "one resolve names at most", None);
+    check_message(
+        "route-split-empty",
+        "`empty=` on split route `…` must name a component",
+        None,
+    );
+    assert!(
+        !messages["route-split-empty"].contains("split route `…`"),
+        "route-split-empty should not emit bare context string"
+    );
+    check_message(
+        "contract-package-unnamed",
+        "outside the app and its `package.json` has no `name`",
+        None,
+    );
+    check_message(
+        "contract-module-stream-unsupported",
+        "is not admitted from Contract",
+        Some("publishedValues"),
+    );
+    check_message(
+        "watch-calc",
+        "the watch driver draws boxes at plain lengths",
+        None,
+    );
+    check_message(
+        "snapshot-row",
+        "remove color-scheme; the widget follows the system's colour scheme",
+        None,
+    );
+    check_message(
+        "lower-resource-keep-method",
+        "without a read-only GraphQL query document",
+        None,
+    );
+    check_message(
+        "grant-device-missing",
+        "unless the app grants",
+        Some("answers only under one of"),
+    );
+    check_message("grant-missing", "answers only under one of", None);
+    check_message("snapshot-border", "`…`: use one border", None);
+    assert!(
+        !messages["snapshot-border"].contains(
+            "use one border for all four sides, with one width, one colour and a solid, dashed, dotted or none style"
+        ),
+        "snapshot-border should not include unprefixed fragment"
+    );
+    check_message("snapshot-color", "`…`: use an sRGB colour", None);
 }

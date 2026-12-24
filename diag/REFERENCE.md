@@ -780,7 +780,8 @@ Contract compiler check reported a warning. finding, warning; emitted by cli.
 ```text
 `exact check` reported a non-fatal compiler warning that does not block a Plan
 unless `--strict` is set. The message preserves the compiler's
-warning id and authored range.
+warning id and authored range. Explain the warning id in brackets, such as
+`[lower-level-without-heading]`, with `exact explain lower-level-without-heading`.
 
 Failing input:
   --- app.contract
