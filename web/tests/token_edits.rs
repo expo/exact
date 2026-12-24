@@ -437,8 +437,12 @@ fn resident_publications_select_optional_paint_helpers() {
     fs::write(app.path().join("app.json"), manifest).unwrap();
     let controls = "    button:\n      text \"Button\"\n";
     let shadow = "    text \"Shadow\" box-shadow=\"0px 2px 4px #555555\"\n";
-    let marker = "button_layout";
-    let mapping = r#""box-shadow""#;
+    // The publisher drops comments and unused branches from this helper.
+    let functions = include_str!("../src/host-edit-ranges.js")
+        .lines()
+        .filter(|line| line.starts_with("function "))
+        .map(|line| &line[..=line.find('(').unwrap()]);
+    assert!(functions.clone().next().is_some());
     for (name, element, layout, has_shadow) in [
         ("text", "    text \"Resident\"\n", false, false),
         ("button", controls, true, false),
@@ -449,43 +453,40 @@ fn resident_publications_select_optional_paint_helpers() {
             format!("component App:\n  view:\n{element}"),
         )
         .unwrap();
-        let development = app.path().join(format!("{name}-dev"));
-        let result = Design::read(app.path()).unwrap().publish(&development);
-        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        let html = fs::read_to_string(development.join("index.html")).unwrap();
-        assert_eq!(html.contains(marker), layout, "{name}: layout helper");
-        assert_eq!(
-            html.contains(mapping),
-            has_shadow,
-            "{name}: shadow CSS mapping"
-        );
-        let helper = include_str!("../src/host-edit-ranges.js");
-        assert_eq!(
-            html.matches(helper).count(),
-            1,
-            "{name}: resident edit helper"
-        );
-        let release = app.path().join(format!("{name}-release"));
-        let result = exact_static_web::build(&Build {
-            app: app.path().into(),
-            out: release.clone(),
-            development: false,
-            fragment: None,
-        });
-        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        let html = fs::read_to_string(release.join("index.html")).unwrap();
-        for piece in [
-            marker,
-            mapping,
-            "hostOwnsStyle",
-            "hostValidShift",
-            "data-exact-edit-sheet",
-        ] {
-            assert_eq!(
-                html.matches(piece).count(),
-                0,
-                "{name}: release contains {piece}"
-            );
+        for (mode, resident) in [("dev", true), ("release", false)] {
+            let out = app.path().join(format!("{name}-{mode}"));
+            let result = if resident {
+                Design::read(app.path()).unwrap().publish(&out)
+            } else {
+                exact_static_web::build(&Build {
+                    app: app.path().into(),
+                    out: out.clone(),
+                    development: false,
+                    fragment: None,
+                })
+            };
+            assert_eq!(result.exit_code, 0, "{name}-{mode}: {:?}", result.findings);
+            let html = fs::read_to_string(out.join("index.html")).unwrap();
+            for (piece, selected) in [
+                ("button_layout", layout),
+                (r#""box-shadow""#, has_shadow),
+                ("hostOwnsStyle", true),
+                ("hostValidShift", true),
+                ("data-exact-edit-sheet", true),
+            ] {
+                assert_eq!(
+                    html.contains(piece),
+                    resident && selected,
+                    "{name}-{mode}: {piece}"
+                );
+            }
+            for declaration in functions.clone().chain(["const hostShifts="]) {
+                assert_eq!(
+                    html.matches(declaration).count(),
+                    usize::from(resident),
+                    "{name}-{mode}: {declaration}"
+                );
+            }
         }
     }
 }

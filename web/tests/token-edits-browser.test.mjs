@@ -411,8 +411,9 @@ async function coldResource(coldEdit, mutateHost = html => html) {
 test('an edit before open releases the first turn’s request exactly once',async()=>{
   await coldResource(true);
   await coldResource(false);
-  const firstTurn="const opened=hostOpen(hostURL());\n      if(opened.Err)throw Error(opened.Err.fix);";
-  await expect(coldResource(true,html=>once(html,firstTurn,'prepared=view();commitView();')))
+  const omitOpen=html=>once(html,'const opened=hostOpen(hostURL());',
+    'prepared=view();commitView();const opened={Ok:hostURL()};');
+  await expect(coldResource(true,omitOpen))
     .rejects.toThrow('cold edit releases the first turn request');
 });
 
@@ -631,7 +632,7 @@ async function keepsGates(region) {
 test('an edit after a mode turn preserves native gates without touching child lists', async () => {
   await keepsGates();
   await checkEditedPage('mode-edit', async (evaluate, active) => {
-    expect(await evaluate("document.querySelector('[data-testid=surface]').style.paddingTop")).toBe('16px');
+    expect(await evaluate("getComputedStyle(document.querySelector('[data-testid=surface]')).paddingTop")).toBe('16px');
     if (active) {
       await evaluate("document.querySelector('[data-testid=flip]').click()");
       expect(await evaluate('document.body.dataset.exactMode')).toBe('density=roomy');
@@ -858,7 +859,7 @@ test('a viewport edit preserves keyless nodes and row identity', async () => {
         same:true,key:null,kept:true,rows:Array(size).fill('0.8')});
     });
     await checkEditedPage(fixture, async evaluate => {
-      expect(await evaluate(`[...document.querySelectorAll('[data-testid=viewport-row]')].map(n=>n.style.opacity)`))
+      expect(await evaluate(`[...document.querySelectorAll('[data-testid=viewport-row]')].map(n=>getComputedStyle(n).opacity)`))
         .toEqual(Array(size).fill('0.8'));
     });
   }
