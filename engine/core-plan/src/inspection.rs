@@ -73,7 +73,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     } else {
         Default::default()
     };
-    for (key, n) in catalog::section_counts(p) {
+    for (key, n) in p.section_counts() {
         // The publisher handles control looks in CSS, outside the session.
         if theme::skips_table(links, key) || DOCUMENT && key == "table.looks" {
             continue;
@@ -328,10 +328,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             record("regions.kept-unlinked", 1);
         }
         let columns = links.selected_columns::<SELECT>();
-        let region_styles = links.region_styles::<SELECT>().map(|(unit, read)| {
+        let region_styles = links.region_styles::<SELECT>().map(|(unit, read, column)| {
             let mut s = *unit;
             s.baked = s.baked.filter(|_| SELECT & MOUNTED_STYLE != 0);
-            (host, s, read)
+            (host, s, read, column)
         });
         if let Err(r) = links
             .region_shape::<SELECT>(p)
@@ -471,11 +471,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             emit("value.style.safe_area");
         }
         #[cfg(not(exact_core_no_std))]
-        // Android checks the angle on the node because only a painted leaf can move.
-        if rule.is_some()
-            && presentation::rotates(&b)
-            && rotations.is_none_or(|check| host != AndroidCanvas && !(check.binding)(p, &b, host))
-        {
+        // The angle and axis are checked together in each mount's scope.
+        if rule.is_some() && presentation::rotates(&b) && rotations.is_none() {
             emit(&format!("value.{key}"));
         }
         #[cfg(not(exact_core_no_std))]
@@ -608,9 +605,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     let paint = matches!(rule, Lower::Paint(_) | Lower::PlaceholderColour);
                     let edge_missing = SELECT & BOUND_STYLE != 0
                         && links.product.is_some_and(|product| {
-                            style.is_some_and(|p| {
-                                p.border_width_side().is_some() || p.border_style_side().is_some()
-                            }) && !product.bound_edges.contains(&b.id)
+                            style.is_some_and(P::paints_edge)
+                                && !product.bound_edges.contains(&b.id)
                         });
                     // The entry's own selection reads the guard, whatever binder its links name.
                     let unchecked_environment = style.zip(styles).filter(|(prop, unit)| {
@@ -679,7 +675,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         && (style.is_some_and(|prop| {
                             closed || crate::computed::open_style_supported(prop)
                         }) || paint_ready)
-                        && styles.is_some_and(|unit| unit.prepare(p, &b, paint, None).is_some());
+                        && styles.is_some_and(|unit| {
+                            unit.prepare(p, &b, paint, None, links.style_column)
+                                .is_some()
+                        });
                     has_computed |= c.computed;
                     if c.computed && block {
                         has_block = true;
@@ -955,6 +954,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             if sound && (host != UIKit || !native_tables::foreground_audio(p, &n)) {
                 a.count_str("node.Audio", 1, true);
+            }
+            // The linker checks player options before it emits a product.
+            #[cfg(not(exact_core_product))]
+            if !sound && SELECT & CARRIED != 0 {
+                native_tables::check_video(p, node_id, host, &mut a, &mut site);
             }
             if !preview && !matches!(host, UIKit | AppKit | AndroidCanvas) {
                 for id in n.bindings.iter() {

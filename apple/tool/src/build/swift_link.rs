@@ -221,6 +221,7 @@ pub(super) fn select_opt_in_hosts(
         reject_if!(canvas && used => crate::admit::canvas_conflict(name).into());
         Ok(!canvas && (resident || used))
     };
+    let material = own.is_stamp_device() || link::plan_uses_material(plan);
     let video = host(link::plan_uses_video(plan), "<video>")?;
     let controls = video && (resident || link::plan_uses_video_controls(plan));
     sources.swift(own.config.audio, "video/Audio");
@@ -237,12 +238,13 @@ pub(super) fn select_opt_in_hosts(
         native_views: own.packages.views,
         hatches: own.packages.has_hatches(),
         select_control: selection::select_control(plan, canvas, reloadable),
+        live_options: reloadable || exact_core_plan::select_mounts(plan).next().is_some(),
         slider: selection::slider(plan, canvas, reloadable),
         switch_control: selection::switch_control(plan, canvas, reloadable),
         file_picker: selection::file_picker(plan, canvas, reloadable),
         date_picker: selection::DatePickers::select(plan, canvas, reloadable),
         radio_segments: reloadable || selection::radio_segments(plan),
-        material: host(link::plan_uses_material(plan), "native glass/materials")?,
+        material: host(material, "native glass/materials")?,
         uses_transform: selection::uses_box_transforms(plan),
         ..Default::default()
     };
@@ -824,6 +826,7 @@ pub fn compile_macos_release(
     unsigned: bool,
     work: &Path,
     mut args: Vec<String>,
+    package_links: &[String],
 ) -> Result<Vec<String>> {
     let app_swift = has_app_swift(packages, has_launch_parts);
     let obj_dir = work.join("obj");
@@ -832,6 +835,12 @@ pub fn compile_macos_release(
     }
     fs::create_dir_all(&obj_dir)?;
     let object = obj_dir.join("host_swift.o");
+    // The separate object build must resolve each provider's imported SDKs.
+    for pair in package_links.windows(2) {
+        if matches!(pair[0].as_str(), "-I" | "-F" | "-Xcc") {
+            args.extend_from_slice(pair);
+        }
+    }
     args.extend(macos_release_swift_flags(app_swift));
     args.extend(["-o".into(), object.display().to_string()]);
     run_swift(&args, work)?;
@@ -1140,6 +1149,7 @@ fn link_and_finalize(
         };
     }
     check_hosts! {
+        ctx.manifest.json.get("share_target").is_some(), "share_target", "Inbox.swift and Receive.swift" => ["ShareInbox", "receiveSharedText"];
         ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap", "UIUpdateLink"];
         hooks.select_control, "<select>", "Select.swift" => ["SceneSelect"];
         hooks.slider, "a range control", "Slider.swift" => ["SceneSlider"];
@@ -1208,6 +1218,9 @@ fn link_and_finalize(
     let plist = ctx
         .own
         .named(exact_apple_stamp::plist::render_info_plist(&opts));
+    if !entitlements.application_groups.is_empty() {
+        share_target::package(ctx, &opts, &entitlements)?;
+    }
     let product = publication::finalize_bundle(
         ctx.out,
         ctx.bundle.to_path_buf(),
@@ -1261,7 +1274,8 @@ pub(super) fn entitle_simulator(
 ) -> Result<SimulatorEntitlements> {
     if simulator
         && (!entitlements.keychain_access_groups.is_empty()
-            || !entitlements.associated_domains.is_empty())
+            || !entitlements.associated_domains.is_empty()
+            || !entitlements.application_groups.is_empty())
     {
         account_origin::entitle(args, bundle, entitlements)?;
         let dir = bundle
