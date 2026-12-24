@@ -828,7 +828,10 @@ pub(super) fn push_host_style_schema(plan: &Plan, js: &mut String) {
         }
     }
     js.push_str("const hostStyleSchema={");
-    for (idx, (id, val, css)) in entries.iter().enumerate() {
+    let published = entries
+        .iter()
+        .filter(|(id, ..)| *id != WritingMode || bound.has(*id));
+    for (idx, (id, val, css)) in published.enumerate() {
         let name = id.name();
         let sep = if idx > 0 { "," } else { "" };
         let ok = match *id {
