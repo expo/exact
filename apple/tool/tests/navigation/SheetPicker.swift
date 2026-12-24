@@ -52,6 +52,28 @@ extension NavigationChecks {
       guard await waitUntil({ ready(root) && root?.presentedViewController == nil }) else {
         return check(false, "full-screen route did not close")
       }
+      // The native bar covers the header whose button it draws.
+      for (opener, label, reply) in [
+        ("Expand bar", "Cancel", "cancelled"), ("Open pane", "Done", "96 px"),
+      ] {
+        press(opener)
+        guard await waitUntil({ ready(root?.presentedViewController) }),
+          let nav = root?.presentedViewController as? UINavigationController,
+          let item = nav.topViewController?.navigationItem.rightBarButtonItem
+        else { return check(false, "\(opener): missing native bar button") }
+        item.primaryAction?.performWithSender(nil, target: nil)
+        guard await waitUntil({ ready(nav.presentedViewController) || shows("Picker refused") }),
+          let picker = nav.presentedViewController, let answer = control(label, in: picker.view)
+        else { return check(false, "\(opener): bar button refused=\(shows("Picker refused"))") }
+        answer.sendActions(for: .touchUpInside)
+        guard
+          await waitUntil({ ready(nav) && nav.presentedViewController == nil && shows(reply) })
+        else { return check(false, "\(opener): bar button lost the reply") }
+        press("Return")
+        guard await waitUntil({ ready(root) && root?.presentedViewController == nil }) else {
+          return check(false, "\(opener): route did not close")
+        }
+      }
       guard await toggleBanner("Banner", on: root, open: true) else {
         return check(false, "missing banner")
       }
