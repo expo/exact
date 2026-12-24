@@ -2101,7 +2101,9 @@ registration result, remove the requirement, keep the app grant and call
 
 Local reminders need no push grant. On iOS and macOS, use `scheduleLocal`
 with `notifications.deliver` or request authorization directly from
-`UNUserNotificationCenter` in your provider. On Android, declare
+`UNUserNotificationCenter` in your provider. On Linux, use `scheduleLocal`
+with the same grant in an app that meets its
+[Linux requirements](PACKAGES.md#exactnotifications). On Android, declare
 `android.permission.POST_NOTIFICATIONS` in the module's
 `android/AndroidManifest.xml`, approve it in the app's `android.permissions`
 and request it from a foreground `present` operation.
