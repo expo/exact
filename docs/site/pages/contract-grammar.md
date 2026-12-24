@@ -1412,8 +1412,8 @@ Native hosts always supply `none` for `relatedTarget` and refuse reads of `withi
 | `longpress` | Any element | | | All five. iOS needs a matching `gesture`. |
 | `swipeleft`, `swiperight` | Any element | | | All five. iOS needs a matching `gesture`. |
 | `wheel` | Any element | | `WheelEvent` | Web, macOS |
-| `pan` | Any element | `dx: number`, `dy: number` | | Web, iOS, macOS |
-| `pancancel` | An element with `pan` | | | Web, iOS, macOS |
+| `pan` | Any element | `dx: number`, `dy: number` | | Web, iOS, macOS, Android. Android refuses it beside `gesture`, `reorderFor`, `heightDragFor` or `transformDragFor`. |
+| `pancancel` | An element with `pan` | | | Web, iOS, macOS, Android |
 | `panrelease` | Any element | `vx: number`, `vy: number` | | All five. iOS needs `pan` too. |
 
 On the web, `characterRange` says which character of a `text` the pointer is on:
@@ -1438,11 +1438,11 @@ These events end a drag that resizes or moves an element:
 | Event | Values | Hosts |
 | --- | --- | --- |
 | `heightrelease` | `height: number`, `velocity: number` | All five, with `heightDragFor` |
-| `detentrelease` | `target: number`, `velocity: number` | All five. iOS needs a matching `gesture` (`detents(translate, …)`); Linux needs a `border-box` `view` with a numeric `height`. |
+| `detentrelease` | `target: number`, `velocity: number` | All five. iOS needs a matching `gesture` (`detents(translate, …)`); Linux needs `gesture="detents(translate, …, scroll=handoff)"` on a container. |
 | `transformgeometry` | `bw: number`, `bh: number`, `pw: number`, `ph: number` (the size of the box and its parent) | All five. Use it with `transformrelease`. iOS needs `transformDragFor`. |
 | `transformrelease` | `x`, `y`, `scale`, `vx`, `vy`, `vscale`, all `number` | The same as `transformgeometry` |
 
-`heightDragFor` needs a target whose `height` is a number in state on the web, and a box with a numeric height on Linux.
+`heightDragFor` needs a target whose `height` is a number in state on the web, and a `border-box` container with a numeric `height` on Linux.
 
 ### Scrolling and layout
 
@@ -1618,7 +1618,7 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler. The web also accepts it on `beforeunload`. |
+| `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeunload`. |
 | `stopPropagation()` | Keeps the event from the elements around this one. | Web, iOS and macOS on `keydown` and `keycapture`. Web also on `keyup`, `press`, `contextmenu` and pointer events. |
 
 ### Scrolling
