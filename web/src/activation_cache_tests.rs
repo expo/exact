@@ -101,16 +101,27 @@ fn seeded_activation_cache_tx_split_constant_derives_matches_uncached() {
     let mut p2 = Plan::new(&compiled);
     p1.facts.tx_constant_derives = ConstantDerives::new(BTreeMap::from([(0u32, "[1]".into())]));
     p2.facts.tx_constant_derives = ConstantDerives::new(BTreeMap::from([(0u32, "[2]".into())]));
-    let (page, census) = (Page::default(), Census::default());
+    let (mut page, mut census) = (Page::default(), Census::default());
     assert_ne!(
-        ActivationCache::key(&p1, &page, &census),
-        ActivationCache::key(&p2, &page, &census),
+        ActivationCache::key(&p1, &mut page, &mut census),
+        ActivationCache::key(&p2, &mut page, &mut census),
         "different folded constant derives must never share an ActivationCache entry"
     );
 }
 
+const DESIGN: &str = "forma pins
+
+axes
+  density = compact | roomy
+
+theme
+  ink = #112233 scheme=fixed
+    when density=roomy: #aabbcc
+";
+
 fn publish(source: &str, development: bool, threads: usize, cached: bool) -> (Prepared, Census) {
     let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    std::fs::write(request.app.join("app.forma"), DESIGN).unwrap();
     request.development = development;
     let mut census = Census::default();
     let work = std::rc::Rc::get_mut(&mut census.publication_work).unwrap();
@@ -207,6 +218,19 @@ fn a_page_with_a_shared_script_keeps_its_own_rules() {
             "[data-exact-height-handle]",
         ),
         (
+            "ink order",
+            two_pages(
+                r#"column color="ink"
+  button "Pin" press=flip
+  column -exact-mode=(on ? "density=roomy" : "density=compact")
+    text "Pinned""#,
+                "",
+                "",
+            ),
+            "other",
+            "data-exact-layers",
+        ),
+        (
             "shadow",
             two_pages(
                 "",
@@ -254,7 +278,7 @@ fn development_pages_share_a_script() {
 fn a_failed_script_wakes_the_waiting_workers() {
     let compiled = contract::compile(&guide(1)).unwrap();
     let plan = Plan::new(&compiled);
-    let key = ActivationCache::key(&plan, &Page::default(), &Census::default());
+    let key = ActivationCache::key(&plan, &mut Page::default(), &mut Census::default());
     for panics in [false, true] {
         let cache = Arc::new(SharedActivationCache::default());
         let claim = cache.output(key.clone()).err().unwrap();
@@ -264,7 +288,10 @@ fn a_failed_script_wakes_the_waiting_workers() {
             let claimed = shared.output(wanted).is_err();
             done.send(claimed).unwrap();
         });
+        let limit = std::time::Duration::from_secs(20);
+        let start = std::time::Instant::now();
         while cache.lock().waiting == 0 {
+            assert!(start.elapsed() < limit, "the second worker never waited");
             std::thread::yield_now();
         }
         let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -272,7 +299,6 @@ fn a_failed_script_wakes_the_waiting_workers() {
             assert!(!panics, "the script fails");
         }));
         assert_eq!(failed.is_err(), panics);
-        let limit = std::time::Duration::from_secs(20);
         assert_eq!(waited.recv_timeout(limit), Ok(true), "panics: {panics}");
     }
 }

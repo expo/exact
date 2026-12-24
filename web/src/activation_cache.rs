@@ -29,7 +29,12 @@ pub(crate) struct ActivationInput {
     viewport_bake_keys: Vec<(u32, bool)>,
     tx_constant_derives_hash: [u8; 32],
     mounted_shadows: BTreeSet<usize>,
+    inline_ground: Option<u32>,
     flags: [bool; 22],
+    /// What the page and earlier pages selected. The output holds the same flags after the
+    /// script, so a page takes it only when it starts from the same ones.
+    script_flags: ScriptFlags<bool>,
+    selections: [bool; 11],
 }
 
 /// Complete output written by `resource::script` onto `Page` and `Census`.
@@ -198,7 +203,7 @@ impl ActivationCache {
             && plan.facts.cold_region.is_none()
     }
 
-    pub(crate) fn key(plan: &Plan, page: &Page, census: &Census) -> ActivationInput {
+    pub(crate) fn key(plan: &Plan, page: &mut Page, census: &mut Census) -> ActivationInput {
         ActivationInput {
             route_arms: plan.facts.route_arms.clone(),
             cold: page.cold,
@@ -214,6 +219,9 @@ impl ActivationCache {
                 .collect(),
             tx_constant_derives_hash: plan.facts.tx_constant_derives.hash(),
             mounted_shadows: census.mounted_shadows.clone(),
+            inline_ground: census.inline_ground.map(|site| site.0),
+            script_flags: script_flags(&plan.facts).map(Cell::get),
+            selections: selections(page, census).map(|flag| *flag),
             flags: [
                 census.pattern_cover,
                 plan.facts.variable_address,
