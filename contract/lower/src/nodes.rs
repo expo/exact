@@ -311,6 +311,18 @@ impl Lowerer<'_> {
         let in_text = matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"));
         let vertical =
             shorthands::check_writing_mode(expanded, tag == "text" && !in_text && !in_svg)?;
+        if vertical.is_some() {
+            shorthands::check_vertical_spacing(expanded)?;
+            // A class choice can already have split logical pairs into physical sides.
+            if let Some(class) = attrs.iter().find(|a| a.name == "class") {
+                let tree = contract_syntax::class::fold_expr(&class.value);
+                for (name, _) in contract_syntax::class::style_names(&tree) {
+                    if let Some(rows) = self.styles.get(name) {
+                        shorthands::check_vertical_spacing(rows)?;
+                    }
+                }
+            }
+        }
         shorthands::check_text_box(tag, parent_tag, expanded, vertical.is_some())?;
         // @ref LLP 1011.002 D3 — the one box `vertical-align` moves.
         let inline_image = tag == "image" && parent_tag.is_some_and(tags::paragraph);

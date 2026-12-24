@@ -489,6 +489,11 @@ fn writing_mode_names_the_block_and_incompatible_declaration() {
     for attr in [
         r#"markup="markdown""#,
         r#"text-overflow="ellipsis""#,
+        "padding-inline=12",
+        "padding-block=12",
+        "margin-inline=12",
+        "margin-block=12",
+        "line-clamp=(yes ? 0 : 1)",
         "line-clamp=2",
         r#"text-box-trim="trim-end""#,
         r#"hyphens="auto""#,
@@ -545,7 +550,10 @@ component App:
         ))
     };
     for attrs in [
-        r#"writing-mode="horizontal-tb" line-clamp=2"#,
+        r#"writing-mode="horizontal-tb" display="flex" line-clamp=2"#,
+        r#"writing-mode="unset""#,
+        r#"writing-mode="inherit""#,
+        r#"text-wrap="auto" display="unset" padding-top=12"#,
         r#"text-wrap-style="auto" text-overflow="clip" text-box-trim="none" line-clamp=0"#,
     ] {
         check(attrs).unwrap();
@@ -556,4 +564,30 @@ component App:
     ] {
         assert!(check(attrs).unwrap_err().message.contains("writing-mode"));
     }
+}
+
+#[test]
+fn writing_mode_checks_each_clamp_and_spacing_choice() {
+    let source = r#"style Zero:
+  line-clamp=0
+style Vertical:
+  writing-mode="vertical-rl"
+style Padded:
+  padding-inline=12
+style Left:
+  padding-left=10
+component App:
+  state book = true
+  view:
+    column:
+      text "A" class=(book ? Zero : Vertical)
+      text "B" class=Vertical line-clamp=(book ? 0 : 0)
+"#;
+    contract::compile(source).unwrap();
+    let padded = source.replace(
+        "Zero : Vertical)",
+        r#"Padded : Left) writing-mode="vertical-rl""#,
+    );
+    let error = contract::compile(&padded).unwrap_err();
+    assert!(error.message.contains("padding-inline"), "{error}");
 }

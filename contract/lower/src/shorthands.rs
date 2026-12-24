@@ -722,9 +722,10 @@ pub(crate) fn check_writing_mode(
         );
     }
     let Some(values) = literals(&mode.value).filter(|words| {
-        words
-            .iter()
-            .all(|(word, _)| exact_kernel_style::WritingMode::from_name(word.trim()).is_some())
+        words.iter().all(|(word, _)| {
+            exact_kernel_style::StyleValue::text_unsets(word, StyleId::WritingMode)
+                || exact_kernel_style::WritingMode::from_name(word.trim()).is_some()
+        })
     }) else {
         return err(
             "lower-attr-value",
@@ -732,15 +733,39 @@ pub(crate) fn check_writing_mode(
             mode.span,
         );
     };
-    let vertical = values.iter().any(|(word, _)| word.trim() == "vertical-rl");
-    if let Some(display) = attrs.iter().rfind(|a| a.name == "display") {
-        if literals(&display.value)
-            .is_none_or(|v| v.iter().any(|(s, _)| !matches!(s.trim(), "block" | "none")))
-        {
-            return mode_conflict(display);
-        }
+    Ok(values
+        .iter()
+        .any(|(word, _)| word.trim() == "vertical-rl")
+        .then_some(mode))
+}
+
+pub(crate) fn check_vertical_spacing(attrs: &[Attr]) -> Result<(), LowerError> {
+    if let Some(a) = attrs.iter().find(|a| is_symmetric_logical(&a.name)) {
+        let (property, axis) = a.name.split_once('-').unwrap();
+        let (start, end) = if axis == "inline" {
+            ("top", "bottom")
+        } else {
+            ("right", "left")
+        };
+        return err(
+            "lower-attr-value",
+            format!("For vertical `writing-mode`, replace `{}` with `{property}-{start}` and `{property}-{end}`.", a.name),
+            a.span,
+        );
     }
-    Ok(vertical.then_some(mode))
+    Ok(())
+}
+
+fn may_clamp(value: &Expr) -> bool {
+    let mut leaves = Vec::new();
+    crate::theme::leaves(style_input(value), &mut Vec::new(), &mut leaves);
+    leaves.into_iter().any(|v| match v {
+        Expr::None(_) => false,
+        Expr::Str(s, _) => {
+            s.trim() != "0" && !exact_kernel_style::StyleValue::text_unsets(s, StyleId::LineClamp)
+        }
+        _ => crate::values::numeric_literal(v) != Some(0.),
+    })
 }
 
 fn mode_conflict<T>(a: &Attr) -> Result<T, LowerError> {
@@ -805,11 +830,7 @@ pub(crate) fn check_text_box(
                 balance = may(&|s, _| s.trim() == "balance").then_some(a)
             }
             "text-overflow" => overflow = may(&|s, _| s.trim() != "clip").then_some(a),
-            "line-clamp" => {
-                clamp = (crate::values::numeric_literal(&a.value) != Some(0.)
-                    && may(&|s, _| s.trim() != "0"))
-                .then_some(a)
-            }
+            "line-clamp" if vertical => clamp = may_clamp(&a.value).then_some(a),
             "text-box" => {
                 trim =
                     may(&|s, span| text_box("text-box", s, span).map_or(true, |[t, _]| t != "none"))
@@ -823,9 +844,14 @@ pub(crate) fn check_text_box(
             "column-count" => count = may(&|s, _| s.trim() != "auto").then_some(a),
             "column-width" => width = may(&|s, _| s.trim() != "auto").then_some(a),
             "display" => {
-                display =
-                    may(&|s, _| matches!(s.trim(), "flex" | "grid" | "inline-flex" | "inline-grid"))
-                        .then_some(a)
+                display = may(&|s, _| {
+                    if vertical {
+                        !matches!(s.trim(), "block" | "none" | "")
+                    } else {
+                        matches!(s.trim(), "flex" | "grid" | "inline-flex" | "inline-grid")
+                    }
+                })
+                .then_some(a)
             }
             _ => {}
         }
@@ -839,6 +865,7 @@ pub(crate) fn check_text_box(
             .or(balance)
             .or(overflow)
             .or(clamp)
+            .or(display)
         {
             return mode_conflict(a);
         }

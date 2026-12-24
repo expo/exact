@@ -7,7 +7,7 @@ use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{
     bytecode::Instruction, ActionsId, BindingKind, BindingsId, NodesId, Opcode, Plan, StrId,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Expand shared declarations in plan order. A node-specific refusal stays
@@ -92,22 +92,48 @@ fn writing_mode_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> 
     {
         return Vec::new();
     }
-    let mut spans = BTreeSet::new();
+    let mut uses = BTreeMap::<Span, BTreeSet<Span>>::new();
     if let Some(map) = map {
+        let choices: BTreeMap<_, _> = map
+            .sites
+            .selections
+            .iter()
+            .filter(|s| s.key as u32 == mode as u32)
+            .map(|s| ((s.key >> 32) as usize, &s.candidates))
+            .collect();
         for (index, site) in map.sites.nodes.iter().enumerate() {
-            if let Some(origin) = map.style_origin(index, mode) {
-                spans.insert(map.authored_style(origin).map_or(site.span, |w| w.span));
+            let Some(origin) = map.style_origin(index, mode) else {
+                continue;
+            };
+            if let Some(rows) = choices.get(&index) {
+                for &span in rows.iter() {
+                    uses.entry(span).or_default().insert(site.span);
+                }
+            } else {
+                let span = map.authored_style(origin).map_or(site.span, |w| w.span);
+                let related = uses.entry(span).or_default();
+                if matches!(origin, contract_lower::Origin::Class(..)) && span != site.span {
+                    related.insert(site.span);
+                }
             }
         }
     }
-    if spans.is_empty() {
-        spans.insert(Span::default());
+    if uses.is_empty() {
+        uses.entry(Span::default()).or_default();
     }
-    spans.into_iter().map(|span| contract_lower::LowerError {
-        id: "lower-attr-tag",
-        span,
-        message: format!("`{target}` cannot draw vertical text. Remove `writing-mode` for horizontal text or target web."),
-    }.into()).collect()
+    uses.into_iter().map(|(span, nodes)| {
+        let mut error = CompileError::from(contract_lower::LowerError {
+            id: "lower-attr-tag",
+            span,
+            message: format!("`{target}` does not support `writing-mode`. Remove `writing-mode` for horizontal text or target web."),
+        });
+        error.related = nodes.into_iter().map(|span| RelatedLocation {
+            span,
+            file: None,
+            note: "This `text` uses the style.".into(),
+        }).collect();
+        error
+    }).collect()
 }
 
 pub(crate) fn check_saved_host_support(
