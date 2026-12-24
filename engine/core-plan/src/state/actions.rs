@@ -56,6 +56,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         target: SlotId,
         mouse: impl FnOnce() -> Option<Value>,
     ) -> Result<(ActionsId, Vec<Value>, Context<Value>), ActionError> {
+        #[cfg(any(not(exact_core_product), exact_list_selection))]
+        if const { SELECT & crate::WINDOWS != 0 } {
+            if let Some(selection) = self.row_selection(target) {
+                let (action, args) = selection.press(mouse());
+                return Ok((action, args, Context::default()));
+            }
+        }
         let (action, mut args, context) = self.invocation(target, EventKind::Press, None)?;
         if args.len() < self.plan.action(action).params.len as usize {
             args.push(mouse().unwrap_or_else(|| mouse_record(0, 0., 0., 0.)));
@@ -125,8 +132,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let before = s.commands().len();
             let changed = s.invoke(action, &args, context, |_, _| Ok(()))?;
             #[cfg(exact_host_appkit)]
-            if kind == EventKind::Wheel {
-                // AppKit applied the veto at hit testing. Only this turn's veto is spent.
+            if kind == EventKind::Wheel
+                || (crate::PARAGRAPH_MENUS && kind == EventKind::Contextmenu)
+            {
+                // AppKit already applied the veto. Only this turn's veto is spent.
                 s.state
                     .as_mut()
                     .unwrap()
