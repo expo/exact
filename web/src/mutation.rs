@@ -137,8 +137,8 @@ pub(crate) fn script(
         js.push_str("const r=regionScript.parentElement;");
         "regionScript.remove();"
     } else if let Some(id) = &census.fragment {
-        let host = quote(id);
-        js.push_str(&format!("const r=document.currentScript?.parentElement??document.getElementById({host}).shadowRoot;"));
+        let root = crate::embed_build::fragment_root(id);
+        js.push_str(&format!("const r={root};"));
         "document.currentScript?.remove();"
     } else {
         js.push_str(ROOT);
@@ -458,21 +458,7 @@ pub(crate) fn script(
         modules: !plan.modules.is_empty(),
     };
     if transport.mutations {
-        let mut push_list =
-            |pre: &str, f: fn(&Plan<'_>, &exact_plan::FetchesRow) -> exact_plan::StrId| {
-                js.push_str(pre);
-                for (i, row) in plan.fetches.iter().enumerate() {
-                    if i > 0 {
-                        js.push(',');
-                    }
-                    js.push_str(&quote(plan.str(f(plan, row))));
-                }
-            };
-        push_list("const sourceNames=[", |p, r| {
-            p.sources[r.source.0 as usize].name
-        });
-        push_list("],origins=[", |_, r| r.origin);
-        js.push_str("];");
+        stages::mutation_tables(plan, &mut js);
     }
     let (range_validation, mut derive_validation, boot_validation) = if f.derive_cache.get() {
         crate::derive::validation(plan)?
@@ -803,7 +789,7 @@ pub(crate) fn script(
     js.push_str(&crate::world::runtime(plan, development));
     js.push_str(&crate::modules::runtime(plan, census));
     js.push_str(&crate::motion::runtime(plan));
-    js.push_str(&crate::media::runtime(plan));
+    js.push_str(&crate::media::runtime(plan, page.cold));
     js.push_str(crate::wall_time::elements(plan));
     // A stream callback may be the only reader of a derive.
     crate::live_replies::emit(plan, census, &mut js);
@@ -989,6 +975,7 @@ pub(crate) fn script(
     row_hooks.client_shell = plan.facts.route_options.client_shell;
     row_hooks.menu_pointer = plan.view_handlers().any(|h| events::menu_record(plan, &h));
     row_hooks.route_blur = route_blur;
+    row_hooks.early_media = page.cold.sent();
     // A lone input handler normally uses the control writer, which skips files.
     row_hooks.file_input = !multi
         && plan.facts.modules.file_input
@@ -1041,29 +1028,7 @@ pub(crate) fn script(
     if plan.facts.binding_graph.get() || mode_sheet {
         dom = crate::bindings::dom(&dom, mode_sheet, pins, count_scans, row_hooks.placement())?;
     }
-    if split && crate::routes::split::has_resizable(plan) {
-        crate::routes::split::keep_rails(&mut dom)?;
-    }
-    let shared_door = row_hooks.text_input && row_hooks.control_dispatch == Some(true);
-    if shared_door {
-        dom.patch(
-            "r.contains(node)&&node._press?controlRun(node,e,node._press):'Dropped'",
-            "controlRun(node,e,node._press)",
-        )?;
-    } else if retire {
-        dom.patch(
-            "r.contains(node)&&node._press?",
-            "r.contains(node)&&!node._retired&&node._press?",
-        )?;
-    }
-    if retire {
-        let anchor = "if(row.text!==undefined){";
-        let drop_child = row_hooks.drop_child();
-        dom.after(anchor, &format!(
-                "if(node.firstElementChild){{for(const child of node.children){{{drop_child}retireEvents(child);}}node.textContent='';node._text=null;node._rows=null;}}"
-            ),
-        )?;
-    }
+    stages::retained_rows(plan, &mut dom, &row_hooks, split, retire)?;
     dom = crate::viewport_list::dom(plan, dom, &range_retire)?;
     if !ordered {
         dom = crate::viewport_list::preserve(
@@ -1179,26 +1144,7 @@ pub(crate) fn script(
         census,
         window_pins,
     ));
-    if development {
-        js.push_if(local, "const work=[],cancelled=[],capabilities=[],deliveries=[],book=new Map(),wake=null,complete=()=>'UnknownCapability',land=()=>verdict='Accepted',schedule=()=>{};let sample=()=>performance.now();");
-        js.push_str(&crate::routes::select_template(
-            include_str!("mutation-dev.js"),
-            "writes",
-            !read_only,
-        ));
-    }
-    if routed && development {
-        js.push_str(&crate::routes::development(plan));
-    }
-    if routed && crate::routes::joined(plan) && development {
-        if let Some(detail) = plan
-            .resources
-            .iter()
-            .position(|r| plan.type_(r.ty).kind == TypeKind::Record)
-        {
-            js.push_str(&format!("const routeFrame=r.routeCheck.frame;r.routeCheck.frame=()=>({{...routeFrame(),detail:resources[{detail}].value}});"));
-        }
-    }
+    stages::development(plan, &mut js, development, local, read_only, routed);
     if census.refusals.is_empty() && instances {
         view = crate::routes::instances(
             plan,
@@ -1299,6 +1245,7 @@ pub(crate) fn script(
             !crate::route_scroll::scroll_kinds(plan).is_empty(),
             restore_controls,
             page.cold.actions(),
+            data_module && page.cold.shared,
             !plan.route_guards.is_empty(),
             cold_patch,
             has_kept,
@@ -1435,6 +1382,8 @@ pub(crate) fn script(
 mod gates;
 #[path = "mutation_selection.rs"]
 mod selection;
+#[path = "mutation_stages.rs"]
+mod stages;
 #[path = "mutation_tail.rs"]
 mod tail;
 pub(crate) use gates::{
