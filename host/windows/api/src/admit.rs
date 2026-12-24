@@ -736,7 +736,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let saved = plan.root_settings_required();
     let controls = report.controls;
     let page = !plan.fetches.is_empty() || fields || art || controls;
-    let translated = plan.format.is_some() || (!plan.texts.is_empty() && plan.locales.len() > 1);
+    let translated = plan.locales.len() > 1 && (!plan.texts.is_empty() || plan.format.is_some());
     let plain = !page && !saved && !outside && !translated;
     if plain && supported(bare.admit_selected::<false>(plan)).is_ok() {
         return Ok(Runner::Plain);
