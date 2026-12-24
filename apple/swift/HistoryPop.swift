@@ -53,9 +53,7 @@ struct HistoryPop {
       page === controller, host.controllers[destination] === controller,
       let target = entries.dropLast(2).lastIndex(where: { $0.visit == destination })
     else { return reject(host) }
-    #if BACK_GUARDS
-      if entries[(target + 1)...].contains(where: { $0.backGuarded }) { return reject(host) }
-    #endif
+    if entries[(target + 1)...].contains(where: { $0.backGuarded }) { return reject(host) }
     if host.interceptBack(outlet) { return }
     guard let session = host.session else { return reject(host) }
     guard exact_session_traverse(session, shown, outlet, source, destination) else {
