@@ -403,7 +403,7 @@ grow = [
   [16, "A route can search with its own draft and keep the earlier visit’s results when the user goes Back."],
   [98, "Move a Markdown block from a web field shortcut. Let an app bind its keys to moveBlockUp and moveBlockDown through format."],
   [1, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
-  [130, "Let web users reorder mounted tiles across rows. Reuse reorderFor and reorderdrop on wrapping flex rows and grids."],
+  [53, "The publisher decides which pages keep the records that an answer repeats, and emits the function for them."],
 ]
 
 [[piece]]
@@ -3373,6 +3373,7 @@ grow = [
   [3, "Hold a stretched item with a preferred ratio at the width of its content in a row of definite height, as Chromium does (LLP 1186.000 S5.7)."],
   [212, "Choose the breaks of balanced flex lines, and resolve the gaps and limits of ordinary wrapping at the fitted width as Chromium does (LLP 1186.000 S5.3)."],
   [11, "Pass, on a text edit, the boxes that only add up the heights of their children, and write a changed pixel size without deriving what cannot change (LLP 1186.006)."],
+  [52, "Lay out only the changed items of a long column of given height after an edit, answer an automatic size where a flex item's box is read, and keep the former answer of a held box without a copy (LLP 1186.006)."],
 ]
 
 [[piece]]
