@@ -9,7 +9,7 @@
 // written for its guard fails.
 import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempDisposableSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { tool } from "../../../tools/browser/paths.mjs";
@@ -313,11 +313,11 @@ component App:
 
 test("after the browser stops recording, a local provider can retry the clip and discard it", async () => {
   const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
-  const app = mkdtempSync(join(tmpdir(), "exact-voice-"));
+  using dir = mkdtempDisposableSync(join(tmpdir(), "exact-voice-"));
+  const app = dir.path;
   const site = join(app, "release");
   const browser = await suiteBrowser("chromium", ENGINES.chromium.launch);
-  try {
-    writeFileSync(join(app, "app.contract"), `use startAudioRecording, stopAudioRecording, RecordingOutput from "@exact/media"
+  writeFileSync(join(app, "app.contract"), `use startAudioRecording, stopAudioRecording, RecordingOutput from "@exact/media"
 use recognize from "local/voice"
 component App:
   mutation stopped as shape RecordingOutput
@@ -343,14 +343,14 @@ component App:
           text "Waiting"
       text (failed(transcript) ? "Retry" : "Ready")
 `);
-    const provider = join(app, "modules/voice");
-    mkdirSync(join(provider, "web"), {recursive: true});
-    writeFileSync(join(provider, "module.contract"), `module:
+  const provider = join(app, "modules/voice");
+  mkdirSync(join(provider, "web"), {recursive: true});
+  writeFileSync(join(provider, "module.contract"), `module:
   requires fs.read
   requires fs.write
   async recognize(path: string) -> string
 `);
-    writeFileSync(join(provider, "web/index.mjs"), `
+  writeFileSync(join(provider, "web/index.mjs"), `
 export function implementation({storage}) {
   const reads = [];
   return {async recognize({path}) {
@@ -364,65 +364,59 @@ export function implementation({storage}) {
     return "recognized";
   }};
 }`);
-    function publish(scope) {
-      writeFileSync(join(app, "app.json"), JSON.stringify({
-        app: {id: "dev.exact.voice", name: "Voice"},
-        packages: ["@exact/media", "local/voice"],
-        grants: ["media.microphone", "fs.read " + scope, "fs.write " + scope],
-      }));
-      const build = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"], {cwd: ROOT});
-      return JSON.parse(build.stdout.toString());
-    }
-    const denied = publish("app:/tmp2").findings.map(f => f.message).join(" ");
-    expect(denied).toContain("fs.read app:/tmp");
-    expect(denied).toContain("fs.write app:/tmp");
-    const result = publish("app:/tmp");
-    expect(result.verdict, JSON.stringify(result.findings)).toBe("pass");
-    writeFileSync(site + ".json", JSON.stringify(result));
-    await withStaticHandler(site, async origin => {
-      const page = await browser.newPage({permissions: ["microphone"]});
-      try {
-        await page.addInitScript(() => {
-          window.chunks = [];
-          window.MediaRecorder = class extends MediaRecorder {
-            start() {
-              window.capture = this;
-              this.addEventListener("dataavailable", e => chunks.push(e.data));
-              super.start(100);
-            }
-          };
-        });
-        await page.goto(origin);
-        const click = name => page.getByRole("button", {name}).click({timeout: 5000});
-        await click("Record");
-        await page.waitForFunction(() => chunks.filter(chunk => chunk.size).length >= 2, null, {timeout: 5000});
-        const input = await page.evaluate(async () => {
-          const rec = window.capture;
-          const ended = new Promise(resolve => rec.addEventListener("stop", resolve, {once: true}));
-          rec.stop();
-          await ended;
-          return rec.stream.getAudioTracks()[0].readyState;
-        });
-        expect(input).toBe("ended");
-        await click("Stop");
-        await click("Recognize");
-        await page.getByText("Retry", {exact: true}).waitFor({timeout: 5000});
-        await click("Recognize");
-        await page.waitForFunction(() => window.result, null, {timeout: 5000});
-        const [reads, code] = await page.evaluate(() => window.result);
-        const bytes = await page.evaluate(async () => [...new Uint8Array(await new Blob(chunks).arrayBuffer())]);
-        expect(reads[0][0]).toMatch(/^app:\/tmp\//);
-        expect(reads[0][1]).toEqual(bytes);
-        expect(reads[1]).toEqual(reads[0]);
-        expect(code).toBe("ENOENT");
-      } finally {
-        await page.close();
-      }
-    });
-  } finally {
-    await browser.close();
-    rmSync(app, {recursive: true, force: true});
+  function publish(scope) {
+    writeFileSync(join(app, "app.json"), JSON.stringify({
+      app: {id: "dev.exact.voice", name: "Voice"},
+      packages: ["@exact/media", "local/voice"],
+      grants: ["media.microphone", "fs.read " + scope, "fs.write " + scope],
+    }));
+    const build = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"], {cwd: ROOT});
+    return JSON.parse(build.stdout.toString());
   }
+  const denied = publish("app:/tmp2").findings.map(f => f.message).join(" ");
+  expect(denied).toContain("fs.read app:/tmp");
+  expect(denied).toContain("fs.write app:/tmp");
+  const result = publish("app:/tmp");
+  expect(result.verdict, JSON.stringify(result.findings)).toBe("pass");
+  writeFileSync(site + ".json", JSON.stringify(result));
+  await withStaticHandler(site, async origin => {
+    await using context = await browser.newContext({permissions: ["microphone"]});
+    const page = await context.newPage();
+    page.setDefaultTimeout(5000);
+    await page.addInitScript(() => {
+      window.chunks = [];
+      window.MediaRecorder = class extends MediaRecorder {
+        start() {
+          window.capture = this;
+          this.addEventListener("dataavailable", e => chunks.push(e.data));
+          super.start(100);
+        }
+      };
+    });
+    await page.goto(origin);
+    const click = name => page.getByRole("button", {name}).click();
+    await click("Record");
+    await page.waitForFunction(() => chunks.filter(chunk => chunk.size).length >= 2);
+    const input = await page.evaluate(async () => {
+      const rec = window.capture;
+      const ended = new Promise(resolve => rec.addEventListener("stop", resolve, {once: true}));
+      rec.stop();
+      await ended;
+      return rec.stream.getAudioTracks()[0].readyState;
+    });
+    expect(input).toBe("ended");
+    await click("Stop");
+    await click("Recognize");
+    await page.getByText("Retry", {exact: true}).waitFor();
+    await click("Recognize");
+    await page.waitForFunction(() => window.result);
+    const [reads, code] = await page.evaluate(() => window.result);
+    const bytes = await page.evaluate(async () => [...new Uint8Array(await new Blob(chunks).arrayBuffer())]);
+    expect(reads[0][0]).toMatch(/^app:\/tmp\//);
+    expect(reads[0][1]).toEqual(bytes);
+    expect(reads[1]).toEqual(reads[0]);
+    expect(code).toBe("ENOENT");
+  });
 }, 30000);
 
 test("published sign-in passes each configured client ID to its browser SDK", async () => {
