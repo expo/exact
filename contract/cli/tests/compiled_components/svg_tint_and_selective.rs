@@ -482,7 +482,13 @@ fn a_body_stays_inline_when_its_child_needs_the_callers_values() {
         (
             r#"text "x" width=v.w"#,
             "Box",
-            ["Box(w=1)", "Box(w=-4)"],
+            ["Box(w=1)", "Box(w=2)"],
+            Some(2),
+        ),
+        (
+            r#"text "x" width=match v { case some(b) => b.w, case none => 1 }"#,
+            "Box?",
+            ["some(Box(w=2))", "none"],
             Some(2),
         ),
         (
@@ -600,6 +606,12 @@ fn a_value_that_lowers_only_as_a_literal_keeps_a_component_inline() {
             r#"input type="file" accept=v aria-label="Media""#,
             "string",
             [r#""image/*""#, r#""video/*""#],
+            0,
+        ),
+        (
+            r#"text "x" width=match v { case some(n) => n, case none => 1 }"#,
+            "number?",
+            ["some(2)", "none"],
             0,
         ),
         (

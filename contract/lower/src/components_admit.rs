@@ -123,6 +123,8 @@ struct SharedInputs<'a> {
     styles: StyleRows<'a>,
     tint_props: BTreeSet<&'a str>,
     hidden_prop: bool,
+    /// A size reads its number through another prop, such as a field of a record.
+    number_within: bool,
 }
 
 fn shared_inputs<'a>(
@@ -242,31 +244,33 @@ fn shared_inputs<'a>(
             if (syntax != values::StyleSyntax::Value || !props.is_empty())
                 && operands().any(|e| matches!(e, Expr::Ident(..)))
             {
-                let read = style_prop_reads(&a.value, &derives)?;
+                let read = style_prop_reads(&a.value, &derives);
                 if syntax != values::StyleSyntax::Value
                     && !(syntax == values::StyleSyntax::Sides
-                        && crate::components_frames::is_numeric_only_sides_expr(
-                            &a.value, &props, &read,
-                        ))
+                        && read.as_ref().is_some_and(|read| {
+                            crate::components_frames::is_numeric_only_sides_expr(
+                                &a.value, &props, read,
+                            )
+                        }))
                 {
                     return None;
                 }
-                let types_read = || read.iter().filter_map(|name| props.get(name));
-                // A number in a field of a record is checked where the call expands.
-                let number_field = || {
+                let is_number = || {
                     let scope = scope.get_or_init(|| all.component_scope(c, types));
-                    types_read().all(|ty| matches!(ty, Ty::Number | Ty::Record(_)))
-                        && contract_types::infer(&a.value, scope, &all.shapes) == Ok(Ty::Number)
+                    contract_types::infer(&a.value, scope, &all.shapes) == Ok(Ty::Number)
                 };
-                if types_read().any(|ty| **ty != Ty::Number) && !number_field() {
-                    if let AttrTarget::Styles(rows) = target {
-                        if let Some(prop) = crate::components_svg_tint::direct_svg_tint_prop(
+                let number_props = read.as_ref().is_some_and(|read| {
+                    let mut types = read.iter().filter_map(|name| props.get(name));
+                    types.all(|ty| **ty == Ty::Number)
+                });
+                if !number_props {
+                    if is_number() {
+                        inputs.number_within = true;
+                    } else if let (AttrTarget::Styles(rows), Some(_)) = (&target, read) {
+                        let prop = crate::components_svg_tint::direct_svg_tint_prop(
                             tag, a, rows, &props, &derives,
-                        ) {
-                            inputs.tint_props.insert(prop);
-                        } else {
-                            return None;
-                        }
+                        )?;
+                        inputs.tint_props.insert(prop);
                     } else {
                         return None;
                     }
@@ -775,7 +779,10 @@ pub(crate) fn prepare_with_expanded_tier(
             if derive_depth(c) > DERIVE_DEPTH {
                 return Err("derive-depth-exceeded");
             }
+            // A negative size stops a shared page as it starts, and an expanded page ignores
+            // it. Admission can refuse a constant one only if the prop is the number.
             let inputs = shared_inputs(c, ct, types, file, &family_tokens, keep_ids)
+                .filter(|inputs| !inputs.number_within)
                 .ok_or("literal-input")?;
             Ok((framed, untyped, inputs))
         });
