@@ -27,3 +27,6 @@ component App:
       text `Closed ${closes}`
       column id="panel" popover="auto" navigationDetent="medium" close=closed width="100%" height="100%":
         text "Panel content" width=180 height=44
+      button "Guarded" popovertarget="guard" width=180 height=44
+      column id="guard" popover="auto" navigationDetent="medium" cancel=keepOpen width="100%" height="100%":
+        text `Guard ${requests}` width=180 height=44
