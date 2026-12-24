@@ -403,6 +403,9 @@ grow = [
   [16, "A route can search with its own draft and keep the earlier visit’s results when the user goes Back."],
   [98, "Move a Markdown block from a web field shortcut. Let an app bind its keys to moveBlockUp and moveBlockDown through format."],
   [1, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
+  [53, "The publisher decides which pages keep the records that an answer repeats, and emits the function for them."],
+  [130, "Let web users reorder mounted tiles across rows. Reuse reorderFor and reorderdrop on wrapping flex rows and grids."],
+  [1, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
 ]
 
 [[piece]]
@@ -1509,7 +1512,7 @@ grow = [
   [70, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
   [11, "These lines run an app on the simulator's own clock from its first frame, so its timers and time readings are real while a tool drives it. session: these lines keep each iOS host on the clock it was opened with, check waits while the app runs by itself, and refuse the commands that need a replay."],
   [19, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
-  [184, "Apps can select wrapping text, reserve hidden space beside navigation items, animate scroll offsets and blur solid indicators on UIKit."],
+  [18, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
 ]
 
 [[piece]]
@@ -2372,7 +2375,7 @@ grow = [
   [268, "A route can search with its own draft and keep the earlier visit’s results when the user goes Back."],
   [47, "A Badge on iOS follows the surrounding colour scheme when the app supplies label ink and restores its default scheme when the app removes the ink."],
   [70, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
-  [113, "Apps can select wrapping text, reserve hidden space beside navigation items, animate scroll offsets and blur solid indicators on UIKit."],
+  [50, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
 ]
 
 [[piece]]
@@ -3374,6 +3377,7 @@ grow = [
   [3, "Hold a stretched item with a preferred ratio at the width of its content in a row of definite height, as Chromium does (LLP 1186.000 S5.7)."],
   [212, "Choose the breaks of balanced flex lines, and resolve the gaps and limits of ordinary wrapping at the fitted width as Chromium does (LLP 1186.000 S5.3)."],
   [11, "Pass, on a text edit, the boxes that only add up the heights of their children, and write a changed pixel size without deriving what cannot change (LLP 1186.006)."],
+  [52, "Lay out only the changed items of a long column of given height after an edit, answer an automatic size where a flex item's box is read, and keep the former answer of a held box without a copy (LLP 1186.006)."],
 ]
 
 [[piece]]
@@ -4562,6 +4566,7 @@ grow = [
   [50, "Expand checked opaque PNGs into native pixels and preserve RGBA for catalogue callers (LLP 1231.000 D3)."],
   [2, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
   [3, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
+  [1, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
 ]
 
 [[piece]]
@@ -4963,6 +4968,7 @@ grow = [
   [1, "The table of selected features names each one, also those that macOS does not have."],
   [24, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
   [82, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
+  [104, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
 ]
 
 [[piece]]

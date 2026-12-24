@@ -1079,6 +1079,18 @@ component App:
 }
 
 #[test]
+fn appkit_wheel_events_require_native_rows_in_products() {
+    let lookup = DYNAMIC.target_lookup::<UNREAD_ROWS>(AdmissionHost::AppKit);
+    for key in APPKIT_WHEEL_KEYS.split_whitespace() {
+        assert_eq!(
+            lookup(key).is_some(),
+            cfg!(any(not(exact_core_product), exact_native)),
+            "{key}"
+        );
+    }
+}
+
+#[test]
 fn android_controls_cannot_present_motion_on_an_overlay() {
     for (node, leaf) in [("view", true), (r#"input aria-label="Title""#, false)] {
         let plan = contract::compile(&format!(

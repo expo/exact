@@ -40,6 +40,7 @@ admission! {
         NavigationSource,
         NavigationInitialDetent,
         NavigationHistory,
+        TypeSelect,
     }
     native_readers {
         (1, [Autocapitalize, Autocomplete, Autocorrect, EnterKeyHint, InputMode, Markup, Maxlength, Multiple, Spellcheck, SmartQuotes, SmartDashes, TextReplacement]),

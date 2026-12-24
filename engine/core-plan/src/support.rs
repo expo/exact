@@ -110,6 +110,8 @@ pub(crate) fn held_kind(prop: u16) -> Option<K> {
     carried(prop).or_else(|| {
         ((WAKE_ROWS && prop == crate::vocab::PropId::Wakelock as u16)
             || (ORIENTATION_ROWS && prop == crate::vocab::PropId::Orientationlock as u16)
+            || (cfg!(any(not(exact_core_product), exact_mac_type_select))
+                && prop == crate::vocab::PropId::TypeSelect as u16)
             || (WHEEL_ROWS && prop == crate::vocab::PropId::NavigationHistory as u16))
             .then_some(K::Str)
     })
@@ -129,6 +131,10 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
     let canvas = host == crate::AdmissionHost::AndroidCanvas;
     let apple_canvas = apple || canvas;
     match key {
+        #[cfg(any(not(exact_core_product), exact_mac_type_select))]
+        "prop.typeSelect" if appkit => {
+            Some(Column(crate::vocab::PropId::TypeSelect as u16, K::Str))
+        }
         #[cfg(any(not(exact_core_product), exact_native))]
         "prop.navigationHistory" if appkit => Some(Column(
             crate::vocab::PropId::NavigationHistory as u16,

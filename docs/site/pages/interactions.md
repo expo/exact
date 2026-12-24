@@ -367,6 +367,30 @@ To reorder rows in a virtualized list, use a stable string key for each row. Giv
 
 The web, iOS, Android, Linux and macOS support reordering within a list. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
 
+### Reorder a grid of tiles on the web
+
+For a small grid, leave all the tiles mounted. Give the `list` one direct `for` with a unique string key per tile. Each iteration draws one element in normal flow. Give the tiles the same numeric width and height, inline or in a shared style. Put any padding or borders that vary by tile on a child. Leave `virtualized` and `reorderGroup` unset.
+
+```contract
+component App:
+  state tiles = ["a", "b", "c", "d", "e", "f"]
+  action move(item: string, before: string?):
+    let rest = tiles.filter(k => k != item)
+    let i = match before { case some(b) => rest.indexOf(b), case none => rest.length }
+    tiles = rest.slice(0, i).concat([item]).concat(rest.slice(i, rest.length))
+
+  view:
+    list id="tiles" width=316 display="flex" flex-wrap="wrap" gap=8 reorderdrop=move:
+      for tile in tiles key=tile:
+        column width=100 height=100:
+          button reorderFor="tiles" touch-action="none" aria-label=`Move ${tile}`:
+            text tile
+```
+
+For three fixed columns, replace `display="flex" flex-wrap="wrap"` with `display="grid" grid-template-columns="100px 100px 100px"`. Drag **b** to the first position in the second row. **c** moves left and **d** moves up to the end of the first row. Releasing calls `move("b", some("e"))` once.
+
+With a handle focused, press Space to lift, use the arrows to move, then press Enter to drop or Escape to cancel.
+
 ## Gestures and pointer events
 
 | Event | Calls its action | Web | iOS | macOS | Android | Linux |
