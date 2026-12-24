@@ -136,12 +136,16 @@ private func checkLiveRecycleAndRetiredSubtreeLeaves() {
   card.applyClip(clip)
   precondition(card.layer?.mask != nil && card.childContainer?.layer?.mask == nil)
   card.isPressable = true
-  let corner = card.convert(NSPoint(x: 0.5, y: 0.5), to: card.superview)
-  precondition(card.hitTest(corner) == nil, "a clipped edge took a click")
+  func hit(_ x: CGFloat, _ y: CGFloat) -> NSView? {
+    card.hitTest(card.convert(NSPoint(x: x, y: y), to: card.superview))
+  }
+  precondition(hit(0.5, 15) == nil, "a clipped edge took a click")
   card.paint = uniformRounded
   card.applyClip(clip)
   precondition(card.layer?.mask == nil && card.childContainer?.layer?.mask != nil)
-  precondition(card.hitTest(corner) === card && card.childContainer?.superview === glass)
+  precondition(card.childContainer?.superview === glass)
+  precondition(hit(0.5, 15) === card, "the border missed a click")
+  precondition(hit(0.2, 0.2) == nil, "a transparent corner took a click")
 
   var revNum: UInt64 = 0
   // Keep the style row when a visible child takes over from the native caption.

@@ -327,7 +327,9 @@ extension SessionView {
         continue
       }
       retiringViews.insert(ObjectIdentifier(view))
-      if let doc = macScrollDocumentContainer(view) { retiringViews.insert(ObjectIdentifier(doc)) }
+      if let inner = macScrollDocumentContainer(view) ?? (view as? SceneBoxView)?.childContainer {
+        retiringViews.insert(ObjectIdentifier(inner))
+      }
       toDetach.append(view)
     }
     for view in toDetach.reversed() {

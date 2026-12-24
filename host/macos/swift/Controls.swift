@@ -409,7 +409,12 @@ class SceneBoxView: SceneLayerNode {
     guard !isHidden, !isInert else { return nil }
     let local = convert(point, from: superview)
     let inside = clipMaskLayer?.path?.contains(local) ?? true
-    if !inside && layer?.mask != nil { return nil }
+    if !inside {
+      // With the mask on the content, the visible border around it still takes a hit.
+      guard layer?.mask == nil, let paint,
+        MacBoxBorder(p: paint, dark: false).path(in: bounds).contains(local)
+      else { return nil }
+    }
     // A child can opt back in to pointer events. Reverse stable paint order for hits.
     if inside && (layer?.masksToBounds != true || bounds.contains(local)) {
       var kids = childContainer?.subviews ?? subviews
