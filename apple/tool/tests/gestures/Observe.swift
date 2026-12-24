@@ -592,6 +592,11 @@ final class Observe: XCTestCase {
     settle("A held tap presses Delete once and closes the row") {
       !delete.isHittable && app.staticTexts["Delete 1"].exists
     }
+    reveal()
+    delete.tap()
+    settle("A quick tap presses Delete once and closes the row") {
+      !delete.isHittable && app.staticTexts["Delete 2"].exists
+    }
   }
 
   func testDevelopment() { driveGestures("development") }

@@ -51,6 +51,7 @@ final class Snapshot {
   /// Each row belongs to the node generation that published it: a new mount has its own planner.
   var placements: [UInt32: (generation: UInt32, row: ExactSceneScrollPlacement)] = [:]
   var refresh: ExactSceneRefresh?
+  var groupInert = false
   var pin = (enabled: true, name: "Pin")
   func node(_ id: UInt32) -> ExactSceneNode? {
     let rect = frames[id] ?? .zero
@@ -109,6 +110,7 @@ final class SessionView: NSView {
   var rowRecycleAllowed = false
   var scrollReportsStorage: AnyObject?
   var deferredWrites = MacDeferredWrites()
+  var swipePresentation = MacSwipe.Presentation()
   let scrollGeometry = RecordingScrollGeometry()
   var hoveredNode: UInt32?
   var snapshot: Snapshot? = Snapshot()

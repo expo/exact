@@ -26,7 +26,7 @@ struct SwipeRow: Equatable {
     generation = node.generation
     content = children[index]
     policy = site.grouped_edges
-    rtl = first.frame.minX > last.frame.minX
+    rtl = first.frame.midX > last.frame.midX
     left = min(first.frame.minX, last.frame.minX)
     closed = body.frame.minX
     right = max(first.frame.maxX, last.frame.maxX) - node.frame.width
@@ -40,13 +40,20 @@ struct SwipeRow: Equatable {
     trailing = children.dropFirst(index + 1).reversed().compactMap(button)
   }
 
+  func accepts(_ button: Button, in scene: Snapshot) -> Bool {
+    guard let current = SwipeRow(scene, id), current.generation == generation,
+      current.content == content, !scene.inert(id)
+    else { return false }
+    return current.leading.contains(button) || current.trailing.contains(button)
+  }
+
   func release(from start: CGFloat, travel: CGFloat, width: CGFloat) -> (x: CGFloat, press: UInt32?)
   {
     let distance = start - closed + travel
     let leadingEdge = (distance < 0) != rtl
     let actions = leadingEdge ? leading : trailing
     let target = distance < 0 ? left : right
-    guard width > 0, actions.contains(where: { $0.enabled }),
+    guard width > 0, (target - closed) * distance > 0, actions.contains(where: { $0.enabled }),
       abs(distance) >= min(48, abs(target - closed) / 2)
     else { return (closed, nil) }
     if policy & (leadingEdge ? 512 : 1024) != 0, let first = actions.first, first.enabled,

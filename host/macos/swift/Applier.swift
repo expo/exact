@@ -225,7 +225,9 @@ extension SessionView {
       return true
     }
     if let text = view as? SceneTextView, MacParagraph.reader(text) != nil { return false }
-    guard let leaf = view as? MacAccessibilityLeaf else { return false }
+    guard let leaf = view as? MacAccessibilityLeaf, !MacSwipe.needsPlacement(view) else {
+      return false
+    }
     leaf.axHidden = hidden
     return true
   }

@@ -582,8 +582,11 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     // Attachment can reset automatic insets. Restore only an existing primary reader.
     let previous = primary && !automaticallyAdjustsContentInsets ? documentPadding : nil
     super.viewDidMoveToWindow()
-    if window == nil { pull?.cancel() }
-    if window == nil && isLiveScrolling { isLiveScrolling = false }
+    if window == nil {
+      pull?.cancel()
+      swipe.close(self)
+      if isLiveScrolling { isLiveScrolling = false }
+    }
     fitRoundedClip()
     applyNavigationInsets(previous: previous)
     if let host { host.scrollGeometry.schedule(host, node: nodeId) }

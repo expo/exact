@@ -638,6 +638,9 @@ struct ScrollPositionWrites {
         include_str!("../../../apple/list-placement/SwipeRow.swift"),
         include_str!("../swift/Swipe.swift")
     ] else r#"struct MacSwipe {
+  struct Presentation {}
+  @inline(__always) static func needsPlacement(_ view: NSView) -> Bool { false }
+  @inline(__always) func close(_ scroll: NSView) {}
   @inline(__always) static func applyAccessibility(_ host: SessionView, _ scene: Snapshot, _ ids: [UInt32]) {}
   @inline(__always) func reset(_ scroll: NSView) {}
   @inline(__always) func place(_ scroll: NSView) {}

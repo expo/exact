@@ -47,12 +47,14 @@ extension SessionView {
     snapshot.refresh = ExactSceneRefresh(flags: flags)
     MacRefreshControl.sync(scroll, 55, snapshot)
   }
-  func wheel(_ phase: CGScrollPhase, _ y: Int32 = 0, x: Int32 = 0) {
+  func wheel(
+    _ phase: CGScrollPhase, _ y: Int32 = 0, x: Int32 = 0, on target: SceneScrollView? = nil
+  ) {
     let raw = CGEvent(
       scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
       wheel1: y, wheel2: x, wheel3: 0)!
     raw.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
-    scroll.scrollWheel(with: NSEvent(cgEvent: raw)!)
+    (target ?? scroll).scrollWheel(with: NSEvent(cgEvent: raw)!)
   }
   publish(2)
   wheel(.began, 4)
@@ -167,19 +169,74 @@ extension SessionView {
     precondition(host.changes == [57] && scroll.contentView.scrollPosition.x != closed)
     click(point)
     precondition(host.changes == [57, 59] && scroll.contentView.scrollPosition.x == closed)
+    precondition(sheet.gestureRecognizers.isEmpty)
+    snapshot.groupInert = true
+    updateAppScrollExtent(scroll, .zero, extentDirty: false)
+    precondition(projected().isEmpty)
+    snapshot.groupInert = false
+    if MacSwipe.needsPlacement(scroll) {
+      updateAppScrollExtent(scroll, .zero, extentDirty: false)
+      MacSwipe.applyAccessibility(host, snapshot, [56])
+    }
+    let held = title.cell!.accessibilityCustomActions()!
+    precondition(held.count == 3)
+    wheel(.began, x: -160 * sign)
+    wheel(.ended)
     snapshot.pin.enabled = false
     updateAppScrollExtent(scroll, .zero, extentDirty: false)
     precondition(projected().map(\.name) == ["Reset", "Delete"])
+    precondition(scroll.contentView.scrollPosition.x != closed)
+    precondition(held[0].handler?() == false && held[2].handler?() == true)
     snapshot.pin.enabled = true
     updateAppScrollExtent(scroll, .zero, extentDirty: false)
     snapshot.pin.name = "Unpin"
     updateAppScrollExtent(scroll, .zero, extentDirty: false)
     let renamed = projected()
     precondition(renamed.first?.name == "Unpin" && renamed[1].handler?() == true)
-    precondition(host.changes == [57, 59, 60] && scroll.contentView.scrollPosition.x == closed)
+    precondition(host.changes == [57, 59, 59, 60] && scroll.contentView.scrollPosition.x == closed)
     snapshot.pin.name = "Pin"
     scroll.swipe.reset(scroll)
     precondition(title.cell!.accessibilityCustomActions() == nil)
+    let box = SceneBoxView(frame: title.frame)
+    box.setAccessibilityRole(.group)
+    box.setAccessibilityElement(true)
+    scroll.flippedDoc.addSubview(box)
+    box.addSubview(title)
+    box.addSubview(subtitle)
+    host.views[58] = box
+    scroll.updateExtent(CGSize(width: 370, height: 100))
+    MacSwipe.applyAccessibility(host, snapshot, [56])
+    let names = ["Pin", "Reset", "Delete"]
+    precondition(box.accessibilityCustomActions()?.map(\.name) == names)
+    precondition(title.cell!.accessibilityCustomActions()?.map(\.name) == names)
+    precondition(subtitle.cell!.accessibilityCustomActions()?.map(\.name) == names)
+    wheel(.began, x: -160 * sign)
+    wheel(.ended)
+    precondition(scroll.contentView.scrollPosition.x != closed)
+    let panel = NSWindow(
+      contentRect: window.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    let second = SceneScrollView(nodeId: 61, frame: scroll.frame)
+    host.views[61] = second
+    second.host = host
+    panel.contentView!.addSubview(second)
+    window.beginSheet(panel)
+    host.testWindow = panel
+    snapshot.frames[61] = scroll.bounds
+    snapshot.childIds[61] = snapshot.childIds[56]
+    second.updateExtent(CGSize(width: 370, height: 100))
+    wheel(.began, x: -160 * sign, on: second)
+    wheel(.ended, on: second)
+    precondition(scroll.contentView.scrollPosition.x == closed && sheet.gestureRecognizers.isEmpty)
+    precondition(second.contentView.scrollPosition.x != closed)
+    second.swipe.reset(second)
+    precondition(panel.contentView!.gestureRecognizers.isEmpty)
+    window.endSheet(panel)
+    host.testWindow = window
+    scroll.swipe.reset(scroll)
+    precondition(subtitle.cell!.accessibilityCustomActions() == nil)
+    for label in [title, subtitle] { scroll.flippedDoc.addSubview(label) }
+    box.removeFromSuperview()
+    host.views[58] = nil
   }
 }
 
@@ -188,7 +245,7 @@ struct ExactSceneSite {
 }
 extension Snapshot {
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    if table == .site && id == 56 { return ExactSceneSite() as? T }
+    if table == .site && (id == 56 || id == 61) { return ExactSceneSite() as? T }
     if table == .refresh { return refresh as? T }
     if table == .chrome { return ExactSceneChrome(scroll: 8) as? T }
     guard table == .scrollplacement, let held = placements[id], held.generation == generation
@@ -196,9 +253,9 @@ extension Snapshot {
     return held.row as? T
   }
   func name(_ id: UInt32) -> String { [57: pin.name, 59: "Delete", 60: "Reset"][id] ?? "" }
-  func inert(_ id: UInt32) -> Bool { false }
+  func inert(_ id: UInt32) -> Bool { groupInert }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
-    generation == self.generation && (id != 57 || pin.enabled)
+    !groupInert && generation == self.generation && (id != 57 || pin.enabled)
   }
 }
 extension SessionView {
