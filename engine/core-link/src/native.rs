@@ -348,10 +348,8 @@ pub fn admit_ios_with_sites(
     account: bool,
     sites: &mut ProductGaps,
 ) -> Result<Admission, String> {
-    let mut links = DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios);
-    if account {
-        links.data = Some(&super::development::ACCOUNT_SOURCES);
-    }
+    let links = DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios);
+    let links = super::split_readers(links, account);
     admit_product(plan, AdmissionHost::UIKit, links, with_images, sites)
         .map(|(admission, _)| admission)
 }
@@ -730,6 +728,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         CaretRole,
         Range,
         PullToRefresh,
+        FrameNavigation,
     }
 
     let mut gaps = BTreeMap::<Gap, BTreeSet<_>>::new();
@@ -739,6 +738,12 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     }
     for site in super::refresh_sites(p) {
         record(Gap::PullToRefresh, site);
+    }
+    for (id, node) in exact_core_plan::native_tables::listeners(p, exact_plan::EventKind::Navigate)
+    {
+        if node.node_type == exact_core_plan::vocab::NodeType::WebView as u8 {
+            record(Gap::FrameNavigation, AdmissionSite::Node(id));
+        }
     }
     let mut border_pattern = super::predicates::border_pattern(p);
     // The canvas receives final translations, rotations and opacity, and the width and colour of each edge.
@@ -800,6 +805,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.pull-to-refresh".into(),
                 "Android has no pull-to-refresh control for a `scroll` or `list`.".into(),
                 REFRESH_REPAIR.into(),
+            ),
+            Gap::FrameNavigation => (
+                "host.android.iframe-navigate".into(),
+                "Android cannot deliver `navigate=` on an `iframe`.".into(),
+                "Use a Contract link to open the destination.".into(),
             ),
         };
         PresenterRefusal { key, message, repair, sites }
