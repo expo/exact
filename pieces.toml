@@ -1797,6 +1797,7 @@ grow = [
   [1, "Send a picked date with the displayed scene revision. The date picker kept the revision of the moment when its calendar opened."],
   [128, "Open the system menu from bare buttons on iOS. The iOS build refused a role=\"menu\" popover whose button has its own face: a background, border, radius, glass or appearance=\"none\"."],
   [164, "An app with a self-contained Swift library can reuse its simulator executable after a Contract edit, relink when the library changes and report errors at the original source paths."],
+  [51, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
 ]
 
 [[piece]]
@@ -2776,6 +2777,7 @@ grow = [
   [48, "Open a published page without \"loading\" for reads that state holds back. A published page treated every resource without an answer as pending."],
   [20, "A forest settles once, when it is built, which loops and conditions can pass on their children, so that a loop of plain rows does not look for a reuse it cannot have at every render."],
   [8, "Open the system menu from bare buttons on iOS. The iOS build refused a role=\"menu\" popover whose button has its own face: a background, border, radius, glass or appearance=\"none\"."],
+  [12, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
 ]
 
 [[piece]]
@@ -5534,6 +5536,7 @@ grow = [
   [31, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
   [171, "Gives a mouse wheel on macOS the distance and ease people know from a browser."],
   [125, "End a field's edit on a press of blank space on macOS. A press on blank space left the field's editor running in a scroll area, a route sheet, a dialog and a glass panel."],
+  [87, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
 ]
 
 [[piece]]
