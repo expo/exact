@@ -407,6 +407,10 @@ pub fn wakelock_required(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Wakelock)
 }
 
+pub fn field_decorations(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::Decorations)
+}
+
 pub fn orientationlock_required(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Orientationlock)
 }
@@ -589,6 +593,13 @@ impl Links {
         let authored = host == AdmissionHost::UIKit
             && self.native.and_then(|t| t.host) == Some(AdmissionHost::UIKit);
         move |key| {
+            // A build tool can inspect a UIKit target. A running session needs the reader.
+            if authored
+                && !cfg!(all(exact_native, exact_field_decorations))
+                && key == "prop.decorations"
+            {
+                return None;
+            }
             // UIKIT_TEST drives resize and pointer handlers directly. A native presenter
             // still has to implement each capability.
             if authored && matches!(key, "handlers.event.resize" | "value.style.user_select") {
@@ -654,7 +665,8 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")))
                 .or_else(|| metadata(host == AdmissionHost::Gtk && key.strip_prefix("command.").and_then(text_method).is_some()))
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
-                .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange" | "handlers.event.compositionend")))
+                .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange")))
+                .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.compositionend"))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| metadata((appkit || authored) && matches!(key,
