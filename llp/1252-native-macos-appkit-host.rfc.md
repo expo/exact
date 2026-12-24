@@ -575,6 +575,21 @@ restoring visibility. A transform removal restores ordinary placement.
 A literal pivot cannot share the translation channel with another transform
 or a gesture.
 
+#### Confirmation in a native header
+
+A routed header can give one direct `button` with a `press` handler
+`-exact-return-presses="default"`. The label and disabled state come
+from that button. UIKit gives the action the prominent style on iOS 26
+and later and the Done style on earlier systems. AppKit assigns the
+button to the window that presents its toolbar. Replace or clear that
+window’s default when its page or actions change.
+
+Return in a multiline editor inserts a newline. A single-line field
+with a submit handler keeps Return. Otherwise commit its draft and
+resolve the enabled default after pending edits settle. Escape follows
+`navigationBack` even when Cancel changes to a discard prompt.
+Check both engine owners in the mail navigation window.
+
 #### Search in a native header
 
 When a header has a search field, use the field’s own scene identity and generation for the toolbar editor (LLP 1263.002 D1). A field alone warrants a toolbar. A split window can retain the search from the leading column while Back and other actions follow the detail. Keep the item in place across button changes so AppKit keeps its field editor. In a sheet use only the sheet’s own search. Keep results where the app declared them.

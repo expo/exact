@@ -85,6 +85,7 @@ pub(crate) fn check_saved_host_support(
     target_result: Result<(), Vec<CompileError>>,
 ) -> Result<(), Vec<CompileError>> {
     let mut errors = image_refusals(plan, target, None);
+    errors.extend(header_default_refusal(plan, target, None));
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
@@ -109,6 +110,31 @@ fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
         message: format!("`{target}` cannot reorder a grouped section. Remove `reorderdrop` and `reorderFor` or target iOS or web."),
         span,
     }.into())
+}
+
+fn header_default_refusal(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+) -> Option<CompileError> {
+    use exact_core_plan::{node_bindings, BindingKey};
+    if matches!(target, "ios" | "macos") {
+        return None;
+    }
+    let node = plan.nodes.iter().position(|n| {
+        node_bindings(plan, &n)
+            .any(|b| b.is_prop(PropId::ReturnPresses) && b.direct_text(plan) == Some("default"))
+    })?;
+    let at = map.and_then(|m| m.named_binding_source(node, "-exact-return-presses"));
+    let mut error = CompileError::from(contract_lower::LowerError {
+        id: "lower-attr-value",
+        message: format!(
+            r#"`{target}` does not support `-exact-return-presses="default"`. Remove it to keep a plain button or target iOS or macOS."#
+        ),
+        span: at.map_or_else(Span::default, |(_, span)| span),
+    });
+    error.file = at.map(|(file, _)| file.into());
+    Some(error)
 }
 
 fn image_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
@@ -144,6 +170,7 @@ impl SourceMap {
         let (full, map) = self.unpruned().map_or((plan, self), |(p, m)| (p, m));
         let sites = &map.sites;
         let mut errors = image_refusals(full, target, Some(map));
+        errors.extend(header_default_refusal(full, target, Some(map)));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };

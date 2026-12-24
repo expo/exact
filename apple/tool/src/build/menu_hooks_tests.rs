@@ -168,3 +168,21 @@ fn invoker_code_is_selected_independently_of_dialogs() {
         );
     }
 }
+
+#[test]
+fn a_header_default_needs_no_button_face() {
+    let editor = include_str!("../../../../apps/apple-navigation/editor.contract");
+    for enabled in [false, true] {
+        let plain = editor.replace(r#" -exact-return-presses="default""#, "");
+        let plan = contract::compile(if enabled { editor } else { &plain }).unwrap();
+        let mut hooks = swift_hooks::SwiftHooks {
+            button: true,
+            ..Default::default()
+        };
+        hooks.select_chrome_extras(true, &plan, false, &mut Vec::new());
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("item.style = .prominent"), enabled);
+        assert!(!links.contains("ButtonFaceOverride.borderedProminent"));
+    }
+}

@@ -223,6 +223,36 @@ pub(crate) fn is_split_placeholder(row: &exact_core::scene_delta::TextNode) -> b
     })
 }
 
+/// A visit and its outlet each own their controls up to the next keyed child.
+/// Publication and dispatch must give the first matching action the same priority.
+pub(crate) fn find_back<T>(
+    reader: &exact_core::scene_delta::ReaderProjection,
+    root: SlotId,
+    name: &exact_core::scene_delta::Text,
+    resolve: impl Fn(SlotId, bool) -> Option<T>,
+) -> Option<T> {
+    let mut stack = vec![root];
+    while let Some(slot) = stack.pop() {
+        let Some(row) = reader.get(slot) else {
+            continue;
+        };
+        let props = &row.properties;
+        if (slot != root && props.string(StringProperty::NavigationKey).is_some())
+            || props.flag(PropId::Inert as u16) == Some(true)
+        {
+            continue;
+        }
+        if props.string(StringProperty::Id).as_ref() == Some(name) {
+            if let Some(guard) = resolve(slot, props.flag(PropId::Disabled as u16) == Some(true)) {
+                return Some(guard);
+            }
+        }
+        let order = reader.child_order(slot);
+        stack.extend((0..order.len()).rev().filter_map(|i| order.get(i)));
+    }
+    None
+}
+
 pub(super) fn has_back_action(row: &TextNode) -> bool {
     row.properties
         .string(StringProperty::NavigationBack)

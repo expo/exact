@@ -29,7 +29,9 @@ class ProjectedBarButton: UIBarButtonItem {
   #if BUTTON
     private var foreground: UInt64?
     func applyFace(_ id: UInt32, in scene: Snapshot, host: SessionView) {
-      applyBarProminence(self, scene, id)
+      if !applyBarConfirmation(self, scene, id) {
+        applyBarProminence(self, scene, id)
+      }
       let ink: ExactSceneTextColour? = scene.row(id, .textcolour)
       let next = ink.map { UInt64($0.light) << 32 | UInt64($0.dark) }
       guard next != foreground else { return }

@@ -40,3 +40,68 @@ fn it_takes_descendants_or_none() {
         );
     }
 }
+
+#[test]
+fn one_header_press_can_be_the_apple_confirmation() {
+    let path = std::path::Path::new("app.contract");
+    let source = r#"routes nav:
+  home "/":
+    edit "/edit" modal
+component App:
+  state invalid = false
+  action save:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h1 "Editor"
+            button "Save" press=save disabled=invalid -exact-return-presses="default"
+"#;
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    let saved = exact_plan::Plan::decode(&plan.encode()).unwrap();
+    for host in ["macos", "ios", "web", "android", "windows", "linux"] {
+        for checked in [
+            contract::check_plan_target(&plan, host, Some(&map), path),
+            contract::check_plan_target(&saved, host, None, path),
+        ] {
+            if matches!(host, "macos" | "ios") {
+                checked.unwrap();
+            } else {
+                let message = &checked.unwrap_err()[0].message;
+                assert!(
+                    message.contains(host)
+                        && message.contains("-exact-return-presses")
+                        && message.contains("Remove"),
+                    "{message}"
+                );
+            }
+        }
+    }
+    for bad in [
+        source.replace("header:", "column:"),
+        source.replace(
+            "column navigationKey",
+            "column navigationBar=\"none\" navigationKey",
+        ),
+        source
+            .replace(
+                "          header:",
+                "          column:\n            header:",
+            )
+            .replace("            h1", "              h1")
+            .replace("            button", "              button"),
+        source.replace("press=save ", ""),
+        source.replace("header:", "header appearance=\"none\":"),
+        source.replace(
+            "h1",
+            "button \"More\" press=save -exact-return-presses=\"default\"\n            h1",
+        ),
+        source.replace("\"default\"", "(invalid ? \"none\" : \"default\")"),
+        app("\"default\""),
+    ] {
+        let error = contract::compile(&bad).unwrap_err();
+        assert!(error.message.contains("-exact-return-presses"), "{error}");
+    }
+}

@@ -200,6 +200,7 @@ selection_flags! {
         clipboard_writer: false from exact_core_plan::clipboard_writer_required(plan),
         bar_menus: false,
         leading_titles: false,
+        header_default: true [hint] from selection::header_default(plan),
         shortcut_rows: false,
         button_hints: false,
         invokers: true,
@@ -310,7 +311,9 @@ selection_flags! {
         status_items: true,
         tooltips: true [hint] from selection::native_property(plan, &[PropId::Title]),
         tab_indices: true [hint] from selection::native_property(plan, &[PropId::TabIndex]),
-        return_presses: true [hint] from selection::native_property(plan, &[PropId::ReturnPresses]),
+        return_presses: true [hint] from plan.bindings.iter().any(|b| {
+            b.is_prop(PropId::ReturnPresses) && b.direct_text(plan) != Some("default")
+        }),
         retain_focus: true [hint] from selection::native_property(plan, &[PropId::RetainFocus]),
         dialogs: true [shown] => "macosHasDialogs",
         prompt_fields: true,

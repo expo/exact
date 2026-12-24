@@ -1239,6 +1239,7 @@ fn build_at(
         hooks.select_image_readers(&plan, reloadable);
         hooks.select_editors(search && origin.is_none(), keyboard_host, &mut sources);
         hooks.select_chrome_extras(flags.nav_chrome, &plan, reloadable, &mut sources);
+        own.config.header_default = hooks.header_default;
         hooks.select_menus(
             &mut registry,
             &mut sources,

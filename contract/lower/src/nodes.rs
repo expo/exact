@@ -370,6 +370,7 @@ impl Lowerer<'_> {
         crate::tables::check(tag, parent_tag, self.in_dl_group, expanded, children, *span)?;
         controls::check_progress(tag, expanded, children)?;
         crate::live_time::check(tag, expanded, *span)?;
+        self.check_header_default(tag, parent_tag, expanded, children)?;
         let alert = self.check_menu_shapes(tag, expanded, children, *span)?;
         let parted = self.alert_parts(tag, expanded, children, alert, *span, *instance);
         let children: &[Node] = parted.as_deref().unwrap_or(children);

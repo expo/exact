@@ -1190,6 +1190,14 @@ pub(crate) fn leading_titles(plan: &Plan) -> bool {
     selected
 }
 
+pub fn header_default(plan: &Plan) -> bool {
+    let defaults = plan.nodes.iter().filter(|node| {
+        node_props(plan, node)
+            .any(|b| b.is_prop(PropId::ReturnPresses) && b.direct_text(plan) == Some("default"))
+    });
+    in_header(plan, defaults, true)
+}
+
 pub(crate) fn prominent_header_button(plan: &Plan) -> bool {
     use exact_apple_stamp::popovers::last_prop;
 
@@ -1302,7 +1310,8 @@ pub fn navigation_chrome(plan: &Plan) -> bool {
         && (native_property(plan, &[NavigationBar, NavigationScroll, ViewportFit])
             || exact_core_plan::native_tables::listeners(plan, EventKind::Navigate)
                 .any(|(_, node)| node.node_type != NodeType::WebView as u8)
-            || replacement_back(plan))
+            || replacement_back(plan)
+            || header_default(plan))
 }
 
 fn replacement_back(plan: &Plan) -> bool {

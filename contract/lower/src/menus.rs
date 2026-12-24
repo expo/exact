@@ -694,6 +694,70 @@ impl Lowerer<'_> {
         Ok(alert)
     }
 
+    pub(crate) fn check_header_default(
+        &self,
+        tag: &str,
+        parent: Option<&str>,
+        attrs: &[Attr],
+        children: &[Node],
+    ) -> Result<(), LowerError> {
+        const KEY: &str = "-exact-return-presses";
+        if let Some(attr) = attrs.iter().rev().find(|a| a.name == KEY) {
+            if literal(attrs, KEY) == Some("default") {
+                if tag != "button"
+                    || parent != Some("header")
+                    || !has(attrs, "press")
+                    || has(attrs, "popovertarget")
+                    || has(attrs, "commandfor")
+                {
+                    return err(
+                        "lower-attr-tag",
+                        r#"`-exact-return-presses="default"` needs a button with a `press` handler directly in a route's `header`. Move the action there or remove the attribute"#,
+                        attr.span,
+                    );
+                }
+            } else if tag == "button" {
+                return err(
+                    "lower-attr-value",
+                    r#"On a button, write `-exact-return-presses="default"` literally. Put "descendants" or "none" on its container"#,
+                    attr.span,
+                );
+            }
+        }
+        if tag == "header" {
+            let mut rows = Vec::new();
+            self.rows(children, false, &mut Vec::new(), &mut rows);
+            let defaults: Vec<_> = rows
+                .iter()
+                .filter(|r| literal(&r.attrs, KEY) == Some("default"))
+                .collect();
+            if let Some(first) = defaults.first() {
+                if !matches!(
+                    self.nav_place,
+                    crate::routes::NavPlace::InRoute {
+                        bar_child: true,
+                        ..
+                    }
+                ) || literal(attrs, "appearance") == Some("none")
+                {
+                    return err(
+                        "lower-attr-tag",
+                        r#"`-exact-return-presses="default"` needs a native navigation bar. Put the header first in a keyed route with `navigationBar="auto"` and remove `appearance="none"`"#,
+                        first.span,
+                    );
+                }
+                if defaults.iter().any(|r| r.repeats) || most(&defaults, 0) > 1 {
+                    return err(
+                        "lower-attr-value",
+                        r#"Only one visible header button can take `-exact-return-presses="default"`. Remove it from the other buttons and keep it outside repeated rows"#,
+                        first.span,
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The element rows `nodes` produce, through `for`, `if` and `match`;
     /// `arms` is the path of arms `nodes` are on.
     fn rows<'n>(

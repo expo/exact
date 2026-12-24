@@ -5,3 +5,5 @@ final class MacFieldSelection {
   func refresh() {}
   func reset() {}
 }
+
+func confirmFromField(_: SessionView?, _: UInt32, _: NSTextView) -> Bool { false }

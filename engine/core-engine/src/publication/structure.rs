@@ -1301,45 +1301,35 @@ fn seed_misnumbered(
 fn entry_back_guarded(
     reader: &exact_core::scene_delta::ReaderProjection,
     slot_of: &impl Fn(u32) -> Option<SlotId>,
-    guards: &impl Fn(SlotId, bool) -> bool,
-    node: u32,
-    outlet: u32,
+    guards: &impl Fn(SlotId, bool) -> Option<bool>,
+    entry: &Entry,
 ) -> bool {
-    if node == 0 || outlet == 0 {
+    if entry.node == 0 || entry.outlet == 0 {
         return false;
     }
-    let Some(outlet_row) = slot_of(outlet).and_then(|s| reader.get(s)) else {
+    let Some(outlet) = slot_of(entry.outlet).and_then(|s| reader.get(s)) else {
         return false;
     };
-    let Some(back_id) = outlet_row.properties.string(StringProperty::NavigationBack) else {
+    let Some(name) = outlet.properties.string(StringProperty::NavigationBack) else {
         return false;
     };
-    if back_id == "" {
+    if name == "" {
         return false;
     }
-    let Some(entry_slot) = slot_of(node) else {
+    let Some(root) = slot_of(entry.node) else {
         return false;
     };
-    let mut stack = alloc::vec![entry_slot];
-    while let Some(slot) = stack.pop() {
-        let Some(row) = reader.get(slot) else {
-            continue;
-        };
-        if row
-            .properties
-            .string(StringProperty::Id)
-            .is_some_and(|id| id == back_id)
-            && guards(
-                slot,
-                row.properties.flag(PropId::Disabled as u16) == Some(true),
-            )
-        {
-            return true;
-        }
-        let order = reader.child_order(slot);
-        stack.extend((0..order.len()).filter_map(|i| order.get(i)));
-    }
-    false
+    let guard = |slot| helpers::find_back(reader, slot, &name, guards);
+    // UIKit dismisses a whole sheet unless a visit in the group intercepts the drag.
+    guard(root)
+        .or_else(|| {
+            if entry.modal_group != 0 && root != outlet.id {
+                guard(outlet.id)
+            } else {
+                None
+            }
+        })
+        .unwrap_or(false)
 }
 
 /// An app can remove the empty pane of a split without a route change. The pane is then no
@@ -1364,16 +1354,16 @@ impl<const SELECT: u32> Sites<SELECT> {
         let reader = core.reader();
         let intercepts = |slot, allow_pop: bool| {
             if let Some((_, site)) = self.site(core, slot).filter(|(_, s)| s.press) {
-                return !self.uikit || !allow_pop || !site.plain_back(&self.plan);
+                return Some(!self.uikit || !allow_pop || !site.plain_back(&self.plan));
             }
             #[cfg(all(exact_native, exact_invokers))]
             if self.modal_back {
                 return reader
                     .number(slot)
                     .and_then(|n| crate::native::modal_target(_invocations, n))
-                    .is_some();
+                    .map(|_| true);
             }
-            false
+            None
         };
         for (&visit, (entry, _)) in entries.iter_mut() {
             if visit & exact_route::PLACEHOLDER_VISIT_BIT != 0 {
@@ -1383,7 +1373,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             // dismissal can remove several visits in one turn.
             let single = entry.stack_order() > 0 && entry.modal_group == 0 && entry.column != 3;
             let guards = |slot, disabled: bool| intercepts(slot, single && !disabled);
-            let guarded = entry_back_guarded(&reader, &slot_of, &guards, entry.node, entry.outlet);
+            let guarded = entry_back_guarded(&reader, &slot_of, &guards, entry);
             *entry = entry.with_back_guarded(guarded);
         }
     }

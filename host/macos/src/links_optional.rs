@@ -1077,6 +1077,13 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
   return control
 }
 "#] else "@inline(__always) func macToolbarScopes(_ host: SessionView?, _ id: UInt32, _ enabled: Bool) -> NSControl? { nil }\n");
+    let confirmation = selected.archive_plan.header_default && selected.nav_chrome;
+    swift_sources! { swift;
+        confirmation => [include_str!("../swift/HeaderDefault.swift")]
+            else "@MainActor @inline(__always) func installHeaderDefault(_: NSWindow, _: NSToolbar?, _: Snapshot) {}\n";
+        confirmation && selected.field => [include_str!("../swift/FieldDefault.swift")]
+            else "@MainActor @inline(__always) func confirmFromField(_: SessionView?, _: UInt32, _: NSTextView) -> Bool { false }\n";
+    }
     let search = selected.header_search && selected.nav_chrome && selected.native_hints;
     swift_sources!(swift; search => [include_str!("../swift/ToolbarSearch.swift")]
         else "@inline(__always) func appSearchField(_ host: SessionView, _ id: UInt32) -> NSTextField? { nil }\n\
@@ -1204,6 +1211,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     }
     let toolbar: NSToolbar? = items.isEmpty && !showBack && search == nil ? nil : th.toolbar
     th.sync(items: items, showBack: showBack, search: search)
+    installHeaderDefault(win, toolbar, snapshot)
     let attached = win.toolbar === th.toolbar
     guard attached != (toolbar != nil) else { return }
     // AppKit sizes the window in points even when its content has zoomed bounds.

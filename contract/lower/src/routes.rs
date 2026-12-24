@@ -757,6 +757,7 @@ pub(crate) enum NavPlace {
     /// Inside a route, with its literal primary scroller when known.
     InRoute {
         scroll: Option<std::rc::Rc<str>>,
+        bar_child: bool,
         cover_sides: bool,
     },
 }
@@ -1074,6 +1075,8 @@ impl NavPlace {
                 _ => {
                     return Ok(NavPlace::InRoute {
                         scroll: check_scroll(tag, attrs, children)?,
+                        bar_child: !attrs.iter().any(|a| a.name == "navigationBar"
+                            && matches!(&a.value, Expr::Str(v, _) if v == "none")),
                         cover_sides: attrs.iter().any(covers_sides),
                     });
                 }
@@ -1108,7 +1111,9 @@ impl NavPlace {
             NavPlace::InRoute {
                 scroll,
                 cover_sides,
+                ..
             } => NavPlace::InRoute {
+                bar_child: false,
                 scroll: scroll.clone(),
                 cover_sides: *cover_sides || attrs.iter().any(covers_sides),
             },

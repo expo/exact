@@ -938,6 +938,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     let support = [
         "ArrangementBar.swift",
         "ChromeReadout.swift",
+        "BarConfirmation.swift",
         "LeadingTitle.swift",
         "Control.swift",
         "NoTestIdentifiers.swift",

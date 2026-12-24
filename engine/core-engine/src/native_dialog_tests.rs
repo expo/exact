@@ -653,6 +653,83 @@ component App:
 "#;
 
 #[test]
+fn a_header_default_survives_validation_and_cancel_replacement() {
+    let mut host = presented(include_str!(
+        "../../../apps/apple-navigation/editor.contract"
+    ));
+    for (op, disabled) in [
+        (Op::Press("edit"), true),
+        (Op::Type("name", "Notes".into()), false),
+        (Op::Type("name", "".into()), true),
+    ] {
+        assert!(host.apply(&op).contains("Accepted"));
+        host.apply(&Op::Present);
+        let done = host.node("done");
+        let item = host.scene.row::<ChromeItem>(done).unwrap().0;
+        assert_ne!(item.flags & (1 << 12), 0);
+        assert_eq!(item.flags & 2 != 0, disabled);
+        let cancel = host.node("cancel");
+        let cancel = host.scene.row::<ChromeItem>(cancel).unwrap().0;
+        assert_eq!(cancel.flags & (1 << 12), 0);
+    }
+}
+
+#[test]
+fn a_sheet_drag_uses_the_shared_cancel_outside_keyed_visits() {
+    use exact_engine_api::{DialogAction, DialogCommands, Engine};
+    let mut host = presented(
+        r#"routes nav:
+  home "/":
+    editor "/editor" modal
+component App:
+  state dirty = false
+  action open:
+    nav = push(nav, "/editor")
+  action edit:
+    dirty = true
+  action leave:
+    nav = back(nav)
+  view:
+    main navigationBack="cancel" navigationKey=`${top(nav).id}`:
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${entry.id}`:
+          if entry.name == "home":
+            button "Open" testId="open" press=open
+          else:
+            button "Edit" testId="edit" press=edit
+      if dirty:
+        button "Cancel" id="cancel" commandfor="discard" command="show-modal"
+      else:
+        button "Cancel" id="cancel" press=leave
+      dialog id="discard" testId="discard" aria-label="Discard?":
+        text "Discard?"
+"#,
+    );
+    for step in ["open", "edit"] {
+        assert_eq!(host.apply(&Op::Press(step)), "(Queued, Accepted)");
+        host.apply(&Op::Present);
+    }
+    let sheet = host
+        .scene
+        .entries()
+        .into_iter()
+        .find(|(e, _)| e.modal_group != 0)
+        .unwrap()
+        .0;
+    if sheet.back_guarded() {
+        assert_eq!(host.apply(&Op::Back), "(Queued, Accepted)");
+    } else {
+        host.engine.dismiss_modal(sheet.visit);
+    }
+    assert_eq!(host.engine.url(), "/editor");
+    assert!(host.apply(&Op::Take).starts_with("taken"));
+    let commands = host.engine.acknowledge_dialogs(host.last.unwrap()).unwrap();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].action, DialogAction::ShowModal);
+    assert_eq!(commands[0].target, host.node("discard"));
+}
+
+#[test]
 fn queued_back_requires_enabled_mounts() {
     use exact_engine_api::DialogCommands;
     for source in [
