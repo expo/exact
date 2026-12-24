@@ -185,6 +185,20 @@ fn seeded_development_publication() {
     assert!(fixture.wait().unwrap().success() && published);
 }
 
+#[test]
+fn windows_hello_build_output_is_ignored() {
+    let status = std::process::Command::new("git")
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/hello"))
+        .args(["check-ignore", "--no-index", "--quiet"])
+        .arg(Path::new(windows::DEFAULT_OUT).join("Hello.exe"))
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "the default Hello.exe would appear in git status"
+    );
+}
+
 fn windows_hello() -> (tempfile::TempDir, PathBuf) {
     let root = tempfile::tempdir().unwrap();
     let app = root.path().join("apps/hello");
