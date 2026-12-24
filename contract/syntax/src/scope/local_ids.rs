@@ -110,6 +110,10 @@ pub(crate) fn expand(file: &mut File) -> R {
     if needed.is_empty() {
         return Ok(());
     }
+    // A route's implicit component call needs a site just like a written call.
+    if let Some(view) = crate::inline::routes::expand_outlets(file, &file.components[0].view) {
+        file.components[0].view = view;
+    }
     // Only calls on the way to a private target need a path. Shared bodies
     // receive it as an ordinary value prop. Inlining substitutes the same value.
     let mut callers = BTreeMap::<_, Vec<_>>::new();
@@ -139,29 +143,71 @@ pub(crate) fn expand(file: &mut File) -> R {
                 span: c.span,
             });
         }
-        calls(&mut c.view, &needed, i == 0, &mut 0);
+        calls(&mut c.view, &needed, i == 0, &mut 0, &mut Vec::new());
     }
     Ok(())
 }
 
-fn calls(nodes: &mut [Node], needed: &BTreeSet<String>, root: bool, site: &mut usize) {
+fn calls(
+    nodes: &mut [Node],
+    needed: &BTreeSet<String>,
+    root: bool,
+    site: &mut usize,
+    keys: &mut Vec<Expr>,
+) {
     for node in nodes {
+        let keyed_call = node.is_keyed_use();
+        if let Node::Each {
+            key, body, span, ..
+        } = node
+        {
+            let before = *site;
+            let name = format!("@row{}", keys.len());
+            let value = Expr::Call(LOCAL_ID_KEY.into(), vec![key.clone()], *span);
+            // A keyed call must remain the sole node in its region. A loop
+            // captures its key before inner bindings can shadow the row.
+            keys.push(if keyed_call {
+                value.clone()
+            } else {
+                Expr::Ident(name.clone(), *span)
+            });
+            calls(body, needed, root, site, keys);
+            keys.pop();
+            if *site != before && !keyed_call {
+                *body = vec![Node::Let {
+                    name,
+                    value,
+                    body: std::mem::take(body),
+                    span: *span,
+                }];
+            }
+            continue;
+        }
         if let Node::Use {
             name, args, span, ..
         } = node
         {
             if needed.contains(name) {
                 *site += 1;
+                let mut value = path(root, *span, format!(":u{site}"));
+                if !keys.is_empty() {
+                    let mut parts = vec![TemplatePart::Expr(value)];
+                    for key in keys.iter() {
+                        parts.push(TemplatePart::Text(":k".into()));
+                        parts.push(TemplatePart::Expr(key.clone()));
+                    }
+                    value = Expr::Template(parts, *span);
+                }
                 args.push(Attr {
                     name: PATH.into(),
-                    value: path(root, *span, format!(":u{site}")),
+                    value,
                     span: *span,
                     written: false,
                 });
             }
         }
         for children in node.child_lists_mut() {
-            calls(children, needed, root, site);
+            calls(children, needed, root, site, keys);
         }
     }
 }

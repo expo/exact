@@ -785,6 +785,21 @@ component Entry(title: string):
     let (plan, _) = lower_with_census(source, None, crate::ComponentTier::Frames, false);
     assert_eq!(plan.component_uses.len(), 2);
     lower_with_census(source, None, crate::ComponentTier::Inline, false);
+    let keyed = source.replace(r#"Entry(title="Back")"#, r#"Entry(title="Back") key="b""#);
+    lower_with_census(&keyed, None, crate::ComponentTier::Frames, false);
+    let routed = source.replace(
+        "component App:",
+        r#"routes nav:
+  home "/" HomePage
+
+component App:
+  view:
+    column:
+      outlet
+
+component HomePage:"#,
+    );
+    lower_with_census(&routed, None, crate::ComponentTier::Frames, false);
     for (from, to, hint) in [
         ("localId(\"field\")", "localId(title)", "literal"),
         ("localId(\"field\")", "localId(\"\")", "nonempty"),

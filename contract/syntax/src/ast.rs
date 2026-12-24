@@ -22,6 +22,8 @@ pub use collections::{
 mod extent_tests;
 mod spelling;
 pub use spelling::{edit_distance, one_spelling_edit, suggestion};
+/// Internal call encoding one row key as a segment of a private target path.
+pub const LOCAL_ID_KEY: &str = "local id key";
 /// Authored source ranges beside the AST's diagnostic spans.
 /// Compiler tooling consumes these; they never enter an executable plan.
 #[derive(Debug, Clone, PartialEq, Default)]

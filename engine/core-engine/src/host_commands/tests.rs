@@ -293,3 +293,52 @@ component Entry(title: string):
         );
     }
 }
+
+#[test]
+fn local_id_follows_the_mounted_row_and_expires_on_removal() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  state rows = ["a", "b"]
+  action swap:
+    rows = ["b", "a"]
+  action remove:
+    rows = ["a"]
+  view:
+    column:
+      button "Swap" press=swap testId="swap"
+      for row in rows key=row:
+        Entry(tag=row, remove=remove)
+
+component Entry(tag: string, remove: action()):
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  action discard:
+    remove()
+    focus(fieldID)
+  view:
+    column:
+      input id=fieldID aria-label="Same" testId=tag
+      button "Edit" press=edit testId=`edit${tag}`
+      button "Discard" press=discard testId=`discard${tag}`
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    host.apply(&Op::Present);
+    let b = host.node("b");
+    for button in ["swap", "discardb"] {
+        host.apply(&Op::Press("editb"));
+        assert_eq!(host.engine.take_host_commands(), [HostCommand::Focus(b)]);
+        host.apply(&Op::Press(button));
+        host.apply(&Op::Present);
+        assert!(host.engine.take_host_commands().is_empty());
+    }
+    host.apply(&Op::Press("edita"));
+    assert_eq!(
+        host.engine.take_host_commands(),
+        [HostCommand::Focus(host.node("a"))]
+    );
+}

@@ -534,6 +534,14 @@ fn compile_call(
     span: contract_syntax::Span,
     ValueScope(scope, locals, motion): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
+    if let (contract_syntax::LOCAL_ID_KEY, [key]) = (name, args) {
+        if compile(l, asm, key, scope, locals)? != Ty::String {
+            asm.call(Stdlib::ToString);
+        }
+        // Keep authored keys containing ':' or '%' inside their own segment.
+        asm.call(Stdlib::EncodeURIComponent);
+        return Ok(Ty::String);
+    }
     if let (contract_syntax::COMPOSITE_KEY, [first, second]) = (name, args) {
         let colon = l.b.str(":");
         let fields = [first, second];
