@@ -184,27 +184,24 @@ impl CoreLayoutDriver {
             return None;
         }
         let parent = self.nodes.find(&slot_key(slot))?.parent?;
-        let table = match (self.part_of(slot)?, self.part_of(parent)?) {
+        match (self.part_of(slot)?, self.part_of(parent)?) {
             (Part::Caption | Part::Group | Part::Row, Part::Table) => {
-                (self.table_context(parent) != Some(Context::Items)).then_some(parent)?
+                (self.table_context(parent) != Some(Context::Items)).then_some(parent)
             }
-            (Part::Row, Part::Group) if self.table_context(parent) == Some(Context::Block) => {
-                parent
-            }
-            (Part::Row, Part::Group) if self.table_context(parent) == Some(Context::Items) => {
-                return None;
-            }
-            (Part::Row, Part::Group) => {
-                let table = self.nodes.find(&slot_key(parent))?.parent?;
-                (self.part_of(table) == Some(Part::Table)).then_some(table)?
-            }
+            (Part::Row, Part::Group) => match self.table_context(parent) {
+                Some(Context::Block) => Some(parent),
+                Some(Context::Items) => None,
+                _ => {
+                    let table = self.nodes.find(&slot_key(parent))?.parent?;
+                    (self.part_of(table) == Some(Part::Table)).then_some(table)
+                }
+            },
             (Part::Cell, Part::Row) if self.table_context(parent) == Some(Context::Block) => {
-                (!self.is_plain(slot)).then_some(parent)?
+                (!self.is_plain(slot)).then_some(parent)
             }
-            (Part::Cell, Part::Row) => return self.table_of(parent),
-            _ => return None,
-        };
-        Some(table)
+            (Part::Cell, Part::Row) => self.table_of(parent),
+            _ => None,
+        }
     }
 
     fn nearest_table_owner(&self, slot: SlotId) -> Option<SlotId> {
@@ -256,26 +253,12 @@ impl CoreLayoutDriver {
 
     fn mark_table_stale_for(&mut self, slot: SlotId) {
         let owner = self.nearest_table_owner(slot);
-        let placed = self
-            .tables
-            .as_deref()
-            .and_then(|t| t.placed.get(&slot).map(|p| p.table));
-        let formed = self
-            .tables
-            .as_deref()
-            .is_some_and(|t| t.formed.contains_key(&slot));
-        if owner.is_none() && placed.is_none() && !formed {
-            return;
-        }
-        let tables = self.tables_mut();
-        if let Some(t) = owner {
-            tables.stale.insert(t);
-        }
-        if let Some(t) = placed {
-            tables.stale.insert(t);
-        }
-        if formed {
-            tables.stale.insert(slot);
+        let tables = self.tables.as_deref();
+        let placed = tables.and_then(|t| t.placed.get(&slot)).map(|p| p.table);
+        let formed = tables.is_some_and(|t| t.formed.contains_key(&slot));
+        let stale = [owner, placed, formed.then_some(slot)];
+        if stale.iter().any(Option::is_some) {
+            self.tables_mut().stale.extend(stale.into_iter().flatten());
         }
     }
 
@@ -343,9 +326,7 @@ impl CoreLayoutDriver {
         let parent = self.nodes.find(&slot_key(id)).and_then(|m| m.parent);
         let involved = kind.is_table_part()
             || self.tables.as_deref().is_some_and(|t| {
-                t.formed.contains_key(&id)
-                    || t.placed.contains_key(&id)
-                    || parent.is_some_and(|p| t.formed.contains_key(&p))
+                t.affects(id) || parent.is_some_and(|p| t.formed.contains_key(&p))
             });
         if !involved {
             return;
@@ -378,15 +359,10 @@ impl CoreLayoutDriver {
     }
 
     pub(crate) fn table_set_span(&mut self, id: SlotId, row: bool, span: Option<u32>) {
-        let changed = {
-            let tables = self.tables_mut();
-            let entry = tables.spans.entry(id).or_default();
-            let field = if row { &mut entry.1 } else { &mut entry.0 };
-            let changed = *field != span;
+        let entry = self.tables_mut().spans.entry(id).or_default();
+        let field = if row { &mut entry.1 } else { &mut entry.0 };
+        if *field != span {
             *field = span;
-            changed
-        };
-        if changed {
             self.mark_table_stale_for(id);
         }
     }
@@ -562,11 +538,11 @@ impl CoreLayoutDriver {
             .copied()
             .filter(|&c| self.is_shown(c))
             .collect();
-        let ours = |c: &SlotId| self.table_of(*c) == Some(table);
-        for run in shown.chunk_by(|a, b| ours(a) && ours(b)) {
-            if !ours(&run[0]) {
-                continue;
-            }
+        // Visible children of another context separate anonymous grids.
+        for run in shown
+            .split(|&c| self.table_of(c) != Some(table))
+            .filter(|run| !run.is_empty())
+        {
             let (grid, mut items) = self.form_grid(table, run, context);
             if grid.parts.is_empty() {
                 continue;
@@ -722,16 +698,10 @@ impl CoreLayoutDriver {
     /// Rebuild all stale table grids before the next layout pass.
     pub(crate) fn refresh_tables(&mut self) -> Result<(), CoreFault> {
         for _ in 0..4 {
-            let stale: Vec<SlotId> = {
-                let Some(tables) = self.tables.as_deref() else {
-                    return Ok(());
-                };
-                if tables.stale.is_empty() {
-                    return Ok(());
-                }
-                tables.stale.iter().copied().collect()
-            };
-            self.tables_mut().stale.clear();
+            if self.tables.as_deref().is_none_or(|t| t.stale.is_empty()) {
+                return Ok(());
+            }
+            let stale = core::mem::take(&mut self.tables_mut().stale);
             for table in stale {
                 self.make_table(table)?;
             }
@@ -940,12 +910,5 @@ impl CoreLayoutDriver {
 }
 
 fn tracks_dom_children(kind: LayoutKind) -> bool {
-    matches!(
-        kind,
-        LayoutKind::Table
-            | LayoutKind::TableHead
-            | LayoutKind::TableBody
-            | LayoutKind::TableFoot
-            | LayoutKind::TableRow
-    )
+    matches!(Part::of(kind), Some(Part::Table | Part::Group | Part::Row))
 }

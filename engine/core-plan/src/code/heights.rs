@@ -42,25 +42,39 @@ impl Writers {
 
 type Choices = Vec<(Value, bool)>;
 
+pub(super) enum WriterUse {
+    Required,
+    Conditional,
+}
+
 impl crate::LineHeights {
     /// A live pixel suffix already has a reader. Whole literals in other
     /// expressions are linked separately.
     pub fn needs_writers(p: &Plan, b: &BindingsRow) -> bool {
-        let Some(code) = domain::value_expr(p, b) else {
-            return false;
-        };
+        Self::writer_use(p, b).is_some()
+    }
+
+    pub(super) fn writer_use(p: &Plan, b: &BindingsRow) -> Option<WriterUse> {
+        let code = domain::value_expr(p, b)?;
         let bytes = p.code_at(code);
         if crate::direct(&bytes, Op::LoadSlot).is_some() {
-            return true;
+            return Some(WriterUse::Required);
         }
         let mut pixels = false;
+        let mut load = false;
+        let mut choice = None;
         for i in super::Scan::instructions(&bytes) {
             if i.op == Op::BindLocal || i.op == Op::Concat && !pixels {
-                return true;
+                return Some(WriterUse::Required);
             }
+            // The load at the end of either arm supplies the height. A guard does not.
+            if load && matches!(i.op, Op::Jump | Op::Return) {
+                choice = Some(WriterUse::Conditional);
+            }
+            load = matches!(i.op, Op::LoadSlot | Op::LoadDerive);
             pixels = i.op == Op::Str && p.str(exact_plan::StrId(i.args[0] as u32)) == "px";
         }
-        false
+        choice
     }
 
     /// Only a complete set of operands can account for a partial length
