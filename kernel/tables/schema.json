@@ -2050,6 +2050,12 @@
     },
     {
       "id": 346,
+      "name": "kernelUnitLength",
+      "kind": "str",
+      "_comment": "SVG sample spacing for lighting and convolution filters."
+    },
+    {
+      "id": 347,
       "name": "interestfor",
       "kind": "str"
     }
