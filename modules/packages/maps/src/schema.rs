@@ -25,29 +25,22 @@ fn named(name: &str) -> TypeRef {
     TypeRef::Named { name: name.into() }
 }
 
-fn target_support(target: Target) -> TargetSupport {
+fn binding(target: Target) -> Result<&'static str, String> {
     let reason = match target {
-        Target::Ios | Target::Macos => None,
-        Target::Android => Some("MapLibre requires native libraries in Android packages."),
-        Target::Web => Some("The MapLibre GL JS provider is unavailable."),
-        Target::Tvos => Some("The MapKit camera has no tvOS focus and remote binding."),
-        Target::Linux | Target::Windows => {
-            Some("This host cannot embed a MapLibre Native surface.")
-        }
+        Target::Ios | Target::Macos => return Ok("MKMapView"),
+        Target::Android => "MapLibre requires native libraries in Android packages.",
+        Target::Web => "The MapLibre GL JS provider is unavailable.",
+        Target::Tvos => "The MapKit camera has no tvOS focus and remote binding.",
+        Target::Linux | Target::Windows => "This host cannot embed a MapLibre Native surface.",
     };
-    TargetSupport {
-        target,
-        supported: reason.is_none(),
-        min_os: None,
-        refusal_reason: reason.map(|why| format!("{why} Use the map on iOS or macOS.")),
-        binding: reason.is_none().then(|| "MKMapView".into()),
-        predicates: vec![],
-        receipt_class: ReceiptClass::Unattended,
-    }
+    Err(format!("{reason} Use the map on iOS or macOS."))
 }
 
 pub fn schema() -> ModuleSchema {
-    let apple = [Target::Ios, Target::Macos];
+    let hosts = ProviderHosts::unconditional(
+        ReceiptClass::Unattended,
+        Target::ALL.map(|t| (t, binding(t))),
+    );
     let latitude = number(-90., 90.);
     let longitude = number(-180., 180.);
     let center = field("center", named("MapCenter"));
@@ -97,8 +90,10 @@ pub fn schema() -> ModuleSchema {
             shared_rust_core: None,
             host_services: vec![],
             grants: vec![],
-            contributions: apple
-                .into_iter()
+            contributions: hosts
+                .served
+                .iter()
+                .copied()
                 .map(|target| BundleContribution::AdapterSources {
                     target,
                     paths: vec!["swift/MapProvider.swift".into()],
@@ -109,8 +104,8 @@ pub fn schema() -> ModuleSchema {
         }],
         providers: vec![ProviderDecl {
             name: PROVIDER.into(),
-            default_for_targets: apple.to_vec(),
-            targets: Target::ALL.into_iter().map(target_support).collect(),
+            default_for_targets: hosts.served,
+            targets: hosts.targets,
             contributions: vec![],
             required_config_keys: vec![],
         }],

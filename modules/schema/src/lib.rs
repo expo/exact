@@ -521,6 +521,43 @@ pub struct TargetSupport {
 /// declared refusal on that target, carrying the row's `refusal_reason` (LLP 1172.008 E7).
 pub const SLICE_PREDICATE: &str = "slice";
 
+/// Use one host list for a provider's defaults and its support table.
+pub struct ProviderHosts {
+    pub served: Vec<Target>,
+    pub targets: Vec<TargetSupport>,
+}
+
+impl ProviderHosts {
+    /// Use this for bindings that need no OS version or device feature check.
+    /// Each row gives the binding name or the reason this target can't serve it.
+    pub fn unconditional<B: Into<String>, R: Into<String>>(
+        receipt_class: ReceiptClass,
+        rows: impl IntoIterator<Item = (Target, Result<B, R>)>,
+    ) -> Self {
+        let mut served = Vec::new();
+        let mut targets = Vec::new();
+        for (target, result) in rows {
+            let (binding, refusal_reason) = match result {
+                Ok(name) => {
+                    served.push(target);
+                    (Some(name.into()), None)
+                }
+                Err(why) => (None, Some(why.into())),
+            };
+            targets.push(TargetSupport {
+                target,
+                supported: binding.is_some(),
+                binding,
+                refusal_reason,
+                receipt_class,
+                min_os: None,
+                predicates: vec![],
+            });
+        }
+        Self { served, targets }
+    }
+}
+
 impl TargetSupport {
     /// The declared refusal reason for `slice` on this target, or `None` when it is served.
     pub fn refusal_for_slice(&self, slice: &str) -> Option<String> {

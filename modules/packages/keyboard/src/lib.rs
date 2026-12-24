@@ -82,6 +82,24 @@ impl KeyboardSession {
 }
 
 pub fn schema() -> ModuleSchema {
+    let hosts = ProviderHosts::unconditional(
+        ReceiptClass::Unattended,
+        [
+            (Target::Ios, Ok("UIKeyboardLayoutGuide")),
+            (Target::Android, Ok("WindowInsetsCompatIme")),
+            (Target::Web, Ok("VirtualKeyboardVisualViewport")),
+            (
+                Target::Macos,
+                Err("macOS uses hardware keyboard rather than IME overlay."),
+            ),
+            (Target::Tvos, Err("tvOS uses full-screen text entry modal.")),
+            (Target::Linux, Err("Desktop Linux uses hardware keyboard.")),
+            (
+                Target::Windows,
+                Err("Desktop Windows uses hardware keyboard."),
+            ),
+        ],
+    );
     ModuleSchema {
         package_id: PACKAGE_ID.into(),
         kind: ModuleKind::FirstParty,
@@ -134,74 +152,8 @@ pub fn schema() -> ModuleSchema {
         }],
         providers: vec![ProviderDecl {
             name: "default".into(),
-            default_for_targets: vec![Target::Ios, Target::Android, Target::Web],
-            targets: vec![
-                TargetSupport {
-                    target: Target::Ios,
-                    supported: true,
-                    min_os: None,
-                    refusal_reason: None,
-                    binding: Some("UIKeyboardLayoutGuide".into()),
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Unattended,
-                },
-                TargetSupport {
-                    target: Target::Android,
-                    supported: true,
-                    min_os: None,
-                    refusal_reason: None,
-                    binding: Some("WindowInsetsCompatIme".into()),
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Unattended,
-                },
-                TargetSupport {
-                    target: Target::Web,
-                    supported: true,
-                    min_os: None,
-                    refusal_reason: None,
-                    binding: Some("VirtualKeyboardVisualViewport".into()),
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Unattended,
-                },
-                TargetSupport {
-                    target: Target::Macos,
-                    supported: false,
-                    min_os: None,
-                    refusal_reason: Some(
-                        "macOS uses hardware keyboard rather than IME overlay.".into(),
-                    ),
-                    binding: None,
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Unattended,
-                },
-                TargetSupport {
-                    target: Target::Tvos,
-                    supported: false,
-                    min_os: None,
-                    refusal_reason: Some("tvOS uses full-screen text entry modal.".into()),
-                    binding: None,
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Unattended,
-                },
-                TargetSupport {
-                    target: Target::Linux,
-                    supported: false,
-                    min_os: None,
-                    refusal_reason: Some("Desktop Linux uses hardware keyboard.".into()),
-                    binding: None,
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Unattended,
-                },
-                TargetSupport {
-                    target: Target::Windows,
-                    supported: false,
-                    min_os: None,
-                    refusal_reason: Some("Desktop Windows uses hardware keyboard.".into()),
-                    binding: None,
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Unattended,
-                },
-            ],
+            default_for_targets: hosts.served,
+            targets: hosts.targets,
             contributions: vec![],
             required_config_keys: vec![],
         }],

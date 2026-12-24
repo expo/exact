@@ -162,6 +162,24 @@ fn map_secret_error(err: SecretStoreError) -> LocalAuthError {
 }
 
 pub fn schema() -> ModuleSchema {
+    let hosts = ProviderHosts::unconditional(
+        ReceiptClass::Attended,
+        [
+            (Target::Ios, Ok("LocalAuthentication")),
+            (Target::Macos, Ok("LocalAuthentication")),
+            (Target::Android, Ok("AndroidXBiometricPrompt")),
+            (Target::Windows, Ok("WindowsHelloUserConsentVerifier")),
+            (
+                Target::Web,
+                Err("Use @exact/passkeys for browser user verification."),
+            ),
+            (
+                Target::Tvos,
+                Err("tvOS has no local biometric authentication."),
+            ),
+            (Target::Linux, Err("No uniform Linux biometric prompt API.")),
+        ],
+    );
     ModuleSchema {
         package_id: PACKAGE_ID.into(),
         kind: ModuleKind::FirstParty,
@@ -216,74 +234,8 @@ pub fn schema() -> ModuleSchema {
         }],
         providers: vec![ProviderDecl {
             name: "default".into(),
-            default_for_targets: vec![Target::Ios, Target::Macos, Target::Android, Target::Windows],
-            targets: vec![
-                TargetSupport {
-                    target: Target::Ios,
-                    supported: true,
-                    min_os: None,
-                    refusal_reason: None,
-                    binding: Some("LocalAuthentication".into()),
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Attended,
-                },
-                TargetSupport {
-                    target: Target::Macos,
-                    supported: true,
-                    min_os: None,
-                    refusal_reason: None,
-                    binding: Some("LocalAuthentication".into()),
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Attended,
-                },
-                TargetSupport {
-                    target: Target::Android,
-                    supported: true,
-                    min_os: None,
-                    refusal_reason: None,
-                    binding: Some("AndroidXBiometricPrompt".into()),
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Attended,
-                },
-                TargetSupport {
-                    target: Target::Windows,
-                    supported: true,
-                    min_os: None,
-                    refusal_reason: None,
-                    binding: Some("WindowsHelloUserConsentVerifier".into()),
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Attended,
-                },
-                TargetSupport {
-                    target: Target::Web,
-                    supported: false,
-                    min_os: None,
-                    refusal_reason: Some(
-                        "Use @exact/passkeys for browser user verification.".into(),
-                    ),
-                    binding: None,
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Attended,
-                },
-                TargetSupport {
-                    target: Target::Tvos,
-                    supported: false,
-                    min_os: None,
-                    refusal_reason: Some("tvOS has no local biometric authentication.".into()),
-                    binding: None,
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Attended,
-                },
-                TargetSupport {
-                    target: Target::Linux,
-                    supported: false,
-                    min_os: None,
-                    refusal_reason: Some("No uniform Linux biometric prompt API.".into()),
-                    binding: None,
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Attended,
-                },
-            ],
+            default_for_targets: hosts.served,
+            targets: hosts.targets,
             contributions: vec![],
             required_config_keys: vec![],
         }],
