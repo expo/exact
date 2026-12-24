@@ -233,15 +233,29 @@ pub(crate) fn guarded_page(plan: &Plan, runner: &DevStyleSnapshot) -> bool {
     route_name(runner).is_ok_and(|name| refusable(plan, &name))
 }
 
-pub(crate) fn guarded_url(plan: &Plan, url: &str) -> bool {
-    plan.route_pattern(url)
-        .is_some_and(|route| refusable(plan, plan.str(plan.routes[route].name)))
+pub(super) fn refusable(plan: &Plan, name: &str) -> bool {
+    let page = plan
+        .routes
+        .iter()
+        .position(|row| plan.str(row.name) == name);
+    page.is_some_and(|page| opening_guards(plan, page).next().is_some())
 }
 
-pub(super) fn refusable(plan: &Plan, name: &str) -> bool {
-    plan.route_guards
-        .iter()
-        .any(|guard| plan.str(plan.routes[guard.route.0 as usize].name) == name)
+/// The guards that `routeGuardEnforce` asks when a page opens: its own, those of the pages below
+/// it, and those of the first page of each tab.
+pub(crate) fn opening_guards<'a>(
+    plan: &'a Plan,
+    page: usize,
+) -> impl Iterator<Item = &'a exact_plan::RouteGuardsRow> {
+    let below = crate::routes::stack_parent(plan);
+    let mut opened: BTreeSet<_> =
+        std::iter::successors(
+            Some(page),
+            |&page| Some(below(&plan.routes[page])? as usize),
+        )
+        .collect();
+    opened.extend((0..plan.routes.len()).filter(|&page| plan.routes[page].tab));
+    (plan.route_guards.iter()).filter(move |guard| opened.contains(&(guard.route.0 as usize)))
 }
 
 // A cold entry has the current route projection only.

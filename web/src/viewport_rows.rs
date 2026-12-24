@@ -431,6 +431,12 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         runtime.push_str("let awaitingSample=true;");
         runtime.after("commitView();", "awaitingSample=false;")?;
     }
+    // A refused document shows nothing until the view that the guard names has arrived.
+    let guarded = !plan.route_guards.is_empty();
+    if guarded {
+        runtime.after("commitView();", "r._refused=false;")?;
+    }
+    let drawable = pick(guarded, "if(!r._refused||!error.regionPending)");
     let lists = crate::viewport_list::enabled(plan);
     if lists || transactional_sample {
         let mut save = String::from("const saved=snapshot();");
@@ -598,7 +604,7 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     if route_blur {
         runtime.patch(
             "putBack(saved);forced.clear();",
-            &format!("putBack(saved);if(!saved.rows){{{first}}}forced.clear();"),
+            &format!("putBack(saved);if(!saved.rows){drawable}{{{first}}}forced.clear();"),
         )?;
         return Ok(runtime);
     }
@@ -613,6 +619,9 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     let mut rollback = format!("prepared=view();{repaint}");
     if awaits {
         rollback = format!("if(awaitingSample){{{first}}}else{{{rollback}}}");
+    }
+    if guarded {
+        rollback = format!("{drawable}{{{rollback}}}");
     }
     runtime.patch(
         "putBack(saved);forced.clear();",

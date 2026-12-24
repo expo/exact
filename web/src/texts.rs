@@ -3,7 +3,7 @@
 use crate::control_emission::{choose, pick};
 use crate::resource::{comma, quote};
 use crate::{census::Census, events::Template, plan::Plan};
-use exact_plan::LocalesRow;
+use exact_plan::{Code, LocalesRow, Opcode};
 use std::collections::BTreeMap;
 
 const DIR: &str = "exact-texts";
@@ -23,6 +23,18 @@ pub(crate) fn document<'a>(plan: &'a Plan, declared: Option<&'a str>) -> (&'a st
 /// Whether the page can need the table of a language other than its base.
 pub(crate) fn loads(plan: &Plan) -> bool {
     plan.locales.len() > 1 && slot(plan).is_some()
+}
+
+/// Whether one of these expressions shows a text of the reader's language, also as an argument
+/// of a component.
+pub(crate) fn translated(plan: &Plan, shown: Vec<Code>) -> bool {
+    let mut found = false;
+    if loads(plan) {
+        crate::active::view_inputs(plan, shown, false, |op, id| {
+            found |= op == Opcode::LoadSlot && plan.locale.is_some_and(|slot| slot.0 == id);
+        });
+    }
+    found
 }
 
 fn slot(plan: &Plan) -> Option<usize> {

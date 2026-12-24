@@ -1249,14 +1249,13 @@ pub(crate) fn script(
     js.push_if(drawing && delivery, "const drawCommit=commitView;commitView=(...args)=>{const n=drawBatch.length;try{drawCommit(...args);}catch(e){drawBatch.length=n;throw e;}finishDraw();};");
     js.push_if(platform && (controls.ordinary || !remove_script), remove);
     // A guard may read a derive, so the caches and the scopes above must exist.
-    if guards && !startup {
-        // The address around an embedded app is not the app's own.
-        js.push_str(if census.embed.is_some() {
-            "routeGuardEnforce();"
-        } else {
-            "routeGuardEnforce(location.hash.slice(1));"
-        });
-    }
+    let opening = if guards {
+        crate::routes::requests::guard_opening(census.embed.is_some())
+    } else {
+        ""
+    };
+    let asks = js.len();
+    js.push_if(!startup, opening);
     if plan.facts.tx_split {
         page.boot.writer.relative_to(js.len());
         js.push_str(crate::region_tx::TX_BOOT_MARK);
@@ -1282,6 +1281,14 @@ pub(crate) fn script(
             adoption.patch("view()", "publishedView()")?;
         }
     }
+    if guards {
+        let served = if development {
+            "if(r._refused)hostAdoptionAgrees=false;else"
+        } else {
+            "if(!r._refused)"
+        };
+        adoption = format!("{served}{{{adoption}}}");
+    }
     if startup {
         page.boot.startup = Some(crate::routes::requests::startup_activation(
             &mut js,
@@ -1292,7 +1299,7 @@ pub(crate) fn script(
             restore_controls,
             page.cold.actions(),
             data_module && page.cold.shared,
-            !plan.route_guards.is_empty(),
+            opening,
             cold_patch,
             has_kept,
             locals,
@@ -1331,7 +1338,13 @@ pub(crate) fn script(
             js.push(')');
         }
         if cold_patch {
-            crate::tx_opt::emit_cold_boot(&mut js, &controls, page.cold.actions(), has_kept);
+            crate::tx_opt::emit_cold_boot(
+                &mut js,
+                &controls,
+                page.cold.actions(),
+                has_kept,
+                guards,
+            );
         } else {
             if fast_adopt {
                 js.push_str("const coldMatch=!location.search&&!location.hash");
@@ -1343,7 +1356,9 @@ pub(crate) fn script(
                 js.push(';');
             }
             if cooperative {
-                js.push_str("function activate(rows){const queued=turn.boot;turn.boot=null;if(hidden||!r.isConnected)return false;adopt(r,rows);");
+                js.push_str("function activate(rows){const queued=turn.boot;turn.boot=null;if(hidden||!r.isConnected)return false;");
+                js.push_if(guards, "if(!r._refused)");
+                js.push_str("adopt(r,rows);");
             } else if defer {
                 // With no queued press, the first live view can stamp the
                 // published rows without running the initializers twice.
@@ -1368,7 +1383,8 @@ pub(crate) fn script(
                 // until it calls the continuation with the prepared descriptors.
                 let view = if isolated { "publishedView" } else { "view" };
                 js.push_str("for(const body of queued)turn(body);}turn.boot=[];");
-                write!(js, "const resume=activate.bind(null,{view}());").unwrap();
+                let refused = pick(guards, "r._refused?null:");
+                write!(js, "const resume=activate.bind(null,{refused}{view}());").unwrap();
                 js.push_str("if(document.currentScript)resume();else return [coldMatch,resume];");
             }
         }
@@ -1423,7 +1439,12 @@ pub(crate) fn script(
         page.activation_view = Some(start..activation.len() - 1);
     }
     if census.split_regions {
-        tail::split(page, activation.len(), &js, adopt, tail_remove, remove);
+        let start = activation.len();
+        tail::split(page, start, &js, adopt, tail_remove, remove);
+        if guards && !startup {
+            // A continuation asks in the turn that follows the link.
+            (page.region_edits).push(Edit::at(start + asks, opening, String::new()));
+        }
     }
     page.edit_activation = edit_tables.map(|tables| {
         let mut script = activation.clone();

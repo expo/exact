@@ -332,8 +332,6 @@ if(target.row.name!==cur.row.name&&g[2]&&!t.includes('next='))t+=(t.includes('?'
     };
     // The session opens the initial URL before the slots and guard table exist.
     // Hoist only the binding so routeMove's typeof check waits for this assignment.
-    // routeGuardEnforce checks the initial stack before the first view. The opening fragment
-    // belongs to the address that a guard refuses, not to the page that the guard names.
     js.push_str(&format!(
         "var routeAdmit=d=>{{\
 {original}\
@@ -356,12 +354,12 @@ if(red){{cur.redirected=true;cur.status=302;}}\
 return cur;}};"
     ));
     js.push_str(&format!(
-        "function routeGuardEnforce(hash){{\
+        "function routeGuardEnforce(){{\
 const stack=nav.stack;if(!stack.length)return;\
 for(const e of stack){{\
-const at=e[5]||e===stack.at(-1)&&hash,d=routeURL(e[2]+(at?'#'+at:''),true),adm=routeAdmit(d);\
+const d=routeURL(e[2]+(e[5]?'#'+e[5]:''),true),adm=routeAdmit(d);\
 if(adm.held){{{set_hold_true}return;}}\
-if(adm.redirected){{if(hash)history.replaceState(history.state,'',location.pathname+location.search);{hold_replace}try{{nav=routeMove(op,nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);}}catch{{nav=routeMove('open',nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);}}break;}}\
+if(adm.redirected){{{hold_replace}try{{nav=routeMove(op,nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);}}catch{{nav=routeMove('open',nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);}}break;}}\
 }}\
 if(nav.tabs){{\
 let tabs=nav.tabs,cloned=false;\

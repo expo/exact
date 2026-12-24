@@ -18,13 +18,13 @@ afterAll(async () => {
   if (dir) rmSync(dir, {recursive: true, force: true});
 });
 
-function publish(name, source, dev) {
-  const app = join(dir, name), out = join(app, dev ? 'development' : 'release');
+function publish(name, source, mode) {
+  const app = join(dir, name), out = join(app, mode || 'release');
   mkdirSync(app, {recursive: true});
   copyFileSync(join(root, 'apps/hello/app.json'), join(app, 'app.json'));
   writeFileSync(join(app, 'app.contract'), source);
   const build = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app,
-    '--out', out, '--json', ...(dev ? ['--dev'] : [])], {cwd: root});
+    '--out', out, '--json', ...(mode ? [mode] : [])], {cwd: root});
   expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
   return out;
 }
@@ -34,7 +34,7 @@ function publish(name, source, dev) {
 function published(title, name, source, path, check) {
   test(title, async () => {
     for (const dev of [false, true]) {
-      const site = publish(name, source, dev);
+      const site = publish(name, source, dev && '--dev');
       const routes = Bun.file(join(site, 'routes.json'));
       const table = await routes.exists() ? await routes.json() : [{pattern: '/', document: 'index.html'}];
       const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
@@ -524,3 +524,135 @@ component App:
     await page.waitForFunction(() =>
       document.querySelector('[data-testid=own]').scrollLeft === 0);
   });
+
+// A document is published with its route's own view. The page that a guard names adopts none of it.
+const many = Array.from({length: 60}, (_, i) => i);
+// A page of this length that reads from a server starts in steps.
+const longest = Array.from({length: 1200}, (_, i) => `      text "Row ${i}"\n`).join('');
+for (const [what, name, render, view, read = '', types = ''] of [
+  ['with many buttons', 'refused-buttons', 'client',
+    '      h1 top(nav).name\n' + many.map(i => `      button "Row ${i}" press=open\n`).join('')],
+  ['with many equal rows', 'refused-rows', 'request',
+    '      h1 top(nav).name\n      button "Go" press=open\n' + many.map(i => `      text "Row ${i}"\n`).join('')],
+  ['with other elements in the same places', 'refused-places', 'request', `      input aria-label="Note" value=note input=edit
+      if top(nav).name == "private":
+        h1 "private"
+      if top(nav).name == "login":
+        link "login" href="/"
+`],
+  ['with a server read and very many rows', 'refused-read', 'client', `      h1 top(nav).name
+      for item in items key=item:
+        text \`Item \${item}\`
+${longest}`, '  resource items = loadItems() as shape number[] else empty()\n'],
+  ...['', '      text page.navigationType\n'].map(reading => [
+    `with a file for the view of the named page${reading && ' and a reading of the browser'}`,
+    reading ? 'refused-file-reading' : 'refused-file', 'client', `${reading}      if top(nav).name == "home":
+        h1 "home"
+      if top(nav).name == "private":
+        h1 "private"
+      if top(nav).name == "login":
+        h1 "login"
+${many.slice(20).map(i => `        button "Field ${i} of the login page" press=save\n`).join('')}${many.map(i => `      text "Row ${i}"\n`).join('')}`,
+    `${reading && '  resource page = exactPage() as shape Page\n'}  mutation saved as shape number[]
+  action save:
+    send saved = loadItems()
+`, reading && 'type Page = { navigationType: string }\n']),
+  // The state starts from the first reading of the browser, not from the empty one before it.
+  ['with a component that keeps its first reading', 'refused-state', 'request', `      if top(nav).name == "private":
+        h1 "private"
+      if top(nav).name == "login":
+        Reading(ready=page.navigationType != "")
+component Reading(ready: bool):
+  state initial = ready
+  view:
+    h1 (initial ? "login" : "early")
+`, '  resource page = exactPage() as shape Page\n', 'type Page = { navigationType: string }\n'],
+]) published(`a refused page ${what} leaves nothing behind`, name, `${types}${read.includes('loadItems') ? `source loadItems() -> number[]:
+  url "https://items.invalid/items"
+` : ''}routes nav:
+  home "/" render=${render}
+  private "/private" render=${render}
+    when allowed else redirect login
+  login "/login" render=${render}
+component App:
+  state allowed = false
+  state note = ""
+${read}  action edit(value: string):
+    note = value
+  action open:
+    nav = go(nav, "/private")
+${follow}  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+${view}`, '/private', async page => {
+  const main = page.locator('h1, a');
+  await main.filter({hasText: 'login'}).waitFor();
+  expect(await main.allTextContents()).toEqual(['login']);
+  expect(new URL(page.url()).pathname).toBe('/login');
+});
+
+published('a page beside a guarded one knows its depth and fragment', 'guard-depth', `routes nav:
+  home "/" render=request
+  item "/item/:id" render=request
+  private "/private" render=request
+    when "no" == "yes" else redirect home
+component App:
+  view:
+    text \`Depth \${depth(nav)} at \${fragment(top(nav))}\`
+`, '/item/7#one', async page => {
+  await page.getByText('Depth 2 at one', {exact: true}).waitFor();
+  await page.evaluate(() => { location.hash = 'two'; });
+  await page.getByText('Depth 2 at two', {exact: true}).waitFor();
+  await page.goto(new URL('/private', page.url()).href);
+  await page.getByText(/^Depth 1 at/).waitFor();
+});
+
+for (const [what, name, routes, path] of [
+  ['the first page also decides the pages that open above it', 'guard-first', `  home "/" render=request
+    when "no" == "yes" else redirect login
+  detail "/detail" render=request`, '/detail'],
+  ['the first page also decides a fixed page above it', 'guard-first-fixed', `  home "/" render=request
+    when "no" == "yes" else redirect login
+  detail "/detail" render=build`, '/detail'],
+  ['the first page of a tab also decides the other tabs', 'guard-tab', `  tab detail "/" render=request
+  tab account "/account" render=request
+    when "no" == "yes" else redirect login`, '/'],
+]) published(`a guard on ${what}`, name, `routes nav:
+${routes}
+  login "/login" render=request
+component App:
+${follow}  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      h1 top(nav).name
+      link "Detail" href="${path}"
+`, path, async page => {
+  await heading(page, 'login');
+  expect(new URL(page.url()).pathname).toBe('/login');
+});
+
+test('a guard of an embedded app leaves the address around it alone', async () => {
+  const site = publish('guard-embed', `routes nav:
+  home "/"
+  private "/private"
+    when "no" == "yes" else redirect login
+  login "/login"
+component App:
+  view:
+    column:
+      h1 top(nav).name
+`, '--embed');
+  const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request => {
+    const {pathname} = new URL(request.url);
+    return pathname.endsWith('.js') ? new Response(Bun.file(join(site, pathname))) :
+      new Response(`<div id="host"></div><script type="module">import {mount} from '/index.js';
+mount(document.getElementById('host'), {initialUrl: '/private'});</script>`, {headers: {'content-type': 'text/html'}});
+  }});
+  const page = await browser.newPage();
+  try {
+    await page.goto(new URL('/around#part', server.url).href);
+    await heading(page, 'login');
+    expect(page.url()).toBe(new URL('/around#part', server.url).href);
+  } finally {
+    await page.close();
+    server.stop(true);
+  }
+}, 120000);

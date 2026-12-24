@@ -547,11 +547,7 @@ pub(crate) fn prove(
         boot,
         persist_refusal,
     } = invariants(plan);
-    for guard in plan
-        .route_guards
-        .iter()
-        .filter(|g| g.route.0 as usize == selected_route)
-    {
+    for guard in crate::regions::opening_guards(plan, selected_route) {
         if let Some(reason) =
             check_expr_reason(plan, guard.predicate, None, persisted, &boot.slots, None)
         {
@@ -573,10 +569,9 @@ pub(crate) fn prove(
         },
     };
     // A page without a script can only show its own route.
-    if plan.route_guards.iter().any(|g| {
-        g.route.0 as usize == selected_route
-            && !matches!(runner.eval_root(g.predicate), Ok(Value::Bool(true)))
-    }) {
+    if crate::regions::opening_guards(plan, selected_route)
+        .any(|guard| !matches!(runner.eval_root(guard.predicate), Ok(Value::Bool(true))))
+    {
         return Proof::Refused(Reason::Unproved {
             why: "route redirect",
         });
