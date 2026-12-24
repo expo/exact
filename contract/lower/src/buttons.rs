@@ -30,6 +30,8 @@ fn preserves_face(id: StyleId) -> bool {
             | MarginRight
             | MarginBottom
             | MarginLeft
+            | MarginInlineStart
+            | MarginInlineEnd
             | AlignSelf
             | FlexGrow
             | FlexShrink
@@ -39,6 +41,8 @@ fn preserves_face(id: StyleId) -> bool {
             | Right
             | Bottom
             | Left
+            | InsetInlineStart
+            | InsetInlineEnd
             | AspectRatio
             | ZIndex
             | GridColumn
