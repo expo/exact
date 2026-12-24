@@ -241,22 +241,37 @@ pub(super) fn release_for(
     artifact: &str,
     packages: &[&str],
 ) -> Result<Release, String> {
-    resolve(app, target, artifact, packages, None)
+    selected_release(app, target, artifact, packages, vec![])
 }
 
-fn resolve(
+type LinkedCalls = Vec<(ModuleSchema, BTreeMap<String, String>)>;
+
+fn selected_release(
     app: &Path,
     target: Target,
     artifact: &str,
     packages: &[&str],
-    standard: Option<(&ModuleSchema, &[u8])>,
+    providers: LinkedCalls,
 ) -> Result<Release, String> {
     let app = app.canonicalize().map_err(|e| e.to_string())?;
     let mut schemas = Vec::new();
     let mut implementations = BTreeMap::new();
     let mut slices = vec![];
-    let mut uses_swift_sdk = false;
     let manifest = read_manifest(&app)?;
+    for (schema, digests) in providers {
+        let id = &schema.package_id;
+        for slice in &schema.slices {
+            if target == Target::Linux {
+                for grant in &slice.grants {
+                    approved_capability(&manifest, id, grant)?;
+                }
+            }
+            slices.push((id.clone(), slice.name.clone()));
+        }
+        implementations.extend(digests);
+        schemas.push(schema);
+    }
+    let mut uses_swift_sdk = false;
     let mut protocol_routes = routes(&manifest)?;
     let approvals = if target == Target::Android && !packages.is_empty() {
         android_manifest(&app)?
@@ -264,22 +279,21 @@ fn resolve(
         None
     };
     let mut recording = false;
-    if let Some((schema, source)) = standard {
-        let id = &schema.package_id;
-        let slice = &schema.slices[0];
-        for grant in &slice.grants {
-            approved_capability(&manifest, id, grant)?;
-        }
-        implementations.insert(id.clone(), crate::digest::sha256_hex(source));
-        slices.push((id.clone(), slice.name.clone()));
-        schemas.push(schema.clone());
-    }
     for id in packages {
         if *id == MAPS_PROVIDER {
             let schema = maps::schema();
             implementations.insert(MAPS.into(), crate::digest::sha256_hex(maps::SWIFT));
             slices.push((MAPS.into(), schema.slices[0].name.clone()));
             schemas.push(schema);
+            continue;
+        }
+        if !app_owned(id) {
+            let name = provider_interface(id);
+            if !implementations.contains_key(name) {
+                return Err(format!(
+                    "Select the Apple provider for {name} before recording its calls"
+                ));
+            }
             continue;
         }
         let (unit, files) = Workspace::read_inputs(&app, id, &[target])?;
@@ -363,8 +377,8 @@ fn resolve(
     })
 }
 
-fn recorded_providers(plan: &exact_plan::Plan) -> impl Iterator<Item = &str> {
-    provider_ids(plan).filter(|id| *id == MAPS_PROVIDER || provider_interface(id) == *id)
+fn recorded_providers(plan: &exact_plan::Plan, target: Target) -> impl Iterator<Item = &str> {
+    provider_ids(plan).filter(move |id| target.is_apple() || *id == MAPS_PROVIDER || app_owned(id))
 }
 
 /// No release record and no file for apps without a recorded provider.
@@ -373,7 +387,7 @@ pub fn release(
     plan: &exact_plan::Plan,
     target: Target,
 ) -> Result<Option<Vec<u8>>, String> {
-    release_record(app, plan, target)?
+    release_record(app, plan, target, vec![])?
         .map(|record| serde_json::to_vec_pretty(&record))
         .transpose()
         .map_err(|e| e.to_string())
@@ -383,8 +397,9 @@ pub fn release_record(
     app: &Path,
     plan: &exact_plan::Plan,
     target: Target,
+    providers: LinkedCalls,
 ) -> Result<Option<Release>, String> {
-    if recorded_providers(plan).next().is_none() {
+    if recorded_providers(plan, target).next().is_none() {
         if target == Target::Ios {
             let manifest = read_manifest(app)?;
             check_ios_location(&manifest, false)?;
@@ -392,12 +407,30 @@ pub fn release_record(
         }
         return Ok(None);
     }
-    inspect(app, plan, target).map(Some)
+    inspect_selected(app, plan, target, providers).map(Some)
 }
 
 /// The empty candidate remains inspectable when an update removes its last use.
 pub fn inspect(app: &Path, plan: &exact_plan::Plan, target: Target) -> Result<Release, String> {
-    inspect_with(app, plan, target, None)
+    inspect_selected(app, plan, target, vec![])
+}
+
+fn inspect_selected(
+    app: &Path,
+    plan: &exact_plan::Plan,
+    target: Target,
+    providers: LinkedCalls,
+) -> Result<Release, String> {
+    let packages = recorded_providers(plan, target)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let manifest = read_manifest(app)?;
+    let id = manifest["app"]["id"]
+        .as_str()
+        .or_else(|| manifest["id"].as_str())
+        .ok_or("local modules need an app.id for a release")?;
+    selected_release(app, target, id, &packages, providers)
 }
 
 /// Keep the provider's schema, grants and reachable symbols bound to the same executable.
@@ -419,25 +452,14 @@ pub fn linux_providers(
             )
         })
         .transpose()?;
-    let binding = standard.as_ref().map(|schema| (schema, source));
-    let release = inspect_with(app, plan, Target::Linux, binding)?;
+    let mut providers = vec![];
+    if let Some(schema) = &standard {
+        let digest = crate::digest::sha256_hex(source);
+        providers.push((
+            schema.clone(),
+            BTreeMap::from([(schema.package_id.clone(), digest)]),
+        ));
+    }
+    let release = inspect_selected(app, plan, Target::Linux, providers)?;
     Ok((release, standard))
-}
-
-fn inspect_with(
-    app: &Path,
-    plan: &exact_plan::Plan,
-    target: Target,
-    standard: Option<(&ModuleSchema, &[u8])>,
-) -> Result<Release, String> {
-    let packages = recorded_providers(plan)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
-    let manifest = read_manifest(app)?;
-    let id = manifest["app"]["id"]
-        .as_str()
-        .or_else(|| manifest["id"].as_str())
-        .ok_or("local modules need an app.id for a release")?;
-    resolve(app, target, id, &packages, standard)
 }
