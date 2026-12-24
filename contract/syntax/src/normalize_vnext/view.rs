@@ -75,9 +75,8 @@ pub const STYLE_SHORTHANDS: &[&str] = &[
     "view-timeline",
 ];
 
-/// Whether an element that writes `row` in a conditional style leaves its class's value in the
-/// arm that omits it: a literal of a property that no other attribute writes, in a form that
-/// every element takes under a condition.
+/// Whether a class's `row` holds in the arm of a conditional style that omits it: a literal of a
+/// property that no other attribute writes, in a form that every element takes in a condition.
 fn outlives_condition(row: &Attr) -> bool {
     match row.name.as_str() {
         "background-color" | "box-sizing" | "color" => matches!(row.value, Expr::Str(..)),
@@ -87,9 +86,9 @@ fn outlives_condition(row: &Attr) -> bool {
     }
 }
 
-/// The class rows that can hold where a conditional style omits a property. The class is one
-/// style without states or shorthands. Under any other class the property is unset there. So it
-/// is on a module tag, whose attributes can be props of its view.
+/// The class rows that can hold where a conditional style omits a property. There are none unless
+/// the class is one style without states or shorthands, and none on a module tag, whose
+/// attributes can be props of its view.
 fn rows_to_keep<'s>(
     tag: &str,
     attrs: &[Attr],
