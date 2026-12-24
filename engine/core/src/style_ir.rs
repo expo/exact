@@ -112,7 +112,46 @@ impl StylePropId {
     pub const TEXT_BOX_EDGE: Self = Self(86);
     pub const FIELD_SIZING: Self = Self(87);
     pub const SCROLL_SNAP_STOP: Self = Self(90);
-    const LAST: Self = Self::CONTROL_CORNER_STYLE;
+    pub const PAD_INLINE_START: Self = Self(92);
+    pub const PAD_INLINE_END: Self = Self(93);
+    pub const MARGIN_INLINE_START: Self = Self(94);
+    pub const MARGIN_INLINE_END: Self = Self(95);
+    pub const INSET_INLINE_START: Self = Self(96);
+    pub const INSET_INLINE_END: Self = Self(97);
+    const INLINE_MASK: u128 =
+        (1u128 << Self::INSET_INLINE_END.0) - (1u128 << (Self::PAD_INLINE_START.0 - 1));
+    const LAST: Self = if cfg!(exact_inline_sides) {
+        Self::INSET_INLINE_END
+    } else {
+        Self::CONTROL_CORNER_STYLE
+    };
+
+    /// The two sides share a value grammar. Only the cascade needs the actual direction.
+    pub fn physical(self, direction: Direction) -> Self {
+        if !cfg!(exact_inline_sides) {
+            return self;
+        }
+        let (start, left, right) = match self {
+            Self::PAD_INLINE_START | Self::PAD_INLINE_END => {
+                (Self::PAD_INLINE_START, Self::PAD_LEFT, Self::PAD_RIGHT)
+            }
+            Self::MARGIN_INLINE_START | Self::MARGIN_INLINE_END => (
+                Self::MARGIN_INLINE_START,
+                Self::MARGIN_LEFT,
+                Self::MARGIN_RIGHT,
+            ),
+            Self::INSET_INLINE_START | Self::INSET_INLINE_END => {
+                (Self::INSET_INLINE_START, Self::LEFT, Self::RIGHT)
+            }
+            _ => return self,
+        };
+        if (self == start) == (direction == Direction::Ltr) {
+            left
+        } else {
+            right
+        }
+    }
+
     pub fn font_math(self) -> bool {
         matches!(self, Self::FONT_SIZE | Self::LINE_HEIGHT)
     }
@@ -123,7 +162,7 @@ impl StylePropId {
         (Self::SCROLL_MARGIN[0]..=Self::SCROLL_MARGIN[3]).contains(&self)
     }
     pub fn margin_side(self) -> Option<usize> {
-        self.side(Self::MARGIN_TOP)
+        self.physical(Direction::Ltr).side(Self::MARGIN_TOP)
     }
     fn side(self, first: Self) -> Option<usize> {
         let side = self.0.checked_sub(first.0)?;
@@ -146,7 +185,7 @@ impl StylePropId {
     }
 
     pub fn padding_side(self) -> Option<usize> {
-        self.side(Self::PAD_TOP)
+        self.physical(Direction::Ltr).side(Self::PAD_TOP)
     }
     pub fn admission_gap(self, value: StyleValue, control: bool) -> Option<&'static str> {
         (control && self == Self::APPEARANCE && value == StyleValue::Keyword(1))
@@ -158,8 +197,11 @@ impl StylePropId {
         }
         Ok(Self(token | 0x8000))
     }
-    fn offset(self) -> bool {
-        matches!(self, Self::TOP | Self::RIGHT | Self::BOTTOM | Self::LEFT)
+    pub fn offset(self) -> bool {
+        matches!(
+            self.physical(Direction::Ltr),
+            Self::TOP | Self::RIGHT | Self::BOTTOM | Self::LEFT
+        )
     }
     fn signed_inset(self) -> bool {
         self.offset() || self.margin_side().is_some() || self.scroll_margin()
@@ -211,7 +253,7 @@ impl StylePropId {
         if let Inset(inset) = v {
             return inset.edge < 4 && self.inset_length();
         }
-        match self {
+        match self.physical(crate::style_ir::Direction::Ltr) {
             Self::FONT_STYLE | Self::FONT_VARIANT_NUMERIC => matches!(v, Keyword(0..=1)),
             Self::FONT_FAMILY => matches!(v, Keyword(_) | Auto),
             Self::GRID_COLUMNS => matches!(v, GridColumns(1..)),

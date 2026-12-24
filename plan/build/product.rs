@@ -51,3 +51,16 @@ fn readers(plan: &str) -> (bool, bool, bool, bool, bool) {
         links.contains(code_links::FIELD_DEFAULTS),
     )
 }
+
+/// The cascade and the admission table must select the same properties.
+#[allow(dead_code)]
+pub fn inline_sides() -> bool {
+    println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
+    let Some(path) = std::env::var_os("EXACT_CORE_LINKS").map(std::path::PathBuf::from) else {
+        return true;
+    };
+    println!("cargo:rerun-if-changed={}", path.display());
+    std::fs::read_to_string(path)
+        .expect("read the generated core links")
+        .contains(code_links::INLINE_SIDES)
+}

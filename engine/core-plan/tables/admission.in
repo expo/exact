@@ -57,6 +57,14 @@ admission! {
     scene_nodes {
         Head => Metadata,
     }
+    inline_sides {
+        PaddingInlineStart => PAD_INLINE_START,
+        PaddingInlineEnd => PAD_INLINE_END,
+        MarginInlineStart => MARGIN_INLINE_START,
+        MarginInlineEnd => MARGIN_INLINE_END,
+        InsetInlineStart => INSET_INLINE_START,
+        InsetInlineEnd => INSET_INLINE_END,
+    }
     constructs {
         ("style-binding.implied", Metadata),
         ("header.router", Metadata),

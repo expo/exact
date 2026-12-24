@@ -198,8 +198,7 @@ pub fn value_in(
         };
         return (n >= 0. && (n as f32).is_finite()).then_some(V::Factor((n as f32).to_bits()));
     }
-    let signed = property.margin_side().is_some()
-        || matches!(property, P::LEFT | P::RIGHT | P::TOP | P::BOTTOM);
+    let signed = property.margin_side().is_some() || property.offset();
     let intrinsic = matches!(property, P::WIDTH | P::HEIGHT | P::FLEX_BASIS);
     let sizing = intrinsic || property.limit().is_some();
     let padding = property == P::PADDING || property.padding_side().is_some();

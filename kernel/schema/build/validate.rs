@@ -172,8 +172,8 @@ fn validate(schema: &Schema) {
         }
     }
     assert!(
-        schema.styles.len() <= 64 * 4,
-        "schema: more style rows than the mask can carry"
+        schema.styles.len() <= usize::from(u16::MAX) + 1,
+        "schema: style ids must fit plan bindings"
     );
     for row in &schema.styles {
         match parse_codec(&row.codec) {
