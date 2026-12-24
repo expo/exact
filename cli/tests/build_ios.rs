@@ -1374,6 +1374,8 @@ fn a_text_share_needs_a_standalone_ios_link_and_a_readable_parameter() {
         r#"routes nav:
   home "/"
   share "/share"
+  box "/box/:id" render=build pages=["saved"]
+  notfound
 component App:
   view:
     text searchParam(top(nav), "score")
@@ -1416,6 +1418,7 @@ component App:
         .contains("<string>group.org.example.league.share</string>"));
     refuses("check ios --host-pack pack", "standalone");
     refuses("check android", "Remove");
+    assert!(run("check --strict").findings.is_empty());
     assert!(
         exact_apple_tool::build::resident::Resident::preflight("share", dir)
             .unwrap_err()
@@ -1427,4 +1430,8 @@ component App:
     for command in ["check ios", cmd] {
         refuses(command, "searchParam");
     }
+    manifest["share_target"] =
+        serde_json::json!({"action": "/box/missing", "params": {"text": "score"}});
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    refuses("check ios", "action");
 }

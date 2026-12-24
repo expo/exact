@@ -377,14 +377,27 @@ pub fn outcome(product: &Product) -> Result<Outcome> {
     }
     for path in [
         product.bundle.join("hello.plan"),
-        product.bundle.with_file_name("entitlements.plist"),
         product.bundle.with_file_name(delivery::EXPRESSION_RECORD),
     ] {
         if path.exists() {
             outcome.artifacts.push(artifact(&path)?);
         }
     }
+    signing_artifacts(&mut outcome, product)?;
     Ok(outcome)
+}
+
+pub(super) fn signing_artifacts(outcome: &mut Outcome, product: &Product) -> Result<()> {
+    let app = product.bundle.with_file_name("entitlements.plist");
+    if app.exists() {
+        outcome.artifacts.push(artifact(&app)?);
+        if product.bundle.join(share_target::EXTENSION).is_dir() {
+            outcome
+                .artifacts
+                .push(artifact(&app.with_file_name("share-entitlements.plist"))?);
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn stage_font_stacks(bundle: &Path, plan: &exact_plan::Plan) -> Result<()> {

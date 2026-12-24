@@ -266,6 +266,71 @@ component Share:
 }
 
 #[test]
+fn unsigned_share_product_separates_app_and_extension_grants() {
+    use exact_apple_stamp::{plist::Entitlements, SdkTarget};
+
+    let temp = tempfile::tempdir().unwrap();
+    let out = temp.path();
+    let bundle = out.join("Sample.app");
+    let executable = bundle.join("Sample");
+    let extension = "PlugIns/ExactShare.appex";
+    fs::create_dir_all(bundle.join(extension)).unwrap();
+    for file in [
+        &executable,
+        &bundle.join("Info.plist"),
+        &out.join("link.map"),
+    ] {
+        fs::write(file, "sample").unwrap();
+    }
+    let id = "org.example.receiver";
+    let mut manifest = contract::Manifest::default();
+    manifest.json = json!({"share_target":{"action":"/","params":{"text":"body"}}});
+    let mut app = Entitlements::new(&manifest, id, SdkTarget::Device, true, true, true);
+    app.enable_push(true);
+    app.enable_apple_sign_in();
+    app.associated_domains.push("applinks:example.org".into());
+    let opts =
+        publication::plist_options(id, "Sample", false, false, false, vec![], &manifest).unwrap();
+    let info = share_target::info(&opts, &app);
+    assert_eq!(info["CFBundleIdentifier"], "org.example.receiver.share");
+    assert_eq!(info["ExactShareGroup"], "group.org.example.receiver.share");
+    assert_eq!(
+        info["NSExtension"]["NSExtensionPointIdentifier"],
+        "com.apple.share-services"
+    );
+    let product =
+        publication::record_product(out, bundle, executable, id.into(), Some(app.clone())).unwrap();
+    let receipt: serde_json::Value =
+        serde_json::from_slice(&fs::read(out.join("product.json")).unwrap()).unwrap();
+    let signing = &receipt["signing_inputs"];
+    let mut expected = Entitlements::new(
+        &Default::default(),
+        "org.example.receiver.share",
+        SdkTarget::Device,
+        true,
+        false,
+        false,
+    );
+    expected.application_groups = vec!["group.org.example.receiver.share".into()];
+    assert_eq!(signing["entitlements"], json!(app));
+    assert_eq!(signing["extensions"], json!({extension:expected}));
+    let artifacts = publication::outcome(&product).unwrap().artifacts;
+    for (file, grants) in [
+        ("entitlements.plist", app),
+        ("share-entitlements.plist", expected),
+    ] {
+        assert_eq!(
+            fs::read_to_string(out.join(file)).unwrap(),
+            grants.plist(false)
+        );
+        assert!(
+            artifacts.iter().any(|a| Path::new(&a.path).ends_with(file)),
+            "{file}"
+        );
+    }
+}
+
+#[test]
 fn two_finger_input_requires_a_declared_world_before_prebuild() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("app.contract");

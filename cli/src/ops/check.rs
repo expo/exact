@@ -38,7 +38,7 @@ fn check_standalone(
         && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
     let release = flag("release");
     let direct = arg("profile").unwrap_or("direct") == "direct";
-    if manifest.json.get("share_target").is_some() && host != "web" {
+    if manifest.json.get("share_target").is_some() && !matches!(host, "web" | "preview") {
         if host != "ios" {
             return Err("Remove share_target for this host. Only the web and standalone iOS apps receive shares.".into());
         }

@@ -3,7 +3,7 @@ use super::*;
 use exact_apple_stamp::plist::{share_group, Entitlements, PlistOptions};
 use serde_json::{json, Value};
 
-const EXTENSION: &str = "PlugIns/ExactShare.appex";
+pub(super) const EXTENSION: &str = "PlugIns/ExactShare.appex";
 
 fn prefix(target: &Value) -> String {
     let name = exact_core_route::encode_uri_component(target["params"]["text"].as_str().unwrap());
@@ -28,11 +28,14 @@ pub(crate) fn check(
     reject_if!(!action.starts_with('/') || action.starts_with("//") ||
         action.contains(['?', '#', '\\']) || action.chars().any(char::is_control) =>
         refuse("a local share_target.action path without a query or fragment"));
+    let params = target["params"].as_object();
     reject_if!(target.get("method").is_some_and(|m| m != "GET")
         || target.get("enctype").is_some_and(|e| e != "application/x-www-form-urlencoded")
         || target.get("apple").is_some()
-        || !target["params"].as_object().is_some_and(|p| p.len() == 1 && p.contains_key("text")) =>
+        || !params.is_some_and(|p| p.len() == 1) || !target["params"]["text"].is_string() =>
         refuse("GET with only share_target.params.text and no share_target.apple overrides"));
+    reject_if!(exact_core_route::route_table(plan).matches_pattern(action).is_none() =>
+        refuse("a share_target.action that matches a declared route and its published pages"));
     let name = &target["params"]["text"];
     let probe = format!("{}a%2Bb", prefix(target));
     exact_core_route::canonical_url(plan, Some(&probe)).map_err(|e| {
@@ -53,16 +56,9 @@ pub(super) fn link(manifest: &Value, id: &str, registry: &mut String, sources: &
     );
 }
 
-pub(super) fn package(
-    ctx: &swift_link::SwiftLinkInputs<'_>,
-    opts: &PlistOptions,
-    app: &Entitlements,
-) -> Result<()> {
-    let bundle = ctx.bundle.join(EXTENSION);
-    fs::create_dir_all(&bundle)?;
-    let id = format!("{}.share", ctx.identifier);
-    let info = json!({
-        "CFBundleIdentifier": id,
+pub(super) fn info(opts: &PlistOptions, app: &Entitlements) -> Value {
+    json!({
+        "CFBundleIdentifier": format!("{}.share", opts.bundle_id),
         "CFBundleName": "ExactShare",
         "CFBundleDisplayName": opts.display_name.as_ref().unwrap_or(&opts.bundle_name),
         "CFBundlePackageType": "XPC!",
@@ -79,7 +75,17 @@ pub(super) fn package(
                 "NSExtensionActivationRule": {"NSExtensionActivationSupportsText": true}
             }
         }
-    });
+    })
+}
+
+pub(super) fn package(
+    ctx: &swift_link::SwiftLinkInputs<'_>,
+    opts: &PlistOptions,
+    app: &Entitlements,
+) -> Result<()> {
+    let bundle = ctx.bundle.join(EXTENSION);
+    fs::create_dir_all(&bundle)?;
+    let info = info(opts, app);
     let plist = bundle.join("Info.plist");
     fs::write(&plist, serde_json::to_vec(&info).unwrap())?;
     run(

@@ -101,9 +101,11 @@ Declare the receiving route and the name of its text query parameter in `app.jso
 "share_target": { "action": "/share", "method": "GET", "params": { "text": "text" } }
 ```
 
-Read the value with `searchParam(top(nav), "text")` on `/share`. The extension saves one plain text item up to 65,536 UTF-8 bytes and returns to the sender. Each time the app enters the foreground it opens the oldest pending share and removes it after the route opens. There is room for 32 pending shares. If a player must sign in, persist the draft as soon as the route opens. Submitting a score still happens in the app.
+Read the value with `searchParam(top(nav), "text")` on `/share`. The extension accepts one inline text item up to 65,536 UTF-8 bytes. It keeps the text of an attributed string and ignores formatting. Share text directly, without a file attachment. The extension saves the text and returns to the sender.
 
-Build a single-window app from source with `exact build ios --sdk simulator`. For `exact build ios --sdk device --unsigned`, enable the same App Group `group.<app-id>.share` on the app and the `<app-id>.share` extension. Sign the extension first using `share-entitlements.plist`, then the app using `entitlements.plist`.
+The inbox holds up to 32 shares. On each foreground entry the app opens the oldest valid share once the receiving view is ready. It removes the item after the route opens. If the user needs to sign in, save the text in persistent app state when the route opens.
+
+Build a single-window app from source with `exact build ios --sdk simulator`. For `exact build ios --sdk device --unsigned`, enable the same App Group `group.<bundle-id>.share` on the app and the `<bundle-id>.share` extension. Use `host.ios.bundleId` when set, otherwise `app.id`. Sign the extension first using `share-entitlements.plist`, then the app using `entitlements.plist`.
 
 ### Background tasks on iOS
 
