@@ -357,21 +357,15 @@ pub fn check_ios_plan(
     if !standalone {
         check(exact_apple_stamp::classify::unlinked_wakelock(plan));
         check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
-        for m in &plan.modules {
-            let id = exact_module_schema::local::provider_interface(plan.str(m.package));
-            if matches!(
-                id,
-                exact_pkg_in_app_browser::PACKAGE_ID | exact_pkg_location::PACKAGE_ID
-            ) {
-                let name = plan.str(m.declared);
-                refusals.push(app_error(
-                    Some("modules.send".into()),
-                    format!("{name} from {id} requires a standalone UIKit app"),
-                    Some(format!(
-                        "Use {name} without collections, Canvas drawers or worlds."
-                    )),
-                ));
-            }
+        if let Some((call, id)) = exact_module_schema::local::standalone_apple_calls(plan).next() {
+            let package = exact_module_schema::local::provider_interface(id);
+            refusals.push(app_error(
+                Some("modules.send".into()),
+                format!("{call} from {package} requires a standalone UIKit app"),
+                Some(format!(
+                    "Use {call} without collections, Canvas drawers or worlds."
+                )),
+            ));
         }
     }
     if let Some((node, message)) = build::button_metrics::target_error(plan, &manifest) {
