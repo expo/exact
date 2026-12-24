@@ -24,6 +24,7 @@ const QUERIES: &[&str] = &[
     "--has-field-sizing",
     "--has-font-typography",
     "--has-fonts",
+    "--has-frames",
     "--has-gradients",
     "--has-haptic-commands",
     "--has-hit-slop",
@@ -98,6 +99,7 @@ fn main() {
                 "--has-clock" => !exact_core_plan::never_wakes(&plan),
                 "--has-catalogs" => plan.locale.is_some(),
                 "--has-wall-clock" => exact_origin_state::time::reads_wall_clock(&plan),
+                "--has-frames" => exact_core_link::reader::selected(&plan),
                 "--has-video" => exact_core_link::plan_uses_video(&plan),
                 "--has-video-controls" => exact_core_link::plan_uses_video_controls(&plan),
                 "--has-video-policy" => bindings
