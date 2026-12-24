@@ -15,6 +15,10 @@ use contract_syntax::{Expr, Span};
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, BindingsRow, Value};
 
+pub(crate) fn labelable(tag: &str) -> bool {
+    matches!(tag, "input" | "textarea" | "select")
+}
+
 /// HTML's `input type` is ASCII-case-insensitive. Keep the prop every host
 /// reads in its canonical lowercase spelling as well as classifying it that
 /// way, including the literal arms of the admitted text-field choice.
@@ -542,6 +546,13 @@ fn valid_filter(token: &str) -> bool {
 /// falls back to its intrinsic size: 129 for a range, `10em` by `1em` for a
 /// progress (`kernel/src/control.rs`). No host widens either itself.
 pub(crate) const FULL_WIDTH: &[(StyleId, &str)] = &[(StyleId::Width, "100%")];
+
+/// Whether the element is a range, or a `progress` that shows how far it is.
+pub(crate) fn full_width(tag: &str, attrs: &[contract_syntax::Attr]) -> bool {
+    let shows = |a: &contract_syntax::Attr| matches!(a.name.as_str(), "value" | "start");
+    contract_syntax::input_control(tag, attrs) == Some("range")
+        || tag == "progress" && attrs.iter().any(shows)
+}
 
 /// A `select` is no wider than what holds it (LLP 1115.000 D10.4).
 pub(crate) const CONTAINED: &[(StyleId, &str)] = &[(StyleId::MaxWidth, "100%")];

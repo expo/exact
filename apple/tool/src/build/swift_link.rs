@@ -15,6 +15,13 @@ impl crate::admit::Playback {
 }
 
 impl swift_hooks::SwiftHooks {
+    pub(super) fn link_popover_side(&self, bridge: &mut String, sources: &mut Vec<PathBuf>) {
+        if self.popover_side {
+            *bridge += "#define EXACT_POPOVER_SIDE 1\n";
+            sources.swift(self.alerts, "swift/PopoverSide");
+        }
+    }
+
     pub(super) fn emit_media_hooks(&self, out: &mut String) {
         use std::fmt::Write;
         if self.video || self.playback.audio {
@@ -149,7 +156,8 @@ pub(super) fn text_sources(
 ) -> (bool, bool) {
     if text_styles {
         let sizing = swift(typography, "TextMeasureTypography", "TextMeasureLabel");
-        sources.group("swift", &["TextStyle", "TextMeasurement", sizing]);
+        let measuring = ["TextStyle", "TextMeasurement", "FittingWidth", sizing];
+        sources.group("swift", &measuring);
     }
     if typography {
         let markdown = reloadable || selection::markdown_labels(plan);
@@ -245,6 +253,7 @@ pub(super) fn select_opt_in_hosts(
         tier2_text: own.is_tier2(),
         video,
         playback: own.config.playback,
+        popover_side: own.config.popover_side,
         button,
         app_accent,
         window_tint: reloadable || app_accent.is_some(),
@@ -253,6 +262,7 @@ pub(super) fn select_opt_in_hosts(
         select_control: selection::select_control(plan, canvas, reloadable),
         live_options: reloadable || exact_core_plan::select_mounts(plan).next().is_some(),
         slider: selection::slider(plan, canvas, reloadable),
+        control_label: reloadable || selection::control_label(plan),
         switch_control: selection::switch_control(plan, canvas, reloadable),
         file_picker: selection::file_picker(plan, canvas, reloadable),
         picked_files: own.packages.picked_files && own.packages.calls,
@@ -262,6 +272,7 @@ pub(super) fn select_opt_in_hosts(
         uses_transform: selection::uses_box_transforms(plan),
         ..Default::default()
     };
+    sources.swift(hooks.control_label, "controls/ControlLabel");
     sources.swift(hooks.radio_segments, "controls/RadioSegments");
     sources.swift(hooks.native_views, "native-views/NativeViewHost");
     sources.swift(hooks.hatches, "native-views/HatchHost");
@@ -487,6 +498,7 @@ pub(super) fn compile_and_link(
     if ctx.own.links.is_some() && !ctx.own.config.field_length {
         bridge += "#define EXACT_NO_FIELD_LENGTH\n";
     }
+    hooks.link_popover_side(&mut bridge, &mut sources);
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
     }
@@ -562,7 +574,8 @@ pub(super) fn compile_and_link(
         ]));
     }
     paths::link_paths(if separate { &mut link } else { &mut args });
-    let combined = simulator && !separate && !ctx.compile_only;
+    let combined =
+        simulator && !separate && !ctx.compile_only && ctx.manifest.json.get("controls").is_none();
     let incremental = if combined && ctx.combined_simulator {
         let help = run("xcrun", &strings(&["swiftc", "-help-hidden"]))?;
         help.split_whitespace()
@@ -805,6 +818,7 @@ pub(super) fn compile_and_link(
             inputs.push(clock.display().to_string());
         }
     }
+    widgets::link(ctx, &mut sources, &mut args)?;
     prebuilt::status_observation(simulator, ctx.app, ctx.app_dir, &mut sources, &mut args);
     seed_patches::stage_development_sources(development, &mut sources, ctx.out)?;
     let start = args.len();
@@ -1178,6 +1192,7 @@ fn link_and_finalize(
     }
     check_hosts! {
         ctx.own.config.geometry_observers, "intersect", "GeometryObservers.swift" => ["GeometryObservers"];
+        ctx.manifest.json.get("controls").is_some(), "controls", "RecordingIntent.swift" => ["RecordAudio", "RecordingAttributes"];
         ctx.manifest.json.get("share_target").is_some(), "share_target", "Inbox.swift and Receive.swift" => ["ShareInbox", "receiveSharedText"];
         ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap", "UIUpdateLink"];
         hooks.select_control, "<select>", "Select.swift" => ["SceneSelect"];
@@ -1239,11 +1254,19 @@ fn link_and_finalize(
     }
     opts.minimum_os = ctx.minimum_os.to_owned();
     ctx.own.apply_plist(&mut opts);
+    widgets::package(ctx, &mut opts)?;
     // The store archive compiles its own --icon before copying the linked files.
     let archive_icon =
         !simulator && std::env::var("EXACT_DEVICE_ICON_OWNER").as_deref() == Ok("xcode");
-    if !ctx.shared_host && !archive_icon {
-        module_pack::compile_icon(ctx.manifest, ctx.app_dir, package_build, &mut opts)?;
+    if !ctx.shared_host {
+        module_pack::compile_icon(
+            ctx.manifest,
+            ctx.app_dir,
+            package_build.sdk_name,
+            package_build.resources,
+            &mut opts,
+            archive_icon,
+        )?;
     }
     let plist = ctx
         .own

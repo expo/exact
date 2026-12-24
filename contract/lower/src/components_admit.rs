@@ -5,21 +5,20 @@ use crate::components::{
     component_inputs, component_reads, reads_resource, ContextKey, SiteContexts,
 };
 use crate::components_frames::{bundled_family, style_prop_reads, style_results, SVG_INNER_TAGS};
-use contract_syntax::{Attr, Component, Expr, Node, Span, VisitSpans};
+use contract_syntax::{is_scroll_document, Attr, Component, Expr, Node, Span, VisitSpans};
 #[cfg(test)]
 use contract_types::Checked;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::mem::discriminant;
 
-/// Ancestors under which a use stays inline: each sets a flag a body's lowering reads
-/// (`svg_depth`, `row_depth`, `in_dl_group`, a paragraph or a `select` parent).
+/// Keep uses inline when lowering depends on an ancestor or a label needs the title text.
 /// Note: `button` and `list` are checked per-element below (bare `button` with
 /// `appearance="none"` and non-cell `list` with `listStyle="none"` do not taint
 /// pure-display bodies; `LLP 1243.002` D4).
 const BAD_TAGS: &[&str] = &[
-    "canvas", "dialog", "dl", "g", "ol", "option", "p", "select", "svg", "table", "text", "time",
-    "tr", "ul",
+    "canvas", "dialog", "dl", "g", "label", "ol", "option", "p", "select", "svg", "table", "text",
+    "time", "tr", "ul",
 ];
 /// The element tags a compiled body may hold. Their lowering reads `parent_tag` only for
 /// a paragraph, `select`, table or SVG parent, which [`PLAIN`] and [`BAD_TAGS`] exclude.
@@ -110,10 +109,13 @@ fn display_only(c: &Component, classes: bool) -> bool {
     })
 }
 
-/// Each candidate's style attribute: its component, its rows, and whether it is a shorthand,
-/// whose only admission check is a colour chosen by the system's scheme.
-type StyleRows<'a> =
-    BTreeMap<contract_syntax::Span, (&'a str, &'static [exact_kernel_style::StyleId], bool)>;
+/// Each candidate's style attribute, by its place and name: its component, its rows, and whether
+/// it is a shorthand, whose only admission check is a colour chosen by the system's scheme.
+/// The sizes that calls give an element share the place of its `style`.
+type StyleRows<'a> = BTreeMap<
+    (contract_syntax::Span, &'a str),
+    (&'a str, &'static [exact_kernel_style::StyleId], bool),
+>;
 
 /// The design's family tokens, folded only when a shared component's font needs them.
 type FamilyTokens<'f> = dyn Fn() -> &'f BTreeMap<String, Vec<String>> + 'f;
@@ -304,14 +306,18 @@ fn shared_inputs<'a>(
                 {
                     return None;
                 }
-                inputs.styles.insert(a.span, (&c.name, rows, false));
+                inputs
+                    .styles
+                    .insert((a.span, a.name.as_str()), (&c.name, rows, false));
             }
             // Inline lowering checks each part of a shorthand chosen by a branch; a branch on
             // the system's scheme is refused there as it is for a longhand colour.
             if let (AttrTarget::Shorthand, Expr::Ternary(..)) = (target, &a.value) {
                 let rows = crate::shorthands::rows(name);
                 if values::scheme_colours(rows) {
-                    inputs.styles.insert(a.span, (&c.name, rows, true));
+                    inputs
+                        .styles
+                        .insert((a.span, a.name.as_str()), (&c.name, rows, true));
                 }
             }
         }
@@ -434,7 +440,7 @@ fn expanded_style_refusals<'a>(
         (*first_ty == ty).then_some(first.as_str())
     };
     let mut leaves = HashSet::new();
-    let mut expressions: HashMap<(Span, u64), Vec<Expr>> = HashMap::new();
+    let mut expressions: HashMap<(Span, &str, u64), Vec<Expr>> = HashMap::new();
     for node in Node::walk(&root.view) {
         #[cfg(test)]
         {
@@ -444,7 +450,8 @@ fn expanded_style_refusals<'a>(
             continue;
         };
         for a in attrs {
-            let Some(&(name, rows, shorthand)) = candidates.get(&a.span) else {
+            let attr = a.name.as_str();
+            let Some(&(name, rows, shorthand)) = candidates.get(&(a.span, attr)) else {
                 continue;
             };
             if refused.contains(name) {
@@ -458,7 +465,7 @@ fn expanded_style_refusals<'a>(
                 _ => None,
             };
             if let Some(leaf) = leaf {
-                if !leaves.insert((a.span, leaf)) {
+                if !leaves.insert((a.span, attr, leaf)) {
                     continue;
                 }
             } else {
@@ -468,7 +475,7 @@ fn expanded_style_refusals<'a>(
                     normalize_lifted_idents(&mut value, &mut lifted);
                 }
                 let seen = expressions
-                    .entry((a.span, style_bucket(&value)))
+                    .entry((a.span, attr, style_bucket(&value)))
                     .or_default();
                 #[cfg(test)]
                 {
@@ -560,6 +567,26 @@ fn attr_is_literal(
         .is_some_and(|a| matches!(&a.value, Expr::Str(s, _) if s == expected))
 }
 
+/// Whether a call's children hold the page's own scroll. The boxes around that scroller decide
+/// whether the window can scroll it, so the call stays inline and the plan has them all.
+fn holds_page(children: &[Node]) -> bool {
+    Node::walk(children).any(|n| {
+        let Node::Element {
+            tag,
+            positional,
+            attrs,
+            ..
+        } = n
+        else {
+            return false;
+        };
+        positional.iter().any(|word| is_scroll_document(tag, word))
+            || attrs
+                .iter()
+                .any(|a| a.name == "document" && !matches!(a.value, Expr::Bool(false, _)))
+    })
+}
+
 type UseContexts<'a> = BTreeMap<&'a str, Vec<(Span, Option<ContextKey>, Option<&'static str>)>>;
 
 /// Each retained use site's context in an expanded view: `Some(ContextKey)` when its
@@ -613,6 +640,8 @@ fn use_contexts<'a>(
                     (None, Some("unproved_action"))
                 } else if !tint_ok {
                     (None, Some("unproved_tint"))
+                } else if holds_page(children) {
+                    (None, Some("page_scroll"))
                 } else if plain && !bad && (!cell || task_frames.contains_key(name)) {
                     (
                         Some(ContextKey {

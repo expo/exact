@@ -285,6 +285,8 @@ pub(crate) struct ViewIndex {
     pub(crate) constant_guards: OnceLock<Vec<(u32, usize)>>,
     pub(crate) every_page_lists: OnceLock<bool>,
     session_fieldset: OnceLock<bool>,
+    /// Whether the window scrolls a page of the app, and whether one has a header.
+    pub(crate) page_scroll: OnceLock<(bool, bool)>,
     pub(crate) dialog_rows: OnceLock<crate::commands::DialogRows>,
     baked_arms: OnceLock<BTreeMap<exact_plan::RegionsId, usize>>,
     pub(crate) row_labels:
@@ -341,6 +343,7 @@ pub(crate) struct Facts {
     pub(crate) view_each: Cell<bool>,
     /// Whether `each` takes the start of the row key as its first argument, in every call of a view.
     pub(crate) each_prefix: Cell<bool>,
+    pub(crate) indexed_lists: OnceCell<bool>,
     pub(crate) compared_rows: RefCell<BTreeMap<usize, Vec<usize>>>,
     pub(crate) display_rows: RefCell<BTreeSet<usize>>,
     pub(crate) filtered_rows: Cell<bool>,
@@ -412,7 +415,7 @@ pub(crate) struct Facts {
     pub(crate) commands: OnceCell<crate::commands::Selection>,
     pub(crate) controlled: OnceCell<bool>,
     pub(crate) direct_form: OnceCell<bool>,
-    pub(crate) login_forms: OnceCell<BTreeMap<usize, usize>>,
+    pub(crate) login_forms: OnceCell<crate::control::submit::Logins>,
     pub(crate) scalar_fallback: OnceCell<bool>,
     mouse_record: OnceCell<bool>,
     pub(crate) derive_transaction: OnceCell<bool>,
@@ -441,6 +444,7 @@ pub(crate) struct Facts {
     pub(crate) transactional: OnceCell<bool>,
     pub(crate) keyed_resources: OnceCell<bool>,
     pub(crate) bound_split: OnceCell<bool>,
+    pub(crate) split_navigation: bool,
     pub(crate) joined: OnceCell<bool>,
     pub(crate) keyed_stack: OnceCell<bool>,
     pub(crate) has_tabpanel: OnceCell<bool>,
@@ -562,6 +566,7 @@ impl Facts {
         target.route_arms = self.route_arms.clone();
         target.authored_tab_keys = self.authored_tab_keys.clone();
         target.cold_region = self.cold_region.clone();
+        target.split_navigation = self.split_navigation;
         target.tx_split = self.tx_split;
         target.variable_address = self.variable_address;
         target.release_single_session = self.release_single_session;
@@ -1087,6 +1092,14 @@ impl<'p> Plan<'p> {
     pub(crate) fn caller_arm(&self, site: &exact_plan::ComponentUsesRow) -> Option<ArmsId> {
         site.arm
             .or_else(|| site.parent.and_then(|id| self.node(id).arm))
+    }
+
+    /// The caller's arm for a fill that shows once. The state of a fill that shows more often
+    /// belongs to each place, not to the caller's visit.
+    pub(crate) fn single_fill_arm(&self, site: &exact_plan::ComponentUsesRow) -> Option<ArmsId> {
+        (!self.keyed_fills().contains(&site.def))
+            .then(|| self.caller_arm(site))
+            .flatten()
     }
 
     // Plan validation requires a node or region to share its parent's arm.
