@@ -48,12 +48,14 @@ mod predicates;
 pub mod reader;
 mod style;
 pub use style::app_accent;
+mod terminal;
 pub mod tier2;
 
 pub use development::{development, dynamic_window, split_readers};
 pub use fonts::*;
 pub use predicates::*;
 pub use style::paint_values::*;
+pub use terminal::{emit_terminal, emit_terminal_module, terminal};
 
 pub use tier2::{
     format_tier2_promotion_diagnostic, plan_needs_tier2_text, plan_tier2_text_promotions,
@@ -134,7 +136,8 @@ pub const DYNAMIC: Links = Links {
         exact_plan::code_pool::PAGING_AVAILABLE,
         true,
     )
-    .with_refusals(),
+    .with_refusals()
+    .with_field_defaults(),
     product: None,
     clipboard: Some(exact_core_plan::admit_clipboard::<true>),
     opcodes: exact_core_eval::supports,
@@ -264,6 +267,8 @@ const METRIC_COLUMNS: [StyleColumn; 6] = [
     StyleColumn::Terminal,
 ];
 
+/// The style parser of a session in the column `METRIC_COLUMNS[COLUMN]`: what that column
+/// decides is read there, and the rest as the parser with no column reads it.
 fn parse_in<const COLUMN: usize>(
     plan: &Plan,
     binding: &exact_plan::BindingsRow,
@@ -272,8 +277,9 @@ fn parse_in<const COLUMN: usize>(
     style::parse_in_column(plan, binding, value, METRIC_COLUMNS[COLUMN])
 }
 
-/// Use the session’s metric column at boot and on every later mount.
-/// Changes to the process default must leave existing sessions alone.
+/// The dynamic loader's links for a session in `column`: every value a metric column
+/// decides is read in that one, at boot and at each later mount, and nothing reads the
+/// process's switch (`exact_kernel_style::style::metrics::set_column`).
 pub const fn dynamic(column: StyleColumn) -> Links {
     column_links::<BOUND_ROWS, false>(column)
 }
@@ -319,31 +325,6 @@ const fn column_links<const ROWS: u32, const PRODUCT: bool>(column: StyleColumn)
         style_column: Some(column),
         styles: Some(styles),
         ..DYNAMIC
-    }
-}
-
-const TERMINAL_STYLES: StyleUnit = StyleUnit {
-    grid: Some(grid::TERMINAL_LINK),
-    typography: Some(exact_core_layout::terminal::with_typography),
-    parse: parse_in::<5>,
-    line_height: Some(exact_core_plan::LineHeights::with_theme(parse_in::<5>)),
-    ..DYNAMIC_STYLES
-};
-
-const TERMINAL_DATA: exact_core_plan::SourceLinks = exact_core_plan::DYNAMIC_SOURCES
-    .with_viewport()
-    .with_terminal_surface();
-
-/// Dynamic links for a terminal session (LLP 1211 D2, D6): selects `StyleColumn::Terminal`,
-/// the cell-quantized `driver_terminal` layout driver, and synchronous `exactSurface("terminal")`
-/// projection. Kept separate from [`dynamic`] so mobile and web hosts link zero bytes of
-/// terminal code (P9).
-pub const fn terminal() -> Links {
-    Links {
-        layout: Some(exact_core_layout::driver_terminal),
-        styles: Some(&TERMINAL_STYLES),
-        data: Some(&TERMINAL_DATA),
-        ..dynamic(StyleColumn::Terminal)
     }
 }
 
@@ -408,50 +389,6 @@ pub fn boot_at_with_facts(
     links.property_mask |= exact_core_plan::CONTROLS;
     let admitted = exact_core_plan::Admitted::<true, { u32::MAX }>::new(plan, links)?;
     admitted.boot_with_facts(inputs, space, location, now, host_facts)
-}
-
-/// Emit product-scoped terminal [`Links`] for `p` (LLP 1211): selects
-/// `StyleColumn::Terminal`, `exact_core_layout::driver_terminal`, and only the
-/// evaluators, styles, regions, clips, and sources `p` actually uses so shipped TUI
-/// binaries omit `exact-core-link` and the runtime style parser (P9).
-pub fn emit_terminal(p: &Plan) -> Result<String, String> {
-    emit_for(p, true, false, false, None, false, false).map(|(src, _)| src)
-}
-
-/// Emit a self-contained Rust module defining `LINKS`, `DATA`, `EDITS`, `ROUTES`,
-/// `SELECT`, `TerminalHost`, and `boot` for a product-linked terminal binary.
-pub fn emit_terminal_module(p: &Plan) -> Result<String, String> {
-    let (links, uses_data) = emit_for(p, true, false, false, None, false, false)?;
-    let mut out = String::new();
-    writeln!(
-        out,
-        "// Generated at build time by exact_core_link::emit_terminal_module.\n\
-         #[allow(unused_imports)]\n\
-         use exact_terminal::__links::{{\n\
-             exact_core, exact_core_engine, exact_core_eval, exact_core_fetch,\n\
-             exact_core_layout, exact_core_plan, exact_plan,\n\
-         }};\n\n\
-         pub const LINKS: exact_core_plan::Links = {links};\n\
-         pub const DATA: bool = {uses_data};\n\
-         pub const EDITS: bool = exact_core_engine::edits(&LINKS);\n\
-         pub const ROUTES: bool = exact_core_engine::routes(&LINKS);\n\
-         pub const SELECT: u32 = LINKS.selection();\n\n\
-         pub type TerminalHost<C, H = ()> =\n\
-             exact_terminal::Host<C, H, DATA, EDITS, ROUTES, SELECT>;\n\n\
-         pub fn boot<C: exact_terminal::CallHandler, H: exact_terminal::HttpHandler>(\n\
-             plan: exact_plan::Plan,\n\
-             url: &str,\n\
-             calls: C,\n\
-             http: H,\n\
-             mode: exact_terminal::Mode,\n\
-             cols: usize,\n\
-             rows: usize,\n\
-         ) -> Result<TerminalHost<C, H>, String> {{\n\
-             exact_terminal::Host::boot_product(plan, url, calls, http, mode, cols, rows, LINKS)\n\
-         }}"
-    )
-    .unwrap();
-    Ok(out)
 }
 
 fn selected(enabled: bool, link: &str) -> &str {
@@ -656,6 +593,9 @@ fn link_product<const EMIT: bool>(
         } else if has("resources.each") {
             selectors.push_str(".with_http_members()");
         }
+        if !p.visit_inputs.is_empty() {
+            selectors.push_str(".with_visit_inputs()");
+        }
         if !p.resource_pages.is_empty() {
             selectors.push_str(".with_pages()");
         }
@@ -790,6 +730,9 @@ fn link_product<const EMIT: bool>(
     } else {
         format!("with_timer_delays({property_mask}, PAGED_CODE, {failures})")
     };
+    if !p.declared_defaults().is_empty() {
+        decoder.push_str(exact_plan::code_links::FIELD_DEFAULTS);
+    }
     if !p.refusals.is_empty() {
         decoder.push_str(".with_refusals()");
     }
@@ -886,6 +829,7 @@ fn style_entries(
     let mut open_edge = false;
     let mut paints = false;
     let mut bound_paint = false;
+    let mut selection = unread;
     let mut open_paint = false;
     let mut rotation = None;
     let mut photo = false;
@@ -1153,8 +1097,12 @@ fn style_entries(
             open_edge = true;
         }
         let edge = border_style || operand.is_some_and(|p| p.border_width_side().is_some());
-        let forms = exact_core_plan::guarded_forms::<STYLE_CHOICES>;
-        let Some(forms) = forms(p, &b, parse_fn) else {
+        let forms =
+            exact_core_plan::guarded_forms::<STYLE_CHOICES>(p, &b, parse_fn).or_else(|| {
+                paint::optional_scheme(p, &b, parse_fn)
+                    .inspect(|_| selection |= paint::OPTIONAL_SCHEME)
+            });
+        let Some(forms) = forms else {
             if literal.is_none() {
                 open_numbers |= exact_core_plan::theme_takes_number(b.id);
                 if id == StyleId::TextColor
@@ -1400,7 +1348,6 @@ fn style_entries(
     } else {
         out.push_str(", baked: Some(exact_core_plan::baked::prepare)");
     }
-    let mut selection = unread;
     if root_paint {
         selection |= exact_core_plan::ROOT_FONT;
     }
