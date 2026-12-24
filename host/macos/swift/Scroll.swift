@@ -1322,12 +1322,8 @@ extension SessionView {
     // Leave a moving row before reuse. A range change alone can leave it in place.
     if interactive || axis.position != previous {
       leaveHover { hovered in
-        var parent = UInt32(exactly: snapshot.parent(hovered))
-        while let node = parent {
-          if node == id { return true }
-          parent = UInt32(exactly: snapshot.parent(node))
-        }
-        return false
+        let path = Swift.sequence(first: hovered) { UInt32(exactly: snapshot.parent($0)) }
+        return path.dropFirst().contains(id)
       }
     }
     // A larger clip can bring the end closer without any scroll motion.

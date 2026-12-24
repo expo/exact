@@ -1,4 +1,4 @@
-use super::SwiftFiles;
+use super::{Options, SwiftFiles};
 use crate::selection;
 use exact_schema::PropId;
 use std::fmt::Write;
@@ -128,6 +128,7 @@ pub(super) fn account_delivery_hooks() -> &'static str {
 pub fn emit_image_loader_hooks(source: &mut String) {
     SwiftHooks {
         image_data: true,
+        image_cache_only: true,
         ..Default::default()
     }
     .emit_image_loader(source);
@@ -135,7 +136,10 @@ pub fn emit_image_loader_hooks(source: &mut String) {
 
 impl SwiftHooks {
     fn emit_image_loader(&self, out: &mut String) {
-        out.push_str(&super::image_data_swift(self.image_data));
+        out.push_str(&super::image_loader_swift(
+            self.image_data,
+            self.image_cache_only,
+        ));
         out.push_str("extension SceneImageView {\n");
         methods! { out, "@inline(__always) ";
             self.image_acceptance, "notifyImageMountRemoved(cancelled: Bool)" =>
@@ -196,6 +200,7 @@ impl SwiftHooks {
         self.recycled_glass_groups = self.ordered_materials
             && self.row_recycle
             && (reloadable || selection::native_property(plan, &[PropId::GlassGroup]));
+        self.alert_default = reloadable || selection::alert_default(plan);
         self.menu_commands = reloadable || selection::menu_commands(plan);
         self.shortcuts = self.menu_commands || selection::shortcuts(plan);
         self.button_hints = reloadable || selection::control_hints(plan);
@@ -363,6 +368,7 @@ pub(super) struct SwiftHooks {
     pub image_companion: bool,
     pub image_events: super::images::ImageEvents,
     pub image_data: bool,
+    pub image_cache_only: bool,
     pub image_edges: bool,
     pub symbol_paint: bool,
     pub video: bool,
@@ -378,6 +384,7 @@ pub(super) struct SwiftHooks {
     pub slider_text: bool,
     pub switch_control: bool,
     pub file_picker: bool,
+    pub picked_files: bool,
     pub file_cancel: bool,
     pub date_picker: selection::DatePickers,
     pub material: bool,
@@ -389,6 +396,7 @@ pub(super) struct SwiftHooks {
     pub scroll_edge: bool,
     pub refresh: bool,
     pub motion: bool,
+    pub scroll_timelines: bool,
     pub native_tab_bar: bool,
     pub custom_fonts: bool,
     pub font_lines: bool,
@@ -426,6 +434,7 @@ pub(super) struct SwiftHooks {
     pub owner: window_hooks::OwnerPolicy,
     pub clock: bool,
     pub alerts: bool,
+    pub alert_default: bool,
     pub captured_shown: bool,
     pub captured_clock: bool,
     pub canvas: bool,
@@ -550,6 +559,51 @@ pub(super) fn launch_hooks(
 }
 
 impl SwiftHooks {
+    /// Link the checks that a fixture app names. Answer whether it checks accessibility.
+    pub(super) fn select_fixtures(
+        &mut self,
+        app: &str,
+        options: Options,
+        is_resident: bool,
+    ) -> bool {
+        let Options {
+            simulator,
+            development,
+            ..
+        } = options;
+        self.appearance_acceptance = (development || simulator) && app == "apple-appearance";
+        let accessibility_fixture = matches!(
+            app,
+            "product-tabs" | "hidden-row-access" | "inline-access" | "tab-hints" | "editor-hints"
+        );
+        self.notes_acceptance = development && app == "notes" && !is_resident;
+        self.captured_input_acceptance = simulator
+            && matches!(
+                app,
+                "apple-list-captured-inputs" | "apple-image-captured-inputs"
+            )
+            && !is_resident;
+        self.list_acceptance = (app == "apple-list-captured-inputs"
+            || (development || simulator) && matches!(app, "apple-list" | "apple-list-loopback"))
+            && !is_resident;
+        self.navigation_acceptance = simulator
+            && (matches!(app, "apple-navigation" | "navigation-inset-work")
+                || app.starts_with("navigation-late-scroll-"));
+        self.scene_admission_acceptance = simulator && app == "scene-admission";
+        self.nested_paging_fixture = simulator
+            && matches!(
+                app,
+                "nested-paging" | "nested-paging-direct" | "nested-paging-placements"
+            );
+        self.nav_pop_acceptance =
+            simulator && (app == "phase-urls" || app.starts_with("phase-urls-"));
+        self.native_callback_acceptance =
+            simulator && (app == "native-callbacks" || app.starts_with("native-callbacks-"));
+        self.tabs_acceptance = development && app == "apple-tabs";
+        self.alerts_acceptance = (development || simulator) && app == "apple-alerts";
+        accessibility_fixture
+    }
+
     fn acceptance_suites(&self) -> impl Iterator<Item = &'static str> {
         macro_rules! suites {
             ($($flag:ident, $name:literal, $class:literal;)+) => {
@@ -623,6 +677,8 @@ impl SwiftHooks {
                     "beginSnapDrag(self, scroll)",
                 );
                 *out += "}\n";
+            } else if self.scroll_timelines {
+                *out += "extension SessionView: UIScrollViewDelegate {}\n";
             }
         }
         let _ = writeln!(out, "typealias ReportingScrollBase = {scroll}");
@@ -1237,11 +1293,15 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             out.push_str("}\n");
         }
         if self.alerts {
+            if self.alert_default {
+                out.push_str(include_str!("../../../controls/AlertReturn.swift"));
+            }
             if self.menu_commands {
                 out.push_str("@MainActor func dialogMenuChanged(_: DialogHost) { if usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() } }\n");
             }
             out.push_str("extension DialogHost {\n");
             methods! { out, "@inline(__always) ";
+                self.alert_default, "installDefault(_ part: ExactSceneDialogPart, _ action: UIAlertAction, on alert: UIAlertController)" => "if part.preferred != 0 { alert.setDefault(action) }";
                 self.alerts_acceptance, "allowsRetiredAlertHandler() -> Bool" => r#"CommandLine.arguments.contains("--retired-alert-handler")"#, "false";
             }
             methods! { out;

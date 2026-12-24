@@ -2,31 +2,26 @@ extension SessionView {
   var hoveredNode: UInt32? { hoverPath.first?.node }
 
   private func hoverTargets(_ hit: NSView?, _ snapshot: Snapshot) -> [ExactSceneTarget] {
-    var view = hit
+    guard let hit else { return [] }
     var child: UInt32?
-    while let current = view, current !== self {
-      if child == nil {
-        child = (current as? SceneLayerNode)?.nodeId ?? macScrollDocumentNode(current)
+    for view in Swift.sequence(first: hit, next: { $0.superview }).prefix(while: { $0 !== self }) {
+      if macScrollIsLive(view) {
+        child = macScrollDocumentContainer(view).flatMap(macScrollDocumentNode)
+      } else if child == nil {
+        child = (view as? SceneLayerNode)?.nodeId ?? macScrollDocumentNode(view)
       }
-      if macScrollIsLive(current) {
-        child = macScrollDocumentContainer(current).flatMap(macScrollDocumentNode)
-      }
-      view = current.superview
     }
     // Native superviews skip layout groups. Their handlers still surround the hit.
-    var path: [ExactSceneTarget] = []
-    while let id = child {
-      if let node = snapshot.node(id),
+    guard let child else { return [] }
+    let path = Swift.sequence(first: child) { UInt32(exactly: snapshot.parent($0)) }
+    return path.compactMap { id in
+      guard let node = snapshot.node(id),
         node.flags & (SceneFlag.nativeHover | SceneFlag.disabled) == SceneFlag.nativeHover,
         !snapshot.inert(id), snapshotEffectRow(snapshot, id)?.interactive != 0
-      {
-        path.append(
-          ExactSceneTarget(
-            revision: snapshot.header.revision, node: id, generation: node.generation))
-      }
-      child = UInt32(exactly: snapshot.parent(id))
+      else { return nil }
+      return ExactSceneTarget(
+        revision: snapshot.header.revision, node: id, generation: node.generation)
     }
-    return path
   }
 
   @discardableResult func leaveHover(where leaves: (UInt32) -> Bool) -> Bool {
