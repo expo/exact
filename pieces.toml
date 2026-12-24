@@ -2747,6 +2747,7 @@ grow = [
   [37, "Apps can group imported timestamps by the reader’s local day across clock changes and ship zone rules only when they use the lookup."],
   [42, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
   [72, "Windowed grouped lists preserve section spacing, card edges, separators and accessible row roles as sections enter and leave the screen."],
+  [13, "Accept hover and focus looks on hosts that show the resting style, and still name a resting row that such a host refuses (LLP 1258.003)."],
 ]
 
 [[piece]]
