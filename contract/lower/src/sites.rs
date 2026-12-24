@@ -123,6 +123,8 @@ pub struct Sites {
     /// Reads of host-dependent fields, keyed by qualified name.
     pub event_fields: EventFields,
     pub(crate) current_action: Option<exact_plan::ActionsId>,
+    /// Suppression checkboxes, once per declaration.
+    pub alert_checkboxes: std::collections::BTreeSet<Span>,
     /// First button receiving an ordered snapshot of row keys.
     pub list_action: Option<Span>,
     /// First keyed list selection binding.
@@ -474,6 +476,7 @@ impl Sites {
             grid_reorder: Default::default(),
             event_fields: Default::default(),
             current_action: None,
+            alert_checkboxes: Default::default(),
             list_action: None,
             list_selection: None,
             split_read: None,
