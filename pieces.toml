@@ -491,7 +491,7 @@ grow = [
   [4, "A new publication of a web app keeps the values that people saved in it."],
   [7, "params(nav, name) lists a path parameter over the navigation stack on the web, as on the native hosts."],
   [65, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
-  [18, "A weekly activity grid can step Gregorian day keys across clock changes and shorter months on every host and in published pages."],
+  [181, "A form keeps its own properties beside a field whose id is one of them: the publisher follows each field's id through the source, publishes a clashing one with an ending, and gives the app the authored id."],
 ]
 
 [[piece]]
@@ -2679,7 +2679,6 @@ grow = [
   [1, "Read a popover's side only in builds that can hold it. `PaintOp::popover_side` exists only when an app selects the side of a popover, but the row reader in `core-link` always called it."],
   [4, "The viewport keeps the last report of a screen reader."],
   [21, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
-  [39, "A weekly activity grid can step Gregorian day keys across clock changes and shorter months on every host and in published pages."],
 ]
 
 [[piece]]
