@@ -14,10 +14,12 @@ pub(super) struct CanvasProduct {
 pub(super) struct Configuration {
     pub(super) images: bool,
     pub(super) clock: bool,
+    pub(super) localized: bool,
     pub(super) markdown: bool,
     pub(super) app_http: bool,
     pub(super) button_hints: bool,
     pub(super) press_detail: bool,
+    pub(super) popover_side: bool,
     pub(super) field_events: bool,
     pub(super) secure_field: bool,
     pub(super) field_change: bool,
@@ -88,6 +90,7 @@ impl Configuration {
         Self {
             images: crate::selection::native(plan, "Image"),
             press_detail,
+            popover_side: resident || crate::selection::popover_side(plan),
             field_events,
             secure_field: crate::selection::secure_field_text(plan),
             field_change,
@@ -99,6 +102,7 @@ impl Configuration {
             authored_inert: prebuilt::authored_inert(plan),
             prompt_fields: crate::selection::prompt_fields(plan),
             clock: crate::selection::clock(plan),
+            localized: plan.locale.is_some(),
             markdown: crate::selection::markdown_labels(plan),
             app_http: false,
             button_hints: crate::selection::control_hints(plan),

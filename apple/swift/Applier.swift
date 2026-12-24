@@ -250,6 +250,7 @@ final class SessionView: UIView {
       pendingModalPops: Set<UInt32> = [], pendingBarHidden: [UInt32: Bool] = [:],
       pendingModalBarHidden: [UInt32: Bool] = [:],
       postedPops: [ObjectIdentifier: ObjectIdentifier] = [:],
+      historyPops = HistoryPops(),
       interactiveReconcileOutlets: [UInt32: ObjectIdentifier] = [:],
       interactiveReconcileModals: [UInt32: ObjectIdentifier] = [:],
       interactiveDivergedNavs: [ObjectIdentifier: ObjectIdentifier] = [:],
@@ -679,6 +680,7 @@ final class SessionView: UIView {
       }
     #endif
     flushHatchAppearanceRefresh(self)
+    moveIntersections(self, nil)
     _ = resize(frame)
   }
   func resize(_ frame: CGRect) -> Bool {
@@ -812,6 +814,7 @@ final class SessionView: UIView {
   }
   func dispose() {
     guard beginHatchDispose(self) else { return }
+    closeIntersections(self)
     radioGroups.dispose()
     acknowledgement.map(CFRunLoopObserverInvalidate)
     (acknowledgement, snapshot) = (nil, nil)
@@ -922,6 +925,7 @@ final class SessionView: UIView {
       (navigation, controllers, pendingPops, pendingModalPops) = ([:], [:], [:], [])
       (pendingBarHidden, pendingModalBarHidden) = ([:], [:])
       postedPops.removeAll()
+      historyPops.removeAll()
       (interactiveReconcileOutlets, interactiveReconcileModals) = ([:], [:])
       (interactiveDivergedNavs, interactiveChromeCoords) = ([:], [:])
     #endif
@@ -1096,6 +1100,7 @@ private func closeDeliveryHost(_: some UIView) {}
 
 private func closeAuthHost(_: some UIView) {}
 
+private func closeIntersections(_: some UIView) {}
 private func closeRowRasterHost(_: some UIView) {}
 private func buttonOpening(_: some UIView, _ open: Bool) -> Bool { open }
 private func prepareButtonMetrics(_: some UIView, _: UnsafeMutableRawPointer, _: Bool) throws {}
@@ -1157,6 +1162,9 @@ private func flushHatchAppearanceRefresh(_: some UIView) {}
 #endif
 private func closeMaterialHost(_: some UIView) {}
 private func closeBoxShadowHost(_: some UIView) {}
+@inline(__always) func syncBoxShadowTransformHook<T: UIView>(
+  _: T, _: UInt32, _: CATransform3D
+) {}
 private func closeTransformHost(_: some UIView) {}
 private func inspectorAutomation(
   _: some UIView, _ content: [Any], container _: @MainActor (NSObject) -> UIView?
@@ -1192,3 +1200,5 @@ private func resolveFontFamilyHook(_: some UIView, _: UInt32, _ f: UIFont) -> UI
 {
   (.preferredFont(forTextStyle: .body).withSize(CGFloat(size)), nil)
 }
+
+private func moveIntersections(_: some UIView, _: UInt32?) {}
