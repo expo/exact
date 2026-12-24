@@ -796,7 +796,7 @@ pub(crate) fn runtime(
     let padding = padded("+(state.inset??0)");
     let samples = counter("node.windowRowWork.endMoves++;");
     let end_work = approach("endMoves:0,");
-    let snapshot = if selection.measured_end {
+    let snapshot = optional(selection.measured_end, || {
         format!(
             concat!(
                 "const s=state,y=port.scrollTop,d=y-(s.y||0);s.y=y;",
@@ -808,9 +808,7 @@ pub(crate) fn runtime(
             inset = inset,
             samples = samples
         )
-    } else {
-        String::new()
-    };
+    });
     // A measured end distinguishes retreat from forward travel. The rail's
     // gesture owner only reads whether scrolling is active.
     let scroll = if mixed_extent && selection.measured_end {

@@ -427,7 +427,8 @@ pub(crate) fn script(
     page.view_helpers = f.expr_helpers.get();
     f.expr_helpers.set(head_helpers.union(page.view_helpers));
     // A split page's continuation takes over lists that the first script has already filled.
-    let window_baked = page.window_baked || census.split_regions && census.list_windows.enabled();
+    let continued = census.split_regions && census.list_windows.enabled();
+    let adopt_windows = page.window_baked || continued;
     let component_keys = !census.emitted_component_defs.is_empty();
     census.emitted_component_defs.clear();
     let view_functions = census.view_functions.take();
@@ -597,7 +598,7 @@ pub(crate) fn script(
     let exits = !plan.facts.motion.exits.is_empty();
     const RECORD_EXIT: &str = "if(row.exit)(parent._exits??=new Map).set(node,row.exit);";
     // The projected spans belong to the editor and have no authored child rows.
-    let mut descend = String::from(pick(window_baked, "&&row.windowPitch===undefined"));
+    let mut descend = String::from(pick(adopt_windows, "&&row.windowPitch===undefined"));
     descend.push_if(f.replies.atoms, "&&!row.atoms");
     let mut adoption = if cold_patch {
         String::new()
@@ -1130,10 +1131,7 @@ pub(crate) fn script(
                     crate::routes::input(plan) && plan.facts.cold_region.is_none()
                 }),
             census.list_windows,
-            (
-                window_baked.then_some(adoption_inputs),
-                census.split_regions,
-            ),
+            (adopt_windows.then_some(adoption_inputs), continued),
             viewport_lists,
             kinds.contains(&E::Intersect),
             (
