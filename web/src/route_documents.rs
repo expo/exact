@@ -524,6 +524,13 @@ pub(crate) fn project(
             );
             continue;
         }
+        // A live picker paints the base table while the saved choice loads.
+        // A scriptless sibling keeps the language declared for its static text.
+        let lang = if !page.activation.is_empty() && commands::selected(plan).locale {
+            plan.str(plan.locales[0].name)
+        } else {
+            shared.lang
+        };
         // Group the finished scripts. Control hooks and launch code can differ by route.
         if census.defer_activation() {
             development_scripts
@@ -565,7 +572,7 @@ pub(crate) fn project(
             }
             output::open_document(
                 shared.title,
-                shared.lang,
+                lang,
                 &page,
                 (census.ink_order, &root_css, sizes),
                 viewport_meta,
