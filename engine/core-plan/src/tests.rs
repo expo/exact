@@ -622,7 +622,8 @@ component App:
             expected.insert("prop.audiovisualBackgroundPlaybackPolicy".into());
         }
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
-        if host == AdmissionHost::AndroidCanvas && cfg!(any(not(exact_core_product), exact_vectors))
+        if (apple || host == AdmissionHost::AndroidCanvas)
+            && cfg!(any(not(exact_core_product), exact_vectors))
         {
             assert!(matches!(lookup("style.transform"), Some(Lower::Metadata)));
         } else {
