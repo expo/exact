@@ -79,9 +79,12 @@ extension AudioPlayer {
   /// `AVPlayer.pause` stands for headphones that come off, a call or another app.
   fileprivate func checkSystemPause(_ bundle: URL) throws {
     try silence(seconds: 120, at: bundle.appendingPathComponent("assets/chapter.wav"))
+    try silence(seconds: 120, at: bundle.appendingPathComponent("assets/chapter2.wav"))
     try silence(seconds: 1, at: bundle.appendingPathComponent("assets/short.wav"))
     var events: [(SceneNativeEvent, String)] = []
-    report = { events.append(($0, $1)) }
+    report = { event, _, source in
+      if event != .timeupdate && event != .durationchange { events.append((event, source)) }
+    }
     var (source, rate) = ("assets/chapter.wav", Float(1))
     func set(_ flags: UInt32) {
       configure(source: source, flags: flags, volume: 0.5, rate: rate, bundle: bundle)
@@ -169,6 +172,99 @@ extension AudioPlayer {
   }
 }
 
+extension AudioPlayer {
+  fileprivate func checkPosition(_ bundle: URL) {
+    let (settle, about) = (
+      Date.init(timeIntervalSinceNow:), { (a: Double, b: Double) in abs(a - b) < 0.5 }
+    )
+    var events: [(kind: SceneNativeEvent, seconds: Double)] = []
+    var (source, rate, position) = ("assets/chapter.wav", Float(1.25), Float(75))
+    report = {
+      precondition($2 == source, "a report of \($2) for \(source)")
+      events.append(($0, $1))
+    }
+    func set(_ flags: UInt32) {
+      configure(
+        source: source, flags: flags, volume: 0.5, rate: rate, position: position, bundle: bundle)
+    }
+    /// The reports of the next moment. A playing source goes on until `count` have come.
+    func next(_ count: Int = 0) -> [(kind: SceneNativeEvent, seconds: Double)] {
+      let deadline = settle(10)
+      while events.count < count && Date() < deadline {
+        RunLoop.main.run(mode: .default, before: settle(0.02))
+      }
+      if count == 0 { RunLoop.main.run(until: settle(0.3)) }
+      defer { events = [] }
+      return events
+    }
+    func expect(_ kinds: [SceneNativeEvent], _ second: Double, _ reason: String) {
+      let got = next(kinds.count) + next()
+      precondition(got.map(\.kind) == kinds, "\(reason): \(got)")
+      precondition(got.allSatisfy { about($0.seconds, second) || $0.kind != .timeupdate })
+      precondition(about(player!.currentTime().seconds, second), "\(reason): \(got)")
+    }
+    set(1)
+    expect([.durationchange, .timeupdate], 75, "a restored position")
+    seek(to: 90)
+    seek(to: 60)
+    expect([.timeupdate], 60, "two seeks")
+    seek(to: .nan)
+    expect([], 60, "no number")
+    precondition(player!.rate == 0, "a seek started the player")
+
+    set(0)
+    let ticks = next(10).filter { $0.kind == .timeupdate }.map(\.seconds)
+    precondition(ticks.count >= 9 && ticks == ticks.sorted() && ticks[0] >= 60 && ticks[8] < 65)
+    precondition(player!.rate == 1.25)
+    rate = 1.5
+    set(0)
+    precondition(player!.currentTime().seconds < 70, "a new speed went to an old position")
+    position = 80
+    set(0)
+    precondition(next(4).contains { about($0.seconds, 80) } && player!.rate == 1.5)
+
+    player!.pause()
+    expect([.timeupdate, .pause], player!.currentTime().seconds, "a system pause")
+    position = 20
+    set(0)
+    expect([.timeupdate], 20, "a position after a system pause")
+    seek(to: 10)
+    expect([.timeupdate], 10, "a seek after a system pause")
+    precondition(player!.rate == 0, "a seek ended a system pause")
+
+    set(1)
+    seek(to: 1e300)
+    expect([.timeupdate], 120, "a seek past the end")
+    set(0)
+    precondition(next(4).allSatisfy { $0.seconds < 5 }, "Play at the end starts over")
+    seek(to: 500)
+    precondition(next(2).suffix(2).map(\.kind) == [.timeupdate, .ended], "the end by a seek")
+    seek(to: -5)
+    expect([.timeupdate], 0, "a seek before the start")
+    seek(to: 30)
+    suspend(playingOn: false)
+    resume()
+    expect([.timeupdate], 30, "a seek after the end")
+    precondition(player!.rate == 0, "a seek after the end started the player")
+    set(1)
+    set(0)
+    precondition(next(4).allSatisfy { $0.seconds == 0 || (30..<35).contains($0.seconds) })
+
+    // The old source still has a report and a seek on their way.
+    reportTime()
+    seek(to: 50)
+    (source, position) = ("assets/chapter2.wav", 75)
+    set(0)
+    precondition(player!.rate == 0, "the beginning is heard before the position")
+    let first = next(6).filter { $0.kind == .timeupdate }
+    precondition(!first.isEmpty && first.allSatisfy { (75..<80).contains($0.seconds) }, "\(first)")
+    source = "assets/chapter.wav"
+    set(1)
+    expect([.durationchange, .timeupdate], 75, "the first source again")
+    stop()
+  }
+}
+
 private func silence(seconds: Double, at file: URL) throws {
   let format = AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1)!
   let frames = AVAudioFrameCount(8000 * seconds)
@@ -194,6 +290,7 @@ struct AudioPlayback {
       retired = view
       try view.audio.checkPlayback(bundle)
       try view.audio.checkSystemPause(bundle)
+      view.audio.checkPosition(bundle)
     }
     precondition(retired == nil)
     print("audio playback passed")

@@ -6253,6 +6253,14 @@
     [
       "media-error",
       55
+    ],
+    [
+      "time-update",
+      56
+    ],
+    [
+      "duration-change",
+      57
     ]
   ],
   "geometry_events": [

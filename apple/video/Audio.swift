@@ -80,14 +80,22 @@ extension SessionView {
       exact_snapshot_side_text(snapshot.raw, SceneTable.videomedia.rawValue, UInt64(id), $0)
     }
     if MediaPlayback.audioReports {
-      view.audio.report = { [weak self, weak view] event, source in
+      view.audio.report = { [weak self, weak view] event, seconds, source in
         guard let self, let view, self.views[id] === view,
           let target = self.snapshot?.nativeTarget(id)
         else { return }
-        self.nativeInput(target, event, value: source)
+        self.nativeInput(target, event, request: seconds.bitPattern, value: source)
       }
     }
     view.audio.configure(
-      source: source, flags: media.flags, volume: audio.volume, rate: audio.rate)
+      source: source, flags: media.flags, volume: audio.volume, rate: audio.rate,
+      position: media.position)
+  }
+
+  /// The node of the audio, then the second as two halves.
+  func seekAudio(_ batch: ArraySlice<(UInt32, UInt32)>) {
+    let words = batch.map(\.1)
+    guard words.count == 3, let view = views[words[0]] as? SceneAudioView else { return }
+    view.audio.seek(to: Double(bitPattern: UInt64(words[1]) | UInt64(words[2]) << 32))
   }
 }

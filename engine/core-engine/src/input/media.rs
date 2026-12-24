@@ -7,10 +7,12 @@ where
     Self: DataPath,
 {
     /// `source` is what the player had loaded. An earlier event in the queue can replace it.
+    /// `seconds` holds the bits of a time or a length.
     pub(super) fn dispatch_media(
         &mut self,
         target: Target,
         event: EventKind,
+        seconds: u64,
         source: &str,
         writes: &mut Vec<Write>,
     ) -> Verdict {
@@ -28,7 +30,17 @@ where
         {
             return Verdict::Dropped;
         }
-        let payload = (event == EventKind::Error).then(|| Value::str("error"));
+        let payload = match event {
+            EventKind::Error => Some(Value::str("error")),
+            EventKind::Timeupdate | EventKind::Durationchange => {
+                let seconds = f64::from_bits(seconds);
+                if !seconds.is_finite() || seconds < 0. {
+                    return Verdict::AppRefused;
+                }
+                Some(Value::Number(seconds))
+            }
+            _ => None,
+        };
         self.deliver_action(id, event, payload, writes)
     }
 }

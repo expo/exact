@@ -5,10 +5,11 @@ import AVFoundation
   private(set) var player: AVPlayer?
   /// Called before the player makes a sound.
   var activate: (() -> Void)?
-  /// Receives an event with the source that it belongs to.
-  var report: ((SceneNativeEvent, String) -> Void)?
+  /// Receives an event, its seconds and the source that it belongs to.
+  var report: ((SceneNativeEvent, Double, String) -> Void)?
   private var center: [NSObjectProtocol] = []
   private var observers: [NSKeyValueObservation] = []
+  private var ticker: Any?
   private var source = ""
   /// Counts the sources, so that a late callback of an earlier one is dropped.
   private var load = 0
@@ -22,6 +23,10 @@ import AVFoundation
   private enum Phase { case suspended, foreground, background }
   private var phase = Phase.suspended
   private var rate: Float = 1
+  private var position: Float = -1
+  /// The second to go to. It waits for the item to load and stays until the player is there.
+  private var goal: Double?
+  private var seeks = 0
 
   /// Pause until `resume`, or play on in the background. Neither is a stop for the app.
   func suspend(playingOn: Bool) {
@@ -41,7 +46,7 @@ import AVFoundation
   }
 
   private func play() {
-    guard let player, !ended, !held else { return }
+    guard let player, !ended, !held, !isWaitingToSeek else { return }
     if Self.isAudible(player) { activate?() }
     player.rate = rate
   }
@@ -51,16 +56,17 @@ import AVFoundation
   }
 
   func configure(
-    source: String, flags: UInt32, volume: Float, rate: Float, bundle: URL = Bundle.main.bundleURL
+    source: String, flags: UInt32, volume: Float, rate: Float, position: Float = -1,
+    bundle: URL = Bundle.main.bundleURL
   ) {
     let changed = self.source != source
-    let previousRate = self.rate
+    let (previousRate, previousPosition) = (self.rate, self.position)
     let pressedPlay = paused && flags & 1 == 0
     if changed { unload() }
     self.source = source
     paused = flags & 1 != 0
     looping = flags & 2 != 0
-    self.rate = rate
+    (self.rate, self.position) = (rate, position)
     if pressedPlay { held = false }
     if changed && !source.isEmpty {
       guard let url = Self.url(source, bundle: bundle) else { return send(.mediaerror) }
@@ -75,13 +81,15 @@ import AVFoundation
       ended = false
       player.seek(to: .zero)
     }
+    if position >= 0 && (changed || position != previousPosition) { seek(to: Double(position)) }
     // Defer a new Play to the foreground. Leave a system pause on the continuing item alone.
     if phase == .background && (changed || paused || (player.rate != 0 && (muted || volume == 0))) {
       phase = .suspended
     }
     if paused || phase == .suspended {
-      if paused && (running || player.rate != 0) { stopped() }
+      let stops = paused && (running || player.rate != 0)
       if player.rate != 0 { player.pause() }
+      if stops { stopped() }
     } else if phase == .foreground && (changed || pressedPlay) {
       play()
     } else if player.rate != 0 {
@@ -105,10 +113,66 @@ import AVFoundation
         self?.later(current) { $0.statusChanged() }
       },
       item.observe(\.status) { [weak self] item, _ in
-        guard item.status == .failed else { return }
-        self?.later(current) { $0.send(.mediaerror) }
+        switch item.status {
+        case .failed: self?.later(current) { $0.send(.mediaerror) }
+        case .readyToPlay: self?.later(current) { $0.loaded() }
+        default: break
+        }
       },
     ]
+    guard MediaPlayback.audioTicks else { return }
+    // It also runs when the time jumps and at a stop, which are reported on their own.
+    ticker = player.addPeriodicTimeObserver(
+      forInterval: CMTime(value: 1, timescale: 4), queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, self.load == current, self.goal == nil, self.player?.rate != 0
+        else { return }
+        self.reportTime()
+      }
+    }
+  }
+
+  private func loaded() {
+    if let seconds = player?.currentItem?.duration.seconds, seconds.isFinite, seconds > 0 {
+      send(.durationchange, seconds)
+    }
+    guard let goal else { return }
+    seek(to: goal)
+    if phase != .suspended && !paused { play() }
+  }
+
+  /// Starting before the item has loaded would let its beginning be heard.
+  private var isWaitingToSeek: Bool { goal != nil && player?.currentItem?.status != .readyToPlay }
+
+  /// Go to a second, or to the end, without starting the player. A later call replaces this one.
+  func seek(to seconds: Double) {
+    guard seconds.isFinite, let player, let item = player.currentItem else { return }
+    goal = max(0, seconds)
+    seeks += 1
+    guard item.status == .readyToPlay else { return }
+    if ended { (ended, held) = (false, true) }
+    var time = CMTime(seconds: max(0, seconds), preferredTimescale: 48_000)
+    if item.duration.isNumeric { time = min(time, item.duration) }
+    let (current, seek) = (load, seeks)
+    player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+      self?.later(current) { if $0.seeks == seek { $0.landed() } }
+    }
+  }
+
+  private func landed() {
+    goal = nil
+    reportTime()
+    guard let player, let item = player.currentItem, item.duration.isNumeric,
+      player.currentTime() >= item.duration
+    else { return }
+    if player.rate != 0 { reachedEnd() } else { ended = true }
+  }
+
+  private func reportTime() {
+    guard MediaPlayback.audioTicks, let seconds = player?.currentTime().seconds, seconds.isFinite
+    else { return }
+    send(.timeupdate, max(0, seconds))
   }
 
   /// Run on the main queue, unless another source is loaded by then.
@@ -136,11 +200,12 @@ import AVFoundation
   }
 
   private func reachedEnd() {
-    guard let player else { return }
+    guard let player, !ended else { return }
     if looping { return player.seek(to: .zero) }
     ended = true
     running = false
     player.pause()
+    reportTime()
     send(.ended)
   }
 
@@ -157,6 +222,7 @@ import AVFoundation
   /// Headphones that come off, a call and another app all stop a player that should run.
   private func holdIfStopped() {
     guard let player, player.rate == 0, phase != .suspended, !paused, !ended, !held,
+      !isWaitingToSeek,
       player.currentItem?.status != .failed
     else { return }
     held = true
@@ -165,13 +231,14 @@ import AVFoundation
 
   private func stopped() {
     running = false
+    reportTime()
     send(.pause)
   }
 
   /// Report after the scene update or the callback that is running now.
-  private func send(_ event: SceneNativeEvent) {
+  private func send(_ event: SceneNativeEvent, _ seconds: Double = 0) {
     guard MediaPlayback.audioReports else { return }
-    later(load) { [source] in $0.report?(event, source) }
+    later(load) { [source] in $0.report?(event, seconds, source) }
   }
 
   /// Forget the source and what the system did to it.
@@ -185,6 +252,8 @@ import AVFoundation
     center.forEach(NotificationCenter.default.removeObserver)
     center = []
     observers = []
+    if let ticker { player?.removeTimeObserver(ticker) }
+    ticker = nil
     player?.pause()
     player?.replaceCurrentItem(with: nil)
     player = nil
@@ -192,9 +261,11 @@ import AVFoundation
     load += 1
     ended = false
     running = false
+    goal = nil
   }
 
   deinit {
+    if let ticker { player?.removeTimeObserver(ticker) }
     center.forEach(NotificationCenter.default.removeObserver)
     player?.pause()
     player?.replaceCurrentItem(with: nil)

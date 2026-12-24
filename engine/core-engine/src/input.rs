@@ -301,7 +301,9 @@ where
             E::LocalLeave => Some(EventKind::Dragleave),
             // Sound goes on behind a modal.
             #[cfg(any(not(exact_core_product), exact_audio_reports))]
-            E::Play | E::Pause | E::Ended | E::MediaError => native_kind(kind),
+            E::Play | E::Pause | E::Ended | E::MediaError | E::TimeUpdate | E::DurationChange => {
+                native_kind(kind)
+            }
             _ => None,
         };
         let id = self.displayed(target, |scene, t| {
@@ -826,8 +828,13 @@ where
                 self.deliver_action(id, event_kind, payload, writes)
             }
             #[cfg(any(not(exact_core_product), exact_audio_reports))]
-            NativeEvent::Play | NativeEvent::Pause | NativeEvent::Ended | NativeEvent::MediaError => {
-                self.dispatch_media(target, event_kind, value, writes)
+            NativeEvent::Play
+            | NativeEvent::Pause
+            | NativeEvent::Ended
+            | NativeEvent::MediaError
+            | NativeEvent::TimeUpdate
+            | NativeEvent::DurationChange => {
+                self.dispatch_media(target, event_kind, request, value, writes)
             }
             #[cfg(exact_selection_events)]
             NativeEvent::SelectionChange | NativeEvent::RangeReplacement => {

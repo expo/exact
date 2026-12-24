@@ -125,6 +125,7 @@ mod state;
 pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use mounts::{ancestor_nodes, ComponentCache, Mounts};
+pub use sites::literal_text;
 pub use sites::{
     bound_overflow, bound_overflows, button_box, clock_minutes, enclosing_row, file_inputs,
     handles, mount_parents, needs_clips, needs_date_picker, needs_slider_text, needs_switch,
@@ -655,8 +656,8 @@ impl Links {
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange" | "handlers.event.compositionend")))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
-                .or_else(|| metadata(uikit && AUDIO_REPORTS && matches!(key,
-                    "handlers.event.play" | "handlers.event.pause" | "handlers.event.ended")))
+                .or_else(|| metadata(uikit && AUDIO_REPORTS
+                    && native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| metadata((appkit || authored) && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup")))
@@ -664,6 +665,7 @@ impl Links {
                     || (support::WHEEL_ROWS && support::APPKIT_WHEEL_EVENTS.contains(&key)))))
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
+                    "command.fastSeek" => uikit && AUDIO_REPORTS,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit),
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,

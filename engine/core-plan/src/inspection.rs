@@ -1033,8 +1033,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.error-target")
                 }
-                E::Play | E::Pause | E::Ended if AUDIO_REPORTS && uikit && !player => {
-                    native_tables::player_event(p.handler(id).event)
+                event if AUDIO_REPORTS && uikit && native_tables::player_event(event).is_some() => {
+                    native_tables::player_event(event).filter(|_| !player)
                 }
                 E::Error if has_error && name != Some("Image") && !listening && !player => {
                     Some("handlers.error-target")
