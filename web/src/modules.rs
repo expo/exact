@@ -190,10 +190,12 @@ impl Modules {
             ext.to_owned()
         });
         for (ext, pkg) in packages {
-            let slug = pkg
-                .split_once('/')
-                .filter(|(scope, _)| *scope == "@exact")
-                .map_or(ext, |(_, name)| name);
+            // An installed package can share a standard package's short name.
+            let slug = match pkg.split_once('/') {
+                Some(("@exact", name)) => name,
+                Some((scope, _)) if scope.starts_with('@') => pkg,
+                _ => ext,
+            };
             if pkg.starts_with("local/") {
                 let (path, activation) =
                     local::bundle(plan, app, pkg, &mut views, assets, &mut local_grants)?;
@@ -367,7 +369,13 @@ impl Modules {
             );
         }
         runtime = select_template(&runtime, "files", files);
-        runtime = select_template(&runtime, "waits", loaders.contains_key("location"));
+        runtime = select_template(
+            &runtime,
+            "waits",
+            loaders
+                .get("location")
+                .is_some_and(|path| path.starts_with("exact-pkg/location/")),
+        );
         runtime = select_template(&runtime, "named", account_named);
         runtime = select_template(&runtime, "login", account_sources);
         if local {

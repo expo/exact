@@ -148,6 +148,22 @@ internal class LocalCalls(context: Activity) {
         }
     }
 
+    /** An ordinary call holds the presentation slot only while its permission dialog is open. */
+    private fun permit(
+        id: Long, activation: Long, observed: Long, lease: ExactModuleContext, names: Set<String>,
+    ) {
+        lease.permission = { name ->
+            val activity = lease.requireAndroidContext() as Activity
+            suspendCoroutine { ready ->
+                lease.postMain {
+                    ready.resumeWith(runCatching { authorize(id, activation, observed, lease, names) })
+                }
+            }
+            // Every reply arrives on the main thread.
+            try { checkNotNull(lease.permission)(name) } finally { releasePresentation(id, activity) }
+        }
+    }
+
     fun pauseCalls() {
         presentation.pause()
         for (lease in leases.values) lease.onPause()
@@ -271,18 +287,7 @@ internal class LocalCalls(context: Activity) {
                         try {
                             val permissions = entry.presentation(pkg, op)
                             if (permissions == null) {
-                                entry.prompts(pkg, op)?.let { names ->
-                                    lease.permission = { name ->
-                                        suspendCoroutine { ready ->
-                                            lease.postMain {
-                                                ready.resumeWith(runCatching {
-                                                    authorize(id, activation, observed, lease, names)
-                                                })
-                                            }
-                                        }
-                                        checkNotNull(lease.permission)(name)
-                                    }
-                                }
+                                entry.prompts(pkg, op)?.let { permit(id, activation, observed, lease, it) }
                                 invoke.startCoroutine(reply)
                             } else {
                                 lease.postMain {
