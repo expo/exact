@@ -80,7 +80,7 @@ pub struct Media {
 #[derive(Clone)]
 enum Operand {
     Resource(usize),
-    Fact(usize),
+    Fact(usize, usize),
     Constant(Constant),
     Other,
 }
@@ -89,25 +89,51 @@ impl Reads {
     /// Walk every code body: each `exactViewport` resource's field read is a
     /// comparison with a constant, or not.
     pub fn of(plan: &Plan) -> Reads {
+        let (codes, handlers) = Self::plan_codes(plan);
+        Self::of_codes_split(plan, &codes, &handlers).0
+    }
+
+    /// Walk every code body once and classify each `exactViewport` resource declaration separately.
+    pub fn by_resource(plan: &Plan) -> BTreeMap<ResourcesId, Reads> {
+        let (codes, handlers) = Self::plan_codes(plan);
+        Self::of_codes_split(plan, &codes, &handlers).1
+    }
+
+    fn plan_codes(plan: &Plan) -> (Vec<Code>, Vec<HandlersId>) {
         let mut codes = Vec::new();
         plan.each_code(&mut |code| codes.push(code));
+        let mut derive_bodies: BTreeMap<(u32, u32), usize> = BTreeMap::new();
         for row in &plan.derives {
-            if let Some(at) = codes.iter().position(|code| *code == row.body) {
-                codes.remove(at);
-            }
+            *derive_bodies.entry((row.body.offset, row.body.len)).or_insert(0) += 1;
         }
+        codes.retain(|code| {
+            if let Some(count) = derive_bodies.get_mut(&(code.offset, code.len)) {
+                if *count > 0 {
+                    *count -= 1;
+                    return false;
+                }
+            }
+            true
+        });
         let handlers = (0..plan.handlers.len())
             .map(|id| HandlersId(id as u32))
             .collect::<Vec<_>>();
-        Self::of_codes(plan, &codes, &handlers)
+        (codes, handlers)
     }
 
     /// Classify one publication, preserving its selected action/argument pairs.
     pub fn of_codes(plan: &Plan, codes: &[Code], handlers: &[HandlersId]) -> Reads {
-        let mut reads = Reads {
+        Self::of_codes_split(plan, codes, handlers).0
+    }
+
+    fn of_codes_split(
+        plan: &Plan,
+        codes: &[Code],
+        handlers: &[HandlersId],
+    ) -> (Reads, BTreeMap<ResourcesId, Reads>) {
+        let mut merged = Reads {
             facts: vec![None; FIELDS.len()],
         };
-        // Each viewport resource's fields: field index -> fact index.
         let fields: Vec<(ResourcesId, Vec<Option<usize>>)> = plan
             .resources
             .iter()
@@ -130,11 +156,11 @@ impl Reads {
             })
             .collect();
         if fields.is_empty() {
-            return reads;
+            return (merged, BTreeMap::new());
         }
-        // Executable rows return operands to their callers. Scanning their
-        // returns as independent uses would turn every shared field into Whole.
-        // Dependencies precede readers, so summaries need no recursive expansion.
+        let mut per_res: Vec<Reads> = (0..fields.len())
+            .map(|_| Reads { facts: vec![None; FIELDS.len()] })
+            .collect();
         let mut returned = vec![Operand::Other; plan.derives.len()];
         let mut entries = BTreeMap::new();
         for code in codes {
@@ -155,7 +181,7 @@ impl Reads {
         }
         for (at, row) in plan.derives.iter().enumerate() {
             if reachable.contains(&at) {
-                returned[at] = reads.scan(plan, row.body, &fields, &returned, &[]);
+                returned[at] = Self::scan_into(&mut per_res, plan, row.body, &fields, &returned, &[]);
             }
         }
         let mut actions = BTreeSet::new();
@@ -171,10 +197,10 @@ impl Reads {
                 .iter()
                 .map(|id| {
                     args.insert(id);
-                    reads.scan(plan, plan.arg(id).expr, &fields, &returned, &[])
+                    Self::scan_into(&mut per_res, plan, plan.arg(id).expr, &fields, &returned, &[])
                 })
                 .collect::<Vec<_>>();
-            reads.scan(plan, body, &fields, &returned, &params);
+            Self::scan_into(&mut per_res, plan, body, &fields, &returned, &params);
             actions.insert(handler.action);
         }
         for body in actions
@@ -188,15 +214,34 @@ impl Reads {
         }
         for ((offset, len), uses) in entries {
             if uses != 0 {
-                let result = reads.scan(plan, Code { offset, len }, &fields, &returned, &[]);
-                reads.whole(result, &fields);
+                let result = Self::scan_into(&mut per_res, plan, Code { offset, len }, &fields, &returned, &[]);
+                Self::whole_into(&mut per_res, result, &fields);
             }
         }
-        reads
+        let mut map = BTreeMap::new();
+        for ((res_id, _), r) in fields.into_iter().zip(per_res) {
+            merged.merge(&r);
+            map.insert(res_id, r);
+        }
+        (merged, map)
     }
 
-    fn scan(
-        &mut self,
+    fn merge(&mut self, other: &Reads) {
+        for (fact, read) in other.facts.iter().enumerate() {
+            match read {
+                Some(Read::Whole) => self.facts[fact] = Some(Read::Whole),
+                Some(Read::Compared(all)) => {
+                    for (op, val) in all {
+                        self.compared(fact, *op, val.clone());
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+
+    fn scan_into(
+        per_res: &mut [Reads],
         plan: &Plan,
         body: Code,
         fields: &[(ResourcesId, Vec<Option<usize>>)],
@@ -227,7 +272,7 @@ impl Reads {
         for i in code {
             // Values on opposite sides of a control-flow edge cannot be paired.
             if targets.contains(&i.pc) {
-                self.flush(&mut stack, fields);
+                Self::flush_into(per_res, &mut stack, fields);
             }
             let value = match i.op {
                 Opcode::Number => Operand::Constant(Constant::Number(i.number)),
@@ -262,9 +307,9 @@ impl Reads {
                         .get(i.args[0] as usize)
                         .copied()
                         .flatten()
-                        .map_or(Operand::Other, Operand::Fact),
+                        .map_or(Operand::Other, |fact| Operand::Fact(resource, fact)),
                     value => {
-                        self.whole(value.unwrap_or(Operand::Other), fields);
+                        Self::whole_into(per_res, value.unwrap_or(Operand::Other), fields);
                         Operand::Other
                     }
                 },
@@ -272,47 +317,55 @@ impl Reads {
                     let right = stack.pop().unwrap_or(Operand::Other);
                     let left = stack.pop().unwrap_or(Operand::Other);
                     match (left, right) {
-                        (Operand::Fact(fact), Operand::Constant(value)) => {
-                            self.compared(fact, op, value);
+                        (Operand::Fact(res, fact), Operand::Constant(value)) => {
+                            per_res[res].compared(fact, op, value);
                         }
-                        (Operand::Constant(value), Operand::Fact(fact)) => {
-                            self.compared(fact, mirror(op), value);
+                        (Operand::Constant(value), Operand::Fact(res, fact)) => {
+                            per_res[res].compared(fact, mirror(op), value);
                         }
                         (left, right) => {
-                            self.whole(left, fields);
-                            self.whole(right, fields);
+                            Self::whole_into(per_res, left, fields);
+                            Self::whole_into(per_res, right, fields);
                         }
                     }
                     Operand::Other
                 }
                 Opcode::Return if targets.is_empty() => {
                     result = stack.pop().unwrap_or(Operand::Other);
-                    self.flush(&mut stack, fields);
+                    Self::flush_into(per_res, &mut stack, fields);
                     break;
                 }
                 _ => {
-                    self.flush(&mut stack, fields);
+                    Self::flush_into(per_res, &mut stack, fields);
                     Operand::Other
                 }
             };
             stack.push(value);
         }
-        self.flush(&mut stack, fields);
+        Self::flush_into(per_res, &mut stack, fields);
         result
     }
 
-    fn flush(&mut self, stack: &mut Vec<Operand>, fields: &[(ResourcesId, Vec<Option<usize>>)]) {
+    fn flush_into(
+        per_res: &mut [Reads],
+        stack: &mut Vec<Operand>,
+        fields: &[(ResourcesId, Vec<Option<usize>>)],
+    ) {
         for value in stack.drain(..) {
-            self.whole(value, fields);
+            Self::whole_into(per_res, value, fields);
         }
     }
 
-    fn whole(&mut self, value: Operand, fields: &[(ResourcesId, Vec<Option<usize>>)]) {
+    fn whole_into(
+        per_res: &mut [Reads],
+        value: Operand,
+        fields: &[(ResourcesId, Vec<Option<usize>>)],
+    ) {
         match value {
-            Operand::Fact(fact) => self.facts[fact] = Some(Read::Whole),
+            Operand::Fact(res, fact) => per_res[res].facts[fact] = Some(Read::Whole),
             Operand::Resource(resource) => {
                 for fact in fields[resource].1.iter().flatten() {
-                    self.facts[*fact] = Some(Read::Whole);
+                    per_res[resource].facts[*fact] = Some(Read::Whole);
                 }
             }
             _ => {}

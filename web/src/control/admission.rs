@@ -135,8 +135,9 @@ fn verdict<'a>(plan: &'a Plan) -> &'a Rc<Admission> {
 /// Gives a wrapper that publishes part of `document` from an altered plan the document's
 /// verdict: a split cold region and the route-lowered wrapper.
 pub(crate) fn hand(document: &Plan, wrapper: &Plan) {
-    let handed = wrapper.facts.early_input.set(Rc::clone(verdict(document)));
-    debug_assert!(handed.is_ok(), "a wrapper classified its own part");
+    if !Rc::ptr_eq(&document.facts.early_input, &wrapper.facts.early_input) {
+        let _ = wrapper.facts.early_input.set(Rc::clone(verdict(document)));
+    }
 }
 
 /// Whether the publisher gives this document the reference publisher's control bodies and

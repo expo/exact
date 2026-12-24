@@ -501,7 +501,14 @@ pub(crate) fn project_plan<'p>(
             }
         }
     }
-    crate::tooltip::publish(plan, &mut page);
+    if *plan.facts.has_tooltip_popover.get_or_init(|| {
+        plan.view_nodes().any(|(site, _)| {
+            props::literal(plan, site, PropId::AccessibilityRole).as_deref() == Some("tooltip")
+                && props::literal(plan, site, PropId::Popover).as_deref() == Some("manual")
+        })
+    }) {
+        crate::tooltip::publish(plan, &mut page);
+    }
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {
         crate::press_haptic::publish(&mut page);
@@ -516,7 +523,14 @@ pub(crate) fn project_plan<'p>(
         page.html.push_str(&page.activation);
     }
     if let Some((map, app)) = sources {
-        page.control_needs = crate::control::needs(plan, map, app);
+        page.control_needs = if plan.facts.route_arms.is_none() {
+            plan.facts
+                .base_control_needs
+                .get_or_init(|| crate::control::needs(plan, map, app))
+                .clone()
+        } else {
+            crate::control::needs(plan, map, app)
+        };
     }
     page.animation_style = crate::keyframes::stylesheet(plan);
     page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();

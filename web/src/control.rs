@@ -50,11 +50,14 @@ pub(crate) fn textarea_markup(html: &mut String, value: Option<&str>) {
 }
 
 pub(crate) fn retain_focus(plan: &Plan) -> bool {
+    if !crate::plan::has_prop(plan.bindings.iter(), PropId::RetainFocus) {
+        return false;
+    }
     plan.nodes.iter().enumerate().any(|(site, node)| {
         let Some(binding) = props::binding(plan, site, PropId::RetainFocus) else {
             return false;
         };
-        let mut selection = Plan::new(plan);
+        let mut selection = plan.unselected();
         selection
             .facts
             .route_arms

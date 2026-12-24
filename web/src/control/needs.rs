@@ -9,7 +9,7 @@ use exact_kernel_style::{NodeType, PropId};
 use exact_plan::EventKind::Change;
 use std::{collections::BTreeSet, path::Path};
 
-#[derive(Default, serde::Serialize)]
+#[derive(Clone, Default, serde::Serialize)]
 pub(crate) struct ControlSource {
     pub site: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -22,7 +22,7 @@ pub(crate) struct ControlSource {
     pub parts: Vec<&'static str>,
 }
 
-#[derive(Default, serde::Serialize)]
+#[derive(Clone, Default, serde::Serialize)]
 pub(crate) struct Needs {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) early_input: Option<admission::Decision>,
@@ -74,11 +74,11 @@ pub(crate) fn needs(plan: &Plan, map: &contract::SourceMap, app: &Path) -> Needs
     };
     let mut ranges = crate::provenance::NodeRanges::new(map);
     for (site, node) in plan.nodes.iter().enumerate() {
-        if !crate::regions::included(plan, node.parent, node.arm) {
-            continue;
-        }
         let text = node.node_type == NodeType::TextInput as u8;
         if !text && node.node_type != NodeType::Control as u8 {
+            continue;
+        }
+        if !crate::regions::included(plan, node.parent, node.arm) {
             continue;
         }
         let managed = row_kind(plan, site, &node) != 0;
