@@ -65,10 +65,10 @@ public final class UpdatesTest {
     private static void aRefusedLinkKeepsTheUpdate() {
         List<String> dropped = new ArrayList<>();
         List<String> opened = new ArrayList<>();
-        long session = windows(dropped).open("/away", (files, url) -> {
-            opened.add(url);
+        long session = windows(dropped).open((files, start) -> {
+            opened.add(start);
             check(opened.size() < 3, "a refused link opens the app without it: " + opened);
-            if (!url.equals("/")) throw new IllegalStateException("no such route");
+            if (!"/".equals(start)) throw new IllegalStateException("no such route");
             return 7L;
         });
         check(session == 7 && dropped.isEmpty(), "a refused link keeps the update: " + dropped);
@@ -77,13 +77,13 @@ public final class UpdatesTest {
     private static void anOpenWindowKeepsItsRelease() {
         List<String> dropped = new ArrayList<>();
         ReleaseWindows windows = windows(dropped);
-        long first = windows.open("/", (files, url) -> plan(files).equals("new plan") ? 0L : 7L);
+        long first = windows.open((files, start) -> plan(files).equals("new plan") ? 0L : 7L);
         check(first == 7 && dropped.size() == 1, "a refused update gives way to the release before");
 
         dropped.clear();
         windows = windows(dropped);
-        windows.open("/", (files, url) -> 7L);
-        long second = windows.open("/", (files, url) -> 0L);
+        windows.open((files, start) -> 7L);
+        long second = windows.open((files, start) -> 0L);
         check(second == 0 && dropped.isEmpty(), "an open window keeps its release");
     }
 
@@ -92,11 +92,11 @@ public final class UpdatesTest {
         ReleaseWindows windows = windows(new ArrayList<>());
         AtomicBoolean refused = new AtomicBoolean();
         AtomicReference<String> second = new AtomicReference<>();
-        Thread other = new Thread(() -> windows.open("/", (files, url) -> {
+        Thread other = new Thread(() -> windows.open((files, start) -> {
             second.set(plan(files));
             return 8L;
         }));
-        windows.open("/", (files, url) -> {
+        windows.open((files, start) -> {
             if (refused.getAndSet(true)) return 7L;
             other.start();
             long end = System.nanoTime() + 60_000_000_000L;

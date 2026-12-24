@@ -286,7 +286,7 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
         (
             WINDOWS,
             r#"start = "/""#,
-            "start = url",
+            "start = null",
             "opens the app without it",
         ),
         (

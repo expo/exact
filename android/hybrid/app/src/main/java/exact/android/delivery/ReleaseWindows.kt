@@ -29,11 +29,14 @@ internal class ReleaseFiles(private val apk: AssetManager) {
 internal class ReleaseWindows(val files: ReleaseFiles, val drop: (Exception?) -> Unit) {
     var opened = false
 
-    /** Opens a session at [url] from the selected release, or from the one [drop] selects. */
-    inline fun open(url: String, open: (ReleaseFiles, String) -> Long): Long {
+    /**
+     * Opens a session from the selected release, or from the one [drop] selects. The window's own
+     * URL is null, and "/" replaces it if the release refuses to open.
+     */
+    inline fun open(open: (ReleaseFiles, String?) -> Long): Long {
         // Windows open in turn: a second one must not pair its plan with a release dropped meanwhile.
         synchronized(this) {
-            var start = url
+            var start: String? = null
             while (true) {
                 val refusal = try {
                     val session = open(files, start)
@@ -47,9 +50,9 @@ internal class ReleaseWindows(val files: ReleaseFiles, val drop: (Exception?) ->
                 } catch (failure: IllegalStateException) {
                     failure
                 }
-                if (start != "/") {
+                if (start == null) {
                     // Another app can choose the URL, so its refusal says nothing about the release.
-                    Log.w("ExactDelivery", "Opening the app without its link: ${refusal?.message}")
+                    Log.w("ExactDelivery", "Trying the app's first page: ${refusal?.message}")
                     start = "/"
                     continue
                 }
@@ -58,7 +61,7 @@ internal class ReleaseWindows(val files: ReleaseFiles, val drop: (Exception?) ->
                     return 0L
                 }
                 drop(refusal)
-                start = url
+                start = null
             }
         }
     }

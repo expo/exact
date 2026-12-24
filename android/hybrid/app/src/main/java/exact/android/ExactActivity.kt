@@ -232,14 +232,14 @@ open class ExactActivity : HapticActivity() {
         )
 
         postBoot {
-            val h = openRelease(initialUrl) { files, url ->
+            val h = openRelease { files, start ->
                 val plan = files.open("app.plan").use { it.readBytes() }
                 if (owner.isClosed()) return@postBoot false
                 val sharedApp = urlApp(plan, appHost?.sharedAppHandle(plan))
                 appHandle = sharedApp
                 val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
                 ExactIbexBoot.createSessionHandle(
-                    this@ExactActivity, sharedApp, sidArg, primaryArg, rootedArg, url, savedNav,
+                    this@ExactActivity, sharedApp, sidArg, primaryArg, rootedArg, start ?: initialUrl, savedNav,
                     plan, keptBytes, initialWindow, bootDark, measurer, waker,
                 )
             }

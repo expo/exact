@@ -161,5 +161,5 @@ internal fun Context.releaseFiles(): ReleaseFiles = delivery.files
 
 internal fun ExactActivity.releaseShown() = delivery.shown()
 
-internal inline fun ExactActivity.openRelease(url: String, open: (ReleaseFiles, String) -> Long): Long =
-    delivery.windows.open(url, open)
+internal inline fun ExactActivity.openRelease(open: (ReleaseFiles, String?) -> Long): Long =
+    delivery.windows.open(open)
