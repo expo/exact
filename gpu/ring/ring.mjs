@@ -123,6 +123,7 @@ function readBuffer(src,raw,c,id,live,reply,track,work){
 
 const visitCommand=readCommand;
 const fail = why => { throw Error(`${why}; fix: validate a complete frame in the current generation`); };
+const within = (n,most,what,fix=`ask for at most ${most} ${what}`) => { if(n>most)throw Error(`${n} ${what} exceed the device's limit of ${most}; fix: ${fix}`); };
 const submission = id => { if(typeof id!=='bigint'||id<0n||id>0xffffffffffffffffn)fail('submission identity must be u64 bigint'); };
 const number = value => { const n=Number(value); if(!Number.isSafeInteger(n)) fail('integer exceeds JavaScript range'); return n; };
 const bytesOf = input => input instanceof Uint8Array ? input : ArrayBuffer.isView(input) ? new Uint8Array(input.buffer,input.byteOffset,input.byteLength) : new Uint8Array(input);
@@ -528,13 +529,13 @@ export class RingDevice {
         if(c.anisotropy<1||c.anisotropy>16)fail('sampler anisotropy; fix: use 1..=16');
         if(c.anisotropy>1&&(d.min.name!=='Linear'||d.mag.name!=='Linear'||d.mipmap.name!=='Linear'))fail('anisotropic filter; fix: use linear min, mag, and mipmap filters');
       }
-      if(c.name==='CreateBuffer'&&number(c.desc.size)>limits.maxBufferSize)fail('buffer exceeds device limit');
+      if(c.name==='CreateBuffer')within(c.desc.size,limits.maxBufferSize,c.desc.usage&8?'vertex buffer bytes':c.desc.usage&4?'index buffer bytes':c.desc.usage&32?'storage buffer bytes':'buffer bytes');
       if(c.name==='CreateTexture'||mipCommands&&c.name==='CreateMipTexture') {
         if(mipCommands) { c.desc.mips=c.levels??1;
         if(c.desc.mips<1||c.desc.mips>Math.floor(Math.log2(Math.max(c.desc.size.width,c.desc.size.height)))+1||(c.desc.mips>1&&c.desc.samples.tag!==1))fail('texture mip count; fix: supply a single-sample mip chain'); }
         textureUsage(c.desc.usage,globalThis.GPUTextureUsage);textures.set(c.handle.index,c.desc);
-        if(c.desc.size.width>limits.maxTextureDimension2D||c.desc.size.height>limits.maxTextureDimension2D)fail('texture exceeds device limit');
-        const most=limits.maxTextureArrayLayers;if(c.desc.layers>most)fail(`texture array layers exceed the device's ${most}; fix: ask for at most ${most} layers`);
+        within(Math.max(c.desc.size.width,c.desc.size.height),limits.maxTextureDimension2D,'texture pixels per side');
+        within(c.desc.layers,limits.maxTextureArrayLayers,'texture layers');
       }
       if(c.name==='WriteTexture'||(mipCommands&&c.name==='WriteTextureMip')) {
         const d=texture(c.texture),r=c.region,mip=mipCommands?(c.mip??0):0,side=n=>Math.max(1,Math.floor(n/2**mip));
@@ -550,7 +551,7 @@ export class RingDevice {
         const d=texture(c.texture),bpp=blockBytes(d.format.name);
         if(!(d.usage&1)||d.samples.tag!==1||d.layers!==0)fail('readback usage; fix: use a single sample COPY_SRC texture that is no array');
         if(blockSize(d.format.name)>1)fail('readback usage; fix: use an uncompressed COPY_SRC texture');
-        if(Math.ceil(d.size.width*bpp/256)*256*d.size.height>limits.maxBufferSize)fail('readback exceeds buffer limit');
+        within(Math.ceil(d.size.width*bpp/256)*256*d.size.height,limits.maxBufferSize,'texture readback bytes, with rows padded to 256,','read a smaller texture');
       }
       if(c.name==='CopyTexture') {
         const a=texture(c.source),b=texture(c.target),r=c.region;
