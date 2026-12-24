@@ -519,7 +519,14 @@ pub fn paint_refusal(p: &Plan, gaps: &[PaintGap]) -> (String, &'static str) {
         .iter()
         .any(|g| matches!(g, &(FILTER_VALUE, NodeBinding(..))))
     {
-        let hint = "Apply filter to a standalone text label or image. Move the background and border to a wrapper.";
+        let hint = if gaps.iter().any(|gap| {
+            matches!(gap, &(FILTER_VALUE, NodeBinding(id, _))
+                if p.node(id).node_type == exact_core_plan::vocab::NodeType::View as u8)
+        }) {
+            "Use a literal blur on a childless box without borders. Limit other styles to width, height, background-color, align-self, opacity and one literal radius such as `border-radius=15`. Put margins and positioning on the parent."
+        } else {
+            "Apply filter to a standalone text label or image. Move the background and border to a wrapper."
+        };
         let message = format!("UIKit cannot draw this foreground blur ({FILTER_VALUE}). {hint}");
         return (message, hint);
     }
@@ -720,6 +727,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         CaretRole,
         Range,
         PullToRefresh,
+        FrameNavigation,
     }
 
     let mut gaps = BTreeMap::<Gap, BTreeSet<_>>::new();
@@ -729,6 +737,12 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     }
     for site in super::refresh_sites(p) {
         record(Gap::PullToRefresh, site);
+    }
+    for (id, node) in exact_core_plan::native_tables::listeners(p, exact_plan::EventKind::Navigate)
+    {
+        if node.node_type == exact_core_plan::vocab::NodeType::WebView as u8 {
+            record(Gap::FrameNavigation, AdmissionSite::Node(id));
+        }
     }
     let mut border_pattern = super::predicates::border_pattern(p);
     // The canvas receives final translations, rotations and opacity, and the width and colour of each edge.
@@ -790,6 +804,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.pull-to-refresh".into(),
                 "Android has no pull-to-refresh control for a `scroll` or `list`.".into(),
                 REFRESH_REPAIR.into(),
+            ),
+            Gap::FrameNavigation => (
+                "host.android.iframe-navigate".into(),
+                "Android cannot deliver `navigate=` on an `iframe`.".into(),
+                "Use a Contract link to open the destination.".into(),
             ),
         };
         PresenterRefusal { key, message, repair, sites }

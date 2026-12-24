@@ -1232,6 +1232,7 @@ fn build_window_fixture(
             "App.swift" => entry.clone(),
             "Input.swift" if live => mail::window_input(&root, "MailWheelWindow"),
             "Input.swift" if name == "ListWeights" => mail::window_input(&root, "LabelScaleWindow"),
+            "Input.swift" if name == "Words" => mail::window_input(&root, "WordsWindow"),
             _ => host.join(source),
         };
         compile.arg(path);
