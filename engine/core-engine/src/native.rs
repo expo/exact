@@ -35,6 +35,9 @@ pub(super) fn content_scroll_bar(bar: &Chrome) -> Option<bool> {
     (bar.bar != Bar::Hidden as u32 && bar.scroll != 0).then_some(bar.mode == 2)
 }
 
+const LEADING_TITLES: bool = cfg!(any(not(exact_core_product), exact_leading_titles))
+    && !cfg!(any(exact_host_appkit, exact_android_canvas));
+
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct NavProps {
     pub(super) facts: u32,
@@ -44,6 +47,7 @@ pub(super) struct NavProps {
     implicit_background: bool,
     disabled: bool,
     readout_kind: bool,
+    leading_title: bool,
     symbol: Option<String>,
 }
 
@@ -213,6 +217,11 @@ impl Navigation {
             opens,
             back: None,
         });
+        let leading_title = LEADING_TITLES
+            && facts & fact::HEADING != 0
+            && row
+                .layout
+                .is_some_and(|l| l.text.own_alignment() && matches!(l.text.alignment, 1 | 5));
         let name = owned(StringProperty::Id)?;
         let key = owned(StringProperty::NavigationKey)?;
         let scroll_selector = owned(StringProperty::NavigationScroll)?;
@@ -244,6 +253,7 @@ impl Navigation {
                         matches!(c.get(PropId::ToolbarPlacement as u16), Some(Value::Str(s)) if s.with_str(|word| word == "bottom"))
                     }),
                 scrolls,
+                leading_title,
                 implicit_background,
                 disabled,
                 readout_kind: matches!(node_type, NodeType::Text | NodeType::Image)
@@ -390,6 +400,14 @@ impl Navigation {
             let large = shape.as_ref().is_some_and(|s| s.level == 1);
             let heading = shape.as_ref().and_then(|s| s.heading);
             let subtitle = shape.as_ref().and_then(|s| s.subtitle).unwrap_or(0);
+            let title_mode = if large {
+                1
+            } else if LEADING_TITLES && heading.is_some_and(|h| self.nodes[&h].props.leading_title)
+            {
+                2
+            } else {
+                0
+            };
             let title_weight = heading
                 .and_then(|h| numbers.resolve(reader, h))
                 .and_then(|slot| reader.get(slot)?.layout)
@@ -501,7 +519,7 @@ impl Navigation {
                     r.node,
                     bar,
                     r.mode,
-                    large.into(),
+                    title_mode,
                     scroll,
                     header,
                     back,
@@ -528,17 +546,21 @@ impl Navigation {
         route: u32,
         header: u32,
     ) -> (u32, u32, Option<String>) {
-        let Some(props) = numbers
+        let Some(row) = numbers
             .resolve(reader, field)
             .and_then(|slot| reader.get(slot))
-            .and_then(|row| row.properties.carried())
         else {
             return (0, 0, None);
+        };
+        let sticky = u32::from(row.layout.is_some_and(|layout| layout.sticky_field_top())) << 8;
+        let Some(props) = row.properties.carried() else {
+            return (sticky, 0, None);
         };
         // The resolved field hints alone cannot distinguish inputmode="search"
         // from the implicit keyboard of an ordinary search input.
         let authored = |id: PropId| u32::from(matches!(props.get(id as u16), Some(Value::Str(_))));
-        let flags = (authored(PropId::InputMode) << 3) | (authored(PropId::Autocorrect) << 4);
+        let flags =
+            sticky | (authored(PropId::InputMode) << 3) | (authored(PropId::Autocorrect) << 4);
         if !matches!(props.get(PropId::SearchResultsPlacement as u16), Some(Value::Str(s)) if *s == "detail")
         {
             return (flags, 0, None);
@@ -658,7 +680,8 @@ use menus::POPOVER_ERR;
 
 // These hosts present the authored subtree and need an invocation even for a hide-only button.
 const HOST_POPOVERS: bool = cfg!(any(exact_host_appkit, exact_android_canvas));
-const UIKIT_BAR_MENUS: bool = !HOST_POPOVERS && cfg!(any(not(exact_core_product), exact_bar_menus));
+pub(super) const UIKIT_BAR_MENUS: bool =
+    !HOST_POPOVERS && cfg!(any(not(exact_core_product), exact_bar_menus));
 
 fn popover_default_closedby(popover: Option<&Value>) -> u32 {
     let light =

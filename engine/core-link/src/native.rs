@@ -128,12 +128,21 @@ apple_emitter!(emit_appkit_development, AppKit, true);
 
 /// Check AppKit product admission without formatting Rust link source.
 pub fn admit_appkit(p: &Plan, images: bool, native: bool, scene: bool) -> Result<(), String> {
+    admit_appkit_with_sites(p, images, native, scene, &mut ProductGaps::default())
+}
+
+pub fn admit_appkit_with_sites(
+    p: &Plan,
+    images: bool,
+    native: bool,
+    scene: bool,
+    sites: &mut ProductGaps,
+) -> Result<(), String> {
     let target = Some(NativeTarget {
         scene_admission: native.then_some(scene),
         host: AdmissionHost::AppKit,
     });
-    let mut sites = ProductGaps::default();
-    link_product::<false>(p, false, images, false, target, true, true, &mut sites).map(drop)
+    link_product::<false>(p, false, images, false, target, true, true, sites).map(drop)
 }
 
 /// Return the generated links and their property mask for archive selection.
@@ -488,14 +497,22 @@ pub(super) fn admit_product(
     }
     let mut reported = Reports::new();
     let admission = links.admit_on(target, plan, |site, key| {
-        if host == AdmissionHost::UIKit {
+        if matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) {
             let (count, sites) = reported.entry(key.into()).or_default();
             *count += 1;
             sites.insert(site);
         }
     })?;
     reported.retain(|key, _| admission.missing.contains_key(key));
-    if refused_filter(plan, |key| reported.get(key).map(|(_, sites)| sites)) {
+    if host == AdmissionHost::AppKit && !admission.missing.is_empty() {
+        sites.appkit = Some(Box::new(AppkitGaps {
+            missing: admission.missing.clone(),
+            sites: reported
+                .into_iter()
+                .map(|(key, (_, ids))| (key, ids))
+                .collect(),
+        }));
+    } else if refused_filter(plan, |key| reported.get(key).map(|(_, sites)| sites)) {
         sites.collect(plan, &admission.missing, reported);
         if sites.other.is_empty() {
             return Err(paint_refusal(plan, &sites.paint).0);
@@ -538,8 +555,16 @@ pub const COMPUTED: &str = "style-binding.computed";
 pub const FILTER_VALUE: &str = "value.style.filter";
 pub type PaintGap = (&'static str, AdmissionSite);
 
+/// Keep the archive's exact admission result for the build diagnostic.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppkitGaps {
+    pub missing: exact_core_plan::Counts,
+    pub sites: BTreeMap<String, BTreeSet<AdmissionSite>>,
+}
+
 #[derive(Default)]
 pub struct ProductGaps {
+    pub appkit: Option<Box<AppkitGaps>>,
     pub paint: Vec<PaintGap>,
     pub other: Vec<(String, Option<AdmissionSite>)>,
 }
@@ -636,9 +661,21 @@ fn linked_lengths(
         whole(&value);
         return out;
     }
-    // An open line height also reads the words of literal declarations.
-    let word = exact_core_plan::literal_value(p, b).filter(|_| b.is_style(StyleId::LineHeight));
-    word.iter().for_each(&mut whole);
+    if b.is_style(StyleId::LineHeight) {
+        if let Some(value) = exact_core_plan::literal_value(p, b) {
+            whole(&value);
+        } else if let Some((known, _)) = exact_core_plan::LineHeights::known(p, b) {
+            for (v, _) in known {
+                if super::style::metric(p, b, &v, StyleColumn::Web)
+                    .or_else(|| parse(p, b, &v))
+                    .as_ref()
+                    .is_some_and(super::style::lowers)
+                {
+                    whole(&v);
+                }
+            }
+        }
+    }
     open_literals(p, b, parse, &mut |v, _| Some(whole(v)));
     let terms = open_lengths(p, b, parse).unwrap_or_default();
     out.extend((terms.iter()).map(|term| (term.prefix.into(), term.suffix.into())));
