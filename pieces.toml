@@ -458,6 +458,7 @@ grow = [
   [16, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
   [46, "Apps can disable a group of controls while keeping the first legend usable and applying each control’s enabled state to styles, keyboard navigation and submission."],
   [17, "Routed pages share removed row paths when they have no local state and include the saved reply scan only when a cold patch needs it."],
+  [46, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
 ]
 
 [[piece]]
@@ -1644,6 +1645,7 @@ grow = [
   [25, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
   [235, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
   [2, "Record a front-camera take with microphone audio on iOS. Write both tracks to one MP4 on the capture clock."],
+  [14, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
 ]
 
 [[piece]]
@@ -2561,6 +2563,7 @@ grow = [
   [23, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
   [246, "Android apps follow device and local colours in editable fields, keep valid paint after refused updates and read current motion preferences when reopening a window."],
   [29, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
+  [8, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
 ]
 
 [[piece]]
@@ -3907,6 +3910,7 @@ grow = [
   [41, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
   [113, "Android apps follow device and local colours in editable fields, keep valid paint after refused updates and read current motion preferences when reopening a window."],
   [39, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
+  [28, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
 ]
 
 [[piece]]
@@ -5232,6 +5236,7 @@ grow = [
   [12, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
   [28, "Press a macOS control with the click that activates its window. A click on a button in an inactive window only activated the window, so the button needed a second click."],
   [183, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
+  [140, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
 ]
 
 [[piece]]
