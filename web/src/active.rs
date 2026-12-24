@@ -190,7 +190,6 @@ pub(crate) fn form(plan: &Plan) -> bool {
 /// A page that would otherwise use direct assignments needs a turn when
 /// a binding has no direct writer or an action exceeds the scalar emitter.
 pub(crate) fn needs_turns(plan: &Plan) -> bool {
-    use TypeKind::{Bool, Number, String};
     *plan.facts.scalar_fallback.get_or_init(|| {
         if plan.handlers.is_empty()
             || crate::resource::independent_live(plan)
@@ -198,24 +197,23 @@ pub(crate) fn needs_turns(plan: &Plan) -> bool {
         {
             return false;
         }
-        if crate::bindings::needs_turns(plan) {
-            return true;
-        }
         let mut probe = Active::default();
-        // A scalar that does not start from a constant is refused for itself, not for its actions.
-        for (id, slot) in plan.slots.iter().enumerate() {
-            if matches!(plan.type_(slot.ty).kind, Number | String | Bool) {
-                probe.slots.insert(id as u32, Expr::Unit);
-            }
-        }
+        // Lowering checks each slot's type. Check its initializer only when emitting the script.
+        probe
+            .slots
+            .extend((0..plan.slots.len() as u32).map(|id| (id, Expr::Unit)));
         if !plan.facts.local_actions {
-            return crate::regions::emitted_handlers(plan)
-                .any(|id| probe.handler(plan, id).is_err());
+            return crate::bindings::changing_props(plan)
+                .any(|(node, b)| probe.binding(plan, &node, &b).is_err())
+                || crate::regions::emitted_handlers(plan)
+                    .any(|id| probe.handler(plan, id).is_err());
         }
         // A sibling can have a scalar action but a label only turns can update.
         let mut census = crate::census::Census::default();
         plan.view_nodes()
-            .filter(|(_, node)| crate::regions::emitted_node(plan, node))
+            .filter(|(_, node)| {
+                node.node_type != NodeType::Head as u8 && crate::regions::emitted_node(plan, node)
+            })
             .any(|(site, _)| {
                 probe.node(plan, NodesId(site as u32), "", None, false, &mut census);
                 !census.refusals.is_empty()
@@ -343,8 +341,11 @@ impl Active {
         let prop = (binding.kind == BindingKind::Prop)
             .then(|| PropId::from_wire(binding.id))
             .flatten()
-            .filter(|&id| crate::bindings::direct_prop(plan, node, id))
-            .ok_or("active binding needs the script with turns")?;
+            .filter(|&id| crate::bindings::direct_prop(plan, node, id));
+        if prop.is_none() && slots.iter().all(|&id| !changing_slot(plan, id)) {
+            return Ok(None);
+        }
+        let prop = prop.ok_or("active binding needs the script with turns")?;
         self.keep(plan, &slots)?;
         Ok(Some((prop, body.value)))
     }

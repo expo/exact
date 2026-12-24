@@ -212,7 +212,7 @@ pub(crate) fn project(
         && !plan.regions.is_empty()
         && active::needs_turns(plan)
         && !resource::ordinary_live(plan)
-        && !bindings::needs_turns(plan);
+        && !bindings::lacks_direct_writer(plan);
     let mut last_reader: Option<(String, String)> = None;
     // Parameterized pages share derive values and handler facts by route shape.
     let mut split_facts = std::collections::HashMap::new();

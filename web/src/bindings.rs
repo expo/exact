@@ -41,23 +41,30 @@ pub(crate) fn direct_prop(
     }
 }
 
-pub(crate) fn needs_turns(plan: &Plan) -> bool {
-    use crate::{active, projection::props};
-    use exact_kernel_style::{NodeType, PropId};
-    use exact_plan::BindingKind;
-
-    // Each document chooses the writer of its own head (head::action_script).
-    let mut nodes = plan
-        .view_nodes()
-        .filter(|(_, n)| n.node_type != NodeType::Head as u8);
-    nodes.any(|(_, node)| {
-        crate::plan::bindings(plan, &node).any(|b| {
-            b.kind == BindingKind::Prop
-                && PropId::from_wire(b.id).is_some_and(|id| !direct_prop(plan, &node, id))
-                && !props::fixed_markup(plan, &node, &b)
-                && active::depends(plan, b.expr)
-                && crate::regions::emitted_node(plan, &node)
+/// Properties a turn can change, except in a head: each document chooses the
+/// writer of its own (head::action_script).
+pub(crate) fn changing_props<'a>(
+    plan: &'a Plan<'_>,
+) -> impl Iterator<Item = (exact_plan::NodesRow, exact_plan::BindingsRow)> + 'a {
+    use exact_kernel_style::NodeType;
+    plan.view_nodes()
+        .filter(|(_, node)| node.node_type != NodeType::Head as u8)
+        .flat_map(move |(_, node)| {
+            crate::plan::bindings(plan, &node)
+                .filter(move |b| {
+                    b.kind == exact_plan::BindingKind::Prop
+                        && crate::active::depends(plan, b.expr)
+                        && !crate::projection::props::fixed_markup(plan, &node, b)
+                        && crate::regions::emitted_node(plan, &node)
+                })
+                .map(move |b| (node, b))
         })
+}
+
+/// Whether a changing property has no direct writer, whatever its expression.
+pub(crate) fn lacks_direct_writer(plan: &Plan) -> bool {
+    changing_props(plan).any(|(node, b)| {
+        exact_kernel_style::PropId::from_wire(b.id).is_some_and(|id| !direct_prop(plan, &node, id))
     })
 }
 
