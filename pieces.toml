@@ -454,6 +454,7 @@ grow = [
   [1, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
   [70, "A shared web component hands its handler's event to the action its caller gave it, so the action can cancel the event."],
   [133, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
+  [46, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
 ]
 
 [[piece]]
@@ -1631,6 +1632,7 @@ grow = [
   [115, "UIKit clips bordered scrollers at the padding edge without moving a mask during a bounce and keeps material-backed rows, negative margins, paging and keyboard clearance aligned."],
   [11, "Apps keep a retiring sheet visible during page transfers and receive one dismissal for the original visit even when UIKit retries or a dialog reopens."],
   [33, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
+  [14, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
 ]
 
 [[piece]]
@@ -2546,6 +2548,7 @@ grow = [
   [35, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
   [16, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
   [23, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
+  [8, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
 ]
 
 [[piece]]
@@ -3890,6 +3893,7 @@ grow = [
   [3, "Keep the Android motion encoder in a file of its own. android/hybrid/src/delta.rs is at the 1,500-line limit, so the next change to it cannot land."],
   [79, "An Android select opens the system menu and delivers the choice."],
   [41, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
+  [28, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
 ]
 
 [[piece]]
@@ -5208,6 +5212,7 @@ grow = [
   [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
   [67, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
   [70, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
+  [140, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
 ]
 
 [[piece]]
