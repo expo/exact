@@ -190,7 +190,7 @@ impl Census {
                     sets.push(set);
                 }
             }
-            let paths = sources::paths(m).split('+').map(str::to_owned).collect();
+            let paths = sources::paths(m).into_iter().map(str::to_owned).collect();
             requests.sort();
             shaders.push_str(&format!(
                 "{}\t{}\t{}\t{}\t{}\tsources {}\tpipelines {}\t{}\n",
