@@ -21,6 +21,12 @@ if [ -f "$app_dir/delivery.json" ]; then
     fi
 fi
 
+# Asks the plan what the build must link, and keeps the queries to name those features.
+plan_answers() {
+    printf '%s\n' "$@" > "$stage/plan-queries"
+    host_tool exact-core-link "$@"
+}
+
 # Checks the signed root, refuses by name what an update cannot serve yet, and writes the
 # bootstrap with the host features this build links and the digests of the files an update
 # replaces. The first call stops a build that cannot have updates. The second, before packaging,
@@ -34,13 +40,13 @@ delivery_assets() {
         echo "back-to-first-tab=$choice"
         [ -f "$nv_stage/src/natural-orientation" ] && choice=on || choice=off
         echo "natural-orientation=$choice"
-        set -- $plan_queries --has-clipboard
         for answer in $(cat "$stage/plan-flags"); do
-            name=${1#--}
+            read -r name <&3
+            name=${name#--}
+            name=${name%%=*}
             # The general engine has a layout pan and a viewport reader for every plan.
             [ "$name" = has-pan ] || printf '%s=%s\n' "${name#has-}" "$answer"
-            shift
-        done
+        done 3< "$stage/plan-queries"
         # The build can add these to what the plan asked for.
         printf 'fonts=%s\ntier2-text=%s\n' "$has_fonts" "$has_tier2"
         # The least API and the module count follow from the module sources.

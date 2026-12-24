@@ -129,12 +129,15 @@ fn staged_for(bootstrap: &str, set: &str) -> (String, String) {
     let build = r#"set -eu
 app_dir=$1; stage=$1; nv_stage=$1; installed=0; use_core=1
 allow_cleartext=0; has_open_url=0; world_game=; back_to_first_tab=0; has_fonts=0; has_tier2=0
-plan_queries="--has-images --has-pan --has-fonts --material-sp --tier2-text"
-echo "1 1 0 14,16 0 1" > "$stage/plan-flags"
 printf 'keyboard=1\nmin_sdk=29\nstaged_native_views=2\ntext_root=0\nviewport_scheme=1\n' > "$stage/providers.meta"
-host_tool() { shift 4; sort "$1"; }
+host_tool() { if [ "$1" = exact-core-link ]; then echo "1 1 1 0 14,16 0"; else sort "$5"; fi; }
 "#;
-    let script = format!("{build}{set}\n. \"$2\"\ndelivery_assets\n");
+    let asked = r#". "$2"
+plan_answers --has-images "--has-clipboard-writer=$app_dir/app.json" --has-pan --has-fonts \
+    --material-sp --tier2-text "$stage/assets/app.plan" > "$stage/plan-flags"
+delivery_assets
+"#;
+    let script = format!("{build}{set}\n{asked}");
     let output = Command::new("/bin/sh")
         .args(["-c", &script, "sh"])
         .arg(app.path())
@@ -149,7 +152,7 @@ host_tool() { shift 4; sort "$1"; }
 #[cfg(unix)]
 #[test]
 fn the_build_hands_over_every_host_feature_it_links() {
-    let plain = "back-to-first-tab=off\ncleartext=0\nclipboard=1\nfonts=0\nfonts=0\nimages=1\n\
+    let plain = "back-to-first-tab=off\ncleartext=0\nclipboard-writer=1\nfonts=0\nfonts=0\nimages=1\n\
                  keyboard=1\nmaterial-sp=14,16\nnatural-orientation=off\nopen-url=0\ntier2-text=0\ntier2-text=0\nworld=\n";
     assert_eq!(staged(""), (plain.into(), String::new()));
     let (facts, _) = staged(
