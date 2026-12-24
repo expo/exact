@@ -154,6 +154,7 @@ impl Navigation {
         } else {
             NodeType::from_wire(site.node_type).expect("admitted node kind")
         };
+        let search_control = search_control(props_read.carried().as_deref());
         let facts = fact::from_attrs(fact::BarAttrs {
             node_type: Some(node_type),
             role: role.as_deref(),
@@ -168,7 +169,7 @@ impl Navigation {
             authored_appearance_none: row.layout.is_some_and(|l| l.appearance & 0x0b == 10),
             disabled,
             press: site.press,
-            opens,
+            opens: opens || search_control,
             back: None,
         });
         let name = owned(StringProperty::Id)?;
@@ -197,7 +198,7 @@ impl Navigation {
             props: NavProps {
                 facts,
                 name,
-                search_control: site.press && search_control(props_read.carried().as_deref()),
+                search_control,
                 bottom_toolbar: cfg!(target_os = "ios") && role.as_deref() == Some("toolbar")
                     && props_read.carried().is_some_and(|c| {
                         matches!(c.get(PropId::ToolbarPlacement as u16), Some(Value::Str(s)) if s.with_str(|word| word == "bottom"))

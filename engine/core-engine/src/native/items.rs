@@ -67,7 +67,8 @@ impl Navigation {
                 .roles
                 .get(&u64::from(id))
                 .is_some_and(|(a, _)| a.state & exact_scene::state::PRESSED != 0);
-            row.flags |= (1 << 8) | (u32::from(pressed) << 9);
+            let selector = facts & fact::PRESS == 0;
+            row.flags |= (1 << 8) | (u32::from(pressed) << 9) | (u32::from(selector) << 10);
         }
         Some((row, encode_chrome_spec(&title, &symbol, &label)))
     }

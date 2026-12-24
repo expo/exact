@@ -188,6 +188,45 @@ extension ExactMacAppDelegate {
     until("active detail search") { search()?.searchField.placeholderString == "Find page" }
     check(!host.focusMacNodeById(id, notifyEngine: true))
     check(text("echo") == "Query: fuji" && host.fieldFocus == nil)
+    func scopes() -> NSSegmentedControl? {
+      window.toolbar?.items.compactMap { $0.view as? NSSegmentedControl }.first
+    }
+    check(scope() == nil)
+    guard let choices = scopes(), choices.segmentCount == 2 else {
+      let items = window.toolbar!.items.map { ($0.label, String(describing: $0.view)) }
+      fatalError("expected one native selector with two segments in \(items)")
+    }
+    check(choices.label(forSegment: 1) == "All Collections")
+    check(choices.selectedSegment == 0)
+    check(choices.accessibilityLabel() == "Search in")
+    until("mounted page search") { search()?.searchField.window === window }
+    guard let local = find("local"), let page = search()?.searchField else {
+      fatalError("page search")
+    }
+    check(host.focusMacNodeById(local, notifyEngine: true))
+    guard let edit = page.currentEditor() as? NSTextView else { fatalError("missing page editor") }
+    edit.setMarkedText(
+      "かな", selectedRange: NSRange(location: 2, length: 0),
+      replacementRange: NSRange(location: 0, length: 0))
+    guard let mounted = scopes(), mounted.window === window, mounted.isEnabled else {
+      fatalError("missing active scopes")
+    }
+    mounted.selectedSegment = 1
+    check(mounted.sendAction(mounted.action, to: mounted.target))
+    until("selected scope") { text("chosen") == "all" }
+    check(find("pending") != nil)
+    check(scopes()?.selectedSegment == 1 && page.currentEditor() === edit)
+    check(edit.hasMarkedText() && edit.markedRange().length == 2)
+    edit.insertText("仮名", replacementRange: edit.markedRange())
+    until("settled query") { host.snapshot?.text(local) == "仮名" }
+    check(find("clear") == nil && find("add") == nil)
+    press("finish")
+    until("no matches") { find("clear") != nil && find("add") == nil }
+    press("clear")
+    until("empty collection") { find("add") != nil && find("clear") == nil }
+    check(page.stringValue == "" && scopes()?.selectedSegment == 1)
+    press("add")
+    until("first item") { find("added") != nil && find("add") == nil }
     press("swap")
     until("sidebar search") {
       search()?.searchField.window === window

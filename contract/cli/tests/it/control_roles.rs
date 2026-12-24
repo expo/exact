@@ -432,4 +432,28 @@ fn search_placement_requires_one_editor_and_an_apple_presenter() {
         std::fs::write(&path, invalid).unwrap();
         refused("macos");
     }
+    let scopes = r#"component App:
+  state scope = "one"
+  action choose(value: string):
+    scope = value
+  view:
+    column:
+      input id="q" type="search" aria-label="Find"
+      select value=scope change=choose aria-controls="q" aria-label="Search in" toolbarPlacement="search":
+        option "One" value="one"
+        option "All" value="all"
+"#;
+    std::fs::write(&path, scopes).unwrap();
+    for host in ["ios", "macos"] {
+        check(host).unwrap();
+    }
+    refused("web");
+    for invalid in [
+        scopes.replace("value=\"one\"", "value=\"all\""),
+        scopes.replace("change=choose", ""),
+        scopes.replace("select value", "select multiple=true value"),
+    ] {
+        std::fs::write(&path, invalid).unwrap();
+        refused("ios");
+    }
 }

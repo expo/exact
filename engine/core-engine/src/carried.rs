@@ -657,6 +657,9 @@ pub(super) fn form_control_row(
 ) -> Option<exact_scene::FormControl> {
     use exact_scene::{FormControl, Kind};
     match kind {
+        Kind::Select if crate::native::search_control(properties.carried().as_deref()) => {
+            Some(FormControl::new(node, 1 << 8, 0., 0., 0., 0.))
+        }
         Kind::Checkbox | Kind::Switch => {
             let crate::forms::FormState::Toggle { checked, mixed } =
                 crate::forms::FormState::read(kind, properties)?

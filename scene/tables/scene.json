@@ -3052,7 +3052,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search control, bit 9 pressed search button; results is the controlled direct child of the route or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
+        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search control, bit 9 pressed search button, bit 10 scope selector; results is the controlled direct child of the route or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
       }
     },
     {
@@ -3539,7 +3539,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date and Time use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. File uses bit 5 for multiple selection, bit 6 for a cancel handler and the node text for its accept list. Switch uses bit 7 for a press handler."
+        "flags": "bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date and Time use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. File uses bit 5 for multiple selection, bit 6 for a cancel handler and the node text for its accept list. Switch uses bit 7 for a press handler. Select uses bit 8 for search scopes."
       }
     },
     {

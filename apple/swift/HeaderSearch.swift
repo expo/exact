@@ -27,15 +27,16 @@ final class SearchClear: NSObject, UISearchTextFieldDelegate {
 }
 
 @MainActor
-private final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDelegate {
+final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDelegate {
   weak var host: SessionView?
   var id: UInt32 = 0
   var generation: UInt32 = 0
+  var scopes: (node: UInt32, generation: UInt32)?
 
   var disabledObservation: NSKeyValueObservation?
   weak var editor: UISearchTextField?
   var nativeTraits: (keyboard: UIKeyboardType, correction: UITextAutocorrectionType)?
-  var origin: SearchListOrigin?
+  fileprivate var origin: SearchListOrigin?
   private var cancellation: UInt64 = 0
   private var cancelled = false
   private let clear = SearchClear()
@@ -419,6 +420,9 @@ func prepareHeaderSearch(
     if host.views[id] != nil { host.remove(id) }
     search.events.bind(editor, host, scene)
     syncSearchControls(host, search.searchBar, scene, id)
+    if #available(iOS 16.0, *), search.events.scopes != nil {
+      search.scopeBarActivation = .onSearchActivation
+    }
     // The initial toolbar placement can finish after this scene application.
     let route = entry.node
     DispatchQueue.main.async { [weak controller, weak search] in

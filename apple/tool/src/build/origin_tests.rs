@@ -932,9 +932,13 @@ fn search_controls_link_only_with_their_header() {
     let search = include_str!("../../../../host/macos/tests/mail/search.contract");
     for placed in [false, true] {
         let plain = search.replace(" toolbarPlacement=\"search\"", "");
-        let plan = contract::compile(if placed { search } else { &plain }).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("app.contract");
+        std::fs::write(&source, if placed { search } else { &plain }).unwrap();
+        let plan = contract::compile_path(&source).unwrap();
         let mut hooks = super::swift_hooks::SwiftHooks {
             owner: super::swift_hooks::owner_policy(&plan),
+            select_control: true,
             field: true,
             window_host: true,
             ..Default::default()
@@ -948,6 +952,10 @@ fn search_controls_link_only_with_their_header() {
             placed
         );
         assert_eq!(links.contains("func syncSearchControls("), !placed);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("SearchSegments.swift")),
+            placed
+        );
     }
 }
 

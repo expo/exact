@@ -1,6 +1,6 @@
 import UIKit
 
-private final class SearchAction: UIButton {
+@objc(ExactSearchAction) final class SearchAction: UIButton {
   var previous: UIView?
   var mode = UITextField.ViewMode.never
   var generation: UInt32 = 0
@@ -12,6 +12,20 @@ private final class SearchAction: UIButton {
   }
 }
 
+extension SearchEvents {
+  func searchBar(_ bar: UISearchBar, selectedScopeButtonIndexDidChange index: Int) {
+    guard let host = current(bar), let scene = host.snapshot, let scopes,
+      scene.acceptsTarget(scopes.node, generation: scopes.generation)
+    else { return }
+    let options = scene.children(scopes.node)
+    guard options.indices.contains(index) else { return }
+    let value = scene.name(options[index])
+    if !scene.text(scopes.node).utf8.elementsEqual(value.utf8) {
+      host.deliverSelectValue(scopes.node, value)
+    }
+  }
+}
+
 // Keep Cancel and Clear in UIKit's trailing slot. The leading slot travels
 // with the field even while search covers the navigation buttons.
 @MainActor func syncSearchControls(
@@ -19,19 +33,37 @@ private final class SearchAction: UIButton {
 ) {
   let field = bar.searchTextField
   let old = field.leftView as? SearchAction
-  guard let row: ExactSceneChromeItem = scene.row(id, .chromeitem),
-    let action = scene.children(row.header).first(where: { child in
-      guard let item: ExactSceneChromeItem = scene.row(child, .chromeitem) else { return false }
-      return item.flags & 256 != 0 && item.header == row.header
-    }), let node = scene.node(action),
-    let item: ExactSceneChromeItem = scene.row(action, .chromeitem)
-  else {
-    if let old {
-      field.leftView = old.previous
-      field.leftViewMode = old.mode
+  guard let events = bar.delegate as? SearchEvents,
+    let row: ExactSceneChromeItem = scene.row(id, .chromeitem)
+  else { return }
+  let item = scene.children(row.header).lazy.compactMap {
+    scene.row($0, .chromeitem) as ExactSceneChromeItem?
+  }.first { $0.flags & 256 != 0 && $0.header == row.header }
+  let selector = (item?.flags ?? 0) & 1024 != 0
+  if let old, item == nil || selector {
+    field.leftView = old.previous
+    field.leftViewMode = old.mode
+  }
+  if selector, let item, let node = scene.node(item.node) {
+    events.scopes = (item.node, node.generation)
+    let options = scene.children(item.node)
+    let titles = options.map { scene.text($0) }
+    if bar.scopeButtonTitles != titles {
+      bar.scopeButtonTitles = titles
     }
+    let value = scene.text(item.node)
+    let selected = options.firstIndex { scene.name($0).utf8.elementsEqual(value.utf8) } ?? 0
+    if bar.selectedScopeButtonIndex != selected { bar.selectedScopeButtonIndex = selected }
+    bar.accessibilityLabel = scene.name(item.node)
     return
   }
+  if events.scopes != nil {
+    events.scopes = nil
+    bar.scopeButtonTitles = nil
+    bar.accessibilityLabel = nil
+  }
+  guard let item, let node = scene.node(item.node) else { return }
+  let action = item.node
   let button: SearchAction
   if let old, old.tag == Int(action), old.generation == node.generation {
     button = old

@@ -98,7 +98,7 @@ impl SwiftHooks {
             };
             let _ = writeln!(
                 out,
-                "@MainActor @inline(__always) func resetRecycledSelectHook(_ view: SessionView, _ child: UIView) {{ view.resetRecycledSelect(child) }}\n                 extension SessionView {{ func deliverSelectValue(_ id: UInt32, _ value: String) {{ guard let session, let snapshot, let n = snapshot.node(id), !snapshot.inert(n.node), n.flags & SceneFlag.disabled == 0 else {{ return }}; let target = ExactSceneTarget(revision: snapshot.header.revision, node: n.node, generation: n.generation); {deliver} }} }}"
+                "@MainActor @inline(__always) func resetRecycledSelectHook(_ view: SessionView, _ child: UIView) {{ view.resetRecycledSelect(child) }}\n                 extension SessionView {{ func deliverSelectValue(_ id: UInt32, _ value: String) {{ guard let session, let snapshot, let n = snapshot.node(id), snapshot.acceptsTarget(id, generation: n.generation), n.flags & SceneFlag.disabled == 0 else {{ return }}; let target = ExactSceneTarget(revision: snapshot.header.revision, node: n.node, generation: n.generation); {deliver} }} }}"
             );
         }
         enum Face {
@@ -123,6 +123,11 @@ impl SwiftHooks {
         let mut factories = String::new();
         let mut faces = String::new();
         let mut pickers = Vec::new();
+        if self.select_control && (self.owner.search_controls || self.owner.reloadable) {
+            types.push_str("  case SceneKind.select.rawValue where (view.snapshot?.row(node.node, .formcontrol) as ExactSceneFormControl?)?.flags == 256: return SearchSegments.self\n");
+            factories.push_str("  if type == SearchSegments.self { return SearchSegments() }\n");
+            faces.push_str("  case SceneKind.select.rawValue where view.views[id] is SearchSegments: (view.views[id] as? SearchSegments)?.apply(view, id)\n");
+        }
         for (_, kind, class, args, face) in controls.into_iter().filter(|row| row.0) {
             let case = format!("  case SceneKind.{kind}.rawValue:");
             let _ = writeln!(types, "{case} return Scene{class}.self");

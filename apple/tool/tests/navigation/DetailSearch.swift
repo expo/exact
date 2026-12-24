@@ -45,7 +45,14 @@ final class Snapshot {
   var generation: UInt32 = 1
   var fieldGeneration: UInt32 = 1
   var scope: UInt32?
-  func children(_ id: UInt32) -> [UInt32] { scope == nil ? [12] : [12, 13] }
+  var selected = "current"
+  func children(_ id: UInt32) -> [UInt32] {
+    if id == 13 { return [14, 15] }
+    return scope == nil ? [12] : [12, 13]
+  }
+  func text(_ id: UInt32) -> String {
+    id == 13 ? selected : id == 14 ? "Current Collection" : "All Collections"
+  }
   func node(_ id: UInt32) -> ExactContentOwnerId? {
     ExactContentOwnerId(
       node: id, generation: id == 12 ? fieldGeneration : generation,
@@ -94,6 +101,12 @@ final class SessionView: UIView {
   var edits = [String]()
   func searchControlSpec(_ id: UInt32) -> (String, String, String) {
     ("All decks", "", "Search all decks")
+  }
+  var choices = [String]()
+  func deliverSelectValue(_ id: UInt32, _ value: String) {
+    precondition(id == 13)
+    choices.append(value)
+    snapshot!.selected = value
   }
   func dispatchPress(_ id: UInt32, generation: UInt32, snapshot: Snapshot) {
     precondition(id == 13 && generation == snapshot.generation)
@@ -151,7 +164,9 @@ func exact_snapshot_native_chrome_control_exposed(_ scene: Snapshot, _ id: UInt3
 }
 extension Snapshot {
   var raw: Snapshot { self }
-  func name(_ id: UInt32) -> String { "Search" }
+  func name(_ id: UInt32) -> String {
+    [13: "Search in", 14: "current", 15: "all"][id] ?? "Search"
+  }
   func nativeTarget(_ id: UInt32) -> UInt32? { id }
   func subtree(_ ids: [UInt32]) -> [UInt32] { fields }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
@@ -242,6 +257,8 @@ func checkSearchClear() {
   scene.scope = 256
   refresh()
   guard let scope = field.leftView as? UIButton else { fatalError("missing search action") }
+  // UIKit asks for the class bundle while building an accessibility snapshot.
+  precondition(Bundle(for: type(of: scope)) == .main)
   precondition(scope.accessibilityLabel == "Search all decks" && !scope.isSelected)
   for all in [true, false] {
     field.text = ""
@@ -261,6 +278,26 @@ func checkSearchClear() {
   refresh()
   scope.sendActions(for: .touchUpInside)
   precondition(field.leftView !== scope)
+  field.text = ""
+  scene.scope = 256 | 1024
+  refresh()
+  precondition(
+    bar.scopeButtonTitles == ["Current Collection", "All Collections"], "missing scopes")
+  precondition(bar.selectedScopeButtonIndex == 0 && bar.accessibilityLabel == "Search in")
+  let keyboard = field.keyboardType
+  field.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0))
+  bar.selectedScopeButtonIndex = 1
+  events.searchBar?(bar, selectedScopeButtonIndexDidChange: 1)
+  refresh()
+  precondition(host.choices == ["all"] && bar.selectedScopeButtonIndex == 1)
+  precondition(bar.searchTextField === field && field.keyboardType == keyboard)
+  precondition(field.markedTextRange.flatMap { field.text(in: $0) } == "かな")
+  field.insertText("仮名")
+  precondition(field.text == "仮名" && field.markedTextRange == nil)
+  scene.scope = nil
+  refresh()
+  events.searchBar?(bar, selectedScopeButtonIndexDidChange: 0)
+  precondition(bar.scopeButtonTitles == nil && host.choices == ["all"])
   host.edits.removeAll()
   field.text = ""
   let reference = UISearchController(searchResultsController: nil)

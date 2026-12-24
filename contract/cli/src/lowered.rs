@@ -358,7 +358,13 @@ fn search_controls(file: &File, host: Option<&str>) -> Result<(), contract_lower
         for siblings in std::iter::once(root).chain(Node::walk(root).flat_map(Node::child_lists)) {
             let mut placed = false;
             for node in siblings {
-                let Node::Element { tag, attrs, .. } = node else {
+                let Node::Element {
+                    tag,
+                    attrs,
+                    children,
+                    ..
+                } = node
+                else {
                     continue;
                 };
                 let Some(request) = attrs.iter().find(|a| a.name == "toolbarPlacement") else {
@@ -376,8 +382,19 @@ fn search_controls(file: &File, host: Option<&str>) -> Result<(), contract_lower
                     return Err(refuse("requires iOS or macOS. Omit the placement and put the control beside the field."));
                 }
                 let has = |name| attrs.iter().any(|a| a.name == name);
-                if tag != "button" || !has("aria-pressed") || !has("press") {
-                    return Err(refuse("needs a button with aria-pressed and press."));
+                match tag.as_str() {
+                    "button" if has("aria-pressed") && has("press") => {}
+                    "select" if has("value") && has("change") && !has("multiple") => {
+                        let mut values = std::collections::HashSet::new();
+                        if children.is_empty() || !children.iter().all(|child| {
+                            matches!(child, Node::Element {tag, attrs, ..} if tag == "option"
+                                && !attrs.iter().any(|a| a.name == "disabled")
+                                && word(attrs, "value").is_some_and(|v| values.insert(v)))
+                        }) {
+                            return Err(refuse("needs enabled options with distinct literal values. Give each option its own value."));
+                        }
+                    }
+                    _ => return Err(refuse("needs a button with aria-pressed and press or a single select with value and change.")),
                 }
                 let owner = word(attrs, "aria-controls").filter(|id| !id.trim().is_empty());
                 let mut fields = siblings.iter().filter_map(|n| match n {

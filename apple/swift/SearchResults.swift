@@ -246,7 +246,7 @@ func bindSearchPanes(_ host: SessionView, _ scene: Snapshot, _ geometry: inout [
       let chrome: ExactSceneChrome = scene.row(entry.node, .chrome),
       let row = scene.children(chrome.header).lazy.compactMap({
         scene.row($0, .chromeitem) as ExactSceneChromeItem?
-      }).first(where: { $0.route == entry.node && $0.flags & 4 != 0 })
+      }).first(where: { $0.route == entry.node && $0.flags & (256 | 4) == 4 })
     else { continue }
     guard let node = scene.node(row.node) else { continue }
     let root = row.results

@@ -1,3 +1,5 @@
+use EmptyState from "exact:content"
+
 routes nav:
   home "/":
     page "/page"
@@ -11,6 +13,19 @@ component App:
   state blocked = false
   state extra = false
   state localSearch = false
+  state term = ""
+  state scope = "current"
+  state pending = false
+  state added = false
+  action choose(value: string):
+    scope = value
+    pending = true
+  action finish:
+    pending = false
+  action clear:
+    term = ""
+  action add:
+    added = true
   state inline = false
   state events = ""
   action changeQuery(value: string):
@@ -66,10 +81,28 @@ component App:
                   image "symbol:sf/folder" width=20 height=20
               h2 "Page"
               if localSearch:
-                input type="search" value=query input=changeQuery placeholder="Find page" aria-label="Find page" testId="local"
+                input id="page-query" type="search" bind=term placeholder="Find page" aria-label="Find page" testId="local" aria-controls="page-results"
+                select value=scope change=choose aria-controls="page-query" aria-label="Search in" toolbarPlacement="search" testId="collections":
+                  option "Current Collection" value="current"
+                  option "All Collections" value="all"
               if extra:
                 button press=toggle:
                   text "Hide"
+            if localSearch:
+              text scope testId="chosen"
+              button "Finish" press=finish testId="finish"
+            column id="page-results" flex=1 min-height=0:
+              if localSearch:
+                if pending:
+                  text "Searching" testId="pending"
+                elif term != "":
+                  EmptyState(symbol="symbol:search", title=term, message="No results"):
+                    button "Clear" press=clear testId="clear"
+                elif !added:
+                  EmptyState(symbol="symbol:search", title="Empty collection", message="Add an item"):
+                    button "Add" press=add testId="add"
+                else:
+                  text "Item" testId="added"
             button press=toggle testId="neighbor":
               text "Toggle"
             column position="absolute" inset=0 pointer-events="none"

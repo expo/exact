@@ -331,6 +331,10 @@ impl super::swift_hooks::SwiftHooks {
             self.header_search && (self.owner.search_controls || self.owner.reloadable),
             "swift/SearchControls",
         );
+        sources.swift(
+            self.select_control && (self.owner.search_controls || self.owner.reloadable),
+            "swift/SearchSegments",
+        );
         sources.swift(detail, "swift/SearchResults");
         sources.swift(keyboard, "swift/KeyboardHost");
         sources.swift(self.textarea, "swift/TextArea");
