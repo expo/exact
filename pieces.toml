@@ -2400,6 +2400,7 @@ grow = [
   [46, "Android apps include the localized link label only when a control can be a link, even when its role and destination depend on the same state."],
   [38, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
   [17, "Web lists keep typed text and local state with each row when a shared component displays its caller's children."],
+  [25, "Android checks transition lists, gesture ownership, scale pivots and the packaged controller so apps can tell before launch which fades and slides will play."],
 ]
 
 [[piece]]
@@ -3758,6 +3759,7 @@ grow = [
   [67, "Android apps can use a library’s raw resources and ship each license text once, with APK verification that catches missing or changed notices."],
   [369, "Android apps share one locked library runtime and package only the features, queries, metadata and private activities they approve."],
   [6, "An app's haptic(kind) actions play touch feedback on Android, through a class, a JNI call and a package check that only an app with such an action carries."],
+  [1, "Android checks transition lists, gesture ownership, scale pivots and the packaged controller so apps can tell before launch which fades and slides will play."],
 ]
 
 [[piece]]
