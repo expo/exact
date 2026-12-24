@@ -397,7 +397,9 @@ pub(crate) fn emit_use_call(
             let site = format!("use:{}:{i}", use_id.0);
             let code = plan.arg(arg).expr;
             let value = census.expression(plan, code, scope, &site);
+            // A route template can travel without this view's declarations.
             if !census.development
+                && plan.router.is_none()
                 && value.starts_with(['"', '['])
                 && exact_plan::bytecode::instructions(plan.code(code)).all(|i| {
                     i.is_ok_and(|i| {

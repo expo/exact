@@ -45,8 +45,7 @@ impl ViewFunctions {
         format!("\0{value}\0")
     }
 
-    /// Count calls after interning the functions in this view. A different
-    /// route can have fewer callers, or none at all.
+    /// Count calls after interning the functions in this view.
     pub fn share_literals(&mut self, view: &mut String) {
         if !std::mem::take(&mut self.literals) {
             return;

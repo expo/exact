@@ -44,24 +44,6 @@ pub(crate) fn instances(
     slots: &InstanceSlots<'_>,
 ) -> Result<String, String> {
     let reached = crate::resource::slots(plan);
-    let mut depths = vec![0isize; reached.len()];
-    let framed = |owner| {
-        plan.component_def_frames
-            .iter()
-            .any(|df| plan.component_def(df.def).arm == owner)
-    };
-    let mut framed_slots = false;
-    for (i, id) in reached.iter().enumerate() {
-        let arm = plan.slots[*id as usize].owner;
-        depths[i] = if let Some(depth) = slots.kept_depth(i) {
-            depth as isize
-        } else if arm.is_some_and(framed) {
-            framed_slots = true;
-            -1
-        } else {
-            plan.repeat_regions(arm).count() as isize
-        };
-    }
     if plan.facts.cold_region.is_some() {
         return Ok(view);
     }
@@ -79,30 +61,19 @@ pub(crate) fn instances(
             runtime.patch("routeLocals.delete(k);", "detachMutation(k);")?;
         }
     }
-    // Four root calls save more bytes than the turn-local path table.
-    // Reentry suspends the enclosing table, even when either turn refuses.
-    let cache = !development
-        && framed_slots
-        && plan.router.is_none()
-        && plan.keyed_fills().is_empty()
-        && plan
-            .component_uses
-            .iter()
-            .filter(|u| plan.caller_arm(u).is_none())
-            .nth(3)
-            .is_some();
+    let depths = &slots.depths;
+    let framed_slots = depths.contains(&-1);
     let uniform = !development
         && framed_slots
         && !own
         && reached
             .iter()
-            .zip(&depths)
+            .zip(depths)
             .all(|(&id, &depth)| depth < 0 || plan.slots[id as usize].owner.is_none());
     if framed_slots {
-        let path = if cache {
+        let path = if slots.cache_paths {
             head.push_str("let paths;");
-            tail.patch("function turn(body", "function turn(f,r){const p=paths;paths={};try{return runTurn(f,r)}finally{paths=p}}function runTurn(body")?;
-            "((paths||{})[key]??=JSON.parse(key||'[]'))"
+            "(paths||{})[key]??=JSON.parse(key||'[]')"
         } else {
             "JSON.parse(key||'[]')"
         };

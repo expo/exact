@@ -73,8 +73,10 @@ pub(crate) fn each_runtime(plan: &Plan, source: &str, flat: bool) -> Checked<Str
         .iter()
         .filter(|row| row.kind == RegionKind::Each)
         .peekable();
-    let primitive =
-        !plan.facts.development && rows.peek().is_some() && rows.all(|row| plain_key(plan, row));
+    let primitive = !plan.facts.development
+        && plan.router.is_none()
+        && rows.peek().is_some()
+        && rows.all(|row| plain_key(plan, row));
     if flat && !scoped {
         if !plan.facts.development && crate::tx_opt::fast_scopes(plan) {
             let (counts, out, id) = if primitive {

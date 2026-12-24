@@ -490,6 +490,11 @@ pub(crate) fn script(
         include_str!("region-turn.js").to_owned()
     } else {
         let mut template = host::page_request_template(plan, writes, development || routed);
+        if instance_slots.cache_paths {
+            // Reentry suspends the outer table until the nested turn accepts or refuses.
+            template.after("function turn(body){", "const p=paths;try{paths={};")?;
+            template.after("return verdict;/*}delivery*/", "}finally{paths=p}")?;
+        }
         if delivery && (handlers || preparation_failures) {
             let refresh = !plan.resources.is_empty();
             host::failure_actions(&mut template, handlers, preparation_failures, refresh)?;

@@ -243,6 +243,8 @@ pub(super) fn session(plan: &Plan, source: &str, dev: bool) -> Result<String, St
 pub(crate) struct InstanceSlots<'p> {
     kept: Vec<OwnSlot<'p>>,
     pub(crate) ordinary: bool,
+    pub(crate) depths: Vec<isize>,
+    pub(crate) cache_paths: bool,
 }
 
 impl<'p> InstanceSlots<'p> {
@@ -255,12 +257,43 @@ impl<'p> InstanceSlots<'p> {
         } else {
             Vec::new()
         };
-        let owned = crate::resource::slots(plan)
-            .iter()
-            .filter(|&&id| plan.slots[id as usize].owner.is_some())
-            .count();
-        let ordinary = owned != kept.len();
-        Ok(Self { kept, ordinary })
+        let reached = crate::resource::slots(plan);
+        let mut owned = 0;
+        let mut depths = Vec::with_capacity(reached.len());
+        let framed = |owner| {
+            plan.component_def_frames
+                .iter()
+                .any(|df| plan.component_def(df.def).arm == owner)
+        };
+        for (i, &id) in reached.iter().enumerate() {
+            let arm = plan.slots[id as usize].owner;
+            owned += usize::from(arm.is_some());
+            let depth = if let Some(slot) = kept.iter().find(|slot| slot.index == i) {
+                slot.depth as isize
+            } else if arm.is_some_and(framed) {
+                -1
+            } else {
+                plan.repeat_regions(arm).count() as isize
+            };
+            depths.push(depth);
+        }
+        // Four root calls save more bytes than the turn-local path table.
+        let cache_paths = !dev
+            && depths.contains(&-1)
+            && plan.router.is_none()
+            && plan.keyed_fills().is_empty()
+            && plan
+                .component_uses
+                .iter()
+                .filter(|u| plan.caller_arm(u).is_none())
+                .nth(3)
+                .is_some();
+        Ok(Self {
+            ordinary: owned != kept.len(),
+            kept,
+            depths,
+            cache_paths,
+        })
     }
 
     // Cache entries have lifetimes even when the page has no instance state.
@@ -274,13 +307,6 @@ impl<'p> InstanceSlots<'p> {
 
     pub(crate) fn keeps(&self) -> bool {
         !self.kept.is_empty()
-    }
-
-    pub(crate) fn kept_depth(&self, reached_index: usize) -> Option<usize> {
-        self.kept
-            .iter()
-            .find(|slot| slot.index == reached_index)
-            .map(|slot| slot.depth)
     }
 }
 

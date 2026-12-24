@@ -181,8 +181,17 @@ pub(super) fn emit(
                         .and_then(|s| s.strip_suffix(']'))
                         .is_some_and(|field| field.parse::<u32>().is_ok())
             });
-            let share =
-                compact && !joined && (scope.component_def.is_some() || plan.regions.len() > 1);
+            // A single list outside a component has no other key function to share.
+            let share = compact
+                && !joined
+                && (scope.component_def.is_some()
+                    || *plan.facts.multiple_lists.get_or_init(|| {
+                        plan.regions
+                            .iter()
+                            .filter(|r| r.kind == RegionKind::Each)
+                            .nth(1)
+                            .is_some()
+                    }));
             let key = if share && index == Some(key_expr.as_str()) {
                 census.view_functions.declare("v", "return v[1]")
             } else if let Some(path) = simple.filter(|_| share) {

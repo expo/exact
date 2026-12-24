@@ -279,9 +279,9 @@ fn projected(ops: &[exact_plan::bytecode::Instruction], mut value: String) -> St
 pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, String> {
     // A settled root already answers for its own refusal. Stop at an
     // ownership boundary or an operation with a check of its own.
-    if !plan.facts.development && !plan.facts.test_hooks {
+    if !plan.facts.development && !plan.facts.test_hooks && plan.router.is_none() {
         for _ in 0..plan.derives.len() {
-            // Folded records keep different fields for each derive on this route.
+            // Folded records can keep different fields for each derive.
             if plan.facts.tx_constant_derives.contains_key(&id) || !settled_root(plan, id as usize)
             {
                 break;
@@ -298,7 +298,6 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
                 Opcode::LoadSlot
                     if plan.slots[i].owner.is_none()
                         && plan.slots[i].ty == d.ty
-                        && !plan.router.is_some_and(|r| r.0 == source)
                         && !candidate(plan, id) =>
                 {
                     let index = slots(plan)
