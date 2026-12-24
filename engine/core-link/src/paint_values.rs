@@ -40,21 +40,63 @@ pub(super) fn gradient(
         || g.stops.iter().any(|s| {
             s.unit != StopUnit::Percent
                 || !(0.0..=100.).contains(&s.at)
-                || !matches!(s.color, ColorValue::Fixed(_) | ColorValue::LightDark(..))
+                || !matches!(
+                    s.color,
+                    ColorValue::Fixed(_) | ColorValue::LightDark(..) | ColorValue::Wide(_)
+                )
         })
     {
         return None;
     }
+    let max_stops = exact_scene::GradientRamp::default().stops.len();
+    if g.stops.len() > max_stops {
+        return None;
+    }
+    let has_wide = g.stops.iter().any(|s| matches!(s.color, ColorValue::Wide(_)));
     let ramps = [false, true].map(|dark| {
-        premultiplied_ramp(&g.resolved(dark))
-            .into_iter()
+        let mut ramp = premultiplied_ramp(&g.resolved(dark));
+        if has_wide && ramp.len() > max_stops {
+            let last = ramp.len() - 1;
+            let mut keep = vec![0, last];
+            for i in 1..ramp.len() {
+                if ramp[i].0 == ramp[i - 1].0 && ramp[i].1 != ramp[i - 1].1 {
+                    keep.push(i - 1);
+                    keep.push(i);
+                }
+            }
+            keep.sort_unstable();
+            keep.dedup();
+            if keep.len() >= max_stops {
+                let klast = keep.len() - 1;
+                ramp = (0..max_stops)
+                    .map(|i| ramp[keep[i * klast / (max_stops - 1)]])
+                    .collect();
+            } else {
+                let need = max_stops - keep.len();
+                let mut extras = Vec::with_capacity(need);
+                for j in 1..=need {
+                    let idx = j * last / (need + 1);
+                    extras.push(idx);
+                }
+                keep.extend(extras);
+                keep.sort_unstable();
+                keep.dedup();
+                for idx in 1..last {
+                    if keep.len() >= max_stops {
+                        break;
+                    }
+                    if let Err(pos) = keep.binary_search(&idx) {
+                        keep.insert(pos, idx);
+                    }
+                }
+                ramp = keep.into_iter().map(|i| ramp[i]).collect();
+            }
+        }
+        ramp.into_iter()
             .map(|(pos, c)| [pos.to_bits(), c.0])
             .collect::<Box<[_]>>()
     });
-    if ramps
-        .iter()
-        .any(|r| !(2..=exact_scene::GradientRamp::default().stops.len()).contains(&r.len()))
-    {
+    if ramps.iter().any(|r| !(2..=max_stops).contains(&r.len())) {
         return None;
     }
     Some(Some(
@@ -394,7 +436,10 @@ pub(super) fn parse(
     let mut patch = StyleProps::default();
     let resolved = v
         .as_str()
-        .and_then(|s| exact_core_plan::theme_paint_value(p, k, s));
+        .and_then(|s| {
+            exact_core_plan::theme_paint_value(p, k, s)
+                .or_else(|| super::theme_colour_value(p, s).map(Value::str))
+        });
     let v = resolved.as_ref().unwrap_or(v);
     if v.as_str().is_some_and(|s| {
         let s = s.trim().to_ascii_lowercase();

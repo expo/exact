@@ -1119,6 +1119,7 @@ fn parse_literal_op(rows: &PaintRows, p: &Plan, b: &BindingsRow, v: &Value) -> O
     rows.metric
         .and_then(|(m, col)| m(p, b, value, col))
         .or_else(|| (rows.parse)(p, b, value))
+        .or_else(|| token.is_some().then(|| (rows.parse)(p, b, v)).flatten())
         .and_then(Op::from)
 }
 

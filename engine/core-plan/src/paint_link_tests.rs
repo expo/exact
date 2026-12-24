@@ -156,3 +156,34 @@ fn optional_colour_scheme_follows_a_derive() {
     let p = Plan::decode(&p.encode()).unwrap();
     exact_core_link::emit_uikit(&p, false, false, true, true).unwrap();
 }
+
+#[test]
+fn literal_paint_falls_back_to_raw_forma_token_name_for_oklch() {
+    use crate::vocab::StyleId;
+    use exact_plan::builder::PlanBuilder;
+
+    let mut builder = PlanBuilder::new(1, 1);
+    builder.theme_token(
+        "divider",
+        "",
+        "light-dark(oklch(0.8 0.015 295), oklch(0.45 0.01 295))",
+        0,
+        &[],
+    );
+    let bg = BindingsRow {
+        kind: BindingKind::Style,
+        id: StyleId::BackgroundColor as u16,
+        expr: builder.constant(&Value::str("divider")),
+        written: true,
+    };
+    builder.node(0, None, None, 0, &[bg], &[], None);
+    let plan = builder.finish().unwrap();
+    // Emulates core-links.rs: matches the authored token name ("divider"), not the raw oklch string.
+    let parse: StyleLink = |_, b, v| {
+        (b.id == StyleId::BackgroundColor as u16 && v.as_str() == Some("divider"))
+            .then(|| Declaration::Paint(PaintOp::background([0xbebcc7ff, 0x55545aff])))
+    };
+    let rows = prepare::<true, true, 0>(&plan, parse, None, None).unwrap();
+    let tag = rows.ensure(&plan, 0);
+    assert_ne!(tag, 1, "oklch theme token must resolve via raw token name fallback");
+}

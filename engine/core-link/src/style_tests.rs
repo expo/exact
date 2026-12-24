@@ -128,3 +128,95 @@ fn lower_rem_and_em_match_property_sign_and_acceptance_rules() {
         Some(V::Hairline)
     );
 }
+
+#[test]
+fn oklch_forma_tokens_resolve_across_paint_text_placeholder_fill_and_shadow() {
+    use exact_kernel_style::StyleId;
+    use exact_plan::{builder::PlanBuilder, BindingKind, Code};
+
+    let mut builder = PlanBuilder::new(0, 0);
+    builder.theme_token(
+        "divider",
+        "",
+        "light-dark(oklch(0.8 0.015 295), oklch(0.45 0.01 295))",
+        0,
+        &[],
+    );
+    let plan = builder.finish().unwrap();
+    let bind = |id: StyleId| BindingsRow {
+        kind: BindingKind::Style,
+        id: id as u16,
+        expr: Code { offset: 0, len: 0 },
+        written: true,
+    };
+    let token = Value::str("divider");
+
+    assert!(
+        matches!(
+            ios_literal(&plan, &bind(StyleId::BackgroundColor), &token),
+            Some(Declaration::Paint(_))
+        ),
+        "oklch Forma token must resolve for background-color"
+    );
+    assert!(
+        matches!(
+            ios_literal(&plan, &bind(StyleId::TextColor), &token),
+            Some(Declaration::Set(StyleValue::ColorPair(_)))
+        ),
+        "oklch Forma token must resolve for color"
+    );
+    assert!(
+        matches!(
+            ios_literal(&plan, &bind(StyleId::PlaceholderColor), &token),
+            Some(Declaration::PlaceholderColour(_))
+        ),
+        "oklch Forma token must resolve for placeholder-color"
+    );
+    assert!(
+        matches!(
+            ios_literal(&plan, &bind(StyleId::Fill), &token),
+            Some(Declaration::Paint(_))
+        ),
+        "oklch Forma token must resolve for SVG fill"
+    );
+    assert!(
+        matches!(
+            ios_literal(&plan, &bind(StyleId::TintColor), &token),
+            Some(Declaration::Paint(_))
+        ),
+        "oklch Forma token must resolve for tint-color"
+    );
+    assert!(
+        matches!(
+            ios_literal(&plan, &bind(StyleId::BoxShadow), &Value::str("0 0 0 1px divider")),
+            Some(Declaration::Shadows(_))
+        ),
+        "oklch Forma token must resolve in box-shadow"
+    );
+    assert!(
+        matches!(
+            ios_literal(
+                &plan,
+                &bind(StyleId::BackgroundImage),
+                &Value::str("linear-gradient(transparent, divider)")
+            ),
+            Some(Declaration::Gradient(Some(_)))
+        ),
+        "oklch Forma token must resolve in linear-gradient"
+    );
+    let hard_stop = ios_literal(
+        &plan,
+        &bind(StyleId::BackgroundImage),
+        &Value::str("linear-gradient(oklch(0.9 0.05 295) 0% 50%, oklch(0.3 0.05 295) 50% 100%)"),
+    );
+    match hard_stop {
+        Some(Declaration::Gradient(Some(grad))) => {
+            let ramp = &grad.ramps[0];
+            assert!(
+                ramp.windows(2).any(|w| w[0][0] == w[1][0] && w[0][1] != w[1][1]),
+                "downsampled oklch gradient must preserve same-position hard-stop transitions"
+            );
+        }
+        other => panic!("expected downsampled hard-stop gradient, got {other:?}"),
+    }
+}
