@@ -367,6 +367,20 @@ pub(super) struct Instance {
 /// Each mounted instance's timers, by timer index and instance address.
 pub(super) type Instances = BTreeMap<(usize, Rc<str>), Instance>;
 
+/// Arm each mounted framed instance's timers at boot, as [`init`] arms the root's.
+pub(super) fn boot_instances<const DATA: bool, const SELECT: u32>(
+    plan: &Plan,
+    state: &mut State,
+    questions: &BTreeMap<usize, exact_core_data::Question>,
+) -> Result<(), ActionError> {
+    if const { SELECT & crate::TIMERS == 0 } || plan.component_def_timers.is_empty() {
+        return Ok(());
+    }
+    let lives = instance_lives::<SELECT>(state, None);
+    state.instance_timers = mount::<DATA>(plan, state, &lives, Some(questions))?;
+    Ok(())
+}
+
 /// Boot and scrolling mount frames without writing state.
 pub(super) fn mount<const DATA: bool>(
     p: &Plan,

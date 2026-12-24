@@ -1079,20 +1079,6 @@ fn staged_lives<'a, const SELECT: u32>(
     live
 }
 
-/// Arm each mounted framed instance's timers at boot, as [`timers::init`] arms the root's.
-fn boot_instance_timers<const DATA: bool, const SELECT: u32>(
-    plan: &Plan,
-    state: &mut State,
-    questions: &BTreeMap<usize, exact_core_data::Question>,
-) -> Result<(), ActionError> {
-    if const { SELECT & crate::TIMERS == 0 } || plan.component_def_timers.is_empty() {
-        return Ok(());
-    }
-    let lives = instance_lives::<SELECT>(state, None);
-    state.instance_timers = timers::mount::<DATA>(plan, state, &lives, Some(questions))?;
-    Ok(())
-}
-
 struct Image<'a, const DATA: bool, const SELECT: u32 = 0> {
     turn: ActionIntents,
     context: Context<Value>,

@@ -3,7 +3,6 @@
 //! report at another width or another body than the last one's invalidates every
 //! measured height first: a row's height can follow either. After a change of body
 //! alone the mounted wrappers are then measured, since they stand at the new body.
-use super::super::staged_lives;
 use super::*;
 use crate::lists::{
     directional_lead, index::Window, jumps_window, WindowTarget, JUMP_THRESHOLD, QUIET_MARGIN,
@@ -949,7 +948,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mut diagnostic = None;
         let mut times = None;
         let mut tasks = None;
-        let mut refused_task = None;
         let result = self.core.turn(|turn| {
             turn.with_baked_styles(baked, |turn| {
                 let staged = || {
@@ -1028,14 +1026,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                 staged_lives::<SELECT>(region, outer.as_ref(), Some(edits))
                             }
                         };
-                        tasks = Some(
-                            timers::mount::<DATA>(&self.plan, state, &lives, None).map_err(
-                                |e| {
-                                    refused_task = Some(e);
-                                    CoreFault::InvalidPlan
-                                },
-                            )?,
-                        );
+                        let next = timers::mount::<DATA>(&self.plan, state, &lives, None);
+                        tasks = Some(next.map_err(|e| {
+                            diagnostic = Some(e);
+                            CoreFault::InvalidPlan
+                        })?);
                     }
                     let journal = once(journal);
                     self.journal
@@ -1043,19 +1038,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         .map_err(|_| CoreFault::AllocationRefused)?;
                     Ok((change, feedback, journal))
                 };
-                staged().map_err(|failure| feedback_fault(failure, &mut diagnostic))
+                staged().map_err(|failure| feedback_fault(&self.plan, failure, &mut diagnostic))
             })
         });
         let (change, feedback, journal) = result.map_err(|verdict| {
-            if let Some(error) = refused_task {
-                return error;
-            }
             if let Some(exact_plan::BindingsId(binding)) = refused_style.get() {
                 return ActionError::MalformedStyle { binding };
             }
-            diagnostic.map_or(ActionError::Core(verdict), |trap| {
-                super::super::settlement::region_refusal(&self.plan, trap)
-            })
+            diagnostic.unwrap_or(ActionError::Core(verdict))
         })?;
         match change {
             FeedbackChange::Windows(changes, outer) => {
@@ -1101,7 +1091,11 @@ enum FeedbackChange {
     Window(Patch),
 }
 
-fn feedback_fault(failure: rows::Failure, diagnostic: &mut Option<Trap>) -> CoreFault {
+fn feedback_fault(
+    plan: &Plan,
+    failure: rows::Failure,
+    diagnostic: &mut Option<ActionError>,
+) -> CoreFault {
     match failure {
         rows::Failure::Fault(f) => f,
         rows::Failure::Trap(e) => {
@@ -1110,7 +1104,7 @@ fn feedback_fault(failure: rows::Failure, diagnostic: &mut Option<Trap>) -> Core
             } else {
                 CoreFault::InvalidPlan
             };
-            *diagnostic = Some(e);
+            *diagnostic = Some(settlement::region_refusal(plan, e));
             fault
         }
     }
