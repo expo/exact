@@ -1487,6 +1487,9 @@ fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
             ":\n            text e.name"
         })
     };
+    let literal = |style: &str| {
+        format!("{shell}      column navigationKey=(top(nav).name == \"far\" ? \"0\" : `${{top(nav).id}}`){style}:\n        text \"Home\"\n      column navigationKey=(top(nav).name == \"far\" ? `${{top(nav).id}}` : \"far\") position=\"absolute\":\n        text \"Far\"\n")
+    };
     let tabs = |tab: &str| {
         format!("{shell}      for t in nav.tabs key=t.name:\n        column{tab}:\n          for e in t.stack key=e.id:\n            column navigationKey=`${{e.id}}` position=\"absolute\":\n              text e.name\n")
     };
@@ -1497,7 +1500,8 @@ fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
         (stack("column", "column position=\"fixed\""), false),
         (stack("table", "tbody"), false),
         (stack("column", "column navigationSplit=280"), false),
-        (tabs(""), true),
+        (literal(""), true),
+        (literal(" position=\"absolute\""), false),
         (tabs(" position=\"absolute\""), false),
         (tabs(" role=\"tabpanel\""), true),
     ] {

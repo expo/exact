@@ -35,16 +35,18 @@ pub(crate) fn covered_inert(plan: &Plan) -> bool {
     })
 }
 
-/// Whether a node is a page of a stack. The key of the box around all pages reads the router, and
-/// that of a page reads its visit.
+/// Whether a node is a page of a stack. The view's first element, whose key reads the router, is
+/// the box around all pages.
 pub(crate) fn is_page(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     use exact_plan::{Opcode, SlotsId};
     let key = crate::plan::first_prop(plan, node, exact_kernel_style::PropId::NavigationKey);
     key.is_some_and(|key| {
+        let first = node.parent.is_none() && node.arm.is_none();
         Some(key.expr) != crate::resource::outlet_key(plan)
-            && !plan.any_instruction(vec![key.expr], |op| {
-                op.op == Opcode::LoadSlot && plan.router == Some(SlotsId(op.args[0] as u32))
-            })
+            && !(first
+                && plan.any_instruction(vec![key.expr], |op| {
+                    op.op == Opcode::LoadSlot && plan.router == Some(SlotsId(op.args[0] as u32))
+                }))
     })
 }
 
