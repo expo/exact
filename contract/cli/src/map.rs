@@ -22,6 +22,8 @@ mod plan_map;
 mod selection_sites;
 #[path = "style_sites.rs"]
 mod style_sites;
+#[path = "test_views.rs"]
+pub mod test_views;
 
 pub(crate) use admission_sites::check_saved_host_support;
 pub use admission_sites::{binding_declarations, cache_only_image};

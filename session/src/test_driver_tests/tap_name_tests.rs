@@ -435,3 +435,73 @@ fn back_dismisses_the_first_dialog_with_the_open_id() {
     let steps = "  tap \"Add\"\n  tap \"Open\"\n  back\n";
     assert_eq!(pressed(app, steps), "cancel first");
 }
+
+#[test]
+fn seeded_local_view_fixtures_bind_live_gestures_and_check_the_payload() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/voice");
+    let run = |root: &Path| exact_test(root, "app.test.contract");
+    let result = run(&app);
+    assert_eq!(result.text, "3 tests, 0 failed", "{:?}", result.findings);
+
+    let dir = Dir::fresh().unwrap();
+    let root = &dir.0;
+    std::fs::create_dir_all(root.join("modules/sensor")).unwrap();
+    for file in ["app.json", "app.contract", "modules/sensor/module.contract"] {
+        std::fs::copy(app.join(file), root.join(file)).unwrap();
+    }
+    let test = root.join("app.test.contract");
+    std::fs::write(&test, "test \"input\"\n  tap \"open\"\n").unwrap();
+    let refusal = |expected: &str| {
+        let out = run(root);
+        assert!(
+            out.findings.iter().any(|d| d.message.contains(expected)),
+            "{out:?}"
+        );
+    };
+    refusal("Tap was refused");
+    let file = "modules/sensor/views.test.json";
+    let fixture = root.join(file);
+    for (binding, why) in [
+        (
+            r#"{"event":"activated","args":["yes"]}"#,
+            "invalid typed view event",
+        ),
+        (
+            r#"{"event":"activate","args":[true]}"#,
+            "use a declared event",
+        ),
+        (
+            r#"{"event":"activated","args":[]}"#,
+            "activated argument count must be 1",
+        ),
+    ] {
+        std::fs::write(
+            &fixture,
+            format!(r#"{{"test-sensor":{{"tap":{binding}}}}}"#),
+        )
+        .unwrap();
+        refusal(why);
+    }
+
+    std::fs::copy(app.join(file), &fixture).unwrap();
+    std::fs::write(
+        root.join("app.contract"),
+        r#"use test-sensor from "local/sensor"
+component App:
+  state visible = true
+  action retire:
+    visible = false
+  action raw(text: string):
+    visible = false
+  view:
+    column:
+      test-sensor(label="Unbound", message=raw, testId="open")
+      if visible:
+        test-sensor(label="Drag", started=retire, width=80, height=48, testId="drag")
+"#,
+    )
+    .unwrap();
+    refusal("Bind the declared view event");
+    std::fs::write(test, "test \"unmount\"\n  tap \"drag\" drag 0 -80\n").unwrap();
+    refusal("touch Move refused");
+}

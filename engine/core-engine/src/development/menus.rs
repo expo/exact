@@ -247,6 +247,11 @@ where
         if self.visible_mount(id).is_none() {
             return Some(Verdict::Dropped);
         }
+        if matches!(event, Event::Press { .. }) {
+            if let Some(payload) = self.view_message(id, EventKind::Press, None) {
+                return Some(self.deliver_view_message(id, payload, writes));
+            }
+        }
         let reader = session.reader();
         let button = reader.get(id)?;
         let columns = button.properties.carried();

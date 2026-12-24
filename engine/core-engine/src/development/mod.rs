@@ -21,6 +21,7 @@ mod menus;
 mod named;
 mod offline_images;
 mod viewport;
+mod views;
 
 type Mount = (SlotId, u32);
 
@@ -125,6 +126,7 @@ pub struct Compiled {
     portable: Admissions,
     native: Admissions,
     dev: DevState,
+    view_declarations: Option<contract::test_views::Declarations>,
 }
 
 impl Compiled {
@@ -212,6 +214,7 @@ impl Compiled {
         let manifest = map.compiled_app_root().join("app.json");
         Ok(Self {
             clipboard_writer: exact_core_link::app_clipboard_writer(&plan, &manifest),
+            view_declarations: (!plan.views.is_empty()).then(|| map.test_view_declarations()),
             plan: plan.into(),
             portable: Default::default(),
             native: Default::default(),
@@ -223,6 +226,7 @@ impl Compiled {
 #[derive(Clone)]
 pub(super) struct DevState {
     pub(super) authored: bool,
+    views: Option<Rc<BTreeMap<String, contract::test_views::View>>>,
     focused: Option<Mount>,
     autofocus: Option<Box<focus::Autofocus>>,
     pub(super) tracks_context: bool,
@@ -246,6 +250,7 @@ impl DevState {
     fn new(locations: Locations, viewport: Viewport) -> Self {
         Self {
             authored: false,
+            views: None,
             focused: None,
             autofocus: None,
             tracks_context: false,
@@ -538,6 +543,12 @@ impl CoreEngine {
         let mut dev = app.dev.clone();
         dev.authored = test;
         if test {
+            if let Some(declarations) = &app.view_declarations {
+                let views = declarations.load(plan)?;
+                if !views.is_empty() {
+                    dev.views = Some(Rc::new(views));
+                }
+            }
             if engine.admitted.used().contains_key("prop.autofocus") {
                 dev.autofocus = Some(Box::default());
             }
@@ -753,9 +764,15 @@ where
             Event::Press { .. } | Event::MousePress { .. } => self.authored_kind(id, kind),
             _ => kind,
         };
-        let handler = session
-            .handler(id, kind)
-            .map(|action| self.plan.str(self.plan.action(action).name).to_string());
+        let binding = match event {
+            Event::Press { .. } | Event::Touch(_) => self.view_binding(id, kind),
+            _ => None,
+        };
+        let handler = match binding {
+            Some(binding) => self.view_handler(id, &binding.event),
+            None => session.handler(id, kind),
+        }
+        .map(|action| self.plan.str(self.plan.action(action).name).to_string());
         Some((
             Detail {
                 target,

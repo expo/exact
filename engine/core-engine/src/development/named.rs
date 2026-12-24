@@ -1,6 +1,6 @@
 //! Accessible names in authored tests.
 use super::{CoreEngine, DataPath, EventKind};
-use exact_scene::{state, Authored, Role};
+use exact_scene::{state, Authored};
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
@@ -13,14 +13,24 @@ where
         let hidden = std::iter::successors(Some(node), |&n| scene.parent(n))
             .filter_map(|n| scene.row::<Authored>(n))
             .any(|(role, _)| role.state & state::HIDDEN != 0);
-        if hidden || scene.inert(node) || !scene.role(node).is_some_and(Role::control) {
+        if hidden || scene.inert(node) {
             return Ok(None);
         }
         let reader = session.reader();
         let shown = crate::wake::Shown::new(session.open_modals().unwrap_or(&[]));
-        let id = reader.resolve(node);
-        let mount = id.and_then(|id| self.shown_mount(&reader, &shown, id));
-        Ok(mount.and_then(|_| scene.name(node)))
+        let Some(id) = reader
+            .resolve(node)
+            .filter(|&id| self.shown_mount(&reader, &shown, id).is_some())
+        else {
+            return Ok(None);
+        };
+        if let Some(name) = self.view_name(id) {
+            return Ok(Some(name));
+        }
+        Ok(scene
+            .role(node)
+            .filter(|role| role.control())
+            .and_then(|_| scene.name(node)))
     }
 
     /// The controls with this accessible name that a person could press now, in reading
