@@ -6,8 +6,22 @@ import ObjectiveC
 extension ExactSDKHost {
   private static let pickedKey = NSObject()
 
+  // All paths from one selection share its directory until the last removal or session close.
+  fileprivate final class Selection {
+    let directory: URL
+    let app: ExactAppFiles
+
+    init(_ directory: URL) {
+      self.directory = directory
+      let tmp = directory.deletingLastPathComponent().deletingLastPathComponent()
+      app = ExactAppFiles(home: tmp.deletingLastPathComponent().path, mac: nil)
+    }
+
+    deinit { try? FileManager.default.removeItem(at: directory) }
+  }
+
   fileprivate final class Selections {
-    var files: [String: ExactAppFiles] = [:]
+    var files: [String: Selection] = [:]
   }
 
   fileprivate var selections: Selections {
@@ -19,13 +33,17 @@ extension ExactSDKHost {
   }
 
   @_spi(Picker) public func registerPickedFiles(_ directory: URL, count: Int) {
-    let tmp = directory.deletingLastPathComponent().deletingLastPathComponent()
-    let app = ExactAppFiles(home: tmp.deletingLastPathComponent().path, mac: nil)
+    guard count > 0 else { return }
+    let selection = Selection(directory)
     let selections = self.selections
     for index in 0..<count {
-      selections.files["app:/tmp/picked/\(directory.lastPathComponent)/\(index)"] = app
+      selections.files["app:/tmp/picked/\(directory.lastPathComponent)/\(index)"] = selection
     }
   }
+}
+
+@MainActor func closePickedFiles(_ host: ExactSDKHost) {
+  host.selections.files.removeAll()
 }
 
 extension ExactModuleContext {
@@ -33,7 +51,7 @@ extension ExactModuleContext {
   {
     let host = try sdk(call, grant: grant)
     guard let files = host.selections.files[path] else { throw CocoaError(.fileReadNoSuchFile) }
-    return files
+    return files.app
   }
 
   nonisolated public func readFile(_ path: String, for call: CallContext) async throws -> Data {

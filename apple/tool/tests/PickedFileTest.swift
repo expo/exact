@@ -1,6 +1,14 @@
 import ExactModules
 import Foundation
 
+// Force the byte-copy path on the small pick without duplicating the large archive.
+func fclonefileat(_ source: Int32, _ dir: Int32, _ path: String, _ flags: UInt32) -> Int32 {
+  var info = stat()
+  precondition(fstat(source, &info) == 0)
+  if info.st_size == 22 { return -1 }
+  return Darwin.fclonefileat(source, dir, path, flags)
+}
+
 @main
 struct PickedFileTest {
   static func resident() -> UInt64 {
@@ -73,7 +81,22 @@ struct PickedFileTest {
     try manager.removeItem(at: link)
     try manager.createSymbolicLink(at: link, withDestinationURL: source)
     try await missing(fields[4])
+    let provider = DictionaryModule(context: module)
+    var previous = provider.importProgress(context: call).makeAsyncIterator()
+    _ = await previous.next()
+    var updates = provider.importProgress(context: call).makeAsyncIterator()
+    let timeout = Task {
+      try await Task.sleep(for: .seconds(30))
+      preconditionFailure("Dictionary import or progress stream stalled")
+    }
+    defer { timeout.cancel() }
+    let more = await previous.next()
+    precondition(more == nil)
+    let initial = await updates.next()
     let before = resident()
+    let result = try await provider.importDictionary(context: call, args: .init(path: path))
+    let final = await updates.next()
+    precondition(initial == 0 && final == 1 && result.count == 1)
     let (folders, started) = AsyncStream<URL>.makeStream()
     let cancelled = Task {
       defer { started.finish() }
@@ -87,6 +110,7 @@ struct PickedFileTest {
     }
     var iterator = folders.makeAsyncIterator()
     let abandoned = await iterator.next()!
+    host.retire(call.requestId)
     cancelled.cancel()
     do {
       try await cancelled.value
@@ -111,10 +135,31 @@ struct PickedFileTest {
     print("Read 22 + 47 bytes. Resident before", before, "after", resident())
     precondition(resident() < before + 32 * 1024 * 1024)
     try await missing(path)
+    precondition(manager.fileExists(atPath: files.directory.path))
     try end.write(to: source)
     let small = try PickedFiles.copy([source], under: tmp)
+    host.registerPickedFiles(small.directory, count: -1)
     host.registerPickedFiles(small.directory, count: 1)
-    let data = try await module.readFile(small.payload.components(separatedBy: "\0")[0], for: call)
+    let name = small.payload.components(separatedBy: "\0")[0]
+    let data = try await module.readFile(name, for: call)
     precondition(data == end)
+    try await module.withFile(name, for: call) { url in
+      try await module.removeFile(name, for: call)
+      let copied = try Data(contentsOf: url)
+      precondition(copied == end && !FileManager.default.isWritableFile(atPath: url.path))
+    }
+    precondition(!manager.fileExists(atPath: small.directory.path), "Empty pick directory")
+    let last = try PickedFiles.copy([source], under: tmp)
+    host.registerPickedFiles(last.directory, count: 1)
+    do {
+      try await module.withFile(last.payload.components(separatedBy: "\0")[0], for: call) { url in
+        await host.close()
+        precondition(!FileManager.default.fileExists(atPath: last.directory.path), "Closed session")
+        let copy = try Data(contentsOf: url)
+        precondition(copy == end)
+      }
+      preconditionFailure()
+    } catch ModuleCallError.cancelled {}
+    precondition(!manager.fileExists(atPath: files.directory.path))
   }
 }

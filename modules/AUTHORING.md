@@ -508,6 +508,8 @@ Put this provider in `modules/dictionary/ios/Dictionary.swift`. It counts
 entries in a single-disk ZIP with no archive comment or ZIP64 records.
 It reads the trailer and the fixed part of each directory entry. Use
 your archive library inside `withFile` to validate and import the entries.
+This example uses one progress subscription and imports one archive at a time.
+Subscribe before starting the import.
 
 ```swift
 import ExactAppModules
@@ -518,7 +520,8 @@ final class DictionaryModule: ExactModule {
   private var progress: AsyncStream<Double>.Continuation?
 
   func importProgress(context: CallContext) -> AsyncStream<Double> {
-    AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+    progress?.finish()
+    return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
       progress = continuation
       continuation.yield(0)
     }
@@ -567,7 +570,8 @@ final class DictionaryModule: ExactModule {
 The URL names a private read-only copy. Keep all reads inside the closure.
 When the call is cancelled, `Task.checkCancellation()` throws at the next
 entry. Exact waits for the closure to finish before deleting the copy.
-The picked file remains available for retry. For small files,
+The picked file remains available for retry until you remove it or the
+session ends. For small files,
 `try await self.context.readFile(args.path, for: context)` returns all the
 bytes. To discard the pick, also declare `requires fs.write`, grant
 `"fs.write app:/tmp"` and call `try await self.context.removeFile(args.path, for: context)`.

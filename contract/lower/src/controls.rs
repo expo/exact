@@ -494,7 +494,12 @@ fn file_input(attrs: &[contract_syntax::Attr]) -> Result<(), LowerError> {
             return err(
                 "lower-picker-accept",
                 format!("Invalid file filter `{token}`. {PICKER_ADMISSION}"),
-                Span::at(span.line, col, col + token.len() as u32, span.source_id),
+                // Escapes change the byte offsets in the decoded string.
+                if span.end_col == span.col + list.len() as u32 + 2 {
+                    Span::at(span.line, col, col + token.len() as u32, span.source_id)
+                } else {
+                    *span
+                },
             );
         }
         start += part.len() as u32 + 1;

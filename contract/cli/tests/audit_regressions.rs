@@ -640,6 +640,16 @@ fn file_input_filters_do_not_register_documents() {
     ] {
         contract::compile(&source(list)).unwrap();
     }
+    let escaped = r#".caf\u{e9}, bad token"#;
+    let app = source(escaped);
+    let error = contract::compile(&app).unwrap_err();
+    assert_eq!(error.id, "lower-picker-accept");
+    let span = error.span;
+    let line = app.lines().nth(span.line as usize - 1).unwrap();
+    assert_eq!(
+        &line[span.col as usize - 1..span.end_col as usize - 1],
+        format!(r#""{escaped}""#)
+    );
     for token in [
         "zip file",
         ".",
@@ -649,7 +659,7 @@ fn file_input_filters_do_not_register_documents() {
         "application/*",
         "image/png;v=1",
     ] {
-        let app = source(&format!(".zip, {token}, .txt"));
+        let app = source(&format!(".café, {token}, .txt"));
         let error = contract::compile(&app).unwrap_err();
         assert_eq!(error.id, "lower-picker-accept");
         let span = error.span;

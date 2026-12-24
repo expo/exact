@@ -99,6 +99,11 @@ fn installed(check: impl Fn(&str, &Packages)) {
         check(host, &selected);
     }
 
+    let (_app, pkg) = dictionary_app();
+    check("ios", &pkg);
+}
+
+fn dictionary_app() -> (tempfile::TempDir, Packages) {
     let guide = fs::read_to_string(root().join("modules/AUTHORING.md")).unwrap();
     let (_, example) = guide.split_once("### Read a picked file in place").unwrap();
     let app = tempfile::tempdir().unwrap();
@@ -121,7 +126,33 @@ fn installed(check: impl Fn(&str, &Packages)) {
     };
     let pkg = ios(&plan, app.path()).unwrap();
     assert!(pkg.picked_files && pkg.calls);
-    check("ios", &pkg);
+    (app, pkg)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn picker_registers_selections_with_the_dictionary_provider() {
+    use crate::build::{compile_app_from, product_directory, Options};
+    let (app, _) = dictionary_app();
+    let entry = app.path().join("app.contract");
+    for name in ["dictionary", "dictionary-image"] {
+        if name == "dictionary-image" {
+            let mut source = fs::read_to_string(&entry).unwrap();
+            source
+                .push_str("      image \"app:/tmp/photo.png\" width=20 height=20 alt=\"Cover\"\n");
+            fs::write(&entry, source).unwrap();
+        }
+        let options = Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        };
+        compile_app_from(options, name, &entry).unwrap();
+        let obj = product_directory("compile-only")
+            .join(format!("simulator-{name}-core-release/ExactHello.o"));
+        let symbols = crate::run("xcrun", &strings(&["nm", "-u", obj.to_str().unwrap()])).unwrap();
+        assert!(symbols.contains("registerPickedFiles"), "{name}");
+    }
 }
 
 #[test]
@@ -380,4 +411,59 @@ fn speech_reader_retires_voice_lookups_and_rejects_stale_ranges() {
         let result = command.output().unwrap();
         assert!(result.status.success(), "{result:?}");
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn provider_reads_only_its_sessions_picks_until_the_operation_ends() {
+    use std::process::Command;
+    let (dir, pkg) = dictionary_app();
+    let root = root();
+    let provider = dir.path().join("modules/dictionary/ios/Dictionary.swift");
+    let swift_source = fs::read_to_string(&provider).unwrap() + &pkg.providers[0].bindings;
+    fs::write(
+        &provider,
+        swift_source.replace("import ExactAppModules\n", ""),
+    )
+    .unwrap();
+    let sdk = root.join("modules/apple-runtime");
+    let modules = dir.path().join("ExactModules.o");
+    let program = dir.path().join("picked");
+    let swift = || {
+        let mut cmd = Command::new("xcrun");
+        cmd.current_dir(dir.path())
+            .args(["swiftc", "-swift-version", "6"]);
+        cmd
+    };
+    assert!(swift()
+        .args([
+            "-parse-as-library",
+            "-emit-module",
+            "-emit-object",
+            "-module-name",
+            "ExactModules"
+        ])
+        .arg(sdk.join("ExactModules.swift"))
+        .arg("-o")
+        .arg(&modules)
+        .status()
+        .unwrap()
+        .success());
+    assert!(swift()
+        .args(["-I", "."])
+        .arg(modules)
+        .arg(provider)
+        .arg(sdk.join("ExactAppModules.swift"))
+        .arg(sdk.join("ExactSDK.swift"))
+        .arg(sdk.join("ExactTemporaryFiles.swift"))
+        .arg(sdk.join("ExactPickedFiles.swift"))
+        .arg(root.join("apple/image-pipeline/ExactAppFiles.swift"))
+        .arg(root.join("apple/scene/PickedFiles.swift"))
+        .arg(root.join("apple/tool/tests/PickedFileTest.swift"))
+        .arg("-o")
+        .arg(&program)
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new(program).status().unwrap().success());
 }
