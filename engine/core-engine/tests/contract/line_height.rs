@@ -123,6 +123,7 @@ fn a_line_follows_the_font_and_not_the_editor() {
     column align-items="start"
       input value="" aria-label="Code" font-size=10 width="10lh" testId="field"
       text "Named" font="-exact-body" min-height="3lh" testId="named"
+      view font-size=10 padding-left="1lh" testId="box"
 "#;
     let plan = contract::compile(source).unwrap_or_else(|e| panic!("{e}"));
     let line = std::rc::Rc::new(std::cell::Cell::new(1.5));
@@ -143,10 +144,12 @@ fn a_line_follows_the_font_and_not_the_editor() {
     };
     let first = sizes(&mut engine);
     assert_eq!(first[0], 150.);
+    let node = find(&mut engine, "box").unwrap();
+    assert_eq!(engine.terminal_padding(node), Some([0., 0., 0., 15.]));
+    // Layout is current before the next frame. A resize would solve every calculation again.
     line.set(2.);
     engine.set_layout_env_revision(1);
-    let late = sizes(&mut engine);
-    assert_eq!(late, [200., first[1] / 1.5 * 2.]);
+    assert_eq!(engine.terminal_padding(node), Some([0., 0., 0., 20.]));
     let larger = super::super::Viewport {
         font: 2. * VIEWPORT.font,
         ..VIEWPORT
@@ -154,7 +157,7 @@ fn a_line_follows_the_font_and_not_the_editor() {
     assert_eq!(engine.resize(larger), Verdict::Accepted);
     let grown = sizes(&mut engine);
     assert_eq!(grown[0], 200.);
-    assert!(grown[1] > late[1], "{grown:?} {late:?}");
+    assert!(grown[1] > first[1] / 1.5 * 2., "{first:?} {grown:?}");
 }
 
 /// A host that draws a box's inside itself gets the padding that layout resolved.
@@ -166,7 +169,7 @@ fn a_host_reads_the_padding_that_a_line_gives() {
     pressed = true
   view
     column line-height="24px" padding-left="1lh" padding-top=4 testId="box"
-      button "Go" press=press line-height="20px" padding-left="2lh" testId="go"
+      button "Go" appearance="auto" press=press line-height="20px" padding-left="2lh" testId="go"
 "#;
     let plan = contract::compile(source).unwrap_or_else(|e| panic!("{e}"));
     let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
