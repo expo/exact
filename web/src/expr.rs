@@ -98,6 +98,8 @@ pub(crate) struct Scope {
     // Recursive probes share a counter. Ordinary script emission has none.
     budget: Option<std::rc::Rc<std::cell::Cell<usize>>>,
     pub(crate) command_site: Option<crate::commands::HandlerSite>,
+    /// The body runs in a component's callback, whose last parameter is the event `e`.
+    pub(crate) callback_event: bool,
     command_args: Option<exact_plan::ArgsRange>,
     authored_data: dataset::Scope,
     pub(crate) guarded_resource: bool,
@@ -151,9 +153,7 @@ impl Scope {
         })
     }
     pub(crate) fn slot(&self, plan: &Plan, id: u32, index: usize) -> String {
-        if (self.instances || self.component_def.is_some())
-            && plan.slots[id as usize].owner.is_some()
-        {
+        if (self.instances || self.component_def.is_some()) && plan.instance_value(id) {
             if self.flat || self.component_def.is_some() {
                 format!("(routeLocal({index},k).value)")
             } else {
@@ -1280,7 +1280,7 @@ fn lower_checked(
                     }
                     let store = match transactional {
                         _ if (scope.instances || scope.component_def.is_some())
-                            && slot.owner.is_some() =>
+                            && plan.instance_value(id) =>
                         {
                             format!("routeWrite({},k,{value});", state()?)
                         }
@@ -1307,7 +1307,13 @@ fn lower_checked(
                         .ok_or("action prop outside its component")?;
                     let at = (stack.len().checked_sub(i.args[1] as usize))
                         .ok_or("action prop arguments")?;
-                    let args: Vec<String> = stack.split_off(at).into_iter().map(|v| v.js).collect();
+                    let mut args: Vec<String> =
+                        stack.split_off(at).into_iter().map(|v| v.js).collect();
+                    let handler = scope.command_site.as_ref().map(|site| site.event);
+                    if handler.is_some() || scope.callback_event {
+                        let action = exact_plan::ActionsId(id);
+                        args.extend(crate::commands::callback_event(plan, action, handler)?);
+                    }
                     statements.push_str(&format!("$f[{prop}]({});", args.join(",")));
                     None
                 }
@@ -1333,6 +1339,7 @@ fn lower_checked(
                         command,
                         &args,
                         scope.command_site.as_ref(),
+                        scope.callback_event,
                     )?);
                     None
                 }

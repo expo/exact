@@ -3,7 +3,7 @@
 use super::SwiftSource;
 use crate::build::SwiftFiles;
 use crate::selection;
-use exact_core_plan::BindingKey;
+use exact_core_plan::{AdmissionHost, BindingKey};
 use std::fmt::Write;
 use std::path::PathBuf;
 
@@ -79,6 +79,23 @@ pub(super) fn emit_initial_detent_hook(
 }
 
 pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
+    if hooks.live_routes()
+        || hooks.window_host && hooks.route_sheet_sizes.iter().any(|s| s.2.is_some())
+    {
+        out.push_str(
+            r#"@MainActor func updateFormSheetHeights(_ view: SessionView) {
+  let height = view.bounds.height
+  guard height > 0 else { return }
+  for nav in view.modals.navigation.values where nav.modalPresentationStyle == .formSheet {
+    let size = nav.preferredContentSize
+    if size.width > 0 && size.height != height {
+      nav.preferredContentSize.height = height
+    }
+  }
+}
+"#,
+        );
+    }
     if hooks.selected_stop && !hooks.live_routes() {
         out.push_str(r#"@MainActor func requestedSheetStop(_ view: SessionView, _ root: ExactSceneEntry) -> UISheetPresentationController.Detent.Identifier? {
   guard let row: ExactSceneChrome = view.snapshot?.row(root.node, .chrome), row.selected_detent > 0 else { return nil }
@@ -228,6 +245,7 @@ impl super::SwiftHooks {
         let root = crate::root();
         if self.window_host {
             sources.group("swift", &["Navigation", "ModalPresent"]);
+            sources.swift(self.back_history, "swift/HistoryPop");
             sources.swift(!self.account_view, "swift/WindowHost");
             sources.swift(self.route_split, "panes/SplitHost");
         }
@@ -939,6 +957,10 @@ impl super::SwiftHooks {
             self.appearance && (dynamic || exact_core_plan::presentation::has_grouped_rows(plan));
         sources.swift(self.pinned_headers, "list-placement/SectionPinning");
         sources.swift(self.pinned_headers, "swift/SectionHeaders");
+        self.swipe_actions =
+            self.snap && (dynamic || exact_core_plan::presentation::has_swipe_groups(plan));
+        sources.swift(self.swipe_actions, "list-placement/SwipeRow");
+        sources.swift(self.swipe_actions, "swift/SwipeActions");
         if self.grouped_rows {
             sources.push(crate::root().join("apple/swift/GroupedLines.swift"));
             self.delete_rows =
@@ -1007,6 +1029,7 @@ public func exactUIKitGroupedInsets(
         let mut base = scroll;
         for (name, selected) in [
             ("DeleteScroll", self.delete_rows),
+            ("SwipeScroll", self.swipe_actions),
             ("SectionScroll", self.pinned_headers),
         ] {
             if selected {
@@ -1126,9 +1149,10 @@ pub(crate) fn attach_effect_hosts(
 ) {
     let enabled = |uses: fn(&exact_plan::Plan) -> bool| !canvas && (reloadable || uses(plan));
     if enabled(exact_core_plan::uses_text_selection) {
-        if reloadable || exact_core_plan::uses_selectable_paragraph(plan) {
+        if reloadable || exact_core_plan::uses_selectable_paragraph(plan, AdmissionHost::UIKit) {
             sources.swift(hooks.tier2_text, "selection/MeasuredParagraph");
-            let links = reloadable || exact_core_plan::presentation::uses_paragraph_links(plan);
+            let links = reloadable
+                || exact_core_plan::presentation::uses_paragraph_links(plan, AdmissionHost::UIKit);
             let file = super::swift(links, "ParagraphLinks", "NoParagraphLinks");
             sources.group(
                 "selection",

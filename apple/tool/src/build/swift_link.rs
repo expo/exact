@@ -288,12 +288,21 @@ pub(super) fn select_opt_in_hosts(
     hooks.progressive_blur = host(progressive, "progressive-blur")?;
     sources.swift(hooks.progressive_blur, "glass/ProgressiveBlur");
     swift_hooks::window_hooks::attach_effect_hosts(&mut hooks, plan, canvas, reloadable, sources);
-    let motion = link::plan_uses_animations(plan) || link::plan_uses_press_feedback(plan);
+    let animations = link::plan_uses_animations(plan);
+    let motion = animations || link::plan_uses_press_feedback(plan);
     reject_if!(canvas && motion => "UIKit motion is unavailable for Canvas plans");
     hooks.motion = !canvas && (reloadable || motion);
     if hooks.motion {
         let tracks = ["KeyframeTracks", "MotionHost", "MotionKeyframes"];
         sources.group("motion", &tracks);
+        hooks.scroll_timelines = reloadable
+            || animations
+                && plan.bindings.iter().any(|b| {
+                    b.is_style(exact_schema::StyleId::AnimationTimeline)
+                        && b.direct_text(plan)
+                            .is_none_or(|v| v.trim().starts_with("--"))
+                });
+        sources.swift(hooks.scroll_timelines, "motion/ScrollTimelines");
         sources.swift(hooks.box_shadow, "motion/ShadowExit");
         hooks.keyframe_shadows =
             hooks.box_shadow && (reloadable || super::motion::keyframe_shadows(plan));
@@ -627,6 +636,10 @@ pub(super) fn compile_and_link(
     let per_app = ordinary_resident.is_none();
     if per_app {
         for (enabled, flag) in [
+            (
+                ctx.own.config.geometry_observers,
+                &["-Xcc", "-DEXACT_GEOMETRY_OBSERVERS"][..],
+            ),
             (hooks.images, SWIFT_IMAGES),
             (hooks.vectors, SWIFT_VECTORS),
             (hooks.native_hints, SWIFT_NATIVE_HINTS),
@@ -1161,10 +1174,12 @@ fn link_and_finalize(
         };
     }
     check_hosts! {
+        ctx.own.config.geometry_observers, "intersect", "GeometryObservers.swift" => ["GeometryObservers"];
         ctx.manifest.json.get("share_target").is_some(), "share_target", "Inbox.swift and Receive.swift" => ["ShareInbox", "receiveSharedText"];
         ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap", "UIUpdateLink"];
         hooks.select_control, "<select>", "Select.swift" => ["SceneSelect"];
         hooks.slider, "a range control", "Slider.swift" => ["SceneSlider"];
+        hooks.field_decorations, "field decorations", "DecoratedTextArea.swift" => ["DecoratedTextArea", "ExactSceneFieldSpan", "ExactSceneFieldDecorations"];
         hooks.switch_control, "a switch", "Switch.swift" => ["SceneSwitch"];
         hooks.file_picker, "file inputs", "FilePicker.swift" => ["SceneFilePicker"];
         hooks.date_picker.day, "date inputs", "DatePicker.swift" => ["SceneDatePicker"];
