@@ -28,19 +28,23 @@ pub(crate) fn clock_slot(plan: &Plan) -> Option<usize> {
     slot(plan).filter(|_| crate::wall_time::reads(plan).contains("resolvedLocale"))
 }
 
-/// The longest matching subtag prefix, as in Plan::resolve_locale.
+/// Try the longest catalog names first. A trailing hyphen on both tags
+/// lets one prefix check cover exact matches and whole subtags.
 pub(crate) fn lookup(plan: &Plan) -> String {
-    let tags = crate::resource::comma(plan.locales.iter().map(|row| quote(plan.str(row.name))));
+    let mut tags: Vec<_> = plan.locales.iter().map(|row| plan.str(row.name)).collect();
+    let base = quote(tags[0]);
+    tags.sort_by_key(|tag| std::cmp::Reverse(tag.len()));
     format!(
         concat!(
-            "const tags=[{tags}],languages=navigator.languages;let resolved;",
-            "lookup:for(let tag of languages?.length?languages:[navigator.language]){{",
-            "if(typeof tag!=='string'||tag.length>64||!/^[a-z0-9]+(-[a-z0-9]+)*$/i.test(tag))continue;",
-            "tag=tag.toLowerCase();for(;;){{",
-            "resolved=tags.find(t=>t.toLowerCase()===tag);if(resolved)break lookup;",
-            "const i=tag.lastIndexOf('-');if(i<0)break;tag=tag.slice(0,i);}}}}"
+            "const p=navigator.languages;let resolved={base};",
+            "for(let t of p?.length?p:[navigator.language])",
+            "if(typeof t=='string'&&t.length<=64&&/^[a-z0-9]+(-[a-z0-9]+)*$/i.test(t)){{",
+            "t=t.toLowerCase()+'-';",
+            "const k=[{tags}].find(k=>t.startsWith(k.toLowerCase()+'-'));",
+            "if(k){{resolved=k;break}}}}"
         ),
-        tags = tags,
+        base = base,
+        tags = crate::resource::comma(tags.into_iter().map(quote)),
     )
 }
 
@@ -113,11 +117,11 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         concat!(
             "const $loading=new Set();let $wanted;",
             "async function $textsSelect(){{if(hidden||!r.isConnected)return;",
-            "{lookup}const l=$wanted=resolved??tags[0];",
+            "{lookup}const l=$wanted=resolved;",
             "if(!$texts[l]){{if($loading.has(l))return;$loading.add(l);",
-            "try{{const response=await fetch('/{dir}/'+l+'.json');",
-            "if(!response.ok)throw Error('HTTP '+response.status);$texts[l]=await response.json();}}",
-            "catch(e){{console.error('Exact texts for '+l+' did not load',e);return;}}",
+            "const url='/{dir}/'+l+'.json';try{{const res=await fetch(url);",
+            "if(!res.ok)throw Error('HTTP '+res.status);$texts[l]=await res.json();}}",
+            "catch(e){{console.error(url,e);return;}}",
             "finally{{$loading.delete(l);}}}}",
             "if($wanted===l&&!hidden&&r.isConnected&&{current}!==l){{{apply}}}}}",
             "queueMicrotask($textsSelect);addEventListener('languagechange',$textsSelect);",
