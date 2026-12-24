@@ -1,11 +1,11 @@
 //! Opt-in caption for a Win32 window presenting CPU frames (LLP 1197 D1).
-use crate::caption::Caption;
+use crate::caption::{Caption, Change};
 use std::{
     cell::Cell,
     mem::size_of,
     panic::{catch_unwind, AssertUnwindSafe},
     rc::Rc,
-    sync::{atomic::Ordering, Arc},
+    sync::Arc,
 };
 use windows_sys::Win32::{
     Foundation::*,
@@ -22,7 +22,6 @@ use windows_sys::Win32::{
 pub struct TitleBar {
     band: Cell<Band>,
     resizing: Cell<bool>,
-    margins: Cell<(i32, i32)>,
     cutout: Cutout,
     draggable: Box<dyn Fn(i32, i32) -> bool>,
 }
@@ -62,47 +61,59 @@ impl Cutout {
     /// # Safety
     /// Pass the window that shows `frame` at `width` pixels.
     pub unsafe fn tint(&self, hwnd: HWND, frame: &display::Frame, width: u32) {
-        self.set_color(hwnd, self.0.tint(frame, width));
+        self.update(hwnd, Change::Page(self.0.tint(frame, width)));
     }
 
-    /// Restore the system caption when the host selects high contrast.
+    /// Return the caption to the system until the next painted frame.
     ///
     /// # Safety
     /// Pass the window that owns this cutout.
     pub unsafe fn reset_tint(&self, hwnd: HWND) {
-        self.set_color(hwnd, 0);
+        self.update(hwnd, Change::Page(0));
     }
 
-    fn refresh_contrast(&self) {
-        self.0
-            .contrast
-            .store(crate::win32::high_contrast(), Ordering::Release);
+    /// Set the scheme Windows uses when the page leaves the caption transparent.
+    ///
+    /// # Safety
+    /// Pass the window that owns this cutout.
+    pub unsafe fn set_dark(&self, hwnd: HWND, dark: bool) {
+        self.update(hwnd, Change::Dark(dark));
     }
 
-    unsafe fn set_color(&self, hwnd: HWND, page: u32) {
-        if !self.0.changed(page) {
-            return;
-        }
-        let set = |attribute: i32, value: u32| {
-            DwmSetWindowAttribute(hwnd, attribute as u32, (&value as *const u32).cast(), 4);
-        };
-        let color = if page == 0 {
-            DWMWA_COLOR_DEFAULT
-        } else {
-            let [_, r, g, b] = page.to_be_bytes();
-            let light = 5 * u32::from(g) + 2 * u32::from(r) + u32::from(b) > 8 * 128;
-            set(DWMWA_USE_IMMERSIVE_DARK_MODE, u32::from(!light));
-            u32::from_le_bytes([r, g, b, 0])
-        };
-        set(DWMWA_CAPTION_COLOR, color);
+    unsafe fn refresh_contrast(&self, hwnd: HWND) {
+        self.update(hwnd, Change::Contrast(crate::win32::high_contrast()));
+    }
+
+    unsafe fn update(&self, hwnd: HWND, change: Change) {
+        self.0.update(change, |color, dark| {
+            for (attribute, value) in [
+                (DWMWA_USE_IMMERSIVE_DARK_MODE, u32::from(dark)),
+                (DWMWA_CAPTION_COLOR, color.unwrap_or(DWMWA_COLOR_DEFAULT)),
+            ] {
+                DwmSetWindowAttribute(hwnd, attribute as u32, (&value as *const u32).cast(), 4);
+            }
+        });
+    }
+
+    unsafe fn extend(&self, hwnd: HWND, request: Option<(i32, i32)>) -> bool {
+        let caption = captioned(hwnd).then(|| {
+            let dpi = GetDpiForWindow(hwnd);
+            border(dpi) + GetSystemMetricsForDpi(SM_CYCAPTION, dpi)
+        });
+        self.0.extend(request, caption, |(left, top)| {
+            let margins = MARGINS {
+                cxLeftWidth: left,
+                cyTopHeight: top,
+                ..Default::default()
+            };
+            DwmExtendFrameIntoClientArea(hwnd, &margins) >= 0
+        })
     }
 }
 
 #[derive(Clone, Copy, Default)]
 struct Band {
     width: i32,
-    height: i32,
-    left: i32,
     edge: i32,
     buttons: [Option<(RECT, u32)>; 3],
 }
@@ -123,14 +134,13 @@ impl TitleBar {
         if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_LAYOUTRTL != 0 {
             return Err("expected a right-hand caption".into());
         }
-        if !extend(hwnd, (0, 0)) {
+        if !cutout.extend(hwnd, None) {
             return Err("could not extend the title bar".into());
         }
-        cutout.refresh_contrast();
+        cutout.refresh_contrast(hwnd);
         let bar = Rc::new(Self {
             band: Cell::default(),
             resizing: Cell::default(),
-            margins: Cell::default(),
             cutout,
             draggable: Box::new(draggable),
         });
@@ -166,17 +176,14 @@ impl TitleBar {
     /// # Safety
     /// Call on the owning thread with the window passed to `install`.
     pub unsafe fn set_margins(&self, hwnd: HWND, margins: (i32, i32)) -> bool {
-        if !extend(hwnd, margins) {
-            return false;
-        }
-        self.margins.set(margins);
-        true
+        self.cutout.extend(hwnd, Some(margins))
     }
 
     /// Width reserved on the right and height of the title bar, in client pixels.
     pub fn inset(&self) -> (i32, i32) {
         let band = self.band.get();
-        (band.width - band.left, band.height)
+        let (left, height) = self.cutout.0.bounds(band.width);
+        (band.width - left, height)
     }
 
     unsafe fn measure(&self, hwnd: HWND, resizing: bool) {
@@ -198,7 +205,6 @@ impl TitleBar {
             let mut band = self.band.get();
             let delta = client.right - band.width;
             band.width = client.right;
-            band.left += delta;
             for (rect, _) in band.buttons.iter_mut().flatten() {
                 OffsetRect(rect, delta, 0);
             }
@@ -226,15 +232,15 @@ impl TitleBar {
                     edge + GetSystemMetricsForDpi(SM_CYCAPTION, dpi),
                 )
             });
-        let band = Band {
+        self.band.set(Band {
             buttons,
             width: client.right,
-            left: left.clamp(0, client.right),
-            height: bottom.clamp(0, client.bottom),
             edge,
-        };
-        self.band.set(band);
-        self.cutout.0.reserve(band.width - band.left, band.height);
+        });
+        self.cutout.0.reserve(
+            client.right - left.clamp(0, client.right),
+            bottom.clamp(0, client.bottom),
+        );
     }
 
     unsafe fn hit(&self, hwnd: HWND, point: LPARAM) -> LRESULT {
@@ -255,15 +261,18 @@ impl TitleBar {
                 HTTOP
             } as LRESULT;
         }
-        for (rect, code) in b.buttons.iter().flatten() {
-            if PtInRect(rect, p) != 0 {
-                return *code as LRESULT;
+        let (left, height) = self.cutout.0.bounds(b.width);
+        if (left..b.width).contains(&p.x) {
+            for (rect, code) in b.buttons.iter().flatten() {
+                if PtInRect(rect, p) != 0 {
+                    return *code as LRESULT;
+                }
             }
         }
         let native = DefSubclassProc(hwnd, WM_NCHITTEST, 0, point);
         if native == HTCLIENT as LRESULT
-            && (0..b.left).contains(&p.x)
-            && (0..b.height).contains(&p.y)
+            && (0..left).contains(&p.x)
+            && (0..height).contains(&p.y)
             // A build that unwinds must not unwind into Windows. Leave the point to the page.
             && catch_unwind(AssertUnwindSafe(|| (self.draggable)(p.x, p.y))).unwrap_or(false)
         {
@@ -303,16 +312,6 @@ unsafe fn captioned(hwnd: HWND) -> bool {
 
 unsafe fn border(dpi: u32) -> i32 {
     GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
-}
-
-unsafe fn extend(hwnd: HWND, (left, top): (i32, i32)) -> bool {
-    let mut margins = MARGINS::default();
-    if captioned(hwnd) {
-        let dpi = GetDpiForWindow(hwnd);
-        margins.cxLeftWidth = left.max(0);
-        margins.cyTopHeight = top.max(border(dpi) + GetSystemMetricsForDpi(SM_CYCAPTION, dpi));
-    }
-    DwmExtendFrameIntoClientArea(hwnd, &margins) >= 0
 }
 
 unsafe extern "system" fn message(
@@ -362,10 +361,10 @@ unsafe extern "system" fn message(
                 bar.resizing.set(false);
             }
             if matches!(msg, WM_THEMECHANGED | WM_SYSCOLORCHANGE | WM_SETTINGCHANGE) {
-                bar.cutout.refresh_contrast();
+                bar.cutout.refresh_contrast(hwnd);
             }
             if msg != WM_SIZE {
-                extend(hwnd, bar.margins.get());
+                bar.cutout.extend(hwnd, None);
             }
             bar.measure(hwnd, msg == WM_SIZE && bar.resizing.get());
             InvalidateRect(hwnd, std::ptr::null(), 0);

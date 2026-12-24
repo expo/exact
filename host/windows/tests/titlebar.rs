@@ -212,6 +212,18 @@ fn system_buttons_and_resize_edges_answer_as_they_did_before() {
 
                     if style == ALL && !zoomed {
                         assert!(bar.set_margins(hwnd, (120, height + 10)));
+                        SendMessageW(hwnd, WM_ACTIVATE, WA_ACTIVE as WPARAM, 0);
+                        cutout.set_dark(hwnd, true);
+                        let white = exact_windows::Frame::new(1, 1, 0xffffffff);
+                        cutout.tint(hwnd, &white, page.right as u32);
+                        cutout.reset_tint(hwnd);
+                        until("the dark system frame after a white page", || {
+                            let mut dark = 0u32;
+                            let attr = DWMWA_USE_IMMERSIVE_DARK_MODE as u32;
+                            let out = (&mut dark as *mut u32).cast();
+                            DwmGetWindowAttribute(hwnd, attr, out, 4) < 0 || dark != 0
+                        });
+                        cutout.set_dark(hwnd, false);
                         let mut window = RECT::default();
                         assert_ne!(GetWindowRect(hwnd, &mut window), 0);
                         let w = window.right - window.left + width;

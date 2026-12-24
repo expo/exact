@@ -90,16 +90,26 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   This keeps all three in client pixels at any scale. A disabled button keeps
   its place because Windows still draws it. Exclude the area from each blit,
   so a frame of any size leaves it clear, and give the window frame behind it
-  the colour of the opaque page beside it. When the left panel or toolbar
-  shows the backdrop, or high contrast is on, restore the
-  [system caption colour](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute).
-  Reapply the panel and toolbar margins together on activation. During a
-  drag, anchor both the cutout and the hit rectangles to the live right
-  edge. Measure again when the drag ends. Windows handles the buttons
-  first, and the resize edge if the window can be resized. Blank space in
-  the remaining band moves the window when none of the buttons this window
-  last displayed is under the pointer. A window without a caption, as in full screen, gives the
-  page its whole client area. Check the [native window](../host/windows/tests/titlebar.rs)
+  the colour of the opaque page beside it. During a drag, anchor both the
+  cutout and the hit rectangles to the live right edge. Limit the reserved
+  area to the client and measure again when the drag ends. When the buttons
+  span the whole client, leave the caption colour to Windows. On a change
+  to high contrast, restore the [system caption colour](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute)
+  without waiting for another frame. Restore the page colour when it ends.
+
+  Local Chat uses an opaque page. A presenter that shares the system
+  backdrop can set the panel and toolbar margins with `TitleBar::set_margins`
+  and name the second box with `Labels::toolbar`. Reapply both margins on
+  activation. A transparent toolbar beside the buttons or a transparent
+  left panel within the requested margin uses the system colour and the
+  current scheme. A presenter can also return the caption to Windows with
+  `Cutout::reset_tint`. [Check the colour and margin transitions](../host/windows/tests/window/caption.rs).
+
+  Windows handles the buttons first and the resize edge if the window
+  can be resized. Blank space in the remaining band moves the window
+  when none of the buttons this window last displayed is under the pointer.
+  A window without a caption, as in full screen, gives the page its whole
+  client area. Check the [native window](../host/windows/tests/titlebar.rs)
   against what Windows reports before the frame is extended, then maximize
   and restore a page.
 - **Window title.** Admit one permanent `head` with only a title

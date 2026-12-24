@@ -1063,8 +1063,18 @@ fn engine<C: crate::Sources>(
             .on_copy(move |text| queue(copies::Output::Copy(text.into())));
         current
     };
+    #[cfg(all(feature = "titlebar", not(feature = "warp")))]
+    let cutout = cutout.as_ref();
     #[cfg(feature = "system-theme")]
     let mut shade = None;
+    #[cfg(feature = "system-theme")]
+    let title_bar = |dark| unsafe {
+        #[cfg(all(feature = "titlebar", not(feature = "warp")))]
+        if let Some(cutout) = cutout {
+            return cutout.set_dark(handle as _, dark);
+        }
+        theme::title_bar(handle as _, dark);
+    };
     let start = Instant::now();
     #[cfg(feature = "place")]
     let start = display.host.origin().unwrap_or(start);
@@ -1118,7 +1128,7 @@ fn engine<C: crate::Sources>(
                     frame,
                     pixels,
                     #[cfg(feature = "titlebar")]
-                    cutout.as_ref(),
+                    cutout,
                 )
             };
             for (frame, batch, pixels, text) in incoming {
@@ -1212,14 +1222,7 @@ fn engine<C: crate::Sources>(
             press.set(None);
             #[cfg(feature = "system-theme")]
             if shade.replace(display.host.dark()) != Some(display.host.dark()) {
-                // A page that fills the title bar colours the frame itself.
-                #[cfg(feature = "titlebar")]
-                let own = C::TITLE_BAR;
-                #[cfg(not(feature = "titlebar"))]
-                let own = false;
-                if !own {
-                    unsafe { theme::title_bar(handle as _, display.host.dark()) };
-                }
+                title_bar(display.host.dark());
             }
             if !running {
                 #[cfg(feature = "before-unload")]
