@@ -28,6 +28,28 @@ fn an_aligned_box_is_no_narrower_than_its_content() {
     );
 }
 
+/// `justify-self` fits a text with a ratio to its content also under a keyword limit, as in
+/// Chromium. Firefox does not align blocks.
+#[test]
+fn an_aligned_text_with_a_ratio_and_a_keyword_limit_fits_its_content() {
+    let auto = LengthValue::Auto;
+    let max_content = LengthValue::Keyword(SizeKeyword::MaxContent);
+    for (outer, [w, h], limits, aligned) in [
+        (320., [1., 2.], [MIN_CONTENT, auto], [60., 0., 200., 400.]),
+        (320., [2., 1.], [auto, max_content], [60., 0., 200., 100.]),
+        (24., [2., 1.], [auto, max_content], [-8., 0., 40., 80.]),
+    ] {
+        let mut around = style(Display::Block);
+        around.size[0] = px(outer);
+        let mut child = justify(ratio(Display::Block, w, h), AlignSelf::Center);
+        [child.min_size[0], child.max_size[0]] = limits;
+        assert_boxes(
+            node(around, vec![text(child)]),
+            &[[0., 0., outer, aligned[3]], aligned],
+        );
+    }
+}
+
 /// Both browsers leave the margin out of the content height, and it does not leave the box
 /// either: for collapsing, the height from a ratio is not automatic (CSS Sizing 4 §4.2.1).
 #[test]
@@ -384,29 +406,63 @@ fn columns_are_sized_again_without_the_space_between_the_rows_of_an_automatic_he
     }
 }
 
+/// An image whose host alone gives its ratio.
+fn half_as_high(width: LengthValue) -> Node {
+    let mut half = style(Display::Block);
+    half.size = [width, LengthValue::Percent(0.5)];
+    let mut half = image(half);
+    half.0.aspect_ratio = None;
+    half
+}
+
 /// Firefox keeps the column 40px wide, though the image in it is 80px wide.
 #[test]
 fn a_column_is_sized_again_for_an_image_inside_its_item() {
     let mut grid = style(Display::Grid);
     grid.grid.columns = [GridTrackSize::Auto, GridTrackSize::Auto].into();
     grid.justify_content = JustifyContent::Start;
-    let mut half = style(Display::Block);
-    half.size[1] = LengthValue::Percent(0.5);
-    let mut half = image(half);
-    // The host alone gives the ratio.
-    half.0.aspect_ratio = None;
     let mut tall = style(Display::Block);
     tall.size = [px(10.), px(80.)];
-    let item = node(style(Display::Block), vec![half]);
-    assert_boxes(
-        node(grid, vec![item, node(tall, vec![])]),
-        &[
-            [0., 0., 320., 80.],
-            [0., 0., 80., 80.],
-            [0., 0., 80., 40.],
-            [80., 0., 10., 80.],
-        ],
-    );
+    // A percentage of a width not yet known is automatic.
+    for (width, used) in [
+        (LengthValue::Auto, 80.),
+        (LengthValue::Percent(1.), 80.),
+        (LengthValue::Percent(0.5), 40.),
+    ] {
+        let item = node(style(Display::Block), vec![half_as_high(width)]);
+        assert_boxes(
+            node(grid.clone(), vec![item, node(tall.clone(), vec![])]),
+            &[
+                [0., 0., 320., 80.],
+                [0., 0., 80., 80.],
+                [0., 0., used, 40.],
+                [80., 0., 10., 80.],
+            ],
+        );
+    }
+}
+
+#[test]
+fn a_row_item_is_as_wide_as_the_height_makes_an_image_inside_it() {
+    let mut row = style(Display::Flex);
+    row.size[1] = px(160.);
+    let mut item = style(Display::Block);
+    item.size[1] = LengthValue::Percent(0.5);
+    for (width, used) in [
+        (LengthValue::Auto, 80.),
+        (LengthValue::Percent(1.), 80.),
+        (LengthValue::Percent(0.5), 40.),
+    ] {
+        let item = node(item.clone(), vec![half_as_high(width)]);
+        assert_boxes(
+            node(row.clone(), vec![item]),
+            &[
+                [0., 0., 320., 160.],
+                [0., 0., 80., 80.],
+                [0., 0., used, 40.],
+            ],
+        );
+    }
 }
 
 /// A grid whose content is taller than its ratio asks for keeps the height that its rows
@@ -755,6 +811,28 @@ fn an_image_with_a_percentage_width_keeps_its_row_as_wide_as_it_is() {
                 [0., 0., outer, size[1]],
                 [0., 0., size[0], size[1]],
             ],
+        );
+    }
+}
+
+/// An image that shrinks in a wrapping column is as wide as its new height makes it, also where
+/// the column has only a maximum height, which is not definite.
+#[test]
+fn an_image_that_a_wrapping_column_shrinks_gets_narrower() {
+    for (height, maximum) in [(px(10.), LengthValue::Auto), (LengthValue::Auto, px(10.))] {
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        column.flex_wrap = FlexWrap::Wrap;
+        column.size[1] = height;
+        column.max_size[1] = maximum;
+        let mut item = style(Display::Block);
+        item.min_size[1] = px(0.);
+        item.align_self = AlignSelf::Start;
+        let mut item = image(item);
+        item.0.aspect_ratio = None;
+        assert_boxes(
+            node(column, vec![item]),
+            &[[0., 0., 320., 10.], [0., 0., 20., 10.]],
         );
     }
 }
@@ -1233,4 +1311,28 @@ fn a_stretched_row_is_measured_with_the_width_of_the_ratio_inside_it() {
             ],
         );
     }
+}
+
+/// The height of an item gives the box in it 261px by its ratio, and a percentage width counts
+/// as automatic in the width that the item adds to its column (CSS Sizing 3 §5.2.1). The boxes
+/// are Chromium's and Firefox's.
+#[test]
+fn a_stretched_ratio_with_a_percentage_width_widens_its_column() {
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Fr(1.); 2];
+    let mut item = style(Display::Flex);
+    item.size[1] = px(87.);
+    let mut ratio = style(Display::Block);
+    ratio.aspect_ratio = Some(AspectRatio::new(3., 1.));
+    ratio.size[0] = LengthValue::Percent(0.5);
+    let first = node(style(Display::Block), vec![]);
+    assert_boxes(
+        node(grid, vec![first, node(item, vec![node(ratio, vec![])])]),
+        &[
+            [0., 0., 320., 87.],
+            [0., 0., 59., 87.],
+            [59., 0., 261., 87.],
+            [0., 0., 130.5, 87.],
+        ],
+    );
 }

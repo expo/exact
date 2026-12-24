@@ -52,6 +52,9 @@ import AppKit
       text.enabledTextCheckingTypes = 0
       text.drawsBackground = false
       text.isVerticallyResizable = false
+      // The enclosing view has no constraints of its own. In a window that uses any, AppKit would
+      // shrink it to nothing to satisfy those of the reader. layout() sets the reader's frame.
+      text.translatesAutoresizingMaskIntoConstraints = false
       text.autoresizingMask = [.width, .height]
       text.textContainer?.lineFragmentPadding = 0
       text.textContainer?.heightTracksTextView = true
@@ -76,7 +79,7 @@ import AppKit
     if text.isSelectable != enabled { text.isSelectable = enabled }
     text.setAccessibilityHidden(view.axHidden)
     text.setAccessibilityIdentifier(view.axIdentifier)
-    text.bindMenu(host, id)
+    text.bindOwner(host, id)
     text.selectionWatch.bind(host, id, view, text)
   }
 }

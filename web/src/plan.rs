@@ -421,6 +421,7 @@ pub(crate) struct Facts {
     pub(crate) login_forms: OnceCell<crate::control::submit::Logins>,
     pub(crate) scalar_fallback: OnceCell<bool>,
     mouse_record: OnceCell<bool>,
+    mouse_offsets: OnceCell<bool>,
     pub(crate) derive_transaction: OnceCell<bool>,
     pub(crate) dynamic_setter: Cell<bool>,
     pub(crate) changing_mode: OnceCell<bool>,
@@ -451,12 +452,13 @@ pub(crate) struct Facts {
     pub(crate) joined: OnceCell<bool>,
     pub(crate) keyed_stack: OnceCell<bool>,
     pub(crate) has_tabpanel: OnceCell<bool>,
+    pub(crate) page_in_flow: OnceCell<bool>,
     pub(crate) covering_css: OnceCell<String>,
     pub(crate) route_ops: OnceCell<crate::routes::Operations>,
     pub(crate) scroll_retention: OnceCell<bool>,
     pub(crate) indexed: Rc<OnceCell<bool>>,
     pub(crate) url_input: Rc<[OnceCell<Option<crate::url_inputs::Input>>; 2]>,
-    viewport_reads: Rc<OnceCell<exact_plan_analysis::viewport_reads::Reads>>,
+    viewport_reads: Rc<OnceCell<exact_plan_analysis::viewport_reads::Declared>>,
     pub(crate) route_options: crate::routes::codec::Options,
     pub(crate) wake_door: OnceCell<String>,
     /// Single-session transactional route-template splitting.
@@ -725,6 +727,13 @@ impl<'p> Plan<'p> {
     pub(crate) fn for_projection<'a>(source: &Plan<'a>, booted: &'a exact_plan::Plan) -> Plan<'a> {
         let mut out = Plan::new(booted);
         source.facts.share_view_with(&mut out.facts);
+        // These read the plan alone, never what a route selects from it or publishes without.
+        out.facts.effects.clone_from(&source.facts.effects);
+        out.facts.indexed.clone_from(&source.facts.indexed);
+        out.facts.url_input.clone_from(&source.facts.url_input);
+        out.facts
+            .viewport_reads
+            .clone_from(&source.facts.viewport_reads);
         out.facts.tx_split = source.facts.tx_split;
         out.facts.release_single_session = source.facts.release_single_session;
         out.facts
@@ -801,6 +810,13 @@ impl<'p> Plan<'p> {
         let mut plan = self.route_selection(false);
         plan.timers.selected = Some(ids);
         plan
+    }
+
+    pub(crate) fn uses_mouse_offsets(&self) -> bool {
+        *self
+            .facts
+            .mouse_offsets
+            .get_or_init(|| self.handlers.iter().any(|h| self.reads_mouse_offsets(&h)))
     }
 
     /// A split session keeps the opening document's listeners when it mounts another route.
@@ -907,9 +923,21 @@ impl<'p> Plan<'p> {
     }
 
     pub(crate) fn viewport_reads(&self) -> &exact_plan_analysis::viewport_reads::Reads {
-        self.facts
-            .viewport_reads
-            .get_or_init(|| exact_plan_analysis::viewport_reads::Reads::of(self))
+        &self.declared_viewports().all
+    }
+
+    pub(crate) fn viewport_reads_by_resource(
+        &self,
+    ) -> &BTreeMap<exact_plan::ResourcesId, exact_plan_analysis::viewport_reads::Reads> {
+        &self.declared_viewports().each
+    }
+
+    fn declared_viewports(&self) -> &exact_plan_analysis::viewport_reads::Declared {
+        self.facts.viewport_reads.get_or_init(|| {
+            #[cfg(test)]
+            crate::census::record_visit(&self.facts.publication_work.viewport_analyses);
+            exact_plan_analysis::viewport_reads::Declared::of(self)
+        })
     }
 
     pub(crate) fn evaluation_router(&self) -> Result<Option<Rc<Routes>>, String> {

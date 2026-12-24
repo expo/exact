@@ -138,6 +138,17 @@ extension SessionView {
     return isWindowKey && (event.window == nil || event.window === window)
   }
 
+  func routePointer(_ event: NSEvent, from sender: NSWindow) -> Bool {
+    let handled = pointerInput.route(self, event, from: sender)
+    // Pointer down can present a sheet before the hover hit.
+    if macosHasHover, event.type == .leftMouseDown, event.belongs(to: sender),
+      activePointerRoot(in: sender) != nil, tracksPointer(event)
+    {
+      updateHover(contentHit(at: event.locationInWindow))
+    }
+    return handled
+  }
+
   override func mouseMoved(with event: NSEvent) {
     guard tracksPointer(event) else { return }
     updatePointerTarget(windowPoint: event.locationInWindow, motion: event)
@@ -279,7 +290,11 @@ extension SessionView {
     var mouseValue = ""
     if macMouseValues, let mouse {
       let p = pointerRoot.convert(mouse.locationInWindow, from: nil)
-      mouseValue = "\(p.x),\(p.y),\(macMouseModifiers(mouse)),\(mouse.clickCount)"
+      guard let view = views[id] else { return false }
+      let (owner, box) = (view as? SceneLinkTextView)?.inlineBox ?? (view, view.bounds)
+      let local = owner.convert(mouse.locationInWindow, from: nil)
+      mouseValue =
+        "\(p.x),\(p.y),\(macMouseModifiers(mouse)),\(mouse.clickCount),\(local.x - box.minX),\(local.y - box.minY)"
     }
     if macosHasDialogs && handleAppDialogPress(self, id, snapshot, mouseValue) { return true }
     if macosHasHrefs && followAppHref(self, id, snapshot) { return true }
