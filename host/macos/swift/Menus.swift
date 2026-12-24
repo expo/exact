@@ -556,6 +556,8 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     }
   }
 
+  var hasMenuRequest: Bool { context != nil }
+
   func requestMenu(for id: UInt32, at point: NSPoint) -> Bool {
     guard let host, let session = host.session, let snapshot = host.snapshot else { return false }
     menuRequest += 1
@@ -580,7 +582,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       }
       at = snapshot.parent(owner)
     }
-    guard let target = context?.owner ?? listener, let node = snapshot.node(target) else {
+    guard let target = appContextHandler(snapshot, context?.owner, listener),
+      let node = snapshot.node(target)
+    else {
       return false
     }
     let shown = ExactSceneTarget(
@@ -683,7 +687,7 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
 
   typealias Anchor = (view: NSView, rect: NSRect)
   func show(
-    _ id: UInt32, content: NSView, anchor: Anchor, transient: Bool,
+    _ id: UInt32, content: NSView, anchor: Anchor, edge: NSRectEdge, transient: Bool,
     onClose: @escaping (UInt32) -> Void
   )
     -> Bool
@@ -696,7 +700,7 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
     pop.behavior = transient ? .transient : .applicationDefined
     pop.delegate = self
     pop.contentViewController = vc
-    pop.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: .maxY)
+    pop.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: edge)
     guard pop.isShown else { return false }
     active[id] = (pop, onClose)
     return true
