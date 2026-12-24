@@ -69,17 +69,10 @@ impl Session {
             Some(ack) => self.engine.take_acknowledged_host_commands(ack),
             None => self.engine.take_host_commands(),
         };
-        #[cfg(exact_android_open_url)]
-        {
-            let epoch = self.engine.seen_auth_epoch();
-            if self.open_urls.0 != epoch {
-                self.open_urls = (epoch, Vec::new());
-            }
-        }
         for command in commands {
             match command {
                 #[cfg(exact_android_open_url)]
-                OpenUrl(url) => self.open_urls.1.push(url),
+                OpenUrl(url) => self.engine.android_launches().push(url),
                 #[cfg(exact_android_frames)]
                 ReloadFrame(_) => self.host_commands.push(command),
                 #[cfg(exact_list_reveals)]
