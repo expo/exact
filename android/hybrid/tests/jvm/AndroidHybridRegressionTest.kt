@@ -133,9 +133,11 @@ object AndroidHybridRegressionTest {
         testKeptSnapshotReplacement()
         testRootSettingsEntry()
         testNativeViewAndVideoGeometryProjectionParity()
+        testClosingPanel()
         testDialogSheetDetentsAndGrabber()
         testGrowingFieldSizing()
         testCaretColour()
+        testHitSlop()
         Wave3AccessibilityTest.runAll()
         println("AndroidHybridRegressionTest passed")
     }

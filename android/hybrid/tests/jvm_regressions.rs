@@ -249,6 +249,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/MotionPositionsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GrowingFieldTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/CaretTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/HitSlopTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ListRevealsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ScrollSnapTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/WheelScrollTest.kt"));
@@ -562,6 +563,7 @@ object PlainStubParityTest {
     let android = stub_classes.join("exact/android");
     fs::remove_file(android.join("StatusBarStubKt.class")).unwrap();
     fs::remove_file(android.join("BoxShadowStubKt.class")).unwrap();
+    fs::remove_file(android.join("HitSlopStubKt.class")).unwrap();
     fs::remove_file(android.join("CaretStubKt.class")).unwrap();
     fs::remove_file(android.join("CompositionStubKt.class")).unwrap();
     assert!(!android.join("CompositionNative.class").exists());
@@ -612,6 +614,7 @@ object PlainStubParityTest {
                 "ExactGradientsStubKt",
                 "StatusBarStubKt",
                 "BoxShadowStubKt",
+                "HitSlopStubKt",
                 "FieldCommandsStubKt",
                 "CompositionStubKt",
                 "CompositionNative",
@@ -667,6 +670,7 @@ object PlainStubParityTest {
             "StatusHost.class",
             "StatusProjection.class",
             "ShadowHost.class",
+            "HitSlopHost.class",
             "ChildOrder.class",
             "MaterialBackdrop.class",
             "LinkRole.class",
@@ -899,6 +903,30 @@ object PlainStubParityTest {
             .arg(&plain_gesture_cp)
             .arg("exact.android.CanvasHandoffTest$PlainFling"),
         "java CanvasHandoffTest without list placement",
+    );
+    let panel_classes = stage.0.join("panel-classes");
+    let mut panel_kt = stub_kt.clone();
+    panel_kt.retain(|p| !p.ends_with("LayoutMotionStub.kt") && !p.ends_with("GrowingFieldStub.kt"));
+    panel_kt.push(java.join("layout/LayoutMotion.kt"));
+    panel_kt.push(java.join("fields/GrowingField.kt"));
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(&stub_cp)
+            .args(&panel_kt)
+            .arg("-d")
+            .arg(&panel_classes),
+        "kotlinc layout motion without gestures",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(
+                std::env::join_paths([&gesture_classes, &panel_classes, &android_jar, &stdlib])
+                    .unwrap(),
+            )
+            .arg("exact.android.CanvasHandoffTest$PanelField"),
+        "java editor in a moving panel without gestures",
     );
     let plain_run_cp = std::env::join_paths([
         &stub_android_classes,
@@ -1312,7 +1340,7 @@ fn app_files_resolve_like_apple_and_refuse_each_seed() {
 }
 
 #[test]
-#[ignore = "runs the browser provider and local presentation host against Android doubles"]
+#[ignore = "runs the browser provider and local stream host against Android doubles"]
 fn custom_tab_selection_and_cancellation() {
     let jdk = tools::Jdk::resolve(&["java"]);
     let android = tools::android_jar(36, false);
@@ -1322,10 +1350,22 @@ fn custom_tab_selection_and_cancellation() {
     let host = root.join("android/hybrid/app/src/main/java/exact/android");
     let out = TempDir(std::env::temp_dir().join(format!("exact-browser-{}", std::process::id())));
     fs::create_dir(&out.0).unwrap();
+    // Let the JVM fixture override just the JNI calls. Keep the provider and owner queues.
+    let calls = out.0.join("ExactLocalCalls.kt");
+    let source = fs::read_to_string(host.join("localcalls/ExactLocalCalls.kt")).unwrap();
+    let source = source
+        .replace(
+            "internal class LocalCalls(",
+            "internal open class LocalCalls(",
+        )
+        .replace("private external fun ", "protected open external fun ");
+    fs::write(&calls, source).unwrap();
     let mut sources = vec![
         module.join("android/Browser.kt"),
         host.join("nativeviews/ExactNativeApi.kt"),
-        host.join("localcalls/ExactLocalCalls.kt"),
+        root.join("android/hybrid/tests/jvm/LocalSamplesTest.kt"),
+        root.join("android/hybrid/tests/jvm/speech/Looper.kt"),
+        calls,
     ];
     collect_files(&module.join("tests/android"), "kt", None, &mut sources);
     run_checked(
@@ -1337,45 +1377,74 @@ fn custom_tab_selection_and_cancellation() {
             .arg(&out.0),
         "kotlinc Browser",
     );
-    run_checked(
-        jdk.command("java")
-            .arg("-cp")
-            .arg(std::env::join_paths([&out.0, &android, &stdlib]).unwrap())
-            .arg("exact.modules.exact_in_app_browser.BrowserTestKt"),
-        "java Browser",
-    );
+    for test in [
+        "exact.modules.exact_in_app_browser.BrowserTestKt",
+        "exact.android.app.LocalSamplesTestKt",
+    ] {
+        run_checked(
+            jdk.command("java")
+                .arg("-cp")
+                .arg(std::env::join_paths([&out.0, &android, &stdlib]).unwrap())
+                .arg(test),
+            test,
+        );
+    }
 }
 
 #[test]
 #[ignore = "compiles the installed speech provider against a controllable Android voice"]
 fn speech_ranges_belong_to_the_current_utterance() {
+    run_provider("speech-synthesis", "Speech");
+}
+
+#[test]
+#[ignore = "compiles the installed audio provider against a controllable static track"]
+fn audio_mixes_before_replacement_and_retires_pending_starts() {
+    run_provider("audio", "Audio");
+}
+
+fn run_provider(module: &str, provider: &str) {
+    let name = provider.to_ascii_lowercase();
+    let package = module.replace('-', "_");
+    let test = format!("{provider}Test");
     let jdk = tools::Jdk::resolve(&["java"]);
     let (kotlinc, stdlib) = tools::kotlin(&jdk);
     let sdk = tools::android_jar(36, true);
     let root = repo_root();
     let hybrid = root.join("android/hybrid");
-    let stage = TempDir(std::env::temp_dir().join(format!("exact-speech-{}", std::process::id())));
+    let stage = TempDir(std::env::temp_dir().join(format!("exact-{name}-{}", std::process::id())));
     fs::create_dir(&stage.0).unwrap();
     let mut sources = Vec::new();
-    collect_files(&hybrid.join("tests/jvm/speech"), "kt", None, &mut sources);
-    let jar = stage.0.join("speech.jar");
+    collect_files(
+        &hybrid.join("tests/jvm").join(&name),
+        "kt",
+        None,
+        &mut sources,
+    );
+    if name == "audio" {
+        sources.push(hybrid.join("tests/jvm/speech/Context.kt"));
+        sources.push(hybrid.join("tests/jvm/speech/Looper.kt"));
+    }
+    let jar = stage.0.join("provider.jar");
     run_checked(
         kotlinc()
             .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
             .arg(std::env::join_paths([&sdk, &stdlib]).unwrap())
             .arg(hybrid.join("app/src/main/java/exact/android/nativeviews/ExactNativeApi.kt"))
-            .arg(root.join("modules/schema/src/local/install/speech-synthesis/Speech.kt"))
+            .arg(root.join(format!(
+                "modules/schema/src/local/install/{module}/{provider}.kt"
+            )))
             .args(sources)
             .arg("-d")
             .arg(&jar),
-        "kotlinc SpeechTest",
+        &format!("kotlinc {test}"),
     );
     let output = run_checked(
         jdk.command("java")
             .arg("-cp")
             .arg(std::env::join_paths([&jar, &stdlib, &sdk]).unwrap())
-            .arg("exact.local.speech_synthesis.SpeechTestKt"),
-        "java SpeechTest",
+            .arg(format!("exact.local.{package}.{test}Kt")),
+        &format!("java {test}"),
     );
-    assert!(output.contains("SpeechTest passed"), "{output}");
+    assert!(output.contains(&format!("{test} passed")), "{output}");
 }
