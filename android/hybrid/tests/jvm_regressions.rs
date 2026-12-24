@@ -528,6 +528,8 @@ object PlainStubParityTest {
     fs::remove_file(android.join("StatusBarStubKt.class")).unwrap();
     fs::remove_file(android.join("BoxShadowStubKt.class")).unwrap();
     fs::remove_file(android.join("CaretStubKt.class")).unwrap();
+    fs::remove_file(android.join("FieldSchemeStubKt.class")).unwrap();
+    fs::remove_file(android.join("ExactDynamicPaletteStubKt.class")).unwrap();
     fs::remove_file(android.join("RoundedClipsStubKt.class")).unwrap();
     fs::remove_file(android.join("SceneCommandsKt.class")).unwrap();
     fs::remove_file(android.join("SettingsStubKt.class")).unwrap();
@@ -553,6 +555,10 @@ object PlainStubParityTest {
                 "focusCommand",
                 "getTextCursorDrawable",
                 "nativeCursorFilter",
+                "getTextSelectHandle",
+                "syncSelection",
+                "fieldTheme",
+                "FieldSchemeStubKt",
                 "caretColor",
                 "ExactGradientsStubKt",
                 "StatusBarStubKt",
@@ -598,6 +604,8 @@ object PlainStubParityTest {
         for name in [
             "CaretBinding.class",
             "CaretHint.class",
+            "FieldSchemeBinding.class",
+            "FieldSchemeHost.class",
             "GestureController$ScaleSlot.class",
             "StatusHost.class",
             "StatusProjection.class",

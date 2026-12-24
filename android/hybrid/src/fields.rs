@@ -208,7 +208,7 @@ pub fn encode_field_hints(
                 #[cfg(not(all(exact_scene_admission, exact_caret_color)))]
                 let caret: Option<u32> = None;
                 let packed = packed | (u32::from(caret.is_some()) * CARET_COLOURED_BIT);
-                #[cfg(any(exact_field_scheme, all(exact_scene_admission, not(exact_core_product))))]
+                #[cfg(any(exact_field_scheme, not(target_os = "android")))]
                 let packed = packed | (u32::from(dark) * DARK_FIELD_BIT);
                 let argb = if coloured {
                     rgba_to_argb(if dark { h.dark } else { h.light })

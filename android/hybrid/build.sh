@@ -443,6 +443,11 @@ fi
 if [ "$has_scene_admission" = "1" ]; then
     rustflags="--cfg exact_scene_admission $rustflags"
 fi
+field_scheme=0
+if [ "$has_color_scheme$has_keyboard" = 11 ]; then
+    field_scheme=1
+    rustflags="--cfg exact_field_scheme $rustflags"
+fi
 if [ "$has_caret_color" = "1" ]; then
     rustflags="--cfg exact_caret_color $rustflags"
 fi
@@ -745,11 +750,6 @@ fi
 if [ "$profile" != host-dev ] && [ "$gestures" = 0 ]; then
     stub_gestures=1
     rustflags="--cfg exact_no_gestures $rustflags"
-fi
-field_scheme=0
-if [ "$has_color_scheme$has_keyboard" = 11 ]; then
-    field_scheme=1
-    rustflags="--cfg exact_field_scheme $rustflags"
 fi
 [ "$profile" != host-dev ] || field_length=1
 if [ "$field_length" = 1 ]; then

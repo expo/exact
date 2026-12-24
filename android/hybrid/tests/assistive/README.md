@@ -28,6 +28,8 @@ On a page and in a sheet, the probe taps the same point with a button above
 and below a scrolled editor. It checks focus at a rounded pixel edge and
 during layout motion. At five densities it measures text, hint and caret
 positions and checks multiline text as the editor leaves content sizing.
+It draws the focused editor’s cursor and handles across local scheme changes
+and checks that the highlight keeps its opacity and the IME keeps its composing span.
 
 On a fresh API 37.2 emulator with blur enabled, add `-e toggleGlass true`
 after `am instrument -w` to detach and reattach the canvas, then toggle

@@ -960,7 +960,8 @@ private fun checkInputInk(context: Context, errors: MutableList<String>) {
         onDispatchSubmit = { _, _, _, _, _, _ -> error("unexpected submit") },
         onDispatchFocus = { _, _, _, _ -> },
     )
-    host.fieldTheme = ExactThemeState()
+    val theme = ExactThemeState()
+    host.fieldTheme = theme
     fun exact(dp: Float) = View.MeasureSpec.makeMeasureSpec((dp * density).roundToInt(), View.MeasureSpec.EXACTLY)
     fun layout(hints: FieldHints, height: Float): EditText {
         node.fieldHints = hints
@@ -1009,7 +1010,10 @@ private fun checkInputInk(context: Context, errors: MutableList<String>) {
     editor.isCursorVisible = true
 
     fun checkSelection(primary: Int, caret: Int = primary) {
-        val drawables = listOf(editor.textCursorDrawable, editor.textSelectHandle, editor.textSelectHandleLeft, editor.textSelectHandleRight)
+        val drawables = listOf(
+            editor.textCursorDrawable, editor.textSelectHandle,
+            editor.textSelectHandleLeft, editor.textSelectHandleRight,
+        )
         for ((index, drawable) in drawables.withIndex()) {
             checkNotNull(drawable)
             val bounds = drawable.copyBounds()
@@ -1021,7 +1025,7 @@ private fun checkInputInk(context: Context, errors: MutableList<String>) {
             bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
             bitmap.recycle()
             val expected = if (index == 0) caret else primary
-            check(expected in pixels) {
+            check(if (expected == 0) pixels.all { it == 0 } else expected in pixels) {
                 "Editor drawable $index expected ${expected.toUInt().toString(16)}, saw ${pixels.maxBy { Color.alpha(it) }.toUInt().toString(16)}"
             }
         }
@@ -1046,6 +1050,14 @@ private fun checkInputInk(context: Context, errors: MutableList<String>) {
         check(host.bindings.getValue(node.id).deferredInputTypeHints == null)
     }
     check(connection.finishComposingText())
+    val scoped = short.copy(traits = dark)
+    for (caret in listOf(Color.RED, Color.TRANSPARENT, null)) {
+        layout(scoped.copy().also { it.caretColor = caret }, 32f)
+        checkSelection(palette[12], caret ?: palette[12])
+    }
+    theme.initFrom(context)
+    layout(scoped, 32f)
+    checkSelection(ExactDynamicPalette.read(context)[12])
     editor.clearFocus()
 
     // Change alignment on the same editor. The hint uses a separate Android layout.
