@@ -419,6 +419,7 @@ pub(super) const fn operations_classified(mut source: &[u8]) -> bool {
                 b"launch" | b"launch_rooted" | b"counts" | b"new" | b"observed" | b"matches"
                 | b"matches_canonical" | b"matches_pattern" => !top_level,
                 b"matches_pattern_index" | b"index_named" => !top_level,
+                b"traverse_back" => !top_level,
                 _ => false,
             };
             if !known || end == name.len() {
