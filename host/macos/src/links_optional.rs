@@ -166,8 +166,8 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
         ));
         if selected.system_scheme || selected.window_content_insets || selected.screen_insets {
             let prefix = selected.session_prefix();
-            let scheme = optional(selected.system_scheme, "_and_scheme");
-            let flags = optional(selected.system_scheme, ", bool, bool");
+            let scheme = optional(selected.system_scheme, "_and_preferences");
+            let flags = optional(selected.system_scheme, ", bool, bool, bool, bool");
             header.push_str(
                 "typedef struct { float x, y, width, height; } ExactWindowRect;\n\
                  typedef struct { ExactWindowRect session, content, display; ExactSafeAreaInsets content_safe; double page_zoom; ExactWindowRect auxiliary[2]; bool reads_auxiliary; } ExactWindowFrames;\n"
@@ -183,6 +183,14 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
                 ("readsAuxiliary", selected.auxiliary_areas),
             ] {
                 writeln!(swift, "private let {name} = {enabled}").unwrap();
+            }
+            if selected.system_scheme {
+                writeln!(
+                    swift,
+                    "private let readsScreenReader = {}",
+                    selected.screen_reader
+                )
+                .unwrap();
             }
             if selected.native_chain
                 && (selected.route_sheets || selected.dialog_sheets)
@@ -231,6 +239,7 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
         );
     }
     emit_host_init_and_window_links(selected, swift);
+    crate::links_desktop::emit_live_regions(selected, swift);
     if selected.choice_states || selected.collects_menu_rows() {
         use exact_scene::state::{CHECKED, PRESSED, SELECTED};
         let mask = CHECKED | PRESSED | SELECTED;
@@ -348,34 +357,7 @@ struct MacInterest {
 }
 
 fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) {
-    hooks! { swift, selected.workspace_activation;
-        @MainActor "activateMacListRow(_ host: SessionView, _ target: ExactSceneTarget, _ event: NSEvent?)" =>
-            "if event?.clickCount == 2 { (host.workspaceStorage as? MacWorkspace)?.activateListRow(target) }";
-    }
-    hooks! { swift, selected.workspace;
-        @MainActor "installMacDocumentCommands()" => ["{ ExactTextDocument.installCommands() }"];
-        @MainActor "installMacWorkspace(_ window: ExactWindow, _ host: SessionView)" =>
-            "(host.workspaceStorage as? MacWorkspace)?.install(in: window)";
-        @MainActor "syncMacWorkspace(_ host: SessionView, _ snapshot: Snapshot, _ whole: Bool, _ changed: Set<UInt32>, _ removed: [UInt32], _ revision: Revision)" =>
-            "(host.workspaceStorage as? MacWorkspace)?.sync(snapshot, whole: whole, changed: changed, removed: removed, revision: revision)";
-        @MainActor "canCloseMacWorkspace(_ window: ExactWindow) -> Bool" =>
-            "(window.sessionView?.workspaceStorage as? MacWorkspace)?.windowShouldClose(window) ?? true", "true";
-        @MainActor "reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply" => [r#"{
-  MacWorkspace.review(windows: NSApp.windows.compactMap { $0 as? ExactWindow }, completion: completion)
-}"#], ".terminateNow";
-    }
-    swift_sources!(swift; !selected.workspace => ["@inline(__always) func trimMacWorkspaceCaches(_ host: SessionView) {}\n"]);
-    if selected.workspace {
-        use exact_scene::state::*;
-        let mask = SELECTED | PRESSED;
-        if selected.archive_plan.mac_table {
-            let ids = serde_json::to_string(&selected.workspace_columns).unwrap();
-            writeln!(swift, "let macTableIDs = {ids}").unwrap();
-            writeln!(swift, "let macAscending: UInt32 = {SORTASCENDING}").unwrap();
-            writeln!(swift, "let macDescending: UInt32 = {SORTDESCENDING}").unwrap();
-        }
-        writeln!(swift, "let macTableSelectionMask: UInt32 = {mask}").unwrap();
-    }
+    crate::links_desktop::emit_workspace_links(selected, swift);
     let editor = "(host.views[id] as? SceneTextAreaScroll)?.textArea";
     let key_view = if selected.field { editor } else { "nil" };
     swift_sources!(swift; selected.workspace => [r#"@MainActor func workspaceKeyView(_ host: SessionView, _ id: UInt32) -> NSView? {
@@ -417,7 +399,6 @@ extension SessionView { @inline(__always) func localLinkDrop(_ sender: NSDraggin
         "@inline(__always) @MainActor func initMacOptionalHosts(_ host: SessionView) {\n",
     );
     swift_sources! { swift;
-        selected.workspace => ["  host.workspaceStorage = MacWorkspace(host: host)\n"];
         selected.has_menu_host() => ["  let mh = MacMenuHost(); mh.host = host; host.menuHostStorage = mh\n"];
         selected.dialogs => ["  let dh = MacDialogHost(); dh.host = host; host.dialogHostStorage = dh\n"];
         selected.field => ["  let dd = MacDragDropHost(); dd.host = host; dd.register(on: host); host.dragDropHostStorage = dd\n"];
@@ -951,6 +932,8 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
             "(host.dialogHostStorage as? MacDialogHost)?.openDialogCount ?? 0", "0";
         "appHasDialogSurfaces(_ host: SessionView) -> Bool" =>
             "((host.dialogHostStorage as? MacDialogHost)?.surfaceCount ?? 0) > 0", "false";
+        "macModalDialog(_ host: SessionView) -> UInt32?" =>
+            "(host.dialogHostStorage as? MacDialogHost)?.modal", "nil";
         "requestCloseAppDialog(_ host: SessionView, _ dialogId: UInt32) -> Bool" =>
             "(host.dialogHostStorage as? MacDialogHost)?.requestCloseDialog(dialogId) ?? false", "false";
         "requestCloseTopmostAppDialog(_ host: SessionView)" =>
