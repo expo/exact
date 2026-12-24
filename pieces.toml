@@ -1803,6 +1803,7 @@ grow = [
   [1, "Send a picked date with the displayed scene revision. The date picker kept the revision of the moment when its calendar opened."],
   [128, "Open the system menu from bare buttons on iOS. The iOS build refused a role=\"menu\" popover whose button has its own face: a background, border, radius, glass or appearance=\"none\"."],
   [164, "An app with a self-contained Swift library can reuse its simulator executable after a Contract edit, relink when the library changes and report errors at the original source paths."],
+  [37, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
 ]
 
 [[piece]]
@@ -1890,6 +1891,7 @@ grow = [
   [125, "Scripts can wait for an app's verification verdict, collect it after an interrupt and stop obsolete walks."],
   [374, "A live iOS session can measure an app’s display intervals against refresh targets and isolate dragging and deceleration during an XCTest scroll."],
   [7, "A hostless test answers a standard package that app.ts imports."],
+  [81, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
 ]
 
 [[piece]]
@@ -2786,6 +2788,7 @@ grow = [
   [103, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
   [32, "A snap pager can select a page synchronously and publish its changed content without copying unchanged pages."],
   [245, "Hostless tests can read a local view’s current label and deliver taps and timed drags to the typed event handlers of the selected instance."],
+  [162, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
 ]
 
 [[piece]]
