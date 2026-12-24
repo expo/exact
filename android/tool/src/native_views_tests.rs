@@ -1179,7 +1179,7 @@ component Reader:
   mutation source as shape BrowserResult
   mutation reading as shape SpeechUtteranceInfo
   action link:
-    send source = openBrowser(url="https://example.org/")
+    send source = openBrowser(url="https://www.rfc-editor.org/")
   action read:
     send reading = speak(text="🍵を飲む", lang="ja-JP")
   view:
