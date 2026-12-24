@@ -1607,8 +1607,8 @@ Build a standalone app. The builder writes `audio` once in
 `UIBackgroundModes`. Check the selection with `exact module inspect ios`.
 Adding the mode requires a new binary. For the App Store, use
 `ios-archive` to import an externally signed archive.
-The built-in [`audio` element](BUILTINS.md) plays only in the foreground
-and cannot be used with this setting.
+The built-in `audio` and `video` elements can also use this setting. They
+need an [`audio_session`](BUILTINS.md#keep-listening-in-the-background-on-ios).
 
 The module owns the player and audio session. For playback, set the
 [`AVAudioSession` category to `.playback`](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback),
