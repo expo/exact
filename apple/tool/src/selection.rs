@@ -219,6 +219,8 @@ pub(crate) struct OriginArchive {
     pub collection: OriginCollection,
     pub paged_code: bool,
     pub field_defaults: bool,
+    pub live_reads: bool,
+    pub localized: bool,
 }
 
 impl OriginArchive {
@@ -226,7 +228,9 @@ impl OriginArchive {
         let opened = open_collection(envelope)?;
         let paged_code = opened.plan().needs_code_paging();
         Ok(Self {
+            localized: opened.plan().locale.is_some(),
             field_defaults: !opened.plan().declared_defaults().is_empty(),
+            live_reads: opened.plan().has_live_sources(),
             collection: OriginCollection::for_plan(&opened).check(opened)?,
             paged_code,
         })
@@ -412,6 +416,9 @@ pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
         || marked_input(plan)
         || composition_end(plan)
         || exact_core_link::plan_paints_accent(plan)
+        || selects_style(plan, |id| {
+            exact_core_plan::paint::field(id.name()).is_some_and(|field| field.is_timeline())
+        })
         || exact_core_plan::field_decorations(plan)
 }
 

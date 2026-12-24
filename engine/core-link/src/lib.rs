@@ -294,6 +294,9 @@ fn link_product<const EMIT: bool>(
     if has_components {
         rows |= COMPONENTS;
     }
+    if !p.component_def_timers.is_empty() {
+        rows |= exact_core_plan::TIMERS;
+    }
     // The decoder and row matcher must agree on which fetched lists can report
     // changed positions. Select each eligible keyed region with its resource.
     let delivered = exact_core_plan::delivered_regions(p);
@@ -404,7 +407,8 @@ fn link_product<const EMIT: bool>(
         {
             selectors.push_str(".with_host_facts()");
         }
-        if has("resource.exactPage") {
+        // The window's page also tells a live read when nothing is on screen.
+        if has("resource.exactPage") || host == AdmissionHost::AppKit && p.has_live_sources() {
             selectors.push_str(".with_page()");
         }
         data = if !selectors.is_empty() {
@@ -792,6 +796,13 @@ fn style_entries<const EMIT: bool>(
                     "{{ use exact_core_plan::presentation::{{CssList, TransitionTiming}}; Transition(CssList(std::borrow::Cow::Borrowed(&{:?}))) }}", list.0
                 ),
                 Declaration::EmptyShadow => "EmptyShadow".into(),
+                Declaration::Timeline(t) => {
+                    let expr = match t {
+                        paint::Timeline::Scope(ids) => format!("Scope(Box::new({ids:?}))"),
+                        t => format!("{t:?}"),
+                    };
+                    format!("Timeline(exact_core_plan::paint::Timeline::{expr})")
+                }
                 Declaration::KeyframeAnims(a) if host == AdmissionHost::AndroidCanvas => {
                     format!("EmptyAnim({})", a.is_exit())
                 }
