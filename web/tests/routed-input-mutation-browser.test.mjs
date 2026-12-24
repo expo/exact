@@ -1005,25 +1005,124 @@ test('a detached queued header failure lets the next editor send without running
   });
 }, 30000);
 
-test('a login change cannot report an earlier editor’s cancellation in the new editor', async () => {
-  const manifest = JSON.parse(readFileSync(new URL('./auth-cookie/app.json', import.meta.url)));
-  const source = 'type Account = { state: string, subject: string, error: string }\n' +
-    editor.replace('  state editing', '  resource account = exactAccount() as shape Account\n  state editing')
-      .replace('      if editing:', '      text account.subject\n      if editing:');
-  await exerciseSource(source, [['--dev']], async (page, {click, show}) => {
-    await page.route('https://example.invalid/**', () => {});
-    await signIn(page, show);
-    await click('Save');
-    await click('Edit');
-    await click('Edit');
-    await page.evaluate(() => {
-      dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true}));
-      dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}));
-    });
-    await show('reader2');
-    expect(await page.getByTestId('status').textContent()).toBe('false|false|empty');
-  }, manifest);
-}, 30000);
+for (const [build, flags] of [['release', []], ['development', ['--dev']]]) {
+  for (const initiallyOpen of [true, false]) {
+    const state = initiallyOpen ? 'already detached' : 'still pending';
+    test(`login resets an editor whose save is ${state} in ${build}`, async () => {
+      const manifest = JSON.parse(readFileSync(new URL('./auth-cookie/app.json', import.meta.url)));
+      const source = 'type Account = { state: string, subject: string, error: string }\n' +
+        editor.replace('  state editing = true', `  resource account = exactAccount() as shape Account\n  state editing = ${initiallyOpen}`)
+          .replace('      if editing:', '      text account.subject\n      if editing:');
+      await exerciseSource(source, [flags], async (page, {click, show}) => {
+        await page.route('https://example.invalid/**', () => {});
+        await signIn(page, show);
+        if (!initiallyOpen) await click('Edit');
+        await click('Save');
+        const status = page.getByTestId('status');
+        expect(await status.textContent()).toBe('true|false|empty');
+        if (initiallyOpen) {
+          await click('Edit');
+          await click('Edit');
+          expect(await status.textContent()).toBe('false|false|empty');
+        }
+        await page.evaluate(() => {
+          dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true}));
+          dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}));
+        });
+        await show('reader2');
+        expect(await status.count()).toBe(initiallyOpen ? 1 : 0);
+        if (!initiallyOpen) await click('Edit');
+        expect(await status.textContent()).toBe('false|false|empty');
+      }, manifest);
+    }, 30000);
+  }
+
+  for (const owner of ['root', 'conditional']) {
+    for (const {problem, header, handler} of [
+      {problem:'an invalid header', header:true},
+      {problem:'an invalid header with a handler', header:true, handler:true},
+      {problem:'a refused width'},
+    ]) {
+      test(`${owner} queue sends B after ${problem} in ${build}`, async () => {
+        const requests = [];
+        const first = Promise.withResolvers();
+        const second = Promise.withResolvers();
+        const server = Bun.serve({hostname:'127.0.0.1', port:0, async fetch(request) {
+          const title = request.headers.get('X-Title') ?? (await request.json()).title;
+          requests.push(title);
+          if (title === 'A') {
+            await first.promise;
+            return Response.json(header ? 24 : -1);
+          }
+          await second.promise;
+          return Response.json(42);
+        }});
+        const child = `  state editing = true
+  action toggle:
+    editing = !editing
+  view:
+    column:
+      button "Edit" press=toggle
+      if editing:
+        Editor()
+component Editor:
+`;
+        const source = `api store:
+  url "${server.url.origin}"
+  source save(title: string) -> number:
+    post "/notes"
+    body json${header ? '\n    header "X-Title" "{title}"' : ''}
+component App:
+${owner === 'conditional' ? child : ''}  state handled = 0
+  mutation saved as shape number queue${handler ? '\n    on failed(e):\n      handled = handled + 1' : ''}
+  action first:
+    send saved = store.save("A")${header ? '\n    send saved = store.save("bad\\nheader")' : ''}
+  action second:
+    send saved = store.save("B")
+  view:
+    column:
+      button "Save A" press=first
+      button "Save B" press=second
+      text handled.toString() testId="handled"
+      text \`\${pending(saved)}|\${failed(saved)}|\${match saved { case some(v) => v, case none => 0 }}\` width=(match saved { case some(v) => v, case none => 20 })
+`;
+        try {
+          await exerciseSource(source, [flags], async (page, {serve, click, show}) => {
+            await page.route(server.url.origin + '/**', route =>
+              route.request().method() === 'POST' ? route.continue() : serve(route));
+            await page.goto(server.url.href);
+            await click('Save A');
+            if (header && owner === 'conditional') {
+              await click('Edit');
+              await click('Edit');
+            }
+            await click('Save B');
+            await show('true|false|0');
+            const sendingB = page.waitForRequest(request => request.method() === 'POST' &&
+              (request.headers()['x-title'] ?? request.postDataJSON().title) === 'B');
+            first.resolve();
+            await sendingB;
+            const previous = header && owner === 'root' ? 24 : 0;
+            await show(`true|false|${previous}`);
+            expect(await page.getByTestId('handled').textContent()).toBe(handler && owner === 'root' ? '1' : '0');
+            second.resolve();
+            await show('false|false|42');
+            expect(requests).toEqual(['A', 'B']);
+            if (header) {
+              await click('Save A');
+              await show('false|true|24');
+              expect(requests).toEqual(['A', 'B', 'A']);
+            }
+          });
+        } finally {
+          first.resolve();
+          second.resolve();
+          server.stop(true);
+        }
+      }, 30000);
+    }
+  }
+}
 
 test('retiring an editor drops deferred handlers and keeps outstanding saves bounded', async () => {
   await exerciseSource(editor, [['--dev']], async page => {
