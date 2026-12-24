@@ -1,6 +1,25 @@
 use super::*;
+use alloc::rc::Rc;
 use core::any::Any;
 use exact_plan::SlotsId;
+
+// Only a plan with conditional mutations links the observer index.
+// Reserve one entry per declaration before the first turn.
+pub(super) struct Observers<const N: usize>([Vec<(usize, Rc<str>)>; N]);
+
+impl<const N: usize> Observers<N> {
+    pub(super) fn new(rows: impl Iterator + Clone) -> Self {
+        Self(core::array::from_fn(|_| {
+            Vec::with_capacity(rows.clone().count())
+        }))
+    }
+}
+
+impl<const N: usize> Default for Observers<N> {
+    fn default() -> Self {
+        Self::new(core::iter::empty::<()>())
+    }
+}
 
 pub struct MutationEffects {
     pub flags: Vec<(usize, bool, Option<Failure>)>,
@@ -283,11 +302,25 @@ book! {
         }
     }
 
+    fn observers(&self) -> Option<&[(usize, Rc<str>)]> {
+        self.observers.0.first().map(Vec::as_slice)
+    }
+
+    fn observe(&mut self, index: usize, address: Rc<str>) {
+        if let Some(observers) = self.observers.0.first_mut() {
+            if !observers.iter().any(|(i, _)| *i == index) {
+                observers.push((index, address));
+            }
+        }
+    }
+
     fn detach(&mut self, index: usize, now: f64) {
-        assert!(OWNERS != 0);
-        let mut row = core::mem::take(&mut self.mutations[index]);
-        row.detach();
-        self.install_row(index, row, now);
+        if let Some(observers) = self.observers.0.first_mut() {
+            observers.retain(|(i, _)| *i != index);
+            let mut row = core::mem::take(&mut self.mutations[index]);
+            row.detach();
+            self.install_row(index, row, now);
+        }
     }
 
     fn next_failure(&self, index: usize) -> Option<&Value> {

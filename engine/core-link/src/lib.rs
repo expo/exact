@@ -655,6 +655,9 @@ fn link_product<const EMIT: bool>(
         if !p.resource_pages.is_empty() {
             selectors.push_str(".with_pages()");
         }
+        if p.mutations.iter().any(|m| p.slot(m.slot).owner.is_some()) {
+            selectors.push_str(".with_mutation_owners()");
+        }
         if !p.mutation_failures.is_empty() {
             selectors.push_str(".with_failures()");
         }

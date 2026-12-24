@@ -482,7 +482,7 @@ fn detached_writes_still_refresh_their_declared_targets() {
         let value = success.then(|| answer(&mut s, a, 1));
         s.settle_work(a, value).unwrap();
         assert_eq!(s.take_http().len(), usize::from(success));
-        assert!(observed(&s, &[]).contains("true false"));
+        assert!(observed(&s, &[]).contains("false true false"));
         s.settle_work(b, None).unwrap();
         assert_eq!(s.take_http().len(), 1);
     }

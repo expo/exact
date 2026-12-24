@@ -813,3 +813,89 @@ fn a_childs_task_cannot_run_outside_its_owner() {
         assert_eq!(err.id, "syntax-child-request-place", "{site}: {err}");
     }
 }
+
+const EDITOR: &str = r#"type Reply = { ok: bool }
+api store:
+  url "https://example.invalid"
+  source save(title: string) -> Reply:
+    post "/notes"
+    body json
+
+component App:
+  state editing = true
+  action toggle:
+    editing = !editing
+  view:
+    column:
+      button "Edit" press=toggle testId="toggle"
+      if editing:
+        Editor(dismiss=toggle)
+
+component Editor(dismiss: action):
+  state title = ""
+  mutation saved as shape Reply then done
+    on failed(e):
+      title = "retry"
+  action done:
+    if match saved { case some(v) => v.ok, case none => false }:
+      dismiss()
+  action save:
+    send saved = store.save(title)
+  view:
+    column:
+      input bind=title aria-label="Title"
+      button "Save" disabled=pending(saved) press=save testId="save"
+      text `${title}|${pending(saved)}|${failed(saved)}|${match saved { case some(v) => v.ok, case none => false }}` testId="status"
+"#;
+
+#[test]
+fn closing_the_editor_detaches_the_save_until_its_own_reply() {
+    let reply = |ok| {
+        Outcome::Response(Response {
+            status: if ok { 200 } else { 500 },
+            headers: vec![],
+            body: br#"{"ok":true}"#.to_vec(),
+        })
+    };
+    for a_succeeds in [true, false] {
+        let mut r = boot(EDITOR);
+        let save = |r: &mut Runner<Items>| {
+            press(r, "save").unwrap();
+            assert_eq!(text(r, "status"), "|true|false|false");
+            let requests = r.take_requests();
+            assert_eq!(requests.len(), 1);
+            requests[0].ticket
+        };
+        let a = save(&mut r);
+        press(&mut r, "toggle").unwrap();
+        assert!(texts(&r, "status").is_empty());
+        press(&mut r, "toggle").unwrap();
+        assert_eq!(text(&r, "status"), "|false|false|false");
+        let b = save(&mut r);
+        assert!(r.holds(a) && r.holds(b));
+        assert_eq!(r.fulfill(a, reply(a_succeeds)).unwrap(), Some(()));
+        assert!(r.holds(b));
+        assert_eq!(text(&r, "status"), "|true|false|false");
+        assert_eq!(r.fulfill(b, reply(!a_succeeds)).unwrap(), Some(()));
+        if a_succeeds {
+            assert_eq!(text(&r, "status"), "retry|false|true|false");
+            press(&mut r, "toggle").unwrap();
+        } else {
+            assert!(texts(&r, "status").is_empty());
+        }
+        press(&mut r, "toggle").unwrap();
+        assert_eq!(text(&r, "status"), "|false|false|false");
+        assert!(r.take_requests().is_empty());
+    }
+}
+
+#[test]
+fn a_root_timer_cannot_send_an_arm_owned_mutation() {
+    let source = EDITOR.replace(
+        "  action save:",
+        "  task later mount:\n    after(1, save)\n  action save:",
+    );
+    let err = contract::compile(&source).expect_err("timer has no editor frame");
+    assert_eq!(err.id, "syntax-child-request-state", "{err}");
+    assert!(err.message.contains("saved"));
+}

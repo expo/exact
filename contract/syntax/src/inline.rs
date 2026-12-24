@@ -590,8 +590,8 @@ fn expand_prepared(
         &mut ctx.curried_args,
         &mut ctx.errors,
     );
-    owned::check_task_actions(&root, &owners, &ctx.extra_tasks, &mut ctx.errors);
     root.tasks.extend(ctx.extra_tasks);
+    owned::check_task_actions(&root, &owners, &ctx.requests, &mut ctx.errors);
     let early = owned::early_states(&root, &owners, &ctx.owned, &mut ctx.errors);
     let errors = ctx.errors;
     let expanded = Expanded {

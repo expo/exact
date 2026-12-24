@@ -25,13 +25,25 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
         Due::Then(index) | Due::Completion(index, _) => {
             let id = due.action(&session.plan).expect("armed continuation");
             let now = session.now_ms;
+            let slot = session.plan.mutations[index].slot;
+            let context = if DATA && session.plan.slot(slot).owner.is_some() {
+                session
+                    .state
+                    .as_ref()
+                    .and_then(|s| s.mutation_context(index))
+                    .ok_or(ActionError::Core(CoreVerdict::Refused(
+                        exact_core::RefusalCause::Fault(CoreFault::StaleScope),
+                    )))?
+            } else {
+                Context::default()
+            };
             let data = book(session);
             let arg = match due {
                 Due::Completion(..) => data.next_failure(index).cloned(),
                 _ => None,
             };
             data.set_follow(index, false, now);
-            let result = session.invoke(id, arg.as_slice(), Context::default(), |_, _| Ok(()));
+            let result = session.invoke(id, arg.as_slice(), context, |_, _| Ok(()));
             if matches!(
                 result,
                 Err(ActionError::Core(

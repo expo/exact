@@ -82,11 +82,11 @@ impl<V> Context<V> {
         }
         region.is_none().then_some(depth)
     }
-    fn find_slot(&self, id: u32) -> Option<(&str, &Local<V>)> {
+    fn find_slot(&self, id: u32) -> Option<(&Rc<str>, &Local<V>)> {
         let mut frame = self.0.as_deref();
         while let Some(f) = frame {
             if let Some(v) = local_slot(&f.locals, id) {
-                return Some((f.address.as_deref().expect("a frame with locals"), v));
+                return Some((f.address.as_ref().expect("a frame with locals"), v));
             }
             frame = f.outer.0.as_deref();
         }
@@ -94,7 +94,10 @@ impl<V> Context<V> {
     }
     pub fn owner_slot(&self, id: u32) -> Option<(&str, Ref<'_, V>)> {
         self.find_slot(id)
-            .map(|(address, local)| (address, local.value.borrow()))
+            .map(|(address, local)| (address.as_ref(), local.value.borrow()))
+    }
+    pub fn owner_address(&self, id: u32) -> Option<Rc<str>> {
+        self.find_slot(id).map(|(address, _)| address.clone())
     }
 
     /// Render reads include conditional arms, component arguments and list
@@ -408,6 +411,13 @@ impl<V: Clone> Instances<V> {
     pub fn bind(&mut self, key: String, site: u32, context: &Context<V>) {
         self.sites.insert(Rc::from(key), (site, context.clone()));
     }
+    /// A surviving frame keeps its address allocation across renders.
+    /// A new mount at the same path gets a fresh allocation.
+    pub fn mounted_context(&self, address: &Rc<str>) -> Option<Context<V>> {
+        let (key, frame) = self.frames.get_key_value(address.as_ref())?;
+        Rc::ptr_eq(key, address).then(|| Context(Some(frame.clone())))
+    }
+
     pub fn site(&self, key: &str) -> Option<&(u32, Context<V>)> {
         self.sites.get(key)
     }

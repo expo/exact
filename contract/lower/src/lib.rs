@@ -871,6 +871,16 @@ fn lower_body<'a>(
             }
         }
     }
+    for (i, m) in root.mutations.iter().enumerate() {
+        if let Some(&(Owner::Arm { tag, arm }, _)) = ex.requests.get(&m.name) {
+            let (id, _) = l.arm_scopes.get(&(tag, arm)).ok_or_else(|| LowerError {
+                id: "lower-row-slot",
+                message: format!("mutation `{}` has no enclosing arm", m.name),
+                span: m.span,
+            })?;
+            l.b.set_slot_owner(l.mutation_slots[i], *id);
+        }
+    }
     l.lower_component_bodies()?;
     l.bake_texts()?;
     // A refusal said after the elements' (none yet): never a plan beside it.

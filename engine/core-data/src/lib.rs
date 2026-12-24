@@ -705,6 +705,7 @@ struct Data<
     const OWNERS: usize = 0,
 > {
     writes: members::Writes<W>,
+    observers: book::Observers<OWNERS>,
     pub resources: Vec<Resource>,
     viewport: Option<Box<Samples<viewport::Sample, viewport::Project>>>,
     terminal_surface: Option<Box<Samples<terminal_surface::Sample, terminal_surface::Project>>>,
@@ -1281,6 +1282,7 @@ fn lower<
         W,
         OWNERS,
     > {
+        observers: book::Observers::new(sends.iter().filter(|m| plan.slot(m.slot).owner.is_some())),
         viewport: samples,
         terminal_surface: term_samples,
         host_facts: host_samples,

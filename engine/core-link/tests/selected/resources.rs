@@ -279,3 +279,35 @@ component App:
         assert_eq!(session.member_call_write(last, &mut String::new()), calls);
     }
 }
+
+#[test]
+fn only_conditional_sends_select_mutation_owners() {
+    let source = r#"source store() -> number:
+  url "https://requests.example/save"
+component App:
+  state editing = true
+  view:
+    column:
+      if editing:
+        Editor()
+component Editor:
+  mutation saved as shape number
+  action save:
+    send saved = store()
+  view:
+    button "Save" press=save
+"#;
+    let direct = source.replace("if editing:\n        ", "");
+    for (app, conditional) in [(source, true), (direct.as_str(), false)] {
+        let plan = exact_plan::Plan::decode(&contract::compile(app).unwrap().encode()).unwrap();
+        let emitted = exact_core_link::emit(&plan).unwrap();
+        assert_eq!(emitted.contains(".with_mutation_owners()"), conditional);
+        let mut links = exact_core_link::DYNAMIC.in_column(exact_core_plan::StyleColumn::Web);
+        links.data = Some(exact_core_plan::HTTP_SENDS);
+        let missing = links.admit(&plan).unwrap().missing;
+        assert_eq!(
+            missing.contains_key("mutations.owner-unlinked"),
+            conditional
+        );
+    }
+}
