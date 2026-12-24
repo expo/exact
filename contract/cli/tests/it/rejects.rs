@@ -180,6 +180,7 @@ const SECTIONS: &[Section] = &[
         "Hosts and targets",
         &[
             "android-",
+            "character-range-",
             "event-stream-",
             "focus-",
             "ios-",
