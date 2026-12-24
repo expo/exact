@@ -1500,6 +1500,7 @@ grow = [
   [25, "Apps can open source links in Safari or a Custom Tab and resume on dismissal while apps that never open links omit the provider and browser queries."],
   [16, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
   [125, "UIKit asks about an edit before it makes it and reports a composition only afterwards, so the host keeps the extents outside the edit, settles marked text that ends without a callback, and trims to the limit without splitting a character."],
+  [70, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
 ]
 
 [[piece]]
@@ -2355,6 +2356,7 @@ grow = [
   [59, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
   [70, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
   [21, "The scene, plan and wire carry an optional limit, so a plan without one links and sends nothing."],
+  [227, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
 ]
 
 [[piece]]
@@ -4543,6 +4545,7 @@ grow = [
   [11, "Expand PNG rows into the final pixel buffer while preserving interlace order (LLP 1231.000 D3)."],
   [50, "Expand checked opaque PNGs into native pixels and preserve RGBA for catalogue callers (LLP 1231.000 D3)."],
   [2, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
+  [3, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
 ]
 
 [[piece]]
@@ -4942,6 +4945,7 @@ grow = [
   [11, "On iOS and Mac, Back follows the interface direction and uses the system’s localized name or the app’s current accessibility label."],
   [1, "Keep Mac draft text visible across appearance changes. AppKit can refresh the session while the editor still reports its previous appearance."],
   [1, "The table of selected features names each one, also those that macOS does not have."],
+  [24, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
 ]
 
 [[piece]]
