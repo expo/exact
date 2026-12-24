@@ -12,6 +12,10 @@ final class Observe: XCTestCase {
       app.coordinate(withNormalizedOffset: .zero)
         .withOffset(CGVector(dx: 100, dy: element.frame.midY - app.frame.minY))
     }
+    let locked = app.textFields["Locked"]
+    guard locked.exists else { return XCTFail(app.debugDescription) }
+    title(locked).withOffset(CGVector(dx: 0, dy: -locked.frame.height / 2 - 8)).tap()
+    XCTAssertEqual(app.keyboards.count, 0)
     title(toggle).tap()
     XCTAssertEqual(toggle.value as? String, "1")
     XCTAssertTrue(app.staticTexts["Count 1"].exists)

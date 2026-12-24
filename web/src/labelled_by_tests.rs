@@ -1090,8 +1090,20 @@ fn empty_explicit_names_restore_the_implicit_title() {
 
 #[test]
 fn label_runs_name_the_enclosed_field() {
-    for title in ["text:\n          text \"Reminders\"", "Title()"] {
-        let source = form(&format!("label:\n        {title}\n        input testId=\"field\"\n\ncomponent Title:\n  view:\n    text \"Reminders\""));
+    for (title, sibling) in [
+        ("text:\n          text \"Reminders\"", ""),
+        ("Title()", ""),
+        ("row:\n          Title()", "\n      Title()"),
+    ] {
+        let source = form(&format!(
+            r#"label:
+        {title}
+        input testId="field"{sibling}
+
+component Title:
+  view:
+    text "Reminders""#
+        ));
         check(
             &source,
             &[("field", "Reminders")],

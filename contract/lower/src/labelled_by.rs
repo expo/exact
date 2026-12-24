@@ -250,9 +250,9 @@ fn collect_label<'a>(
                     Some(first) => join_two(first, part, " ", span),
                     None => part,
                 });
-                if cx.scene_names {
-                    mark_aria_hidden(attrs, span);
-                }
+            }
+            if cx.scene_names {
+                mark_aria_hidden(attrs, span);
             }
         }
         collect_label(children, title, control, cx)?;

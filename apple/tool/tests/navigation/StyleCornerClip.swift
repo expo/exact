@@ -3,6 +3,9 @@ import UIKit
 
 typealias SceneScrollBase = UIScrollView
 typealias SceneControlBase = UIControl
+typealias PlatformControl = SceneControl
+enum SceneKind: UInt32 { case box }
+func selectedViewType(_: SessionView, _: ExactSceneNode) -> UIView.Type? { SceneControlLabel.self }
 extension SceneBox { func refreshScopedPaint(after _: UITraitCollection?) {} }
 func isSceneScrollSurface(_ view: UIView) -> Bool { view is SceneScroll }
 func hasGestureBridge(_ view: UIView) -> Bool { false }
@@ -57,12 +60,14 @@ enum SceneTable: UInt32 {
   case paintorder, cliprect, slop, textcolour, paint
 }
 enum SceneFlag {
+  static let fieldReadonly: UInt32 = 1 << 9
   static let pressable: UInt32 = 1 << 0
   static let scrolls: UInt32 = 1 << 3
   static let editable: UInt32 = 1 << 1
   static let stickyTopHeader: UInt32 = 1 << 30
 }
 struct ExactSceneNode {
+  var kind = SceneKind.box.rawValue
   var node: UInt32
   var flags: UInt32
   var frame: CGRect
@@ -159,6 +164,13 @@ struct StyleCornerClipMain {
     check(
       scroll.layer.mask == nil,
       "uniform rounded SceneScroll should use native cornerRadius without CAShapeLayer mask")
+
+    let label = SceneControlLabel(frame: .zero)
+    host.clip(1, label)
+    check(label.layer.mask?.frame == scroll.bounds, "label clip used its unplaced bounds")
+    check(
+      (label.layer.mask as? CAShapeLayer)?.path?.contains(CGPoint(x: 1, y: 1)) == false,
+      "label lost its rounded corners before placement")
 
     // Removing paint clears cornerRadius back to 0 cleanly!
     s.paints[1] = nil

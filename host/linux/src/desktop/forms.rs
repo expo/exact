@@ -27,21 +27,29 @@ pub(super) fn label_click(row: &Widget) {
         }
         None
     }
+    fn label_target(click: &gtk4::GestureClick, x: f64, y: f64) -> Option<Widget> {
+        let row = click.widget()?;
+        let input = control(&row).filter(|w| w.is_sensitive() && w.is_mapped())?;
+        let hit = row.pick(x, y, gtk4::PickFlags::DEFAULT)?;
+        (hit != input && !hit.is_ancestor(&input)).then_some(input)
+    }
     let click = gtk4::GestureClick::new();
     click.set_button(1);
-    click.connect_released(|click, _, x, y| {
-        let Some(row) = click.widget() else { return };
-        let Some(input) = control(&row).filter(|w| w.is_sensitive() && w.is_mapped()) else {
+    let pressed = Rc::new(Cell::new(None));
+    let start = pressed.clone();
+    click.connect_pressed(move |click, _, x, y| {
+        start.set(label_target(click, x, y).map(|w| w.downgrade()));
+    });
+    click.connect_released(move |click, _, x, y| {
+        let Some(input) = pressed.take().and_then(|w| w.upgrade()) else {
             return;
         };
-        let Some(hit) = row.pick(x, y, gtk4::PickFlags::DEFAULT) else {
+        if label_target(click, x, y).as_ref() != Some(&input) {
             return;
-        };
-        if hit != input && !hit.is_ancestor(&input) {
-            input.grab_focus();
-            if !input.is::<gtk4::Editable>() && !input.is::<gtk4::TextView>() {
-                input.activate();
-            }
+        }
+        input.grab_focus();
+        if !input.is::<gtk4::Editable>() && !input.is::<gtk4::TextView>() {
+            input.activate();
         }
     });
     row.add_controller(click);

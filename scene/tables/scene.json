@@ -1,5 +1,5 @@
 {
-  "version": 313,
+  "version": 312,
   "paint_styles": [
     "BackgroundColor",
     "BorderWidthTop",
@@ -5749,8 +5749,8 @@
   "shortcuts_version_bit": 262144,
   "advisory_version_bit": 524288,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 313,
-  "admission_version": 314,
+  "native_version": 317,
+  "admission_version": 318,
   "field_traits": {
     "content": [
       [
@@ -6425,8 +6425,8 @@
   },
   "vector_version": 307,
   "typography_vector_version": 308,
-  "native_vector_version": 315,
-  "admission_vector_version": 316,
+  "native_vector_version": 319,
+  "admission_vector_version": 320,
   "vector_kinds": [
     {
       "name": "Svg",

@@ -26,16 +26,28 @@ extension ExactMacAppDelegate {
       label.mouseUp(with: event(.leftMouseUp))
     }
     var failures: [String] = []
+    if host.snapshot?.hiddenByAuthor(host.nodeByTestId("title")!) != true {
+      failures.append("duplicate title")
+    }
     click(label, 40, down: false)
     if mirror.toggle.state != .off { failures.append("release without press") }
     for id in ["day", "time", "notes"] {
       let field = host.views[host.nodeByTestId(id)!]!
       let row = field.superview as! MacControlLabel
-      window.makeFirstResponder(nil)
+      _ = window.makeFirstResponder(nil)
       click(row, row.bounds.midX)
       let editor = (field as? SceneTextAreaScroll)?.textArea ?? field
       if window.firstResponder !== editor { failures.append(id) }
     }
+    let example = host.views[host.nodeByTestId("example")!] as! SceneTextAreaScroll
+    let exampleLabel = example.superview as! MacControlLabel
+    let previous = window.firstResponder
+    click(exampleLabel, exampleLabel.bounds.midX)
+    if window.firstResponder !== previous { failures.append("read-only placeholder") }
+    let volume = host.views[host.nodeByTestId("volume")!] as! SceneRangeView
+    let volumeLabel = volume.superview as! MacControlLabel
+    click(volumeLabel, volumeLabel.bounds.midX)
+    if window.firstResponder !== volume.slider { failures.append("slider") }
     if !failures.isEmpty {
       FileHandle.standardError.write(Data("Label failures \(failures)".utf8))
       exit(1)

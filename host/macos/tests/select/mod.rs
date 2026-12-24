@@ -82,7 +82,8 @@ fn popup_titles_fit_the_available_row() {
       list listStyle="inset-grouped" height=260:
         section:
           label:
-            text "Reminders"
+            text testId="title":
+              text "Reminders"
             input type="checkbox" bind=reminders testId="reminders"
           label:
             text "Mirror"
@@ -111,6 +112,12 @@ fn popup_titles_fit_the_available_row() {
       label height=50:
         textarea bind=notes testId="notes"
         text "Notes" user-select="text"
+      label height=38:
+        text "Volume"
+        input type="range" value=50 testId="volume" width=120
+      label height=50:
+        text "Example"
+        textarea readonly=true placeholder="No example" testId="example"
       row width=194:
         select value="Monthly" font-size=24 flex-grow=1 min-width=0 aria-label="largeFont" testId="largeFont":
           option "Monthly"

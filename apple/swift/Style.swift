@@ -72,7 +72,7 @@ final class SceneScroll: SceneScrollBase {
     return super.focusItems(in: rect)
   }
 }
-final class SceneControl: SceneControlBase {
+class SceneControl: SceneControlBase {
   override func traitCollectionDidChange(_ previous: UITraitCollection?) {
     super.traitCollectionDidChange(previous)
     refreshGradientForTraits(self as UIView)

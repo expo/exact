@@ -7,6 +7,9 @@ component App:
   view:
     column padding=50:
       text `Count ${presses}`
+      label:
+        text "Locked"
+        input readonly=true placeholder="Read only"
       list listStyle="inset-grouped" height=250:
         section:
           label:

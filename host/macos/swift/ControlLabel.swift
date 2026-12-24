@@ -23,14 +23,20 @@ final class MacControlLabel: SceneBoxView {
     while let child = pending.popLast() {
       if child.isHidden { continue }
       if let form = child as? MacFormView {
-        if form.control.isEnabled { form.control.performClick(nil) }
+        guard form.control.isEnabled else { return }
+        if form.control is NSSlider {
+          window?.makeFirstResponder(form.control)
+        } else {
+          form.control.performClick(nil)
+        }
         return
       }
       if let field = child as? NSControl, field is NSDatePicker || field is NSTextField {
         if field.isEnabled { window?.makeFirstResponder(field) }
         return
       }
-      if let editor = child as? NSTextView, editor.isEditable {
+      if let editor = child as? NSTextView {
+        guard editor.isEditable else { continue }
         window?.makeFirstResponder(editor)
         return
       }

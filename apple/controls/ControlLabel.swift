@@ -6,7 +6,7 @@ import UIKit
 }
 
 /// A direct hit goes to the nested control. Only the rest of the label forwards a tap.
-final class SceneControlLabel: SceneControlBase {
+final class SceneControlLabel: PlatformControl {
   override init(frame: CGRect) {
     super.init(frame: frame)
     addTarget(self, action: #selector(activate), for: .touchUpInside)
@@ -33,8 +33,17 @@ final class SceneControlLabel: SceneControlBase {
         }
         return
       }
-      if child is UITextField || child is UITextView {
-        child.becomeFirstResponder()
+      if let field = child as? UITextField {
+        if let host = field.delegate as? SessionView,
+          let node = host.snapshot?.node(UInt32(field.tag)),
+          node.flags & SceneFlag.fieldReadonly == 0
+        {
+          field.becomeFirstResponder()
+        }
+        return
+      }
+      if let area = child as? UITextView {
+        if area.isEditable { area.becomeFirstResponder() }
         return
       }
       pending += child.subviews
