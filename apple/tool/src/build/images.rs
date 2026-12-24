@@ -1,6 +1,7 @@
 use super::*;
 pub use contract::uses_image_data;
 use contract_types::url::RASTER_DATA_IMAGE_PREFIXES;
+use exact_core_plan::BindingKey;
 use exact_schema::{PropId, StyleId};
 
 /// Generate both Apple loaders from the same headers as Contract admission.
