@@ -30,6 +30,7 @@ pub(super) const DECLARATIONS: &[(&str, &str)] = declarations![
     "oauth",
     "photos",
     "sign-in",
+    "translation",
     "webview",
 ];
 

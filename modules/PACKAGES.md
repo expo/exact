@@ -86,9 +86,9 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `getCurrentPosition`, `geolocationPermission`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal`, `subscribePush` and `unsubscribePush` |
+| iOS | `getCurrentPosition`, `geolocationPermission`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate` and `translationStatus` |
 | Android | `getCurrentPosition`, `geolocationPermission`, `startAudioRecording` and `stopAudioRecording` |
-| macOS | `startAudioRecording`, `stopAudioRecording` and `scheduleLocal` |
+| macOS | `startAudioRecording`, `stopAudioRecording`, `scheduleLocal`, `translate` and `translationStatus` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `openBrowser`, `readText` or `pickMedia`, reports
