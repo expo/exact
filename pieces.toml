@@ -1697,6 +1697,7 @@ grow = [
   [90, "An Apple alert can assign Return to one action independently of its title, order and style and stay open when a pending edit disables that action."],
   [43, "An iOS app can filter a file input without registering as a document opener and let a Swift provider read its selection for one cancellable operation."],
   [204, "A reader shares a Safari page or a link into an iOS app, which gets the page's canonical address and title, and the address alone for a link that was held down."],
+  [26, "Hold a bare macOS field's text still while it is edited. A field with `outline: none` and no bezel moved its text by 3 points while it was edited."],
 ]
 
 [[piece]]
