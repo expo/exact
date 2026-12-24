@@ -1211,3 +1211,52 @@ component NotFound
         (0.0, 0.0, 1032.0, 800.0)
     );
 }
+
+#[test]
+fn inbound_window_uses_front_order_opening_reservations_and_live_targets() {
+    let plan = contract::compile(
+        r#"
+routes nav:
+  home "/"
+  order "/open" ?source: string identity window=reuse
+  utility "/utility" ?source: string window=single
+  fresh "/new" window=new
+component App:
+  view:
+    text top(nav).name
+"#,
+    )
+    .unwrap();
+    let app = ExactApp::new(plan);
+    let link = "/open?source=orders-demo%3A%2F%2Forders%2F42";
+    let mut first = CoreEngine::new(app.plan(), 1, host(600.)).unwrap();
+    first.attach_app(app.clone(), true, || {});
+    first.open(link).unwrap();
+    let second = app.register_window(2, first.target_content_identifier(), || {});
+    let front = [(2, None), (1, None)];
+    assert_eq!(app.inbound_window(link, front).unwrap(), Some(2));
+    assert_eq!(app.inbound_window("/", front).unwrap(), Some(2));
+    assert_eq!(app.inbound_window("/new", front).unwrap(), None);
+    assert!(app.inbound_window("/unknown", front).is_err());
+    second.close();
+    assert_eq!(app.inbound_window(link, [(2, Some(link))]).unwrap(), None);
+    assert_eq!(app.inbound_window(link, front).unwrap(), Some(1));
+    let opening = [(3, Some("/utility?source=a")), (1, None)];
+    assert_eq!(
+        app.inbound_window("/utility?source=b", opening).unwrap(),
+        Some(3)
+    );
+    assert_eq!(
+        app.inbound_window(link, [(4, Some("/open?source=other"))])
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        app.inbound_window(
+            link,
+            [(4, Some("/open?source=orders-demo%3a%2f%2forders%2f42"))]
+        )
+        .unwrap(),
+        Some(4)
+    );
+}

@@ -112,6 +112,8 @@ pub struct Sites {
     pub mouse_detail: Option<Span>,
     /// First button receiving an ordered snapshot of row keys.
     pub list_action: Option<Span>,
+    /// First keyed list selection binding.
+    pub list_selection: Option<Span>,
     /// First query of a split decision.
     pub split_read: Option<Span>,
     /// Literal file paths in share requests, once per authored entry.
@@ -442,6 +444,7 @@ impl Sites {
             grid_reorder: Default::default(),
             mouse_detail: None,
             list_action: None,
+            list_selection: None,
             split_read: None,
             share_paths: Default::default(),
             atoms: None,

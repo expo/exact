@@ -59,6 +59,9 @@ impl SourceMap {
                 Plan::SPLIT_REMEDY.into(),
             ));
         }
+        if let Some(span) = sites.list_selection.filter(|_| target != "macos") {
+            errors.push(crate::module_targets::list_selection_refusal(target, span));
+        }
         if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
             errors.push(refusal(
                 "lower-attr-tag", span,
@@ -71,18 +74,8 @@ impl SourceMap {
         {
             errors.push(error);
         }
-        let resolve = |errors: Vec<CompileError>| {
-            if errors.is_empty() {
-                Ok(())
-            } else {
-                Err(errors
-                    .into_iter()
-                    .map(|e| self.sources.resolve(e))
-                    .collect())
-            }
-        };
         if target == "web" {
-            return resolve(errors);
+            return self.resolve_refusals(errors);
         }
         if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
             let message = format!(
@@ -205,7 +198,18 @@ impl SourceMap {
                 }
             }
         }
-        resolve(errors)
+        self.resolve_refusals(errors)
+    }
+
+    fn resolve_refusals(&self, errors: Vec<CompileError>) -> Result<(), Vec<CompileError>> {
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors
+                .into_iter()
+                .map(|e| self.sources.resolve(e))
+                .collect())
+        }
     }
 
     /// Resolve a host style key that already names the node that rejected it.

@@ -983,6 +983,7 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
         assert_eq!(has("InputEditTextStub.kt"), !input);
         let scrollable = [scroll, list, overflow, snap].contains(&body);
         for (name, selected) in [
+            ("TapPositions", false),
             ("ScrollSnap", body == snap),
             ("WheelScroll", scrollable),
             ("SceneOverflow", scrollable),
@@ -1291,6 +1292,22 @@ fn image_sizing_can_become_automatic() {
                 .contains(&"--cfg=exact_android_image_sizes"),
             "{style}"
         );
+    }
+}
+
+#[test]
+fn only_a_select_ships_its_menu() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let select = r#"select aria-label="Size":
+      option "Small" value="s""#;
+    for (body, opens) in [(r#"text "Hello""#, false), (select, true)] {
+        let sources = Features::for_plan(&hello_plan(dir.path(), body))
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("SelectMenuStub.kt"), !opens);
+        assert_eq!(has("pickers/SelectMenu.kt"), opens);
     }
 }
 
