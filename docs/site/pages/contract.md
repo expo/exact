@@ -66,14 +66,14 @@ mkdir -p target/site
 
 Cargo puts the program in `target/debug/exact`. The option `-p exact-cli` selects the package, `--bin exact` selects the program and `--locked` keeps the dependency versions in `Cargo.lock`. For `mkdir`, `-p` creates any missing folders and leaves existing ones in place.
 
-Next, build the web pages. If you've already built this example, choose a new output name such as `counter2`. Use that name for the output folder, the JSON file and the folder you serve.
+Next, build the web pages. To build them again after an edit, run the same command.
 
 ```sh
 target/debug/exact --static-web build apps/web-fixture/counter --out target/site/counter --json > target/site/counter.json
 ```
 
 - `--static-web build` turns the app in `apps/web-fixture/counter` into files a browser can load.
-- `--out target/site/counter` names a new folder for those files.
+- `--out target/site/counter` names the folder for those files.
 - `--json` prints a build report. The shell's `>` saves it as `target/site/counter.json` beside the folder.
 
 Start the local server.
