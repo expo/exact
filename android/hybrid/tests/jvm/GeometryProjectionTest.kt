@@ -539,21 +539,39 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
         occScene.coveredByLaterSibling(2, 0f, 0f, 100f, 100f, strictOpaqueUnrounded = true, requirePointerOpaque = true),
         "fully opaque unrounded pointer-auto overlay hides covered native view",
     )
-    val fade = GestureController.TransformState()
-    for (target in listOf(1f, 0f)) {
-        cover.opacity = target
-        for (alpha in listOf(0f, 0.5f, 0.995f, 1f)) {
-            fade.opacityOverride = alpha
+    val panel = occScene.nodes[1]!!
+    occScene.nodes[2]!!.kind = KIND_VIDEO
+    fun checkCover(node: SceneNode, alpha: Float, phase: String, plain: Boolean, strict: Boolean = plain) {
+        val fade = GestureController.TransformState().apply { opacityOverride = alpha }
+        for (cache in listOf(null, OcclusionSyncCache())) {
+            val label = "$phase at $alpha toward ${node.opacity}, cached=${cache != null}"
             fun covered(strict: Boolean, ax: Boolean = false) = occScene.coveredByLaterSibling(
-                2, 0f, 0f, 100f, 100f, { if (it == cover.id) fade else null },
-                forAccessibility = ax, strictOpaqueUnrounded = strict, cache = if (strict) OcclusionSyncCache() else null,
+                2, 0f, 0f, 100f, 100f, { if (it == node.id) fade else null },
+                forAccessibility = ax, strictOpaqueUnrounded = strict, cache = cache,
             )
-            requireHybridEquals(target == 1f, covered(false, true), "accessibility at $alpha toward $target")
-            requireHybridEquals(alpha == 1f, covered(false), "field or video at $alpha toward $target")
-            requireHybridEquals(alpha == 1f, covered(true), "native view at $alpha toward $target")
+            requireHybridEquals(plain, covered(false), "plain $label")
+            requireHybridEquals(strict, covered(true), "strict $label")
+            if (node === cover) requireHybridEquals(cover.opacity == 1f, covered(false, true), "accessibility $label")
         }
     }
-    cover.opacity = 1f
+    for (target in listOf(1f, 0f)) {
+        panel.opacity = target
+        checkCover(panel, 1f - target, "panel first frame", true)
+        checkCover(panel, 1f - target, "panel delay", true)
+        checkCover(panel, 0.5f, "panel midpoint", true)
+        checkCover(panel, target, "panel end", target > 0f)
+        checkCover(panel, Float.NaN, "panel settled", target > 0f)
+        panel.opacity = 1f
+        cover.opacity = target
+        for (alpha in listOf(0f, 0.5f, 0.995f, 1f)) {
+            checkCover(cover, alpha, "sibling", alpha == 1f)
+        }
+        cover.opacity = 1f
+    }
+    panel.opacity = 0.5f
+    checkCover(panel, Float.NaN, "static panel", plain = false, strict = true)
+    panel.opacity = 1f
+    occScene.nodes[2]!!.kind = KIND_NATIVE_VIEW
     cover.textFlags = 32 // pointer-events: none
     requireHybridEquals(
         false,

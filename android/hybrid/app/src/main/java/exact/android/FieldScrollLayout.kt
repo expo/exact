@@ -227,6 +227,7 @@ internal open class FieldScrollLayout(context: Context) : ControlLayout(context)
         private val editor = path.first()
         // Capture the original pointer and screen sample before the sheet moves.
         val down = MotionEvent.obtain(event).apply {
+            if (GESTURE_TRANSFORMS) setLocation(x * edit.scaleX, y * edit.scaleY)
             offsetLocation((edit.left - canvas.left).toFloat(), (edit.top - canvas.top).toFloat())
         }
         var scrolling = false

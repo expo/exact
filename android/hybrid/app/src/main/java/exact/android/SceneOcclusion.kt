@@ -196,8 +196,11 @@ internal fun SceneState.coveredByLaterSiblingWithScanner(
         val cur = nodes[childId] ?: return false
         val gt = transformFor(childId)
         val curH = gt.heightOr(cur.shownHeight)
-        parentAlpha *= gt.occlusionAlpha(cur, forAccessibility)
-        if (parentAlpha <= 0f) return false
+        // A shared fade leaves siblings covering each other until the whole group is hidden.
+        if (gt == null || gt.opacityOverride.isNaN()) {
+            parentAlpha *= cur.opacity * (gt?.opacity ?: 1f)
+            if (parentAlpha <= 0f) return false
+        } else if (cur.opacity <= 0f && gt.opacityOverride <= 0f) return false
         parentMatrix.preTranslate(
             cur.shownX + (columnOf(childId)?.colX ?: 0f) + transforms.dx(cur) + (gt?.tx ?: 0f),
             cur.shownY + transforms.dy(cur) + (gt?.ty ?: 0f),
