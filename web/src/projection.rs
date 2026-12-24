@@ -1,6 +1,6 @@
 use crate::{
     control::submit,
-    control_emission::optional,
+    control_emission::{optional, pick},
     css_sheet::Hoist,
     diagnostic::{refusal, STATIC},
     events::Template,
@@ -75,6 +75,8 @@ pub(crate) struct Page {
     pub(crate) window_baked: bool,
     /// At least one published component or list row still needs its instance key.
     pub(crate) stamp_keys: bool,
+    /// The script takes over the elements of this document by their position under the root.
+    pub(crate) adopts: bool,
     pub viewport_reads: Option<Reads>,
     pub autofocus: bool,
     pub root_height: bool,
@@ -104,6 +106,17 @@ pub(crate) struct Page {
 }
 
 impl Page {
+    /// Writes a script that runs once. Adoption counts the children of the root, so the script
+    /// leaves it first.
+    pub(crate) fn run_once(&mut self, source: &str) {
+        self.html.push_str("<script>");
+        self.html.push_str(source);
+        self.html
+            .push_str(pick(self.adopts, "document.currentScript.remove();"));
+        self.html.push_str("</script>");
+        self.has_inline_script = true;
+    }
+
     fn region_site(&mut self, site: NodesId) {
         self.region_sites
             .entry(site)
@@ -406,10 +419,7 @@ pub(crate) fn project_plan<'p>(
     let tail = page.html.len();
     let slider = |rule: &String| rule.starts_with("input[data-exact-slider-fill=");
     if plan.facts.part_rules.borrow().iter().any(slider) {
-        page.html.push_str("<script>");
-        page.html.push_str(include_str!("slider.js"));
-        page.html.push_str("</script>");
-        page.has_inline_script = true;
+        page.run_once(include_str!("slider.js"));
     }
     // Route templates reuse the opening document's styles and tooltip handler.
     if live {
@@ -428,7 +438,7 @@ pub(crate) fn project_plan<'p>(
         crate::press_haptic::publish(&mut page);
     }
     if let Some(policy) = &plan.facts.shortcuts {
-        crate::shortcuts::publish(policy, &mut page, crate::events::modal_keys(plan));
+        crate::shortcuts::publish(policy, plan, &mut page);
     }
     page.close_root();
     crate::routes::requests::join_constant_launch(&mut page, context.census);
@@ -611,9 +621,10 @@ fn open(
         && node.node_type == NodeType::List
         && node.props.bool(PropId::Virtualized) == Some(true)
         && !crate::list_window::visit_list(plan, site);
-    let window = cold_mount
+    let window = (cold_mount || census.native && node.node_type == NodeType::List)
         .then(|| crate::list_window::pitch(plan, site))
-        .flatten();
+        .flatten()
+        .filter(|w| *live || w.complete(runner.collection(node.id)));
     if cold_mount
         && window.is_none()
         && !(*split && crate::routes::split::pane(plan, site.0 as usize))
@@ -917,7 +928,7 @@ fn open(
                 PropId::Min if stepped_range => {}
                 PropId::NativeViewModuleName | PropId::NativeViewProps if native_view.is_some() => {
                 }
-                PropId::ListRows if cold_mount => {}
+                PropId::ListRows if cold_mount || window.is_some() => {}
                 PropId::AccessibilityRole
                     if part.role.is_some()
                         || part.wrapper.is_some() && value.as_str() == Some("listitem") => {}
@@ -1268,7 +1279,7 @@ fn emit_checked(
     else {
         return Ok(());
     };
-    if let Some(window) = window {
+    if let Some(window) = window.filter(|_| context.live) {
         emit_window(node, page, context, collect_links, interactive, window)?;
         page.html.push_str(&close);
         return Ok(());
@@ -1288,7 +1299,11 @@ fn emit_checked(
             saw_legend |= exempt;
             page.disabled_fieldset = outer || !exempt;
         }
+        // A complete static list needs item roles, but no rail or script to place its rows.
+        page.html
+            .push_if(window.is_some(), "<div role=\"listitem\">");
         emit(child, index, page, context, collect_links, interactive);
+        page.html.push_if(window.is_some(), "</div>");
     }
     page.disabled_fieldset = outer;
     if let Some(len) = saved_preloads {
@@ -1324,7 +1339,7 @@ fn emit_window(
         total as f64 * window.pitch
     ));
     let mut occurrences = BTreeMap::new();
-    let limit = window.cold_count(total);
+    let limit = window.cold_count(collection);
     for row in collection.rows.iter().take_while(|row| row.index < limit) {
         page.window_baked = true;
         let index = row.index;
