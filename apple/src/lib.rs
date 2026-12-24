@@ -54,6 +54,12 @@ mod revision;
 ))]
 mod settings;
 mod snapshot;
+#[cfg(all(
+    target_vendor = "apple",
+    not(exact_core_product),
+    any(test, not(feature = "captured-archive"))
+))]
+mod watch_state;
 #[cfg(not(exact_core_no_std))]
 pub mod window;
 pub use exact_core_plan::NativeBand;
@@ -444,13 +450,7 @@ impl<E: Engine> SessionState<E> {
     }
 
     #[doc(hidden)]
-    pub fn dismiss_modal(&mut self, modal_root_visit: u64, count: u32) -> bool {
-        #[cfg(not(exact_core_product))]
-        if count > 1 {
-            return (0..count).all(|_| self.post(Event::Back));
-        }
-        #[cfg(exact_core_product)]
-        let _ = count;
+    pub fn dismiss_modal(&mut self, modal_root_visit: u64, _count: u32) -> bool {
         self.post(Event::DismissModal { modal_root_visit })
     }
 

@@ -16,6 +16,7 @@ pub(crate) struct Features {
     stub_inputs: bool,
     field_length: bool,
     field_scheme: bool,
+    caret: bool,
     keyboard: bool,
     tap_positions: bool,
     images: bool,
@@ -63,8 +64,13 @@ impl Features {
             tier2 || images || material.is_some() || link::plan_uses_android_typography(plan);
         let keyboard = crate::uses_ime(plan);
         let scheme = link::plan_uses_color_scheme(plan);
-        let admission = scheme || link::plan_uses_accent_color(plan);
+        let caret = link::binds_style(plan, &[exact_core_plan::vocab::StyleId::CaretColor]);
+        let admission = caret || scheme || link::plan_uses_accent_color(plan);
         let mut flags = vec!["--cfg=exact_android_canvas", "--cfg=exact_native"];
+        flags.extend(
+            plan.takes_mouse_record()
+                .then_some("--cfg=exact_press_detail"),
+        );
         flags.extend((!colours).then_some("--cfg=exact_no_scene_colours"));
         flags.extend(typography.then_some("--cfg=exact_typography"));
         flags.extend(decoration.then_some("--cfg=exact_text_decoration"));
@@ -72,11 +78,13 @@ impl Features {
         flags.extend(images.then_some("--cfg=exact_canvas_images"));
         flags.extend(image_sizes.then_some("--cfg=exact_android_image_sizes"));
         flags.extend(admission.then_some("--cfg=exact_scene_admission"));
+        flags.extend(caret.then_some("--cfg=exact_caret_color"));
         Self {
             stub_inputs: !crate::uses_single_line_inputs(plan),
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
             keyboard,
             field_scheme: scheme && keyboard,
+            caret,
             tap_positions: plan.uses_tap_positions(),
             images,
             image_sizes,
@@ -118,6 +126,10 @@ impl Features {
 
     pub(crate) fn kotlin_sources(&self, src: &Path, dir: &Path) -> Result<Vec<PathBuf>> {
         let mut sources = kotlin_files(src)?;
+        if self.link_flags.contains(&"--cfg=exact_press_detail") {
+            sources.retain(|p| !p.ends_with("PressDetailStub.kt"));
+            sources.push(src.join("press/PressDetail.kt"));
+        }
         if self.stub_inputs {
             sources.retain(|p| !p.ends_with("InputEditText.kt"));
             sources.push(src.join("fields/InputEditTextStub.kt"));
@@ -152,6 +164,7 @@ impl Features {
             (self.tap_positions, "gestures", "TapPositions"),
             (self.field_length, "fields", "FieldLength"),
             (self.field_scheme, "fields", "FieldScheme"),
+            (self.caret, "fields", "Caret"),
         ] {
             if selected {
                 let stub = format!("{name}Stub.kt");
