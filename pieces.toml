@@ -112,6 +112,7 @@ grow = [
   [400, "LLP 1210.000 auto-emitting SDUI web publisher, strict CSP style hoisting/CSSOM, and live chart/remote DOM projection"],
   [100, "LLP 1210.000 opt-in exact-sdui/surface-host auto-hydrating Web runtime"],
   [60, "Reconcile web ceiling after merging main and extracting surface attribute helper from resource.rs (LLP 1210.000)."],
+  [-1519, "web/sdui owns the browser host for server-driven screens, its JavaScript emitter and the stream and webview tests."],
   [882, "Add @container + ResizeObserver Web splits with zero-CLS cold SSR and opt-in minPane/maxPane resizing, link target/window rel=noopener parity, and first-class --embed ES-module builder (LLP 1212.002 D2-D4)."],
   [1, "Add EventKind::Longpress disposition arm in web/src/events.rs (LLP 1215.003)."],
   [1146, "Split routed apps that send data, or read data their route addresses, into content-addressed route modules behind an inline boot and import-map integrity: the runtime module publishes the code every route repeats once, each route's module carries every branch of the view only it selects by name, a deferred visit yields to a later one, and held presses keep their order with edits (LLP 1191 D2.3)."],
@@ -455,6 +456,13 @@ grow = [
 path = "web/motion"
 exception = "copied"
 reason = "Relocated from host/web-js/motion (LLP 1241 D4); held to its ABI and parity checks in copied/web.toml."
+
+[[piece]]
+path = "web/sdui"
+check = "cargo test -p exact-web-sdui"
+seeded = "cargo test -p exact-web-sdui --lib seeded_"
+interface = "web/sdui/src/lib.rs"
+ceiling = 1519
 
 [[piece]]
 path = "cli"
