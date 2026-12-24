@@ -117,8 +117,8 @@ verbs = 56 # Inspect and prune native build products (LLP 1172.008.002).
 # +1657 documents offline key generation and signing (LLP 1172.014 E5).
 # +19 lists the module inspection refusal (LLP 1172.008.003 D6).
 # Native cache management and build tracing guidance (LLP 1172.008.002).
-# +41 covers compiler ids in explain.
-help_bytes = 50820
+# +71 covers compiler ids in explain and speech-synthesis in module.
+help_bytes = 50850
 
 [[flag]]
 name = "json"

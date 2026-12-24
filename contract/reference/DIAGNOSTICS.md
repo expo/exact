@@ -2,7 +2,7 @@
 
 For a [`check.finding`](../../diag/REFERENCE.md#check.finding) message such as `[type-unknown-name] unknown name`, look up the ID in brackets, or run `exact explain type-unknown-name` to read its entry in the terminal. In the output of `contract build app.contract --json`, look for the `id` field. If `exact check` reports the ID directly, as it does for `analyze-read-after-assign`, see the [diagnostic reference](../../diag/REFERENCE.md#compiler).
 
-This reference is generated from `contract/corpus/rejects.txt`, `contract/corpus/warnings.txt` and the compiler's source. An entry with an example shows the first program for that ID and the report from compiling it or baking its first frame. The report includes the line and column when available. An entry without an example lists the messages the compiler gives for that ID, with `…` in place of each value.
+This reference is generated from `contract/corpus/rejects.txt`, `contract/corpus/warnings.txt` and the compiler's source. An entry with an example shows the first program for that ID and the report from compiling it or baking its first frame. The report includes the line and column when available. An entry without an example lists the messages this generator reads from the compiler's source, with `…` in place of each value; the list may be incomplete, and some entries list none.
 
 Choose a section by ID prefix.
 
@@ -956,6 +956,10 @@ component A:
 ### `syntax-migrate-press`
 
 ```text
+cannot migrate `…`: it was a factor over the node's own `scale`, and `:active`'s `scale` is the scale held, but a node in any file may name the style `…` over a `scale` of its own, which this file does not show; write `:active` with the held scale by hand (the resting scale times the factor)
+cannot migrate `…`: it was a factor over the node's own `scale`, and `:active`'s `scale` is the scale held, but the factor is computed over a resting `scale` of …; write `:active` with the held scale by hand (the resting scale times the factor)
+cannot migrate `…`: it was a factor over the node's own `scale`, and `:active`'s `scale` is the scale held, but the node rests at a `scale` of 0; write `:active` with the held scale by hand (the resting scale times the factor)
+cannot migrate `…`: it was a factor over the node's own `scale`, and `:active`'s `scale` is the scale held, but the scale it held, … times …, is not a positive number; write `:active` with the held scale by hand (the resting scale times the factor)
 cannot migrate `…`: it was a factor over the node's own `scale`, and `:active`'s `scale` is the scale held, but …; write `:active` with the held scale by hand (the resting scale times the factor)
 cannot move `…`: …
 cannot rename `…` in `:active`: its name is not where the parser put it
@@ -1515,6 +1519,7 @@ component Group:
 ### `syntax-source-line`
 
 ```text
+Keep only one `refusal` default on an `api`.
 a `source`'s line is a key and its words in quotes (`url "https://…"`, `header "Accept" "text/csv"`), found …
 expected a quoted path after `…`
 unexpected … in `api` header
@@ -2660,7 +2665,9 @@ component A:
 
 ### `type-game-message`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+```text
+sendGameMessage needs a literal canvas name, a literal nonempty topic and a payload, with an optional string request ID
+```
 
 ### `type-geometry-outside-action`
 
@@ -3522,7 +3529,7 @@ preview "Bad":
 
 ### `type-projection-fallback`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `type-prop`
 
@@ -4826,7 +4833,7 @@ type Todo = {
 
 ### `analyze-property-read`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `analyze-resource-clock`
 
@@ -4953,7 +4960,10 @@ component A:
 
 ### `analyze-shortcut-keys-stale`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+```text
+.shells/keys.json is older than …: it names the keys of the game's last GPU build; a web or native build rewrites it
+no .shells/keys.json, so button shortcuts are not checked against the game's `Actions`; a web or native build writes it
+```
 
 ### `analyze-shortcut-meta-only`
 
@@ -4975,11 +4985,13 @@ The compiler writes this message for each program, so there is no fixed text to 
 
 ### `analyze-surface-arguments`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `analyze-surface-declaration`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+```text
+expected surface names mapped to argument declarations with a `name` string
+```
 
 ### `analyze-task-delay-clock`
 
@@ -5458,7 +5470,9 @@ component D:
 ### `route-split-empty`
 
 ```text
-split route `…`
+`empty=` component `…` on split route `…` must be a pure view with no required props, resources, or mutations
+`empty=` on split route `…` must name a component
+`empty=` on split route `…` names unknown component `…`
 ```
 
 ### `route-split-field`
@@ -5518,7 +5532,7 @@ component Child:
 
 ### `route-split-target`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `route-split-width`
 
@@ -5685,6 +5699,12 @@ component App:
 
 ```text
 alertdialog `dialog` `…` cannot take `closedby="…"`: …
+alertdialog `…` cannot be presented as a native confirmation: a `…` row is not text, an action or the cancel; a modal you lay out yourself is a sheet, a route with `navigationPresentation="modal"` (docs/recipes/navigation-stack.md). Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
+alertdialog `…` cannot be presented as a native confirmation: a cancel inside `for` can repeat, and there is at most one. Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
+alertdialog `…` cannot be presented as a native confirmation: a second cancel; there is at most one. Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
+alertdialog `…` cannot be presented as a native confirmation: a text field belongs to the alert's shape, a prompt: with it one cancel and at most three buttons in all, none under `for`. Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
+alertdialog `…` cannot be presented as a native confirmation: this `button` has no `press` and does not hide it, so it is neither an action nor the cancel. Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
+alertdialog `…` cannot be presented as a native confirmation: this action's `press` does not also hide it (…). Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
 alertdialog `…` cannot be presented as a native confirmation: …. Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
 alertdialog `…` has no action: give it a `button` with `press` and …, or make it an alert that tells, with explanatory `text` and its one closing `button`
 alertdialog has a second text field; a prompt asks one thing (one `input`, or one on each arm of an `if` or `match`)
@@ -5762,7 +5782,11 @@ a `…` on the slot's chain in `…`: …, and the slot's fill would not show
 
 ### `lower-anatomy-slot-placement`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+```text
+`children` in `…` is …: a library component places its slot unconditionally
+`…` declares `slot` and places no `children`: a library component places its slot once
+`…` places `children` again (the first at line …): a library component places its slot once
+```
 
 ### `lower-animation-longhand`
 
@@ -6094,11 +6118,11 @@ component P:
 
 ### `lower-class-limit`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `lower-class-name`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `lower-collection-argument`
 
@@ -6129,7 +6153,7 @@ virtualized lists nest one level deep: this list is inside a virtualized list th
 
 ### `lower-collection-envelope`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `lower-collection-estimate`
 
@@ -6228,7 +6252,7 @@ use a query parameter name of 1 to 256 bytes without whitespace, control charact
 
 ### `lower-collection-plan`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `lower-collection-pointer`
 
@@ -7076,6 +7100,8 @@ the image source "…" is neither a symbol nor a file, so nothing is drawn where
 ### `lower-image-svg`
 
 ```text
+image source `…` on native hosts: the SVG parser refuses this file: …. To fix it, correct the SVG or use a raster image
+image source `…` on native hosts: …. To fix it, rewrite the named construct as static SVG shapes or use a raster image; use inline SVG for animation
 image source `…` on native hosts: …. To fix it, …
 ```
 
@@ -7117,7 +7143,7 @@ component T:
 
 ### `lower-invalid-plan`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `lower-invoker-tag`
 
@@ -7226,18 +7252,35 @@ component App:
 ### `lower-library-control`
 
 ```text
+a `…` drawn as `role="…"`, which lowering draws as a bare box here: a control's role is the native control's (`input`, `textarea`, `select`, `progress`, a native `button`), which the platform draws in library component `…`
+a `…` drawn as `role="…"`: a control's role is the native control's (`input`, `textarea`, `select`, `progress`, a native `button`), which the platform draws in library component `…`
+a `…` drawn as `role="…"`…: a control's role is the native control's (`input`, `textarea`, `select`, `progress`, a native `button`), which the platform draws in library component `…`
+a `…` without `aria-label` or `aria-labelledby` in library component `…`
+a `…` without `aria-label`, `aria-labelledby` or `placeholder` in library component `…`
+a `…` without `checked` in library component `…`
+a `…` without `max` (it shows progress, `value` of `max`) in library component `…`
+a `…` without `value` in library component `…`
+a `…` without `…` in library component `…`
+a `…` without its `option`s in library component `…`
+a `…` without … in library component `…`
 … in library component `…`
+… whose look says a state it doesn't say aloud: its look reads `…`, so say it through `aria-selected`, `aria-pressed`, `aria-current`, `aria-checked` or `aria-expanded` from `…`, or a label that reads it in library component `…`
+… without a name: write `aria-label` (or `aria-labelledby`), or give it a text, which assistive technology reads as the control it stands in for in library component `…`
 ```
 
 ### `lower-library-literal`
 
 ```text
+`…="…"`… in library component `…` is a literal: a library's spacing, corners and colours are its knobs, a param, a token, a role or a base name (`0` and `0px` excepted)
+param `…`'s default `…` in library component `…` is a literal: a library's spacing, corners and colours are its knobs, a param, a token, a role or a base name (`0` and `0px` excepted)
 … in library component `…` is a literal: a library's spacing, corners and colours are its knobs, a param, a token, a role or a base name (`0` and `0px` excepted)
 ```
 
 ### `lower-library-platform`
 
 ```text
+`displayMode` of `exactViewport` in `…` reads the host a library runs on: a library never forks per OS; read dimensions, media preferences, page facts or capabilities instead
+the resource `…` of `…` in `…` reads the host a library runs on: a library never forks per OS; read dimensions, media preferences, page facts or capabilities instead
 … in `…` reads the host a library runs on: a library never forks per OS; read dimensions, media preferences, page facts or capabilities instead
 ```
 
@@ -7587,7 +7630,7 @@ component A:
 
 ### `lower-operand-limit`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `lower-option-parent`
 
@@ -7859,7 +7902,7 @@ component A:
 ### `lower-resource-keep-method`
 
 ```text
-its source `…` uses `…` without a read-only GraphQL query document; `keep` is only for read-only requests (`GET` or query-only GraphQL `POST`). Remove `keep`
+`…` cannot say `keep`: its source `…` uses `…` without a read-only GraphQL query document; `keep` is only for read-only requests (`GET` or query-only GraphQL `POST`). Remove `keep`
 ```
 
 ### `lower-resource-keep-secret`
@@ -8193,7 +8236,7 @@ component App:
 
 ### `lower-selection`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `lower-share-picture`
 
@@ -8253,6 +8296,7 @@ sound source `…` must be under the app's `assets/` directory
 
 ```text
 sound asset root `…` is unreadable: …
+sound source `…` is unreadable: it resolves outside the app directory
 sound source `…` is unreadable: …
 ```
 
@@ -8456,6 +8500,7 @@ an `svg` or `g` holds SVG elements (svg, g, path, polyline, polygon, circle, ell
 ### `lower-svg-length`
 
 ```text
+`…()` on SVG `…` is refused: use user units (unitless), px, in, cm, mm, pt, pc or %, with no space before the unit
 `…` on SVG `…` is refused: use user units (unitless), px, in, cm, mm, pt, pc or %, with no space before the unit
 ```
 
@@ -8913,7 +8958,7 @@ app.json declares no entry `…`. Choose a declared entry from … or add it to 
 
 ### `contract-build-stdin`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `contract-build-usage`
 
@@ -8966,13 +9011,14 @@ component A:
 ### `contract-members-owner`
 
 ```text
-no `members "…"` line in `…` lists this file, so its members belong to no component: list it in the component's body
+… has no `members …` block: a members file declares the component's members under one
+… holds members of `…`, but `…` lists it: its block is `members …`
 ```
 
 ### `contract-members-twice`
 
 ```text
-no `members "…"` line in `…` lists this file, so its members belong to no component: list it in the component's body
+… is already listed by the `members` line on line … of …: a members file belongs to one component, listed once
 ```
 
 ### `contract-members-unlisted`
@@ -9057,15 +9103,17 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 
 ### `contract-module-published-value-unsupported`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+```text
+`…` declares `…` under `…`, which is not admitted from Contract in this slice. Remove this import.
+```
 
 ### `contract-module-requirement-unsupported`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `contract-module-shape-name`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `contract-module-state`
 
@@ -9076,7 +9124,9 @@ The compiler writes this message for each program, so there is no fixed text to 
 
 ### `contract-module-stream-unsupported`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+```text
+`…` declares `…` under `…`, which is not admitted from Contract in this slice. Remove this import.
+```
 
 ### `contract-module-surface`
 
@@ -9091,6 +9141,7 @@ Android cannot load `exact:http`. Use a Contract HTTP source instead.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
 Remove `…` for `…` or choose a supported target. …
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
+`…` does not support the `…` slice on `…`. …
 `…` is not supported on `…`: …
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` from `launch` in app.json for iOS.
@@ -9098,7 +9149,9 @@ iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` 
 
 ### `contract-module-view-unsupported`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+```text
+`…` declares `…` under `…`, which is not admitted from Contract in this slice. Remove this import.
+```
 
 ### `contract-module-with`
 
@@ -9121,11 +9174,13 @@ component A:
 
 ### `contract-output-write`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `contract-package-unnamed`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+```text
+the package `…` is outside the app and its `package.json` has no `name`: a package outside the app needs a name in its package.json
+```
 
 ### `contract-sequence-body`
 
@@ -9210,7 +9265,13 @@ component A:
 
 ### `contract-ts-driver`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+```text
+invalid TypeScript driver refusal
+invalid TypeScript driver result: expected bundle and manifest
+invalid TypeScript driver result: unexpected extra payload
+invalid TypeScript driver result: …
+missing TypeScript source map; rebuild ts-tools or set EXACT_TS_TOOLS_DIR to a directory with a matching bin/exact-ts-build
+```
 
 ### `contract-ts-imports-disabled`
 
@@ -9220,7 +9281,7 @@ The compiler writes this message for each program, so there is no fixed text to 
 
 ### `contract-ts-public-env`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `contract-ts-tools-missing`
 
@@ -9230,7 +9291,7 @@ TypeScript native driver unavailable; set `EXACT_TS_TOOLS_DIR` to the directory 
 
 ### `contract-types`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `contract-typescript-unsupported`
 
@@ -9241,7 +9302,7 @@ The … entry does not support TypeScript data modules. Build the main app witho
 
 ### `contract-unreadable`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `contract-use-builtin`
 
@@ -9270,8 +9331,17 @@ The installed clipboard declaration has no `writeText` operation. Restore the SD
 `…` selects both a pinned module and a view interface; use a single workspace declaration for the operations and view.
 cannot verify `…`'s compiled declaration for `…`; rebuild from source
 cannot verify `…`'s compiled declaration; rebuild from source
+cannot verify `…`'s compiled declaration; restore it or rebuild from source
+cannot verify `…`'s compiled event `…`; restore its declaration or rebuild from source
+cannot verify `…`'s compiled web provider `…`…; restore it or rebuild from source
+cannot verify compiled package admission: the sidecar belongs to different plan bytes; rebuild from source
+cannot verify compiled package admission: the sidecar has entry role `…`, expected `…`; rebuild from source
+cannot verify compiled package admission: the sidecar is missing; rebuild from source
+cannot verify compiled package admission: the source root or an importer directory is not portable; rebuild from source
+cannot verify compiled package admission: this plan uses an obsolete package record in its runtime bytes; rebuild from source
 cannot verify compiled package admission: …; rebuild from source
 cannot verify the compiled provider of `…` event `…`; rebuild from source
+saved entry `…` is no longer declared; rebuild the bake
 ```
 
 ### `contract-use-duplicate`
@@ -9348,7 +9418,7 @@ standard module `…` is not available in this tree; remove its import and uses 
 
 ### `contract-use-unreadable`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `contract-use-unresolved`
 
@@ -9403,19 +9473,21 @@ Invalid default for `…` prop `…`
 
 ### `bake-binding-trap`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `bake-delivery-field`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `bake-implementation-missing`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `bake-implementation-unbound`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+```text
+bake-implementation-unbound: import `…` from `…` covers …, but `…` binds `…`; bind `…` in app.json or remove the import
+```
 
 ### `bake-layout`
 
@@ -9489,7 +9561,7 @@ component App:
 
 ### `bake-runner`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `bake-scheme-twice`
 
@@ -9505,11 +9577,15 @@ the image scheme `…:` is declared by … and by …: a scheme is one package's
 
 ### `bake-share-target`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `bake-surface-record`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+```text
+resource `…`: surface `…` is not used by a canvas
+resource `…`: … must be `as shape` a record
+resource `…`: … takes exactly one string-literal surface name
+```
 
 ### `bake-transport-field`
 
@@ -9530,11 +9606,11 @@ component A:
 
 ### `bake-undeclared-data`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `bake-undeclared-hatch`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `bake-unknown-module`
 
@@ -9600,11 +9676,19 @@ the plan names app …, but app.json names …
 
 ### `app-manifest`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+```text
+/dataActor: Declare `…` as an app source in Contract and export it from app.ts.
+/dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
+/dataActor: `…` needs a foreground session. Use a separate background handler.
+web_routes.transition requires the web publisher. Remove it from this target's app.json.
+```
 
 ### `grant-device-missing`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+```text
+… needs `… …`'s purpose, and strings/….json has no "…": add `…`, the text the person is shown when asked (the build refuses the grant without it)
+… … unless the app grants `…`, and no file of the app's data module names it: add `…` to ……
+```
 
 ### `grant-missing`
 
@@ -9673,6 +9757,7 @@ saved plan names app `…` but the selected manifest names `…`; select its app
 
 ```text
 Set `…` for `…` to a nonempty string.
+Set packages["…"]["…"]["…"] to ….
 ```
 
 ### `manifest-duplicate`
@@ -9734,7 +9819,10 @@ Write a value of type ….
 
 ### `manifest-unknown-key`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+```text
+Remove unknown key `…`.
+Replace unknown key `…` with `…` or remove it.
+```
 
 ### `manifest-unreadable`
 
@@ -9756,7 +9844,9 @@ Choose one of … instead of ….
 Remove the excess object members.
 Set `…` to a ….
 Use a number within the manifest schema's range.
+Use a value allowed by the manifest schema.
 Use at most … array entries.
+Use ….
 Write a longer string.
 Write a string matching …. …
 Write a value of type ….
@@ -9809,7 +9899,7 @@ a second table for `…`
 
 ### `strings-message`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `strings-placeholder`
 
@@ -9819,7 +9909,7 @@ The compiler writes this message for each program, so there is no fixed text to 
 
 ### `strings-table`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `strings-unknown-key`
 
@@ -9829,7 +9919,7 @@ The compiler writes this message for each program, so there is no fixed text to 
 
 ### `strings-unreadable`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ## Hosts and targets
 
@@ -9898,7 +9988,7 @@ Rebuild the plan for … to read exactPage().platform
 ### `share-file-target`
 
 ```text
-`…` cannot draw SVG `…`. Remove the inline filter and its references or target web.
+`…` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
 ```
 
 ### `style-undrawn`
@@ -9915,7 +10005,7 @@ Rebuild the plan for … to read exactPage().platform
 
 ### `target-account-unsupported`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `target-secret-header`
 
@@ -9928,6 +10018,7 @@ The web host cannot fill this app's source secret header with the kept secret `�
 
 ```text
 The compiler cannot bound the instances of … from this input (…).
+The upper bound for instances of … exceeds the compiler's counting range.
 ```
 
 ### `warn-open-window-activation`
@@ -9947,7 +10038,7 @@ saved entry `…` carries baked answers from an account-scoped source; rebuild t
 ### `forma-axes`
 
 ```text
-a token or param has at most … `when` lines; this one has …
+a design has at most … axes; this one has …
 …: … axes in `themes`: at most …
 ```
 
@@ -9982,11 +10073,11 @@ a second `…` block: a design has one of each
 
 ### `forma-component`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `forma-contract-edit`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `forma-contrast`
 
@@ -10024,10 +10115,6 @@ a colour dial has no range
 a … dial has a closed range: `in low..high`
 ```
 
-### `forma-dtcg`
-
-The compiler writes this message for each program, so there is no fixed text to show here.
-
 ### `forma-duplicate`
 
 ```text
@@ -10057,7 +10144,12 @@ a second dial `…`
 
 ### `forma-export-import`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+```text
+pull first: the baseline's axes or contexts are not the design's
+the baseline is no Forma export
+the baseline: …
+the design's export: …
+```
 
 ### `forma-fmt`
 
@@ -10124,6 +10216,10 @@ the source has … values but … were mapped and … reported: an importer drop
 
 ```text
 a prefix is at most 128 characters
+a prefix is at most … characters
+the resolved theme has no `dark` object
+the resolved theme has no `light` object
+the resolved theme has no `…` object
 ```
 
 ### `forma-import-tuples`
@@ -10439,7 +10535,10 @@ a chain of tokens naming one another, with the functions their values nest, is a
 
 ### `forma-resolve-batch`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+```text
+forma-resolve-batch: one resolve answers at most … MiB; ask for fewer tokens at once
+forma-resolve-batch: one resolve names at most … tokens, not …
+```
 
 ### `forma-role-axis`
 
@@ -10551,7 +10650,7 @@ component App:
 
 ### `forma-unreachable`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `forma-unreadable`
 
@@ -10844,17 +10943,17 @@ activity … preview: …
 
 ### `snapshot-app`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `snapshot-border`
 
 ```text
-use one border for all four sides, with one width, one colour and a solid, dashed, dotted or none style
+`…`: use one border for all four sides, with one width, one colour and a solid, dashed, dotted or none style
 ```
 
 ### `snapshot-class`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `snapshot-clock`
 
@@ -10865,12 +10964,22 @@ a snapshot cannot read the clock; pass an instant from refresh to `time datetime
 ### `snapshot-color`
 
 ```text
-use an sRGB colour, a system colour role or a named colour asset
+`…`: use an sRGB colour, a system colour role or a named colour asset
 ```
 
 ### `snapshot-configuration`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+```text
+`…` is declared with another shape in `…`; every component reads the configuration through one shape
+`…` needs its shape: `inject` with `…: <shape>`, one field per configuration parameter
+`…` takes a shape declared with one field per configuration parameter: …
+`…`: `…` has no field `…`; its fields must be the configuration's parameters: …
+`…`: `…` must have exactly the configuration's parameters as fields: …
+`…`: declare `….…` as `string` or `enum<…>`, the parameter's values
+entry …: `…` reads a configuration the widget does not declare; add `configuration` to its app.json entry or remove the inject
+entry …: a Live Activity has no configuration; remove the `…` inject
+entry …: its `configuration` is read by no component; inject `…: <shape>` in `…` (or one it uses) or remove the configuration
+```
 
 ### `snapshot-effect`
 
@@ -10882,18 +10991,25 @@ a snapshot render is read-only; move mutations, sequences and persisted writes i
 
 ```text
 activity …: declare component `…` in app.contract
+entry … preview: …
+entry …: `…` props must match every field and type of `…`; edit the component props or manifest shape
+entry …: declare props shape `…` in app.contract
+entry …: …; name its component in app.contract
+invalid configuration: …
+invalid refresh signature: …
+invalid snapshot plan: …
 ```
 
 ### `snapshot-gradient`
 
 ```text
-use a nonrepeating linear-gradient or radial-gradient in srgb or srgb-linear, with strictly increasing stops; use one stop unit when their order depends on the box
+`…`: use a nonrepeating linear-gradient or radial-gradient in srgb or srgb-linear, with strictly increasing stops; use one stop unit when their order depends on the box
 ```
 
 ### `snapshot-handler`
 
 ```text
-a snapshot handler cannot navigate or take input; make it a `link href=…` (button and toggle intents are stage 2)
+`…` on `…`: a snapshot handler cannot navigate or take input; make it a `link href=…` (button and toggle intents are stage 2)
 ```
 
 ### `snapshot-image-size`
@@ -10905,6 +11021,8 @@ author both width and height on the raster image, so the snapshot can decode a b
 ### `snapshot-inline`
 
 ```text
+widget … accessoryInline at … × …: preview evaluation failed: …; emit exactly one `text` or `time` leaf plus at most one optional image, using `snapshot_viewport` to keep other families' layout
+widget … accessoryInline at … × …: preview has … text/time leaves, … images and … other leaves; emit exactly one `text` or `time` leaf plus at most one optional image, using `snapshot_viewport` to keep other families' layout
 widget … accessoryInline at … × …: …; emit exactly one `text` or `time` leaf plus at most one optional image, using `snapshot_viewport` to keep other families' layout
 ```
 
@@ -10929,7 +11047,7 @@ make the live time its own text, so the widget can reserve its width
 ### `snapshot-interactive`
 
 ```text
-a snapshot has no live interaction or native hatch; remove this attribute and use a link to open the app
+`…` on `…`: a snapshot has no live interaction or native hatch; remove this attribute and use a link to open the app
 ```
 
 ### `snapshot-links`
@@ -10941,12 +11059,12 @@ keep at most one link when declaring a small or accessory family, or declare onl
 ### `snapshot-literal`
 
 ```text
-write a literal, or `cond ? A : B` of literals, so the bake can check each value
+`…`: write a literal, or `cond ? A : B` of literals, so the bake can check each value
 ```
 
 ### `snapshot-manifest`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `snapshot-native`
 
@@ -10957,7 +11075,7 @@ The compiler writes this message for each program, so there is no fixed text to 
 ### `snapshot-object-fit`
 
 ```text
-use object-fit: fill, contain, cover or scale-down; a widget draws a bounded thumbnail, never the image at its own scale
+`…`: use object-fit: fill, contain, cover or scale-down; a widget draws a bounded thumbnail, never the image at its own scale
 ```
 
 ### `snapshot-overflow`
@@ -10985,7 +11103,7 @@ unknown placement `…`; use lockScreen, compactLeading, compactTrailing, minima
 ### `snapshot-prop`
 
 ```text
-this prop requires a running host; remove it from the entry
+`…` on `…`: this prop requires a running host; remove it from the entry
 ```
 
 ### `snapshot-props-name`
@@ -10998,30 +11116,30 @@ rename the `…` router; the snapshot reader reserves that binding for entry dat
 ### `snapshot-radius`
 
 ```text
-a corner takes one radius, not `h / v`; a percentage (border-radius="50%") makes an elliptical corner on a box that is not square
-write a radius in px or %, without calc() or env()
+`…`: a corner takes one radius, not `h / v`; a percentage (border-radius="50%") makes an elliptical corner on a box that is not square
+`…`: write a radius in px or %, without calc() or env()
 ```
 
 ### `snapshot-refresh`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `snapshot-request`
 
 ```text
+`…` on `…`: render only supplied props; move this work into the refresh function and use an image
 `…` requests data during render; move it into the refresh function and pass its answer as props
 `…`: a snapshot declares no resource; write `inject` with `…: <shape>` and read the family's width and height from it
 a snapshot image cannot fetch; the refresh must download it into the app group, then use an `app:/` path, a bundle-relative path, or a `symbol:` source
-render only supplied props; move this work into the refresh function and use an image
 ```
 
 ### `snapshot-row`
 
 ```text
-remove color-scheme; the widget follows the system's colour scheme
-remove this row from the entry; the snapshot driver cannot draw it
-use display: none or a condition
-use document order to set the paint order
+`…`: remove color-scheme; the widget follows the system's colour scheme
+`…`: remove this row from the entry; the snapshot driver cannot draw it
+`…`: use display: none or a condition
+`…`: use document order to set the paint order
 ```
 
 ### `snapshot-tag`
@@ -11033,13 +11151,13 @@ use document order to set the paint order
 ### `snapshot-text-align`
 
 ```text
-use text-align: start, center or end
+`…`: use text-align: start, center or end
 ```
 
 ### `snapshot-text-overflow`
 
 ```text
-use line-clamp instead of text-overflow: ellipsis
+`…`: use line-clamp instead of text-overflow: ellipsis
 ```
 
 ### `snapshot-timer`
@@ -11051,15 +11169,22 @@ a snapshot has no timer or `every`; return dated entries from the refresh functi
 ### `snapshot-value`
 
 ```text
-a snapshot cannot scroll or stick; write static, relative or absolute as literal choices
-a snapshot cannot scroll; write visible, hidden or clip on both axes
+`…`: a snapshot cannot scroll or stick; write static, relative or absolute as literal choices
+`…`: a snapshot cannot scroll; write visible, hidden or clip on both axes
 ```
 
 ### `snapshot-viewport`
 
 ```text
+`snapshot_viewport.segments` needs a list of a declared rectangle record; declare `segments: Segment[]` and `type Segment = { x: number, y: number, width: number, height: number }`
+`snapshot_viewport.segments`: `….…` is `number` in the viewport fact; declare it `…: number`
+`snapshot_viewport.segments`: `…` has a field `…` the viewport fact does not supply; use only `x`, `y`, `width` and `height`
 `…` is declared with another shape in `…`; every component reads the family's size through one shape
+`…` needs a declared shape of the viewport's fields: declare `type … = { width: number, height: number }`
 `…` needs its shape: `inject` with `…: <shape>` of `width` and `height`
+`…` takes a shape of the viewport's fields (`width`, `height`, …), not `…`
+`…`: `….…` is `…` in the viewport fact; declare it `…: …`
+`…`: `…` has a field `…` the viewport fact does not supply; its fields are …
 ```
 
 ### `terminal-length`
@@ -11083,12 +11208,12 @@ a snapshot cannot scroll; write visible, hidden or clip on both axes
 ### `watch-calc`
 
 ```text
-the watch driver draws boxes at plain lengths; write points or a percentage, not calc() or env()
+`…` on `…`: the watch driver draws boxes at plain lengths; write points or a percentage, not calc() or env()
 ```
 
 ### `watch-class`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `watch-component`
 
@@ -11099,13 +11224,13 @@ app.json's watch.component is `…`, which is not the first component of …; ma
 ### `watch-handler`
 
 ```text
-the watch delivers press, input and the platform's Back; remove this handler from the watch entry
+`…` on `…`: the watch delivers press, input and the platform's Back; remove this handler from the watch entry
 ```
 
 ### `watch-hatch`
 
 ```text
-the watch has no native hatch; remove it from the watch entry
+`…` on `…`: the watch has no native hatch; remove it from the watch entry
 ```
 
 ### `watch-image`
@@ -11116,37 +11241,37 @@ the watch draws an image from the app: an `app:/` path, a bundle-relative path, 
 
 ### `watch-manifest`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `watch-prop`
 
 ```text
-the watch driver cannot offer a drag; remove it from the watch entry
-the watch driver does not draw this prop; remove it from the watch entry
+`…` on `…`: the watch driver cannot offer a drag; remove it from the watch entry
+`…` on `…`: the watch driver does not draw this prop; remove it from the watch entry
 ```
 
 ### `watch-row`
 
 ```text
-the watch driver cannot draw this row; remove it from the watch entry
+`…` on `…`: the watch driver cannot draw this row; remove it from the watch entry
 ```
 
 ### `watch-scroll-x`
 
 ```text
-the watch scrolls vertically only; write overflow-y, or overflow-x="hidden"
+`…` on `…`: the watch scrolls vertically only; write overflow-y, or overflow-x="hidden"
 ```
 
 ### `watch-state`
 
 ```text
-the watch draws no pressed, hovered or focus paint; remove this state from the watch entry
+`…` on `…`: the watch draws no pressed, hovered or focus paint; remove this state from the watch entry
 ```
 
 ### `watch-surface`
 
 ```text
-the watch has no GPU surface or media player; remove it from the watch entry
+`…` on `…`: the watch has no GPU surface or media player; remove it from the watch entry
 ```
 
 ### `watch-tabs`
@@ -11280,11 +11405,11 @@ formatting would change the parsed program; source was not written
 
 ### `lean-unexpanded`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `migrate-scoped-property`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `preview-a11y-empty-label`
 
@@ -11317,7 +11442,7 @@ preview option `width` must be a finite positive number
 
 ### `preview-lint`
 
-The compiler writes this message for each program, so there is no fixed text to show here.
+This reference does not list the messages for this ID.
 
 ### `preview-text-scale`
 
