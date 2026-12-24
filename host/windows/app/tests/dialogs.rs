@@ -218,7 +218,7 @@ const ENTERED: &str = r##"component App:
           text "Inside"
         button press=behind testId="behind":
           text "Behind"
-        button id="idle" disabled:
+        button id="idle" disabled=true:
           text "Idle"
 "##;
 
