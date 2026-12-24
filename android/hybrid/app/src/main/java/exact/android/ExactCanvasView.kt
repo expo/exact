@@ -1106,7 +1106,7 @@ class ExactCanvasView(
     private fun invokePreLayerPunch(
         punch: NativeViewPreLayerPunch?, canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float,
     ) {
-        if (!EXACT_HOLES_ENABLED || punch == null || edges.recording) return
+        if (!EXACT_HOLES_ENABLED || punch == null) return
         punch(
             canvas, node, wPx, hPx, density, height.toFloat(), gestures.hiddenReorderRowId, gestures::transformFor,
             edges.holes(scene, activeScrollId, ::punchVideoShape),
