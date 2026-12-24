@@ -487,18 +487,15 @@ fn delivery_records_the_host_features_a_plan_selects() {
         crate::links::updates::host_features(&selected, &plan)
     };
     let has = |list: &[String], name: &str| list.iter().any(|n| n == name);
-    let text = features("component App:\n  view:\n    text \"Hello\"\n", &config);
-    let tooltip = features(
-        "component App:\n  view:\n    text \"Hello\" title=\"Greeting\"\n",
-        &config,
-    );
+    let view = |body: &str| features(&format!("component App:\n  view:\n    {body}\n"), &config);
+    let text = view(r#"text "Hello""#);
+    let tooltip = view(r#"text "Hello" title="Greeting""#);
     assert!(has(&tooltip, "tooltips") && !has(&text, "tooltips"));
     for setting in ["menu_titles", "hidden_title", "window_background"] {
         assert!(!has(&text, setting), "{setting}");
     }
-    let controls = features(
-        "component App:\n  view:\n    column:\n      button \"Go\"\n      input type=\"password\" appearance=\"none\" outline=\"none\" aria-label=\"Password\"\n",
-        &config,
+    let controls = view(
+        "column:\n      button \"Go\"\n      input type=\"password\" appearance=\"none\" outline=\"none\" aria-label=\"Password\"",
     );
     assert!(has(&controls, "field") && !has(&controls, "first_click"));
     assert!(!has(&controls, "password_field") && !has(&controls, "bare_field"));
