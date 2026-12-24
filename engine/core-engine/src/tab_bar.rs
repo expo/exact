@@ -53,7 +53,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         let away = |row: &TextNode| numbers.held(row.id).is_some_and(|n| !reads.touch(n));
         let same = |row: &TextNode| {
             let (node, site) = (numbers.held(row.id)?, self.site(core, row.id)?);
-            let update = Navigation::extract(node, row, site, &self.plan, None).ok()?;
+            let update = Navigation::extract(node, row, site.1, &self.plan, None).ok()?;
             Some(nav.same_row(node, &update))
         };
         updates.iter().all(away) && updates.iter().all(|row| same(row) == Some(true))
