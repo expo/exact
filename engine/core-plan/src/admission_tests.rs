@@ -1110,7 +1110,9 @@ fn android_controls_cannot_present_motion_on_an_overlay() {
         ("view", panel, false, true),
         (r#"input aria-label="Title""#, "", false, false),
         (r#"scroll height=40"#, panel, false, false),
-        (r#"view height=40 overflow-y="auto""#, panel, false, true),
+        (r#"view height=40 overflow="hidden""#, panel, false, true),
+        (r#"view height=40 overflow-y="auto""#, panel, false, false),
+        (r#"view width=40 overflow-x="scroll""#, panel, false, false),
         (r#"dialog id="d""#, panel, false, false),
         (r#"view id="m" popover="auto""#, panel, false, false),
     ] {

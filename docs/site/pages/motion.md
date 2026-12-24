@@ -184,7 +184,7 @@ component Banner:
 
 - In the banner example, `exact check web` warns about both declarations (`web.motion-ignored`). The browser removes the text and moves the box immediately.
 - macOS supports the same tracks on entry and exit. iOS skips an exit animation under Reduce Motion, when the view is not in a window, and when the element is in a screen that is closing or under an alert.
-- Android plays a layout transition on a `view`, `box`, `row` or `column`, and on a `text`, `image` or `button` with no children. It refuses it elsewhere, such as on a `scroll`, an `input` or a `dialog`, with `value.style.layout_transition`. For a `scroll` or an `input`, put it on a `view` around the element. `sharedElement` passes `exact check` on iOS, macOS and Android, but no host animates it yet.
+- Android plays a layout transition on a `view`, `box`, `row` or `column`, and on a `text`, `image` or `button` with no children. It refuses it elsewhere, such as on a `scroll`, a box with `overflow="auto"` or `"scroll"`, an `input` or a `dialog`, with `value.style.layout_transition`. For an element that scrolls or an `input`, put it on a `view` around the element. `sharedElement` passes `exact check` on iOS, macOS and Android, but no host animates it yet.
 
 ### Shrink a departing box on the web
 
@@ -408,7 +408,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `web.static-required` | Web | An `:active` scale, or `animation-timeline` with a custom clock. |
 | `style.animation_timeline` | iOS, macOS, Android, Linux | `animation-timeline` with any value. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
-| `value.style.layout_transition` | Android | A layout transition on a `scroll`, a field, a video, a native view, a `dialog`, a popover or a `button` with children. |
+| `value.style.layout_transition` | Android | A layout transition on a `scroll`, a box whose `overflow` scrolls, a field, a video, a native view, a `dialog`, a popover or a `button` with children. |
 | `host.android.animation` | Android | An animation needs a literal or a choice between complete literal strings. |
 | `host.android.transition.<property>` | Android | A transition would animate `rotate`, or its list cannot play `opacity` or `translate`. |
 | `value.style.press_haptic` | macOS, Android, Linux | `-exact-press-haptic`. |

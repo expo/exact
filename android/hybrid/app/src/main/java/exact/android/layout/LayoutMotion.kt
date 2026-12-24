@@ -12,9 +12,11 @@ internal val SceneNode.shownY get() = layoutSample?.get(1)?.toFloat() ?: y
 internal val SceneNode.shownWidth get() = layoutSample?.get(2)?.toFloat()?.coerceAtLeast(0f) ?: width
 internal val SceneNode.shownHeight get() = layoutSample?.get(3)?.toFloat()?.coerceAtLeast(0f) ?: height
 
-/** The clip keeps its distance from each edge while the box moves. */
-internal val SceneNode.shownClipW get() = if (animatingLayout) (clipW + shownWidth - width).coerceAtLeast(0f) else clipW
-internal val SceneNode.shownClipH get() = if (animatingLayout) (clipH + shownHeight - height).coerceAtLeast(0f) else clipH
+/** A moving box clips at the inner edge of its borders, as a resting one does. */
+internal val SceneNode.shownClipW
+    get() = if (animatingLayout) (shownWidth - borderLeft - borderRight).coerceAtLeast(0f) else clipW
+internal val SceneNode.shownClipH
+    get() = if (animatingLayout) (shownHeight - borderTop - borderBottom).coerceAtLeast(0f) else clipH
 
 private object LayoutNative {
     @JvmStatic external fun create(): Long

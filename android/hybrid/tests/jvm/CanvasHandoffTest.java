@@ -1047,12 +1047,43 @@ final class CanvasHandoffTest {
             test.expect(host.bindings.get(4) == binding && edit.getScaleX() == 1 && edit.getScaleY() == 1,
                     "editor did not return to its original scale");
 
-            // A panel in a layout transition carries the editor with it on every frame.
+            PanelField.follows(test, edit);
+        }
+    }
+
+    // Run this against an app that plays layout transitions and links no gestures.
+    static final class PanelField {
+        public static void main(String[] args) {
+            var test = new CanvasHandoffTest(false);
+            var scene = test.scene;
+            var field = new SceneNode(4);
+            field.setKind(KIND_FIELD);
+            field.setParentId(1);
+            field.setX(5);
+            field.setWidth(120);
+            field.setHeight(50);
+            scene.getNodes().get(1).setChildren(new int[]{4});
+            scene.getNodes().put(4, field);
+            scene.getEditableIds().add(4);
+            var root = new FieldScrollLayout(test.context);
+            var host = new ExactFieldHost(test.context, "test", root, scene, test.canvas, () -> true, null,
+                    (i, r, g, v, s, done) -> {}, (i, r, g, v, s, done) -> {},
+                    (i, r, g, focus) -> Unit.INSTANCE, () -> false);
+            var edit = new GrowingEditText(test.context);
+            root.addView(edit, new android.widget.FrameLayout.LayoutParams(0, 0));
+            host.bindings.put(4, host.new FieldBinding(4, edit, null));
+            test.canvas.layoutFrame$main();
+            follows(test, edit);
+        }
+
+        /** A panel in a layout transition carries the editor with it on every frame. */
+        static void follows(CanvasHandoffTest test, GrowingEditText edit) {
+            var box = test.scene.getNodes().get(1);
             var rest = (android.widget.FrameLayout.LayoutParams) edit.getLayoutParams();
             var left = rest.leftMargin;
             var top = rest.topMargin;
             box.setLayoutSample$main(new double[]{box.getX() + 30, box.getY() + 10, 200, 80});
-            canvas.layoutFrame$main();
+            test.canvas.layoutFrame$main();
             var moved = (android.widget.FrameLayout.LayoutParams) edit.getLayoutParams();
             test.expect(moved.leftMargin == left + 30 && moved.topMargin == top + 10,
                     "editor left behind by its panel " + moved.leftMargin + "," + moved.topMargin);

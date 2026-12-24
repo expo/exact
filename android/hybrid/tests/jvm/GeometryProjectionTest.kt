@@ -410,8 +410,8 @@ internal fun testClosingPanel() {
     scene.roots = intArrayOf(1)
     scene.nodes[1] = SceneNode(1).apply { width = 200f; height = 400f; children = intArrayOf(2) }
     val panel = SceneNode(2).apply {
-        parentId = 1; y = 100f; width = 200f; height = 2f
-        // Inside a border of one point nothing is left.
+        parentId = 1; y = 100f; width = 200f
+        borderTop = 1f; borderRight = 1f; borderBottom = 1f; borderLeft = 1f
         clipEnabled = true; clipX = 1f; clipY = 1f; clipW = 198f
         children = intArrayOf(3, 4, 5, 6)
     }

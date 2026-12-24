@@ -1149,8 +1149,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             && is_leaf(i)
             && matches!(name, Some("Text" | "Image" | "View" | "Pressable"));
         #[cfg(not(exact_core_no_std))]
-        let box_moves =
-            painted_leaf || android_motion && name == Some("View") && !sites::own_window(p, &n);
+        let box_moves = painted_leaf
+            || android_motion
+                && name == Some("View")
+                && !sites::own_window(p, &n)
+                && !sites::authored_scroller(p, &n);
         for id in n.bindings.iter() {
             let checked = binding(id);
             if !checked.node_check {
