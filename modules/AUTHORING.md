@@ -1628,8 +1628,9 @@ and import `live-video` and `VideoSize` as in the viewer. Rebuild the app
 after changing the provider. Other hosts refuse this import.
 
 Point `source` at a trusted HTTPS endpoint. The view makes a GET
-request without shared credentials or cookies and refuses redirects. Only
-literal loopback addresses can use plain HTTP.
+request without shared credentials or cookies. The server must return
+`200 OK` without a redirect. For local testing, plain HTTP works with
+`127.0.0.1` and `[::1]`.
 
 Choose the response body with `format`.
 
@@ -1651,7 +1652,8 @@ pixels. Set `description` to the accessible name. Set `rotation` to 0, 90,
 connection and whenever the dimensions change. `stalled` reports interruption
 or three seconds without a picture. The view retries after half a second.
 Set `paused=true` to close the connection while keeping the view mounted.
-Hiding or removing the view also stops decoding.
+Set `paused=false` to reconnect and wait for `playing` before showing the
+stream as live. Hiding or removing the view also stops decoding.
 
 #### Send input from the picture
 
@@ -2366,15 +2368,18 @@ On iOS, an Attach button inside a Contract sheet can use the same
 `try await self.context.present(context) { presenter, reply in … }` as a
 button on the main page. Present the picker from `presenter` and dismiss
 only the picker before sending the reply. The pending state can disable
-the button or replace its row with a progress indicator. The picker
-stays with the nearest container from the press that is still mounted.
+the button or replace its row with a progress indicator. The same action
+can also make the button's screen `inert`, for example to open a recorder
+over it. The picker stays with the nearest container from the press that
+is still mounted.
 Give each draft its own mounted container so replacing the draft
 dismisses the picker and discards its reply.
 
-If the sheet closes before presentation, the page is covered or the
-sheet is in transition, `failure(result)` reports the code `busy` for
-a send named `result`. Start the call from a regular button. Native
-alert actions do not grant user activation.
+If the sheet closes before presentation, another page or sheet covers
+the button's page or the sheet is in transition, `failure(result)`
+reports the code `busy` for a send named `result`. Start the call from
+a regular button in the page or in a native bar. Native alert actions do
+not grant user activation.
 
 For browser authentication, declare `requires auth.redirect` and register
 a dedicated callback scheme in `host.ios.urlSchemes` or

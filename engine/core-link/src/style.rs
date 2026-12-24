@@ -359,17 +359,6 @@ fn set(
         }?;
         return Some(Declaration::Set(StyleValue::GridPlacement(pair)));
     }
-    if matches!(id, K::Width | K::Height) {
-        if let Some(word) = value.as_str().map(str::trim) {
-            let intrinsic = ["min-content", "max-content", "fit-content"];
-            if let Some(index) = intrinsic
-                .iter()
-                .position(|name| word.eq_ignore_ascii_case(name))
-            {
-                return Some(Declaration::Set(StyleValue::Keyword(index as u16)));
-            }
-        }
-    }
     if id == K::GridTemplateColumns {
         let word = value.as_str()?;
         let offset = super::grid_template_id::<true>(plan, binding, word)?;
@@ -466,6 +455,7 @@ fn set(
         K::OverflowWrap => Some(|p| p.overflow_wrap as u16),
         K::Hyphens => Some(|p| p.hyphens as u16),
         K::TextWrapStyle => Some(|p| p.text_wrap_style as u16),
+        K::WritingMode => Some(|p| p.writing_mode as u16),
         K::FieldSizing => Some(|p| p.field_sizing as u16),
         K::TextBoxTrim => Some(|p| p.text_box_trim as u16),
         K::TextBoxEdge => Some(|p| p.text_box_edge as u16),

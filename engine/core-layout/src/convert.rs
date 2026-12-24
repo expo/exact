@@ -20,7 +20,12 @@ impl CoreLayoutDriver {
         let mut out = [LengthValue::Auto; N];
         if values != [StyleValue::Auto; N] {
             for (length, value) in out.iter_mut().zip(values) {
-                *length = self.box_length(value, signed, LengthValue::Auto)?;
+                *length = match value {
+                    StyleValue::Keyword(k) if !signed => {
+                        LengthValue::Keyword(pick(&INTRINSIC, k)?.0)
+                    }
+                    _ => self.box_length(value, signed, LengthValue::Auto)?,
+                };
             }
         }
         Ok(out)
@@ -198,9 +203,9 @@ impl CoreLayoutDriver {
         };
         let (ar_auto, ar_pair) = style.aspect_ratio();
         let mut aspect_ratio = ar_pair.and_then(|[w, h]| {
-            exact_core::style_ir::valid_aspect_ratio([w, h]).then(|| AspectRatio::new(w, h))
+            exact_core::style_ir::valid_aspect_ratio([w, h])
+                .then(|| AspectRatio::new(w, h).with_auto(ar_auto))
         });
-        let aspect_ratio_content_box = ar_auto && aspect_ratio.is_some();
         let leaf_sizing = match kind {
             LayoutKind::Text | LayoutKind::AbsentText | LayoutKind::ProgressBar => {
                 LeafSizing::BlockText
@@ -223,13 +228,6 @@ impl CoreLayoutDriver {
             // The leaf answers with the natural ratio, or else with this one.
             aspect_ratio = None;
         }
-        // A block or grid parent also reads preferred sizes. Only the basis
-        // belongs to the flex item and requires a flex parent.
-        let mut preferred = |value| match value {
-            StyleValue::Keyword(k) => Ok(LengthValue::Keyword(pick(&INTRINSIC, k)?.0)),
-            _ => self.box_length(value, false, LengthValue::Auto),
-        };
-        let size = [preferred(style.width)?, preferred(style.height)?];
         let mut flex_item_keywords = FlexItemKeywords::default();
         let flex_basis = match style.flex_basis {
             StyleValue::Keyword(k) => {
@@ -242,10 +240,9 @@ impl CoreLayoutDriver {
         let mut out = BoxStyle {
             display,
             position,
-            contains_fixed: kind.is_top_layer()
-                || style.extension(StylePropId::FIXED_CONTAINER).is_some(),
+            contains_fixed: contains_fixed(kind, style),
             inset: self.auto_lengths(style.insets, true)?,
-            size,
+            size: self.auto_lengths([style.width, style.height], false)?,
             min_size: self.auto_lengths(style.limits[0], false)?,
             max_size: self.auto_lengths(style.limits[1], false)?,
             box_sizing: if style.border_box {
@@ -289,9 +286,13 @@ impl CoreLayoutDriver {
             writing,
             leaf_sizing,
             aspect_ratio,
-            aspect_ratio_content_box,
             ..Default::default()
         };
+        if matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
+            && style.extension(StylePropId::WRITING_MODE) == Some(StyleValue::Keyword(1))
+        {
+            out.set_vertical_text();
+        }
         if style.margin != [StyleValue::Length(0); 4] {
             out.margin = [
                 self.grouped_length(style.margin[0], |m| m[2])?,
@@ -358,8 +359,7 @@ impl CoreLayoutDriver {
                 out.box_sizing = BoxSizing::ContentBox;
             }
             if ar_auto || out.aspect_ratio.is_none() {
-                out.aspect_ratio = Some(AspectRatio::new(2., 1.));
-                out.aspect_ratio_content_box = true;
+                out.aspect_ratio = Some(AspectRatio::new(2., 1.).with_auto(true));
             }
             if let ([Px(width), Auto], Auto, max @ (Px(_) | Auto)) =
                 (out.size, out.min_size[0], out.max_size[0])
@@ -423,6 +423,10 @@ const OVERFLOW: [Overflow; 5] = [
     Overflow::Auto,
     Overflow::Clip,
 ];
+
+pub(crate) fn contains_fixed(kind: LayoutKind, style: &ComputedStyle) -> bool {
+    kind.is_top_layer() || style.extension(StylePropId::FIXED_CONTAINER).is_some()
+}
 
 pub(crate) const POSITION: [Position; 5] = [
     Position::Static,

@@ -14,6 +14,21 @@ pub(crate) fn options(app: &Path, out: &Path) -> Build {
     }
 }
 
+/// The published file that `pattern` names, where `*` stands for the digest of its contents.
+pub(crate) fn addressed(out: &std::path::Path, pattern: &str) -> Option<std::path::PathBuf> {
+    let (before, after) = pattern.split_once('*').unwrap();
+    let (directory, stem) = before.rsplit_once('/').unwrap_or(("", before));
+    let mut entries = std::fs::read_dir(out.join(directory)).ok()?;
+    entries.find_map(|entry| {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        let digest = name.strip_prefix(stem)?.get(..12)?;
+        let path = out.join(format!("{before}{digest}{after}"));
+        let bytes = std::fs::read(&path).ok()?;
+        let whole = after.contains('/') || digest == crate::modules::digest([("", &*bytes)]);
+        whole.then_some(path)
+    })
+}
+
 #[track_caller]
 pub(crate) fn publish(app: &Path, out: &Path) -> String {
     let result = build(&options(app, out));
@@ -211,6 +226,24 @@ fn refusal_precedes_existing_output_and_invalid_mount_changes() {
         std::fs::read_to_string(request.out.join("keep")).unwrap(),
         "kept"
     );
+}
+
+#[test]
+fn a_fragment_looks_for_the_focus_in_its_own_tree() {
+    let rows =
+        "for k in (n > 0 ? [\"b\", \"a\"] : [\"a\", \"b\"]) key=k:\n        input aria-label=k";
+    let words = "text (n > 0 ? \"document.activeElement\" : \"\")";
+    for (body, asks) in [(rows, true), (words, false)] {
+        let source = format!(
+            "component App:\n  state n = 0\n  action step:\n    n = n + 1\n  view:\n    column:\n      button \"Step\" press=step\n      {body}\n"
+        );
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        (request.development, request.fragment) = (false, Some("mount".into()));
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert_eq!(html.contains("function focusHere("), asks, "{body}");
+        assert_eq!(html.contains("\"document.activeElement\""), !asks, "{body}");
+    }
 }
 
 #[test]

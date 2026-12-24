@@ -381,12 +381,14 @@ def stage_mac_sources(core):
         "host/macos/swift/*.swift", "apple/include/*.h", "apple/swift/Clock.c",
         "apple/native-views/*.swift", "modules/apple-runtime/*.swift",
         "apple/transport/Carrier.h", "apple/transport/Carrier.swift", "apple/worker/CoreTextMeasure.swift",
+        "apple/swift/FittingWidth.swift", "apple/scene/SceneReads.swift",
         "apple/image-pipeline/ExactAppFiles.swift",
         "apple/scene/SceneReads.swift",
         "apple/vectors/swift/VectorRecord.swift", "apple/clipboard/ClipboardCommands.swift",
         "modules/packages/webview/swift/ExactWebView.swift",
-        "modules/packages/maps/swift/MapProvider.swift",
+        "modules/packages/maps/swift/*.swift",
         "modules/packages/in-app-browser/swift/Browser.swift",
+        "modules/packages/location/swift/Location.swift",
         "modules/packages/media/swift/ExactMedia.swift",
         "modules/packages/media/swift/RecordingProvider.swift",
         "modules/packages/media/swift/RecordingLevel.swift",
@@ -487,6 +489,7 @@ def stage_android(core, directory, commit):
         dest.mkdir(parents=True)
         shutil.copyfile(kit / "libexact_android.so", dest / "libexact_android.so")
     for name in ("android/hybrid/build.sh", "android/hybrid/delivery.sh", "android/hybrid/kotlin.sh",
+                 "android/hybrid/plan-features.sh",
                  "android/hybrid/compile/ExactProtocol.kt",
                  "android/hybrid/compile/ImageResultsStub.kt",
                  "modules/packages/clipboard/android/ClipboardText.kt"):

@@ -782,7 +782,8 @@ impl Lowerer<'_> {
         // Merely spelling `auto` or a non-growing flex is not a bound.
         if !row
             && !attrs.iter().any(|a| match a.name.as_str() {
-                "height" | "max-height" => !matches!(&a.value, Expr::Str(s, _) if s == "auto"),
+                "height" => !matches!(&a.value, Expr::Str(s, _) if s == "auto"),
+                "max-height" => super::scroll_bounds::max_height_bounds(a),
                 "flex" => super::values::flex_bounds(&a.value),
                 _ => false,
             })
@@ -1075,7 +1076,11 @@ impl Lowerer<'_> {
                             return err("lower-collection-depth", "virtualized lists nest one level deep: this list is inside a virtualized list that is itself in a virtualized list's row", opt.span);
                         }
                         if let Some(reorder) = attrs.iter().find(|a| a.name == "reorderdrop") {
-                            return err("lower-collection-reorder", "reordering is not built for a virtualized list in another's row (LLP 1070 §4.7)", reorder.span);
+                            return err(
+                                "lower-collection-reorder",
+                                "reordering is not built for a virtualized list in another's row",
+                                reorder.span,
+                            );
                         }
                         // Resolve `class=` before checking axis and literal bounds so inline overrides win.
                         let expanded = match self.class_rows(attrs).ok().flatten() {
@@ -1134,13 +1139,17 @@ impl Lowerer<'_> {
             (["top", "bottom"], [0, 2])
         };
         let main_axis = |name: &str| {
-            ["padding", "scroll-padding"].into_iter().any(|family| {
+            row && matches!(
+                name,
+                "padding-inline" | "padding-inline-start" | "padding-inline-end"
+            ) || ["padding", "scroll-padding"].into_iter().any(|family| {
                 name == family || ends.iter().any(|end| name == format!("{family}-{end}"))
             })
         };
         for a in attrs.iter().filter(|a| main_axis(&a.name)) {
             let main = match super::shorthands::sides(&a.name, &a.value)? {
-                Some(four) if !a.name.ends_with(ends[0]) && !a.name.ends_with(ends[1]) => {
+                Some(pair) if a.name == "padding-inline" => pair,
+                Some(four) if matches!(a.name.as_str(), "padding" | "scroll-padding") => {
                     sides.map(|i| four[i].clone()).to_vec()
                 }
                 _ => vec![a.value.clone()],

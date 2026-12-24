@@ -331,6 +331,26 @@ fn fixed_text_skips_measurement_and_invalidates_on_change() {
     assert!(seen.borrow().len() > before_empty);
     assert_eq!(seen.borrow().last().map(String::as_str), Some(""));
 
+    // A definite width still depends on the text when its minimum is intrinsic.
+    session
+        .turn(|turn| {
+            turn.set_text(text_id, "short")?;
+            turn.set_style_value(
+                text_id,
+                StylePropId::MIN_WIDTH,
+                Some(StyleOperand::Value(StyleValue::Keyword(1))),
+            )
+        })
+        .unwrap();
+    assert_eq!(session.layout_output(text_id).unwrap().rect.width, 80 * 64);
+    session
+        .turn(|turn| turn.set_text(text_id, "long label"))
+        .unwrap();
+    assert_eq!(session.layout_output(text_id).unwrap().rect.width, 100 * 64);
+    session
+        .turn(|turn| turn.set_style_value(text_id, StylePropId::MIN_WIDTH, None))
+        .unwrap();
+
     // Parent switching to baseline alignment invalidates a stale fixed-text child.
     session.turn(|turn| turn.set_text(text_id, "400")).unwrap();
     let before_fixed = seen.borrow().len();
@@ -559,6 +579,34 @@ fn webview_leaf_accepts_intrinsic_size_and_updates_auto_height() {
     let resized = session.layout_output(wv).unwrap();
     assert_eq!(resized.rect.width, 600 * 64);
     assert_eq!(resized.rect.height, 420 * 64);
+}
+
+#[test]
+fn buttons_look_for_titles_only_after_a_caption_names_some() {
+    let mut driver = crate::inspectable_driver();
+    driver.set_native_button_sizing(true);
+    let [root, label, button, caption] = [0, 1, 2, 3].map(SlotId::initial);
+    let style = ComputedStyle::default();
+    let source = TextSource::default();
+    driver.begin();
+    for (id, parent, kind, space) in [
+        (
+            root,
+            None,
+            LayoutKind::Container,
+            Some(Constraints::new(6400, 6400)),
+        ),
+        (label, Some(root), LayoutKind::Text, None),
+        (button, Some(root), LayoutKind::Button, None),
+        (caption, Some(button), LayoutKind::Text, None),
+    ] {
+        driver.mount(id, parent, kind, &style, "A", space).unwrap();
+    }
+    driver.set_text_reservation(label, Some("ABC")).unwrap();
+    driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
+    assert!(!driver.looks_for_titles());
+    driver.set_text_reservation(caption, Some("ABC")).unwrap();
+    assert!(driver.looks_for_titles());
 }
 
 #[test]

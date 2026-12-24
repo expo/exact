@@ -67,6 +67,7 @@ struct MacWritingSettings: Equatable {
       scroll.drawsBackground = !bare
     }
     scroll.textArea.applyContentBox(edges, in: scroll)
+    scroll.box = bare ? snapshot.row(node.node, .paint).map { ($0, dark) } : nil
   } else {
     return
   }
@@ -137,15 +138,24 @@ extension NSTextField {
     }
   }
 
-  func alignMacEditor() {
+  func alignMacEditor(fieldNarrowed: Bool = false) {
     // AppKit retains the clip installed at selection time across padding
     // changes. Resize it in place so marked text and selection stay intact.
     guard let cell = cell as? MacInsetCell,
       let clip = currentEditor()?.superview as? NSClipView, clip.superview === self
     else { return }
     let rect = cell.drawingRect(forBounds: bounds)
+    let narrowed = fieldNarrowed || rect.width < clip.frame.width
     clearMacEditorInset(clip)
     if clip.frame != rect { clip.frame = rect }
+    guard !isBezeled, !isBordered, let editor = clip.documentView as? NSTextView,
+      !editor.hasMarkedText(), editor.selectedRange().length == 0
+    else { return }
+    if editor.frame.width <= rect.width {
+      if editor.frame.origin != clip.bounds.origin { clip.scroll(to: editor.frame.origin) }
+    } else if narrowed && rect.width > 0 {
+      editor.scrollRangeToVisible(editor.selectedRange())
+    }
   }
 }
 
@@ -153,6 +163,7 @@ extension NSTextField {
   var edges: NSEdgeInsets { get set }
   var pendingAlignment: NSTextAlignment? { get set }
   var placeholderCache: MacPlaceholderCache? { get set }
+  var linePadding: CGFloat? { get set }
 }
 
 extension MacInsetCell {
@@ -173,6 +184,30 @@ extension MacInsetCell {
     guard let pendingAlignment else { return }
     self.pendingAlignment = nil
     if alignment != pendingAlignment { alignment = pendingAlignment }
+  }
+
+  // AppKit sizes the editor of a bare field without this padding, so the end of a long line
+  // and its caret would lie outside the editor.
+  func removeLinePadding(of editor: NSText) {
+    guard !isBezeled, !isBordered, let container = (editor as? NSTextView)?.textContainer
+    else { return }
+    if linePadding == nil { linePadding = container.lineFragmentPadding }
+    container.lineFragmentPadding = 0
+  }
+
+  func restoreLinePadding(of editor: NSText) {
+    guard let linePadding else { return }
+    (editor as? NSTextView)?.textContainer?.lineFragmentPadding = linePadding
+    self.linePadding = nil
+  }
+
+  // The still text has the same padding. Let it start where the editor's text does.
+  func stillFrame(_ rect: NSRect, in view: NSView) -> NSRect {
+    guard !isBezeled, !isBordered else { return rect }
+    let side = view.alignmentRectInsets
+    return NSRect(
+      x: rect.minX - side.left, y: rect.minY, width: rect.width + side.left + side.right,
+      height: rect.height)
   }
 
   // Bordered cells ask for drawingRect when installing the shared editor.
@@ -198,6 +233,13 @@ extension MacInsetCell {
 
 final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, MacSingleLine {
   var edgeLayers: MacBorderLayers?
+
+  // AppKit can resize the clip and reset its scroll origin before layout.
+  override func setFrameSize(_ size: NSSize) {
+    let narrowed = !isBezeled && !isBordered && size.width < frame.width
+    super.setFrameSize(size)
+    if narrowed { alignMacEditor(fieldNarrowed: true) }
+  }
 
   override func layout() {
     super.layout()
@@ -326,6 +368,7 @@ extension MacSingleLine {
 @MainActor final class MacFieldViews {
   var scroll: SceneTextAreaScroll?
   var recipients: AnyObject?
+  var focusEvent: TimeInterval?
 }
 
 extension SessionView {
@@ -471,7 +514,9 @@ class SceneTextAreaView: NSTextView {
     let availW = max(0, max(bounds.width, hostSize.width) - padX - (contentEdges?.right ?? padX))
     let availH = max(
       0, max(bounds.height, hostSize.height) - padY - (contentEdges?.bottom ?? padY))
-    let targetFrame = NSRect(x: padX, y: padY, width: availW, height: availH)
+    // The label cell draws inside its frame. Align the text with the insertion point.
+    let content = NSRect(x: padX, y: padY, width: availW, height: availH)
+    let targetFrame = placeholderField.frame(forAlignmentRect: content)
     if placeholderField.frame != targetFrame { placeholderField.frame = targetFrame }
   }
 
@@ -637,8 +682,15 @@ final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
   var edgeLayers: MacBorderLayers?
   // Mounted scroll views always have a document. AppKit can still ask
   // about layout and accessibility while the empty shell is parked.
-  var textArea: SceneTextAreaView { documentView as! SceneTextAreaView }
+  var textArea: MacAreaView { documentView as! MacAreaView }
   private var sparePlaceholder: NSTextField?
+  var box: (paint: ExactScenePaint, dark: Bool)?
+
+  // A scroll view clears its layer's own background and border here.
+  override func updateLayer() {
+    super.updateLayer()
+    if let box { applySurfacePaint(box.paint, dark: box.dark) }
+  }
 
   override func isAccessibilityElement() -> Bool {
     documentView?.isAccessibilityElement() == true && super.isAccessibilityElement()
@@ -803,6 +855,7 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
 
 @MainActor protocol MacDraftEditor: AnyObject {
   var nodeId: UInt32 { get }
+  var host: SessionView? { get }
   var changeOnly: Bool { get set }
   func applyControlledValue(_ value: String)
   func commitDraft(to host: SessionView, id: UInt32) -> Bool
@@ -815,7 +868,6 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
   var composition: MacComposition { get }
   var lastAuthoredValue: String { get set }
   var draftText: String { get }
-  var host: SessionView? { get }
 }
 
 extension MacTextDraft {
@@ -889,6 +941,7 @@ extension SessionView {
 
   func deliverFieldFocus(nodeId: UInt32, focused: Bool) {
     if focused {
+      fieldViews.focusEvent = NSApp.currentEvent?.timestamp
       syncAppCaret(self, field: nodeId)
       flushPendingFocusOut()
     }
@@ -950,6 +1003,34 @@ extension SessionView {
     // flushes this first. Without another input, blur still needs a turn.
     DispatchQueue.main.async { [weak self] in self?.flushPendingFocusOut() }
   }
+}
+
+extension SessionView {
+  override func mouseDown(with event: NSEvent) {
+    endMacFieldEdit(event)
+    super.mouseDown(with: event)
+  }
+}
+
+// AppKit offers a press to each view from the one under the pointer to the root.
+// One that reaches the root landed on blank space, so it ends the edit as in a browser.
+@MainActor func endMacFieldEdit(_ event: NSEvent) {
+  guard let owner = event.window, let editor = owner.firstResponder as? NSTextView,
+    let field = editor as? MacDraftEditor ?? editor.delegate as? MacDraftEditor,
+    let host = field.host, let snapshot = host.snapshot, let content = owner.contentView,
+    // AppKit focuses the box under a press first, and its focus handler can have started the edit.
+    host.fieldViews.focusEvent != event.timestamp
+  else { return }
+  let point = event.locationInWindow
+  lazy var hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point)
+  // The padding of a text area belongs to its editor.
+  if editor === field, let area = editor.enclosingScrollView,
+    hit?.isDescendant(of: area) == true
+  {
+    return
+  }
+  guard !macHoldsEdit(hit), !macRetainsEdit(snapshot, event) else { return }
+  owner.makeFirstResponder(owner === host.window ? host : nil)
 }
 
 @MainActor func prepareAppFieldPress(

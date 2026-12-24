@@ -7,7 +7,8 @@ struct VideoSource: Equatable {
   init?(_ source: String, format: String) {
     guard ["mjpeg", "avcc"].contains(format), let url = URL(string: source),
       let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
-      url.scheme == "https" || (url.scheme == "http" && ["127.0.0.1", "[::1]"].contains(host))
+      let scheme = url.scheme?.lowercased(),
+      scheme == "https" || (scheme == "http" && ["127.0.0.1", "::1"].contains(host))
     else { return nil }
     self.url = url
     jpeg = format == "mjpeg"
@@ -29,6 +30,8 @@ private final class Receiver: NSObject, URLSessionDataDelegate, @unchecked Senda
     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
     completionHandler: @escaping @Sendable (URLRequest?) -> Void
   ) {
+    // Declining the redirect alone can leave the task reading an unbounded response.
+    task.cancel()
     completionHandler(nil)
   }
 
@@ -55,7 +58,6 @@ private final class Receiver: NSObject, URLSessionDataDelegate, @unchecked Senda
 
 final class VideoStream {
   let frames: AsyncStream<VideoFrame>
-  private let session: URLSession
   let decode: Task<Void, Never>
 
   init(_ source: VideoSource) {
@@ -69,10 +71,13 @@ final class VideoStream {
     config.urlCache = nil
     config.httpCookieStorage = nil
     config.urlCredentialStorage = nil
-    session = URLSession(
+    let session = URLSession(
       configuration: config, delegate: Receiver(source, units: units), delegateQueue: nil)
     decode = Task.detached(priority: .userInitiated) {
-      defer { sink.finish() }
+      defer {
+        session.invalidateAndCancel()
+        sink.finish()
+      }
       let decoder = FrameDecoder()
       for await unit in input {
         guard !Task.isCancelled else { return }
@@ -84,8 +89,5 @@ final class VideoStream {
     session.dataTask(with: source.url).resume()
   }
 
-  deinit {
-    decode.cancel()
-    session.invalidateAndCancel()
-  }
+  deinit { decode.cancel() }
 }

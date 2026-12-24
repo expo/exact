@@ -1,6 +1,6 @@
 # Diagnostic reference
 
-Generated from `diag/tables/diagnostics.toml` and `diag/fixtures/`; do not edit. `exact explain <id>` prints the same entry. Contract compiler IDs, such as `type-unknown-name`, are in the [compiler diagnostic reference](../contract/reference/DIAGNOSTICS.md), and the static web build's `web.*` IDs in the [web build reference](../web/REFERENCE.md#refusals).
+Generated from `diag/tables/diagnostics.toml` and `diag/fixtures/`; do not edit. `exact explain <id>` prints the same entry, and answers Contract compiler IDs too. Those IDs, such as `type-unknown-name`, are in the [compiler diagnostic reference](../contract/reference/DIAGNOSTICS.md), and the static web build's `web.*` IDs in the [web build reference](../web/REFERENCE.md#refusals).
 
 Choose a section by ID prefix.
 
@@ -54,7 +54,7 @@ Its record:
   error[cli.unknown-verb] usage: The verb is not in the operation table
     `verison` is not a verb
     at        command:1:7 (bytes 6..13)
-    expected  one of: help, version, ops, explain, fix, cache, governs, open, press, type, back, show, select, deselect, requests, answer, wait, provenance, lookup, inspect, set-token, set-style, undo, reopen, style, close, record, why, scroll, clock, studio declare, studio select, studio deselect, studio input, studio edit, studio tick, studio show, checkpoint, leases, handles, test, verify, update, dev, fmt, check, setup, release, build, keys, sign, push, symbolicate, migrate, feedback, module
+    expected  one of: help, version, ops, explain, fix, cache, governs, open, press, type, back, show, select, deselect, requests, answer, wait, provenance, lookup, inspect, set-token, set-style, undo, reopen, style, close, record, why, scroll, clock, studio declare, studio select, studio deselect, studio input, studio edit, studio tick, studio show, checkpoint, leases, handles, test, verify, update, dev, fmt, lsp, check, setup, release, build, keys, sign, push, symbolicate, migrate, feedback, module
     actual    `verison`
     lost      Nothing ran.
     fix       Did you mean `version`?: exact version [possibly wrong: read it first]
@@ -290,10 +290,10 @@ Repaired, by its machine-applicable fix:
 No diagnostic has that id. usage, error; emitted by cli.
 
 ```text
-`exact explain <id>` takes an id from the diagnostic table. `exact explain`
+`exact explain <id>` takes an id from the diagnostic table, and `exact explain`
 lists them. When the word is close to an id, the record suggests it.
-For examples of compiler ids in brackets, such as `[type-unknown-name]`,
-see contract/reference/DIAGNOSTICS.md.
+It also takes a compiler id a check finding shows in brackets, such as
+`exact explain type-unknown-name` for `[type-unknown-name]`.
 
 Failing input:
   $ exact explain cli.unknown-verbb
@@ -302,7 +302,7 @@ Its record:
   error[explain.unknown-id] usage: No diagnostic has that id
     no diagnostic has the id `cli.unknown-verbb`
     at        command:1:15 (bytes 14..31)
-    expected  an id from the diagnostic table
+    expected  a diagnostic id
     actual    `cli.unknown-verbb`
     lost      Nothing ran.
     fix       Did you mean `cli.unknown-verb`?: exact explain cli.unknown-verb [possibly wrong: read it first]
@@ -540,13 +540,17 @@ A control has no accessible name. finding, error; emitted by lower.
 A control (a button, link, text field, checkbox or switch, radio button,
 slider, date or time picker, file picker, picker and its rows, or any element
 with a written widget role) has a name, or the program does not compile.
-Its name is a non-empty `aria-labelledby` or `aria-label`,
-or, for a button, a link, an option and a role named from its content, a text
-inside it that is not the empty string or an image inside it with `alt`. A
-`placeholder` is no name. A name bound to state is accepted; whether it is
-empty at run time is `exact verify`'s to read. A control hidden by
-`aria-hidden` needs none. The name says what the control does or sets, so
-no edit is machine-applicable.
+Exact looks for a nonempty `aria-labelledby` first, then `aria-label`.
+To name an `input`, `textarea` or `select` by its visible title, wrap the
+nonempty `text` title and that one control in a `label`. A button, link,
+option or role named from its content can use the text inside it or an
+image with nonempty `alt`.
+
+In the example below, change `column` to `label` to name the field "Email".
+A `placeholder` cannot name a control. If a name depends on state,
+`exact verify` checks it at run time. A control hidden by `aria-hidden`
+needs no name. The name says what the control does or sets, so no edit
+is machine-applicable.
 
 Failing input:
   --- app.contract
@@ -560,11 +564,8 @@ Failing input:
 Its record:
   error[lower-control-unnamed] finding: A control has no accessible name
     this text field has no name: nothing labels it, so VoiceOver reads just "text field" and a person on a screen reader cannot tell what it sets. Give it `aria-label="…"` saying what it sets (`aria-label="Email"`), or `aria-labelledby` with the `id` of the `text` that labels it
-    at        app.contract:6:7 (bytes 76..81)
-    expected  A non-empty name: text inside a button, link or option, or `aria-label` or `aria-labelledby` on any control.
-    actual    The control has no text, `aria-label` or `aria-labelledby`.
-    lost      No plan is emitted.
-    fix       Name it by what it does: aria-label="…" on the control, or text inside a button.: exact explain lower-control-unnamed [a step to complete]
+    at        app.contract:6:7 (bytes 79..84)
+    fix       Explain `lower-control-unnamed`: exact explain lower-control-unnamed [a step to complete]
     doc       diag/REFERENCE.md#lower-control-unnamed
 
 It has no machine-applicable fix: its fixes are steps to complete.
@@ -769,9 +770,9 @@ Contract compiler check reported an error. finding, error; emitted by cli.
 ```text
 `exact check` runs the full multi-file Contract compiler (`parse`, `types`,
 `analyze`, `assert`, `lower`) and reports every error with its authored range
-and structured fixes. Look up the compiler id in brackets,
-such as `[type-unknown-name]`, in contract/reference/DIAGNOSTICS.md for
-examples. Machine-applicable edits apply directly with
+and structured fixes. Explain the compiler id in brackets, such as
+`[type-unknown-name]`, with `exact explain type-unknown-name`.
+Machine-applicable edits apply directly with
 `exact check app.contract --json | exact fix -`.
 
 Failing input:
@@ -788,7 +789,7 @@ exact release ios
 
 Its record:
   error[check.finding] finding: Contract compiler check reported an error
-    [lower-unknown-attr] `button` has no attribute `onClick`; `onClick` is `press` here: a handler is named for its event (LLP 1005 §3)
+    [lower-unknown-attr] `button` has no attribute `onClick`; `onClick` is `press` here: a handler is named for its event
     at        app.contract:6:18 (bytes 78..85)
     actual    [lower-unknown-attr]
     fix       Rename `onClick` to `press` [machine-applicable]
@@ -817,7 +818,8 @@ Contract compiler check reported a warning. finding, warning; emitted by cli.
 ```text
 `exact check` reported a non-fatal compiler warning that does not block a Plan
 unless `--strict` is set. The message preserves the compiler's
-warning id and authored range.
+warning id and authored range. Explain the warning id in brackets, such as
+`[lower-level-without-heading]`, with `exact explain lower-level-without-heading`.
 
 Failing input:
   --- app.contract
@@ -1729,9 +1731,12 @@ It has no machine-applicable fix: its fixes are steps to complete.
 The wait's condition did not hold within its bound. finding, error; emitted by session.
 
 ```text
-A wait is checked when it arrives and after each turn, with no polling. When
-its bound passes first, it is refused with the last value it saw. A handle
-wait names its last stage and elapsed stage time; the work keeps running.
+The session checks a condition when the wait arrives and after each turn.
+On a host opened with `exact open ios <url> --live`, it also polls while
+the wait is pending. A reading that finishes after the bound is too late,
+except that `--within 0` allows one reading however long it takes.
+A missed wait reports the last value seen. A missed handle wait reports
+the last stage and time spent in it. The work keeps running.
 
 Failing input:
   --- app.contract

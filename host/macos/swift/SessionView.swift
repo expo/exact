@@ -55,10 +55,12 @@ final class SessionView: SessionViewBase {
   var fieldMaterials = MacFieldMaterials()
   let routeRoots = AppRouteRoots()
   var routeOwners = AppRouteOwners()
+  let routeDividers = AppRouteDividers()
   let scrollGeometry = MacScrollGeometry()
   var deferredWrites = MacDeferredWrites()
   var swipePresentation = MacSwipe.Presentation()
   let routeSheets = AppRouteSheets()
+  var selectPicks = MacSelectPicks()
   var windowUpdates = AppWindowUpdates()
   var pendingCompletions = MacPendingCompletions()
   let protocolOpens = AppProtocolOpens()
@@ -136,6 +138,7 @@ final class SessionView: SessionViewBase {
       pointerRoot.removeTrackingArea(area)
       rootTrackingArea = nil
     }
+    selectPicks = MacSelectPicks()
     routeSheets.retire()
   }
 
@@ -211,7 +214,7 @@ final class SessionView: SessionViewBase {
   }
 
   override var isFlipped: Bool { true }
-  override var acceptsFirstResponder: Bool { true }
+  override var acceptsFirstResponder: Bool { !macRetainsPress(self) }
 
   /// AppKit propagates the window's appearance on the next display pass.
   var isDarkAppearance: Bool {
@@ -412,6 +415,7 @@ final class SessionView: SessionViewBase {
         if !retired, self.session == session {
           pendingCompletions.retry(self)
           routeOwners.retry(self)
+          routeDividers.retry()
           routeSheets.retry(self)
           scrollGeometry.retry(self)
         }
@@ -432,6 +436,7 @@ final class SessionView: SessionViewBase {
       let err = sessionError()
       completeModuleCommands(self, err.isEmpty)
       if err.isEmpty {
+        finishSelectPicks()
         if macCoreOffMain && !retired { flushAppScrollReports(self) }
         refreshNavigationInsets(self)
       } else {
@@ -464,6 +469,7 @@ final class SessionView: SessionViewBase {
         defer { CATransaction.commit() }
         try apply(revision)
         let accepted = acknowledgeAppRevision(self, session, &ack)
+        if accepted { finishSelectPicks() }
         geometryObservers.applied(self, revision, accepted)
         MacImageResults.finish(self, accepted)
         completeModuleCommands(self, accepted)
@@ -549,7 +555,7 @@ final class SessionView: SessionViewBase {
         break
       }
       applyWindowScheme(UInt32(scheme))
-    case 10...15, 53: sharing.apply(self, kind, arg)
+    case 10...15, 53, 83: sharing.apply(self, kind, arg)
     case 16...52, 54...56, Float.leastNormalMagnitude.bitPattern...: reveal.apply(self, arg, kind)
     case 2: focusMacNodeById(arg, notifyEngine: true)
     case 60: selectMacFieldText(self, arg)
@@ -688,6 +694,7 @@ final class SessionView: SessionViewBase {
   }
 
   func presentRefusal(_ message: String) {
+    selectPicks = MacSelectPicks()
     routeSheets.retire()
     openingKeys.stop()
     shortcutInput.cancel()
@@ -995,8 +1002,8 @@ final class SessionView: SessionViewBase {
           DispatchQueue.main.asyncAfter(deadline: .now() + delay) { executeNext() }
           return
         case "wait-for", "bench-press":
-          guard let count = value.flatMap(Int.init), (1...5000).contains(count), !parts[1].isEmpty
-          else {
+          let count = value.flatMap(Int.init) ?? 0
+          guard (1...(op == "wait-for" ? 60_000 : 5000)).contains(count), !parts[1].isEmpty else {
             missedSteps.append(rawStep)
             continue
           }

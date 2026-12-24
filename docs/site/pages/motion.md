@@ -75,7 +75,7 @@ component Save:
 
 - In a web keyframe, `scale="0.4 0.55"` scales width to 40% and height to 55%. One number scales both axes. Use one number on native hosts and outside keyframes.
 - A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on every host.
-- Android accepts keyframes, exit animations and press feedback (`:active` or `-exact-press-opacity`) in checks and builds. It shows the resting styles and runs the press action without playing those effects.
+- Android accepts keyframes, exit animations and press feedback (`:active` or `-exact-press-opacity`) in checks and builds. It shows the resting styles and runs the press action without playing those effects. `exact check android` warns at each `animation` and `-exact-exit-animation`, except with `--strict`. To animate a change of `opacity`, `scale` or `translate` there, use `transition`. macOS shows the resting style for press feedback too.
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate`, `scale` and planar `rotate` tracks. Scale keyframes on macOS use the layer center. A view with a static scale of zero stays hidden. On macOS, do not run a `scale` transition or a layout transition on a view while its `scale` keyframes play: both move the layer, and the view can leave its center. Linux refuses an app that declares any `keyframes`.
 
 Android check and build point to `animation` or `-exact-exit-animation` if the product cannot read every possible value. For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`. To vary the delay, choose between complete strings as in the Save example.
@@ -234,9 +234,9 @@ component Counter:
 
 | Feedback | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `:active` with `scale` | Refused | Yes | Refused | Not yet | Refused |
+| `:active` with `scale` | Refused | Yes | Not yet | Not yet | Refused |
 | `-exact-press-haptic` | Yes | Yes | Refused | Refused | Refused |
-| `:hover` or `:focus-visible` with `scale` | Yes | Refused | Refused | Refused | Refused |
+| `:hover` or `:focus-visible` with `scale` | Yes | Not yet | Not yet | Not yet | Not yet |
 
 ## Respect reduced motion
 
@@ -264,6 +264,31 @@ component Welcome:
 - **Android** reports `true` when system animators are disabled. It checks at launch and on resume. On Android 13 and later, it also reports changes while the app is active. With Remove animations on, `opacity`, `scale`, `translate` and layout transitions jump to their end.
 - **Windows** always reports `false`, and refuses this example for its `keyframes`.
 - **Linux** always reports `false`, and refuses this example for its `keyframes`. With GTK animations off, a sheet skips its settle.
+
+## Locate a press
+
+On the web, iOS and macOS, a `press` action can read where the finger or pointer lifted.
+
+```contract
+component Chart:
+  state x = 0
+  state y = 0
+  action place(e: MouseEvent):
+    if e.detail > 0:
+      x = e.offsetX
+      y = e.offsetY
+  view:
+    column:
+      button press=place aria-label="Reading activity" width="15rem" height="8rem" scale=1.25:
+        text "Chart"
+      text `${x}, ${y}`
+```
+
+The origin is the top left of the handler's padding box, just inside the border. Pressing the label still gives the button's point. On macOS, an inline link uses the box enclosing its visible text. The offsets are logical pixels before scrolling, translation, rotation and scale, including transforms on ancestors. For the viewport point use `clientX` and `clientY`.
+
+A key or assistive activation such as VoiceOver gives zero for both points and for `detail`. A tap at the origin has a positive count. A scroll that cancels the press sends nothing. Android, Linux and Windows refuse reads of `offsetX` and `offsetY` on a press. Android also supplies a tap count. Linux and Windows refuse `detail`.
+
+Use a button in the page for position-sensitive actions. On iOS, `exact check` refuses reads of the offsets and `detail` on native controls that can send a press without a touch, including switches, toolbar items and alert buttons. On macOS, native toolbar, menu and status items and native alert buttons send no pointer sample. Without a sample, both points and `detail` are zero.
 
 ## Gestures
 
@@ -297,7 +322,7 @@ component Photo:
         scale=zoom
 ```
 
-`e.offsetX` and `e.offsetY` give the final lift in logical pixels from the top left of the element with `dblclick`, even when the finger lands on a child. On iOS, Android and the web, the offsets account for scrolling and undo translation, rotation and scale. On Linux, the photo uses its current GTK widget coordinates. A lift just outside the box can give a negative offset. Use a literal `gesture` that includes `tap(taps=2)` so the compiler can check the pairing.
+On iOS, Android and the web, `e.offsetX` and `e.offsetY` give the final lift in logical pixels from the top left of the padding box of the element with `dblclick`, even when the finger lands on a child. The offsets account for scrolling and undo translation, rotation and scale. Linux reports the GTK widget coordinates, including the border. A lift just outside the box can give a negative offset. Use a literal `gesture` that includes `tap(taps=2)` so the compiler can check the pairing.
 
 To keep the tapped point under the finger when zooming from 1× to 2.6×, add 1.6 times the distance from the tap to the centre to the current translation on each axis. On a 400-pixel-wide photo, `(200 - e.offsetX) * 1.6` moves the photo right by 160 at x = 100 and left by 160 at x = 300.
 
@@ -376,6 +401,8 @@ component PhotoZoom:
           box width="100%" height="100%" background-color="AccentColor"
 ```
 
+On the web, omit `gesture` on the `transformDragFor` handle. Its drag recognizer ignores touches on elements with their own gestures.
+
 For the release alone, put `gesture="photo-transform(...)"` on the moving element, as in [Gestures](#gestures). The web, iOS and Android deliver the drag, macOS does not deliver it yet, and Linux refuses it.
 
 `touch-action` differs by host. The web prints every CSS value, and sets its own value on a gesture element or a drag handle. iOS takes `auto`, `none`, `pan-x` and `pan-y`, which choose the pans an enclosing scroll view can take, and refuses `manipulation` and `pinch-zoom` with `host.ios.node.N.style.touch_action`. On Android, `none`, `pan-x` and `pan-y` narrow the axes an enclosing scroll view can take from a finger, but not from a mouse wheel. macOS uses it to pick the axis of a `pan=` mouse drag. Linux takes only `none`, and only on a `heightDragFor` or `reorderFor` handle.
@@ -405,7 +432,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `lower-attr-value` | All | A `transition` names a layout property, has more than 8 entries or gives a spring a duration, or an `animation` uses a spring. |
 | `lower-gesture-spec` | All | A `gesture` string does not parse. |
 | `lower-gesture-handler` | All | A gesture handler has no matching clause, such as `swiperight` on `swipe(left)`, or `pan=` sits beside `detents(...)`. |
-| `web.static-required` | Web | An `:active` scale, or `animation-timeline` with a custom clock. |
+| `web.static-required` | Web | An `:active` scale or `animation-timeline` with a custom clock. A `dblclick`, `longpress`, `swipeleft`, `swiperight` or `detentrelease` handler without `gesture` on the same element. A `transformgeometry` handler without `transformDragFor` or with `gesture` on the handle. |
 | `style.animation_timeline` | macOS, Android, Linux | `animation-timeline` with any value. |
 | `value.style.animation_timeline` | iOS | `animation-timeline` with `scroll()` or `view()`. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
@@ -415,7 +442,6 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `value.style.press_haptic` | macOS, Android, Linux | `-exact-press-haptic`. |
 | `style-binding.computed` | iOS, Android, Linux | A computed `animation` value on iOS, or a bound `transition` on Android and Linux. |
 | `resources.transient` | iOS, macOS, Android, Linux | `when env.reducedMotion:` in a `style` block. |
-| `table.looks` | iOS, macOS, Android, Linux | A `:hover` or `:focus-visible` style. |
 | `host.macos.keyframe-animations` | macOS | An entry or exit animation uses an unsupported track, such as `background-color`. |
 
 An id appears in the finding's message or in its `actual` field. Linux reports some refusals as plain messages, such as "unsupported Linux style Transition".

@@ -261,15 +261,22 @@ fn resolve_packages(
             exact_pkg_media::schema,
             exact_pkg_notifications::schema,
             exact_pkg_in_app_browser::schema,
+            exact_pkg_location::schema,
         );
         let mut provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
         let schema = provider.schema;
         local::check_operation_modes(plan, &schema)?;
         if cfg!(test)
             && schema.package_id == local::media::PACKAGE_ID
-            && app == root().join("modules/packages/media/tests/ios")
+            && ["ios", "record-control"]
+                .iter()
+                .any(|name| app == root().join("modules/packages/media/tests").join(name))
         {
-            provider.sources.push(app.join("AudioInput.swift"));
+            provider
+                .sources
+                .push(root().join("modules/packages/media/tests/ios/AudioInput.swift"));
+            // The test reads its clips as an app's own provider would.
+            provider.picked_files = true;
         }
         let module = codegen::pascal_slug(&schema.package_id);
         let mut provider_type = codegen::swift_provider(&module);
@@ -297,6 +304,9 @@ fn resolve_packages(
             .collect::<Vec<_>>()
             .join(", ");
         let mut bindings = String::new();
+        if id == local::MAPS_PROVIDER && !local::maps::has_layers(plan) {
+            bindings.push_str("typealias MapSurface = MapCamera\n");
+        }
         let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
         for file in codegen::generate_swift6_package(&schema, &slices, "ExactModules")? {
             bindings.push_str(&file.content);

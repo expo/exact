@@ -1,4 +1,5 @@
 import { test, expect } from 'bun:test';
+import { sharedSetting } from './component-values.mjs';
 import { countMagentaPixels } from '../routes/covering-descendants.mjs';
 import { registerRoutedForms } from './routed-forms.mjs';
 import { duoGuest } from './duo-guest.mjs';
@@ -425,6 +426,7 @@ component App:
     }
   });
   for (const dev of [false,true]) {
+    test(`two bound switches keep a root setting across publications (dev=${dev})`, () => sharedSetting(build, visit, dev));
     for (const [name, slots] of [['plain'], ['mixed', { large: {} }], ['named', { draft: {} }]]) {
       test(`changing zoom and reloading a stale tab preserves another tab's ${name} draft (dev=${dev})`, async () => {
         const source = `component App:
@@ -941,7 +943,7 @@ component App:
         await page.getByRole('button',{name:'x',exact:true}).focus();
         for (const key of ['Space','ArrowRight','Enter']) await page.keyboard.press(key);
         await page.getByTestId('result').filter({hasText:'x moved'}).waitFor();
-      }, path => ['/motion.wasm','/exact-motion.mjs'].includes(path) ? new Response(Bun.file(join(out,path))) : undefined);
+      }, path => /^\/(motion|exact-motion)\.[0-9a-f]{12}\.(wasm|mjs)$/.test(path) ? new Response(Bun.file(join(out,path))) : undefined);
     });
     test(`a keyed list can reorder without a virtual rail (dev=${dev})`, async () => {
       const source = `component App:
@@ -968,7 +970,7 @@ component App:
         await page.mouse.move(first.x+4, first.y+2, {steps:12});
         await page.mouse.up();
         await page.getByText('c/a',{exact:true}).waitFor();
-      }, path => ['/motion.wasm','/exact-motion.mjs'].includes(path) ? new Response(Bun.file(join(out,path))) : undefined);
+      }, path => /^\/(motion|exact-motion)\.[0-9a-f]{12}\.(wasm|mjs)$/.test(path) ? new Response(Bun.file(join(out,path))) : undefined);
     });
     test(`a bound split follows the viewport and resized width (dev=${dev})`, async () => {
       const source = `routes nav:

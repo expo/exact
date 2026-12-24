@@ -619,6 +619,7 @@ func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? { nil }
 func macGlassOwner(_ v: NSView) -> UInt32? { nil }
 func appContextClick(_ box: SceneBoxView) -> Bool { false }
 func isLocalDropHit(_ box: SceneBoxView) -> Bool { false }
+func macHitsEveryBox() -> Bool { false }
 func paintMacChoice(_ view: SceneControlView, _ layer: CALayer, _ pressed: Bool) {
   guard view.choiceSelected else { return }
   layer.backgroundColor = packedCGColor(pressed ? 0x1E64_F052 : 0x1E64_F029)
@@ -697,7 +698,8 @@ struct MacDeferredWrites {
 }
 struct ScrollPositionWrites {
   init(_ revision: Revision, _ snapshot: Snapshot) {}
-  func apply(_ host: SessionView, _ revision: Revision, _ touched: Set<UInt32>) {}
+  func apply(_ host: SessionView, _ revision: Revision, _ touched: Set<UInt32>, mounted: [UInt32]) {
+  }
 }
 func drainMacWorldCommands(_ h: SessionView) {}
 func snapshotDocumentTitle(_ h: SessionView, _ s: Snapshot) -> String { "" }
