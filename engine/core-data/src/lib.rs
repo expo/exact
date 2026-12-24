@@ -1044,6 +1044,9 @@ impl<
         }
         if SENDS {
             for (index, mutation) in prepared.mutations {
+                if OWNERS != 0 && !mutation.needs_observer() {
+                    self.observers.remove(index);
+                }
                 self.install_row(index, mutation, now);
             }
         }

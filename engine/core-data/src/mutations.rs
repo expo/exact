@@ -128,6 +128,19 @@ impl<const F: usize> Mutation<F> {
             .is_some_and(|(_, seq)| OWNERS == 0 || *seq != DETACHED)
     }
 
+    fn pending<const OWNERS: usize>(&self) -> bool {
+        self.observed::<OWNERS>()
+            || self
+                .waiting
+                .back()
+                .is_some_and(|p| OWNERS == 0 || p.seq != DETACHED)
+    }
+
+    // A visible failure still needs its status cell reset on unmount.
+    pub(super) fn needs_observer(&self) -> bool {
+        self.pending::<1>() || self.follow || self.front().is_some() || self.failure.is_some()
+    }
+
     fn withdraw<const OWNERS: usize>(&mut self) -> Option<Capability> {
         self.observed::<OWNERS>()
             .then(|| self.active.pop().unwrap().0)
@@ -260,12 +273,7 @@ impl<const F: usize> MutationChanges<F> {
         self.rows.iter().map(|(&i, row)| {
             (
                 i,
-                row.observed::<OWNERS>()
-                    || row
-                        .waiting
-                        .back()
-                        .is_some_and(|p| OWNERS == 0 || p.seq != DETACHED)
-                    || self.opening.contains_key(&i),
+                row.pending::<OWNERS>() || self.opening.contains_key(&i),
                 row.failure.clone(),
             )
         })
@@ -334,11 +342,14 @@ impl<
 
     pub(crate) fn finish_follow(&mut self, index: usize, now: f64) {
         let row = &mut self.mutations[index];
-        if let Some(queue) = row.completions.0.first_mut() {
+        if let Some(queue) = row.completions.0.first_mut().filter(|q| !q.is_empty()) {
             queue.pop_front();
             let more = !queue.is_empty();
             row.compact_idle();
             self.set_follow(index, more, now);
+        }
+        if OWNERS != 0 && !self.mutations[index].needs_observer() {
+            self.observers.remove(index);
         }
     }
 

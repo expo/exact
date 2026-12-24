@@ -890,7 +890,7 @@ fn closing_the_editor_detaches_the_save_until_its_own_reply() {
 }
 
 #[test]
-fn a_root_timer_cannot_send_an_arm_owned_mutation() {
+fn a_lifted_child_timer_cannot_send_an_arm_owned_mutation() {
     let source = EDITOR.replace(
         "  action save:",
         "  task later mount:\n    after(1, save)\n  action save:",

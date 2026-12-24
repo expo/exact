@@ -80,7 +80,9 @@ pub(super) fn inspect<const SELECT: u32>(
         oversized += usize::from(!exact_core_data::stand_in_fits(p, r.ty));
     }
     for m in &p.mutations {
-        if p.slot(m.slot).owner.is_some() && !links.data.is_some_and(|d| d.mutation_owners) {
+        if p.slot(m.slot).owner.is_some()
+            && (SELECT & MUTATION_OWNERS == 0 || !links.data.is_some_and(|d| d.mutation_owners))
+        {
             record("mutations.owner-unlinked", 1);
         }
         oversized += usize::from(!exact_core_data::stand_in_fits(p, m.ty));

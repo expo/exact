@@ -182,7 +182,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             _ => None,
         };
         let receiver = match target {
-            Some(crate::WorkTarget::Mutation { index, .. }) if DATA => {
+            Some(crate::WorkTarget::Mutation { index, .. })
+                if DATA && SELECT & crate::MUTATION_OWNERS != 0 =>
+            {
                 state.mutation_context(index)
             }
             _ => None,
@@ -241,10 +243,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if state.sent.is_some() {
                 staged_sends.extend(sends.iter().map(|s| (s.source.0, s.args.clone())));
             }
-            if DATA
-                && !sends.is_empty()
-                && state.data.as_ref().is_some_and(|d| d.observers().is_some())
-            {
+            if const { DATA && SELECT & crate::MUTATION_OWNERS != 0 } {
                 for send in &sends {
                     let slot = self.plan.mutations[send.index].slot;
                     if self.plan.slot(slot).owner.is_some() {
@@ -734,7 +733,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     journal.append(&mut image.turn.journal);
                 }
             }
-            if DATA {
+            if const { DATA && SELECT & crate::MUTATION_OWNERS != 0 } {
                 if let (Some(change), Some(old)) = (
                     &region_reads,
                     state.data.as_ref().and_then(|d| d.observers()),
@@ -973,7 +972,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         state.settled_guard_resources = settled_view;
         let commit = || {
             install::<DATA, SELECT>(state, &mut self.mounted, &mut self.journal, prepared);
-            if DATA {
+            if const { DATA && SELECT & crate::MUTATION_OWNERS != 0 } {
                 if let Some(data) = &mut state.data {
                     for (index, address) in observing {
                         data.observe(index, address);

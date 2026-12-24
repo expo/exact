@@ -1,7 +1,12 @@
 //! Lexical state of a keyed arm. A render constructs the next set of live
 //! frames alongside the scene. Discarding it also discards its local writes.
 use crate::{scene_delta::Field, Directory, Ordered, SlotId};
-use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
+use alloc::{
+    collections::BTreeMap,
+    rc::{Rc, Weak},
+    string::String,
+    vec::Vec,
+};
 use core::cell::{Cell, Ref, RefCell};
 
 pub type LocalWrites<V> = BTreeMap<String, BTreeMap<u32, V>>;
@@ -96,8 +101,9 @@ impl<V> Context<V> {
         self.find_slot(id)
             .map(|(address, local)| (address.as_ref(), local.value.borrow()))
     }
-    pub fn owner_address(&self, id: u32) -> Option<Rc<str>> {
-        self.find_slot(id).map(|(address, _)| address.clone())
+    pub fn owner_address(&self, id: u32) -> Option<Weak<str>> {
+        self.find_slot(id)
+            .map(|(address, _)| Rc::downgrade(address))
     }
 
     /// Render reads include conditional arms, component arguments and list
@@ -413,9 +419,10 @@ impl<V: Clone> Instances<V> {
     }
     /// A surviving frame keeps its address allocation across renders.
     /// A new mount at the same path gets a fresh allocation.
-    pub fn mounted_context(&self, address: &Rc<str>) -> Option<Context<V>> {
+    pub fn mounted_context(&self, address: &Weak<str>) -> Option<Context<V>> {
+        let address = address.upgrade()?;
         let (key, frame) = self.frames.get_key_value(address.as_ref())?;
-        Rc::ptr_eq(key, address).then(|| Context(Some(frame.clone())))
+        Rc::ptr_eq(key, &address).then(|| Context(Some(frame.clone())))
     }
 
     pub fn site(&self, key: &str) -> Option<&(u32, Context<V>)> {

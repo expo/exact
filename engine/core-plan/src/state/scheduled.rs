@@ -25,8 +25,13 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
         Due::Then(index) | Due::Completion(index, _) => {
             let id = due.action(&session.plan).expect("armed continuation");
             let now = session.now_ms;
-            let slot = session.plan.mutations[index].slot;
-            let context = if DATA && session.plan.slot(slot).owner.is_some() {
+            let owned = const { DATA && SELECT & crate::MUTATION_OWNERS != 0 }
+                && session
+                    .plan
+                    .slot(session.plan.mutations[index].slot)
+                    .owner
+                    .is_some();
+            let context = if owned {
                 session
                     .state
                     .as_ref()
@@ -51,7 +56,7 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
                 ))
             ) {
                 book(session).set_follow(index, true, at);
-            } else if matches!(due, Due::Completion(..)) {
+            } else if matches!(due, Due::Completion(..)) || owned {
                 let now = session.now_ms;
                 book(session).finish_follow(index, now);
             }

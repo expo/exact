@@ -708,6 +708,26 @@ component App:
         r#"overflow-x="auto""#,
     ),
     ("columns", "component App\n  view\n    text \"A\" testId=\"a\" disabled=true\n", " disabled=true", ""),
+    (
+        "editor",
+        r#"component App:
+  state editing = true
+  view:
+    column:
+      if editing:
+        text "Title"
+      if editing:
+        Editor()
+component Editor:
+  mutation saved as shape number
+  action save:
+    send saved = store()
+  view:
+    button "Save" press=save testId="apply" disabled=pending(saved)
+"#,
+        "if editing:\n        Editor()",
+        "Editor()",
+    ),
     ("schedule", "component App\n  mutation answer as shape number queue\n  action ask\n    send answer = read(7)\n  view\n    button \"Ask\" press=ask testId=\"apply\"\n", " queue", ""),
     ("state", "component App\n  state a = \"A\"\n  view\n    text a\n", "  state a = \"A\"\n  view\n    text a", "  view\n    text \"A\""),
     ("styles", "component App\n  view\n    text \"A\" width=80\n", " width=80", ""),

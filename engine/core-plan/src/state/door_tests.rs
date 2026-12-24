@@ -795,3 +795,80 @@ component App
     prepare();
     assert_eq!(work_tests::allocations(prepare), 0);
 }
+
+const CONDITIONAL_SAVE: &str = r#"source store(q: string) -> number:
+  url "https://door.example/save"
+  header "X-Title" "{q}"
+component App:
+  state editing = true
+  action toggle:
+    editing = !editing
+  view:
+    column:
+      button "Edit" press=toggle testId="toggle"
+      if editing:
+        Editor()
+component Editor:
+  mutation saved as shape number
+  action save:
+    send saved = store("title")
+  view:
+    button press=save testId="save":
+      text `${pending(saved)} ${failed(saved)}`
+"#;
+
+fn press(s: &mut Session, name: &str) {
+    s.dispatch(s.target(name).unwrap(), EventKind::Press, None)
+        .unwrap();
+}
+
+#[test]
+fn closed_editors_drop_a_failure_left_over_from_two_refused_turns() {
+    let source = CONDITIONAL_SAVE.replace(
+        "  action save:",
+        "    on failed(e):\n      saved = none\n  action save:",
+    );
+    let mut s = boot(&contract::compile(&source).unwrap());
+    press(&mut s, "save");
+    let cap = s.take_http().pop().unwrap().capability;
+    s.core.limits().outcome_records = s.core.outcomes().len() + 1;
+    assert!(s
+        .settle_reply(cap, Ok(Value::Number(9.)), |_, _| Err(
+            CoreFault::InvalidPlan
+        ))
+        .is_err());
+    assert!(matches!(s.work_state(cap), TicketState::Consumed));
+    assert_eq!(s.data().unwrap().pending_failures().len(), 1);
+    s.core.limits().outcome_records = usize::MAX;
+    press(&mut s, "toggle");
+    assert!(s.data().unwrap().pending_failures().is_empty());
+    assert_eq!(s.due(), None);
+    press(&mut s, "toggle");
+    assert!(observed(&s, &[]).contains("false false"));
+}
+
+#[test]
+fn an_idle_save_does_not_pin_the_sending_address() {
+    for (action, failed) in [
+        ("store(\"title\")\n    saved = none", false),
+        (r#"store("a\nb")"#, true),
+    ] {
+        let source = CONDITIONAL_SAVE.replace(r#"store("title")"#, action);
+        let mut s = boot(&contract::compile(&source).unwrap());
+        let save = s.target("save").unwrap();
+        let (_, context) = s.occurrence(save).unwrap();
+        let address = context.owner_address(s.plan.mutations[0].slot.0).unwrap();
+        let before = address.strong_count();
+        press(&mut s, "save");
+        assert_eq!(address.strong_count(), before);
+        assert_eq!(s.due(), None);
+        assert!(observed(&s, &[]).contains(&format!("false {failed}")));
+        if !failed {
+            assert!(s.data().unwrap().observers().unwrap().is_empty());
+        }
+        press(&mut s, "toggle");
+        assert!(s.data().unwrap().observers().unwrap().is_empty());
+        press(&mut s, "toggle");
+        assert!(observed(&s, &[]).contains("false false"));
+    }
+}

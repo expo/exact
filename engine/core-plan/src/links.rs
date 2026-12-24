@@ -494,9 +494,10 @@ pub const OPTIONAL_DISPLAY: u32 = 1 << 25;
 /// The bit of a plan that sets a navigation key, bar mode or bar scroller, from which a
 /// native host draws a bar. An entry compiled without it never asks what a bar covers.
 pub const NATIVE_BAR: u32 = 1 << 14;
-/// The bit of a plan that declares a tab among its routes. An entry compiled without it reads
-/// no route declaration to learn which entries its scrollers are under.
+/// Tab admission and host chrome use the property mask. In the executable
+/// selection the source link uses this position for conditional mutations.
 pub const TABS: u32 = 1 << 13;
+pub const MUTATION_OWNERS: u32 = 1 << 13;
 /// The plan needs subtree stacking ranks in the scene.
 pub const PAINT_ORDER: u32 = 1 << 12;
 /// Absolute children of a full viewport root with zero minimum dimensions.
@@ -511,7 +512,6 @@ pub(crate) const PROPERTY_SELECTION: u32 = {
         UNREAD_ROWS,
         crate::DELIVERED,
         PAINT_ORDER,
-        TABS,
         NATIVE_BAR,
         GUARD_CALLS,
         WINDOWS,
@@ -542,12 +542,13 @@ pub(crate) const PROPERTY_SELECTION: u32 = {
         | WAKELOCK
         | TEXT_ROOT
         | IMAGE_ERRORS
-        | ORIENTATIONLOCK;
-    assert!(admission.count_ones() == 7);
+        | ORIENTATIONLOCK
+        | TABS;
+    assert!(admission.count_ones() == 8);
     assert!(mask & admission == 0);
-    assert!(
-        mask & (CARRIED | SCHEDULED | STATEFUL | STYLED | BOUND_STYLE | MOUNTED_STYLE | BORDERS)
-            == 0
-    );
+    let executable =
+        CARRIED | SCHEDULED | STATEFUL | STYLE_MASK | MOUNTED_STYLE | BORDERS | MUTATION_OWNERS;
+    assert!(executable.count_ones() == 8);
+    assert!(mask & executable == 0);
     mask
 };

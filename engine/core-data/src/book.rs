@@ -1,13 +1,17 @@
 use super::*;
-use alloc::rc::Rc;
+use alloc::rc::Weak;
 use core::any::Any;
 use exact_plan::SlotsId;
 
 // Only a plan with conditional mutations links the observer index.
 // Reserve one entry per declaration before the first turn.
-pub(super) struct Observers<const N: usize>([Vec<(usize, Rc<str>)>; N]);
+pub(super) struct Observers<const N: usize>([Vec<(usize, Weak<str>)>; N]);
 
 impl<const N: usize> Observers<N> {
+    pub(super) fn remove(&mut self, index: usize) {
+        self.0[0].retain(|(i, _)| *i != index);
+    }
+
     pub(super) fn new(rows: impl Iterator + Clone) -> Self {
         Self(core::array::from_fn(|_| {
             Vec::with_capacity(rows.clone().count())
@@ -43,13 +47,17 @@ impl MutationEffects {
 }
 
 type Project =
-    fn(&dyn Book, usize, usize, usize, Option<&BTreeMap<usize, Question>>) -> Option<Value>;
+    fn(&[Resource], usize, usize, usize, Option<&BTreeMap<usize, Question>>) -> Option<Value>;
 
-/// A borrowed view keeps optional page operations out of the book's vtable.
-/// Only a paginated product supplies a projection reader.
+struct OwnerLinks {
+    entries: fn(&dyn Book) -> &[(usize, Weak<str>)],
+    update: fn(&mut dyn Book, usize, Option<Weak<str>>, f64),
+}
+
+/// The borrowed view keeps optional operations out of the book's vtable.
 pub struct ResourceRows<'a> {
     pub(crate) rows: &'a [Resource],
-    slots: usize,
+    owners: Option<&'static OwnerLinks>,
     project: Option<Project>,
 }
 
@@ -60,6 +68,18 @@ impl<'a> ResourceRows<'a> {
 }
 
 impl dyn Book {
+    pub fn observers(&self) -> Option<&[(usize, Weak<str>)]> {
+        Some((self.resources().owners?.entries)(self))
+    }
+
+    pub fn observe(&mut self, index: usize, address: Weak<str>) {
+        (self.resources().owners.unwrap().update)(self, index, Some(address), 0.);
+    }
+
+    pub fn detach(&mut self, index: usize, now: f64) {
+        (self.resources().owners.unwrap().update)(self, index, None, now);
+    }
+
     /// Newly committed compiled answers, in declaration order.
     pub fn take_baked(&self) -> impl Iterator<Item = (usize, &[Value])> {
         self.resources()
@@ -119,7 +139,13 @@ impl dyn Book {
         questions: Option<&BTreeMap<usize, Question>>,
     ) -> Option<Value> {
         let rows = self.resources();
-        (rows.project?)(self, rows.slots, cell, derive, questions)
+        (rows.project?)(
+            rows.rows,
+            self.cell(0, ResourcePart::Value),
+            cell,
+            derive,
+            questions,
+        )
     }
 }
 
@@ -182,7 +208,32 @@ book! {
     fn resources(&self) -> ResourceRows<'_> {
         ResourceRows {
             rows: &self.resources,
-            slots: self.local_slots,
+            owners: if OWNERS == 0 {
+                None
+            } else {
+                Some(&OwnerLinks {
+                    entries: |book| {
+                        let data = (book as &dyn Any).downcast_ref::<Self>().unwrap();
+                        &data.observers.0[0]
+                    },
+                    update: |book, index, address, now| {
+                        let data = (book as &mut dyn Any).downcast_mut::<Self>().unwrap();
+                        if let Some(address) = address {
+                            let entries = &mut data.observers.0[0];
+                            if data.mutations[index].needs_observer()
+                                && !entries.iter().any(|(i, _)| *i == index)
+                            {
+                                entries.push((index, address));
+                            }
+                        } else {
+                            data.observers.remove(index);
+                            let mut row = core::mem::take(&mut data.mutations[index]);
+                            row.detach();
+                            data.install_row(index, row, now);
+                        }
+                    },
+                })
+            },
             project: if PAGINATED {
                 Some(projection::read)
             } else {
@@ -298,27 +349,6 @@ book! {
         if SENDS {
             let mut row = core::mem::take(&mut self.mutations[index]);
             row.follow = armed;
-            self.install_row(index, row, now);
-        }
-    }
-
-    fn observers(&self) -> Option<&[(usize, Rc<str>)]> {
-        self.observers.0.first().map(Vec::as_slice)
-    }
-
-    fn observe(&mut self, index: usize, address: Rc<str>) {
-        if let Some(observers) = self.observers.0.first_mut() {
-            if !observers.iter().any(|(i, _)| *i == index) {
-                observers.push((index, address));
-            }
-        }
-    }
-
-    fn detach(&mut self, index: usize, now: f64) {
-        if let Some(observers) = self.observers.0.first_mut() {
-            observers.retain(|(i, _)| *i != index);
-            let mut row = core::mem::take(&mut self.mutations[index]);
-            row.detach();
             self.install_row(index, row, now);
         }
     }
