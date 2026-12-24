@@ -13,6 +13,7 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
     let mut base_mask: u128 = 0;
     let mut comp_mask: u128 = 0;
     let mut frames_mask: u128 = 0;
+    let mut default_mask = 0u128;
     let mut function_mask = 0u128;
     let mut timer_mask: u128 = 0;
     let mut failure_mask: u128 = 0;
@@ -58,6 +59,8 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
             frames_mask |= bit;
         } else if t.component_extension {
             comp_mask |= bit;
+        } else if t.default_extension {
+            default_mask |= bit;
         } else if t.function_extension {
             function_mask |= bit;
         } else if t.timer_extension {
@@ -84,7 +87,12 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
         | failure_mask
         | function_mask
         | timer_mask
-        | refusal_mask;
+        | refusal_mask
+        | default_mask;
+    let _ = writeln!(
+        w,
+        "    /// Record field literals.\n    pub const DEFAULT_MASK: u128 = {default_mask:#034x};"
+    );
     let _ = writeln!(w, "    /// HTTP refusal field selection.\n    pub const REFUSAL_MASK: u128 = {refusal_mask:#034x};");
     let _ = writeln!(w, "    /// Shared arithmetic function bodies.\n    pub const FUNCTION_MASK: u128 = {function_mask:#034x};");
     let _ = writeln!(w, "    /// Mask admitting delays evaluated at arm time.\n    pub const TIMER_MASK: u128 = {timer_mask:#034x};");
@@ -638,7 +646,7 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
     }
 
     const SCHEMA_TABLES: u128 = (1 << table_id::TYPES) | (1 << table_id::FIELDS)
-        | (1 << table_id::SOURCES) | (1 << table_id::SOURCE_PARAMS);
+        | table_id::DEFAULT_MASK | (1 << table_id::SOURCES) | (1 << table_id::SOURCE_PARAMS);
 
     /// Read a GUI plan's strings, type graph and source signatures for a store codec.
     /// Checks the format and optional table digests, framing, references and type cycles.
@@ -648,6 +656,7 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
         plan.validate_header_refs::<{ Self::SCHEMA_TABLES }>()?;
         plan.validate_rows_in::<{ Self::SCHEMA_TABLES }>(&mut plan.code.reader())?;
         plan.validate_acyclic_types()?;
+        plan.validate_field_defaults()?;
         Ok(crate::TypeSchema {
             strings: plan.strings,
             types: plan.types,
@@ -1061,6 +1070,7 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
         w,
         "        if (ADMITTED & table_id::REFUSAL_MASK) != 0 {{ self.validate_refusals()?; }}"
     );
+    let _ = writeln!(w, "        if (ADMITTED & table_id::DEFAULT_MASK) != 0 {{ self.validate_field_defaults()?; }}");
     let _ = writeln!(w, "        if (ADMITTED & table_id::FUNCTION_MASK) != 0 {{ self.validate_functions_in(code)?; }}");
     let _ = writeln!(w, "        if (ADMITTED & table_id::FAILURE_MASK) != 0 {{ self.validate_mutation_failures()?; }}");
     let _ = writeln!(

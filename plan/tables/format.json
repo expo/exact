@@ -1306,6 +1306,15 @@
       ]
     },
     {
+      "name": "field_defaults", "format_extension": true, "default_extension": true,
+      "_comment": "LLP 1248 D4. One scalar literal per defaulted record field, in field id order.",
+      "fields": [
+        {"name": "field", "codec": "idx:fields"},
+        {"name": "kind", "codec": "enum:TypeKind"},
+        {"name": "literal", "codec": "str"}
+      ]
+    },
+    {
       "name": "functions", "format_extension": true, "function_extension": true,
       "_comment": "A Contract fn of arithmetic on its number parameters, compiled once. CallFn runs its body with the top arity values as its first locals.",
       "fields": [

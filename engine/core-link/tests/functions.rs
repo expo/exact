@@ -38,3 +38,25 @@ component App:
     assert!(!links.contains(".with_functions()"));
     assert!(!links.contains("op::call_fn"));
 }
+
+#[test]
+fn shared_arithmetic_and_field_defaults_have_independent_readers() {
+    let p = contract::compile(
+        r#"type Row = { pin: bool = true }
+fn score(x: number, y: number) -> number = x * 31 + y * 17 - x % 7
+component App:
+  resource item = read() as shape Row
+  state n = 3
+  view:
+    text `${score(n, 1)} ${score(n, 2)} ${score(n, 3)}`
+"#,
+    )
+    .unwrap();
+    let links = exact_core_link::emit(&p).unwrap();
+    assert!(links.contains(".with_field_defaults()"));
+    assert!(links.contains(".with_functions()"));
+    exact_core_link::DYNAMIC.admit(&p).unwrap();
+    let bytes = p.encode();
+    let decoded = exact_plan::Plan::decode(&bytes).unwrap();
+    assert_eq!(decoded.encode(), bytes);
+}

@@ -281,6 +281,9 @@ pub(super) fn decoder_link(p: &Plan, property_mask: u32) -> String {
     } else {
         format!("with_timer_delays({property_mask}, PAGED_CODE, {failures})")
     };
+    if !p.declared_defaults().is_empty() {
+        decoder.push_str(exact_plan::code_links::FIELD_DEFAULTS);
+    }
     if !p.functions.is_empty() {
         decoder.push_str(".with_functions()");
     }
@@ -365,10 +368,8 @@ pub fn admit_ios_with_sites(
     account: bool,
     sites: &mut ProductGaps,
 ) -> Result<Admission, String> {
-    let mut links = DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios);
-    if account {
-        links.data = Some(&super::development::ACCOUNT_SOURCES);
-    }
+    let links = DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios);
+    let links = super::split_readers(links, account);
     admit_product(plan, AdmissionHost::UIKit, links, with_images, sites)
         .map(|(admission, _)| admission)
 }
