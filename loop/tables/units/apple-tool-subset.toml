@@ -16,7 +16,7 @@ paths = [
     "apple/src/revision.rs",
     "apple/src/snapshot.rs",
     "apple/stamp/src",
-    "apple/swift/KeyboardHost.swift",
+    "apple/keyboard/KeyboardHost.swift",
     "apple/swift/Viewport.swift",
     "apple/tool/Cargo.toml",
     "apple/tool/src",
