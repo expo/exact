@@ -1609,6 +1609,7 @@ grow = [
   [16, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
   [43, "UIKit keeps commands and URL openings with the frame that presents them and restores link actions when an app repairs a failed projection."],
   [129, "Lets a phone app send chosen saved states to its watch app, and lets the watch app take each one in a single turn when it can hold it."],
+  [70, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
 ]
 
 [[piece]]
@@ -2518,6 +2519,7 @@ grow = [
   [140, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
   [219, "The core keeps the text of password fields out of the turn record on every way an action can copy it, and drops edits to a field that the app has made read-only."],
   [16, "Lets a host settle root states that arrive from another device in one turn, and leaves every state alone when the turn is refused."],
+  [35, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
 ]
 
 [[piece]]
@@ -3861,6 +3863,7 @@ grow = [
   [5, "Compile Android apps that show no image. An Android app without images did not compile."],
   [3, "Keep the Android motion encoder in a file of its own. android/hybrid/src/delta.rs is at the 1,500-line limit, so the next change to it cannot land."],
   [79, "An Android select opens the system menu and delivers the choice."],
+  [41, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
 ]
 
 [[piece]]
@@ -3899,6 +3902,7 @@ grow = [
   [133, "Direct Android APKs carry the app’s version and build number, and Android checks, build plans and signed package verification enforce the same values before publication."],
   [1, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
   [2, "An Android select opens the system menu and delivers the choice."],
+  [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
 ]
 
 [[piece]]
@@ -5170,6 +5174,7 @@ grow = [
   [118, "An empty Apple time input shows a clock and keeps its suggested minute in a native editor until the user accepts it."],
   [1, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
   [1, "Names the watch state switch among those that a macOS build leaves off."],
+  [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
 ]
 
 [[piece]]
