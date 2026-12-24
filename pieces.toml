@@ -535,7 +535,7 @@ grow = [
   [37, "Keep keyboard focus on a replacement tab for the same panel. Remember the current Tab stop's unique panel before an edit."],
   [201, "Contract functions can compute distances and angles with matching square roots, sines and cosines on every host, and only pages that use trigonometry include its code."],
   [260, "Web stylesheets can read a component’s current value before activation and after each change."],
-  [27, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
+  [24, "Keep the divider in the active split tab. Use the stack entry's visit ID to select the top pane and track its modal, even when two entries have the same URL."],
 ]
 
 [[piece]]
@@ -2783,7 +2783,8 @@ grow = [
   [20, "A forest settles once, when it is built, which loops and conditions can pass on their children, so that a loop of plain rows does not look for a reuse it cannot have at every render."],
   [8, "Open the system menu from bare buttons on iOS. The iOS build refused a role=\"menu\" popover whose button has its own face: a background, border, radius, glass or appearance=\"none\"."],
   [9, "Give the engine's window projection a file of its own. The file for engine input had 1,496 lines of the 1,500 allowed, so the next change to it would not fit."],
-  [6, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
+  [103, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
+  [32, "A snap pager can select a page synchronously and publish its changed content without copying unchanged pages."],
 ]
 
 [[piece]]
@@ -3911,6 +3912,7 @@ grow = [
   [12, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
   [51, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
   [10, "A button hands the titles it can show to the layout."],
+  [2, "A snap pager can select a page synchronously and publish its changed content without copying unchanged pages."],
 ]
 
 [[piece]]
@@ -4161,6 +4163,7 @@ grow = [
   [11, "Android panels and cards play layout transitions with their children inside."],
   [9, "Reads the hit slop of a control and widens its box by it in the canvas hit test."],
   [2, "Only an app that names a button's titles links their layout."],
+  [71, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
 ]
 
 [[piece]]
@@ -4209,6 +4212,7 @@ grow = [
   [14, "Stage the location provider with its permission, and generate enum values for local calls."],
   [36, "A local Android build shows the icon of `app.json`."],
   [3, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
+  [1, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
 ]
 
 [[piece]]
@@ -4506,7 +4510,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1104
+ceiling = 1096
 
 [[piece]]
 path = "host/windows/app"
@@ -5084,7 +5088,6 @@ grow = [
   [1, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
   [1, "The host admits the titles a button can show."],
   [145, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
-  [6, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
 ]
 
 [[piece]]
