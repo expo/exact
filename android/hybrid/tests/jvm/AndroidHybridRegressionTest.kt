@@ -128,6 +128,7 @@ object AndroidHybridRegressionTest {
         testKeptSnapshotReplacement()
         testRootSettingsEntry()
         testNativeViewAndVideoGeometryProjectionParity()
+        testClosingPanel()
         testDialogSheetDetentsAndGrabber()
         testGrowingFieldSizing()
         testCaretColour()

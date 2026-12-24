@@ -714,6 +714,11 @@ pub fn button_box(p: &Plan, n: &NodesRow) -> bool {
 pub(super) fn dialog_block(p: &Plan, n: &NodesRow) -> bool {
     n.node_type == NodeType::View as u8 && literal_text(p, n, PropId::SemanticTag) == Some("dialog")
 }
+/// Whether the host shows `n` in a window of its own.
+#[cfg(not(exact_core_no_std))]
+pub(super) fn own_window(p: &Plan, n: &NodesRow) -> bool {
+    dialog_block(p, n) || node_bindings(p, n).any(|b| b.is_prop(PropId::Popover))
+}
 pub(super) fn view_kind(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     if n.node_type != NodeType::View as u8 {
         return None;

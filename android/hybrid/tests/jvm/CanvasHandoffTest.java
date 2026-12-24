@@ -1030,6 +1030,13 @@ final class CanvasHandoffTest {
             android.view.Choreographer.tick();
             test.expect(host.bindings.get(4) == binding && edit.getScaleX() == 1 && edit.getScaleY() == 1,
                     "editor did not return to its original scale");
+
+            // A panel in a layout transition carries the editor with it on every frame.
+            box.setLayoutSample$main(new double[]{box.getX() + 30, box.getY() + 10, 200, 80});
+            canvas.layoutFrame$main();
+            var moved = (android.widget.FrameLayout.LayoutParams) edit.getLayoutParams();
+            test.expect(moved.leftMargin == 30 + 40 && moved.topMargin == 10 + 15, "editor left behind by its panel "
+                    + moved.leftMargin + "," + moved.topMargin);
         }
     }
 
@@ -1096,6 +1103,24 @@ final class CanvasHandoffTest {
         }
     }
 
+    // The ripple draws on a layer of its own, at the place of the press.
+    private void rippleWhileItsPanelMoves() {
+        try {
+            var target = ExactCanvasView.class.getDeclaredField("rippleNodeId");
+            target.setAccessible(true);
+            var panel = scene.getNodes().get(1);
+            owner(ACTION_DOWN, 300);
+            panel.setLayoutSample$main(new double[]{0, 0, 400, 800});
+            canvas.layoutFrame$main();
+            expect(target.getInt(canvas) == 3, "a panel that grows below its button dropped the ripple");
+            panel.setLayoutSample$main(new double[]{0, 20, 400, 800});
+            canvas.layoutFrame$main();
+            expect(target.getInt(canvas) == 0, "the ripple stayed where the button was");
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
     private static void rippleHostReportsItsFrames() {
         for (boolean hardware : new boolean[]{true, false}) {
             var view = new android.view.View(new Context());
@@ -1110,6 +1135,7 @@ final class CanvasHandoffTest {
 
     static void run() {
         rippleHostReportsItsFrames();
+        new CanvasHandoffTest(false).rippleWhileItsPanelMoves();
         ScaledField.run();
         new CanvasHandoffTest(false).fadeOverlay(KIND_NATIVE_VIEW, true);
         new CanvasHandoffTest(false).fadeOverlay(KIND_NATIVE_VIEW, false);
