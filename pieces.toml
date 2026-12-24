@@ -510,6 +510,7 @@ grow = [
   [16, "Tasks of nested rows that are due together run from the parent to the child, and a row's task key must be a finite number."],
   [12, "Fetch the session on demand on a page whose widgets take presses. A page with a box that takes presses carries the key script for it."],
   [16, "A page loads the location adapter, lets its permission prompt wait outside the module call queue and keeps an installed package of the same name on its own provider."],
+  [6, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
 ]
 
 [[piece]]
@@ -698,6 +699,7 @@ grow = [
   [3, "`exact check ios` warns about an HTTP source or `app.ts` that `exact dev ios` refuses beside a canvas or the app's own Swift."],
   [2, "The release result carries the report of the routes that load separately."],
   [9, "The plan of a Windows build that compiles its program names a missing linker."],
+  [10, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
 ]
 
 [[piece]]
@@ -1759,6 +1761,7 @@ grow = [
   [73, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
   [55, "Gives a watch app's timers a clock that counts the time asleep, and gives its session the device's time before each turn."],
   [10, "Link the location provider and name it when an iOS app cannot host a standard provider."],
+  [377, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
 ]
 
 [[piece]]
