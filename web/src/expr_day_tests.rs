@@ -12,6 +12,8 @@ pub(crate) const TIMESTAMP_BUTTON: &str = r#"component App:
     column:
       text formatTime(stamp, 59.99999999999999, "short") testId="time"
       text formatDate(stamp, 59.99999999999999, "iso") testId="date"
+      text formatDate(stamp, 60, "weekday") testId="weekday"
+      text formatDate(formatDate(stamp, 60, "iso"), -720, "weekday-narrow") testId="narrow"
       button "Reset" press=reset testId="run"
 "#;
 
@@ -36,6 +38,7 @@ fn timestamp_bindings_match_the_runner_with_and_without_a_route() {
             let html = build(&source).unwrap();
             let text = &engine(&source, &["label".into()])["label"];
             assert!(html.contains(&format!(">{text}<")), "{source}");
+            assert!(!html.contains(Helper::Weekday.source()));
             let counts = [Helper::Time, Helper::Date, Helper::Day]
                 .map(|helper| html.matches(helper.source()).count());
             assert_eq!(counts, expected, "{source}");

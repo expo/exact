@@ -75,6 +75,8 @@ pub(super) fn format_date(args: &[Value]) -> Option<Value> {
         "month-year" => Style::MonthYear,
         "month-day" => Style::MonthDay,
         "iso" => Style::Iso,
+        "weekday" => Style::Weekday,
+        "weekday-narrow" => Style::WeekdayNarrow,
         _ => return None,
     };
     Some(match date_wall(args.first()?, num(args, 1)?) {
@@ -133,6 +135,8 @@ enum Style {
     MonthYear,
     MonthDay,
     Iso,
+    Weekday,
+    WeekdayNarrow,
 }
 
 /// `Sep 26, 2026` (`{ dateStyle: "medium" }`), `September 2026`
@@ -141,7 +145,17 @@ enum Style {
 /// date part of `toISOString`) of a wall time in range. `en-US`'s short months are the first three letters of
 /// the long ones.
 fn date(wall: f64, style: Style) -> String {
-    let (year, month, day) = civil(day_index(wall));
+    let days = day_index(wall);
+    if matches!(style, Style::Weekday | Style::WeekdayNarrow) {
+        let name = WEEKDAYS[(days + 4).rem_euclid(7) as usize];
+        return if style == Style::Weekday {
+            name
+        } else {
+            &name[..1]
+        }
+        .to_owned();
+    }
+    let (year, month, day) = civil(days);
     let mut out = String::with_capacity(16);
     if style == Style::Iso {
         // `wall_ms` admits years 1–9999 only (D7), so four digits always.

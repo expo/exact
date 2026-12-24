@@ -125,6 +125,11 @@ helpers! {
     Data => include_str!("dataset.js"),
     CalendarDiff => include_str!("calendar-diff.js"),
     Date => include_str!("format-date.js"),
+    Weekday => concat!(
+        "function $weekday(v,o,s){const key=$date(v,o,'iso');if(!key)return '';",
+        "const name=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][new Date(key).getUTCDay()];",
+        "return s==='weekday'?name:name[0]}",
+    ),
     Day => include_str!("format-day.js"),
     SelectIds => include_str!("select-ids.js"),
 }
@@ -143,6 +148,7 @@ impl Helper {
             Helper::Range => "$range",
             Helper::CalendarDiff => "$calendarDiff",
             Helper::Date => "$date",
+            Helper::Weekday => "$weekday",
             Helper::Day => "$day",
             Helper::Time => "$time",
             Helper::Sort => "$sort",
@@ -182,6 +188,9 @@ pub(crate) fn call_form(
 ) -> (Disposition, Option<Helper>) {
     use Helper::*;
     let is_text = |i: usize, text: &str| known(i).is_some_and(|v| v.as_str() == Some(text));
+    if f == Stdlib::FormatDate && (is_text(2, "weekday") || is_text(2, "weekday-narrow")) {
+        return (Disposition::Lowered("$weekday({0},{1},{2})"), Some(Weekday));
+    }
     if f == Stdlib::FormatNumber && !(is_text(1, "decimal") && is_text(2, "")) {
         return (Disposition::Lowered("$styled({0},{1},{2})"), Some(Styled));
     }
@@ -220,6 +229,7 @@ impl Helpers {
             Parsed => self.with(Number),
             CheckedConcat | CheckedText => self.with(StringExtent),
             Day => self.with(Date).with(Time),
+            Weekday => self.with(Date),
             _ => self,
         }
     }

@@ -216,7 +216,11 @@ function record(l) {
     }
     return [out, periods];
   };
-  const wf = dtf({ weekday: "long" });
+  const weekdays = (weekday) => {
+    const f = dtf({ weekday });
+    return [0, 1, 2, 3, 4, 5, 6].map((i) => literal(f.format(UTC(2026, 10, 4 + i))));
+  };
+  const long = weekdays("long");
   const at = UTC(2026, 9, 5, 13, 2);
   const both = dtf({ dateStyle: "medium", timeStyle: "short" }).format(at);
   const [d, t] = [dtf({ dateStyle: "medium" }).format(at), dtf({ timeStyle: "short" }).format(at)];
@@ -261,7 +265,7 @@ function record(l) {
     medium: medium[0], mediumNames: medium[1],
     monthYear: monthYear[0], monthYearNames: monthYear[1],
     short: short[0], shortNames: short[1],
-    weekdays: [0, 1, 2, 3, 4, 5, 6].map((i) => literal(wf.format(UTC(2026, 10, 4 + i)))),
+    weekdays: long,
     time: plainTime[0], timePeriods: plainTime[1],
     time12: h12[0], time12Periods: h12[1],
     time23: h23[0], time23Periods: h23[1],
@@ -269,11 +273,12 @@ function record(l) {
     days: [0, -1, 1].map((n) => literal(title(rtf.format(n, "day")))),
     weekdayDate: weekdayDate[0], weekdayDateNames: weekdayDate[1],
     weekdayYear: weekdayYear[0], weekdayYearNames: weekdayYear[1],
-    weekdayLabels: [0, 1, 2, 3, 4, 5, 6].map((i) => literal(upper(wf.format(UTC(2026, 10, 4 + i))))),
+    weekdayLabels: long.map(upper),
     monthDay: monthDay[0], monthDayNames: monthDay[1],
     time2Digit: plain2[0], time2DigitPeriods: plain2[1],
     time2Digit12: h12_2[0], time2Digit12Periods: h12_2[1],
     time2Digit23: h23_2[0], time2Digit23Periods: h23_2[1],
+    weekdaysNarrow: weekdays("narrow"),
   };
 }
 
@@ -363,6 +368,15 @@ function oracle() {
       rows.push([l, "formatDate", [ms, off, "medium"], dtf({ dateStyle: "medium" }).format(d)]);
       rows.push([l, "formatDate", [ms, off, "month-year"], dtf({ month: "long", year: "numeric" }).format(d)]);
       rows.push([l, "formatDate", [ms, off, "month-day"], dtf({ month: "short", day: "numeric" }).format(d)]);
+    }
+    if (["en", "ja", "de", "ar"].includes(l)) {
+      for (const [style, weekday] of [["weekday", "long"], ["weekday-narrow", "narrow"]]) {
+        const f = dtf({ weekday });
+        for (let d = 3; d <= 9; d++) {
+          const day = UTC(2026, 9, d);
+          rows.push([l, "formatDate", [day.toISOString().slice(0, 10), 0, style], f.format(day)]);
+        }
+      }
     }
     const rtf = new Intl.RelativeTimeFormat(l, { numeric: "auto" });
     const word = (n) => { const [c, ...rest] = rtf.format(n, "day"); return c.toLocaleUpperCase(l) + rest.join(""); };

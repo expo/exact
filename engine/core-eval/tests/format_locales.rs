@@ -106,7 +106,7 @@ fn day_keys_use_the_table_s_date_formats() {
         ("9999-12-31", 253_402_214_400_000.0),
     ] {
         for tag in tags {
-            for style in ["medium", "month-year", "iso"] {
+            for style in ["medium", "month-year", "iso", "weekday", "weekday-narrow"] {
                 let want = formatting(
                     Stdlib::FormatDate,
                     &[

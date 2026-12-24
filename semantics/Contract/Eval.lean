@@ -103,11 +103,30 @@ def inLocale (tables : Format.Tables) (loc : String)
   | .some s => .ok (.str s)
   | .none => .error (.unsupported s!"a format in `{loc}`, which no table's format data names")
 
+private def weekdayIndex (v : Value) (offset : F64) : Option Nat :=
+  let wall := match v with
+    | .num e => Format.wallMs e offset
+    | .str k => Format.dayKeyWall k offset
+    | _ => .none
+  wall.map fun w => (Int.emod (Format.floorInt (w / 86400000) + 4) 7).toNat
+
+private def weekday (tables : Format.Tables) (v : Value) (offset : F64)
+    (narrow : Bool) (loc : String) : Result Value :=
+  let index := weekdayIndex v offset
+  if loc = "" then
+    let name := index.elim "" fun i => Format.weekdays.getD i ""
+    .ok (.str (if narrow then (name.take 1).toString else name))
+  else
+    inLocale tables loc fun r _ =>
+      .some (index.elim "" (Format.itemOf r (if narrow then 38 else 16)))
+
 /-- Keep the localized and fixed-digit fallback separate: generating a splitter
 for all 34 overlapping format arms exceeds Lean 4.31.0's default heartbeat budget. -/
 private def formattingOther (tables : Format.Tables) (f : String) (args : List Value) : Result Value :=
   match f, args with
   -- LLP 1054.000.003 D6: in a table's locale.
+  | "formatDate", [v, .num o, .str "weekday", .str loc] => weekday tables v o false loc
+  | "formatDate", [v, .num o, .str "weekday-narrow", .str loc] => weekday tables v o true loc
   | "formatTime", [.num e, .num o, .str "short", .str loc] =>
     inLocale tables loc fun r c => .some ((Format.wallMs e o).elim "" (Format.timeIn r · c))
   | "formatTime", [.num e, .num o, .str "2-digit", .str loc] =>
@@ -217,13 +236,13 @@ theorem inLocale_err {tables loc k e} (h : inLocale tables loc k = .error e) : �
 private theorem formattingOther_str {tables f args v}
     (h : formattingOther tables f args = .ok v) : ∃ s, v = .str s := by
   unfold formattingOther at h
-  split at h <;> (try split at h) <;> (try simp at h) <;>
+  split at h <;> (try unfold weekday at h) <;> (try split at h) <;> (try simp at h) <;>
     first | exact ⟨_, h.symm⟩ | exact inLocale_str h
 
 private theorem formattingOther_err {tables f args e}
     (h : formattingOther tables f args = .error e) : ∃ w, e = .unsupported w := by
   unfold formattingOther at h
-  split at h <;> (try split at h) <;> (try simp at h) <;>
+  split at h <;> (try unfold weekday at h) <;> (try split at h) <;> (try simp at h) <;>
     first | exact ⟨_, h.symm⟩ | exact inLocale_err h
 
 theorem formatting_str {tables f args v} (h : formatting tables f args = .ok v) : ∃ s, v = .str s := by

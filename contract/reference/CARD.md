@@ -23,7 +23,7 @@ functions: call -> result
   first(xs) -> T?
   xs.flat() -> T[]
   floor(n) -> number
-  formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso") -> string
+  formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow") -> string
   formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
   formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
   formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string  (99.6%)
@@ -188,7 +188,7 @@ reading and writing data: Share HTTP via `api`. Match `Outcome` (`Ok`, `Pending`
         text("Loading…")
       Failed(e):
         text(e.message)
-a dated record: Read the clock on write (`performanceNow()` restarts at 0); `"iso"` is the day key, `formatDay` formats Today/Yesterday. Tests pin `epoch` and `time-zone`.
+a dated record: Read time on write. `"iso"` gives the day key. `formatDay` names Today and Yesterday. Pin `epoch` and `time-zone` in tests.
   type Time = { epochAtZero: number, utcOffset: number }
   state days = []
   resource time = exactTime() as shape Time

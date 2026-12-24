@@ -36,6 +36,7 @@ fn generated_dataset_expressions_carry_their_helpers() {
                 Helper::Styled => r#"formatNumber(count, "percent")"#,
                 Helper::Range => "range(count).length",
                 Helper::CalendarDiff => r#"calendarDiff(slug, "2026-01-01", "days")"#,
+                Helper::Weekday => r#"formatDate(slug, 0, "weekday-narrow")"#,
                 Helper::Date => r#"formatDate(count, 0, "iso")"#,
                 Helper::Day => r#"formatDay(count, 0, 0, "section")"#,
                 Helper::Time => r#"formatTime(count, 60, "short")"#,
