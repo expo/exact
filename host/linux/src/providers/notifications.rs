@@ -86,11 +86,15 @@ pub(crate) fn installed(dir: &Path) -> bool {
     };
     gio::DesktopAppInfo::new(&format!("{id}.desktop")).is_some_and(|app| {
         app.boolean("DBusActivatable")
-            && std::env::current_exe().is_ok_and(|exe| exe == app.executable())
+            && std::env::current_exe()
+                .and_then(fs::canonicalize)
+                .is_ok_and(|exe| {
+                    fs::canonicalize(app.executable()).is_ok_and(|launcher| launcher == exe)
+                })
     })
 }
 
-fn tickets(dir: &Path) -> PathBuf {
+pub(crate) fn tickets(dir: &Path) -> PathBuf {
     glib::user_runtime_dir()
         .join("exact")
         .join(dir.file_name().unwrap())

@@ -49,8 +49,62 @@ impl Linked {
     }
 }
 
-pub(super) fn collection(app: &App) -> bool {
-    matches!(&app.payload, Some(Payload::Providers(data)) if data.collection.is_some())
+pub struct ReminderLinks {
+    pub features: &'static [&'static str],
+    pub lock: &'static str,
+}
+
+impl ReminderLinks {
+    pub fn select(collection: bool, script: bool) -> Self {
+        let (features, lock): (&[_], _) = match (collection, script) {
+            (false, false) => (&["notifications"], "Provider.lock"),
+            (true, false) => (&["notifications", "origin"], "origin-Provider.lock"),
+            (false, true) => (&["notifications", "script"], "script-Provider.lock"),
+            (true, true) => (
+                &["notifications", "script", "origin"],
+                "script-origin-Provider.lock",
+            ),
+        };
+        Self { features, lock }
+    }
+
+    pub fn for_app(app: &App, plan: &Plan) -> Option<Self> {
+        let Some(Payload::Providers(data)) = &app.payload else {
+            return None;
+        };
+        reminders(plan).then(|| Self::select(data.collection.is_some(), data.module.is_some()))
+    }
+
+    // The script feature compiles command support even for windows that never attach it.
+    pub fn commands(&self) -> bool {
+        self.features.contains(&"commands")
+    }
+
+    pub fn check(&self, plan: &Plan, remote_images: bool) -> Result<(), String> {
+        let omit = if exact_core_plan::clipboard_writer_required(plan) {
+            "copyText and clipboard writes"
+        } else if reads_page(plan) {
+            "exactPage"
+        } else if remote_images || !plan.fetches.is_empty() {
+            "network requests and remote images"
+        } else if !self.commands()
+            && (presenter::commands(plan).open_window || origin::commands(plan))
+        {
+            "commands such as openWindow, checkbox, select, title and aria-keyshortcuts"
+        } else if !plan.views.is_empty()
+            || plan
+                .modules
+                .iter()
+                .any(|m| provider_interface(plan.str(m.package)) != NOTIFICATIONS)
+        {
+            "other native modules and views"
+        } else {
+            return Ok(());
+        };
+        Err(format!(
+            "To use scheduleLocal or cancelLocal on Linux, omit {omit}."
+        ))
+    }
 }
 
 pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
@@ -87,29 +141,21 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
             "Use Linux providers for local operations, views, reminders or clipboard writes without streams.".into(),
         );
     }
-    if data.collection.is_some() && exact_core_plan::clipboard_writer_required(plan) {
-        return Err("Remove copyText from the Linux collection to use local reminders.".into());
-    }
     if data.collection.is_some() || data.module.is_some() {
-        if !reminders(plan)
-            || !plan.views.is_empty()
-            || app.images.remote()
-            || plan
-                .modules
-                .iter()
-                .any(|m| provider_interface(plan.str(m.package)) != NOTIFICATIONS)
-        {
+        if !reminders(plan) {
             return Err("Use only local reminders with Linux collections or app.ts.".into());
         }
+        #[cfg(not(feature = "script"))]
+        if data.module.is_some() {
+            return Err("Use a Linux provider linked with app.ts.".into());
+        }
+        #[cfg(feature = "script")]
         if let Some(module) = &data.module {
-            #[cfg(feature = "script")]
             if data.collection.is_some() {
                 script::IbexAppCarrier::verify_plan_exports(plan, module)?;
             } else {
                 script::validate(app, plan, module, &[])?;
             }
-            #[cfg(not(feature = "script"))]
-            return Err("Use a Linux provider linked with app.ts.".into());
         }
         return Ok(());
     }
@@ -117,6 +163,9 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
 }
 
 pub fn links(plan: &Plan) -> exact_core_plan::Links {
+    if reminders(plan) {
+        return desktop_links();
+    }
     exact_core_plan::Links {
         clipboard: Some(exact_core_plan::admit_clipboard::<true>),
         ..desktop_links()

@@ -508,7 +508,11 @@ component App:
 The web supports local reminders and Web Push. Standalone macOS apps
 without collections support `scheduleLocal`. Linux also supports device-local
 collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.package`,
-`host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. Standalone iOS apps without
+`host.linux.updates`, `host.linux.drawing`, kept secrets and live activity
+calls such as `startActivity`. Linux reminder windows also exclude command
+controls such as checkboxes and shortcuts, clipboard writes, `exactPage`,
+network requests, remote images and other native modules or views.
+Standalone iOS apps without
 collections, Canvas drawers or `worlds` support both `scheduleLocal` and
 registration with Apple Push Notification service (APNs).
 
@@ -539,8 +543,8 @@ without asking. The person can change a prior denial in system or site
 settings. On the web, use a [secure context](https://developer.mozilla.org/en-US/docs/Web/API/Notification/requestPermission_static)
 with support for page notifications. Apple uses the app's
 [notification authorization](https://developer.apple.com/documentation/usernotifications/unusernotificationcenter/requestauthorization%28options%3Acompletionhandler%3A%29).
-The notification belongs to the current session. Closing it removes
-the notifications it posted.
+The notification belongs to the current session. On Linux, installed apps
+can leave reminders with a destination on screen after the session ends.
 
 On Linux, the [XDG notification portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Notification.html)
 takes the title and optional body. The desktop controls whether to
@@ -550,8 +554,8 @@ portal fails the call with `Unavailable` and an explicit denial with
 
 Use an id with at least one non-whitespace character. The id, title and
 body must be free of null characters. Reuse the exact id to replace a
-reminder. If an action posts the same id several times, only the last
-valid post goes to the portal. Each session can post up to 128 distinct
+reminder. For each id in an action, only the last valid post or
+cancellation goes to the portal. Each session can post up to 128 distinct
 ids. Linux does not support push registration.
 
 On Linux, pass `tapUrl=path("note", note.id)` to open a declared route
@@ -559,7 +563,8 @@ when the user clicks the reminder. A running app presents its window
 and handles the path as an external navigation. Install the Debian
 package for launch after exit. Its desktop entry and D-Bus service
 open the app directly at the path. This requires xdg-desktop-portal
-1.20 or later. Each click target works once. On exit, the app withdraws
+1.20 or later. Each click target works once. If an upgrade removed the
+destination, the app launches at its start page. On exit, the app withdraws
 reminders without a destination and all reminders from uninstalled builds.
 
 To dismiss a Linux reminder, import `cancelLocal` from the same package

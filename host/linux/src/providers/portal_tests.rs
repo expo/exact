@@ -19,8 +19,7 @@ const BUS: &str = r#"<busconfig>
   </policy>
 </busconfig>"#;
 
-#[test]
-fn seeded_linux_portal_replaces_and_withdraws_only_its_session() {
+pub(crate) fn private_session() -> bool {
     // The test owns a desktop service name. Never request it on the developer's bus.
     if std::env::var_os("EXACT_PRIVATE_REMINDER_BUS").is_none() {
         // Without service folders, the bus cannot start a portal installed on this machine.
@@ -35,9 +34,18 @@ fn seeded_linux_portal_replaces_and_withdraws_only_its_session() {
             .args(["--exact", std::thread::current().name().unwrap()])
             .env("EXACT_PRIVATE_REMINDER_BUS", "1")
             .env("XDG_RUNTIME_DIR", dir.path())
+            .env("XDG_DATA_HOME", dir.path())
             .status()
             .unwrap();
         assert!(status.success());
+        return false;
+    }
+    true
+}
+
+#[test]
+fn seeded_linux_portal_replaces_and_withdraws_only_its_session() {
+    if !private_session() {
         return;
     }
     let context = glib::MainContext::new();
@@ -276,6 +284,7 @@ component App:
         session.flush_reminders();
         pending()?;
         withdraw()?;
+        assert!(calls.try_recv().is_err());
         let mut routed = |key| {
             let result = submit(&mut session, key, "one", "Review", None, Some("/notes/42"));
             session.flush_reminders();

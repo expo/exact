@@ -1,4 +1,4 @@
-check = "cargo test -p exact-linux --lib --features notifications providers::portal_tests"
+check = "cargo test -p exact-linux --lib --features notifications -- providers::portal_tests desktop::reminders"
 
 gate = false
 platform = "linux"

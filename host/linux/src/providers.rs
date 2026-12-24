@@ -79,7 +79,7 @@ pub(crate) use commands::*;
 #[cfg(feature = "notifications")]
 pub(crate) mod notifications;
 #[cfg(all(test, feature = "notifications"))]
-mod portal_tests;
+pub(crate) mod portal_tests;
 #[cfg(test)]
 mod tests;
 
@@ -676,7 +676,7 @@ impl Calls for Services {
         #[cfg(feature = "notifications")]
         if export.package == NOTIFICATIONS {
             // The portal may acknowledge a post before the desktop assigns it
-            // an id. Send just the last value of each id from this turn.
+            // an id. Send only the last valid post or cancellation per id this turn.
             for prior in &mut self.reminders {
                 if prior.arguments["id"] == job.arguments["id"] {
                     prior.superseded = true;

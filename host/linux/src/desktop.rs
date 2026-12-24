@@ -714,6 +714,12 @@ pub fn run_providers(
         };
         (receiver, entry)
     };
+    #[cfg(all(
+        feature = "notifications",
+        any(feature = "origin", feature = "commands")
+    ))]
+    let commands =
+        api::providers::ReminderLinks::for_app(&app, &plan).is_some_and(|row| row.commands());
     #[cfg(all(feature = "notifications", any(feature = "origin", feature = "script")))]
     if let Some(api::Payload::Providers(data)) = &app.payload {
         #[cfg(feature = "script")]
@@ -722,7 +728,7 @@ pub fn run_providers(
         }
         #[cfg(feature = "origin")]
         if let Some(envelope) = data.envelope()? {
-            let mut options = Options::collection(true, &plan, dev);
+            let mut options = Options::collection(commands, &plan, dev);
             options.entry = entry;
             options.editors = editors;
             options.reminders = receiver;
@@ -744,6 +750,8 @@ pub fn run_providers(
     let options = Options {
         #[cfg(feature = "notifications")]
         reminders: receiver,
+        #[cfg(all(feature = "notifications", feature = "commands"))]
+        commands: commands.then(|| commands::Policy::read(&plan)),
         views,
         editors,
         entry,

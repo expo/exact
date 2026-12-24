@@ -300,7 +300,7 @@ component Notes:
             text n.title
 "#;
 
-fn collection_reminder(source: &str) -> Result<super::api::Provider, String> {
+fn reminder_app() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let manifest = serde_json::json!({
@@ -309,6 +309,12 @@ fn collection_reminder(source: &str) -> Result<super::api::Provider, String> {
         "grants":["notifications.deliver","clipboard.write"]
     });
     std::fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+    dir
+}
+
+fn collection_reminder(source: &str) -> Result<super::api::Provider, String> {
+    let dir = reminder_app();
+    let root = dir.path();
     std::fs::write(root.join("app.contract"), source).unwrap();
     let (app, plan, _) = super::compile(root, false, None)?;
     Ok(app.provider(&plan))
@@ -346,9 +352,77 @@ fn seeded_collection_reminder_checks_menus_and_shortcuts() {
 }
 
 #[test]
-fn seeded_collection_reminder_refuses_copy_text_even_with_the_grant() {
-    let source =
-        COLLECTION_REMINDER.replace("  action remind:", "  action remind:\n    copyText(\"42\")");
-    let reason = collection_reminder(&source).unwrap_err();
-    assert!(reason.contains("copyText"), "{reason}");
+fn seeded_linux_reminder_presenters_match_the_sdk() {
+    use std::fs;
+    for (collection, script, lock) in [
+        (false, false, "Provider.lock"),
+        (true, false, "origin-Provider.lock"),
+        (false, true, "script-Provider.lock"),
+        (true, true, "script-origin-Provider.lock"),
+    ] {
+        let dir = reminder_app();
+        let root = dir.path();
+        let mut source = COLLECTION_REMINDER.to_owned();
+        if !collection {
+            source.truncate(source.find("      list virtualized").unwrap());
+            source.replace_range(
+                source.find("type Note").unwrap()..source.find("component Notes").unwrap(),
+                "",
+            );
+        }
+        if script {
+            fs::write(
+                root.join("app.ts"),
+                "export const heading = (s: string) => s.trim();",
+            )
+            .unwrap();
+            source = source
+                .replace(
+                    "  action remind:",
+                    "  resource summary = heading(\"42\") as shape string else empty()\n  action remind:",
+                )
+                .replace("title=\"Review\"", "title=summary");
+        }
+        let build = |body: &str| {
+            fs::write(root.join("app.contract"), body).unwrap();
+            super::compile(root, false, None)
+        };
+        let row = super::api::providers::ReminderLinks::select(collection, script);
+        assert_eq!(row.lock, lock);
+        assert_eq!(row.features.contains(&"origin"), collection);
+        assert_eq!(row.features.contains(&"script"), script);
+        assert!(!row.commands());
+        let accepted = build(&source);
+        if script && exact_js_ts_build::Tools::resolve().is_err() {
+            assert!(accepted.err().unwrap().contains("EXACT_TS_TOOLS_DIR"));
+        } else {
+            let (app, plan, _) = accepted.unwrap();
+            let linked = super::api::providers::ReminderLinks::for_app(&app, &plan).unwrap();
+            assert_eq!(linked.lock, lock);
+        }
+        let page = "type Page = { hasFocus: bool }\ncomponent Notes:\n  resource page = exactPage() as shape Page";
+        let network = "source fetch() -> number:\n  url \"https://example.org/count\"\ncomponent Notes:\n  resource count = fetch() as shape number";
+        for (part, variant) in [
+            (
+                "commands",
+                source.replace("press=remind", "press=remind title=\"Post\""),
+            ),
+            (
+                "copyText",
+                source.replace("  action remind:", "  action remind:\n    copyText(\"42\")"),
+            ),
+            ("exactPage", source.replace("component Notes:", page)),
+            ("network", source.replace("component Notes:", network)),
+        ] {
+            let reason = build(&variant)
+                .err()
+                .expect("unsupported reminder combination");
+            assert!(
+                reason.contains("scheduleLocal")
+                    && reason.contains(part)
+                    && reason.contains("omit"),
+                "{lock} with {part} gave {reason:?}"
+            );
+        }
+    }
 }

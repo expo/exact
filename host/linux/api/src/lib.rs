@@ -604,7 +604,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     }
     let collection = presenter.collection();
     #[cfg(feature = "providers")]
-    let collection = collection || providers::collection(app);
+    let collection = if let Some(row) = providers::ReminderLinks::for_app(app, p) {
+        row.check(p, app.images.remote())?;
+        row.features.contains(&"origin")
+    } else {
+        collection
+    };
     if collection_commands || other_commands || app.workspace.is_some() {
         match presenter.base() {
             Provider::Commands => {}

@@ -176,12 +176,12 @@ pub(super) fn reminders(
     if !contract::kept_secret_names(root).is_empty() {
         return Err("Use scheduleLocal or cancelLocal without kept secrets on Linux.".into());
     }
+    let script = root.join("app.ts").exists();
+    api::providers::ReminderLinks::select(collection.is_some(), script).check(plan, false)?;
     let linked = api::providers::Linked {
         input: Sources::collect(root, plan)?.identity(),
         collection,
-        module: root
-            .join("app.ts")
-            .exists()
+        module: script
             .then(|| super::compile_script(super::calls::compile, map, plan, &[], release))
             .transpose()?,
     };
@@ -283,21 +283,12 @@ pub(super) fn link(
         unreachable!()
     };
     let mut features = extra.to_owned();
-    if sources.stage.files.contains_key("src/reminders.json") {
-        features.push_str(r#"", "notifications"#);
-    }
     let mut lock = lock.to_owned();
-    for (name, needed) in [
-        ("origin", data.collection.is_some()),
-        ("script", data.module.is_some()),
-    ] {
-        if needed {
+    if let Some(row) = api::providers::ReminderLinks::for_app(app, plan) {
+        for name in row.features {
             features.push_str(&format!(r#"", "{name}"#));
-            lock = format!("{name}-{lock}");
         }
-    }
-    if data.collection.is_some() && data.module.is_none() {
-        features.push_str(r#"", "commands"#);
+        lock = row.lock.to_owned();
     }
     for (name, needed) in [("camera", sources.camera), ("clipboard", sources.clipboard)] {
         if needed {
