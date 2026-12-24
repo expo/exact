@@ -1111,27 +1111,6 @@ impl LayoutJob {
         slices: &'a LayoutCheckpoints,
         counts: &'a mut RevalidationResult,
     ) -> impl core::future::Future<Output = Result<FrameAnswer, LayoutRefusal>> + 'a {
-        // The question is asked here: the future would hold its space as long as it runs.
-        let asked = self.ask_isolated(Question { solver, node, kind }, joins, slices);
-        async move {
-            asked?;
-            let step = |budget: &mut Budget| {
-                let before = budget.spent;
-                let answer = self.step_until_answer(budget, counts);
-                counts.spent = counts.spent.saturating_add(budget.spent - before);
-                answer.transpose()
-            };
-            slices.advance(step).await
-        }
-    }
-
-    fn ask_isolated(
-        &mut self,
-        root_q: Question,
-        joins: Option<u64>,
-        slices: &LayoutCheckpoints,
-    ) -> Result<(), LayoutRefusal> {
-        let node = root_q.node;
         self.state.last_root_run_serial = 0;
         let mut work = self.state.work();
         work.joins = joins;
@@ -1146,7 +1125,7 @@ impl LayoutJob {
         if !work.record_observations && !deferred {
             self.state.deferred.roots.push(node);
         }
-        let env = match &root_q.kind {
+        let env = match &kind {
             QuestionKind::Layout(space) | QuestionKind::Measure(space) => space.env,
             QuestionKind::Intrinsic(input) => input.env,
         };
@@ -1159,15 +1138,29 @@ impl LayoutJob {
         if resizes {
             work.intrinsic_memos.remove(&node);
         }
-        if self.state.bookmarks.get(&node).is_some()
+        // Ask before creating the future so it need not hold the question's space.
+        let root_q = Question { solver, node, kind };
+        let asked = if self.state.bookmarks.get(&node).is_some()
             && !self.tree.style(node).display.is_grid_lanes()
         {
-            self.ask(&mut work, root_q, None)?;
+            self.ask(&mut work, root_q, None)
         } else {
             work.pending_ask = Some(root_q);
+            Ok(())
+        };
+        if asked.is_ok() {
+            self.state.current = Some(work);
         }
-        self.state.current = Some(work);
-        Ok(())
+        async move {
+            asked?;
+            let step = |budget: &mut Budget| {
+                let before = budget.spent;
+                let answer = self.step_until_answer(budget, counts);
+                counts.spent = counts.spent.saturating_add(budget.spent - before);
+                answer.transpose()
+            };
+            slices.advance(step).await
+        }
     }
 
     /// Step an isolated `Work` until its root stack finishes and yields `FrameAnswer`.
