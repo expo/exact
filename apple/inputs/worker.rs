@@ -803,6 +803,10 @@ impl WorkerSession {
     }
 
     fn drain_mailbox(&mut self) -> Option<Revision> {
+        self.drain_with_opens(|_, _| {})
+    }
+
+    fn drain_with_opens(&mut self, mut opened: impl FnMut(Sequence, bool)) -> Option<Revision> {
         let_or_return!(Some(ref worker) = self.worker => None);
         #[cfg(all(exact_host_appkit, exact_native))]
         {
@@ -835,8 +839,11 @@ impl WorkerSession {
                         self.error = format!("worker turn {v:?}");
                     }
                 },
-                Notification::Opened { result: Err(r), .. } => {
-                    self.error = format!("open refused: {r:?}");
+                Notification::Opened { sequence, result } => {
+                    opened(sequence, result.is_ok());
+                    if let Err(r) = result {
+                        self.error = format!("open refused: {r:?}");
+                    }
                 }
                 Notification::Stopped { panicked: true, .. } => {
                     if let Some(err) = self.meta.0.lock().unwrap().error.take() {
@@ -1206,46 +1213,6 @@ worker_ffi! {
         worker.open(stripped).is_ok()
     }
 
-    /// # Safety
-    /// The session and shown target are live. The value is readable and queued is writable.
-    #[cfg(all(exact_native, any(exact_host_appkit, exact_geometry_observers)))]
-    unsafe fn exact_worker_native(
-        &mut s,
-        target: *const Target,
-        identity: *const ShownIdentity,
-        kind: u32,
-        request: u64,
-        value: *const u8,
-        len: usize,
-        queued: *mut bool,
-    ) -> bool {
-        *queued = false;
-        #[cfg(not(exact_host_appkit))]
-        let bound = None;
-        #[cfg(exact_host_appkit)]
-        let (bound, _shown_rev) = {
-            let mac = &s.meta.0.lock().unwrap().appkit;
-            (mac.bound, mac.visible.as_ref().map(|frame| frame.revision))
-        };
-        match exact_apple_session::captured_session::native_input(
-            *target, kind, request, value, len, bound,
-        ) {
-            #[cfg(exact_mac_selection)]
-            // A shared field editor can detach while a newer scene is being applied.
-            Ok(Event::Native {
-                target,
-                kind:
-                    exact_scene::NativeEvent::SelectionChange | exact_scene::NativeEvent::RangeReplacement,
-                ..
-            }) if _shown_rev != Some(target.revision) => false,
-            Ok(input) => s.queue_input(*target, identity, input, queued),
-            Err(error) => {
-                s.error = error;
-                false
-            }
-        }
-    }
-
     unsafe fn exact_worker_resize(&mut s, width: f32, height: f32, font: f32) -> bool {
         s.viewport_height = f64::from(height).max(200.0);
         let_or_return!(Some(ref worker) = s.worker => false);
@@ -1489,6 +1456,12 @@ pub use haptics::exact_worker_take_haptics;
 mod mac;
 #[cfg(any(exact_host_appkit, test))]
 pub use mac::*;
+
+#[cfg(all(exact_native, any(exact_host_appkit, exact_geometry_observers)))]
+#[path = "worker_native.rs"]
+mod native;
+#[cfg(all(exact_native, any(exact_host_appkit, exact_geometry_observers)))]
+pub use native::exact_worker_native;
 
 #[path = "worker_carrier.rs"]
 mod carrier_ffi;
