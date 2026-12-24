@@ -286,7 +286,7 @@ component Chart:
 
 The origin is the top left of the handler's padding box, just inside the border. Pressing the label still gives the button's point. On macOS, an inline link uses the box enclosing its visible text. The offsets are logical pixels before scrolling, translation, rotation and scale, including transforms on ancestors. For the viewport point use `clientX` and `clientY`.
 
-The first click gives `detail` 1 and a double click gives 2 on the second release. A key or assistive activation such as TalkBack gives zero for both points and for `detail`. A tap at the origin has a positive count. A scroll that cancels the press sends nothing.
+The first mouse click gives `detail` 1 and a double click gives 2 on the second release. On Linux, a touch tap gives 1 and ends any mouse click sequence. A key or assistive activation such as TalkBack gives zero for both points and for `detail`. A tap at the origin has a positive count. A scroll that cancels the press sends nothing.
 
 Use a button in the page for position-sensitive actions. On iOS and Android, `exact check` refuses reads of the offsets and `detail` on native alert buttons. On iOS this also applies to controls such as switches and toolbar items. On macOS, native toolbar, menu and status items and native alert buttons send no pointer sample. Without a sample, both points and `detail` are zero.
 

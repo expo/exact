@@ -42,7 +42,7 @@ pub mod pointing;
 mod scroll;
 #[cfg(all(target_os = "linux", feature = "signed-live"))]
 pub(crate) use mount::Request;
-mod pointer;
+pub(crate) mod pointer;
 #[cfg(feature = "shortcut-menu")]
 pub mod shortcut;
 mod stage;

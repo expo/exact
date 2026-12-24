@@ -330,3 +330,53 @@ fn seeded_input_belongs_to_the_page_on_display() {
     window.host.turn().unwrap();
     assert!(liked(&window.host));
 }
+
+#[test]
+fn seeded_click_count_belongs_to_a_completed_target() {
+    let source = FORM
+        .replace("action first", "action first(e: MouseEvent)")
+        .replace("action second", "action second(e: MouseEvent)");
+    let mut window = Window::open(&source, ONE);
+    let (tx, rx) = mpsc::channel();
+    let host = &mut window.host;
+    let worker = std::mem::replace(&mut host.input, tx);
+    for (down, up) in [
+        (58., 58.),
+        (58., 58.),
+        (58., 58.),
+        (58., 58.),
+        (61., 61.),
+        (61., 58.),
+        (61., 61.),
+    ] {
+        host.press(down, 40., true);
+        host.press(up, 40., false);
+    }
+    host.input = worker;
+    let counts: Vec<_> = rx
+        .try_iter()
+        .filter_map(|a| match a {
+            Action::Click(_, release) => Some(release.detail),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(counts, [1, 2, 3, 4, 1, 1]);
+}
+
+#[test]
+fn seeded_click_in_a_scrolled_page() {
+    let source = FORM.replace(
+        "action note\n    noted = true",
+        "action note(e: MouseEvent)\n    noted = e.offsetY == 15 && e.clientY == 205",
+    );
+    let mut window = Window::open(&source, ONE);
+    window.host.scroll_by(10., 100., Amount::Pixels(2000.));
+    window.paint();
+    window.click(10., 205.);
+    assert!(window
+        .host
+        .frame
+        .controls
+        .iter()
+        .any(|c| c.title == "Noted just now"));
+}

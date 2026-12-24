@@ -74,6 +74,12 @@ fn seeded_mouse_record_uses_the_release_in_layout_pixels_and_expires() {
         app.host.text("result"),
         Some(format!("9 {x} {y} true false true false 2 12 18"))
     );
+    app.dispatch(down, show).unwrap();
+    app.dispatch(up, show).unwrap();
+    assert_eq!(
+        app.host.text("result"),
+        Some(format!("9 {x} {y} true false true false 3 12 18"))
+    );
     let stale = app.targets().capture(up);
     app.dispatch(down, show).unwrap();
     app.dispatch(Cancel, show).unwrap();
@@ -86,7 +92,7 @@ fn seeded_mouse_record_uses_the_release_in_layout_pixels_and_expires() {
         .unwrap();
     assert_eq!(
         app.host.text("result"),
-        Some(format!("9 {x} {y} true false true false 2 12 18"))
+        Some(format!("9 {x} {y} true false true false 3 12 18"))
     );
     app.dispatch(down, show).unwrap();
     app.dispatch(up, show).unwrap();

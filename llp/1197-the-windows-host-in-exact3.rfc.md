@@ -500,7 +500,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   take Shift and Control from the message and Alt and Meta from the
   window thread's keyboard state. Keep these with the signed client
   point. Treat `WM_LBUTTONDBLCLK` as a second down and send the count
-  on release. Use the displayed scale for both the hit and the coordinates
+  on release. Continue counting rapid clicks on the same button after
+  the second down. Use the displayed scale for both the hit and the coordinates
   sent to the handler. Require the original control to remain under
   the pointer. Cancel on capture loss or a stale release. A handler
   can request a trailing `MouseEvent` after its bound arguments

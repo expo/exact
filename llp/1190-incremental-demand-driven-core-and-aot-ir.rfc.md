@@ -1995,7 +1995,10 @@ integral modifier bits and a positive integer click count, in that order.
 An ending touch counts as at least one tap, including after a hold.
 Android, UIKit and AppKit append the finite local x and y in the
 handler’s border box. Android uses the same scene projection as a double
-tap. The engine subtracts the displayed left and top borders once for
+tap. A sheet or popover measures the client point from the main canvas.
+If an accepted Android tap can no longer be projected into the control,
+keep the client point, modifiers and count and supply zero offsets.
+The engine subtracts the displayed left and top borders once for
 these presses and for UIKit and Android double taps. Linux passes GTK
 widget coordinates through unchanged on a double tap. On every host,
 press offsets `offsetX` and `offsetY` give logical pixels from the
@@ -2022,7 +2025,12 @@ transaction as `Press`.
 [Replay the release from the recorded turn](../engine/core-engine/tests/contract/input_frames.rs).
 Each release delivers one press with a positive click count. Project
 the client point through the inverse of the displayed placement, using
-the same scroll travel and local axes as `frame()`.
+the same scroll travel and local axes as `frame()`. A host that places
+the button itself supplies its border-box point from the widget or
+painted frame. This accounts for a centered dialog and scroll travel
+that the host has yet to report. The engine subtracts the displayed
+border once in either case. A dialog command carries the same release
+through its press handler before testing `preventDefault()`.
 
 AppKit admits `pointerdown`, `pointermove` and `pointerup` on the native input path. Validate the shown slot, generation and listener for each event. Decode seven finite numbers in at most 256 bytes and reject invalid button transitions, pressure outside 0 through 1 and modifier masks outside four bits. The primary mouse has pointer id 1. Its button is 0 on down and up and −1 on motion. Supply the typed `PointerEvent` only when the resolved handler has a parameter after its bound arguments.
 

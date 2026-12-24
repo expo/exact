@@ -35,14 +35,14 @@ fn closed_input(event: exact_engine_api::Event) {
         } => {
             let _ = (target, kind, request, value);
         }
-        Event::MousePress {
-            node,
-            x,
-            y,
-            modifiers,
-            detail,
-        } => {
-            let _ = (node, x, y, modifiers, detail);
+        Event::MousePress { node, release } => {
+            let exact_engine_api::MouseRelease {
+                client,
+                border,
+                modifiers,
+                detail,
+            } = release;
+            let _ = (node, client, border, modifiers, detail);
         }
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
         Event::Touch(touch) => {

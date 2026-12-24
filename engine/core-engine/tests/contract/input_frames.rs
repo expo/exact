@@ -96,10 +96,12 @@ fn seeded_mouse_press_replays_only_the_shown_target_and_retains_the_release() {
     let generation = scene.item(node).unwrap().node.generation;
     let mouse = |x, y, modifiers| Event::MousePress {
         node,
-        x,
-        y,
-        modifiers,
-        detail: 1,
+        release: exact_engine_api::MouseRelease {
+            client: [x, y],
+            border: None,
+            modifiers,
+            detail: 1,
+        },
     };
     let shown = |generation, event| Event::Shown {
         revision: scene.header.revision,
@@ -110,12 +112,21 @@ fn seeded_mouse_press_replays_only_the_shown_target_and_retains_the_release() {
         mouse(f32::NAN, 0., 0),
         mouse(1., f32::INFINITY, 0),
         mouse(0., 1., 16),
+        exact_engine_api::MouseRelease {
+            client: [1., 2.],
+            border: Some([f32::NAN, 1.]),
+            modifiers: 0,
+            detail: 1,
+        }
+        .press(node),
         Event::MousePress {
             node,
-            x: 0.,
-            y: 0.,
-            modifiers: 0,
-            detail: 0,
+            release: exact_engine_api::MouseRelease {
+                client: [0., 0.],
+                border: None,
+                modifiers: 0,
+                detail: 0,
+            },
         },
     ] {
         assert_eq!(engine.post(shown(generation, bad)), Verdict::AppRefused);
@@ -193,10 +204,12 @@ fn seeded_mouse_press_undoes_scroll_and_transforms_before_subtracting_the_border
     let node = find(&mut engine, "chart").unwrap();
     engine.post(Event::MousePress {
         node,
-        x: 47.,
-        y: 43.,
-        modifiers: 0,
-        detail: 1,
+        release: exact_engine_api::MouseRelease {
+            client: [47., 43.],
+            border: None,
+            modifiers: 0,
+            detail: 1,
+        },
     });
     assert_eq!(engine.run(), Verdict::Accepted);
     present(&mut engine, &mut scene);

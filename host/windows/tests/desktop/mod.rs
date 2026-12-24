@@ -604,7 +604,7 @@ fn run(source: &str, drive: Drive) {
         }
         let keys: &[u16] = if matches!(drive, Drive::Fills) {
             let point = (at.y << 16 | at.x) as isize;
-            post(WM_LBUTTONDOWN, 1, point);
+            post(WM_LBUTTONDBLCLK, 1, point);
             post(WM_LBUTTONUP, 0, point);
             &[]
         } else if route.is_some() {
@@ -645,8 +645,8 @@ fn presented_hello_and_tally() {
     run(
         r##"component App:
   state on = false
-  action toggle():
-    on = !on
+  action toggle(e: MouseEvent):
+    on = e.detail != 2
   view:
     button(aria-label="Toggle", width=80, height=64, press=toggle):
       box(width=80, height=64, background-color=(on ? "#553377" : "#225544"))

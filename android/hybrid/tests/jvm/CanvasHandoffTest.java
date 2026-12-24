@@ -115,6 +115,22 @@ final class CanvasHandoffTest {
         expect(presses.size() == 1, "next tap");
     }
 
+    private void sheetPress() {
+        presentSheetOverCoveredPage();
+        var viewport = new android.view.View(context);
+        viewport.setScreenLocForTest(7, 9);
+        canvas.setPressViewport$main(viewport);
+        canvas.setScreenLocForTest(47, 109);
+        list.setX(12);
+        list.setY(56);
+        freshTap();
+        owner(ACTION_DOWN, 300);
+        list.setParentId(4);
+        owner(ACTION_UP, 300);
+        expect(presses.equals(List.of("120.0,400.0,0,1,68.0,244.0", "120.0,400.0,0,2")),
+                "sheet and reparented press samples " + presses);
+    }
+
     private void detachBreaksClickCount() {
         list.setX(12);
         list.setY(56);
@@ -1268,6 +1284,7 @@ final class CanvasHandoffTest {
     }
 
     static void run() {
+        new CanvasHandoffTest().sheetPress();
         new CanvasHandoffTest().detachBreaksClickCount();
         rippleHostReportsItsFrames();
         new CanvasHandoffTest(false).rippleWhileItsPanelMoves();

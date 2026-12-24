@@ -5,19 +5,19 @@
 use super::{Calls, Host, Http};
 use crate::keys::{Held, Keys};
 use exact_core_engine::{CoreEngine, DataPath};
-use exact_engine_api::{Engine, Event, Verdict};
+use exact_engine_api::{Engine, Event, MouseRelease, Verdict};
 use exact_scene::flag;
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
-pub(super) struct Clicks {
+pub(crate) struct Clicks {
     target: Option<(u32, u32)>,
     down: Option<(Instant, f32, f32)>,
-    count: u32,
+    pub(crate) count: u32,
 }
 
 impl Clicks {
-    fn begin(
+    pub(crate) fn begin(
         &mut self,
         target: Option<(u32, u32)>,
         x: f32,
@@ -32,8 +32,9 @@ impl Clicks {
                     && (y - v).abs() < 5.
             });
         self.count = match native {
+            // Win32 sends pairs of down and double-down during a longer sequence.
+            _ if repeated && (native.is_none() || self.count >= 2) => self.count.saturating_add(1),
             Some(2) if self.target == target => 2,
-            None if repeated => self.count.saturating_add(1),
             _ => 1,
         };
         self.target = target;
@@ -42,15 +43,19 @@ impl Clicks {
 }
 
 impl Held {
-    pub(crate) fn click(self, node: u32, x: f32, y: f32, detail: u32) -> Event {
+    pub(crate) fn release(
+        self,
+        client: [f32; 2],
+        border: Option<[f32; 2]>,
+        detail: u32,
+    ) -> MouseRelease {
         let modifiers = self.shift as u8
             | (self.control as u8) << 1
             | (self.alt as u8) << 2
             | (self.meta as u8) << 3;
-        Event::MousePress {
-            node,
-            x,
-            y,
+        MouseRelease {
+            client,
+            border,
             modifiers,
             detail,
         }
@@ -256,8 +261,7 @@ where
         }
         match self.pressed.take() {
             Some(node) if !self.click_canceled && self.hit(x, y) == Some(node) => {
-                let detail = self.clicks.as_ref().map_or(1, |c| c.count);
-                self.activate(node, held.click(node, x, y, detail))
+                self.activate(node, x, y, held)
             }
             Some(_) => {
                 if let Some(clicks) = &mut self.clicks {
@@ -267,7 +271,8 @@ where
             }
             #[cfg(feature = "dialogs")]
             None => self.release_outside(x, y),
-            _ => Ok(()),
+            #[cfg(not(feature = "dialogs"))]
+            None => Ok(()),
         }
     }
 
@@ -327,6 +332,9 @@ where
     /// second, while the first is down, is not.
     pub fn touch_down(&mut self, id: i32, x: f32, y: f32) {
         let target = self.hit(x, y);
+        if let Some(clicks) = self.clicks.as_deref_mut() {
+            *clicks = Clicks::default();
+        }
         self.contact.get_or_insert(Contact {
             id,
             down: (x, y),
@@ -379,7 +387,7 @@ where
         match contact.target {
             Some(node) => {
                 let (x, y) = contact.last;
-                self.activate(node, Held::of(self.modifiers).click(node, x, y, 1))
+                self.activate(node, x, y, Held::of(self.modifiers))
             }
             None => self.settle(),
         }
@@ -448,13 +456,23 @@ where
 
     /// Press `node` as a click or a tap does. A field is not pressed: with no keyboard to
     /// type on, the system's keyboard is put up for it.
-    fn activate(&mut self, node: u32, event: Event) -> Result<(), String> {
+    fn activate(&mut self, node: u32, x: f32, y: f32, held: Held) -> Result<(), String> {
         if self.enabled(node) && self.editable(node) {
             if matches!(self.keys, Keys::Keypad(_)) {
                 self.ask_keyboard(node);
             }
         } else if self.enabled(node) && self.pressable(node) {
-            return self.press_with(node, event);
+            let Some(clicks) = &self.clicks else {
+                return self.press(node);
+            };
+            let border = self
+                .presented()
+                .into_iter()
+                .flat_map(|f| &f.controls)
+                .find(|c| c.node == node)
+                .map(|c| [x - c.rect.x as f32, y - c.rect.y as f32]);
+            let release = held.release([x, y], border, clicks.count.max(1));
+            return self.press_with(node, release.press(node));
         }
         self.settle()
     }

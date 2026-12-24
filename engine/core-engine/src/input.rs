@@ -111,10 +111,7 @@ where
 
     pub(super) fn refused_at_posting(&self, event: &Event) -> Option<Verdict> {
         match event {
-            Event::MousePress { detail: 0, .. } => Some(Verdict::AppRefused),
-            Event::MousePress {
-                x, y, modifiers, ..
-            } if !x.is_finite() || !y.is_finite() || *modifiers > 15 => Some(Verdict::AppRefused),
+            Event::MousePress { release, .. } if !release.valid() => Some(Verdict::AppRefused),
             Event::Field { .. } => Some(Verdict::AppRefused),
             Event::Shown { input, .. } => self.refused_at_posting(input),
             #[cfg(exact_native)]
@@ -653,22 +650,8 @@ where
                         }
                     }
                     #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
-                    if let Event::MousePress {
-                        node,
-                        x,
-                        y,
-                        modifiers,
-                        detail,
-                    } = *event
-                    {
-                        let sample = self.prepare_input();
-                        let session = self.session.as_mut().expect("mounted target");
-                        let result = session.dispatch_press_at(id, sample, &|session| {
-                            let (x, y) = (x.into(), y.into());
-                            let offset = Self::press_offset(&self.view, session, node, [x, y]);
-                            exact_core_plan::mouse_record(modifiers, x, y, detail.into(), offset)
-                        });
-                        return self.finish_input(id, EventKind::Press, result, writes);
+                    if let Event::MousePress { release, .. } = *event {
+                        return self.deliver_mouse(id, release, writes);
                     }
                     (EventKind::Press, None)
                 };
@@ -1215,6 +1198,22 @@ where
                 NativeDecision::new(request, node, generation, u32::from(allowed));
         }
         verdict
+    }
+
+    #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
+    pub(super) fn deliver_mouse(
+        &mut self,
+        id: SlotId,
+        release: exact_engine_api::MouseRelease,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        let clock = self.prepare_input();
+        let session = self.session.as_mut().expect("mounted target");
+        let result = session.dispatch_press_at(id, clock, &|session| {
+            let node = self.view.numbers.held(id).expect("shown control");
+            Self::mouse_record(&self.view, session, node, release)
+        });
+        self.finish_input(id, EventKind::Press, result, writes)
     }
 
     pub(super) fn deliver_action(

@@ -408,8 +408,20 @@ pub(super) fn button_release(button: &Button) -> Result<impl Fn(Target) -> Optio
             return None;
         }
         let (x, y) = event.position()?;
-        let window = gesture.widget()?.native().and_downcast::<Window>()?;
+        let button = gesture.widget()?;
+        let window = button.native().and_downcast::<Window>()?;
         let (dx, dy) = window.surface_transform();
+        let point = gtk4::graphene::Point::new((x - dx) as f32, (y - dy) as f32);
+        // The root overlay sits below the title and menu bars, outside page scrolling.
+        let root = window.child()?;
+        let viewport = if root.is::<gtk4::Box>() {
+            root.last_child()?
+        } else {
+            root
+        };
+        let client = window.compute_point(&viewport, &point)?;
+        let local = window.compute_point(&button, &point)?;
+        let bounds = button.compute_bounds(&button)?;
         let mask = event.modifier_state();
         let held = crate::Held {
             shift: mask.contains(M::SHIFT_MASK),
@@ -417,12 +429,8 @@ pub(super) fn button_release(button: &Button) -> Result<impl Fn(Target) -> Optio
             alt: mask.contains(M::ALT_MASK),
             meta: mask.intersects(M::SUPER_MASK | M::META_MASK),
         };
-        Some(Action::Click(
-            target,
-            (x - dx) as f32,
-            (y - dy) as f32,
-            held,
-            count.get(),
-        ))
+        let border = [local.x() - bounds.x(), local.y() - bounds.y()];
+        let release = held.release([client.x(), client.y()], Some(border), count.get());
+        Some(Action::Click(target, release))
     })
 }

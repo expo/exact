@@ -662,8 +662,8 @@ fn seeded_collection_dialogs_keep_accepted_writes_and_reject_retired_presses() {
       preventDefault()
     else:
       write notes.add(Note(title="Cancel", updatedAt=2))
-  action confirmed:
-    write notes.add(Note(title="Press", updatedAt=1))
+  action confirmed(e: MouseEvent):
+    write notes.add(Note(title=`Press${e.detail}`, updatedAt=1))
   action finished:
     write notes.add(Note(title="Close", updatedAt=3))
   action add:"#,
@@ -713,7 +713,10 @@ fn seeded_collection_dialogs_keep_accepted_writes_and_reject_retired_presses() {
             let current = wait_for(input, pages, |f| f.size == (510, 460));
             assert_eq!(current.back, second.back);
             send(Action::Presented(current.receipt.id));
-            send(Action::Press(target(&current, "Save").unwrap()));
+            send(Action::Click(
+                target(&current, "Save").unwrap(),
+                crate::Held::default().release([10., 12.], Some([2., 4.]), 2),
+            ));
             let done = wait_for(input, pages, |f| f.dialog.is_none());
             assert!(target(&done, "Ask").is_some());
         },
@@ -730,7 +733,7 @@ fn seeded_collection_dialogs_keep_accepted_writes_and_reject_retired_presses() {
                 .filter_map(|c| c.meta.test_id.as_deref()?.strip_prefix("open-"))
                 .collect();
             titles.sort_unstable();
-            assert_eq!(titles, ["Cancel", "Close", "Close", "Press"]);
+            assert_eq!(titles, ["Cancel", "Close", "Close", "Press2"]);
         },
     );
 }
@@ -1091,6 +1094,46 @@ fn seeded_notebook_script_recovers_and_closing_still_saves_the_note() {
                     .iter()
                     .any(|c| c.meta.test_id.as_deref() == Some("open-Pine"))
             });
+        },
+    );
+}
+
+#[test]
+fn seeded_collection_click_without_field_actions() {
+    let project = tempfile::tempdir().unwrap();
+    let source = r#"type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id)
+component Notebook:
+  state n = 0
+  action add(e: MouseEvent):
+    n = e.detail
+  view:
+    column:
+      button "Add" press=add
+      text `Count ${n}`
+      list virtualized=true height=200 estimated-item-height=48:
+        for note in notes:
+          row height=48:
+            text note.title
+"#;
+    device(
+        project.path(),
+        source,
+        LaunchUrl::default(),
+        |input, pages| {
+            let f = page(pages);
+            input.send(Action::Presented(f.receipt.id)).unwrap();
+            input
+                .send(Action::Click(
+                    target(&f, "Add").unwrap(),
+                    crate::Held::default().release([10., 12.], Some([2., 4.]), 2),
+                ))
+                .unwrap();
+            wait_for(input, pages, |f| target(f, "Count 2").is_some());
         },
     );
 }
