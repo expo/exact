@@ -6,7 +6,6 @@ use exact_apple_tool::admit as ios;
 use exact_core_plan::{AdmissionHost, AdmissionSite};
 use exact_diag::{ids, Applicability, Diagnostic, FileEdit, Fix, Id, Range, Replacement};
 use exact_op::{Outcome, Request};
-use exact_toolchain_api::DistributionProfile;
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -690,15 +689,7 @@ fn check_report(
             );
         }
         if !is_origin {
-            let refused = admit::app_grants(&ctx);
-            // `check_standalone` compiles the module of an app with a data actor.
-            let compiled = map
-                .admitted_manifest()
-                .is_some_and(|(m, _)| m.data_actor().is_some());
-            if refused.is_none() && request.verb == "check" && !compiled {
-                findings.extend(admit::ios_app_module(&ctx));
-            }
-            findings.extend(refused);
+            findings.extend(admit::app_module(&ctx, request.verb));
         }
         if host == "android" && request.verb == "check" {
             for (file, text, span) in map.modal_detents() {

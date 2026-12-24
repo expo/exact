@@ -27,9 +27,9 @@ pub(super) fn read_entry(root: &Path) -> std::io::Result<String> {
     std::fs::read_to_string(path)
 }
 
-/// Read the entry declaration for the checks that can run without the
-/// TypeScript tools. Desktop checks always compile the module.
-pub(super) fn app_grants(ctx: &AdmissionContext<'_>) -> Option<Diagnostic> {
+/// Check grants before invoking the compiler so a refusal keeps its source
+/// range even on a machine without the TypeScript tools.
+pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagnostic> {
     if !matches!(ctx.host, "ios" | "android" | "preview")
         || !exact_core_plan::has_app_sources(ctx.plan)
     {
@@ -45,29 +45,29 @@ pub(super) fn app_grants(ctx: &AdmissionContext<'_>) -> Option<Diagnostic> {
         Ok(source) => source,
         Err(e) => return Some(Diagnostic::new(ids::CHECK_FINDING, format!("{file}: {e}"))),
     };
-    let error = exact_js_ts_build::check_app_grants(&source).err()?;
-    let range = Range::in_text(file, &source, error.range.start, error.range.end);
-    Some(
-        Diagnostic::new(ids::CHECK_FINDING, error.message)
-            .actual("contract-ts-grants")
-            .range(range),
-    )
-}
-
-/// Compile `app.ts` as the iOS build does. A machine without the TypeScript
-/// tools can still check the Contract, so it gets a warning.
-pub(super) fn ios_app_module(ctx: &AdmissionContext<'_>) -> Option<Diagnostic> {
+    if let Err(error) = exact_js_ts_build::check_app_grants(&source) {
+        let range = Range::in_text(file, &source, error.range.start, error.range.end);
+        return Some(
+            Diagnostic::new(ids::CHECK_FINDING, error.message)
+                .actual("contract-ts-grants")
+                .range(range),
+        );
+    }
+    // `check_standalone` already requires the compiler for a data actor.
     if ctx.host != "ios"
-        || !exact_core_plan::has_app_sources(ctx.plan)
-        || !ctx.map.compiled_app_root().join("app.ts").is_file()
+        || verb != "check"
+        || ctx
+            .map
+            .admitted_manifest()
+            .is_some_and(|(m, _)| m.data_actor().is_some())
     {
         return None;
     }
     if let Err(e) = exact_js_ts_build::Tools::resolve() {
-        let message = format!("This check did not compile app.ts, which the iOS build does. {e}");
-        return Some(
-            Diagnostic::new(ids::CHECK_WARNING, message).actual("contract-ts-tools-missing"),
+        let message = format!(
+            "Skipped compiling app.ts. The standalone iOS build requires the TypeScript tools. {e}"
         );
+        return Some(Diagnostic::new(ids::CHECK_WARNING, message).actual(e.code()));
     }
     let message = exact_apple_tool::build::actor::check(ctx.plan, ctx.map).err()?;
     Some(Diagnostic::new(ids::CHECK_FINDING, message))

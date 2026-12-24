@@ -1122,13 +1122,20 @@ export const grants = "net.fetch https://api.example.test";"#;
         "exact build ios --plan",
         "exact build android --plan",
     ] {
-        let (mut out, _) = run(cmd, files);
+        let (out, _) = run(cmd, files);
         assert_eq!(out.exit_code, 0, "{cmd}: {:?}", out.findings);
-        // `exact check ios` also warns on a machine without the TypeScript tools.
-        out.findings
-            .retain(|d| d.actual.as_deref() != Some("contract-ts-tools-missing"));
-        assert_eq!(out.findings.len(), 1, "{cmd}: {:?}", out.findings);
-        assert_eq!(out.findings[0].id, "check.warning");
+        let skipped = cmd == "exact check ios" && exact_js_ts_build::Tools::resolve().is_err();
+        assert_eq!(
+            finding(&out, "contract-ts-tools-missing").is_some(),
+            skipped
+        );
+        assert_eq!(
+            out.findings.len(),
+            1 + usize::from(skipped),
+            "{cmd}: {:?}",
+            out.findings
+        );
+        assert!(out.findings.iter().all(|d| d.id == "check.warning"));
         assert_eq!(
             finding_sites(&out, "[grant-stateless-fetch]"),
             [("app.ts", 2)]
@@ -1444,39 +1451,33 @@ fn markdown_format_keeps_other_linux_refusals() {
 }
 
 #[test]
-fn ios_check_compiles_app_ts_or_says_that_it_did_not() {
+fn ios_check_compiles_app_ts_for_named_sources() {
     let contract = b"component App:\n  resource answer = pick(1) as shape string else empty()\n  view:\n    text answer\n";
-    let check = |entry: &[u8]| {
-        run(
-            "exact check ios",
-            &[("app.contract", contract), ("app.ts", entry)],
-        )
-        .0
-    };
-    let refused = check(
-        b"const rows = [\"a\", \"b\"];\nexport function pick(n: number) { return rows[n]!; }\n",
-    );
-    let admitted = check(
-        b"const rows = [\"a\", \"b\"];\nexport function pick(n: number) { return rows.at(n)!; }\n",
-    );
-    assert_eq!(admitted.exit_code, 0, "{:?}", admitted.findings);
+    let check = |cmd, entry: &[u8]| run(cmd, &[("app.contract", contract), ("app.ts", entry)]).0;
+    let bad =
+        b"const rows = [\"a\", \"b\"];\nexport function pick(n: number) { return rows[n]!; }\n";
+    for cmd in ["exact check android", "exact check --strict"] {
+        let out = check(cmd, bad);
+        assert_eq!(out.exit_code, 0, "{cmd}: {:?}", out.findings);
+        assert!(out.findings.is_empty(), "{cmd}: {:?}", out.findings);
+    }
+    let refused = check("exact check ios", bad);
     if exact_js_ts_build::Tools::resolve().is_err() {
-        for out in [refused, admitted] {
-            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-            assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
-            assert_eq!(
-                finding(&out, "contract-ts-tools-missing").unwrap().id,
-                "check.warning"
-            );
-        }
+        assert_eq!(refused.exit_code, 0, "{:?}", refused.findings);
+        assert!(finding(&refused, "contract-ts-tools-missing").is_some());
         return;
     }
-    assert!(admitted.findings.is_empty(), "{:?}", admitted.findings);
     assert_eq!(refused.exit_code, 1, "{:?}", refused.findings);
-    assert_eq!(refused.findings.len(), 1, "{:?}", refused.findings);
+    let [error] = refused.findings.as_slice() else {
+        panic!("{:?}", refused.findings);
+    };
     assert!(
-        refused.findings[0].message.contains("app.ts:2:"),
-        "{:?}",
-        refused.findings
+        error.message.contains("contract-ts-admission") && error.message.contains("app.ts:2:"),
+        "{error:?}"
     );
+    let good =
+        b"const rows = [\"a\", \"b\"];\nexport function pick(n: number) { return rows.at(n)!; }\n";
+    let admitted = check("exact check ios", good);
+    assert_eq!(admitted.exit_code, 0, "{:?}", admitted.findings);
+    assert!(admitted.findings.is_empty(), "{:?}", admitted.findings);
 }
