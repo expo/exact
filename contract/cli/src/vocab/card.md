@@ -193,7 +193,7 @@ test "a pick survives a relaunch":
   expect text "n" == "1"
 ```
 ### composing a screen
-One focal point. Emphasis is `buttonStyle="filled"`, not paint. Search: `input(type="search")` in `header`. Forms use `grouped-form`; empty lists use `EmptyState` with a `button` indented under `:`.
+Use `buttonStyle="filled"` for one primary action. Put `input(type="search")` in `header`. Use `grouped-form` for forms. In empty lists, indent a `button` under `EmptyState:`.
 ```contract
 use SummaryCard from "exact:content"
 column(gap=16, padding=16):
