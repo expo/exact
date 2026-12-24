@@ -778,7 +778,7 @@ pub(crate) fn hidden(
     if plan.router.is_some() && navigation {
         deps.push("nav".into());
     }
-    let shown = if split {
+    let mut shown = if split {
         "shown".to_owned()
     } else {
         let inert = inert
@@ -790,6 +790,13 @@ pub(crate) fn hidden(
         visit: members::visit(plan, &node, scope),
         ..Default::default()
     };
+    // A detail can be on top while its primary pane still reads live bindings.
+    if let Some((_, depth)) = membership.visit.filter(|_| !split && plan.reads_split()) {
+        let item = scope
+            .item(depth, scope.uses_route_frames(plan))
+            .ok_or("Split visit is outside its stack")?;
+        shown.push_str(&format!("||routeSplitOpen(routeSplits[{item}[1]])"));
+    }
     let collect = |membership: &mut members::Membership| {
         members::tree(plan, Some(NodesId(id as u32)), node.arm, scope, membership)
             .map(|(rows, _)| format!("[{}]", rows.join(",")))

@@ -166,6 +166,8 @@ fn declared_split_regression_publication() {
             .replacen("testId=\"detail-scroll\"", "tabindex=0 testId=\"detail-scroll\"", 1),
         "modal-tabs" => MODAL_TABS.to_owned(),
         "empty-tabs" => EMPTY_TABS.to_owned(),
+        "split-reader" => include_str!("split-reader.contract").to_owned(),
+        "split-widths" => include_str!("split-widths.contract").to_owned(),
         "shared-root" => EMPTY_TABS.replacen("split Two ", "split One ", 1),
         // Share every arm, including the fallback, so no inline visit supplies a navigation key.
         "shared-stack" => EMPTY_TABS

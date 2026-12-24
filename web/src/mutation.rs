@@ -1043,7 +1043,7 @@ pub(crate) fn script(
         dom = crate::bindings::dom(&dom, mode_sheet, pins, count_scans, row_hooks.placement())?;
     }
     if split && crate::routes::split::has_resizable(plan) {
-        crate::routes::split::keep_rails(&mut dom)?;
+        crate::routes::split::keep_rails(&mut dom, viewport_lists)?;
     }
     let shared_door = row_hooks.text_input && row_hooks.control_dispatch == Some(true);
     if shared_door {

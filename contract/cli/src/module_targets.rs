@@ -154,7 +154,7 @@ pub fn check_plan_target(
 }
 
 pub(crate) fn can_read_split(target: &str) -> bool {
-    matches!(target, "ios" | "macos" | "linux" | "windows")
+    matches!(target, "ios" | "macos" | "linux" | "windows" | "web")
 }
 
 pub(crate) fn check_target(

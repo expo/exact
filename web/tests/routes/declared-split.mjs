@@ -95,6 +95,60 @@ export function declaredSplitTests({ test, afterAll }) {
     }
   }
 
+  regressionTest('split-reader', 699, 'reads splitCollapsed from the outlet', async (page, url, errors) => {
+    const list = page.getByRole('button', { name: 'Book list' });
+    const check = async wide => {
+      assert.equal(await list.count(), 1, 'one visible list');
+      assert.equal(await page.getByText('Shortcuts').isVisible(), wide);
+      assert.equal(await list.evaluate(node => !!node.closest('[data-route-split-empty]')), wide);
+    };
+    await page.goto(url.href);
+    await check(false);
+    await resizeAndPaint(page, 700);
+    await check(true);
+    const separator = page.getByRole('separator');
+    const { x, y, height } = await separator.boundingBox();
+    await page.mouse.move(x + 4, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + 44, y + height / 2);
+    await page.mouse.up();
+    assert.equal(await separator.getAttribute('aria-valuenow'), '300');
+    await check(true);
+    await resizeAndPaint(page, 699);
+    await check(false);
+    await list.click();
+    const detail = page.locator('[data-exact-visit]').filter({ hasText: 'Book selected' });
+    const visit = await detail.getAttribute('data-exact-visit');
+    for (const width of [700, 699]) {
+      await resizeAndPaint(page, width);
+      assert.equal(page.url(), new URL('/book', url).href);
+      assert.equal(await detail.getAttribute('data-exact-visit'), visit);
+      assert.ok(await detail.isVisible());
+      assert.equal(await page.getByText('Shortcuts').isVisible(), width === 700);
+    }
+    await backAndPaint(page);
+    await check(false);
+    await page.evaluate(() => document.documentElement.style.width = '700px');
+    await frames(page);
+    await check(true);
+    assert.deepEqual(errors, []);
+  }, engines);
+
+  regressionTest('split-widths', 900, 'reads splitCollapsed for independent split routes', async (page, url, errors) => {
+    const layout = page.getByTestId('layout');
+    await page.goto(new URL('/book?cold', url).href);
+    assert.equal(await layout.textContent(), 'false true 390', 'the static snapshot uses its own width');
+    await page.goto(new URL('/book', url).href);
+    assert.equal(await layout.textContent(), 'false false 900');
+    for (const [width, reading, count] of [[699, 'false true', 2], [349, 'true true', 1], [700, 'false false', 3]]) {
+      await page.evaluate(w => document.documentElement.style.width = w + 'px', width);
+      await frames(page);
+      assert.equal(await layout.textContent(), reading + ' 900', 'the window stays wide');
+      assert.equal(await page.locator('[data-exact-visit]:visible:not([inert])').count(), count);
+    }
+    assert.deepEqual(errors, []);
+  });
+
   regressionTest('viewport', 900, `activates a viewport document`, async (page, url, errors) => {
     const response = await page.goto(new URL('/first', url).href);
     assert.equal(response.status(), 200, 'the publication serves the document');
