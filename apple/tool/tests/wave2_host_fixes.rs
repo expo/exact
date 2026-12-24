@@ -844,7 +844,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         fs::read_to_string(swift.join("Chrome.swift")).unwrap(),
         include_str!("../../swift/ChromeProminence.swift"),
         &navigation[start..end],
-        include_str!("../../swift/MenuCommands.swift"),
+        include_str!("../../system-bars/MenuCommands.swift"),
         include_str!("navigation/BarCommands.swift"),
     );
     let tmp = tempfile::tempdir().unwrap();

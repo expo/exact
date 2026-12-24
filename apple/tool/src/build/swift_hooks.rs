@@ -885,7 +885,7 @@ impl SwiftHooks {
             self.recycled_glass_groups => [include_str!("../../../glass/GroupMounts.swift")];
             self.shortcuts => [
                 include_str!("../../../swift/Shortcuts.swift"),
-                swift(self.menu_commands, include_str!("../../../swift/MenuCommands.swift"), ""),
+                swift(self.menu_commands, include_str!("../../../system-bars/MenuCommands.swift"), ""),
                 "private func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
                 swift(self.native_hints, "scene.row(id, .chromeitem) as ExactSceneChromeItem? != nil", "false"),
                 " }\nextension ScreenController { fileprivate var shortcutWindow: UIWindow? { viewIfLoaded?.window",
