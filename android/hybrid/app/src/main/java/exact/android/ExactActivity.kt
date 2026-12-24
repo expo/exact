@@ -466,7 +466,7 @@ open class ExactActivity : HapticActivity() {
                 canvasView.videoSpecAncestorCheck = videoHost::isAnyVideoSpecAncestor
             }
         }
-        if (EXACT_VIDEO_ENABLED || WEB_FRAMES) canvasView.setVideoTransformListener(::syncMedia)
+        if (EXACT_VIDEO_ENABLED || WEB_FRAMES) canvasView.setVideoTransformListener { syncMedia() }
         if (Build.VERSION.SDK_INT >= 31) {
             splashScreen.setOnExitAnimationListener { view ->
                 val separateWindow = Build.VERSION.SDK_INT < 35 && view.iconView is android.view.SurfaceView
@@ -1206,7 +1206,7 @@ open class ExactActivity : HapticActivity() {
                         commitPlacement = { if (LIST_PLACEMENT) scene.placements.commit(scene) },
                         applyAuthoredScroll = { canvasView.applyAuthoredScroll() },
                         syncImages = { syncSceneImages() },
-                        syncVideo = ::syncMedia,
+                        syncVideo = { syncMedia() },
                         syncGestures = { canvasView.syncGesturesFromScene() },
                         syncDialogs = { if (::dialogHost.isInitialized) dialogHost.sync(darkMode, if (FIELD_COMMANDS) commands else null) },
                         syncFields = {
@@ -1381,7 +1381,7 @@ open class ExactActivity : HapticActivity() {
     }
 
     private fun syncMedia() {
-        if (::videoHost.isInitialized) videoHost.sync()
+        if (EXACT_VIDEO_ENABLED && ::videoHost.isInitialized) videoHost.sync()
         if (WEB_FRAMES) scene.frames?.sync()
     }
 
