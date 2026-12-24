@@ -144,6 +144,7 @@ internal object VideoPlaybackTest {
         view.surfaceTextureListener.onSurfaceTextureDestroyed(SurfaceTexture())
         clip.manager.focus!!.change(-1)
         check(service.stopped && clip.manager.focus == null)
+        check(service.promotions == 1) { "background updates requested foreground service again" }
         service.onDestroy()
         view.surfaceTextureListener.onSurfaceTextureAvailable(SurfaceTexture(), 100, 100)
         clip.host.onResume()

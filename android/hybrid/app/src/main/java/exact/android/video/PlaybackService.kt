@@ -142,12 +142,12 @@ class PlaybackService : Service() {
         next.registerCallback(callback)
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel("playback", "Playback", NotificationManager.IMPORTANCE_LOW))
-        show(next)
+        show(next, starting = true)
         if (next.playbackState == null) stopSelf(startId)
         return START_NOT_STICKY
     }
 
-    private fun show(current: MediaController) {
+    private fun show(current: MediaController, starting: Boolean = false) {
         if (current !== controller) return
         val playing = current.playbackState?.state == PlaybackState.STATE_PLAYING
         val action = if (playing) "pause" else "play"
@@ -164,7 +164,9 @@ class PlaybackService : Service() {
             .setOnlyAlertOnce(true)
             .addAction(Notification.Action.Builder(icon, action.replaceFirstChar { it.uppercase() }, press).build())
             .build()
-        startForeground(1, notification)
+        // A focus loss can leave a metadata callback queued after the app loses permission to start a service.
+        if (starting) startForeground(1, notification)
+        else getSystemService(NotificationManager::class.java).notify(1, notification)
         if (playing == wasPlaying) return
         wasPlaying = playing
         if (playing) main.removeCallbacks(expire) else main.postDelayed(expire, 300_000)

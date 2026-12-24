@@ -6,10 +6,15 @@ import android.media.session.MediaSession
 
 abstract class Service : Context() {
     companion object { const val START_NOT_STICKY = 2 }
-    init { services[NotificationManager::class.java] = NotificationManager() }
+    private val manager = NotificationManager()
+    init { services[NotificationManager::class.java] = manager }
     var stopped = false
-    lateinit var notification: Notification
-    fun startForeground(id: Int, value: Notification) { notification = value }
+    val notification get() = manager.notification
+    var promotions = 0
+    fun startForeground(id: Int, value: Notification) {
+        promotions++
+        manager.notify(id, value)
+    }
     fun stopSelf(id: Int = 0) { stopped = true }
     abstract fun onBind(intent: Intent?): Any?
     abstract fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int
@@ -19,6 +24,8 @@ abstract class Service : Context() {
 class NotificationChannel(id: String, label: String, importance: Int)
 class NotificationManager {
     companion object { const val IMPORTANCE_LOW = 2 }
+    lateinit var notification: Notification
+    fun notify(id: Int, value: Notification) { notification = value }
     fun createNotificationChannel(value: NotificationChannel) {}
 }
 
