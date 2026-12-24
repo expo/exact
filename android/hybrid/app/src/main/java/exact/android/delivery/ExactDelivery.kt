@@ -141,15 +141,6 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
         }
     }
 
-    /** Runs one [step] of taking an update, whose failure never ends the app. */
-    private inline fun attempt(step: () -> Unit) {
-        try {
-            step()
-        } catch (failure: Exception) {
-            Log.w(TAG, "No update: ${failure.message}")
-        }
-    }
-
     internal companion object {
         const val TAG = "ExactDelivery"
     }

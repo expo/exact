@@ -21,6 +21,7 @@ public final class UpdatesTest {
         windowsOpenInTurn();
         endsOfALaunch();
         aLaunchOfAnotherApk();
+        aFailedDownloadKeepsTheApp();
         System.out.println("UpdatesTest passed");
     }
 
@@ -157,6 +158,16 @@ public final class UpdatesTest {
         check(PriorExit.Companion.launch(name, "b".repeat(64)) == null, "another APK's launch is not this one's");
         check(PriorExit.Companion.launch(null, apk) == null, "a process that ran no update has no name");
         check(PriorExit.Companion.launch("other".getBytes(), apk) == null, "a name the app chose");
+    }
+
+    private static void aFailedDownloadKeepsTheApp() {
+        try {
+            UpdateDownloadKt.attempt(() -> {
+                throw new OutOfMemoryError("no room for the file");
+            });
+        } catch (OutOfMemoryError failure) {
+            throw new AssertionError("a failed download ends the app", failure);
+        }
     }
 
     private static void end(int reason, int status, long boot, long crashed) {

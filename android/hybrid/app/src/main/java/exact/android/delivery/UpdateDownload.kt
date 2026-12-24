@@ -13,6 +13,15 @@ import java.net.URL
 /** The most bytes of signed metadata the native side reads (`METADATA_JSON_LIMIT`). */
 private const val METADATA_BYTES = 256L * 1024
 
+/** Runs one [step] of taking an update. No failure ends the app, not even too little memory. */
+internal inline fun attempt(step: () -> Unit) {
+    try {
+        step()
+    } catch (failure: Throwable) {
+        Log.w(ExactDelivery.TAG, "No update: ${failure.message}")
+    }
+}
+
 /**
  * One check of the origin in `delivery.json`. The native side verifies the metadata before any
  * file is requested, and each file before the release is selected for the next launch.

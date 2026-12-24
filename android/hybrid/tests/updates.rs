@@ -307,6 +307,12 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
             "",
             "another APK's launch",
         ),
+        (
+            "UpdateDownload.kt",
+            "catch (failure: Throwable)",
+            "catch (failure: Exception)",
+            "a failed download ends the app",
+        ),
     ] {
         let source = read(&format!("delivery/{file}"));
         let seeded = folder(reason);
