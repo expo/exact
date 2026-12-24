@@ -12,6 +12,11 @@ impl Stops {
         self.areas.is_empty()
     }
 
+    /// The length of the port inside its `scroll-padding`.
+    fn room(&self, page: f64) -> f64 {
+        (page - self.padding[0] - self.padding[1]).max(0.)
+    }
+
     /// Where one area rests in the port when the port is nearest to `value`.
     fn rest(
         &self,
@@ -20,9 +25,8 @@ impl Stops {
         page: f64,
         upper: f64,
     ) -> Option<f64> {
-        let [before, after] = self.padding;
-        let start = start - before;
-        let excess = size - (page - before - after).max(0.);
+        let start = start - self.padding[0];
+        let excess = size - self.room(page);
         let at = if excess > 0. {
             value.clamp(start, start + excess)
         } else {
@@ -50,7 +54,7 @@ impl Stops {
                 distance = d;
             }
         }
-        if self.mandatory || distance <= page / 3. {
+        if self.mandatory || distance <= self.room(page) / 3. {
             best
         } else {
             value
@@ -68,7 +72,7 @@ impl Stops {
             return Some(rest);
         }
         let way = if forward { 1. } else { -1. };
-        let free = rest + way * ((page / 3.).floor() + 1.);
+        let free = rest + way * ((self.room(page) / 3.).floor() + 1.);
         let free = self.destination(free.clamp(0., (upper - page).max(0.)), page, upper);
         let next = |area| self.rest(area, -way * f64::INFINITY, page, upper);
         let places = self.areas.iter().filter_map(next).chain([free]);
