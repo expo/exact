@@ -999,6 +999,7 @@ async function cachedEdit(seed, check, breakReceipt) {
   const path=resolve(dir,'session/web/helper.mjs');
   mkdirSync(dirname(path),{recursive:true});
   writeFileSync(path,source);
+  writeFileSync(resolve(dir,'publication.media'),'{}');
   const publication=resolve(temp,'marker','development');
   if(breakReceipt==='read'){
     mkdirSync(resolve(dir,'publication'));

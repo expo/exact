@@ -463,6 +463,47 @@ fn text_lines(page: &mut Running, id: &str) -> Value {
 }
 
 #[test]
+fn inspector_catches_a_tight_gap_beside_a_photo() {
+    let dir = browser_scratch("ex-cover-");
+    let app = dir.path();
+    write_manifest(app, "test.cover", "Cover");
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let assets = app.join("assets");
+    std::fs::create_dir(&assets).unwrap();
+    for src in [
+        "web/tests/fixtures/InterVariable.ttf",
+        "apps/duo-lab/assets/alpine-water.png",
+    ] {
+        let path = sdk.join(src);
+        std::fs::copy(&path, assets.join(path.file_name().unwrap())).unwrap();
+    }
+    let cover = r#"font "Book" = "assets/InterVariable.ttf"
+component App:
+  view:
+    row gap=10 testId="spread":
+      text "ROOM TO GROW" font-family="Book, monospace" width=190 font-size=23
+      image "assets/alpine-water.png" width=110 height=146 aria-label="Alpine lake"
+"#;
+    std::fs::write(app.join("app.contract"), cover).unwrap();
+    let mut page = Running::app("", app);
+    page.host.send(Record::Open("/".into())).result.unwrap();
+    let mut spread = text_lines(&mut page, "spread");
+    let decoded = page.probe(
+        "document.fonts.ready.then(()=>document.images[0].decode()).then(()=>true,()=>false)",
+    );
+    if spread["status"] == "pending" {
+        spread = text_lines(&mut page, "spread");
+    }
+    let nodes = &spread["nodes"];
+    let title = &nodes[1]["text"]["lines"][0]["right"];
+    let photo = &nodes[2]["box"]["left"];
+    let gap = photo.as_f64().unwrap() - title.as_f64().unwrap();
+    // The fallback face gives a false pass on a 24 px clearance check.
+    assert!((15.0..17.0).contains(&gap), "reported gap: {gap} px");
+    assert_eq!(decoded, true, "the cover photo did not load");
+}
+
+#[test]
 fn text_lines_read_only_mounted_text_with_matching_metrics() {
     let mut page = Running::launch("");
     loaded(&mut page.host);

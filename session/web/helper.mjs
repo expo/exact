@@ -1,7 +1,8 @@
 import {Cdp,chromium,quitBrowser} from '../../tools/browser/launch.mjs';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
-import {existsSync,readFileSync,writeFileSync} from 'node:fs';
+import {existsSync,readFileSync,realpathSync,writeFileSync} from 'node:fs';
+import {readRecordedFile,serveFile,webContentType} from '../../web/serve/file-response.mjs';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
 import {randomBytes} from 'node:crypto';
@@ -646,23 +647,34 @@ async function act(record,receipt){
   return {input:{verdict:frame.verdict,through:'platform'}};
 }
 async function serve(initial){
-  let site,routes;
+  let site,routes,media;
   function setPublication(next){
     let rows;
     try{rows=JSON.parse(readFileSync(join(next,'routes.json')));}
     catch(error){if(error.code!=='ENOENT')throw error;rows=[{pattern:'/',document:'index.html'}];}
+    const root=realpathSync(next), inventory=JSON.parse(readFileSync(next+'.media'));
     routes=Array.isArray(rows)?rows:Object.entries(rows).map(([pattern,document])=>({pattern,document}));
-    site=next;
+    site=root;
+    media=inventory;
   }
   setPublication(initial);
-  const server=createServer((req,res)=>{
+  const server=createServer(async(req,res)=>{
     try{
+      const path=req.url.split(/[?#]/)[0].split('/').map(decodeURIComponent);
+      const file=path.slice(1).join('/');
+      if(Object.hasOwn(media,file)){
+        res.setHeader('Cross-Origin-Resource-Policy','same-origin');
+        if(req.headers.host!==`127.0.0.1:${server.address().port}`)return res.writeHead(403).end();
+        if(!/^(image|font)\//.test(webContentType(file)))return res.writeHead(404).end();
+        const policy="sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:";
+        const read=async()=>({status:200,found:await readRecordedFile(site,file,media[file],policy)});
+        return await serveFile(site,req,res,read);
+      }
       const region=/^\/regions\/[\w-]{43}\.js$/.test(req.url);
       const appModule=/^\/assets\/app\.[a-f0-9]{12}(?:\/m\d+)?\.mjs$/.test(req.url);
       if((region||appModule)&&existsSync(join(site,req.url))){
         return res.setHeader('Content-Type','text/javascript').end(readFileSync(join(site,req.url)));
       }
-      const path=req.url.split(/[?#]/)[0].split('/').map(decodeURIComponent);
       const row=routes.find(r=>r.url===req.url)??routes.find(r=>r.head_path&&JSON.stringify(r.url.split('/').map(decodeURIComponent))===JSON.stringify(path))??routes.find(r=>!r.url&&!r.notfound&&r.pattern.split('/').length===path.length&&r.pattern.split('/').every((p,i)=>p.startsWith(':')?!!path[i]:p===path[i]))??routes.find(r=>r.notfound);
       res.setHeader('Content-Type','text/html');res.statusCode=row?.status??(row?200:404);
       if(row?.redirect){res.setHeader('Location',row.redirect);res.end();}

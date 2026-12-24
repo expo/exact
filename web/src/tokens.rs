@@ -374,6 +374,15 @@ impl Design {
             ..Self::read(app)?
         })
     }
+    /// Names and digests of local assets in this publication.
+    pub fn local_assets(&self) -> BTreeMap<&str, &str> {
+        self.assets
+            .iter()
+            .flat_map(|assets| assets.values())
+            .map(|a| (a.published_path.as_str(), a.published_digest()))
+            .collect()
+    }
+
     /// Publish the development page from the files this session opened.
     pub fn publish(&mut self, out: &Path) -> exact_op::Envelope {
         let mut census = crate::census::Census::design();

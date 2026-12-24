@@ -109,6 +109,7 @@ struct PublicationDir {
 impl Drop for PublicationDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.path);
+        let _ = std::fs::remove_file(self.path.with_extension("media"));
     }
 }
 
@@ -488,6 +489,11 @@ impl Web {
         if built.exit_code != 0 {
             return Err(format!("Publish the replacement: {:?}", built.findings));
         }
+        // Write the index outside the site before offering this slot to the browser.
+        let index = serde_json::to_vec(&design.local_assets()).map_err(|e| e.to_string())?;
+        std::fs::File::create_new(path.with_extension("media"))
+            .and_then(|mut file| file.write_all(&index))
+            .map_err(|e| format!("Write the media index for {}: {e}", path.display()))?;
         build::key(&built.receipt.input["inputs_sha256"])
     }
 
