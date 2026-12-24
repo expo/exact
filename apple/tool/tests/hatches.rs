@@ -292,6 +292,8 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
                 "-D",
                 "FIELD",
                 "-D",
+                "RESIDENT",
+                "-D",
                 "ACCESSIBILITY",
                 "-D",
                 "TEST_IDENTIFIERS",
@@ -314,6 +316,7 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
             .arg(hatch_host_swift)
             .arg(test_ids_swift)
             .arg(applier_take_swift)
+            .arg(repo_root().join("apple/development/OpenPresentation.swift"))
             .arg(repo_root().join("apple/swift/RowRecycle.swift"))
             .arg(repo_root().join("apple/tabs/TabBarHost.swift"))
             .arg(links_swift)
@@ -476,19 +479,42 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
         String::from_utf8_lossy(&sidr.stderr)
     );
 
-    // Seeded failure checks for each ApplierTake.swift session-alive guard.
     let take_src = fs::read_to_string(&real_applier_take).unwrap();
     for (tag, needle, replacement, expected_err) in [
         (
+            "take_superseded",
+            "      guard sequence == takeSequence else { return }\n      if !error.isEmpty {",
+            "      if !error.isEmpty {",
+            "superseded empty take drained commands or settled stale edits",
+        ),
+        (
+            "take_blocked_error",
+            "if taken == nil && unappliedFrame {",
+            "if taken == nil && unappliedFrame && error.isEmpty {",
+            "blocked take consumed the outer commands",
+        ),
+        (
+            "take_stale_refusal",
+            "      unappliedFrame = !accepted\n",
+            "",
+            "refusal accepted=true left incorrect retry state",
+        ),
+        (
+            "take_failed_cmd_guard",
+            "        completeModuleCommands(self, false)\n        guard hatchSessionAlive(self, session) else { return }\n",
+            "        completeModuleCommands(self, false)\n",
+            "failed revision completed after disposal",
+        ),
+        (
             "take_empty_cmd_guard",
-            "      completeModuleCommands(self, error.isEmpty)\n      guard hatchSessionAlive(self, session) else { return }\n",
-            "      completeModuleCommands(self, error.isEmpty)\n",
+            "      if sequence == takeSequence { completeModuleCommands(self, error.isEmpty) }\n      guard hatchSessionAlive(self, session) else { return }\n",
+            "      if sequence == takeSequence { completeModuleCommands(self, error.isEmpty) }\n",
             "empty take disposal in completeModuleCommands must skip syncTestIdentifiers",
         ),
         (
             "take_empty_id_guard",
-            "        syncTestIdentifiers(session)\n        guard hatchSessionAlive(self, session) else { return }\n",
-            "        syncTestIdentifiers(session)\n",
+            "        syncTestIdentifiers(session)\n        guard hatchSessionAlive(self, session), sequence == takeSequence else { return }\n",
+            "        syncTestIdentifiers(session)\n        guard sequence == takeSequence else { return }\n",
             "empty take disposal in syncTestIdentifiers must skip drainWorldCommands",
         ),
         (

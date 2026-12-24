@@ -154,10 +154,27 @@ final class DialogHost {
 /// No keyboard opens in this harness.
 func openKeyboardMinY(in host: UIView) -> CGFloat? { nil }
 
+@MainActor func drainHapticCommands(_ view: SessionView) { view.hapticDrains += 1 }
+
+func groupedPaint(_: SessionView, _: UInt32) -> Bool { false }
+func setViewportAck(_: SessionView, _: ((CFRunLoopObserver?, CFRunLoopActivity) -> Void)?) {}
+
+func loadBundledPlan() throws -> Data { Data() }
+func exact_session_plan_flags(_ bytes: UnsafePointer<UInt8>?, _ count: Int) -> UInt32 { 16 }
+
 final class SessionView: UIView {
+  var hostStarted = true
+  var nextOpenFrame: OpenPresentation?
+  var hapticDrains = 0
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot? = Snapshot()
   var acknowledgement: CFRunLoopObserver?
+  var takeSequence: UInt64 = 0
+  var unappliedFrame = false
+  var failure: UILabel?
+  var projectionFailed = false
+  var takeError = ""
+  var fieldSettlements = 0
   var views: [UInt32: UIView] = [:]
   var layers: [UInt32: CALayer] = [:]
   var testIdentifiers = TestIdentifiers()
@@ -215,9 +232,12 @@ final class SessionView: UIView {
   }
   func attachAcceptanceSuites() {}
   func fieldEditsQueued(_ session: UnsafeMutableRawPointer) -> Set<UInt32> { [] }
-  func settleFields(_ queued: Set<UInt32>) {}
+  func settleFields(_ queued: Set<UInt32>) { fieldSettlements += 1 }
   func fieldCompletionInputsDrained(_ runs: Int) {}
-  func sessionError() -> String { "" }
+  func sessionError() -> String {
+    defer { takeError = "" }
+    return takeError
+  }
   func drainWorldCommands() { events.append("world:drain") }
   func loadVectorsIfNeeded() throws {}
   func apply(_ revision: Revision) throws -> [UInt32] {

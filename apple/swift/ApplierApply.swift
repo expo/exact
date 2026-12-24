@@ -300,6 +300,8 @@ extension SessionView {
       try snapshot.apply(revision)
     #endif
     snapshot.updateGrid(revision, traitCollection.displayScale, &geometry)
+    failure?.removeFromSuperview()
+    failure = nil
     if applyTransformOnlyHook(self, revision, header.tables, whole || !geometry.isEmpty) {
       settleFoldDisplay(self)
       return []
@@ -656,8 +658,6 @@ extension SessionView {
       let (inertNodes, effectiveInert, inputInert) = ([UInt32](), snapshot.inert, snapshot.inert)
     #endif
     if whole { gates = Set(snapshot.all) }
-    failure?.removeFromSuperview()
-    failure = nil
     #if NAVIGATION
       if !navigation.isEmpty {
         let navContainer =

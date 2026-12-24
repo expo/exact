@@ -38,7 +38,9 @@ func exactTestSessionAcknowledge(
 @_cdecl("exact_test_session_refuse")
 func exactTestSessionRefuse(
   _ session: UnsafeMutableRawPointer?, _ ack: UnsafePointer<ExactSceneAcknowledgement>?
-) -> Bool { false }
+) -> Bool {
+  ack?.pointee.revision == 0x7101
+}
 
 @_cdecl("exact_test_session_press")
 func exactTestSessionPress(
@@ -195,16 +197,15 @@ final class PromptHatchModule: ExactModule, ExactHatchProvider {
 }
 
 final class DisposeOnFrameModule: ExactModule, ExactHatchProvider {
-  var onFrameDispose: SessionView?
+  var onFrame: (() -> Void)?
   func updateHatch(_ name: String, view: UIView, data: [String: String]) {
     events.append("DF:update:\(name):\(view.tag)")
   }
   func frameHatch(_ name: String, view: UIView, previous: CGRect) {
     events.append("DF:frame:\(name):\(view.tag):\(Int(previous.width))->\(Int(view.bounds.width))")
-    if let host = onFrameDispose {
-      onFrameDispose = nil
-      host.dispose()
-    }
+    let callback = onFrame
+    onFrame = nil
+    callback?()
   }
   func endHatch(_ name: String, view: UIView) {
     events.append("DF:end:\(name):\(view.tag)")
@@ -291,7 +292,7 @@ func runTestIdentifierCursorProbes() {
     if let mod = AppModuleHost.attached(to: s)?.module(DisposeOnFrameModule.self)
       as? DisposeOnFrameModule
     {
-      mod.onFrameDispose = s
+      mod.onFrame = { [weak s] in s?.dispose() }
     }
     identifierPendingDeltas = [(1, 11, initialRead ? "tab-home-init" : "tab-home-v2")]
     beginHatchBorrow(s)
@@ -341,7 +342,7 @@ func runTestIdentifierCursorProbes() {
     if let mod = AppModuleHost.attached(to: s)?.module(DisposeOnFrameModule.self)
       as? DisposeOnFrameModule
     {
-      mod.onFrameDispose = s
+      mod.onFrame = { [weak s] in s?.dispose() }
     }
     identifierPendingDeltas = [(1, 11, "tab-take-v2")]
     nextTakeRevision = UnsafeMutableRawPointer(bitPattern: 0x7100)
@@ -380,8 +381,92 @@ func runTestIdentifierCursorProbes() {
     identifierPendingDeltas = []
   }
 
-  // 5. Production ApplierTake.swift empty turn: disposal in syncTestIdentifiers must skip drainWorldCommands.
+  // A command can finish an independent turn without installing an acknowledgement.
+  for refused in [false, true] {
+    let s = SessionView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    s.session = UnsafeMutableRawPointer(bitPattern: 0x6013)
+    s.onCompleteCommands = { [weak s] _ in
+      guard let s else { return }
+      s.onCompleteCommands = nil
+      s.takeError = refused ? "nested refusal" : ""
+      s.take()
+    }
+    _ = HatchProbeMain.takeEvents()
+    s.take()
+    let ev = HatchProbeMain.takeEvents()
+    check(ev.contains("refuse:nested refusal") == refused, "missing nested result: \(ev)")
+    check(
+      ev.filter { $0 == "world:drain" }.count == (refused ? 0 : 1)
+        && ev.filter { $0 == "id-read:enter" }.count == (refused ? 0 : 1)
+        && s.fieldSettlements == 1,
+      "superseded empty take drained commands or settled stale edits: \(ev)"
+    )
+  }
+
   do {
+    let s = SessionView(frame: .zero)
+    s.session = UnsafeMutableRawPointer(bitPattern: 0x6014)
+    s.onApplyRevision = { _ in throw NSError(domain: "blocked revision", code: 1) }
+    nextTakeRevision = UnsafeMutableRawPointer(bitPattern: 0x7103)
+    s.take()
+    let drains = s.hapticDrains
+    s.onCompleteCommands = { _ in check(false, "blocked take consumed the outer commands") }
+    s.take()
+    check(s.hapticDrains == drains + 1, "blocked take deferred immediate feedback")
+    let opening = OpenPresentation()
+    s.takeOpening(opening)
+    if case .refused = opening.end {
+      check(s.nextOpenFrame == nil && opening.attempts == 0, "blocked opening retained its attempt")
+    } else {
+      check(false, "blocked opening must finish with a refusal")
+    }
+    s.takeError = "engine still owns the revision"
+    s.take()
+    check(
+      s.hapticDrains == drains + 2 && s.fieldSettlements == 0 && s.takeError.isEmpty,
+      "blocked error changed field ownership or stranded feedback")
+  }
+
+  for accepted in [false, true] {
+    let s = SessionView(frame: .zero)
+    s.session = UnsafeMutableRawPointer(bitPattern: 0x6015)
+    var outcomes = [Bool]()
+    s.onCompleteCommands = { outcomes.append($0) }
+    s.onApplyRevision = { [weak s] _ in
+      if !accepted { s?.takeError = "engine rejected refusal" }
+      throw NSError(domain: "fixture refused revision", code: 1)
+    }
+    nextTakeRevision = UnsafeMutableRawPointer(bitPattern: accepted ? 0x7101 : 0x7104)
+    _ = HatchProbeMain.takeEvents()
+    s.take()
+    let ev = HatchProbeMain.takeEvents()
+    if !accepted {
+      check(
+        s.takeError.isEmpty && ev.contains { $0.hasSuffix("engine rejected refusal") },
+        "refusal left its diagnostic for a later take")
+    }
+    check(
+      s.unappliedFrame == !accepted && outcomes == (accepted ? [false, true] : [false])
+        && ev.contains("world:drain") == accepted,
+      "refusal accepted=\(accepted) left incorrect retry state: \(outcomes) \(ev)")
+  }
+
+  do {
+    let s = SessionView(frame: .zero)
+    s.session = UnsafeMutableRawPointer(bitPattern: 0x6016)
+    s.onCompleteCommands = { [weak s] _ in s?.dispose() }
+    s.onApplyRevision = { _ in throw NSError(domain: "disposed revision", code: 1) }
+    nextTakeRevision = UnsafeMutableRawPointer(bitPattern: 0x7102)
+    s.take()
+    let ev = HatchProbeMain.takeEvents()
+    check(
+      s.session == nil && !ev.contains { $0.hasPrefix("refuse:") },
+      "failed revision completed after disposal: \(ev)")
+  }
+
+  // Rebuilding a tab for a new identifier calls the module before the outer take returns.
+  enum Reentry { case dispose, take, refuse }
+  for action in [Reentry.dispose, .take, .refuse] {
     identifierFreeCount = 0
     let s = SessionView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let ptr = UnsafeMutableRawPointer(bitPattern: 0x6012)!
@@ -401,16 +486,32 @@ func runTestIdentifierCursorProbes() {
     if let mod = AppModuleHost.attached(to: s)?.module(DisposeOnFrameModule.self)
       as? DisposeOnFrameModule
     {
-      mod.onFrameDispose = s
+      mod.onFrame = { [weak s] in
+        guard let s else { return }
+        if action == .dispose { return s.dispose() }
+        s.takeError = action == .refuse ? "identifier refusal" : ""
+        s.take()
+      }
     }
     identifierPendingDeltas = [(1, 11, "tab-empty-v2")]
     nextTakeRevision = nil
     s.take()
     let ev = HatchProbeMain.takeEvents()
-    check(
-      !ev.contains("world:drain"),
-      "empty take disposal in syncTestIdentifiers must skip drainWorldCommands: \(ev)"
-    )
+    if action == .dispose {
+      check(
+        !ev.contains("world:drain"),
+        "empty take disposal in syncTestIdentifiers must skip drainWorldCommands: \(ev)"
+      )
+    } else {
+      check(ev.contains("refuse:identifier refusal") == (action == .refuse), "nested result: \(ev)")
+      check(
+        ev.filter { $0 == "world:drain" }.count == (action == .take ? 1 : 0)
+          && s.fieldSettlements == 1,
+        "superseded identifier update drained commands or settled stale edits: \(ev)"
+      )
+      s.dispose()
+      check(HatchProbeMain.takeEvents().contains("DF:destroy"), "nested identifier owner retired")
+    }
     check(identifierFreeCount == 1, "empty take disposal cursor freed once")
   }
 }

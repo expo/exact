@@ -11,6 +11,11 @@ extension SessionView {
       wake.rearm(self)
     #endif
   }
+  private func drainImmediateCommands() {
+    drainHapticCommands(self)
+    drainDeliveryChecks(self)
+    drainClipboardWrites(self)
+  }
   @discardableResult
   private func applyFieldCommands<T>(_ session: T, _ ack: ExactSceneAcknowledgement?) -> Bool {
     false
@@ -19,21 +24,9 @@ extension SessionView {
   func fieldCompletionAcknowledged<T>(_ accepted: T) {}
   func fieldCompletionDidRun<T>(_ session: T, reported: Bool? = nil) {}
 
-  #if RESIDENT
-    func takeOpening(_ attempt: OpenPresentation) {
-      guard acknowledgement == nil else {
-        return attempt.finish(.refused("present the previous frame before opening a URL"))
-      }
-      let earlierError = sessionError()
-      if !earlierError.isEmpty { refuse(earlierError) }
-      nextOpenFrame = attempt
-      take()
-    }
-  #endif
-
   func take(resizingDialog: Bool = false) {
     // A field's acknowledgement takes a keyboard resize after the edit is current.
-    guard !applyingFieldRevision else { return }
+    guard !applyingFieldRevision else { return drainImmediateCommands() }
     #if VIEWPORT && DEVELOPMENT
       operationWork["viewport-takes", default: 0] += 1
     #endif
@@ -50,19 +43,12 @@ extension SessionView {
       }
     #endif
     guard acknowledgement == nil, let session = session else {
-      drainHapticCommands(self)
-      drainDeliveryChecks(self)
-      drainClipboardWrites(self)
+      drainImmediateCommands()
       rearmWakeIfClock()
       return
     }
     beginHatchBorrow(self)
     defer { endHatchBorrow(self) }
-    #if RESIDENT
-      let opening = nextOpenFrame
-      nextOpenFrame = nil
-      opening?.attempts += 1
-    #endif
     fieldCompletionDidRun(session)
     _ = pumpIbexCarrier(self)
     rearmWakeIfClock()
@@ -74,32 +60,47 @@ extension SessionView {
     #if FIELD
       let queuedEdits = fieldEditsQueued(session)
     #endif
-    drainHapticCommands(self)
-    drainDeliveryChecks(self)
-    drainClipboardWrites(self)
+    let error = taken == nil ? sessionError() : ""
+    // A nested take can see no rows while the engine still owns a refused or applying frame.
+    if taken == nil && unappliedFrame {
+      if !error.isEmpty { NSLog("Exact blocked take: %@", error) }
+      return drainImmediateCommands()
+    }
+    if taken != nil { unappliedFrame = true }
+    #if RESIDENT
+      let opening = nextOpenFrame
+      nextOpenFrame = nil
+      opening?.attempts += 1
+    #endif
+    takeSequence &+= 1
+    let sequence = takeSequence
+    drainImmediateCommands()
     syncScreenRequests(self)
     guard let raw = taken else {
-      let error = sessionError()
-      completeModuleCommands(self, error.isEmpty)
+      if sequence == takeSequence { completeModuleCommands(self, error.isEmpty) }
       guard hatchSessionAlive(self, session) else { return }
-      if !error.isEmpty { refuse(error) }
       #if RESIDENT
-        #if CANVAS && IMAGES
-          if let opening, error.isEmpty, exact_canvas_waiting_on_mount(session) {
-            nextOpenFrame = opening
-            return exerciseDeferredCanvasOpen()
-          }
-        #endif
-        opening?.finish(error.isEmpty ? .presented : .refused(error))
+        guard finishEmptyOpening(opening, error: error) else { return }
       #endif
-      if error.isEmpty {
+      // A command or identifier update can synchronously finish a newer take without any rows.
+      guard sequence == takeSequence else { return }
+      if !error.isEmpty {
+        refuse(error)
+        projectionFailed = true
+      } else {
+        if projectionFailed {
+          failure?.removeFromSuperview()
+          failure = nil
+          projectionFailed = false
+        }
         finishListRestHook(self)
         settleFoldDisplay(self)
         syncTestIdentifiers(session)
-        guard hatchSessionAlive(self, session) else { return }
+        guard hatchSessionAlive(self, session), sequence == takeSequence else { return }
         // Equal padding can change which safe edge it pays for without moving a row.
         refreshUnpublishedPadding(self)
         drainWorldCommands()
+        guard sequence == takeSequence else { return }
       }
       #if FIELD
         settleFields(queuedEdits)
@@ -155,49 +156,45 @@ extension SessionView {
       var ack = ExactSceneAcknowledgement(
         session: revision.header.session, revision: revision.header.revision,
         generation: revision.header.generation)
-      #if CANVAS
-        if revision.header.whole != 0 {
-          var message = String(describing: error)
-          if !settleCanvasPublication(session, &ack, refused: true) {
-            message += "; " + sessionError()
-          }
-          #if DEVELOPMENT
-            refusedChanges += 1
-          #endif
-          #if RESIDENT
-            opening?.finish(.refused(message))
-          #endif
-          return refuse(message)
-        }
+      #if DEVELOPMENT
+        refusedChanges += 1
       #endif
+      let whole = revision.header.whole != 0
+      #if RESIDENT
+        let isOpening = opening != nil
+      #else
+        let isOpening = false
+      #endif
+      #if CANVAS
+        let finishCommands = !isOpening && !whole
+      #else
+        let finishCommands = !isOpening
+      #endif
+      if finishCommands {
+        settleSheetReturn(self, false)
+        completeModuleCommands(self, false)
+        guard hatchSessionAlive(self, session) else { return }
+      }
+      #if CANVAS
+        let accepted = settleCanvasPublication(session, &ack, refused: true)
+      #else
+        let accepted = !whole && exact_session_refuse(session, &ack)
+      #endif
+      unappliedFrame = !accepted
+      let detail = accepted ? "" : sessionError()
+      let message = String(describing: error) + (detail.isEmpty ? "" : "; " + detail)
+      let retry = accepted && !whole
       #if RESIDENT
         if let opening {
-          refusedChanges += 1
-          let message = String(describing: error)
-          #if CANVAS
-            let retry = settleCanvasPublication(session, &ack, refused: true)
-          #else
-            let retry = revision.header.whole == 0 && exact_session_refuse(session, &ack)
-          #endif
           if retry {
             nextOpenFrame = opening
             return take()
           }
           opening.finish(.refused(message))
-          return refuse(message)
         }
       #endif
-      settleSheetReturn(self, false)
-      completeModuleCommands(self, false)
-      refuse(String(describing: error))
-      #if DEVELOPMENT
-        refusedChanges += 1
-      #endif
-      #if CANVAS
-        if settleCanvasPublication(session, &ack, refused: true) { take() }
-      #else
-        if revision.header.whole == 0 && exact_session_refuse(session, &ack) { take() }
-      #endif
+      refuse(message)
+      if retry { take() }
       return
     }
     observeLaunchCommit(self, revision.header.revision)
@@ -262,17 +259,11 @@ extension SessionView {
       #else
         let accepted = exact_session_acknowledge(session, &ack)
       #endif
+      let error = accepted ? "" : self.sessionError()
       #if RESIDENT
-        if accepted {
-          opening?.finish(.presented)
-        } else {
-          let error = self.sessionError()
-          opening?.finish(.refused(error))
-          self.refuse(error)
-        }
-      #else
-        if !accepted { self.refuse(self.sessionError()) }
+        opening?.finish(accepted ? .presented : .refused(error))
       #endif
+      if !accepted { self.refuse(error) }
       // Placement precedes the turn's reveals, which supersede it (LLP 1172.002.001).
       if accepted && !fields.placed { applyListPlacementsHook(self) }
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
@@ -327,6 +318,8 @@ extension SessionView {
     acknowledgement = CFRunLoopObserverCreateWithHandler(
       nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_500_000, acknowledge)
     CFRunLoopAddObserver(CFRunLoopGetMain(), acknowledgement, .commonModes)
+    unappliedFrame = false
+    projectionFailed = false
     setViewportAck(self, acknowledge)
     // UIKit can commit a push or deliver another drag position before the
     // run loop waits. Finish the measured layout while the scene is held.
@@ -446,7 +439,7 @@ extension SessionView {
         completion?(false)
         return
       }
-      let ready = self.acknowledgement == nil
+      let ready = self.acknowledgement == nil && !self.unappliedFrame && !self.applyingFieldRevision
       // A recorded input turn requests a take even when it only changed focus.
       var publish = true
       #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
@@ -471,10 +464,8 @@ extension SessionView {
         if needsTake {
           self.take()
         } else {
-          drainHapticCommands(self)
-          drainDeliveryChecks(self)
-          drainClipboardWrites(self)
-          if ready && accepted { self.drainWorldCommands() }
+          self.drainImmediateCommands()
+          if ready && accepted && !self.projectionFailed { self.drainWorldCommands() }
         }
         if accepted && publish && observeClose { self.recordListCloseWake() }
       #else
@@ -482,7 +473,9 @@ extension SessionView {
       #endif
       self.drainWindowIntents()
       reconcileRefreshHost(self, refreshTurn)
-      completion?(ready && accepted && publish && self.session == session)
+      completion?(
+        ready && accepted && publish && self.session == session && !self.unappliedFrame
+          && !self.projectionFailed)
       #if FIELD
         self.postedRuns -= 1
         #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS

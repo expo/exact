@@ -243,7 +243,7 @@ impl super::SwiftHooks {
             sources.push(root.join("apple/development/Visibility.swift"));
         }
         if self.resident {
-            sources.group("development", &["Input", "Listener"]);
+            sources.group("development", &["Input", "Listener", "OpenPresentation"]);
         }
         sources.swift(self.tabs_acceptance, "development/Input");
         if self.notes_acceptance {
