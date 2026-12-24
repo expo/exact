@@ -22,6 +22,9 @@ LIBRARIES = {
         "6dccd17074bdf6d630186b28ce0dcd79ceb34a64ca3ceeed85b9b68b0dc9e29c",
     f"{MAVEN}/com/abovevacant/epitaph/0.2.0/epitaph-0.2.0.jar":
         "83c73b7b47813eb846ee6396c519f651c1678c5586200b4c09e0d36f55164f81",
+    # Kotlin resolves nullability on the SDK's Java callback parameters.
+    f"{MAVEN}/org/jetbrains/annotations/26.0.2/annotations-26.0.2.jar":
+        "2037be378980d3ba9333e97955f3b2cde392aa124d04ca73ce2eee6657199297",
     f"{ANDROIDX}/annotation/annotation/1.2.0/annotation-1.2.0.jar":
         "9029262bddce116e6d02be499e4afdba21f24c239087b76b3b57d7e98b490a36",
     f"{ANDROIDX}/lifecycle/lifecycle-common/2.2.0/lifecycle-common-2.2.0.jar":

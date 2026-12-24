@@ -2,10 +2,11 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from uuid import UUID
 from zipfile import ZipFile
 
-from prepare_android import stage_library, stage_mapping
+from prepare_android import prepare, stage_library, stage_mapping
 
 
 def archive(files):
@@ -29,6 +30,15 @@ def library(components):
 
 
 class LibraryTest(unittest.TestCase):
+    @patch("prepare_android.stage_library", lambda data: data)
+    @patch("prepare_android.download", lambda url, sha: url.encode())
+    def test_default_android_setup_stages_the_sdk_callback_annotations(self):
+        with TemporaryDirectory() as temp:
+            app = Path(temp) / "checkout"
+            prepare(app)
+            jars = (app / "modules/reporter/android").glob("*.jar")
+            self.assertTrue(any(b"/org/jetbrains/annotations/" in jar.read_bytes() for jar in jars))
+
     def test_mapping_uuid_is_bound_to_one_build(self):
         with TemporaryDirectory() as temp:
             folder = Path(temp)
