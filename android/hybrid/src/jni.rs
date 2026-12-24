@@ -675,7 +675,7 @@ unsafe fn create_with_kept_and_ibc_inner(
                 if !crate::tier2_text::install_jni(&mut engine, Some(&decoded), vm, env, measurer) {
                     return Err("failed to initialize Android Tier-2 JNI shaper bridge".into());
                 }
-                Session::finish_boot(engine, viewport, insets, inputs)
+                Session::open_window(engine, viewport, insets, inputs, "/", None)
             },
         )
     };

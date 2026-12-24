@@ -366,15 +366,6 @@ impl Session {
             Box::new(CachedMeasure::new(measure)),
             viewport,
         )?;
-        Self::finish_boot(engine, viewport, insets, inputs)
-    }
-
-    pub(crate) fn finish_boot(
-        engine: ActiveEngine,
-        viewport: Viewport,
-        insets: SafeAreaInsets,
-        inputs: BootInputs<'_>,
-    ) -> Result<Self, String> {
         Self::open_window(engine, viewport, insets, inputs, "/", None)
     }
 
@@ -386,13 +377,11 @@ impl Session {
         url: &str,
         saved_nav: Option<&[u8]>,
     ) -> Result<Self, String> {
-        let BootInputs {
-            kept, ibc, dark, ..
-        } = inputs;
         #[cfg(any(exact_wall_clock, not(exact_core_product)))]
         let wall_clock = wall_clock::launch_facts(&mut engine, inputs.wall_clock);
         #[cfg(exact_material_type)]
         engine.stage_window_font(inputs.material);
+        let dark = inputs.dark;
         let preferences = if VIEWPORT_SCHEME && dark { DARK } else { 0 };
         #[cfg(any(test, exact_reduced_motion))]
         let preferences = preferences | u32::from(inputs.reduced_motion);
@@ -405,16 +394,16 @@ impl Session {
             return Err("the window refused its initial preferences".into());
         }
         #[cfg(feature = "ibex-carrier")]
-        let carrier = core_engine::open_ibc_carrier(&engine, ibc)?;
+        let carrier = core_engine::open_ibc_carrier(&engine, inputs.ibc)?;
         #[cfg(not(feature = "ibex-carrier"))]
-        core_engine::refuse_unlinked_ibc(&engine, ibc)?;
+        core_engine::refuse_unlinked_ibc(&engine, inputs.ibc)?;
         #[cfg(exact_native)]
         if insets != SafeAreaInsets::default() {
             let _ = engine.resize_with_insets(viewport, insets);
         }
         #[cfg(not(exact_native))]
         let _ = (viewport, insets);
-        match kept.filter(|b| !b.is_empty()) {
+        match inputs.kept.filter(|b| !b.is_empty()) {
             Some(bytes) => engine.open_kept(url, bytes),
             None => engine.open(url),
         }

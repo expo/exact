@@ -216,7 +216,7 @@ impl Session {
         rooted: bool,
         initial_url: &str,
         saved_nav: Option<&[u8]>,
-        inputs: crate::BootInputs<'_>,
+        mut inputs: crate::BootInputs<'_>,
         viewport: Viewport,
         insets: SafeAreaInsets,
         measure: M,
@@ -238,7 +238,6 @@ impl Session {
             engine.set_root_settings(settings.clone());
         }
         before_open(&mut engine)?;
-        let mut inputs = inputs;
         if !is_primary || rooted {
             inputs.kept = None;
         }
