@@ -139,9 +139,10 @@ pub use manifest::{
     TooltipPlacement, TooltipSettings, WebAuth, Widget, WEB_FIX, WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
 };
 pub use map::{
-    binding_declarations, compile_path_mapped_inline, compile_path_mapped_with_omissions,
-    compile_path_mapped_with_omissions_and_warnings, contract_revision, contract_revision_label,
-    paint_row, plan_digest, ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap,
+    binding_declarations, cache_only_image, compile_path_mapped_inline,
+    compile_path_mapped_with_omissions, compile_path_mapped_with_omissions_and_warnings,
+    contract_revision, contract_revision_label, paint_row, plan_digest, ComponentLocations,
+    DevelopmentLocation, DevelopmentTable, SourceMap,
 };
 pub use module_rust::module_rust;
 pub use resolve::Origin;
@@ -1399,18 +1400,11 @@ pub fn check_plan_target(
     }
     if let Some(map) = map {
         map.check_host_support(target, plan)?;
-    } else if exact_core_plan::lists::uses_section_reorder(plan) {
-        if let Some(mut error) = map::section_reorder_error(target, Span::default()) {
-            error.file = Some(input.into());
-            return Err(vec![error]);
-        }
+        module_targets::check_plan_target(plan, target, Some(map), input)?;
+    } else {
+        let result = module_targets::check_plan_target(plan, target, None, input);
+        map::check_saved_host_support(plan, target, input, result)?;
     }
-    if map.is_none() && target != "web" && has_mounted_reorder(plan) {
-        return Err(vec![
-            collection::grid_refusal(target, Span::default()).into()
-        ]);
-    }
-    module_targets::check_plan_target(plan, target, map, input)?;
     match map.and_then(SourceMap::unpruned) {
         Some((plan, map)) => check_plan_target(plan, target, Some(map), input),
         None => Ok(()),
