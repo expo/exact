@@ -444,7 +444,7 @@ pub(crate) fn project_plan<'p>(
     crate::tooltip::publish(plan, &mut page);
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {
-        crate::press_haptic::publish(&mut page);
+        crate::press_haptic::publish(&mut page, plan.session_fieldset(context.census));
     }
     page.command_key = plan.facts.command_key.get();
     if page.command_key && context.census.embed.is_none() {
@@ -606,16 +606,11 @@ fn open(
         }
     }
     let occurrences = || runner.view_occurrences(node.id);
-    // Form IDs are document-wide even where patch keys only distinguish siblings.
-    let qualified = || {
-        // Match the qualified paths from component factories and keyed loops.
-        let path = crate::resource::comma(
-            occurrences().filter_map(|step| crate::component_factories::qualified_step(plan, step)),
-        );
-        optional(!path.is_empty(), || format!("[{path}]"))
-    };
     let suffix = if plan.facts.variable_address {
-        escape(&qualified())
+        escape(&crate::component_factories::qualified_path(
+            plan,
+            occurrences(),
+        ))
     } else if *resource_keys {
         escape(&crate::resource::row_suffix(
             plan,
@@ -1178,7 +1173,7 @@ fn open(
             live_key('g')
         ));
     }
-    let login = submit::cold(plan, site, census, qualified, &mut attrs);
+    let login = submit::cold(plan, site, census, occurrences, &mut attrs);
     page.cold.login |= !*live && login.is_some() && census.embed.is_none();
     if form {
         if enabled && !crate::control::admission::outside(plan) {
