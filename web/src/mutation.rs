@@ -464,21 +464,7 @@ pub(crate) fn script(
         modules: !plan.modules.is_empty(),
     };
     if transport.mutations {
-        let mut push_list =
-            |pre: &str, f: fn(&Plan<'_>, &exact_plan::FetchesRow) -> exact_plan::StrId| {
-                js.push_str(pre);
-                for (i, row) in plan.fetches.iter().enumerate() {
-                    if i > 0 {
-                        js.push(',');
-                    }
-                    js.push_str(&quote(plan.str(f(plan, row))));
-                }
-            };
-        push_list("const sourceNames=[", |p, r| {
-            p.sources[r.source.0 as usize].name
-        });
-        push_list("],origins=[", |_, r| r.origin);
-        js.push_str("];");
+        stages::mutation_tables(plan, &mut js);
     }
     let (range_validation, mut derive_validation, boot_validation) = if f.derive_cache.get() {
         crate::derive::validation(plan)?
@@ -579,7 +565,9 @@ pub(crate) fn script(
         ""
     });
     let viewport_lists = crate::viewport_list::enabled(plan);
-    let mode_sheet = census.fragment.is_some() && !census.mode_css.is_empty() && !viewport_lists;
+    let mode_sheet = census.fragment.is_some()
+        && (!census.mode_css.is_empty() || crate::tint::enabled(plan))
+        && !viewport_lists;
     let ordered = root_only
         && plan.facts.fixed_buttons.get().is_none()
         && !mode_sheet
@@ -1051,29 +1039,7 @@ pub(crate) fn script(
     if plan.facts.binding_graph.get() || mode_sheet {
         dom = crate::bindings::dom(&dom, mode_sheet, pins, count_scans, row_hooks.placement())?;
     }
-    if split && crate::routes::split::has_resizable(plan) {
-        crate::routes::split::keep_rails(&mut dom)?;
-    }
-    let shared_door = row_hooks.text_input && row_hooks.control_dispatch == Some(true);
-    if shared_door {
-        dom.patch(
-            "r.contains(node)&&node._press?controlRun(node,e,node._press):'Dropped'",
-            "controlRun(node,e,node._press)",
-        )?;
-    } else if retire {
-        dom.patch(
-            "r.contains(node)&&node._press?",
-            "r.contains(node)&&!node._retired&&node._press?",
-        )?;
-    }
-    if retire {
-        let anchor = "if(row.text!==undefined){";
-        let drop_child = row_hooks.drop_child();
-        dom.after(anchor, &format!(
-                "if(node.firstElementChild){{for(const child of node.children){{{drop_child}retireEvents(child);}}node.textContent='';node._text=null;node._rows=null;}}"
-            ),
-        )?;
-    }
+    stages::retained_rows(plan, &mut dom, &row_hooks, split, retire)?;
     dom = crate::viewport_list::dom(plan, dom, &range_retire)?;
     if !ordered {
         dom = crate::viewport_list::preserve(
@@ -1189,26 +1155,7 @@ pub(crate) fn script(
         census,
         window_pins,
     ));
-    if development {
-        js.push_if(local, "const work=[],cancelled=[],capabilities=[],deliveries=[],book=new Map(),wake=null,complete=()=>'UnknownCapability',land=()=>verdict='Accepted',schedule=()=>{};let sample=()=>performance.now();");
-        js.push_str(&crate::routes::select_template(
-            include_str!("mutation-dev.js"),
-            "writes",
-            !read_only,
-        ));
-    }
-    if routed && development {
-        js.push_str(&crate::routes::development(plan));
-    }
-    if routed && crate::routes::joined(plan) && development {
-        if let Some(detail) = plan
-            .resources
-            .iter()
-            .position(|r| plan.type_(r.ty).kind == TypeKind::Record)
-        {
-            js.push_str(&format!("const routeFrame=r.routeCheck.frame;r.routeCheck.frame=()=>({{...routeFrame(),detail:resources[{detail}].value}});"));
-        }
-    }
+    stages::development(plan, &mut js, development, local, read_only, routed);
     if census.refusals.is_empty() && instances {
         view = crate::routes::instances(
             plan,
@@ -1319,7 +1266,21 @@ pub(crate) fn script(
         if !boot_validation.is_empty() {
             let _ = write!(js, "try{{{boot_validation}}}catch(error){{verdict='CommitRefused';turn.error=error;return;}}");
         }
-        // Calls share definition keys in the markup until adoption stamps instance keys.
+        // Calls share definition keys in the markup until adoption stamps instance keys. So do rows:
+        // without adoption the first turn makes a row again, and the text typed into it is lost.
+        // Adoption goes by position, so the first view must be the published one. An element that
+        // the first turn makes again reports a load that was over before the script ran.
+        let mut events = plan.handlers.iter().map(|handler| handler.event);
+        let row_text = !events.any(|kind| matches!(kind, E::Load | E::Error))
+            && census.fragment.is_none()
+            && census.embed.is_none()
+            && plan.router.is_none()
+            && persisted_slots.is_empty()
+            && plan.resources.is_empty()
+            && plan.view_nodes().any(|(_, node)| {
+                node.node_type == exact_kernel_style::NodeType::TextInput as u8
+                    && plan.repeated(node.arm)
+            });
         if !cold_patch
             && !component_keys
             && !isolated
@@ -1332,6 +1293,7 @@ pub(crate) fn script(
             && !routed
         {
             js.push_str("if(r._log?.length");
+            js.push_if(row_text, "||[...r.querySelectorAll('input:not([type=checkbox],[type=range],[type=color]),textarea')].some(n=>n.value!==n.defaultValue)");
             js.push_if(development, "||globalThis.exactSessionCold");
             js.push(')');
         }
@@ -1446,6 +1408,8 @@ pub(crate) fn script(
 mod gates;
 #[path = "mutation_selection.rs"]
 mod selection;
+#[path = "mutation_stages.rs"]
+mod stages;
 #[path = "mutation_tail.rs"]
 mod tail;
 pub(crate) use gates::{
