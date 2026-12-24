@@ -779,6 +779,8 @@ where
                     TextExport(..) => continue,
                     #[cfg(all(exact_native, exact_android_frames))]
                     ReloadFrame(_) => continue,
+                    #[cfg(any(not(exact_core_product), exact_audio_reports))]
+                    SeekAudio(..) => continue,
                     // The terminal collects its own scroll commands.
                     Share(_) | SetPageZoom(_) | RevealInsets(..) | TextRange(..)
                     | RemoveAllRanges | ScrollBy(..) | Reveal(..) => continue,

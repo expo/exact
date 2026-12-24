@@ -57,14 +57,19 @@ impl FlightState {
 }
 
 impl Session {
-    #[cfg(any(
-        exact_android_open_url,
-        exact_list_reveals,
-        exact_field_commands,
-        exact_android_frames
-    ))]
     fn queue_commands(&mut self, shown: Option<Acknowledgement>) {
         use exact_core_engine::HostCommand::*;
+        if !cfg!(any(
+            exact_android_open_url,
+            exact_list_reveals,
+            exact_field_commands,
+            all(exact_native, exact_android_frames),
+            exact_app_scheme,
+            not(exact_core_product)
+        )) {
+            return;
+        }
+        // The engine applies a task's setScheme only when the host takes it here.
         let commands = match shown {
             Some(ack) => self.engine.take_acknowledged_host_commands(ack),
             None => self.engine.take_host_commands(),
@@ -79,6 +84,8 @@ impl Session {
                 Reveal(..) | RevealInsets(..) => self.host_commands.push(command),
                 #[cfg(exact_field_commands)]
                 Focus(_) | Blur | BlurField(_) => self.host_commands.push(command),
+                // The engine has stored it.
+                SetScheme(_) => {}
                 _ => {}
             }
         }
@@ -181,12 +188,6 @@ impl Session {
             if self.engine.acknowledge(ack) != Verdict::Accepted {
                 return false;
             }
-            #[cfg(any(
-                exact_android_open_url,
-                exact_list_reveals,
-                exact_field_commands,
-                exact_android_frames
-            ))]
             self.queue_commands(Some(ack));
         }
         self.flight = FlightState::Idle;
@@ -333,12 +334,6 @@ impl Session {
                     break;
                 }
                 Ok(None) => {
-                    #[cfg(any(
-                        exact_android_open_url,
-                        exact_list_reveals,
-                        exact_field_commands,
-                        exact_android_frames
-                    ))]
                     self.queue_commands(None);
                     break;
                 }
@@ -349,6 +344,8 @@ impl Session {
                 }
             }
         }
+        #[cfg(any(exact_app_scheme, not(exact_core_product)))]
+        self.follow_app_scheme();
         let Some((rev, ack, renamed, rev_has_pos_only_move)) = chosen else {
             let hdr = self.snapshot.header;
             if self.roots.is_empty() {
