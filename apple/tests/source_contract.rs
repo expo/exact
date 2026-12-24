@@ -162,6 +162,7 @@ fn swift_files_are_formatted() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let entries = [
         "swift",
+        "scene",
         "share",
         "controls",
         "auth/swift",

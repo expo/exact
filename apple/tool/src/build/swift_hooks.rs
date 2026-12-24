@@ -401,7 +401,7 @@ pub(super) struct SwiftHooks {
     pub ordered_materials: bool,
     pub recycled_glass_groups: bool,
     pub row_raster: bool,
-    pub geometry_observers: bool,
+    pub geometry_only: bool,
     pub worker_engine: bool,
     pub scroll: bool,
     pub scroll_touch: bool,

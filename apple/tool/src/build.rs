@@ -751,9 +751,7 @@ fn build_at(
             || hooks.scroll_edge
             || image_events.any();
         let shortcuts = selection::shortcuts(&plan);
-        let buttons = shortcuts || own.config.button_hints;
-        native_hints |= own.config.geometry_observers
-            || main_thread_host
+        native_hints |= main_thread_host
             || selection::uikit_native_hints(&plan, origin.is_none() || account)
             || markdown
             || reloadable
@@ -763,7 +761,8 @@ fn build_at(
             || own.config.hatches
             || hooks.material
             || hooks.transform
-            || (dedicated && !own.is_core() && buttons);
+            || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
+        native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
         own.config.shortcut_rows = !native_hints && shortcuts;
         if hooks.alerts {
             sources.push(root().join("apple/swift/Dialogs.swift"));
@@ -891,8 +890,6 @@ fn build_at(
         hooks = swift_hooks::SwiftHooks {
             owner,
             text_styles,
-            native_hints,
-            geometry_observers: own.config.geometry_observers,
             row_recycle: reports,
             clock,
             worlds: !app_worlds.is_empty(),
@@ -984,7 +981,7 @@ fn build_at(
                 &mut header,
                 &mut registry,
                 captured_inputs::LinkSelection {
-                    native: native_hints && (!worker_engine || own.config.geometry_observers),
+                    native: own.native_inputs(native_hints, worker_engine),
                     reports,
                     development,
                     inspect: simulator,

@@ -812,6 +812,7 @@ final class SessionView: UIView {
   }
   func dispose() {
     guard beginHatchDispose(self) else { return }
+    closeIntersections(self)
     radioGroups.dispose()
     acknowledgement.map(CFRunLoopObserverInvalidate)
     (acknowledgement, snapshot) = (nil, nil)
@@ -1086,6 +1087,7 @@ private func closeDeliveryHost(_: some UIView) {}
 
 private func closeAuthHost(_: some UIView) {}
 
+private func closeIntersections(_: some UIView) {}
 private func closeRowRasterHost(_: some UIView) {}
 private func buttonOpening(_: some UIView, _ open: Bool) -> Bool { open }
 private func prepareButtonMetrics(_: some UIView, _: UnsafeMutableRawPointer, _: Bool) throws {}

@@ -230,7 +230,7 @@ fn intersect_tracks_only_the_current_row_in_the_moving_clip() {
         ])
         .arg(header)
         .arg(apple.join("scene/GeometryObservers.swift"))
-        .arg(apple.join("scene/Intersections.swift"))
+        .arg(apple.join("swift/Intersections.swift"))
         .arg(apple.join("tool/tests/list/IntersectionProbe.swift"))
         .arg("-o")
         .arg(&binary)

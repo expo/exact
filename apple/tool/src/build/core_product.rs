@@ -281,6 +281,10 @@ impl Selected {
             .map_err(Into::into)
     }
 
+    pub(super) fn native_inputs(&self, native_hints: bool, worker: bool) -> bool {
+        self.config.geometry_observers || (native_hints && !worker)
+    }
+
     pub(super) fn link_intersections(&self, swift: &mut String, worker: bool) {
         if self.config.geometry_observers {
             swift.push_str(&format!(
@@ -288,7 +292,7 @@ impl Selected {
                 exact_scene::state::DISPLAYNONE
             ));
             swift.push_str(include_str!("../../../scene/GeometryObservers.swift"));
-            swift.push_str(include_str!("../../../scene/Intersections.swift"));
+            swift.push_str(include_str!("../../../swift/Intersections.swift"));
             swift.push_str(if worker {
                 "func geometryCanDefer(_ scene: Snapshot) -> Bool { scene.authority != nil }\n"
             } else {

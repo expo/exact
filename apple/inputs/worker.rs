@@ -1208,7 +1208,7 @@ worker_ffi! {
 
     /// # Safety
     /// The session and shown target are live. The value is readable and queued is writable.
-    #[cfg(all(exact_native, any(exact_host_appkit, exact_geometry_observers, test)))]
+    #[cfg(all(exact_native, any(exact_host_appkit, exact_geometry_observers)))]
     unsafe fn exact_worker_native(
         &mut s,
         target: *const Target,
@@ -1220,9 +1220,9 @@ worker_ffi! {
         queued: *mut bool,
     ) -> bool {
         *queued = false;
-        #[cfg(not(any(exact_host_appkit, test)))]
+        #[cfg(not(exact_host_appkit))]
         let bound = None;
-        #[cfg(any(exact_host_appkit, test))]
+        #[cfg(exact_host_appkit)]
         let (bound, _shown_rev) = {
             let mac = &s.meta.0.lock().unwrap().appkit;
             (mac.bound, mac.visible.as_ref().map(|frame| frame.revision))

@@ -155,9 +155,11 @@ unsafe fn wait_revision(session: *mut c_void, wake: &WakeFlag) -> Box<Revision> 
 }
 
 #[cfg(all(
-    exact_host_appkit,
     exact_native,
-    any(exact_geometry_observers, exact_reader_links)
+    any(
+        all(exact_host_appkit, any(exact_geometry_observers, exact_reader_links)),
+        all(target_os = "ios", exact_geometry_observers)
+    )
 ))]
 unsafe fn hold_full_queue(
     raw: *mut c_void,

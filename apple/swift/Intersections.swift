@@ -1,14 +1,33 @@
 import UIKit
 
+extension Snapshot {
+  // A display:none ancestor can be above the scroll clip or have no mounted view.
+  func hidesIntersection(_ id: UInt32) -> Bool {
+    var at = Int64(id)
+    while let node = UInt32(exactly: at) {
+      let row: ExactSceneAuthored? = self.row(node, .authored)
+      if (row?.state ?? 0) & observerDisplayNoneMask != 0 { return true }
+      at = parent(node)
+    }
+    return false
+  }
+}
+
+private var intersectionKey: UnsafeRawPointer {
+  UnsafeRawPointer(Unmanaged.passUnretained(GeometryObservers.self as AnyObject).toOpaque())
+}
+
+@MainActor func closeIntersections(_ host: SessionView) {
+  objc_setAssociatedObject(host, intersectionKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+}
+
 extension SessionView {
   var geometryObservers: GeometryObservers {
-    let key = UnsafeRawPointer(
-      Unmanaged.passUnretained(GeometryObservers.self as AnyObject).toOpaque())
-    if let observers = objc_getAssociatedObject(self, key) as? GeometryObservers {
+    if let observers = objc_getAssociatedObject(self, intersectionKey) as? GeometryObservers {
       return observers
     }
     let observers = GeometryObservers()
-    objc_setAssociatedObject(self, key, observers, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    objc_setAssociatedObject(self, intersectionKey, observers, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     return observers
   }
 }
@@ -25,7 +44,8 @@ func pendingIntersections(_: SessionView, _ revision: Revision) -> PendingInters
 }
 
 @MainActor func moveIntersections(_ host: SessionView, _ id: UInt32?) {
-  host.geometryObservers.moved(host, id)
+  let observers = objc_getAssociatedObject(host, intersectionKey) as? GeometryObservers
+  observers?.moved(host, id)
 }
 
 @MainActor func postAppNativeEvent(

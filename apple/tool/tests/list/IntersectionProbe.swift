@@ -22,12 +22,18 @@ final class Snapshot {
   var events = [String]()
   var reads = 0
   var refused = false
+  var hidden: UInt32?
   func node(_ id: UInt32) -> ExactSceneTarget? {
     guard let gen = generations[id] else { return nil }
     return ExactSceneTarget(revision: header.revision, node: id, generation: gen)
   }
-  func parent(_ id: UInt32) -> Int64 { id == 2 ? 1 : -1 }
+  func parent(_ id: UInt32) -> Int64 { id == 2 ? 1 : id == 1 ? 3 : -1 }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
+    if table == .authored && hidden == id {
+      var state = ExactSceneAuthored()
+      state.state = observerDisplayNoneMask
+      return state as? T
+    }
     if table != .site { return nil }
     reads += 1
     return sites[id] as? T
@@ -67,7 +73,7 @@ final class SessionView: UIView {
   func refuse(_ message: String) { fatalError(message) }
   func take() {}
   func placement(_ id: UInt32) -> (UIView, CGRect)? {
-    (port, CGRect(x: 0, y: 120, width: 80, height: 40))
+    (port, scene.hidden == nil ? CGRect(x: 0, y: 120, width: 80, height: 40) : .zero)
   }
   func apply(_ initial: Bool = false) {
     scene.header.revision += 1
@@ -126,6 +132,14 @@ final class SessionView: UIView {
     host.scrollTo(30)
     host.expect(["2:1,0.5"])
     precondition(before == scene.reads && before == 1)
+    scene.hidden = 3
+    host.scrollTo(0)
+    host.apply()
+    host.expect(["2:0,0.0"])
+    scene.hidden = nil
+    host.scrollTo(30)
+    host.apply()
+    host.expect(["2:1,0.5"])
     scene.refused = true
     host.scrollTo(0)
     host.expect(["2:0,0.0"])
@@ -134,6 +148,13 @@ final class SessionView: UIView {
     host.apply()
     host.expect([])
     precondition(!host.geometryObservers.hasListeners)
+    scene.sites[2] = row
+    host.apply(true)
+    weak var pending: GeometryObservers?
+    pending = host.geometryObservers
+    precondition(pending?.scheduled == true)
+    closeIntersections(host)
+    precondition(pending == nil)
     print("INTERSECTIONS_PASSED")
   }
 }

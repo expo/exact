@@ -98,8 +98,10 @@
     scheduledDelay = delay
     scheduleToken &+= 1
     let token = scheduleToken
-    let fire: @MainActor @Sendable () -> Void = { [weak host] in
-      guard let host, self.scheduledDelay != nil, self.scheduleToken == token else { return }
+    let fire: @MainActor @Sendable () -> Void = { [weak self, weak host] in
+      guard let self, let host, self.scheduledDelay != nil, self.scheduleToken == token else {
+        return
+      }
       self.drain(host)
     }
     if delay > 0 {
@@ -206,9 +208,8 @@
       guard let (parent, frame) = host.placement(id) else { return (nil, false, 0) }
       let source = view ?? parent
       let box = view?.bounds ?? frame
-      let authored: ExactSceneAuthored? = scene.row(id, .authored)
       let hidden =
-        (authored?.state ?? 0) & observerDisplayNoneMask != 0
+        scene.hidesIntersection(id)
         || sequence(first: source, next: { $0.superview }).contains(where: { $0.isHidden })
     #endif
     var visible = box
