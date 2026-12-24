@@ -25,6 +25,7 @@ func snapshotEffectRow(_ s: Snapshot, _ id: UInt32) -> HoverEffect? { nil }
 @MainActor func macScrollDocumentContainer(_ view: NSView) -> NSView? {
   (view as? SceneScrollView)?.flippedDoc
 }
+func macHoverControlNode(_ view: NSView) -> UInt32? { nil }
 @MainActor func macScrollIsLive(_ v: NSView) -> Bool {
   (v as? SceneScrollView)?.isLiveScrolling == true
 }

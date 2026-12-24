@@ -120,8 +120,14 @@ struct MacInlineRuns: Hashable {
         },
         if selected.archive_plan.mac_paragraph_menus {
             include_str!("../swift/ParagraphMenu.swift")
+        } else if selected.hover {
+            r#"@MainActor class MacParagraphBase: NSTextView {
+  private(set) var node: UInt32 = 0
+  func bindOwner(_ host: SessionView, _ id: UInt32) { node = id }
+}
+"#
         } else {
-            "typealias MacParagraphBase = NSTextView\nextension MacParagraph { @inline(__always) func bindMenu(_ host: SessionView, _ id: UInt32) {} }\n"
+            "typealias MacParagraphBase = NSTextView\nextension MacParagraph { @inline(__always) func bindOwner(_ host: SessionView, _ id: UInt32) {} }\n"
         },
         include_str!("../swift/SelectableParagraph.swift")
     ] else r#"
@@ -1004,6 +1010,20 @@ extension ExactWindow {
         include_str!("../swift/Reorder.swift"),
         "typealias AppPointerInput = GestureSessionHost\n"
     ] else "typealias AppPointerInput = MacPointerInput\n");
+    swift_sources!(swift; selected.hover => [
+        include_str!("../swift/Hover.swift"),
+        "@MainActor func macHoverControlNode(_ view: NSView) -> UInt32? {\n",
+        optional(selected.video, "  if let video = view as? SceneVideoView { return video.nodeId }\n"),
+        optional(selected.text_selection && selected.native_hints,
+            "  if let text = view as? MacParagraph { return text.node }\n"),
+        "  return macFieldNodeId(view) ?? macFormControlNodeId(view)\n}\n"
+    ]
+        else r#"struct MacHoverPath {}
+extension SessionView {
+  @inline(__always) func updateHover(_ hit: NSView?) {}
+  @inline(__always) func leaveHover(where leaves: (UInt32) -> Bool) {}
+}
+"#);
     swift_sources!(swift; selected.pointer => [
         &include_str!("../swift/Pointer.swift").replace("/* $final */", optional(!reorder, "final"))
     ]

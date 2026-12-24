@@ -143,7 +143,7 @@ extension SessionView {
     if macosHasHover, event.type == .leftMouseDown, event.belongs(to: sender),
       activePointerRoot(in: sender) != nil, tracksPointer(event)
     {
-      updatePointerTarget(windowPoint: event.locationInWindow)
+      updateHover(contentHit(at: event.locationInWindow))
     }
     return handled
   }

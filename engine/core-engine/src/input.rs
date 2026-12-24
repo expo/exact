@@ -320,9 +320,7 @@ where
         use exact_scene::NativeEvent as E;
         // Finishing a drag or hover needs the original mount, even under a modal.
         let finish = match kind {
-            E::DragEnd => Some(EventKind::Dragend),
-            E::LocalLeave => Some(EventKind::Dragleave),
-            E::HoverLeave => Some(EventKind::Hover),
+            E::DragEnd | E::LocalLeave | E::HoverLeave => native_kind(kind),
             // Sound goes on behind a modal.
             #[cfg(any(not(exact_core_product), exact_audio_reports))]
             E::Play | E::Pause | E::Ended | E::MediaError | E::TimeUpdate | E::DurationChange => {

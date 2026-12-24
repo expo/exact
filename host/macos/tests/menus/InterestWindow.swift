@@ -48,6 +48,27 @@ extension ExactMacAppDelegate {
     }
     // Each window fixture runs with its own preferences directory.
     UserDefaults.standard.set(350, forKey: "NSInitialToolTipDelay")
+    if !window.isKeyWindow { window.becomeKey() }
+    host.leavePointer()
+    let center = NSPoint(x: button.bounds.midX, y: button.bounds.midY)
+    let down = NSEvent.mouseEvent(
+      with: .leftMouseDown, location: button.convert(center, to: nil), modifierFlags: [],
+      timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+      clickCount: 1, pressure: 0.5)!
+    _ = host.routePointer(down, from: window)
+    let row = find("rowb")
+    guard host.views[row] == nil, host.hoveredNode == row else {
+      fatalError("button missed its layout group or the group acquired a view")
+    }
+    let armed = host.interest.timer != nil
+    let changed = host.currentCursor != .arrow
+    let missed = ["noteb", "flagb", "previewb"].filter { name in
+      hover(host.views[find(name)]!)
+      return host.hoveredNode != row
+    }
+    guard !armed, !changed, missed.isEmpty else {
+      fatalError("down armed hint \(armed), changed cursor \(changed), row lost over \(missed)")
+    }
     hover(link)
     host.leavePointer()
     delayed(0.2) { hover(button) }

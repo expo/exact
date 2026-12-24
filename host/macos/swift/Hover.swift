@@ -8,7 +8,9 @@ extension SessionView {
     var child: UInt32?
     while let current = view, current !== self {
       if child == nil {
-        child = (current as? SceneLayerNode)?.nodeId ?? macScrollDocumentNode(current)
+        child =
+          (current as? SceneLayerNode)?.nodeId ?? macScrollDocumentNode(current)
+          ?? macHoverControlNode(current)
       }
       if macScrollIsLive(current) {
         child = macScrollDocumentContainer(current).flatMap(macScrollDocumentNode)
