@@ -5452,6 +5452,7 @@ grow = [
   [10, "Draws remote SVG images at the size and shape their box needs."],
   [10, "Shows the requested rows of a visible list before it accepts input."],
   [69, "Paints the box of shaped labels and reports their character bounds to accessibility."],
+  [20, "Hands keys that a popover declines to the session that owns it."],
 ]
 
 [[piece]]
