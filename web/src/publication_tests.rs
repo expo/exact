@@ -874,6 +874,44 @@ fn only_a_markdown_move_command_selects_the_block_editor() {
 }
 
 #[test]
+fn an_embed_carries_the_state_that_its_visits_keep() {
+    let (_dir, mut request) = crate::regressions_tests::fixture(
+        r#"routes nav
+  home "/" Page
+  far "/far" Page
+  notfound Page
+component App
+  provide
+    open = open
+  action open
+    nav = push(nav, path("far"))
+  view
+    column
+      outlet
+component Page
+  inject
+    open: action
+  state count = 0
+  action add
+    count = count + 1
+  view
+    column
+      button "Open" press=open
+      button count.toString() press=add
+"#,
+    );
+    for development in [false, true] {
+        request.development = development;
+        request.out = request.out.with_file_name(format!("site-{development}"));
+        let built = crate::build_embed(&request, &Default::default());
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let js = std::fs::read_to_string(request.out.join("index.js")).unwrap();
+        assert!(js.contains("keptVersion===version"), "{development}");
+        assert!(js.contains("let keptVersion=0"), "{development}");
+    }
+}
+
+#[test]
 fn a_document_records_early_media_events_and_an_embed_does_not() {
     let image = r#"image "https://example.com/a.svg" alt="" load=hear"#;
     let video = r#"video src="https://example.com/a.mp4""#;
