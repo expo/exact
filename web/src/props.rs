@@ -926,16 +926,6 @@ pub(crate) fn merge_noopener(rel: Option<&str>) -> String {
     tokens.join(" ")
 }
 
-/// A button's other titles follow its caption's text in a box with no height, so the longest
-/// sets the width. They wrap only if the text may, and every space counts, so no caption is
-/// wider. Generated content stays out of selection and Find, and hidden content out of the
-/// accessibility tree. Layout containment keeps the button's baseline on its own title.
-pub(crate) fn sizing_titles_css(plan: &Plan, css: &mut String) {
-    if crate::plan::has_prop(plan.bindings.iter(), PropId::TextReservation) {
-        css.push_str("[data-exact-titles]::after{content:attr(data-exact-titles);display:block;height:0;overflow:hidden;visibility:hidden;white-space:pre-wrap;text-wrap-mode:inherit;contain:layout}");
-    }
-}
-
 pub(crate) fn has_prop(plan: &Plan, site: usize, id: PropId) -> bool {
     binding(plan, site, id).is_some()
 }
