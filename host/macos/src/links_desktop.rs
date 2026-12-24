@@ -1044,9 +1044,10 @@ struct MacPointerInput {
     );
     if selected.editor_keys {
         let expanded = exact_scene::state::EXPANDED;
+        let send = exact_scene::field_returnkey("send").unwrap();
         writeln!(
             swift,
-            "private let macSendReturn: UInt32 = 5, macEditorExpanded: UInt32 = {expanded}"
+            "private let macSendReturn: UInt32 = {send}, macEditorExpanded: UInt32 = {expanded}"
         )
         .unwrap();
         hooks! { swift, selected.key_capture;
@@ -1076,10 +1077,10 @@ struct MacPointerInput {
   // A worker cannot undo an edit or focus change that AppKit already made.
   let required = SceneFlag.fieldMultiline | SceneFlag.fieldKey
   let ownsKeys = !composing && node.flags & required == required
+    && event.modifierFlags.isDisjoint(with: [.command, .control, .shift, .option])
   let enter = event.keyCode == 36 || event.keyCode == 76
-  let sends = ownsKeys && enter && event.modifierFlags.isDisjoint(with: [.option, .shift])
-    && snapshotFieldHints(snapshot, id)?.returnKey == macSendReturn
-  let listKey = ownsKeys && event.modifierFlags.isDisjoint(with: [.command, .control, .shift, .option])
+  let sends = ownsKeys && enter && snapshotFieldHints(snapshot, id)?.returnKey == macSendReturn
+  let listKey = ownsKeys
     && (enter || event.keyCode == 48 || event.keyCode == 53 || event.keyCode == 125 || event.keyCode == 126)
     && ((snapshot.row(id, .authored) as ExactSceneAuthored?)?.state ?? 0) & macEditorExpanded != 0
   if appOpenDialogsCount(host) > 0 {

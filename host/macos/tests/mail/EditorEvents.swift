@@ -18,6 +18,7 @@ extension ExactMacAppDelegate {
     let area = scroll.textArea
     precondition(window.makeFirstResponder(area))
     func route(_ value: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> Bool {
+      let window = macInputWindow(host)!
       let event = NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: flags,
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
@@ -32,16 +33,18 @@ extension ExactMacAppDelegate {
     }
     check(!route("\t", 48), "collapsed Tab")
     until("Tab") { text("keys") == "Tab" }
+    for flags: NSEvent.ModifierFlags in [.option, .shift, .command, .control] {
+      check(!route("\r", 36, flags), "Return with modifier \(flags.rawValue)")
+    }
     check(route("\r", 36), "send inserted a newline")
-    until("expanded") { text("keys") == "TabEnter" }
+    until("expanded") { text("keys") == "TabEnterEnterEnterEnterEnter" }
     check(route("\t", 48), "suggestion Tab")
     check(route("\u{f701}", 125, [.numericPad, .function]), "suggestion Down")
     check(route("\u{f700}", 126), "suggestion Up")
     check(!route("\u{f700}", 126, .shift), "selection")
-    check(!route("\r", 36, .option), "native newline")
-    check(!route("\r", 36, .shift), "Shift-Return")
     check(route("\u{1b}", 53), "Escape")
     until("dismissed") { text("keys")?.hasSuffix("Escape") == true }
+    check(route("\u{3}", 76), "keypad Enter")
     area.setMarkedText(
       "한", selectedRange: NSRange(location: 1, length: 0),
       replacementRange: NSRange(location: 0, length: 0))
@@ -60,5 +63,25 @@ extension ExactMacAppDelegate {
     precondition(window.makeFirstResponder(line))
     line.activeEditor!.insertText("ㅎ", replacementRange: NSRange(location: 0, length: 0))
     compose(line.activeEditor!)
+
+    // Escape closes the suggestions of an editor before the dialog around it.
+    precondition(window.makeFirstResponder(area))
+    _ = route("o", 31)
+    until("dialog") { appOpenDialogsCount(host) == 1 && find("answer") != nil }
+    let answer = (host.views[find("answer")!] as! SceneTextAreaScroll).textArea
+    precondition(answer.window!.makeFirstResponder(answer))
+    check(route("\u{1b}", 53), "Escape in a dialog")
+    until("closed") { appOpenDialogsCount(host) == 0 }
+    precondition(window.makeFirstResponder(area))
+    _ = route("o", 31)
+    until("dialog again") { appOpenDialogsCount(host) == 1 && find("answer") != nil }
+    let again = (host.views[find("answer")!] as! SceneTextAreaScroll).textArea
+    precondition(again.window!.makeFirstResponder(again))
+    check(!route("\r", 36), "a plain editor's newline")
+    until("dialog suggestions") { text("open") == "true" }
+    check(route("\r", 36), "suggestion Return")
+    check(route("\u{1b}", 53), "Escape from suggestions")
+    until("suggestions closed") { text("open") == "false" }
+    check(appOpenDialogsCount(host) == 1, "the dialog closed with its suggestions")
   }
 }

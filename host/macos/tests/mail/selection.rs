@@ -58,18 +58,24 @@ fn editor_events_on_appkit() {
   state expanded = false
   action select(e: InputEvent):
     last = `${e.selectionStart}:${e.selectionEnd}:${e.value}`
-  action key(k: string):
+  action key(k: string, e: KeyboardEvent):
     keys = keys + k
-    if k == "Enter":
+    if k == "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey:
       expanded = true
     if k == "Escape":
       expanded = false
+    if k == "o":
+      expanded = false
+      showModal("reply")
   view:
     column:
       textarea testId="edit" aria-label="Draft" bind=draft keydown=key selectionchange=select enterkeyhint="send" aria-expanded=expanded width=220 height=60
       input testId="line" aria-label="Name" bind=name selectionchange=select width=220
       text last testId="last"
       text keys testId="keys"
+      text `${expanded}` testId="open"
+      dialog id="reply" aria-label="Reply":
+        textarea testId="answer" aria-label="Answer" keydown=key aria-expanded=expanded width=220 height=60
       list id="messages" virtualized=true listStyle="none" width=320 height=180 estimated-item-height=40:
         for i in rows key=i:
           text `Row ${i}` height=40
