@@ -38,13 +38,13 @@ fn origin_archives_have_distinct_directories_under_a_shared_target() {
 fn origin_archive_matches_the_swift_press_reader() {
     let out = tempfile::tempdir().unwrap();
     for press_detail in [false, true] {
-        let hooks = swift_hooks::SwiftHooks {
+        let mut hooks = swift_hooks::SwiftHooks {
             press_detail,
             ..Default::default()
         };
         let mut swift = String::new();
         hooks.emit(&mut swift);
-        let selected = crate::selection::OriginArchive {
+        let mut selected = crate::selection::OriginArchive {
             collection: OriginCollection::Flat,
             list_selection: false,
             paged_code: false,
@@ -53,13 +53,31 @@ fn origin_archive_matches_the_swift_press_reader() {
             live_reads: false,
         };
         let catalogue = if press_detail { "rust-native" } else { "rust" };
-        let (_, args) = origin_product::command(
-            out.path(),
-            catalogue::target(true),
-            (catalogue, "shown"),
-            (false, selected, &hooks),
-        )
-        .unwrap();
+        let mut command = |list_selection, images| {
+            selected.list_selection = list_selection;
+            hooks.images = images;
+            let (_, args) = origin_product::command(
+                out.path(),
+                catalogue::target(true),
+                (catalogue, "shown"),
+                (false, selected, &hooks),
+            )
+            .unwrap();
+            args
+        };
+        let args = command(false, false);
+        assert_eq!(args, command(false, true));
+        if press_detail {
+            let mut directory = |images| {
+                let args = command(true, images);
+                assert_eq!(
+                    args.iter().any(|arg| arg.contains("exact_canvas_images")),
+                    images
+                );
+                args.windows(2).find(|a| a[0] == "--target-dir").unwrap()[1].clone()
+            };
+            assert_ne!(directory(false), directory(true));
+        }
         let reads = swift.contains("tapCount");
         assert_eq!(reads, press_detail);
         for flag in [

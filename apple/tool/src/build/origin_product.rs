@@ -202,7 +202,8 @@ pub(super) fn command(
     (probe, selected, hooks): (bool, OriginArchive, &swift_hooks::SwiftHooks),
 ) -> Result<(std::process::Command, Vec<String>)> {
     let mut flags = Vec::new();
-    catalogue_flags(&mut flags, catalogue, hooks.images);
+    let images = selected.list_selection && hooks.images;
+    catalogue_flags(&mut flags, catalogue, images);
     let supported = if selected.list_selection {
         flags.contains(&"exact_native")
     } else if hooks.press_detail {
@@ -221,6 +222,9 @@ pub(super) fn command(
     );
     if hooks.press_detail {
         directory.as_mut_os_string().push("-press-detail");
+    }
+    if images {
+        directory.as_mut_os_string().push("-img");
     }
     if selected.list_selection {
         directory
