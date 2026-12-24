@@ -1475,3 +1475,15 @@ mod geometry;
 mod images;
 mod paste;
 mod reorder;
+
+#[test]
+#[ignore = "turns a mouse wheel over a scroll view in an offscreen AppKit window"]
+fn line_wheel_moves_and_reports_points() {
+    exercise_window(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/wheel"),
+        &workspace_root().join("target/macos-line-wheel"),
+        "WheelLine",
+        include_str!("wheel/Window.swift"),
+        false,
+    );
+}
