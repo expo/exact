@@ -343,6 +343,43 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       rootVC.deferredCompletion = nil
       check(settlements == 1, "a delayed callback settled the same dismissal twice")
 
+      // Successful full-screen dismissals can finish without a transition coordinator.
+      final class CoverPresenter: UINavigationController {
+        var hideCoordinator = false
+        var continued = false
+        override var transitionCoordinator: UIViewControllerTransitionCoordinator? {
+          hideCoordinator ? nil : super.transitionCoordinator
+        }
+        override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
+          continued = completion != nil
+          super.dismiss(animated: flag, completion: completion)
+        }
+      }
+      let chain = ModalChain()
+      let stack = (0..<3).map { index in
+        let nav = CoverPresenter(rootViewController: UIViewController())
+        nav.modalPresentationStyle = index == 0 ? .pageSheet : .fullScreen
+        return nav
+      }
+      var presenter: UIViewController = rootVC
+      for nav in stack {
+        presenter.present(nav, animated: false)
+        let ready = await waitUntil {
+          nav.viewIfLoaded?.window != nil && !nav.isBeingPresented
+            && nav.transitionCoordinator == nil
+        }
+        check(ready, "cover did not present")
+        presenter = nav
+      }
+      for nav in stack { nav.hideCoordinator = true }
+      chain.navigation[2] = stack[0]
+      chain.order = [2]
+      chain.retire(keeping: [], animated: true)
+      let uncovered = await waitUntil(timeoutMs: 5000) { rootVC.presentedViewController == nil }
+      check(
+        uncovered && stack[0].continued && stack[1].continued,
+        "full-screen dismissal did not continue from each completion")
+
       // Moving the lower sheet into the main stack must leave the upper one intact during Close.
       let upper = ExactSceneEntry(
         visit: 3, node: 30, outlet: 100, order: 2,

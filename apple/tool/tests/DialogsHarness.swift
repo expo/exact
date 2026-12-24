@@ -141,6 +141,7 @@ final class SessionView: UIView {
   var refusals: [String] = []
   var events: [(UInt32, SceneNativeEvent)] = []
   var closes: [ExactSceneTarget] = []
+  var allowRetired = false
   lazy var dialogues = DialogHost(self)
   func worked(_ kind: String, _ id: UInt32) {}
   func refuse(_ msg: String) { refusals.append(msg) }
@@ -155,7 +156,7 @@ final class SessionView: UIView {
 }
 
 extension DialogHost {
-  func allowsRetiredAlertHandler() -> Bool { false }
+  func allowsRetiredAlertHandler() -> Bool { host?.allowRetired == true }
   func auditDialogDetached(_ host: SessionView) {}
   func auditDialogInnerCover(_ content: SceneContent) {}
   func auditDialogFocus(_ phase: String, _ labels: [String]) {
@@ -178,7 +179,7 @@ struct DialogsMain {
     }
   }
 
-  static func checkSheet() {
+  static func makeSheet() -> SessionView {
     let host = SessionView(frame: .zero)
     let s = host.snapshot!
     s.all = [1]
@@ -187,6 +188,12 @@ struct DialogsMain {
     s.dialogs[1] = ExactSceneDialog(node: 1, kind: 1, commanded: 1, closedby: 1)
     s.dialogText = "Sheet title"
     host.dialogues.refresh(replaced: [])
+    return host
+  }
+
+  static func checkSheet() {
+    let host = makeSheet()
+    let s = host.snapshot!
     guard let sheet = host.dialogues.controllers[1]?.sheetPresentationController else {
       check(false, "expected a sheet controller")
       return
@@ -225,6 +232,49 @@ struct DialogsMain {
     let deadline = Date().addingTimeInterval(5)
     while !ready() && Date() < deadline {
       _ = RunLoop.main.run(mode: .default, before: deadline)
+    }
+  }
+
+  static func checkCloseTargets() {
+    enum Change: CaseIterable { case revision, removed, replaced, construction }
+    for retire in [false, true] {
+      for change in Change.allCases {
+        let host = makeSheet()
+        let s = host.snapshot!
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        let owner = UIViewController()
+        owner.view = host
+        window.rootViewController = owner
+        window.isHidden = false
+        window.layoutIfNeeded()
+        defer { window.isHidden = true }
+        host.dialogues.show(1, animated: false)
+        check(
+          host.dialogues.presentedChain() == [1],
+          "sheet did not open for \(change), retirement \(retire)")
+        s.header.revision += 1
+        switch change {
+        case .revision: break
+        case .removed: s.nodes[1] = nil
+        case .replaced: s.nodes[1]!.generation += 1
+        case .construction: s.authority = Authority()
+        }
+        if retire {
+          s.all = []
+          host.dialogues.refresh(replaced: [], animated: false)
+        } else {
+          UIView.performWithoutAnimation { host.dialogues.close(1) }
+        }
+        if change == .construction || (retire && change != .revision) {
+          check(host.closes.isEmpty, "invalid Close after \(change), retirement \(retire)")
+        } else {
+          let revision: UInt64 = change == .revision ? 2 : 1
+          check(
+            host.closes.count == 1 && host.closes.first?.generation == 1
+              && host.closes.first?.revision == revision,
+            "wrong Close target after \(change), retirement \(retire)")
+        }
+      }
     }
   }
 
@@ -329,6 +379,13 @@ struct DialogsMain {
     check(drained, "the posted turn did not run")
     if replaceAuthority {
       check(host.closes.isEmpty, "a Close crossed into another construction")
+      let retired = host.dialogues.handlers[4]!
+      host.dialogues.dispose()
+      host.allowRetired = true
+      retired { _, _ in
+        check(false, "a retired action crossed into another construction")
+        return true
+      }
     } else {
       check(
         host.closes.count == 1 && host.closes.first?.node == 1
@@ -342,6 +399,7 @@ struct DialogsMain {
     checkSheet()
     checkAlert(replaceAuthority: false)
     checkAlert(replaceAuthority: true)
+    checkCloseTargets()
     print("DIALOGS_DYNAMIC_DISABLED_AND_RETRY_PASSED")
     exit(0)
   }

@@ -692,8 +692,8 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
         "W1 seed 3g fullscreen dismissWhenReady guard anchor missed"
     );
     let modal_fs_seed_src = modal_fs_s2.replacen(
-        "    if let child = dismissCovers(chain, animated: animate) {",
-        "    if false, let child = dismissCovers(chain, animated: animate) {",
+        "    if let fullScreen = chain.dropFirst()",
+        "    if false, let fullScreen = chain.dropFirst()",
         1,
     );
     assert_ne!(
@@ -935,7 +935,7 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
     // W1 seed 6k: disabling closeBarrierSeq() MUST fail pending_middle_inflight_upper_close
     // in both Scenario A (premature 72 + duplicate empty stack) and Scenario B (out-of-order 71/72).
     let dialog_inflight_barrier_seed_src = dialogs_src.replacen(
-        "  private func closeBarrierSeq() -> UInt64 {\n    max(dismissBarrierSeq(), pendingPostedCloses.max() ?? 0)\n  }",
+        "  private func closeBarrierSeq() -> UInt64 {\n    max(dismissBarrierSeq(), pendingPostedCloses.keys.max() ?? 0)\n  }",
         "  private func closeBarrierSeq() -> UInt64 { 0 }",
         1,
     );
@@ -1172,6 +1172,12 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
                 "visible sheet cleared its stack",
             ),
             (
+                "poll", &modal_path, &modal_src,
+                "if let fullScreen = chain.dropFirst()",
+                "if let child = dismissCovers(chain, animated: animate) { return waitAndRetry(child.transitionCoordinator) }\n    if let fullScreen = chain.dropFirst()",
+                "full-screen dismissal did not continue from each completion",
+            ),
+            (
                 "repeat", &modal_path, &modal_src,
                 "pending = nil",
                 "",
@@ -1197,15 +1203,23 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
         let mut dialog = |product: &exact_apple_tool::build::Product, case: &str| {
             seed_run(product, "dialog-races.json", case)
         };
-        for (tag, guard, failure) in [
-            ("reopened", "", "delayed close reached reopened sheet"),
+        for (tag, replacement, failure) in [
+            (
+                "reopened",
+                "",
+                "reopening then closing in one turn delivered a stale Close",
+            ),
             (
                 "rebound",
-                " where self.presented[held.target.node] == nil",
+                "pendingPostedCloses[seq]?.removeAll { presented[$0.target.node] != nil }",
                 "reusing a node lost the original Close target",
             ),
         ] {
-            let source = dialogs_src.replacen(" where !self.reopened(held)", guard, 1);
+            let source = dialogs_src.replacen(
+                "pendingPostedCloses[seq]?.removeAll(where: reopened)",
+                replacement,
+                1,
+            );
             let seed = build_dialog_seed(tag, &source)?;
             let (errors, _) = dialog(&seed, "posted_close")?;
             assert!(errors.iter().any(|e| e == failure), "{tag}: {errors:?}");

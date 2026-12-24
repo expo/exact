@@ -60,7 +60,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   private var controllerIDs: [ObjectIdentifier: UInt32] = [:]
   private var dismissEpochs: [ObjectIdentifier: DismissEntry] = [:]
   private var deferredCloseTargets: [ObjectIdentifier: (epoch: UInt64, target: NativeTarget)] = [:]
-  private var pendingPostedCloses: [UInt64] = []
+  private var pendingPostedCloses: [UInt64: [NativeTarget]] = [:]
   private var pendingShows: [UInt32: PendingShow] = [:], pendingShowOrder: [UInt32] = []
   private var drainingPendingShows = false
   private func removePendingShow(_ id: UInt32) {
@@ -97,7 +97,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     }
   }
   private func closeBarrierSeq() -> UInt64 {
-    max(dismissBarrierSeq(), pendingPostedCloses.max() ?? 0)
+    max(dismissBarrierSeq(), pendingPostedCloses.keys.max() ?? 0)
   }
   @discardableResult private func removeController(_ id: UInt32) -> UIViewController? {
     guard let old = controllers.removeValue(forKey: id) else { return nil }
@@ -921,6 +921,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       if pending?.1 == id { pendingCascaded = nil }
       nextSeq += 1
       presented[id] = (nextSeq, presentedTarget)
+      // This presentation can close again before the previous Close reaches the main queue.
+      for seq in pendingPostedCloses.keys {
+        pendingPostedCloses[seq]?.removeAll(where: reopened)
+      }
       reportStack()
       if !fromQueue && !pendingShowOrder.isEmpty { retryPendingShows() }
     } else {
@@ -1117,24 +1121,23 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   ) {
     guard let host else { return }
     if timing == .afterPostedTurn {
-      if barrierSeq > 0 { pendingPostedCloses.append(barrierSeq) }
+      pendingPostedCloses[barrierSeq] = targets.map(\.1)
       // The posted turn frees queue room before Close delivers the dismissed dialog's target.
       DispatchQueue.main.async { [weak self] in
-        guard let self, let host = self.host else { return }
-        for (_, held) in targets where !self.reopened(held) {
+        guard let self else { return }
+        defer {
+          self.pendingPostedCloses[barrierSeq] = nil
+          self.flushRetirements()
+        }
+        guard let host = self.host else { return }
+        for held in self.pendingPostedCloses[barrierSeq] ?? [] {
           guard let target = dialogTarget(held, in: host) else { continue }
           host.nativeInput(target, .close)
-        }
-        if barrierSeq > 0 {
-          if let index = self.pendingPostedCloses.firstIndex(of: barrierSeq) {
-            self.pendingPostedCloses.remove(at: index)
-          }
-          self.flushRetirements()
         }
       }
     } else {
       let barrier = closeBarrierSeq()
-      for (seq, target) in targets {
+      for (seq, target) in targets where !reopened(target) {
         if barrier > seq {
           deferredRetirements.append((seq, target))
         } else if let current = dialogTarget(target, in: host) {

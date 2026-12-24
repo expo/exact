@@ -683,6 +683,24 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
             "a deferred close must use the presentation at delivery",
         ),
         (
+            "immediate",
+            "let current = dialogTarget(target, in: host)",
+            "let current = Optional(target)",
+            "wrong Close target after revision, retirement false",
+        ),
+        (
+            "retirement",
+            "let target = dialogTarget(captured, in: host)",
+            "let target = Optional(captured)",
+            "wrong Close target after revision, retirement true",
+        ),
+        (
+            "retired",
+            "let action = dialogTarget(captured, in: host)",
+            "let action = self.allowsRetiredAlertHandler() ? captured : dialogTarget(captured, in: host)",
+            "a retired action crossed into another construction",
+        ),
+        (
             "authority",
             "guard scene.authority?.same(as: held.authority) == true else { return nil }",
             "",

@@ -1418,7 +1418,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     if shouldRun("posted_close") {
-      for (id, rebound) in [(UInt32(76), false), (77, true)] {
+      let cases: [(rebound: Bool, secondClose: AlertClose?)] = [
+        (false, nil), (true, nil), (false, .immediate), (false, .afterPostedTurn),
+      ]
+      for (rebound, secondClose) in cases {
+        let id: UInt32 = 76
         await presentTriple([id])
         rootVC.dismiss(animated: false)
         let closed = await waitUntil { rootVC.presentedViewController == nil }
@@ -1431,8 +1435,15 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
         d.show(id, animated: false)
         check(closed && d.presentedChain() == [id], "sheet did not reopen")
+        if let secondClose {
+          UIView.performWithoutAnimation { d.close(id, timing: secondClose) }
+        }
         await drain()
-        if !rebound {
+        if secondClose != nil {
+          check(
+            host.events.count == 1 && host.lastClose?.revision == s.header.revision,
+            "reopening then closing in one turn delivered a stale Close")
+        } else if !rebound {
           check(host.events.isEmpty, "delayed close reached reopened sheet")
         } else {
           check(

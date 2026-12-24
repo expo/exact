@@ -282,8 +282,21 @@ import UIKit
     let visibleView =
       chain.last(where: { $0.viewIfLoaded?.window != nil })?.viewIfLoaded ?? nav.viewIfLoaded
     let animate = shouldAnimateTransition(animated, in: visibleView)
-    if let child = dismissCovers(chain, animated: animate) {
-      return waitAndRetry(child.transitionCoordinator ?? nav.transitionCoordinator)
+    if let fullScreen = chain.dropFirst().last(where: { $0.modalPresentationStyle == .fullScreen }),
+      let childPresenter = fullScreen.presentingViewController
+    {
+      var continued = false
+      let retrySelf: @MainActor () -> Void = {
+        guard !continued else { return }
+        continued = true
+        step(attemptsLeft)
+      }
+      withAnimationsEnabled(animate) { childPresenter.dismiss(animated: animate) { retrySelf() } }
+      if !animate && fullScreen.presentingViewController == nil {
+        return retrySelf()
+      }
+      guard fullScreen.presentingViewController != nil, !fullScreen.isBeingDismissed else { return }
+      return waitAndRetry(fullScreen.transitionCoordinator ?? childPresenter.transitionCoordinator)
     }
     // Dismissing through the presenter removes the group as well as its children.
     withAnimationsEnabled(animate) {
