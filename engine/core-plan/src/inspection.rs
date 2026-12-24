@@ -36,7 +36,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let words = SELECT & PROPERTY_WORDS != 0;
     let commands = SELECT & HOST_COMMANDS != 0;
     let one_way_url = commands && url_opener(host, apple, preview);
-    let native = !cfg!(exact_core_no_std) && !links.native.is_some_and(|t| t.style_snapshot);
+    #[cfg(not(exact_core_no_std))]
+    let native = !links.native.is_some_and(|t| t.style_snapshot);
     let support = |a: &mut Admission, duplicate_layout: bool| {
         let control_host = controls().then_some(host);
         for (key, &n) in &a.used {

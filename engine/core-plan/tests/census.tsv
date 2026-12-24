@@ -591,8 +591,10 @@ used	style.overflow_wrap	37
 used	style.overflow_x	130
 used	style.overflow_y	134
 used	style.padding_bottom	525
-used	style.padding_left	588
-used	style.padding_right	589
+used	style.padding_inline_end	1
+used	style.padding_inline_start	1
+used	style.padding_left	587
+used	style.padding_right	588
 used	style.padding_top	534
 used	style.placeholder_color	1
 used	style.pointer_events	37
