@@ -5,7 +5,7 @@ use std::env;
 
 /// Only the final field, the label, may contain colons or line breaks.
 pub fn hybrid_settings(app: &std::path::Path, play: bool) -> Result<String> {
-    let manifest = Manifest::read(app)?;
+    let manifest = super::app_manifest(app)?;
     let package = super::hybrid_package(&manifest.json)?;
     let label = if manifest.declared {
         &manifest.name
@@ -32,6 +32,13 @@ pub(super) struct ApkVersion<'a> {
 }
 
 impl HybridVerifyOptions {
+    pub fn check_apk_version(manifest: &Manifest) -> Result<()> {
+        Self::default()
+            .with_version_env()?
+            .apk_version(manifest)
+            .map(drop)
+    }
+
     pub(super) fn with_version_env(self) -> Result<Self> {
         let setting = |key| match env::var(key) {
             Ok(value) => Ok(Some(value)),

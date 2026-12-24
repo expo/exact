@@ -73,13 +73,13 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
         ..Default::default()
     };
     let expected = resolve_expectations(&opts).unwrap();
-    let error = link(&sdk, &stage, dir.path(), &expected, &opts).unwrap_err();
+    let error = link(&sdk, dir.path(), &expected, &opts).unwrap_err();
     assert!(
         error.starts_with("link Android resources failed"),
         "{error}"
     );
     sdk.jar = jar;
-    link(&sdk, &stage, dir.path(), &expected, &opts).unwrap();
+    link(&sdk, dir.path(), &expected, &opts).unwrap();
     let resources = stage.join("resources");
     let images = ["icons", "_shared", "CVS"].map(|dir| format!("assets/app_assets/{dir}/card.png"));
     for image in &images {

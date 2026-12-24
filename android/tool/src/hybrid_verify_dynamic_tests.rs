@@ -14,6 +14,7 @@ fn seeded_hybrid_verify_enforces_dynamic_colour_p9_isolation_and_strict_exports(
     let mut dyn_dex = minimal_dex("Lexact/android/DynamicPaletteNative;");
     set_marker(&mut dyn_dex, "D8", 29);
     let exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.dyn".into(),
         world: None,
         min_sdk: 29,
@@ -178,6 +179,7 @@ fn seeded_hybrid_verify_refuses_malformed_dex_tables_and_secondary_dex() {
     let so = elf(PAGE);
     let plain_dex = minimal_dex("Lexact/android/ExactActivity;");
     let exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.dyn".into(),
         world: None,
         min_sdk: 29,
@@ -455,7 +457,7 @@ fn seeded_host_jars_require_host_and_runtime_definitions_across_dex_files() {
     let app = tempfile::tempdir().unwrap();
     std::fs::write(
         app.path().join("app.json"),
-        r#"{"host":{"android":{"minSdkVersion":30}}}"#,
+        r#"{"app":{"id":"org.exact.app","name":"Test"},"host":{"android":{"minSdkVersion":30}}}"#,
     )
     .unwrap();
     let raised = resolve_expectations(&HybridVerifyOptions {
@@ -642,21 +644,36 @@ fn product_apk(body: &str, full: bool) -> Vec<u8> {
 #[test]
 fn seeded_signed_apk_must_match_the_requested_version_and_android_build() {
     let app = tempfile::tempdir().unwrap();
-    let config = app.path().join("app.json");
+    use sha2::{Digest, Sha256};
+    let source = r#"{"app":{"id":"org.exact.source","name":"Probe"}}"#;
+    std::fs::write(app.path().join("app.json"), source).unwrap();
+    let generated = app.path().join(".shells");
+    std::fs::create_dir(&generated).unwrap();
+    let config = generated.join("app.json");
     let mut manifest = serde_json::json!({
         "app":{"id":"org.exact.probe","name":"Probe","version":"1.2.3","buildNumber":"5"},
         "host":{"android":{"buildNumber":"23"}}
     });
     let write = |value: &serde_json::Value| std::fs::write(&config, value.to_string()).unwrap();
     write(&manifest);
-    let options = HybridVerifyOptions {
+    let mut options = HybridVerifyOptions {
         app_dir: Some(app.path().into()),
-        package_override: Some("org.exact.other".into()),
         ..Default::default()
     };
-    let expected = resolve_expectations(&options).unwrap();
+    assert_eq!(
+        resolve_expectations(&options).unwrap().package,
+        "org.exact.source"
+    );
+    let digest = format!("{:x}", Sha256::digest(source));
+    std::fs::write(generated.join("app-source.sha256"), digest).unwrap();
+    assert_eq!(
+        resolve_expectations(&options).unwrap().package,
+        "org.exact.probe"
+    );
+    options.package_override = Some("org.exact.other".into());
     let apk = product_apk("column", false);
     let verify = |code, name, major| {
+        let expected = resolve_expectations(&options).unwrap();
         let mut tools = MockTools::plain(&expected.package, false);
         let mut attributes = String::new();
         for (key, value) in [

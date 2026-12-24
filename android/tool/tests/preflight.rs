@@ -1,11 +1,10 @@
 //! The source build needs executable permissions, the Android Rust target and rust-src.
-#![cfg(unix)]
 
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
 use std::process::{Command, Output};
+#[cfg(unix)]
+use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
+#[cfg(unix)]
 fn fake_executable(path: &Path) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(
@@ -16,6 +15,7 @@ fn fake_executable(path: &Path) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn preflight_checks_workspace_pin_and_every_executable_through_metadata() {
     let scratch = tempfile::tempdir().unwrap();
@@ -163,11 +163,17 @@ fn preflight_checks_workspace_pin_and_every_executable_through_metadata() {
 
 #[test]
 fn standalone_verification_ignores_the_build_environment() {
-    use std::os::unix::ffi::OsStrExt;
+    #[cfg(unix)]
+    let invalid = <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(vec![0xff]);
+    #[cfg(windows)]
+    let invalid = <std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(&[0xd800]);
     let mut verify = Command::new(env!("CARGO_BIN_EXE_exact-android-tool"));
-    verify
-        .env("EXACT_VERSION", std::ffi::OsStr::from_bytes(b"\xff"))
-        .args(["verify-hybrid", "missing.apk", "--package", "invalid"]);
+    verify.env("EXACT_VERSION", invalid).args([
+        "verify-hybrid",
+        "missing.apk",
+        "--package",
+        "invalid",
+    ]);
     let error = |run: Output| {
         assert!(!run.status.success());
         String::from_utf8(run.stderr).unwrap()
@@ -177,6 +183,7 @@ fn standalone_verification_ignores_the_build_environment() {
     assert!(error(result).contains("EXACT_VERSION"));
 }
 
+#[cfg(unix)]
 #[test]
 fn direct_apk_link_uses_manifest_and_ci_versions_but_play_ignores_overrides() {
     let dir = tempfile::tempdir().unwrap();
@@ -233,4 +240,26 @@ printf '%s:%s\n' "$pkg" "$app_name"
         .env("EXACT_BUILD_NUMBER", "0");
     assert!(!command.output().unwrap().status.success());
     assert!(!flags(command.env("play_input", "play")).contains("--version-"));
+}
+
+#[cfg(unix)]
+#[test]
+fn invalid_apk_destination_stops_before_cargo() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("cargo");
+    fake_executable(&file);
+    let result = Command::new("sh")
+        .arg("../hybrid/build.sh")
+        .arg(dir.path())
+        .args(["--pkg", "com.exact.test", "--name", "Test", "--out"])
+        .arg(file.join("probe.apk"))
+        .env(
+            "PATH",
+            std::env::join_paths([dir.path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap(),
+        )
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert_ne!(result.status.code(), Some(82), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stderr).contains(file.to_str().unwrap()));
 }

@@ -1,4 +1,4 @@
-check = "cargo test -p exact-android-tool --lib -- --skip native_views::"
+check = "cargo test -p exact-android-tool --lib --test preflight -- --skip native_views::"
 measured_ms = 3303
 budget_ms = 6700
 readings_ms = [3303, 2214, 2133, 2011, 1841]

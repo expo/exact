@@ -49,7 +49,7 @@ pub(crate) fn package(
     let expected = resolve_expectations(&opts)?;
     if assets.is_some() {
         check_resources(stage, plan.ok_or("Missing Android plan")?, installed)?;
-        link(sdk, app, dir, &expected, &opts)?;
+        link(sdk, dir, &expected, &opts)?;
     } else {
         let pack = stage.ok_or("Missing Android stage")?;
         io(
@@ -260,13 +260,15 @@ fn copy_dex(source: &Path, payload: &Path) -> std::io::Result<()> {
 
 fn link(
     sdk: &Sdk,
-    app: &Path,
     dir: &Path,
     expected: &HybridExpectation,
     opts: &HybridVerifyOptions,
 ) -> Result<()> {
-    let manifest = contract::Manifest::read(app)?;
-    let version = opts.apk_version(&manifest)?;
+    let manifest = expected
+        .manifest
+        .as_ref()
+        .ok_or("Missing Android app directory")?;
+    let version = opts.apk_version(manifest)?;
     let label = manifest
         .name
         .replace('&', "&amp;")

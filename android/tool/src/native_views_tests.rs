@@ -226,6 +226,7 @@ component App:
 fn seeded_hybrid_verify_enforces_native_view_p9_isolation_and_presence() {
     let so = elf(PAGE);
     let exp = HybridExpectation {
+        manifest: None,
         package: "dev.exact.mapapp".into(),
         world: None,
         min_sdk: 29,
@@ -685,6 +686,7 @@ fn seeded_module_abi_edit_changes_the_emitted_dex_binding() {
     };
 
     let expected = HybridExpectation {
+        manifest: None,
         package: "example.meter".into(),
         world: None,
         min_sdk: 29,
@@ -793,6 +795,7 @@ fn seeded_packaged_protocol_routes_match_the_exported_activity() {
         "routes nav:\n  home \"/\":\n    order \"/open\"\ncomponent App:\n  derive link = searchParam(top(nav), \"url\")\n  view:\n    text link\n",
     );
     let expected = HybridExpectation {
+        manifest: None,
         package: "dev.exact.orders".into(),
         world: None,
         min_sdk: 29,

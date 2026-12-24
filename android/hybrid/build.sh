@@ -83,6 +83,10 @@ host_tool() (
     exec cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev \
         -p "$name" --bin "$name" -- "$@"
 )
+out_dir=$storage
+if [ -n "$out_apk" ]; then out_dir=$(dirname -- "$out_apk"); fi
+mkdir -p "$out_dir" "$storage"
+
 # The package and numeric fields cannot contain colons. The label can.
 format=apk
 if [ -n "$play_input" ]; then format=play; fi
@@ -132,8 +136,6 @@ select_android_library() (
 )
 out_apk="${out_apk:-$storage/$pkg.apk}"
 
-out_dir=$(dirname -- "$out_apk")
-mkdir -p "$out_dir" "$storage"
 out_dir=$(CDPATH= cd -P -- "$out_dir" && pwd)
 out_apk="$out_dir/$(basename -- "$out_apk")"
 stage=$(mktemp -d "$out_dir/.exact-stage.XXXXXX")
