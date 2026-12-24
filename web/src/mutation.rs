@@ -536,7 +536,7 @@ pub(crate) fn script(
         .any(|(site, _)| shapes.site(site).is_some());
     let mut adopt_site = page.cold.bind_action(plan, shaped);
     adopt_site.push_if(
-        page.window_baked && adoption_inputs.platform,
+        page.window_baked && adoption_inputs.structural,
         "if(row.windowPitch!==undefined)windowRows(node,row);",
     );
     if !controls.ordinary && controls.activates_early() {
@@ -1276,13 +1276,11 @@ pub(crate) fn script(
     let projection = adoption_inputs.projection(plan, published);
     let isolated = !cold_patch && (!projection.is_empty() || adoption_inputs.initialize);
     let defer = isolated
-        && !locals
-        && !adoption_inputs.platform
-        && projection.is_empty()
+        && platform
+        && !adoption_inputs.structural
         && !startup
         && !cooperative
         && !routed
-        && !page.cold.actions()
         && !controls.activates_early();
     let mut adoption = crate::routes::requests::adopt(plan).to_owned();
     if isolated {
@@ -1338,7 +1336,11 @@ pub(crate) fn script(
             }
             if cooperative {
                 js.push_str("function activate(rows){const queued=turn.boot;turn.boot=null;if(hidden||!r.isConnected)return false;adopt(r,rows);");
-            } else if !defer {
+            } else if defer {
+                // With no queued press, the first live view can stamp the
+                // published rows without running the initializers twice.
+                js.push_if(page.cold.actions(), "if(r._log?.length)publishedView();");
+            } else {
                 js.push_str(&adoption);
             }
             js.push_if(

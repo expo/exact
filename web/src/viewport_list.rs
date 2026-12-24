@@ -10,7 +10,7 @@ type Checked<T> = Result<T, String>;
 
 #[derive(Clone, Default)]
 pub(crate) struct Adoption {
-    pub platform: bool,
+    pub structural: bool,
     pub defaults: BTreeSet<u32>,
     pub current: BTreeSet<u32>,
     pub pending: BTreeSet<u32>,
@@ -34,29 +34,46 @@ pub(crate) fn undo_early(runtime: &mut String) -> Result<(), String> {
 pub(crate) fn adoption<'a>(plan: &'a Plan) -> &'a Adoption {
     plan.facts.adoption.get_or_init(|| {
         let mut a = Adoption::default();
-        let page =
-            |r: &exact_plan::ResourcesRow| plan.str(r.source) == exact_plan_analysis::page::SOURCE;
-        let pages = plan.resources.iter().any(page);
         if !crate::resource::sources::platforms(plan)
             && !crate::web_persist::has_persisted_slots(plan)
         {
             return a;
         }
+        let mut init = Vec::new();
+        for slot in &plan.slots {
+            if crate::resource::sources::delayed(plan, slot) {
+                init.push(slot.init);
+                a.locals |= slot.owner.is_some();
+            }
+        }
         let sampled =
             |id: u32| crate::resource::sources::platform(plan, &plan.resources[id as usize]);
-        view_inputs(plan, placement(plan), true, |op, id| match op {
-            Opcode::LoadSlot if plan.slots[id as usize].persist => {
-                a.defaults.insert(id);
-            }
-            Opcode::CurrentResource if sampled(id) => {
-                a.current.insert(id);
-            }
-            Opcode::PendingResource if sampled(id) => {
-                a.pending.insert(id);
-            }
-            op if pages && reads_resource(op) => a.platform |= sampled(id),
-            _ => {}
-        });
+        // A local can read a client fact through a prop, or through the
+        // item or index of a loop whose subject reads that fact.
+        for (local, inputs) in [(false, placement(plan)), (true, init)] {
+            view_inputs(plan, inputs, true, |op, id| {
+                match op {
+                    Opcode::LoadSlot if plan.slots[id as usize].persist => {
+                        a.defaults.insert(id);
+                    }
+                    Opcode::LoadItem | Opcode::LoadBound | Opcode::LoadIndex
+                        if local && a.structural => {}
+                    op if reads_resource(op) && sampled(id) => {
+                        if op == Opcode::CurrentResource {
+                            a.current.insert(id);
+                        } else if op == Opcode::PendingResource {
+                            a.pending.insert(id);
+                        }
+                    }
+                    _ => return,
+                }
+                if local {
+                    a.initialize = true;
+                } else {
+                    a.structural = true;
+                }
+            });
+        }
         // Root initializers read earlier slots. Recompute only those that
         // would otherwise retain a value restored from storage.
         if !a.defaults.is_empty() {
@@ -69,22 +86,6 @@ pub(crate) fn adoption<'a>(plan: &'a Plan) -> &'a Adoption {
                     a.defaults.insert(id);
                 }
             }
-        }
-        if pages {
-            let mut init = Vec::new();
-            for slot in &plan.slots {
-                if crate::resource::sources::delayed(plan, slot) {
-                    init.push(slot.init);
-                    a.locals |= slot.owner.is_some();
-                }
-            }
-            view_inputs(plan, init, true, |op, id| match op {
-                Opcode::LoadItem | Opcode::LoadBound | Opcode::LoadIndex => {
-                    a.initialize |= a.platform
-                }
-                op if reads_resource(op) => a.initialize |= sampled(id),
-                _ => {}
-            });
         }
         a
     })
@@ -302,12 +303,7 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
     } else {
         RUNTIME.to_owned()
     };
-    let cold = adoption(plan);
-    if cold.platform
-        || !cold.defaults.is_empty()
-        || !cold.current.is_empty()
-        || !cold.pending.is_empty()
-    {
+    if adoption(plan).structural {
         // A newly marked range can already have siblings on both sides.
         // Find its physical ends before placing the rows in live key order.
         runtime.patch("const first=slots.values().next().value,last=Array.from(slots.values()).at(-1);",concat!(

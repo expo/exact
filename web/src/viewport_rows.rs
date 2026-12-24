@@ -215,7 +215,7 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
     let mut initial = format!("[{}]", defaults.join(","));
     if let Some((baked, _)) = plan.facts.viewport_bake.get(&row.name.0) {
         let inputs = crate::viewport_list::adoption(plan);
-        if inputs.platform || inputs.initialize {
+        if inputs.structural || inputs.initialize {
             initial = value(baked)?;
         }
     }
@@ -440,25 +440,7 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         gated,
         scalar_resize,
     )?);
-    let initializers = plan.slots.iter().map(|slot| slot.init).collect::<Vec<_>>();
-    if sampled_fields(&Reads::of_codes(plan, &initializers, &[]))
-        .next()
-        .is_some()
-    {
-        // Adoption names the baked DOM. Initialize live state during the
-        // first platform turn, against that turn's accepted observation.
-        let snapshot = if plan.facts.development {
-            "globalThis.exactSessionCold?null:snapshot()"
-        } else {
-            "snapshot()"
-        };
-        let ranges = pick(lists, "viewportRegions.clear();");
-        let cached = pick(plan.facts.cache_journal.get(), "bindingCache.clear();regionCache.clear();if(typeof deriveCache!=='undefined')deriveCache.clear();");
-        use std::fmt::Write;
-        writeln!(runtime, "let platformBeforeAdoption={snapshot};function platformFirst(){{putBack(platformBeforeAdoption);platformBeforeAdoption=null;{ranges}{cached}platformSample(true);}}").unwrap();
-    } else {
-        runtime.push_str("function platformFirst(){platformSample(true);}\n");
-    }
+    runtime.push_str("function platformFirst(){platformSample(true);}\n");
     let wall = crate::wall_time::reads(plan);
     let page = plan.resources.iter().any(|row| {
         plan.str(row.source) == exact_plan_analysis::page::SOURCE
