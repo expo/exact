@@ -172,6 +172,44 @@ for (const mode of ['release', 'development']) {
     expect(await disabled()).toEqual(empty);
   });
 
+  test(`${mode} disabled styles follow the group and the control's own rule`, async () => {
+    await open(cases.publications[mode].editor);
+    const paint = () => evaluate(`['save', 'other'].map(id =>
+      getComputedStyle(document.querySelector('[data-testid="'+id+'"]')).opacity)`);
+    expect(await paint()).toEqual(['0.4', '0.5']);
+    await click('toggle');
+    expect(await paint()).toEqual(['0.4', '1']);
+    await type('title', 'Draft');
+    expect(await paint()).toEqual(['1', '1']);
+    await click('toggle');
+    expect(await paint()).toEqual(['0.4', '0.5']);
+  });
+
+  test(`${mode} disabling a group cancels a pending choice and resets the default`, async () => {
+    await open(cases.publications[mode].editor);
+    await click('toggle');
+    const values = () => evaluate(`Array.from(document.querySelectorAll('select'), n => n.value)`);
+    expect(await values()).toEqual(['a', 'a']);
+    await evaluate(`const choice = document.querySelector('select');
+      choice.value = 'b';
+      choice.dispatchEvent(new Event('input'))`);
+    expect(await evaluate('choice._offer?.value')).toBe('b');
+    await click('toggle');
+    expect(await values()).toEqual(['a', '']);
+    expect(await evaluate('!!choice._offer')).toBe(false);
+    await click('toggle');
+    expect(await values()).toEqual(['a', 'a']);
+  });
+
+  test(`${mode} a tab that disables its fieldset hands focus to its peer`, async () => {
+    await open(cases.publications[mode].editor);
+    await click('toggle');
+    await enter('tab');
+    expect(await evaluate('document.activeElement.dataset.testid')).toBe('preview');
+    await send('Input.dispatchKeyEvent', {type: 'keyDown', key: 'ArrowLeft'});
+    expect(await evaluate('document.activeElement.dataset.testid')).toBe('always');
+  });
+
   test(`${mode} contact form matches the runner for button and keyboard submission`, async () => {
     const failures = await compareForm(cases.publications[mode].form);
     expect(failures, failures.join('\n')).toEqual([]);

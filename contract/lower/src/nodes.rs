@@ -262,7 +262,7 @@ impl Lowerer<'_> {
                 }
             }
         }
-        let inherited = fieldset::inherit(tag, expanded, scope, *span);
+        let inherited = fieldset::inherit(self.cx.native_scene, tag, expanded, scope, *span);
         let expanded = inherited.as_deref().unwrap_or(expanded);
         decorations::check_field(tag, expanded)?;
         atoms::check_field(tag, expanded)?;
@@ -1186,7 +1186,11 @@ impl Lowerer<'_> {
                 }
             }
         }
-        let group = if tag == "fieldset" && self.cx.native_scene {
+        let group = if tag == "fieldset"
+            && (self.cx.native_scene
+                || Node::walk(children)
+                    .any(|n| matches!(n, Node::Use { .. }) || fieldset::may_read_group(n, false)))
+        {
             self.group_scope(scope, arm, *span, &mut bindings, &mut origins)?
         } else {
             None

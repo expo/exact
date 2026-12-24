@@ -218,6 +218,35 @@ fn retained_source(size: usize) -> String {
 }
 
 #[test]
+fn a_cold_fieldset_records_submission_only_in_its_first_legend() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"component Edit:
+  state title = ""
+  state saved = ""
+  action edit(value: string):
+    title = value
+  action save:
+    saved = title
+  view:
+    fieldset disabled=true:
+      input value=title input=edit submit=save aria-label="Title"
+"#;
+    for (name, src, count) in [
+        ("locked", source.to_string(), 0),
+        (
+            "open",
+            source.replace("input value=", "legend:\n        input value="),
+            1,
+        ),
+    ] {
+        let app = derived_fixture(dir.path(), name, &src);
+        let html = published(&app, &app.join("out"), false);
+        let (body, _) = html.split_once("</fieldset>").unwrap();
+        assert_eq!(body.matches(" data-submit").count(), count, "{body}");
+    }
+}
+
+#[test]
 fn static_fieldset_disables_the_group_without_script() {
     let dir = tempfile::tempdir().unwrap();
     let app = derived_fixture(

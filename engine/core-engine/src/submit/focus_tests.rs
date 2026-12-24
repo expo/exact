@@ -371,3 +371,51 @@ fn a_conditional_first_legend_needs_an_unambiguous_native_exception() {
     let error = contract::compile(source).unwrap_err();
     assert!(error.message.contains("inside `legend`"), "{error:?}");
 }
+
+#[test]
+fn grouped_calls_only_pass_the_condition_to_affected_controls() {
+    let source = r#"component App:
+  view:
+    fieldset disabled=true:
+      legend:
+        Action(label="One")
+        Action(label="Two")
+      Label(label="Name")
+      Label(label="Title")
+component Action:
+  props:
+    label: string
+  view:
+    button label
+component Label:
+  props:
+    label: string
+  view:
+    text label
+"#;
+    let plan = contract::compile_at_tier(source, contract::ComponentTier::Frames).unwrap();
+    assert_eq!(plan.component_defs.len(), 2);
+    assert_eq!(
+        plan.component_defs
+            .iter()
+            .map(|d| d.props.len)
+            .collect::<Vec<_>>(),
+        [1, 1]
+    );
+}
+
+#[test]
+fn legend_diagnostic_names_the_wrapper() {
+    for (wrapper, name) in [
+        ("with style(color=\"#123456\"):", "with style"),
+        ("let label = true", "let"),
+    ] {
+        let indent = if name == "let" { "" } else { "  " };
+        let source = format!("component App:\n  view:\n    fieldset disabled=true:\n      {wrapper}\n{indent}      legend:\n{indent}        text \"Title\"\n");
+        let error = contract::compile(&source).unwrap_err();
+        assert!(
+            error.message.contains("legend") && error.message.contains(name),
+            "{error:?}"
+        );
+    }
+}

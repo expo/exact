@@ -7,7 +7,7 @@ use exact_kernel_style::PropId;
 
 pub(super) const GROUP: &str = "$fieldset";
 
-fn control(tag: &str) -> bool {
+pub(super) fn control(tag: &str) -> bool {
     matches!(tag, "button" | "input" | "textarea" | "select")
 }
 
@@ -15,8 +15,33 @@ pub(super) fn condition(scope: &Scope, span: Span) -> Option<Expr> {
     scope.lookup(GROUP).map(|_| Expr::Ident(GROUP.into(), span))
 }
 
-pub(super) fn inherit(tag: &str, attrs: &[Attr], scope: &Scope, span: Span) -> Option<Vec<Attr>> {
-    if !control(tag) && tag != "fieldset" {
+// HTML gates ordinary controls itself. A folded look, a pending change or
+// a select's implicit choice also needs to observe the condition in the plan.
+pub(super) fn reads_group(tag: &str, attrs: &[Attr], native: bool) -> bool {
+    control(tag)
+        && (native
+            || tag == "select" && !attrs.iter().any(|a| a.name == "value")
+            || attrs.iter().any(|a| {
+                a.name == "change"
+                    || contract_syntax::state::state_of(&a.name)
+                        .is_some_and(|(s, _)| s == "disabled")
+            }))
+}
+
+// Before class expansion, a class may supply a disabled look.
+pub(super) fn may_read_group(node: &Node, native: bool) -> bool {
+    matches!(node, Node::Element { tag, attrs, .. } if reads_group(tag, attrs, native)
+        || control(tag) && attrs.iter().any(|a| a.name == "class"))
+}
+
+pub(super) fn inherit(
+    native: bool,
+    tag: &str,
+    attrs: &[Attr],
+    scope: &Scope,
+    span: Span,
+) -> Option<Vec<Attr>> {
+    if tag != "fieldset" && !reads_group(tag, attrs, native) {
         return None;
     }
     let group = condition(scope, span)?;
@@ -59,9 +84,12 @@ impl Lowerer<'_> {
         else {
             return Ok(None);
         };
-        let code = bindings.remove(i).expr;
-        if let Some(origins) = origins {
-            origins.remove(i);
+        let code = bindings[i].expr;
+        if self.cx.native_scene {
+            bindings.remove(i);
+            if let Some(origins) = origins {
+                origins.remove(i);
+            }
         }
         // Capture at the declaration so a row or local named like the condition
         // inside the group cannot change which value it reads.
@@ -96,6 +124,26 @@ impl Lowerer<'_> {
     }
 }
 
+fn legend(node: &Node) -> bool {
+    match node {
+        Node::Element { tag, .. } => tag == "legend",
+        Node::Use { .. } => false,
+        _ => node.children().any(legend),
+    }
+}
+
+pub(super) fn grouped(children: &[Node], disabled: bool) -> impl Iterator<Item = (&Node, bool)> {
+    let first = if disabled {
+        children.iter().position(legend)
+    } else {
+        None
+    };
+    children
+        .iter()
+        .enumerate()
+        .map(move |(i, child)| (child, disabled && first != Some(i)))
+}
+
 /// The first legend escapes only its own fieldset. Lower it in the outer
 /// scope, keeping the sibling order shared by all three slices.
 pub(super) fn lower_children(
@@ -104,13 +152,6 @@ pub(super) fn lower_children(
     group: Option<&Scope>,
     mut lower: impl FnMut(&[Node], &Scope) -> Result<(), LowerError>,
 ) -> Result<(), LowerError> {
-    fn legend(node: &Node) -> bool {
-        match node {
-            Node::Element { tag, .. } => tag == "legend",
-            Node::Use { .. } => false,
-            _ => node.children().any(legend),
-        }
-    }
     let Some(inner) = group else {
         return lower(children, outer);
     };
@@ -118,9 +159,16 @@ pub(super) fn lower_children(
         return lower(children, inner);
     };
     if !matches!(children[i], Node::Element { .. }) {
+        let wrapper = match children[i] {
+            Node::Let { .. } => "`let`",
+            Node::WithStyle { .. } => "`with style`",
+            _ => "the condition or loop",
+        };
         return err(
             "lower-attr-tag",
-            "Put the first `legend` directly under `fieldset`. Move the condition or loop inside `legend`.",
+            format!(
+                "Put the first `legend` directly under `fieldset`. Move {wrapper} inside `legend`."
+            ),
             children[i].span(),
         );
     }

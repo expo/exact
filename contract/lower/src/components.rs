@@ -239,11 +239,8 @@ impl<'a> Lowerer<'a> {
             .skip(1)
             .map(|(ci, c)| (c.name.as_str(), (ci, c)))
             .collect();
-        let grouped = if self.cx.native_scene {
-            crate::components_frames::grouped_calls(self.root, &comp_by_name)
-        } else {
-            BTreeSet::new()
-        };
+        let grouped =
+            crate::components_frames::grouped_calls(self.root, &comp_by_name, self.cx.native_scene);
         let mut roots = BTreeMap::new();
         for (name, context) in defs.keys() {
             let Some(&(ci, c)) = comp_by_name.get(name.as_str()) else {
