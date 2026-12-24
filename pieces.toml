@@ -1510,6 +1510,7 @@ grow = [
   [70, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
   [11, "These lines run an app on the simulator's own clock from its first frame, so its timers and time readings are real while a tool drives it. session: these lines keep each iOS host on the clock it was opened with, check waits while the app runs by itself, and refuse the commands that need a replay."],
   [19, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
+  [38, "An iOS editor can pull the keyboard down from inside a short or scrolling textarea and reverse the drag without losing the caret."],
 ]
 
 [[piece]]
