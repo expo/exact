@@ -23,6 +23,9 @@ interface ExactOperationEntry {
     /** A null entry runs on the worker and has no presenter. */
     fun presentation(packageId: String, operation: String): Set<String>?
 
+    /** Permissions an ordinary call can request if a press started it. */
+    fun prompts(packageId: String, operation: String): Set<String>? = null
+
     suspend fun invoke(
         context: ExactModuleContext,
         packageId: String,
@@ -261,6 +264,18 @@ internal class LocalCalls(context: Activity) {
                         try {
                             val permissions = entry.presentation(pkg, op)
                             if (permissions == null) {
+                                entry.prompts(pkg, op)?.let { names ->
+                                    lease.permission = { name ->
+                                        suspendCoroutine { ready ->
+                                            lease.postMain {
+                                                ready.resumeWith(runCatching {
+                                                    authorize(id, activation, observed, lease, names)
+                                                })
+                                            }
+                                        }
+                                        checkNotNull(lease.permission)(name)
+                                    }
+                                }
                                 invoke.startCoroutine(reply)
                             } else {
                                 lease.postMain {

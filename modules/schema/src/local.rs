@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "../../packages/in-app-browser/src/identity.rs"]
 pub mod browser;
+#[path = "../../packages/location/src/identity.rs"]
+pub mod location;
 #[path = "../../packages/media/src/identity.rs"]
 pub mod media;
 #[path = "../../packages/notifications/src/test_permission.rs"]
@@ -655,7 +657,13 @@ const UNSUBSCRIBE: &str = "unsubscribePush";
 /// for target checks and exclude the provider from app source discovery.
 pub fn provider_interface(id: &str) -> &str {
     match id.strip_prefix("local/") {
-        Some(name @ (media::PACKAGE_ID | NOTIFICATIONS | MAPS | browser::PACKAGE_ID)) => name,
+        Some(
+            name @ (media::PACKAGE_ID
+            | NOTIFICATIONS
+            | MAPS
+            | browser::PACKAGE_ID
+            | location::PACKAGE_ID),
+        ) => name,
         _ => id,
     }
 }
@@ -679,6 +687,9 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             | (browser::PACKAGE_ID, browser::CORE, browser::OPEN) => {
                 matches!(target, "ios" | "macos" | "android")
             }
+            (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
+                matches!(target, "ios" | "android")
+            }
             (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, "ios" | "macos"),
             (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => ios,
             _ => false,
@@ -700,6 +711,20 @@ pub fn browser_provider(
         schema,
         &[(browser::CORE, &[browser::OPEN])],
         include_bytes!("../../registry/declarations/in-app-browser.json"),
+    )
+}
+
+pub fn location_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(location::CORE, &[location::POSITION, location::PERMISSION])],
+        include_bytes!("../../registry/declarations/location.json"),
     )
 }
 

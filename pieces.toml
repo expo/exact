@@ -433,6 +433,7 @@ grow = [
   [17, "Publish toFixed, case mapping, replaceAll and encodeURIComponent over changing web state. A small release page refused these five calls when their value could change, although pages with a route or a text field already publish them."],
   [27, "Move three stages of the web mutation script to a file of their own. web/src/mutation.rs is near the 1,500-line limit, and several waiting changes add to it."],
   [95, "The web did not honour the AccentColor of a design; its controls, links and fills now take it, in each colour scheme and in a live fragment."],
+  [3, "Load the location adapter and let its permission prompt wait outside the module call queue."],
 ]
 
 [[piece]]
@@ -1575,6 +1576,7 @@ grow = [
   [1, "Link UIKit glass and blur in the stampable iOS device host. Both development templates can load a plan that uses materials even when the placeholder does not."],
   [8, "A UIKit link menu rejects commands from a replaced page even when the new page reuses the same link and destination."],
   [60, "After a list refresh, a sheet can return VoiceOver to the current control or the list heading for a deleted item while preserving keyboard focus and text selection."],
+  [10, "Link the location provider and name it when an iOS app cannot host a standard provider."],
 ]
 
 [[piece]]
@@ -3840,6 +3842,7 @@ grow = [
   [45, "Android apps can receive custom links in the current session and open independent document windows with matching display and input settings."],
   [95, "Voice note apps can show the live peak from the active microphone and stop sampling when the view unsubscribes."],
   [1, "Android text fields use their local colour scheme for the cursor and selection while apps without scoped fields omit the editor tint code."],
+  [14, "Stage the location provider with its permission, and generate enum values for local calls."],
 ]
 
 [[piece]]

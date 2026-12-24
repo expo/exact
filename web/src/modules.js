@@ -253,9 +253,9 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   function mounted(root) { mountRoot = root ?? null; prime(); }
   mounted.dataSources = async () => (await ensure("app")).impl;
   mounted.call = (extension, op, args = [], signal, command, sample) => {
-    /*browser{*/
-    // A presentation waits for dismissal. Other calls must not queue behind it.
-    if (extension === "in-app-browser") {
+    /*waits{*/
+    // These calls wait for a person. Other calls must not queue behind them.
+    if (extension === "in-app-browser" || extension === "location") {
       const ready = instances.get(extension);
       if (ready) return ready.impl[op](args[0], signal);
       return ensure(extension).then(entry => {
@@ -263,7 +263,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
         return entry.impl[op](args[0], signal);
       });
     }
-    /*}else{*//*}browser*//*typed{*/
+    /*}else{*//*}waits*//*typed{*/
     if (extension.startsWith("local/")/*streams{*/ || standardStreams[extension]?.streams[op]/*}else{*//*}streams*/) {
       if (destroyed || signal?.aborted) return Promise.reject(Error("module-cancelled"));
       const lease = new AbortController(), cancel = () => lease.abort();

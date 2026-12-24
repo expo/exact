@@ -228,13 +228,19 @@ fn resolve_packages(
     mut result: Packages,
 ) -> Result<Packages, ViewRefusal> {
     let mut seen = BTreeMap::new();
-    if let Some(id) = plan
-        .package_extensions()
-        .into_values()
-        .find(|id| *id == local::browser::PACKAGE_ID)
+    if let Some((name, id)) = plan
+        .modules
+        .iter()
+        .map(|m| (plan.str(m.declared), plan.str(m.package)))
+        .find(|(_, id)| {
+            matches!(
+                *id,
+                local::browser::PACKAGE_ID | local::location::PACKAGE_ID
+            )
+        })
     {
         return Err(
-            format!("Use openBrowser from {id} in a standalone app without collections.").into(),
+            format!("Use {name} from {id} in a standalone app without collections.").into(),
         );
     }
     for id in local::provider_ids(plan) {
@@ -242,6 +248,7 @@ fn resolve_packages(
             exact_pkg_media::schema,
             exact_pkg_notifications::schema,
             exact_pkg_in_app_browser::schema,
+            exact_pkg_location::schema,
         );
         let mut provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
         let schema = provider.schema;

@@ -32,6 +32,7 @@ const BETA: &[(&str, &[Adapter])] = &[
     package!("keyboard"),
     package!("local-auth"),
     package!("local-server"),
+    package!("location"),
     package!("media", "audio", "camera"),
     package!("notifications"),
     package!("oauth"),
@@ -328,7 +329,8 @@ impl Modules {
             );
         }
         runtime = select_template(&runtime, "files", files);
-        runtime = select_template(&runtime, "browser", loaders.contains_key(BROWSER));
+        let waits = loaders.contains_key(BROWSER) || loaders.contains_key("location");
+        runtime = select_template(&runtime, "waits", waits);
         runtime = select_template(&runtime, "named", account_named);
         runtime = select_template(&runtime, "login", account_sources);
         if local {
@@ -415,6 +417,7 @@ impl Modules {
             let package = plan.str(row.package);
             package.starts_with("local/")
                 || package == exact_module_schema::local::browser::PACKAGE_ID
+                || package == exact_module_schema::local::location::PACKAGE_ID
                 || row.live && package == exact_module_schema::local::media::PACKAGE_ID
         })
     }

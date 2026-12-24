@@ -233,7 +233,8 @@ pub fn apple_provider(
     plan: &exact_plan::Plan,
     id: &str,
     root: &Path,
-    (media_schema, notification_schema, browser_schema): (
+    (media_schema, notification_schema, browser_schema, location_schema): (
+        impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
@@ -252,12 +253,18 @@ pub fn apple_provider(
             sources.push(folder.join("RecordingLevel.swift"));
         }
         (schema, folder, sources)
-    } else if provider_interface(id) == browser::PACKAGE_ID {
-        let schema = browser_provider(plan, id, browser_schema())?;
-        let folder = root.join("modules/packages/in-app-browser");
+    } else if let name @ (browser::PACKAGE_ID | location::PACKAGE_ID) = provider_interface(id) {
+        let schema = if name == browser::PACKAGE_ID {
+            browser_provider(plan, id, browser_schema())?
+        } else {
+            location_provider(plan, id, location_schema())?
+        };
+        let folder = root
+            .join("modules/packages")
+            .join(name.trim_start_matches("@exact/"));
         let paths = schema.slices[0]
             .adapter_sources(target)
-            .ok_or_else(|| format!("No browser provider for {}", target.as_str()))?;
+            .ok_or_else(|| format!("No {name} provider for {}", target.as_str()))?;
         let sources = paths.iter().map(|path| folder.join(path)).collect();
         (schema, folder, sources)
     } else if matches!(target, Target::Ios | Target::Macos)
