@@ -605,6 +605,7 @@ fn android_check_and_build_admit_field_caret_colours() {
     column caret-color="light-dark(#123456, #abcdef)":
       input aria-label="Name"
       textarea aria-label="Body" caret-color="transparent"
+      input aria-label="City" caret-color="-exact-platform-color(ios systemMintColor, #123456)"
 "##;
     for command in [
         "exact check android --strict",
