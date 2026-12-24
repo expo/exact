@@ -403,6 +403,7 @@ grow = [
   [16, "A route can search with its own draft and keep the earlier visit’s results when the user goes Back."],
   [98, "Move a Markdown block from a web field shortcut. Let an app bind its keys to moveBlockUp and moveBlockDown through format."],
   [1, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
+  [144, "A standalone web app can remember a reader’s language and update labels, the clock and the document language together across navigation and retries, while Windows explains how to let the host choose the language."],
 ]
 
 [[piece]]
@@ -4014,7 +4015,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 978
+ceiling = 980
 
 [[piece]]
 path = "host/windows/app"
