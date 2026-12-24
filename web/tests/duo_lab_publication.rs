@@ -326,14 +326,18 @@ fn a_literal_popover_fits_its_byte_ceiling() {
             .iter()
             .find(|file| file["file"] == "index.html")
             .unwrap();
+        let html = fs::read_to_string(out.join("index.html")).unwrap();
+        assert!(html.contains("popovertarget=\"menu\"") && html.contains("id=\"menu\""));
+        assert!(
+            html.contains("[popover]:not(:popover-open){display:none!important}"),
+            "{mode}"
+        );
         let raw = index["raw"].as_u64().unwrap();
         let brotli = index["brotli"].as_u64().unwrap();
         assert!(
             raw <= max_raw && brotli <= max_brotli,
             "{mode}: {raw} raw and {brotli} Brotli bytes exceed the ceiling of {max_raw} and {max_brotli}"
         );
-        let html = fs::read_to_string(out.join("index.html")).unwrap();
-        assert!(html.contains("popovertarget=\"menu\"") && html.contains("id=\"menu\""));
     }
 }
 

@@ -558,8 +558,9 @@ impl super::Page {
         self.popover_display |= [StyleId::Display, StyleId::LineClamp]
             .into_iter()
             .any(|id| crate::plan::first_style(plan, &node, id).is_some())
-            || crate::list_window::block_row(plan, site)
-            || crate::preview::managed(plan, &node);
+            || crate::preview::managed(plan, &node)
+            || super::nodes::plan_element(plan, &node)
+                .is_ok_and(|(tag, _)| crate::list_window::block_row(plan, site, &tag));
     }
 }
 

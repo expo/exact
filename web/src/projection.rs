@@ -483,11 +483,12 @@ pub(crate) fn project_plan<'p>(
         page.html.push_str("</script>");
         page.has_inline_script = true;
     }
-    // A live page can mount a popover after its initial snapshot, including on a later route.
+    // Route templates reuse the opening document's styles and tooltip handler.
     if live {
+        let shared = plan.facts.tx_split || context.census.shared_region_url;
         for (site, node) in plan.view_nodes() {
             if props::has_prop(plan, site, PropId::Popover)
-                && (plan.facts.tx_split || crate::regions::emitted_node(plan, &node))
+                && (shared || crate::regions::emitted_node(plan, &node))
             {
                 page.note_popover(plan, site);
             }
