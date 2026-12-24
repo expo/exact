@@ -112,6 +112,7 @@ fn an_answer_that_can_come_again_keeps_the_records_it_repeats() {
             "refresh records",
             "row.value,row.decode(parsed)",
         ),
+        (&single, "", &each_one, none, ""),
         (&sized, "", &window, "refresh window", ""),
         (graphql, "", list, refresh, "row.value,row.decode("),
         (declared, "", pages, "refresh pages", ""),
@@ -223,16 +224,20 @@ fn an_app_answer_calls_the_function_only_where_it_repeats_records() {
       button \"Again\" press=again
       text total";
     let parsed = "resource quote = load(\"a\") as shape Quote
-  view:
-    column:
-      text (parseNumber(quote.price) ?? 0)";
-    let parsed_again = "resource quote = load(\"a\") as shape Quote
   action again:
     refresh quote
   view:
     column:
       button \"Again\" press=again
       text (parseNumber(quote.price) ?? 0)";
+    let parsed_rows = "resource quotes = load(\"a\") as shape Quote[]
+  action again:
+    refresh quotes
+  view:
+    column:
+      button \"Again\" press=again
+      for quote in quotes key=quote.price:
+        text (parseNumber(quote.price) ?? 0)";
     let mixed = "resource rows = one(\"a\") as shape Quote[]
   resource word = load(query) as shape string
   state query = \"a\"
@@ -250,11 +255,12 @@ fn an_app_answer_calls_the_function_only_where_it_repeats_records() {
         text row.price";
     let one = "source one(kind: string) -> Quote[]:\n  url \"https://rows.example/{kind}\"\n";
     let price = r#"export const load = (kind: string) => ({price: "12.50"})"#;
+    let prices = r#"export const load = (kind: string) => [{price: "12.50"}]"#;
     let word = "export const load = (kind: string) => kind";
     for (source, module, app, defined, called) in [
         ("", price, timer, false, false),
-        ("", price, parsed, true, false),
-        ("", price, parsed_again, true, true),
+        ("", price, parsed, false, false),
+        ("", prices, parsed_rows, true, true),
         (one, word, mixed, true, false),
     ] {
         let (_dir, request) =
