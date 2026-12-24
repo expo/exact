@@ -221,21 +221,11 @@ pub(crate) fn check_with_requests(
     resolve_packages(plan, app, target, result).map_err(|error| vec![error])
 }
 
-pub(crate) fn standalone_calls(plan: &Plan) -> impl Iterator<Item = (&str, &str)> {
-    plan.modules.iter().filter_map(|m| {
-        let id = plan.str(m.package);
-        match local::provider_interface(id) {
-            local::browser::PACKAGE_ID | local::translation::PACKAGE_ID => {
-                Some((plan.str(m.declared), id))
-            }
-            _ => None,
-        }
-    })
-}
-
 // Collection plans keep the public package ID because they have no Swift call provider.
 pub(in crate::build) fn check_unbound_calls(plan: &Plan) -> Result<(), String> {
-    if let Some((call, id)) = standalone_calls(plan).find(|(_, id)| !id.starts_with("local/")) {
+    if let Some((call, id)) =
+        local::standalone_apple_calls(plan).find(|(_, id)| !id.starts_with("local/"))
+    {
         return Err(format!(
             "Use {call} from {id} in a standalone app without collections."
         ));

@@ -650,6 +650,18 @@ pub fn app_owned(id: &str) -> bool {
     provider_interface(id).starts_with("local/")
 }
 
+/// Declared operation and package ID for calls that require a standalone Apple provider.
+/// Collection plans retain the public ID. Bound calls use the local provider namespace.
+pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (&str, &str)> {
+    plan.modules.iter().filter_map(|m| {
+        let id = plan.str(m.package);
+        match provider_interface(id) {
+            browser::PACKAGE_ID | translation::PACKAGE_ID => Some((plan.str(m.declared), id)),
+            _ => None,
+        }
+    })
+}
+
 pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
     let ios = target == "ios";
     for m in &mut file.modules {
