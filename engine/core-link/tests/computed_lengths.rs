@@ -19,7 +19,7 @@ fn compile(value: &str, field: &str, state: &str, store: &str) -> exact_plan::Pl
 
 /// The refusals of each host. A generated product must agree with them.
 fn refusals(plan: &exact_plan::Plan) -> Vec<String> {
-    let mut sites = Vec::new();
+    let mut gaps = exact_core_link::ProductGaps::default();
     let host = exact_core_plan::AdmissionHost::UIKit;
     let ios = exact_core_link::emit_apple_with_sites(
         plan,
@@ -28,8 +28,10 @@ fn refusals(plan: &exact_plan::Plan) -> Vec<String> {
         host,
         Some(true),
         false,
-        &mut sites,
+        &mut gaps,
     );
+    assert!(gaps.other.is_empty());
+    let sites: Vec<_> = gaps.paint.iter().map(|(_, site)| *site).collect();
     let (mac, _) = exact_core_link::appkit_presenter_refusals(plan, false);
     let android: Vec<_> = exact_core_link::android_presenter_refusals(plan).collect();
     for (reported, emitted) in [
