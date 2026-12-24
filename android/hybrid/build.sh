@@ -455,6 +455,9 @@ fi
 if [ "$has_images" = "1" ]; then
     rustflags="--cfg exact_typography --cfg exact_canvas_images $rustflags"
 fi
+if [ "$has_image_events" = "1" ]; then
+    rustflags="--cfg exact_android_image_events $rustflags"
+fi
 if [ "$has_fonts" = "1" ] || [ "$has_font_typography" = "1" ]; then
     rustflags="--cfg exact_typography $rustflags"
 fi

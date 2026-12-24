@@ -1263,6 +1263,7 @@ open class ExactActivity : HapticActivity() {
                         },
                     )
                 } else {
+                    if (IMAGE_EVENTS && scene.revision == 0L) images.suspendImageEvents()
                     owner.post {
                         val cur = sessionHandle
                         if (cur != 0L) {
