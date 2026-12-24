@@ -952,7 +952,7 @@ fn keyed_stack(plan: &Plan) -> bool {
             && crate::resource::outlet_key(plan).is_some()
             && reached(plan).stack
             && (reached(plan).moves || plan.routes.iter().any(|r| parent(r).is_some()))
-            && plan.nodes.iter().any(|node| entry_frame(plan, &node))
+            && crate::resource::shows_visits(plan)
     })
 }
 
