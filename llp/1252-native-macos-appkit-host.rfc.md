@@ -588,18 +588,21 @@ In a keyed route, put the native `header` first after any `head` metadata.
 Leave `navigationBar` unset or choose between `auto` and `transparent`.
 One direct `button` with a `press` handler can take
 `-exact-return-presses="default"`. The button supplies its label, tooltip
-and disabled state. A default inside a dialog belongs to the dialog.
+and disabled state. Check a reusable button at each use in a header.
+A default inside a dialog belongs to the dialog.
 
 UIKit gives the action the prominent style on iOS 26 and later and the
 Done style on earlier systems, even when the app needs no native button
 in its content. AppKit assigns the text or symbol button to the window
-that presents its toolbar. Replace or clear that window’s default when
-its page or actions change.
+that presents its toolbar. Keep the same action in the overflow menu.
+Replace or clear the default when the page or actions change, even if
+the buttons keep their labels and identifiers.
 
 Return in a multiline editor inserts a newline. A single-line field
 with a submit handler keeps Return. Otherwise commit its draft and
-resolve the enabled default after pending edits settle. If a scene disables
-that action, a later scene cannot revive the pending Return. Escape follows
+resolve the same route’s enabled default after pending edits settle.
+Validation may replace the button. If a scene disables an enabled
+action, a later scene cannot revive the pending Return. Escape follows
 `navigationBack` even when Cancel changes to a discard prompt.
 Check both engine owners in the mail navigation window.
 

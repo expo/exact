@@ -164,8 +164,12 @@ component App:
             .replace("header:", "head title=\"Draft\"\n          header:"),
     )
     .unwrap();
+    let after = |prefix: &str| source.replace("header:", &format!("{prefix}\n          header:"));
+    contract::compile(&after("if invalid:\n            text \"Invalid\"")).unwrap();
     for bad in [
-        source.replace("header:", "column height=10\n          header:"),
+        after("column height=10"),
+        after("with style(color=\"red\"):\n            text \"First\""),
+        after("if invalid:\n            text \"Invalid\"\n          else:\n            text \"Valid\""),
         bar(r#"(invalid ? "none" : "auto")"#),
         source.replace("header:", "column:"),
         bar(r#""none""#),
@@ -188,4 +192,37 @@ component App:
         let error = contract::compile(&bad).unwrap_err();
         assert!(error.message.contains("-exact-return-presses"), "{error}");
     }
+}
+
+#[test]
+fn shared_confirmation_is_checked_in_each_header() {
+    let shared = r#"routes nav:
+  home "/":
+    edit "/edit" modal
+component App:
+  action close:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          if e.name == "edit":
+            header:
+              h1 "Editor"
+              Done(save=close)
+          else:
+            header:
+              h1 "Home"
+              Done(save=close)
+component Done:
+  props:
+    save: action
+  view:
+    button "Done" press=save -exact-return-presses="default"
+"#;
+
+    contract::compile(shared).unwrap();
+    let twice = shared.replace("h1 \"Home\"", "Done(save=close)");
+    let error = contract::compile(&twice).unwrap_err();
+    assert!(error.message.contains("Only one visible header"), "{error}");
 }

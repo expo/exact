@@ -833,15 +833,16 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
     }
     hooks! { swift, confirm_from_field;
         @MainActor "confirmFromField(_ host: SessionView?, _ id: UInt32, _ editor: NSTextView) -> Bool" => [r#"{
-  guard let host, let window = editor.window,
-    let button = window.defaultButtonCell?.controlView as? NSButton,
-    let action = UInt32(exactly: button.tag), let target = host.snapshot?.node(action),
-    let row: ExactSceneChromeItem = host.snapshot?.row(action, .chromeitem),
-    row.flags & (1 << 12) != 0, window.toolbar?.items.contains(where: { $0.view === button }) == true
+  guard let host, let window = editor.window else { return false }
+  func route(_ button: NSButton) -> UInt32? {
+    guard let scene = host.snapshot, window.toolbar?.items.contains(where: { $0.view === button }) == true
+    else { return nil }
+    return headerDefaultRoute(scene, button.tag)
+  }
+  guard let button = window.defaultButtonCell?.controlView as? NSButton, let owner = route(button)
   else { return false }
   return pressFieldDefault(host, id, editor, window) { current in
-    macInputWindow(host) === window && appOpenDialogsCount(host) == 0
-      && host.snapshot?.node(action)?.generation == target.generation && current.tag == Int(action)
+    macInputWindow(host) === window && appOpenDialogsCount(host) == 0 && route(current) == owner
   }
 }"#], "false";
     }

@@ -1183,6 +1183,7 @@ extension ExactMacAppDelegate {
       precondition(host.keyLoopRebuildCount == rebuilds + 1)
     }
     checkSheetOrder(false)
+    precondition(paneWindow.defaultButtonCell === button(paneWindow, "Sort").cell)
     let beforeRank = host.keyLoopRebuildCount
     precondition(host.performAccessiblePress(find("recent-order")!))
     until("changed sheet ranks") {
@@ -1218,12 +1219,25 @@ extension ExactMacAppDelegate {
     checkPointer("ED14/9/\(y)U")
     host.updatePointerTarget(windowPoint: .zero)
     checkPointer("ED14/9/\(y)UL")
+    precondition(
+      button(paneWindow, "Sort").bezelStyle == .texturedRounded, "Sort kept the default style")
     let all = button(paneWindow, "All")
     precondition(all.image != nil && all.accessibilityLabel() == "All")
     precondition(paneWindow.defaultButtonCell === all.cell)
     precondition(all.toolTip == "Show all addresses", "Missing default symbol tooltip")
     precondition(paneWindow.makeFirstResponder(nil))
-    precondition(paneWindow.performKeyEquivalent(with: stroke("\r", 36, paneWindow)))
+    if expectsWorker {
+      precondition(paneWindow.performKeyEquivalent(with: stroke("\r", 36, paneWindow)))
+    } else {
+      let item = paneWindow.toolbar!.items.first { $0.view === all }!
+      paneWindow.contentMinSize = NSSize(width: 10, height: 10)
+      paneWindow.setContentSize(NSSize(width: 100, height: resized.height))
+      until("symbol in toolbar overflow") { !item.isVisible }
+      guard let entry = item.menuFormRepresentation, let action = entry.action, entry.isEnabled
+      else { fatalError("Missing symbol action in overflow") }
+      precondition(entry.title == "All" && NSApp.sendAction(action, to: entry.target, from: entry))
+      paneWindow.setContentSize(resized)
+    }
     until("return to all addresses") {
       mounted("address")?.bounds.size == resized && find("recent") == nil
     }

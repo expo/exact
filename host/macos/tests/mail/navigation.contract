@@ -148,8 +148,10 @@ component App:
               else:
                 button "Cancel" id="cancel" commandfor="discard" command="show-modal" testId="cancel-edit"
               h1 "Compose"
-              button press=previous testId="save" disabled=(draft == "") -exact-return-presses="default":
-                text "Save"
+              if draft == "":
+                button "Save" press=previous testId="save" disabled=true -exact-return-presses="default"
+              else:
+                button "Save" press=previous testId="save" -exact-return-presses="default"
             column testId="local-top" position="absolute" top=0 left=0 width=4 height="var(--exact-safe-area-inset-top, 0px)" pointer-events="none"
             column testId="window-top" position="absolute" top=0 left=5 width=4 height="env(safe-area-inset-top)" pointer-events="none"
             link href="/compose/proof" testId="open-proof":
@@ -214,8 +216,14 @@ component App:
           column navigationKey=`${e.id}` position="absolute" inset=0 testId="recent":
             header:
               h1 "Recent"
-              button press=switchSource testId="all" aria-label="All" title="Show all addresses" -exact-return-presses="default":
-                image "symbol:sf/person.2" width=18 height=18
+              if ranked:
+                button "Sort" press=reorder
+                button press=switchSource testId="all" aria-label="All" title="Show all addresses" -exact-return-presses="default":
+                  image "symbol:sf/person.2" width=18 height=18
+              else:
+                button "Sort" press=reorder -exact-return-presses="default"
+                button press=switchSource testId="all" aria-label="All" title="Show all addresses":
+                  image "symbol:sf/person.2" width=18 height=18
             column testId="recent-top" width=4 height="var(--exact-safe-area-inset-top, 0px)"
             button press=reorder tabindex=(ranked ? 2 : 0) testId="recent-order":
               text (ranked ? "Ranked" : "Natural") testId="recent-mode"
