@@ -1,6 +1,80 @@
 use super::*;
 
 #[test]
+fn seeded_background_audio_requires_a_linked_app_provider() {
+    use exact_apple_stamp::plist::{render_info_plist, PlistOptions};
+    use exact_module_schema::local::Release;
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let module = app.join("modules/alarm");
+    fs::create_dir_all(module.join("ios")).unwrap();
+    fs::write(module.join("ios/Alarm.swift"), "").unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  async ring() -> bool\n",
+    )
+    .unwrap();
+    let source = app.join("app.contract");
+    fs::write(
+        &source,
+        r#"use ring from "local/alarm"
+component App:
+  mutation ringing as shape bool
+  action start:
+    send ringing = ring()
+  view:
+    button "Start" press=start
+"#,
+    )
+    .unwrap();
+    let write = |modes: &[&str]| {
+        let manifest = serde_json::json!({
+            "app":{"id":"org.example.alarm","name":"Alarm"},
+            "packages":["local/alarm"],
+            "host":{"ios":{"backgroundModes":modes}}
+        });
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    };
+    write(&[]);
+    let plan = contract::compile_path(&source).unwrap();
+    let build = || {
+        crate::admit_ios_plan(&plan, app, false).unwrap();
+        let packages = native_views::local::ios(&plan, app).unwrap();
+        let mut opts = PlistOptions::minimal("org.example.alarm", "Alarm");
+        packages.apply_plist(&mut opts);
+        let record: Release = serde_json::from_slice(packages.receipt.as_ref().unwrap()).unwrap();
+        (render_info_plist(&opts), record)
+    };
+    let (plain, foreground) = build();
+    assert!(!plain.contains("UIBackgroundModes"));
+    write(&["audio", "audio"]);
+    let (xml, background) = build();
+    assert!(xml.contains("<key>UIBackgroundModes</key><array><string>audio</string></array>"));
+    assert!(!xml.contains("BGTaskSchedulerPermittedIdentifiers"));
+    assert!(foreground.check(&background).is_err());
+    assert!(!background
+        .delivery_capabilities()
+        .is_subset(&foreground.delivery_capabilities()));
+    background.check(&foreground).unwrap();
+    write(&["audio", "voip"]);
+    let error = native_views::local::ios(&plan, app).err().unwrap();
+    assert!(error.contains("voip") && error.contains("host.ios.backgroundModes"));
+
+    write(&["audio"]);
+    fs::write(&source, "component App:\n  view:\n    text \"Silent\"\n").unwrap();
+    let unused = contract::compile_path(&source).unwrap();
+    let errors = crate::admit_ios_plan(&unused, app, false).unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].key.as_deref(), Some("host.ios.backgroundModes"));
+    assert!(errors[0].message.contains("local/"));
+    assert!(native_views::local::ios(&unused, app)
+        .err()
+        .unwrap()
+        .contains("host.ios.backgroundModes"));
+}
+
+#[test]
 fn foreground_audio_agrees_at_check_and_build() {
     let dir = tempfile::tempdir().unwrap();
     for (props, accepted) in [
@@ -68,7 +142,8 @@ fn foreground_audio_agrees_at_check_and_build() {
     std::fs::write(dir.path().join("app.json"), background.to_string()).unwrap();
     assert!(own.select_app_providers(&plan, &background, true).is_err());
     let errors = crate::admit_ios_plan(&plan, dir.path(), false).unwrap_err();
-    assert!(errors.iter().any(|e| e.message.contains("backgroundModes")));
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].message.contains("backgroundModes"));
 }
 
 #[test]

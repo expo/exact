@@ -182,6 +182,8 @@ pub(super) fn admit_manifest(app: &Path) -> Result<contract::Manifest> {
     };
 
     let manifest = contract::Manifest::read(app)?;
+    reject_if!(exact_module_schema::local::requests_background_audio(&manifest.json) =>
+        "The resident host cannot provide audio in host.ios.backgroundModes. Build a standalone app with a local/ audio provider or remove the mode.".into());
     return_if!(associated_domains(&manifest).next().is_none() => Ok(manifest));
     let sdk = SdkTarget::Simulator;
     let plan = classify(&ClassifyRequest {

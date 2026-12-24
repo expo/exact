@@ -1081,6 +1081,19 @@ class Products(unittest.TestCase):
         self.assertIn("archive-layout", result["checked"])
         self.assertIn("native-uuid", result["pending"])
         self.assertIn("signing", result["pending"])
+        manifest = self.app / "app.json"
+        config = json.loads(manifest.read_bytes())
+        config["host"] = {"ios": {"backgroundModes": ["audio"]}}
+        manifest.write_bytes(release.encode(config))
+        meta["source"] = release.source_id(self.app)
+        for modes in ([], ["fetch"], "audio"):
+            info["UIBackgroundModes"] = modes
+            (app / "Info.plist").write_bytes(plist(info))
+            with self.assertRaisesRegex(ValueError, "UIBackgroundModes.*audio"):
+                self.preview(root, meta)
+        info["UIBackgroundModes"] = ["audio", "fetch"]
+        (app / "Info.plist").write_bytes(plist(info))
+        self.assertIn("archive-layout", self.preview(root, meta)["checked"])
         record = root / "linked-expressions.json"
         record.touch()
         with self.assertRaisesRegex(ValueError, r"linked-expressions\.json"):

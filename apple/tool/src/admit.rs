@@ -246,13 +246,14 @@ pub(crate) fn audio(
     manifest: &serde_json::Value,
     standalone: bool,
 ) -> Result<bool, &'static str> {
+    let background = exact_module_schema::local::requests_background_audio(manifest);
+    if background && !standalone {
+        return Err("Remove audio from host.ios.backgroundModes or build a standalone UIKit app with a local/ audio provider.");
+    }
     let_or_return!(Some((_, unlinked)) = exact_apple_stamp::classify::unlinked_audio(plan) =>
         Ok(false));
     reject_if!(!standalone => unlinked);
-    if manifest["host"]["ios"]["backgroundModes"]
-        .as_array()
-        .is_some_and(|modes| modes.iter().any(|mode| mode == "audio"))
-    {
+    if background {
         return Err(
             "Remove audio from host.ios.backgroundModes. UIKit audio plays only in the foreground.",
         );
@@ -353,7 +354,8 @@ pub fn check_ios_plan(
         check(exact_apple_stamp::classify::unlinked_wakelock(plan));
         check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
     }
-    if let Err(message) = audio(plan, &manifest.json, standalone) {
+    let player = audio(plan, &manifest.json, standalone);
+    if let Err(message) = player {
         refusals.push(app_error(
             Some("node.Audio".into()),
             message.into(),
@@ -458,10 +460,19 @@ pub fn check_ios_plan(
             }
             Err(errors) => refusals.extend(errors.into_iter().map(IosAdmissionRefusal::from)),
         }
-    } else if let Err(message) =
-        exact_module_schema::local::check_ios_location(&manifest.json, false)
-    {
-        refusals.push(app_error(None, message, None));
+    } else {
+        use exact_module_schema::local::{check_ios_location, ios_background_audio};
+        if let Err(message) = check_ios_location(&manifest.json, false) {
+            refusals.push(app_error(None, message, None));
+        } else if player.is_ok() {
+            if let Err(message) = ios_background_audio(&manifest.json, []) {
+                refusals.push(app_error(
+                    Some("host.ios.backgroundModes".into()),
+                    message,
+                    None,
+                ));
+            }
+        }
     }
     return_if!(is_origin || !check_links => refusals.is_empty().then_some(omitted).ok_or(refusals));
     let images = selection::native(plan, "Image") || selection::native(plan, "Svg");
