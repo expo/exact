@@ -909,6 +909,7 @@ pub(crate) fn image_control_hit(plan: &Plan) -> bool {
     })
 }
 
+pub mod headers;
 pub(crate) mod symbols;
 pub use symbols::SymbolIndex;
 
@@ -1175,37 +1176,11 @@ pub(crate) fn leading_titles(plan: &Plan) -> bool {
                 .and_then(|b| exact_core_plan::literal_numbers(plan, &b))
                 .is_none_or(|levels| levels.iter().any(|&level| level != 1.0))
     });
-    let headers: std::collections::BTreeSet<_> = aligned
-        .flat_map(|node| mounts.ancestors(&node))
-        .filter(|&id| {
-            let header = plan.node(id);
-            is_header(plan, &header) && !appearance_none(plan, &header)
-        })
-        .collect();
-    if headers.is_empty() {
-        return false;
-    }
-
-    // The first non-metadata child supplies the bar. A conditional child can
-    // disappear, so only an earlier fixed sibling rules out a header.
-    let mut first = vec![u32::MAX; plan.nodes.len()];
-    for node in plan.nodes.iter() {
-        if let Some(parent) = node.parent {
-            if !NodeType::from_wire(node.node_type).is_some_and(NodeType::is_metadata) {
-                let slot = &mut first[parent.0 as usize];
-                *slot = (*slot).min(node.order);
-            }
-        }
-    }
-    let mut selected = false;
-    mounts.visit_child_sites(|id, parent, order| {
-        if headers.contains(&id) && order <= first[parent.0 as usize] {
-            let route = plan.node(parent);
-            selected |=
-                has_prop(plan, &route, PropId::NavigationKey) && !bar_disabled(plan, &route);
-        }
-    });
-    selected
+    let bars = headers::bars(plan, &mounts);
+    !bars.is_empty()
+        && aligned
+            .flat_map(|node| mounts.ancestors(&node))
+            .any(|id| bars.contains(&id))
 }
 
 pub(crate) fn prominent_header_button(plan: &Plan) -> bool {
@@ -1251,14 +1226,17 @@ pub fn search_controls(plan: &Plan) -> bool {
         .any(|code| literal_string(plan, code) == Some("search"))
 }
 
-pub fn header_search(plan: &Plan) -> bool {
-    let search = fields::inputs(plan).filter(|node| {
+fn search_fields(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
+    fields::inputs(plan).filter(|node| {
         node_props(plan, node).any(|b| {
             b.id == PropId::Type as u16
                 && literal_string(plan, b.expr).is_none_or(|value| value == "search")
         })
-    });
-    plan.router.is_some() && in_header(plan, search, false)
+    })
+}
+
+pub fn header_search(plan: &Plan) -> bool {
+    plan.router.is_some() && in_header(plan, search_fields(plan), false)
 }
 
 /// Whether a page's bar may have a subtitle, by the rule of `exact_schema::bars::header_shape`:
