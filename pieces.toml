@@ -487,6 +487,7 @@ grow = [
   [13, "Bring the byte checks of routed pages back under their limits. Keep the records that an answer repeats only if the answer holds a list."],
   [13, "Refresh a list after its pending save is cancelled. Setting a mutation's value while its newest send is pending cancels the send."],
   [151, "Web apps can press focused widgets with the keyboard, also in embeds, across routes, beside app shortcuts and before a deferred page has started."],
+  [181, "A form keeps its own properties beside a field whose id is one of them: the publisher follows each field's id through the source, publishes a clashing one with an ending, and gives the app the authored id."],
 ]
 
 [[piece]]
