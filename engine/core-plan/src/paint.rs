@@ -1255,53 +1255,8 @@ type Literal<'a> = exact_core::style_ir::literal::Literal<'a>;
 
 #[path = "paint_choices.rs"]
 mod choice;
-use crate::StyleWrite;
 pub use choice::optional_scheme;
-use choice::{Choices, Keys};
-
-struct DynamicChoice(BindingsRow);
-
-impl crate::BoundStyle for DynamicChoice {
-    fn publish(&self, value: &Value, write: StyleWrite<'_, '_>) -> Result<(), CoreFault> {
-        let Field::HostStyle(ordinal) = write.field else {
-            return Err(CoreFault::InvalidPlan);
-        };
-        let paint = write.paint.ok_or(CoreFault::InvalidPlan)?;
-        if let Some(kind) = translate_kind(ordinal) {
-            return paint.publish_translate(
-                write.plan,
-                &self.0,
-                ordinal,
-                kind,
-                value,
-                write.turn,
-                write.site,
-                Some((write.journal, write.view)),
-            );
-        }
-        let Some(idx) = paint.intern_binding(write.plan, &self.0, value) else {
-            #[cfg(exact_android_canvas)]
-            if let Some(id) = crate::BindingKey::style_id(&self.0).filter(|id| {
-                matches!(
-                    id.codec(),
-                    exact_schema::StyleCodec::ColorValue
-                        | exact_schema::StyleCodec::KeywordColor
-                        | exact_schema::StyleCodec::Paint
-                ) && value.as_str().is_some()
-                    && write.turn.read(write.site).is_none()
-            }) {
-                write.journal.push(format!(
-                    "view {}: invalid {} colour, declaration cleared",
-                    write.view,
-                    id.name()
-                ));
-                return write.turn.clear_style_choice(write.site, ordinal);
-            }
-            return Err(CoreFault::InvalidPlan);
-        };
-        write.turn.set_style_choice(write.site, ordinal, idx)
-    }
-}
+use choice::{Choices, DynamicChoice, Keys};
 
 fn bind<const ROWS: u32, const DYNAMIC: bool, const OPEN_FILTERS: bool>(
     p: &Plan,
