@@ -64,7 +64,7 @@ fn a_newer_walk_stops_the_older_one_and_every_walk_answers() {
         assert!(finding.message.contains(newer), "{finding:?}");
     }
     let panic = handles.work[&third].info.verdict.as_ref().unwrap();
-    assert_eq!(panic.findings[0].id, "cli.internal");
+    assert_eq!(panic.findings[0].id, ids::CLI_INTERNAL.name);
 
     let last = start(&mut handles, 4);
     assert_eq!(started.recv_timeout(BOUND).unwrap(), 4);
