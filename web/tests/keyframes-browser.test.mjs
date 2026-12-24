@@ -31,8 +31,8 @@ component App:
             ${banner} -exact-exit-animation=(shown ? "fade 200ms linear both" : "none")
       button "Under" height=48 press=hide
 `;
-const tracks = fade.replace('  to opacity=0', `  from translate="0 0" rotate=0 scale=1 background-color="#000" opacity=1
-  to translate="50% 20px" rotate=90 scale=0.5 background-color="#fff" opacity=0`);
+const tracks = fade.replace('  to opacity=0', `  from translate="0 0" rotate=0 scale=1 background-color="#000" opacity=1 border-top-color="#000" box-shadow="none" font-weight=400 font-stretch="100%" stroke-dashoffset=0 font-variation-settings="'wght' 400, 'wdth' 80"
+  to translate="50% 20px" rotate=90 scale=0.5 background-color="#fff" opacity=0 border-top-color="#fff" box-shadow="4px 8px 6px #ff0000" font-weight=800 font-stretch="120%" stroke-dashoffset=20 font-variation-settings="'wght' 600, 'wdth' 120"`);
 const routed = `routes nav:
   home "/":
     detail "/detail"
@@ -59,7 +59,7 @@ component App:
   action hide:
     n = 0
   action show:
-    n = 1
+    n = ${n}
   view:
     column width=300:
       button "Hide" testId="hide" press=hide
@@ -69,6 +69,54 @@ component App:
           ${banner} -exact-exit-animation="fade 200ms linear both"
         button "Under" height=48 press=hide
         box height=400
+`;
+
+const retained = rows('scroll')
+  .replace('component App:', 'type Media = { prefersReducedMotion: bool }\ncomponent App:\n  resource media = exactViewport() as shape Media')
+  .replace('      button "Hide"', '      if media.prefersReducedMotion:\n        text "Reduce"\n      button "Hide"');
+const shortList = (extra, n) => rows('list listStyle="none" ' + extra, n).split('        button "Under"')[0];
+const split = `routes nav:
+  home "/" render=build
+  detail "/detail" render=build
+  notfound render=build
+keyframes fade:
+  to opacity=0
+component App:
+  state shown = true
+  action follow(url: string):
+    nav = go(nav, url)
+  action hide:
+    shown = false
+  derive current = top(nav)
+  view:
+    view navigationKey=\`\${current.id}\` navigate=follow:
+      if current.name == "home":
+        column:
+          link "Open" href=path("detail")
+          button "Reset" press=hide
+      elif current.name == "detail":
+        column:
+          button "Hide" testId="hide" press=hide
+          if shown:
+            ${banner} -exact-exit-animation="fade 200ms linear both"
+          button "Under" height=48 press=hide
+          text "${'Detail '.repeat(400)}"
+      else:
+        text "Missing"
+`;
+const loading = `type Row = { name: string }
+source load() -> Row[]:
+  url "https://rows.example/rows"
+keyframes fade:
+  to opacity=0
+component App:
+  resource rows = load() as shape Row[] else empty()
+  view:
+    column:
+      if rows.length == 0:
+        text "Loading" -exact-exit-animation="fade 200ms linear both"
+      for row in rows key=row.name:
+        text row.name
 `;
 
 async function checkFade(page, scrolled) {
@@ -363,6 +411,7 @@ test('the browser runs the document’s selected keyframes and changes animation
     const config = readFileSync(resolve(root, 'apps/hello/app.json'), 'utf8');
     server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch(request) {
       const path = new URL(request.url).pathname;
+      if (path === '/favicon.ico') return new Response(null, {status:204});
       if (path === '/mount') return new Response('<div id="app"></div>', {headers:{'Content-Type':'text/html'}});
       return new Response(Bun.file(resolve(site, path === '/' ? 'index.html' : path.slice(1))));
     }});
@@ -372,7 +421,9 @@ test('the browser runs the document’s selected keyframes and changes animation
     for (const [name, source] of [
       ['fade', fade], ['tracks', tracks], ['routed', routed], ['slide', routed], ['rows', rows('scroll')],
       ['list', rows('list listStyle="none"')], ['batch', rows('scroll', 200)], ['embed', fade],
-      ['live', live], ['still', still], ['swap', swap], ['passive', passive],
+      ['retained', retained], ['window', shortList('virtualized=true estimated-item-height=48', 200)],
+      ['bottom', shortList('', 5).replace('n = 0', 'n = n - 1')], ['split', split], ['request', split.replace('render=build', 'render=request')],
+      ['loading', loading], ['live', live], ['still', still], ['swap', swap], ['passive', passive],
       ['scroll', scroll], ['view', view], ['fields', fields], ['paint', paint]]) {
       const manifest = JSON.parse(config);
       if (name === 'routed') manifest.web_routes = {client_shell:true};
@@ -388,21 +439,74 @@ theme
 `);
       writeFileSync(resolve(app, 'app.contract'), unused + source);
       for (const dev of [false, true]) {
+        if (dev && ['split', 'request'].includes(name)) continue;
         site = resolve(app, name + (dev ? '-dev' : '-release'));
         const result = Bun.spawnSync([cli, '--static-web', 'build',
           app, '--out', site, ...(name === 'embed' ? ['--embed'] : []), ...(dev ? ['--dev'] : [])], {cwd: root});
         expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
         const page = await browser.newPage();
         try {
+          if (name === 'loading') {
+            await page.route('https://rows.example/rows', r => r.fulfill({json:[{name:'Received'}]}));
+            await page.addInitScript(() => {
+              const animate = Element.prototype.animate;
+              Element.prototype.animate = function(...args) {
+                const a = animate.call(this, ...args);
+                a.pause();
+                a.currentTime = 100;
+                return a;
+              };
+            });
+          }
           if (name === 'embed') {
             await page.goto(server.url.href + 'mount');
-            await page.evaluate(async () => (await import('/index.js')).mount(document.querySelector('#app')));
+            expect(await page.evaluate(async () => {
+              const {mount} = await import('/index.js');
+              const host = document.querySelector('#app');
+              const guest = mount(host);
+              host.shadowRoot.querySelector('[data-testid=hide]').click();
+              const [exit] = host.shadowRoot.getAnimations();
+              guest.destroy();
+              mount(host);
+              return [exit.playState, exit.effect.target.isConnected];
+            })).toEqual(['idle', false]);
           } else await page.goto(server.url.href);
           const mark = page.getByTestId('mark');
           const names = await page.evaluate(() => Array.from(document.styleSheets)
             .flatMap(sheet => Array.from(sheet.cssRules))
             .filter(rule => rule instanceof CSSKeyframesRule).map(rule => rule.name));
-          if (name === 'slide') {
+          if (name === 'loading') {
+            await page.getByText('Received').waitFor();
+            expect(await page.locator('[inert]').evaluate(el => [el.textContent, getComputedStyle(el).opacity])).toEqual(['Loading','0.5']);
+          } else if (name === 'split' || name === 'request') {
+            await page.evaluate(() => { window.initial = true; });
+            await page.getByText('Open').click();
+            await page.getByTestId('banner').waitFor();
+            expect(await page.evaluate(() => window.initial)).toBe(true);
+            await checkFade(page, false);
+          } else if (name === 'window' || name === 'bottom') {
+            const pane = page.getByTestId('pane');
+            await page.getByTestId('banner').first().waitFor();
+            const bottom = name === 'bottom';
+            expect(await pane.evaluate(async (el, bottom) => {
+              await new Promise(requestAnimationFrame);
+              if (bottom) el.scrollTop = el.scrollHeight;
+              const row = [...el.querySelectorAll('[data-testid=banner]')].at(bottom ? -1 : 0);
+              const y = row.getBoundingClientRect().y;
+              const hide = document.querySelector('[data-testid=hide]');
+              hide.click();
+              const exit = document.getAnimations()[0];
+              if (!exit) return [];
+              exit.pause();
+              exit.currentTime = 100;
+              const copy = exit.effect.target;
+              if (bottom) hide.click();
+              const result = [getComputedStyle(copy).opacity, copy.getBoundingClientRect().y === y,
+                el.scrollHeight, el.contains(copy), !row.isConnected];
+              document.querySelector('[data-testid=show]').click();
+              return [...result, el.querySelectorAll('[inert]').length];
+            }, bottom)).toEqual(['0.5', true, bottom ? 144 : 120, true, true, 0]);
+          } else if (name === 'slide') {
             await page.evaluate(() => {
               document.startViewTransition = update => (window.slide = {update, types:new Set(), ready:Promise.resolve(), finished:new Promise(()=>{})});
             });
@@ -418,12 +522,14 @@ theme
               exit.pause();
               exit.currentTime = 100;
               const css = getComputedStyle(exit.effect.target);
-              return [css.translate, css.rotate, css.scale, css.backgroundColor, css.opacity];
-            })).toEqual(['25% 10px', '45deg', '0.75', 'rgb(128, 128, 128)', '0.5']);
+              return [css.translate, css.rotate, css.scale, css.backgroundColor, css.opacity, css.borderTopColor,
+                css.boxShadow, css.fontWeight, css.fontStretch, css.strokeDashoffset, css.fontVariationSettings];
+            })).toEqual(['25% 10px', '45deg', '0.75', 'rgb(128, 128, 128)', '0.5', 'rgb(128, 128, 128)',
+              'rgba(255, 0, 0, 0.5) 2px 4px 3px 0px', '600', '110%', '10px', '"wdth" 100, "wght" 500']);
           } else if (name === 'batch') {
             await checkBatch(page);
-          } else if (['fade','routed','rows','list','embed'].includes(name)) {
-            await checkFade(page, name === 'rows' || name === 'list');
+          } else if (['fade','routed','rows','list','embed','retained'].includes(name)) {
+            await checkFade(page, ['rows','list','retained'].includes(name));
           } else if (name === 'fields' || name === 'paint') {
             await checkCopy(page, name === 'fields');
           } else if (name === 'swap' || name === 'passive') {

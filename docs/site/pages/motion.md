@@ -211,7 +211,9 @@ component App:
           button "Send" press=start
 ```
 
-On the web, use `-exact-exit-animation` inside a nested `if`, on a keyed `for` row, on a routed page or in an embedded view. A finite exit can animate `opacity`, `translate`, `rotate`, `scale` and `background-color`. If a parent and child leave together, only the outermost exit plays. A page transition takes precedence over exits on the departing page.
+Use a finite `-exact-exit-animation` inside a nested `if`, on a keyed `for` row, on a routed page or in an embedded view. The browser plays the same keyframe properties on entry and exit, including `opacity`, `translate`, `rotate`, `scale`, `background-color` and `box-shadow`.
+
+If a parent and child leave together, only the outermost exit plays. A page transition takes precedence over exits on the departing page.
 
 An inert copy stays at the old position, outside the accessibility tree. Inside a `scroll` or `list`, it scrolls with the content and clips at the edges. If the row returns before the exit finishes, the copy disappears.
 

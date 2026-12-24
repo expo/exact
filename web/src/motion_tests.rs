@@ -282,15 +282,41 @@ fn seeded_unavailable_exit_warns_only_at_the_affected_binding() {
             &format!("        column {style}:\n          if shown:\n            box"),
         )
     });
-    let video = FOLD.trim_end().to_owned()
-        + ":\n          if shown:\n            video src=\"/movie.mp4\"\n";
-    for case in cases.into_iter().chain([video]) {
+    let surfaces = [
+        r#"video src="/movie.mp4""#,
+        r#"canvas surface=world() width=80 height=48 aria-label="World""#,
+        r#"iframe src="https://example.com/a" sandbox="" title="Preview""#,
+        r#"demo-map width=80 height=48"#,
+    ]
+    .map(|tag| {
+        format!(
+            "{}:\n          if shown:\n            {tag}\n",
+            FOLD.trim_end()
+        )
+    });
+    for case in cases.into_iter().chain(surfaces) {
         let source = case.replacen(
             "      if shown:",
             &format!("      if shown:\n        box {EXIT}=\"fold 1s\"\n      if shown:"),
             1,
         );
         let (_dir, request) = fixture(&source);
+        if source.contains("canvas ") {
+            fs::write(request.app.join("app.json"), r#"{"app":{"id":"dev.exact.test","name":"Test"},"worlds":{"world":"exact-game-plant-life"}}"#).unwrap();
+        }
+        if source.contains("demo-map") {
+            fs::write(
+                request.app.join("app.json"),
+                r#"{"app":{"id":"dev.exact.test","name":"Test"},"modules":["demo-map"]}"#,
+            )
+            .unwrap();
+            fs::create_dir_all(request.app.join("modules/web")).unwrap();
+            fs::write(
+                request.app.join("modules/web/index.js"),
+                "export const abi=1; export const roster={'demo-map':{}};",
+            )
+            .unwrap();
+        }
         let check = crate::check_source(&request.app.join("app.contract"), &source);
         for findings in [check, crate::prepare(&request).unwrap().warnings] {
             assert_eq!(findings.len(), 1, "{findings:?}");
@@ -301,6 +327,70 @@ fn seeded_unavailable_exit_warns_only_at_the_affected_binding() {
             assert!(range.start >= source.rfind(EXIT).unwrap(), "{range:?}");
         }
     }
+}
+
+#[test]
+fn shared_exits_check_the_callers_and_slot_fills() {
+    let source = r#"keyframes fade:
+  to opacity=0
+component App:
+  state shown = true
+  action hide:
+    shown = false
+  view:
+    column:
+      button "Hide" press=hide
+      scroll height=120:
+        column:
+          if shown:
+            Field(label="Banner"):
+              input aria-label="Draft"
+            Field(label="Second"):
+              text "Second"
+            Field(label="Third"):
+              text "Third"
+
+component Field:
+  props:
+    label: string
+  slot
+  view:
+    column height=48 -exact-exit-animation="fade 200ms linear both":
+      text label
+      children
+"#;
+    let (_dir, request) = fixture(source);
+    let path = request.app.join("app.contract");
+    let (raw, _) = contract::compile_path_mapped_with_omissions(&path, false).unwrap();
+    assert_eq!(raw.component_defs.len(), 1);
+    let plan = crate::plan::Plan::new(&raw);
+    let site = plan
+        .nodes
+        .iter()
+        .position(|n| {
+            crate::mode::style_binding(&plan, &n, exact_kernel_style::StyleId::ExitAnimation)
+                .is_some()
+        })
+        .unwrap();
+    assert_eq!(crate::keyframes::check_exit(&plan, site), Ok((true, true)));
+    for bad in [
+        source.replace("column:", "column filter=\"blur(4px)\":"),
+        source.replace("input aria-label=\"Draft\"", "video src=\"/movie.mp4\""),
+    ] {
+        let findings = crate::check_source(&path, &bad);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].id, "web.motion-ignored");
+    }
+}
+
+#[test]
+fn identical_exits_share_their_keyframes() {
+    let source = format!("{FOLD}        text \"Next\" {EXIT}=\"fold 200ms linear\"\n");
+    let (_dir, mut request) = fixture(&source);
+    request.development = false;
+    let page = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&page.files["index.html"]).unwrap();
+    assert_eq!(html.matches("0.5 0").count(), 1);
 }
 
 #[test]

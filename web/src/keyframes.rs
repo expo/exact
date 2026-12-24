@@ -56,7 +56,6 @@ pub(crate) fn stylesheet(plan: &Plan) -> String {
 // Web Animations takes milliseconds and camel-case property names. CSS timing
 // applies to each interval, including the implicit interval before a lone "to".
 pub(crate) fn effect(list: &Animations) -> String {
-    use exact_motion::{animation::value_css, Property};
     use serde_json::json;
     let mut effects = Vec::new();
     for a in &list.0 {
@@ -67,20 +66,20 @@ pub(crate) fn effect(list: &Animations) -> String {
             if stops.len() > 1 {
                 frame["easing"] = json!(stop.easing.as_ref().unwrap_or(&a.easing).css());
             }
-            for &(property, value) in &stop.values {
-                let name = match property {
-                    Property::BackgroundColor => "backgroundColor",
-                    _ => property.css_name(),
-                };
-                let mut css = value_css(property, value);
-                if property == Property::Scale && value.x != value.y {
-                    css.push_str(&format!(" {}", value.y as f32));
+            stop.css_properties(|property, css| {
+                let name = property.css_name();
+                if name.starts_with("--") {
+                    frame[name] = json!(css);
+                } else {
+                    let mut words = name.split('-');
+                    let mut key = words.next().unwrap().to_owned();
+                    for word in words {
+                        key.push_str(&word[..1].to_ascii_uppercase());
+                        key.push_str(&word[1..]);
+                    }
+                    frame[key] = json!(css);
                 }
-                if let Some((_, dark)) = stop.dark.iter().find(|(p, _)| *p == property) {
-                    css = format!("light-dark({css}, {})", value_css(property, *dark));
-                }
-                frame[name] = json!(css);
-            }
+            });
             frames.push(frame);
         }
         let mut timing = json!({"duration":a.duration*1000., "delay":a.delay*1000.,
@@ -99,8 +98,35 @@ pub(crate) fn check_exit(plan: &Plan, site: usize) -> Result<(bool, bool), Strin
     use exact_plan::NodesId;
     let root = NodesId(site as u32);
     let mut scroll = false;
-    for id in crate::mode::ancestry(plan, Some(root)) {
+    let start = (Some(root), plan.node(root).arm);
+    let mut pending = vec![start];
+    let mut seen = BTreeSet::new();
+    while let Some((parent, arm)) = pending.pop() {
+        if !seen.insert((parent, arm)) {
+            continue;
+        }
+        let Some(id) = parent else {
+            let Some(arm) = arm else { continue };
+            let region = plan.region(plan.arm(arm).region);
+            pending.push((region.parent, region.arm));
+            // A shared body has no lexical parent. Its callers supply the
+            // outer boxes, and a slot fill sits under the outlet's boxes.
+            if region.parent.is_none() && region.arm.is_none() {
+                for call in &plan.component_uses {
+                    if plan.component_def(call.def).arm == arm {
+                        pending.push((call.parent, call.arm));
+                    }
+                }
+                if let Some(call) = plan.fill_call(arm) {
+                    for slot in plan.component_slots.iter().filter(|s| s.def == call.def) {
+                        pending.push((slot.parent, slot.arm));
+                    }
+                }
+            }
+            continue;
+        };
         let n = plan.node(id);
+        pending.push((n.parent, n.arm));
         scroll |= id != root
             && NodeType::from_wire(n.node_type).is_some_and(NodeType::scrolls_by_default);
         if crate::plan::bindings(plan, &n).any(|b| {
@@ -122,7 +148,7 @@ pub(crate) fn check_exit(plan: &Plan, site: usize) -> Result<(bool, bool), Strin
         }
     }
     let mut fields = false;
-    let mut pending = vec![(Some(root), plan.node(root).arm)];
+    pending.push(start);
     let mut bodies = BTreeSet::new();
     while let Some((parent, arm)) = pending.pop() {
         if let Some(id) = parent {
@@ -148,10 +174,29 @@ pub(crate) fn check_exit(plan: &Plan, site: usize) -> Result<(bool, bool), Strin
         for (_, region) in plan.regions_at(parent, arm) {
             pending.extend(region.arms.iter().map(|a| (None, Some(a))));
         }
-        for (_, call) in plan.uses_at(parent, arm) {
+        for (i, call) in plan.uses_at(parent, arm) {
+            if let Some(fill) = plan
+                .use_frame(exact_plan::ComponentUsesId(i as u32))
+                .and_then(|f| f.slot_arm)
+            {
+                pending.push((None, Some(fill)));
+            }
             let body = plan.component_def(call.def).arm;
             if bodies.insert(body) {
                 pending.push((None, Some(body)));
+            }
+        }
+        for (_, slot) in plan.slots_at(parent, arm) {
+            // A nested call supplied its own fill above. For an exit
+            // inside the shared body, examine every fill of this outlet.
+            if !bodies.contains(&plan.component_def(slot.def).arm) {
+                for frame in &plan.component_use_frames {
+                    if plan.component_use(frame.use_id).def == slot.def {
+                        if let Some(fill) = frame.slot_arm {
+                            pending.push((None, Some(fill)));
+                        }
+                    }
+                }
             }
         }
     }

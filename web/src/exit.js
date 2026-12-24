@@ -16,13 +16,34 @@ function patch(parent,rows,...rest){
         if(entry.owner===parent&&next.has(entry.key))retireExit(entry);
       }
       let nodes;
+      /*windows{*/
+      // A window mounts one row per slot. Scrolling a slot out of view
+      // leaves its key in the collection, so only compare mounted rows.
+      const slots=windowLists.get(parent)?.slots;
+      if(slots){
+        nodes=new Map();
+        const mounted=[];
+        for(const [i,slot] of slots){
+          const item=before[i];
+          if(!item||!slot.firstElementChild)continue;
+          nodes.set(item.key,slot.firstElementChild);
+          mounted.push(item._r||item);
+        }
+        before=mounted;
+      }
+      /*}else{*//*}windows*/
       for(const row of before){
-        const kept=next.get(row.key);
+        let kept=next.get(row.key);
+        /*windows{*/if(kept?._w)kept=windowResolve(null,kept);/*}else{*//*}windows*/
         if(row===kept||kept&&kept.children===row.children)continue;
+        const lost=removed||(!kept&&{owner:parent,key:row.key});
+        /*groups{*/if(row.group){
+          visit(parent,row.children,kept?.children,lost);
+          continue;
+        }/*}else{*//*}groups*/
         nodes??=new Map(Array.from(parent.children,n=>[n._k??n.dataset.k,n]));
         const node=nodes.get(row.key);
         if(!node)continue;
-        const lost=removed||(!kept&&{owner:parent,key:row.key});
         if(lost&&row.exit)captureExit(node,row.exit,lost,leaving);
         else visit(node,row.children,kept?.children,lost);
       }
@@ -30,7 +51,16 @@ function patch(parent,rows,...rest){
     visit(r,exitView,rows);
   }
   // The keyed writer owns only live children, even in a scroll port.
-  for(const entry of exitCopies)if(entry.host!==document.documentElement)(entry.layer||entry.copy).remove();
+  for(const {host,copy,layer} of exitCopies){
+    /*scroll{*/if(layer){
+      if(layer.isConnected){
+        layer.previous=layer.getBoundingClientRect();
+        layer.remove();
+      }
+      continue;
+    }/*}else{*//*}scroll*/
+    if(host!==document.documentElement)copy.remove();
+  }
   patchContent(parent,rows,...rest);
   exitView=rows;
   for(const entry of exitCopies){
@@ -48,9 +78,6 @@ function captureExit(node,effects,lost,leaving){
   /*scroll{*/
   for(let box=lost.owner;box&&box!==r;box=box.parentElement){
     if(getComputedStyle(box).overflow==='visible')continue;
-    const rect=box.getBoundingClientRect();
-    left+=box.scrollLeft-rect.left-box.clientLeft;
-    top+=box.scrollTop-rect.top-box.clientTop;
     host=box;
     position='absolute';
     break;
@@ -80,6 +107,12 @@ function captureExit(node,effects,lost,leaving){
   });
   leaving.push({...lost,copy,host,effects,/*fields{*/offsets/*}else{*//*}fields*/});
 }
+/*scroll{*/
+function shiftExit(copy,x,y){
+  copy.style.left=(parseFloat(copy.style.left)+x)+'px';
+  copy.style.top=(parseFloat(copy.style.top)+y)+'px';
+}
+/*}else{*//*}scroll*/
 function placeExit(entry){
   let {host,copy}=entry;
   /*scroll{*/
@@ -87,9 +120,20 @@ function placeExit(entry){
   if(host!==r&&host!==document.documentElement){
     const layer=entry.layer=host._exitLayer??=document.createElement('div');
     if(!layer.isConnected){
+      /*windows{*/
+      // Commit the shorter rail before measuring the scroll range.
+      const state=windowLists.get(host);
+      if(state?.shorter)windowBand(host,state);
+      /*}else{*//*}windows*/
       layer.style.cssText='position:absolute;left:0;top:0;pointer-events:none;overflow:clip;width:'+host.scrollWidth+'px;height:'+host.scrollHeight+'px';
       host.append(layer);
+      // Removing the last rows can clamp the scroll offset. Measure the
+      // new origin once for all copies, after the browser has clamped it.
+      const {left,top}=layer.origin=layer.getBoundingClientRect();
+      for(const child of layer.children)shiftExit(child,layer.previous.left-left,layer.previous.top-top);
     }
+    if(copy.parentNode===layer)return;
+    shiftExit(copy,-layer.origin.left,-layer.origin.top);
     host=layer;
   }
   /*}else{*//*}scroll*/

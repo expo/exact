@@ -10,7 +10,9 @@ To animate a sibling as a card scrolls into view, set `timeline-scope="--card"` 
 
 A `scale` keyframe can give separate horizontal and vertical factors, as in `scale="0.4 0.55"`. A single factor applies to both axes. With `animation`, the browser runs the rule as CSS.
 
-Use `-exact-exit-animation="fade 200ms linear both"` with a `keyframes fade` rule that ends at `opacity=0`. Use a literal or choose between complete strings. A finite exit can animate `opacity`, `translate`, `rotate`, `scale` and `background-color` in nested `if` branches, keyed rows, routed pages and embedded views.
+Use `-exact-exit-animation="fade 200ms linear both"` with a `keyframes fade` rule that ends at `opacity=0`. Use a literal or choose between complete strings.
+
+A finite exit works in nested `if` branches, keyed rows, routed pages and embedded views. Exit keyframes take the same properties as entry keyframes, including border colors, `box-shadow` and `font-variation-settings`.
 
 The replacement takes input at once. An inert copy plays the outermost exit at the old position. In a `scroll` or `list` the copy scrolls with the content. It disappears if the row returns. Reduced motion and page transitions skip exits.
 

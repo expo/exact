@@ -723,6 +723,7 @@ fn prepare_inner(
     motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)
         .map_err(input_error(motion::WASM_FIX))?;
     let motion_warning = motion::check(&plan, map, app, census);
+    plan.facts.motion = census.motion.clone();
     media::Media::init(&mut plan, census);
     texts::assets(&plan, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));

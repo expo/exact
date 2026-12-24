@@ -134,7 +134,7 @@ impl Motion {
             crate::expr::finite(plan, plan.binding(*id).expr, &scope, &mut |value| {
                 Ok(choices
                     .get(value.text())
-                    .map_or_else(|| "null".into(), |effect| functions.constant(effect, None)))
+                    .map_or_else(|| "null".into(), |effect| functions.literal(effect)))
             })?;
         plan.facts.live_rows.borrow_mut().exits = true;
         Ok(format!(",exit:{effect}"))
@@ -142,7 +142,9 @@ impl Motion {
 
     pub(crate) fn wire_exits(&self, plan: &Plan, dom: &mut String) -> Result<(), String> {
         use crate::events::Template;
-        if !plan.facts.live_rows.borrow().exits {
+        // A transactional session can load a sibling's template after opening.
+        let sibling = plan.facts.tx_split && !self.exits.is_empty();
+        if !sibling && !plan.facts.live_rows.borrow().exits {
             return Ok(());
         }
         let modes = crate::mode::retained(plan)
@@ -150,6 +152,8 @@ impl Motion {
         let mut script = include_str!("exit.js").to_owned();
         for (key, selected) in [
             ("fields", self.exit_fields),
+            ("windows", crate::list_window::enabled(plan)),
+            ("groups", crate::viewport_list::enabled(plan)),
             ("scroll", self.exit_scroll),
             ("embed", self.exit_embed),
             ("modes", modes),
@@ -262,7 +266,6 @@ impl Motion {
             motion.module = format!("exact-motion.{}.mjs", digest(&module));
             assets.insert(motion.module.clone(), module);
         }
-        plan.facts.motion = motion.clone();
         census.motion = motion;
         Ok(())
     }
