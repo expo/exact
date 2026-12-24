@@ -1696,6 +1696,7 @@ grow = [
   [13, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
   [90, "An Apple alert can assign Return to one action independently of its title, order and style and stay open when a pending edit disables that action."],
   [43, "An iOS app can filter a file input without registering as a document opener and let a Swift provider read its selection for one cancellable operation."],
+  [204, "A reader shares a Safari page or a link into an iOS app, which gets the page's canonical address and title, and the address alone for a link that was held down."],
 ]
 
 [[piece]]
