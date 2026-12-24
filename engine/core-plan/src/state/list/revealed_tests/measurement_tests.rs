@@ -636,3 +636,59 @@ fn uikit_crossing_a_tall_card_keeps_the_previous_card_for_the_next_report() {
     settle(&mut s, id, 16000.);
     assert_eq!(mounted_rows(&s, id), [8, 9]);
 }
+
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+#[test]
+fn uikit_quiet_steps_spend_the_fling_buffer_without_renewing_it() {
+    let source = r#"component App:
+  view:
+    list virtualized=true listStyle="none" height=800 width=120 estimated-item-height=65 testId="window":
+      for i in range(82) key=i:
+        view height=65
+"#;
+    for (start, direction, step, buffer) in [
+        (0., 1., 800., 1200.),
+        (4530., -1., 800., 1200.),
+        (0., 1., 1600., 2160.),
+        (4530., -1., 1600., 2160.),
+    ] {
+        let (mut s, id) = uikit_list(source, 800);
+        settle(&mut s, id, start);
+        settle(&mut s, id, start + direction * step);
+        // Count rows from the starting edge so the same bounds apply both ways.
+        let front = |s: &Session| {
+            let rows = mounted_rows(s, id);
+            if direction > 0. {
+                rows.last().unwrap() + 1
+            } else {
+                82 - rows[0]
+            }
+        };
+        let mut edge = front(&s);
+        let mut travel = step;
+        let lead = |edge: usize, travel| (edge * 65) as f64 - travel - 800.;
+        assert!((buffer..buffer + 65.).contains(&lead(edge, travel)));
+
+        // UIKit skips small steps inside the quiet interval.
+        let mut reports = 0;
+        let mut quiet = s.window_quiet_interval(id).unwrap();
+        for _ in 0..64 {
+            travel += 32.;
+            let at = start + direction * travel;
+            if !(quiet.0..=quiet.1).contains(&at) {
+                settle(&mut s, id, at);
+                reports += 1;
+                quiet = s.window_quiet_interval(id).unwrap();
+                let next = front(&s);
+                assert!(
+                    (edge..=edge + 6).contains(&next),
+                    "at {at}, edge {edge} to {next}"
+                );
+                edge = next;
+            }
+            assert!(lead(edge, travel) >= 520., "lost the refill guard at {at}");
+        }
+        assert!(lead(edge, travel) < 865., "still carrying the fling buffer");
+        assert!(reports <= 7, "{reports} reports for 64 steps");
+    }
+}

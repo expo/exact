@@ -635,6 +635,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         } else {
             index.prefix(last + 1)? - height - guard
         };
+        // Reserve the same fraction of the buffer at every speed. Otherwise
+        // the next report can make many quiet steps look like a fresh fling.
+        let uikit = self.state.as_ref()?.region.as_ref()?.uikit;
+        if let Some(side) = list.fling_side(height, uikit) {
+            let at = list.quiet_origin.unwrap_or(list.offset);
+            let travel = (height - guard) * list.lead_mult[side];
+            if side == 0 && first > 0 {
+                lo = lo.max(at - travel);
+            } else if side == 1 && last + 1 < index.len() {
+                hi = hi.min(at + travel);
+            }
+        }
         if list.options.follow_end {
             let bottom_edge = index.max_offset(height) - 2.0;
             hi = hi.min(bottom_edge);
@@ -834,6 +846,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 next.observed_offset = (next.offset + leading).max(0.);
             }
             next.port = Some((height, width, body));
+            // Dropping the far rows on the first slow step would mount them
+            // twice if the reader keeps moving in the same direction.
+            let ahead = usize::from(step > 0.);
+            if report
+                && old.port == next.port
+                && step.abs() >= 1.
+                && !is_teleport
+                && old.fling_side(height, region.uikit) == Some(ahead)
+                && self.handler(id, EventKind::Scroll).is_none()
+            {
+                let left = old.lead_mult[ahead] - step.abs() / height;
+                next.lead_mult[ahead] = next.lead_mult[ahead].max(left);
+            }
             next.retain_rows = old.port == next.port
                 && if region.uikit {
                     free_edges
@@ -869,7 +894,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         && 2. * distance > 3.2 + next.options.estimate / height
                         && 2. * distance <= 4.2
                     {
-                        let ahead = usize::from(step > 0.);
                         let back = 1 - ahead;
                         let lead = &mut next.lead_mult;
                         lead[back] = lead[back].max(distance).min(4.2 - distance);
@@ -1048,6 +1072,17 @@ fn feedback_fault(failure: rows::Failure, diagnostic: &mut Option<Trap>) -> Core
 }
 
 impl List {
+    // On tall cards the ordinary quiet distance may not even cross one row.
+    // A stationary pane resize extends both sides and has no direction.
+    fn fling_side(&self, height: f64, uikit: bool) -> Option<usize> {
+        let [above, below] = self.lead_mult;
+        (uikit
+            && self.options.estimate <= height * (1. - QUIET_MARGIN)
+            && above.min(below) == 1.
+            && above != below)
+            .then_some(usize::from(below > above))
+    }
+
     pub(super) fn row_window(&self, index: &SizeIndex, height: f64) -> Result<Window, IndexError> {
         let window = |lead| index.window_led(self.offset, height, lead, [None, None]);
         let count = |w: &Window| w.segments.iter().map(Range::len).sum::<usize>();
