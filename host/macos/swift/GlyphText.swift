@@ -63,6 +63,13 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacAccessibilityLe
     invalidateDisplay()
   }
 
+  func readingLine(at point: CGPoint) -> (() -> CGFloat?) {
+    guard point.y > 0, let offset = document.hitTestCharacter(at: point), !sourceText.isEmpty
+    else { return { 0 } }
+    let index = min(offset, sourceText.utf8.count - 1)
+    return { self.document.selectionRects(for: index..<(index + 1)).first?.minY }
+  }
+
   override func mouseDown(with event: NSEvent) {
     guard let offset = document.hitTestCharacter(at: convert(event.locationInWindow, from: nil))
     else {
