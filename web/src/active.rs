@@ -1216,8 +1216,20 @@ pub(crate) fn reads_state(plan: &Plan, code: Code) -> bool {
         .any(|id| plan.router != Some(exact_plan::SlotsId(id)))
 }
 
-fn can_hold_focus(plan: &Plan) -> bool {
+/// Whether an update can move an element that can hold focus. Placement compares siblings from
+/// the first, so an element keeps its place while it and its ancestors come before every row.
+fn can_move_focus(plan: &Plan) -> bool {
     use NodeType::*;
+    let moves = |node: &exact_plan::NodesRow| {
+        let mut at = node;
+        while at.arm.is_none() && !plan.rows_before(at.parent, at.order) {
+            let Some(parent) = at.parent else {
+                return false;
+            };
+            at = plan.node(parent);
+        }
+        true
+    };
     // Navigation can give a pane, heading or fragment target a tab index.
     plan.router.is_some()
         || plan
@@ -1225,7 +1237,7 @@ fn can_hold_focus(plan: &Plan) -> bool {
             .iter()
             .filter(|n| crate::regions::emitted_node(plan, n))
             .any(|node| {
-                matches!(
+                let holds = matches!(
                     NodeType::from_wire(node.node_type),
                     Some(Pressable | TextInput | Control | Video | WebView | NativeView | Canvas)
                 ) || crate::plan::bindings(plan, &node).any(|b| {
@@ -1234,14 +1246,15 @@ fn can_hold_focus(plan: &Plan) -> bool {
                             PropId::from_wire(b.id),
                             Some(PropId::Href | PropId::TabIndex | PropId::ReorderFor)
                         )
-                }) || crate::projection::props::dialog(plan, &node)
+                }) || crate::projection::props::dialog(plan, &node);
+                holds && moves(&node)
             })
         || crate::route_scroll::scrolls(plan)
 }
 
 /// A new key can replace a row even when the list itself is constant.
 pub(crate) fn focus_placement(plan: &Plan) -> bool {
-    if plan.regions.is_empty() || !can_hold_focus(plan) {
+    if plan.regions.is_empty() || !can_move_focus(plan) {
         return false;
     }
     let mut changes = false;

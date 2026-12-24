@@ -1262,15 +1262,26 @@ fn keeps_focus(source: &str, development: bool) -> bool {
 
 #[test]
 fn only_a_changing_list_pays_to_keep_focus_in_place() {
-    let publish = |rows: &str| {
+    let publish = |view: &str| {
         let source = format!(
-            "component App:\n  state n = 0\n  state rows = [\"a\", \"b\"]\n  action press(key: string):\n    n = n + 1\n    rows = rows.concat([key])\n  view:\n    column:\n      input keydown=press aria-label=\"Name\"\n      for row in {rows} key=row:\n        text `${{row}}`\n      text `${{n}}`\n      text `${{rows.length}}`\n"
+            "component App:\n  state n = 0\n  state rows = [\"a\", \"b\"]\n  action press(key: string):\n    n = n + 1\n    rows = rows.concat([key])\n  view:\n    column:\n{view}      text `${{n}}`\n      text `${{rows.length}}`\n"
         );
-        keeps_focus(&source, true)
+        [false, true].map(|development| keeps_focus(&source, development))
     };
-    assert!(publish("rows"));
-    assert!(!publish("[\"a\", \"b\"]"));
-    assert!(!publish("range(3)"));
+    let input = "input keydown=press aria-label=\"Name\"";
+    let list = |rows: &str| format!("      for row in {rows} key=row:\n        text `${{row}}`\n");
+    let after = |rows: &str| publish(&format!("{}      {input}\n", list(rows)));
+    assert_eq!(after("rows"), [true; 2]);
+    assert_eq!(after("[\"a\", \"b\"]"), [false; 2]);
+    assert_eq!(after("range(3)"), [false; 2]);
+    // No row is drawn before the field, beside it or beside the column around it.
+    let rows = list("rows");
+    assert_eq!(publish(&format!("      {input}\n{rows}")), [false; 2]);
+    let nested = format!("      column:\n        {input}\n");
+    assert_eq!(publish(&format!("{nested}{rows}")), [false; 2]);
+    assert_eq!(publish(&format!("{rows}{nested}")), [true; 2]);
+    let row = format!("      for row in rows key=row:\n        {input}\n");
+    assert_eq!(publish(&row), [true; 2]);
 }
 
 #[test]
