@@ -50,11 +50,17 @@ final class PressTests: XCTestCase {
     app.launch()
     let chart = app.buttons["chart"]
     XCTAssertTrue(chart.waitForExistence(timeout: 10), app.debugDescription)
+    let original = chart.frame.midX
+    let drag = chart.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    drag.press(forDuration: 0.1, thenDragTo: drag.withOffset(CGVector(dx: -80, dy: 0)))
+    XCTAssertLessThan(chart.frame.midX, original - 10)
+    XCTAssertEqual(app.staticTexts["point"].label, "Waiting")
     // 40 points to the right of centre, scaled by 1.25 and rotated by 30 degrees.
     let centre = chart.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     centre.withOffset(CGVector(dx: 43.3, dy: 25)).tap()
     let point = app.staticTexts["point"]
     XCTAssertTrue(point.waitForExistence(timeout: 5))
+    print("PressTests observed", original, chart.frame.midX, point.label)
     let parts = point.label.split(separator: ",").map(String.init)
     XCTAssertEqual(parts.count, 4, app.debugDescription)
     guard parts.count == 4 else { return }

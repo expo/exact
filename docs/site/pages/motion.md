@@ -279,7 +279,7 @@ component Chart:
       y = e.offsetY
   view:
     column:
-      button press=place aria-label="Reading activity" width=200 height=100 scale=1.25:
+      button press=place aria-label="Reading activity" width="15rem" height="8rem" scale=1.25:
         text "Chart"
       text `${x}, ${y}`
 ```
