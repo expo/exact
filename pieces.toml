@@ -455,6 +455,7 @@ grow = [
   [70, "A shared web component hands its handler's event to the action its caller gave it, so the action can cancel the event."],
   [133, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
   [4, "The web publisher leaves the position of a dialog to the browser, also under a progressive blur."],
+  [102, "A shared library screen can switch between its list and sidebar shortcuts as the web outlet changes size while keeping the selected detail."],
 ]
 
 [[piece]]
@@ -2549,6 +2550,7 @@ grow = [
   [35, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
   [16, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
   [23, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
+  [5, "A shared library screen can switch between its list and sidebar shortcuts as the web outlet changes size while keeping the selected detail."],
 ]
 
 [[piece]]
