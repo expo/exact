@@ -35,35 +35,62 @@ pub(crate) fn covered_inert(plan: &Plan) -> bool {
     })
 }
 
-/// Whether a page that another can cover, or the tab panel around it, stands in the flow. An
-/// absolute or fixed box takes no room there.
-fn page_in_flow(plan: &Plan) -> bool {
-    use exact_kernel_style::{PropId, StyleId};
-    let outlet = crate::resource::outlet_key(plan);
-    plan.nodes.iter().enumerate().any(|(site, node)| {
-        let page = || {
-            crate::plan::first_prop(plan, &node, PropId::NavigationKey)
-                .is_some_and(|key| Some(key.expr) != outlet)
-        };
-        let position = || {
-            let style = crate::plan::first_style(plan, &node, StyleId::PositionType)?;
-            crate::plan::scalar_literal(plan, style.expr)
-        };
-        (page() || is_tabpanel(plan, site))
-            && !position().is_some_and(|v| matches!(v.as_str(), Some("absolute" | "fixed")))
+/// Whether a node is a page of a stack. The key of the box around all pages reads the router, and
+/// that of a page reads its visit.
+pub(crate) fn is_page(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    use exact_plan::{Opcode, SlotsId};
+    let key = crate::plan::first_prop(plan, node, exact_kernel_style::PropId::NavigationKey);
+    key.is_some_and(|key| {
+        Some(key.expr) != crate::resource::outlet_key(plan)
+            && !plan.any_instruction(vec![key.expr], |op| {
+                op.op == Opcode::LoadSlot && plan.router == Some(SlotsId(op.args[0] as u32))
+            })
     })
 }
 
-// A covered page keeps the size it had, which its own lists and scrollers read. The patch has
-// just written its styles again, so the size goes back before anything is measured. A page that
-// comes back shares the flow with the one on top, so that one is measured first.
-const HOLD_SIZE: &str = "if(inert||node.inert){\
-const hold=()=>{for(const i of [0,1])node.style.setProperty('--exact-page-'+'wh'[i],node._held?.[i]??'')};\
-hold();\
-if(node.inert!==inert){\
-for(const n of inert?[node]:r.querySelectorAll('[data-route-pane]:not([inert])')){\
-const s=getComputedStyle(n);n._held??=[s.width,s.height];}\
-if(!inert)node._held=null;hold();}}";
+/// Whether a page that another can cover, or the container of a tab's pages, stands in the flow.
+/// An absolute or fixed box takes no room there. A page that is a part of a table collapses in
+/// it, and a split places its own panes.
+pub(crate) fn page_in_flow(plan: &Plan) -> bool {
+    use exact_kernel_style::{PropId, StyleId};
+    *plan.facts.page_in_flow.get_or_init(|| {
+        if !crate::routes::joined(plan) || crate::routes::split::selected(plan) {
+            return false;
+        }
+        plan.nodes.iter().enumerate().any(|(site, node)| {
+            let id = exact_plan::NodesId(site as u32);
+            let tab = || {
+                is_tabpanel(plan, site)
+                    || plan.repeated(node.arm) && crate::resource::navigation_shell(plan, id)
+            };
+            let table = || {
+                let tag = crate::projection::props::literal(plan, site, PropId::SemanticTag);
+                tag.is_some_and(|tag| matches!(&*tag, "thead" | "tbody" | "tfoot" | "tr"))
+            };
+            let position = || {
+                let style = crate::plan::first_style(plan, &node, StyleId::PositionType)?;
+                crate::plan::scalar_literal(plan, style.expr)
+            };
+            (is_page(plan, &node) || tab())
+                && !table()
+                && !position().is_some_and(|v| matches!(v.as_str(), Some("absolute" | "fixed")))
+        })
+    })
+}
+
+/// Before a navigation moves any page, record the size of each page in the flow: a covered page
+/// keeps it, for its own lists and scrollers. A page under a modal is inert and still in the flow.
+pub(crate) fn hold_pages(plan: &Plan) -> &'static str {
+    pick(
+        page_in_flow(plan),
+        "if(r._nav!==nav){r._nav=nav;\
+         for(const n of r.querySelectorAll('[data-route-pane]')){const s=getComputedStyle(n);\
+         if(s.position!=='fixed'){n._held=`;--exact-page-w:${s.width};--exact-page-h:${s.height}`;\
+         if(n.inert)n.style.cssText+=n._held;}}}",
+    )
+}
+// The patch has just written the page's styles again.
+const HOLD_SIZE: &str = "if(row.inert&&node._held)node.style.cssText+=node._held;";
 
 // Cancelling an inherited transition can start another one level down.
 // Count descendants only when a second pass is necessary.
@@ -86,14 +113,14 @@ pub(crate) fn inert_patch(plan: &Plan, control_end: bool, split: bool) -> (&'sta
     let tab = pick(has_tabpanel && !split, PANEL_INPUT);
     let snap = choose(split, "routeSettleInput(node);", PANE_INPUT);
     let end = pick(control_end, "if(node.inert)controlInside(node,controlEnd);");
-    let hold = pick(!split && page_in_flow(plan), HOLD_SIZE);
+    let hold = pick(page_in_flow(plan), HOLD_SIZE);
     if has_tabpanel && has_inert && !split {
         let guard = "if(name==='inert'&&row.inert!==undefined)continue;if(name==='data-route-pane'&&node._cov===undefined)node._cov=node.getAttribute(name)==='';";
         let patch = format!(
             "if(row.inert!==undefined){{\
              const cov=!!row.inert,inert=cov||row.attrs.inert==='',\
              flip=node.inert!==inert,cf=node._cov!==undefined&&node._cov!==cov;\
-             {hold}node._cov=cov;if(flip)node.inert=inert;\
+             node._cov=cov;{hold}if(flip)node.inert=inert;\
              if(flip||cf){{{tab}}}if(flip){{{snap}{end}}}}}"
         );
         return (guard, patch);

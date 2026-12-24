@@ -1476,3 +1476,47 @@ component App:
         }
     }
 }
+
+#[test]
+fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
+    let shell = "routes nav:\n  tab home \"/\" render=build:\n    far \"/far\" render=build\n  tab other \"/other\" render=build\n  notfound render=build\ncomponent App:\n  action go:\n    nav = push(nav, \"/far\")\n  action leave:\n    nav = back(nav)\n  view:\n    column navigationKey=`${top(nav).id}`:\n      button \"Go\" press=go\n      button \"Leave\" press=leave\n";
+    let stack = |tag: &str, page: &str| {
+        format!("{shell}      {tag}:\n        for e in nav.stack key=e.id:\n          {page} navigationKey=`${{e.id}}`{}\n", if page.starts_with("tbody") {
+            ":\n            tr:\n              td:\n                text e.name"
+        } else {
+            ":\n            text e.name"
+        })
+    };
+    let tabs = |tab: &str| {
+        format!("{shell}      for t in nav.tabs key=t.name:\n        column{tab}:\n          for e in t.stack key=e.id:\n            column navigationKey=`${{e.id}}` position=\"absolute\":\n              text e.name\n")
+    };
+    for (source, flows) in [
+        (stack("column", "column"), true),
+        (stack("column", "column position=\"relative\""), true),
+        (stack("column", "column position=\"absolute\""), false),
+        (stack("column", "column position=\"fixed\""), false),
+        (stack("table", "tbody"), false),
+        (stack("column", "column navigationSplit=280"), false),
+        (tabs(""), true),
+        (tabs(" position=\"absolute\""), false),
+        (tabs(" role=\"tabpanel\""), true),
+    ] {
+        for development in [false, true] {
+            let (_dir, mut build) = crate::regressions_tests::fixture(&source);
+            build.development = development;
+            let site = crate::prepare(&build).unwrap();
+            let found = |text: &str| {
+                site.files
+                    .values()
+                    .any(|file| String::from_utf8_lossy(file).contains(text))
+            };
+            for part in [
+                "--exact-page-w",
+                "r._nav!==nav",
+                "node.style.cssText+=node._held",
+            ] {
+                assert_eq!(found(part), flows, "{part}: {source}");
+            }
+        }
+    }
+}
