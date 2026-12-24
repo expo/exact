@@ -1306,6 +1306,7 @@ fn build_window_fixture(
         (calls, "Calls"),
         (selected.scroll, "Scroll"),
         (selected.scroll, "ScrollReports"),
+        (selected.scroll, "ListReader"),
         (selected.scroll, "RowRecycle"),
         (menus, "Menus"),
         (menus && !selected.menu_shortcuts, "NoMenuShortcuts"),
