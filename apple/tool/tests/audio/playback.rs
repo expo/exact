@@ -40,7 +40,7 @@ fn foreground_audio_symbols_are_absent_from_hello() {
     let restored = dir.path().join("restored.contract");
     fs::write(
         &restored,
-        "component App:\n  state top = 0\n  action rolled(e: ScrollEvent):\n    top = e.scrollTop\n  view:\n    scroll scroll=rolled:\n      audio \"assets/quiet.wav\" currentTime=15\n      text `${top}`\n",
+        "component App:\n  state top = 0\n  action rolled(x: number, y: number):\n    top = y\n  view:\n    scroll scroll=rolled:\n      audio \"assets/quiet.wav\" currentTime=15\n      text `${top}`\n",
     )
     .unwrap();
     let hello = repo_root().join("apps/hello/app.contract");
