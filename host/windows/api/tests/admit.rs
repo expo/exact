@@ -146,20 +146,34 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
 
 #[test]
 fn seeded_a_theme_names_only_families_that_are_drawn() {
-    let page = |family: &str| {
+    let page = |token: &str, style: &str| {
         let folder = tempfile::tempdir().unwrap();
         let entry = folder.path().join("app.contract");
-        let source = "component App:\n  view:\n    text \"Title\" font-family=\"family.title\"\n";
+        let source = format!("component App:\n  view:\n    text \"Title\" {style}\n");
         std::fs::write(&entry, source).unwrap();
-        let design = format!("forma t\n\ntheme\n  family.title: family = {family}\n");
+        let design = format!("forma t\n\ntheme\n  {token}\n");
         std::fs::write(folder.path().join("app.forma"), design).unwrap();
         refused(&contract::compile_path(&entry).unwrap_or_else(|e| panic!("{e}")))
     };
-    assert_eq!(page("serif"), "");
-    assert_eq!(page("system-ui, sans-serif"), "");
-    for family in ["Georgia, serif", "ui-monospace, monospace"] {
-        let found = page(family);
-        assert!(found.contains("generic font"), "{family}: {found}");
+    for (family, drawn) in [
+        ("serif", true),
+        ("system-ui, sans-serif", true),
+        ("Georgia, serif", false),
+        ("ui-monospace, monospace", false),
+    ] {
+        for found in [
+            page(
+                &format!("family.title: family = {family}"),
+                "font-family=\"family.title\"",
+            ),
+            page(
+                &format!("type.title = 16px/1.4 {family}"),
+                "font=\"type.title\"",
+            ),
+        ] {
+            assert_eq!(found.contains("generic font"), !drawn, "{family}: {found}");
+            assert_eq!(found.is_empty(), drawn, "{family}: {found}");
+        }
     }
 }
 

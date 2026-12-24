@@ -515,17 +515,20 @@ fn draws_family(plan: &Plan, value: &Value) -> bool {
     let Some(text) = value.as_str() else {
         return true;
     };
+    // A design's token of kind 6 is a family. One of kind 5 is a `font` that can name one.
     let mut theme = plan.theme.iter();
-    if let Some(row) = theme.find(|row| row.kind == 6 && plan.str(row.name) == text) {
-        let members = typeface::family_members(plan.str(row.value));
-        let first = members.first().filter(|(named, _)| !named);
-        let kind = first.and_then(|(_, name)| exact_core_plan::generic_font_stack(name));
-        return kind.is_some_and(|(kind, _)| members.len() == 1 || system(kind));
-    }
+    let token = theme.find(|row| matches!(row.kind, 5 | 6) && plan.str(row.name) == text);
+    let family = match token {
+        Some(row) if row.kind == 5 => typeface::parts(plan.str(row.value)).and_then(|p| p.family),
+        Some(row) => Some(plan.str(row.value)),
+        None => Some(text),
+    };
     let word = |word: &&str| text.trim().eq_ignore_ascii_case(word);
     StyleValue::text_unsets(text, StyleId::FontFamily)
         || ["initial", "revert", "revert-layer"].iter().any(word)
-        || exact_core_link::font_stack(plan, text.trim()).is_some_and(|id| drawn(id.into()))
+        || family
+            .and_then(|family| exact_core_link::font_stack(plan, family.trim()))
+            .is_some_and(|id| drawn(id.into()))
 }
 
 const FONT: &str =
