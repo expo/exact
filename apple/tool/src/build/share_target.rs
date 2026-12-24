@@ -149,20 +149,15 @@ export type TypeScriptSources = {{
 }
 
 fn link_handler(ctx: &swift_link::SwiftLinkInputs<'_>, args: &mut Vec<String>) -> Result<()> {
-    let dir = ctx.out.join("share-runtime");
-    let target = catalogue::target(ctx.options.simulator);
-    let mut recipe = rust_archive_in(
-        target,
-        dir.to_str().ok_or("invalid share path")?,
-        "exact-apple-session",
-    );
-    recipe.extend(strings(&[
-        "--features",
-        "share-handler",
-        "--message-format=json-render-diagnostics",
-    ]));
-    let cargo = catalogue::device_cargo(&root(), &dir, &mut recipe)?;
-    let archive = core_product::run_archive(cargo, &recipe, "exact_apple_session")?;
+    let archive = SessionArchive {
+        development: ctx.options.development,
+        ..Default::default()
+    }
+    .build(
+        catalogue::target(ctx.options.simulator),
+        "rust-share",
+        "session",
+    )?;
     let sources = root().join("apple/share");
     args.extend(strings(&[
         "-import-objc-header",

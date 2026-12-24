@@ -1447,6 +1447,7 @@ component App:
     handled["share_target"]["handle"] = "submitShared".into();
     fs::write(dir.join("app.json"), handled.to_string()).unwrap();
     for command in [
+        "check",
         "check ios",
         cmd,
         "check web",

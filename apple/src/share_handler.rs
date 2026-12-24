@@ -48,8 +48,14 @@ fn handle(
         "refused" => false,
         _ => return None,
     };
-    let line = line.as_str()?.trim();
-    (!line.is_empty() && !line.contains(char::is_control)).then(|| (done, line.into()))
+    let line = line.as_str()?;
+    if line.trim().is_empty()
+        || line.contains(char::is_control)
+        || line.contains(['\u{2028}', '\u{2029}'])
+    {
+        return None;
+    }
+    Some((done, line.into()))
 }
 
 /// Return the line length, or zero to open the action route.
@@ -65,6 +71,7 @@ pub unsafe extern "C" fn exact_share_handle(
     field: *const c_char,
     text: *const u8,
     count: usize,
+    timeout_ms: u64,
     message: *mut u8,
     capacity: usize,
     done: *mut bool,
@@ -75,7 +82,7 @@ pub unsafe extern "C" fn exact_share_handle(
             CStr::from_ptr(name).to_str().ok()?,
             CStr::from_ptr(field).to_str().ok()?,
             str::from_utf8(slice::from_raw_parts(text, count)).ok()?,
-            10_000,
+            timeout_ms,
         )
     };
     let Some((ok, line)) = run() else { return 0 };
@@ -94,18 +101,52 @@ mod tests {
     #[test]
     fn only_a_completed_share_with_a_line_consumes_the_text() {
         let source = r#"export function check({score}) {
+            if (score === "open" || score === "unknown") return {outcome: score, message: score};
             if (score === "hang") while (true) {}
             if (score === "throw") throw new Error("bad input");
             if (score === "missing") return {outcome: "done"};
             if (score === "blank") return {outcome: "refused", message: " "};
-            return {outcome: score, message: score};
+            return {outcome: score === "refused" ? score : "done", message: score};
         }"#;
         let module = exact_js_ibex_compile::compile_module("share.mjs", source).unwrap();
-        let call = |text| handle(&module.bytes, "check", "score", text, 100);
-        assert_eq!(call("done"), Some((true, "done".into())));
+        let code = &module.bytes;
+        let call = |text: &str| {
+            let mut done = false;
+            let mut line = [0; 1025];
+            let n = unsafe {
+                exact_share_handle(
+                    code.as_ptr(),
+                    code.len(),
+                    c"check".as_ptr(),
+                    c"score".as_ptr(),
+                    text.as_ptr(),
+                    text.len(),
+                    100,
+                    line.as_mut_ptr(),
+                    1024,
+                    &mut done,
+                )
+            };
+            (n > 0).then(|| (done, String::from_utf8(line[..n].to_vec()).unwrap()))
+        };
         assert_eq!(call("refused"), Some((false, "refused".into())));
-        for input in ["open", "throw", "missing", "blank", "unknown", "hang"] {
-            assert_eq!(call(input), None, "{input}");
+        let full = "é".repeat(512);
+        assert_eq!(call(&full), Some((true, full.clone())));
+        for input in [
+            "open",
+            "throw",
+            "missing",
+            "blank",
+            "unknown",
+            &format!("{full}x"),
+            "ok\n",
+            "\rok",
+            "x\u{2028}y",
+            "x\u{2029}y",
+            &format!("{full} "),
+        ] {
+            assert_eq!(call(input), None, "{input:?}");
         }
+        assert_eq!(call("hang"), None);
     }
 }

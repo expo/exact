@@ -26,18 +26,20 @@ extension Controller {
     }
     let timeout = Task {
       do {
-        try await Task.sleep(until: deadline, clock: .continuous)
+        try await Task.sleep(until: deadline, tolerance: .zero, clock: .continuous)
         finish(nil)
       } catch is CancellationError {}
     }
     Task {
-      let reply = await Task.detached { Self.invoke(text) }.value
+      let reply = await Task.detached { Self.invoke(text, deadline) }.value
       timeout.cancel()
       finish(reply)
     }
   }
 
-  private nonisolated static func invoke(_ text: String) -> (Bool, String)? {
+  private nonisolated static func invoke(
+    _ text: String, _ deadline: ContinuousClock.Instant
+  ) -> (Bool, String)? {
     guard let name = Bundle.main.object(forInfoDictionaryKey: "ExactShareHandler") as? String,
       let field = Bundle.main.object(forInfoDictionaryKey: "ExactShareField") as? String,
       let url = Bundle.main.url(forResource: "share", withExtension: "ibc"),
@@ -47,11 +49,14 @@ extension Controller {
     let capacity = 1024
     var message = [UInt8](repeating: 0, count: capacity)
     var input = text
+    // Leave time for the VM to unwind before the sheet's independent deadline.
+    let budget = ContinuousClock.now.duration(to: deadline) - .milliseconds(100)
+    guard budget >= .milliseconds(1) else { return nil }
     let length = code.withUnsafeBytes { bytes in
       input.withUTF8 { utf8 in
         exact_share_handle(
           bytes.bindMemory(to: UInt8.self).baseAddress, code.count, name, field, utf8.baseAddress,
-          utf8.count, &message, capacity, &done)
+          utf8.count, UInt64(budget / .milliseconds(1)), &message, capacity, &done)
       }
     }
     guard length > 0 else { return nil }

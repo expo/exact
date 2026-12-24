@@ -247,6 +247,12 @@ component Share:
             fs::write(&module, edit).unwrap();
             assert_missing_extension(&source, "share_target.handle", "share.ts");
         }
+        fs::write(&module, format!("{valid}\nexport const extra = 1")).unwrap();
+        assert_missing_extension(
+            &source,
+            "share_target.handle",
+            "share.ts exports undeclared",
+        );
         fs::write(module, valid).unwrap();
         assert_eq!(prepare_simulator(&source).to_string(), "reached prebuild");
     }
