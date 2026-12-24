@@ -308,6 +308,7 @@ final class ReferenceDrawShadowView: NSView {
     ("row", CGSize(width: 480, height: 68), 0, false),
     ("drawer", CGSize(width: 240, height: 340), 8, true),
     ("small", CGSize(width: 60, height: 40), 6, false),
+    ("pill", CGSize(width: 480, height: 40), 999, false),
   ]
   let shadowHost = MacBoxShadowHost()
   for scale: CGFloat in [1, 2] {
@@ -382,7 +383,10 @@ final class ReferenceDrawShadowView: NSView {
           color: packedCGColor(rgba),
           offset: CGSize(width: CGFloat(outerSpec.offsetX), height: CGFloat(outerSpec.offsetY)),
           blur: CGFloat(outerSpec.blur), rect: sRect, corner: clampedCr,
-          box: (CGRect(x: pad, y: pad, width: sz.width, height: sz.height), cr))
+          box: (
+            CGRect(x: pad, y: pad, width: sz.width, height: sz.height),
+            min(cr, min(sz.width, sz.height) / 2)
+          ))
         host.addSubview(refView)
         let ref = captureRGBA(host)
         precondition(

@@ -201,7 +201,8 @@ private final class MacOuterShadowView: SceneIdentifiedView {
         if changed {
           carrier.raster = .init(
             color: rgba, offset: CGSize(width: dx, height: dy),
-            blur: blur, corner: base, inset: pad, spread: spread, size: target.size)
+            blur: blur, corner: min(base, min(frame.width, frame.height) / 2), inset: pad,
+            spread: spread, size: target.size)
         }
       }
     }
