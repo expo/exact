@@ -119,10 +119,8 @@ impl StylePropId {
         self.side(Self::MARGIN_TOP)
     }
     fn side(self, first: Self) -> Option<usize> {
-        self.0
-            .checked_sub(first.0)
-            .filter(|&n| n < 4)
-            .map(usize::from)
+        let side = self.0.checked_sub(first.0)?;
+        (side < 4).then_some(usize::from(side))
     }
     pub fn limit(self) -> Option<(usize, usize)> {
         match self {
