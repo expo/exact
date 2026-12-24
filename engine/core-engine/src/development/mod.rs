@@ -526,6 +526,10 @@ impl CoreEngine {
             if engine.admitted.used().contains_key("prop.autofocus") {
                 dev.autofocus = Some(Box::default());
             }
+            if !plan.mutations.is_empty() {
+                let launch = engine.admitted.development.get_or_insert_default();
+                launch.watch_sends = true;
+            }
             dev.scroll_requests = authored_scroll::bound(plan).then(BTreeMap::new);
             #[cfg(exact_native)]
             {
@@ -649,7 +653,15 @@ where
         let caret = text.encode_utf16().count();
         let value = Value::str(&text);
         use exact_core_plan::input_record;
-        let record = input_record(&value, false, [caret; 2], "none", input_type, Some(data));
+        let record = input_record(
+            &value,
+            false,
+            [caret; 2],
+            "none",
+            input_type,
+            Some(data),
+            false,
+        );
         self.deliver_action_args(id, kind, &[value, record], writes)
     }
 
@@ -698,6 +710,7 @@ where
                 )
             }
             Event::Field { node, action } => (*node, crate::input::field_kind(action)),
+            Event::Key { node, .. } => (*node, EventKind::Key),
             Event::Enter { node } => (*node, EventKind::Submit),
             Event::ContextMenu { node } => (*node, EventKind::Contextmenu),
             Event::Press { node } | Event::MousePress { node, .. } => (*node, EventKind::Press),
@@ -707,6 +720,8 @@ where
             }
             #[cfg(exact_native)]
             Event::Submit { target } => (target.node, EventKind::Submit),
+            Event::Reveal { node } => (*node, EventKind::Scroll),
+            Event::Touch(touch) => (touch.node, viewport::pointer_kind(touch.phase)),
             Event::Scroll { node, .. } => (*node, EventKind::Reachend),
             _ => (0, EventKind::Press),
         };
@@ -793,6 +808,14 @@ where
         if mask && detail.refusal.is_some() {
             detail.refusal = Some("secure input was refused".into());
         }
+    }
+
+    /// Committed sends in the current launch, including those still queued.
+    pub fn sent(&self, source: exact_plan::StrId) -> (u64, &[exact_plan::Value]) {
+        self.session
+            .as_ref()
+            .and_then(|s| s.sent(source))
+            .unwrap_or_default()
     }
 
     /// Borrow the open engine's running plan and app directory for development reads.
@@ -1179,19 +1202,8 @@ where
         name: String,
         value: String,
     ) -> Result<Answered, Verdict> {
-        let Some(dev) = self.inspect.dev.as_ref() else {
-            return Err(Verdict::AppRefused);
-        };
-        let entry = dev.directory.join("app.contract");
-        let development = dev.locations.uses.is_some();
-        let publish = |plan, map| self.publish_design(plan, map);
-        let edit = if development {
-            contract::forma_params::edit_design_token(&entry, &name, &value, publish)
-        } else {
-            contract::edit_design_token_for_verification(&entry, &name, &value, publish)
-        }
-        .map_err(|_| Verdict::AppRefused)?;
-        Ok(Answered::Texts(edit.changed_lines()))
+        self.replay_design_token(&mut contract::CompileSession::new(), &name, &value)
+            .map(Answered::Texts)
     }
 
     /// Replay a design token edit against an explicit [`contract::CompileSession`] (for
@@ -1202,15 +1214,21 @@ where
         name: &str,
         value: &str,
     ) -> Result<Vec<String>, Verdict> {
-        let Some(dev) = self.inspect.dev.as_ref() else {
-            return Err(Verdict::AppRefused);
-        };
+        let dev = self.inspect.dev.as_ref().ok_or(Verdict::AppRefused)?;
         let entry = dev.directory.join("app.contract");
-        let publish = |plan, map| self.publish_design(plan, map);
-        let edit = session
-            .edit_design_token(&entry, name, value, publish)
-            .map_err(|_| Verdict::AppRefused)?;
-        Ok(edit.changed_lines())
+        let verification = dev.locations.uses.is_none();
+        let target = self.plan.page_platform().map(str::to_owned);
+        session
+            .edit_design_token_for_target(
+                &entry,
+                name,
+                value,
+                target.as_deref(),
+                verification,
+                |plan, map| self.publish_design(plan, map),
+            )
+            .map(|edit| edit.changed_lines())
+            .map_err(|_| Verdict::AppRefused)
     }
 
     /// Whether the current request is extending the committed page chain.

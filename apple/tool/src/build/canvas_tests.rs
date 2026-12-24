@@ -2,6 +2,19 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn unreadable_caltrain_fixture_is_internal() {
+    let fixture = tempfile::tempdir().unwrap();
+    fs::write(
+        fixture.path().join("app.contract"),
+        "data items: string[] from \"./missing.json\"\ncomponent App\n  view\n    text \"Ready\"\n",
+    )
+    .unwrap();
+    let error = typecheck_caltrain(fixture.path(), &fixture.path().join("out")).unwrap_err();
+    assert_eq!(error.class(), exact_diag::Class::Internal);
+    assert!(error.to_string().contains("[data-unreadable]"), "{error}");
+}
+
+#[test]
 fn canvas_button_hints_follow_the_plan_or_reload_capability() {
     for (attribute, hints) in [("", false), (r#"aria-description="Sends a copy""#, true)] {
         let plan = contract::compile(&format!(
@@ -317,5 +330,41 @@ pub extern "C" fn canvas_source() -> *const u8 { file!().as_ptr() }
         assert!(bytes
             .windows(remapped.len())
             .any(|window| window == remapped));
+    }
+}
+
+#[test]
+fn canvas_composition_uses_the_shown_native_entry() {
+    for handler in ["input=edit", "compositionend=finish"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state text = ""
+  action edit(value: string, e: InputEvent):
+    text = value
+  action finish(value: string):
+    text = value
+  view:
+    column:
+      canvas surface=rectangle(2) width=12 height=12
+      input value=text {handler} aria-label="Word"
+"#
+        ))
+        .unwrap();
+        let config = Configuration::for_plan(&plan);
+        assert!(
+            config
+                .swift_input_flags()
+                .any(|f| f.contains("CANVAS_FIELD_EVENTS")),
+            "{handler}"
+        );
+        assert!(config
+            .rust_flags(
+                Host::Standalone {
+                    ibex_carrier: false,
+                    app_http: false
+                },
+                false
+            )
+            .contains("exact_canvas_field_events"));
     }
 }

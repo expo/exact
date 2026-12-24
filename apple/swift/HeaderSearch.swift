@@ -67,6 +67,7 @@ private final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControl
   static let key = unsafeBitCast(SearchEvents.self, to: UnsafeRawPointer.self)
 
   func unbindEditor() {
+    if let editor { host?.forgetMarkedRange(editor) }
     disabledObservation = nil
     if let editor, editor.delegate === clear { editor.delegate = clear.original }
     clear.pending = false
@@ -131,16 +132,17 @@ private final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControl
   func searchBar(_ bar: UISearchBar, shouldChangeTextIn range: NSRange, replacementText: String)
     -> Bool
   {
-    current(bar)?.textInputPermitsEdit(bar.searchTextField, continuingComposition: true) == true
+    current(bar)?.textInputPermitsEdit(bar.searchTextField, replacing: (range, replacementText))
+      == true
   }
 
-  func searchBar(_ bar: UISearchBar, textDidChange text: String) {
+  func searchBar(_ bar: UISearchBar, textDidChange _: String) {
     origin = nil
     guard !cancelled, let host = current(bar) else { return }
     clear.pending = false
-    if host.fieldValues[id] == nil, bar.searchTextField.markedTextRange == nil { draft = text }
-    observeCommit(bar)
     host.edit(bar.searchTextField)
+    if host.fieldValues[id] == nil, bar.searchTextField.markedTextRange == nil { draft = bar.text }
+    observeCommit(bar)
     revealSearchResults(host, bar)
   }
 
@@ -363,6 +365,10 @@ func prepareHeaderSearch(
           let row: ExactSceneChromeItem = scene.row(id, .chromeitem),
           row.route == entry.node, row.header == chrome.header
         else { continue }
+        let hides = row.flags & (1 << 8) == 0
+        if item.hidesSearchBarWhenScrolling != hides {
+          item.hidesSearchBarWhenScrolling = hides
+        }
         field = node
         break
       }
@@ -400,7 +406,6 @@ func prepareHeaderSearch(
     search.searchBar.delegate = search.events
     search.delegate = search.events
     controller.definesPresentationContext = true
-    item.hidesSearchBarWhenScrolling = false
     #if NATIVE_HINTS
       // A tab stack can receive its item before the tab bar attaches.
       // UIKit can then place search in a toolbar that never appears.

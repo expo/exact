@@ -57,13 +57,33 @@ pub(super) fn recipe_with_options(
 }
 
 #[test]
-fn only_described_buttons_select_the_hint_publisher() {
+fn described_controls_select_the_hint_publisher() {
     for (element, enabled) in [
         (r#"button "Share" title="Send""#, false),
         (r#"button "Share" aria-description="Send""#, true),
         (
             r#"input aria-label="Name" aria-description="Full name""#,
-            false,
+            true,
+        ),
+        (
+            r#"text "Guide" href="/guide" aria-description="Opens guide""#,
+            true,
+        ),
+        (
+            r#"image "symbol:star" alt="Star" aria-description="Favorite""#,
+            true,
+        ),
+        (
+            r#"column role="img" aria-label="Chart" aria-description="Trend""#,
+            true,
+        ),
+        (
+            r#"column role="link" aria-label="Details" aria-description="Opens guide""#,
+            true,
+        ),
+        (
+            r#"input type="checkbox" switch aria-label="Daily reminder" aria-description="Uses the default time""#,
+            true,
         ),
     ] {
         let plan = contract::compile(&format!("component App:\n  view:\n    {element}\n")).unwrap();
@@ -400,6 +420,33 @@ fn position_blocks_require_a_keyed_translation_and_a_release_uikit_reader() {
 }
 
 #[test]
+fn ios_dynamic_archives_select_gestures_only_for_device_stamps() {
+    for (action, expected) in [
+        (
+            BuildAction::ModuleHost(Path::new("kit")),
+            "exact-apple-session/app-modules,clipboard-writer",
+        ),
+        (
+            BuildAction::LinkOwn(Own::DynamicCore),
+            "exact-apple-session/gestures",
+        ),
+    ] {
+        let args = ios_dynamic_recipe(
+            "out",
+            "aarch64-apple-ios",
+            ("rust-vectors-admission-images", "inputs"),
+            &Selected::of(&action),
+        );
+        let features: Vec<_> = args
+            .windows(2)
+            .filter(|pair| pair[0] == "--features")
+            .map(|pair| pair[1].as_str())
+            .collect();
+        assert_eq!(features, [expected]);
+    }
+}
+
+#[test]
 fn core_image_shims_wire_real_image_sizes_entry_for_plain_and_captured_sessions() {
     let plan = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
     for own in [Own::Core, Own::Tier2, Own::DynamicCore] {
@@ -498,4 +545,55 @@ fn only_a_fixed_release_without_markdown_omits_the_parser() {
     assert!(!omits(&|plan| plan.delivery_check = true));
     assert!(!omits(&|plan| plan.development = true));
     assert!(!omits(&|plan| plan.appkit_host = true));
+}
+
+#[test]
+fn field_defaults_select_a_per_app_reader_outside_the_shared_catalogue() {
+    for simulator in [false, true] {
+        assert!(archive_recipes(simulator)
+            .iter()
+            .all(|args| args.iter().any(|s| s.contains("exact_no_field_defaults"))));
+    }
+    let plan = contract::compile_path(&crate::root().join("apps/notes/app.contract")).unwrap();
+    for development in [false, true] {
+        let mut selected = Selected::for_build(&BuildAction::Link, development);
+        selected
+            .configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let (dedicated, archive) = selected.select_session_archive(Some(&plan), false, false, None);
+        assert!(!dedicated, "Notes exercises the general session");
+        assert!(archive.unwrap().field_defaults);
+    }
+}
+
+#[test]
+fn live_options_link_only_for_changing_menus_or_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    for (body, live) in [
+        ("option \"Calm\"", false),
+        ("for m in [\"Calm\"] key=m:\n        option m", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    select aria-label=\"Mood\":\n      {body}\n"
+        ))
+        .unwrap();
+        let args = native_archive_args(&plan, true);
+        assert_eq!(args.iter().any(|a| a.contains("exact_live_options")), live);
+        for (resident, dynamic) in [(false, false), (true, false), (false, true)] {
+            let hooks = swift_link::select_opt_in_hosts(
+                &plan,
+                dir.path(),
+                false,
+                resident,
+                dynamic,
+                &mut Vec::new(),
+                &Selected::default(),
+            )
+            .unwrap();
+            let mut swift = String::new();
+            hooks.emit(&mut swift);
+            let expected = live || resident || dynamic;
+            assert!(swift.contains(&format!("linksLiveOptions() -> Bool {{ {expected} }}")));
+        }
+    }
 }

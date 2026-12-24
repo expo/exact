@@ -91,8 +91,16 @@ public class View {
             setSizeForTest(lp.width, lp.height);
         }
     }
+    public int getLayoutDirection() { return 0; }
     public int getWidth() { return width; }
     public int getHeight() { return height; }
+    public void setPositionForTest(int x, int y) {
+        left = x;
+        top = y;
+    }
+    public float getX() { return left; }
+    public float getY() { return top; }
+    public long getDrawingTime() { return 0; }
     public int getLeft() { return left; }
     public int getTop() { return top; }
     public Matrix getMatrix() { return matrix; }
@@ -111,6 +119,8 @@ public class View {
     public void setEnabled(boolean e) { enabled = e; }
     public boolean isClickable() { return clickable; }
     public void setClickable(boolean c) { clickable = c; }
+    public boolean isFocusable() { return false; }
+    public void setFocusable(boolean f) {}
     public float getAlpha() { return alpha; }
     public void setAlpha(float a) { alpha = a; }
     public float getScaleX() { return scaleX; }
@@ -145,14 +155,31 @@ public class View {
         screenLoc[0] = x;
         screenLoc[1] = y;
     }
+    public Runnable frameForTest;
+    public void setWillNotDraw(boolean value) {}
+    public void setPivotX(float value) {}
+    public void setPivotY(float value) {}
+    public void layout(int l, int t, int r, int b) {
+        setPositionForTest(l, t);
+        setSizeForTest(r - l, b - t);
+    }
+    public void setFocusableInTouchMode(boolean value) {}
+    public void postInvalidateOnAnimation() { invalidate(); }
+    public boolean hardwareForTest = true;
+    public boolean isHardwareAccelerated() { return hardwareForTest; }
+    public void postOnAnimation(Runnable task) { frameForTest = task; }
     public void invalidate() { invalidateCount++; }
+    public void requestLayout() {}
     public void clearFocus() { clearFocusCount++; }
     public boolean post(Runnable r) {
         if (r != null) r.run();
         return true;
     }
     public boolean postDelayed(Runnable r, long delay) { return true; }
-    public boolean removeCallbacks(Runnable r) { return true; }
+    public boolean removeCallbacks(Runnable r) {
+        if (frameForTest == r) frameForTest = null;
+        return true;
+    }
     public boolean isAttachedToWindow() { return attachedToWindow; }
     public void setAttachedToWindowForTest(boolean a) { attachedToWindow = a; }
     public boolean isShown() { return visibility == VISIBLE; }
@@ -161,8 +188,16 @@ public class View {
     public void announceForAccessibility(CharSequence text) {}
     public void draw(Canvas canvas) { onDraw(canvas); }
     protected void onDraw(Canvas canvas) {}
+    public void detachForTest() { onDetachedFromWindow(); }
     protected void onDetachedFromWindow() {}
-    public boolean dispatchTouchEvent(MotionEvent ev) { return onTouchEvent(ev); }
+    public interface OnTouchListener {
+        boolean onTouch(View view, MotionEvent event);
+    }
+    private OnTouchListener touchListener;
+    public void setOnTouchListener(OnTouchListener listener) { touchListener = listener; }
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        return (touchListener != null && touchListener.onTouch(this, ev)) || onTouchEvent(ev);
+    }
     public boolean onTouchEvent(MotionEvent ev) { return false; }
     public boolean dispatchHoverEvent(MotionEvent ev) { return false; }
     public boolean dispatchGenericMotionEvent(MotionEvent ev) {

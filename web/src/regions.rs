@@ -33,7 +33,9 @@ pub(crate) use eligibility::{
 };
 use loader::*;
 use name_guards::*;
-pub(crate) use name_guards::{route_candidates, selection, unmatched_name_guard, NameGuards};
+pub(crate) use name_guards::{
+    every_page_lists, one_page, route_candidates, selection, unmatched_name_guard, NameGuards,
+};
 
 type Files = BTreeMap<String, Vec<u8>>;
 pub(crate) struct Document {
@@ -41,6 +43,7 @@ pub(crate) struct Document {
     pub shape_bytes: usize,
     pub cold: crate::control::ColdControls,
     pub rebind_controls: bool,
+    pub stamp_keys: bool,
     pub view: std::ops::Range<usize>,
     pub edits: Vec<Edit>,
     pub sites: BTreeMap<exact_plan::NodesId, bool>,
@@ -795,12 +798,16 @@ pub(crate) fn emitted_node(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
         || included(plan, node.parent, node.arm) && !crate::bindings::dead_length_site(plan, node)
 }
 
+pub(crate) fn emitted_handlers<'a>(
+    plan: &'a Plan<'_>,
+) -> impl Iterator<Item = exact_plan::HandlersId> + 'a {
+    let nodes = plan.nodes.iter().filter(|n| emitted_node(plan, n));
+    nodes.flat_map(|n| n.handlers.iter())
+}
+
 fn handler_events<'a>(plan: &'a Plan<'_>) -> impl Iterator<Item = exact_plan::EventKind> + 'a {
     let cold = plan.facts.cold_region.is_some();
-    plan.nodes
-        .iter()
-        .filter(|n| emitted_node(plan, n))
-        .flat_map(|n| n.handlers.iter())
+    emitted_handlers(plan)
         .map(|h| plan.handler(h).event)
         .filter(move |&e| !cold || e != exact_plan::EventKind::Navigate)
 }

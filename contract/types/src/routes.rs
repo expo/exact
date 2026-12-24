@@ -13,10 +13,16 @@ mod guards;
 mod sheets;
 pub(super) use guards::check_route_guards;
 pub use guards::{external_conflict, external_link, host_serves, under_prefix};
+#[path = "routes_params.rs"]
+mod params;
+pub(super) use params::{check_params, mistyped_rows, MISTYPED};
 #[path = "routes_pages.rs"]
 mod pages;
 pub(super) use pages::pages_source;
 pub use pages::{is_external_pages_call, validate_typed_param};
+
+/// Optional Android override of a sheet's static route detents (LLP 1212 D2).
+pub const ANDROID_DETENTS: &str = "android.detents";
 
 /// The router's table of the routes the author declared, unchecked: what a
 /// location is matched against at run time (`Table::matches`), so what a
@@ -204,6 +210,15 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             }
         } else if field.name == "pending" {
             check_pure_component("pending", "route-guard-pending-pure", "`routes`", field)?;
+        } else if matches!(field.name.as_str(), "detents" | ANDROID_DETENTS) {
+            return err(
+                "route-detents",
+                format!(
+                    "Move `{}=` from `routes` to a `modal` or `modal-on-compact` route or an adaptive inspector",
+                    field.name
+                ),
+                field.span,
+            );
         }
     }
     let check_enum = |kind: &contract_syntax::RouteParamKindAst,
@@ -240,6 +255,9 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             shapes.route_tabs.insert(row.name.clone());
         }
         if row.split {
+            shapes
+                .route_splits
+                .insert(row.name.clone(), shapes.route_splits.len());
             if row.notfound || row.presentation.is_some() {
                 return err(
                     "route-split-modal",
@@ -1154,7 +1172,7 @@ pub fn expand_path<'a>(
                         "`path()` expects a string, number, or `Id<T>`, given `{arg_ty}`"
                     ),
                     _ => format!(
-                        "`path(\"{name}\", ...)` parameter `:{param_name}` expects `{kind:?}`, given `{arg_ty}`"
+                        "`path(\"{name}\", ...)` parameter `:{param_name}` expects `{kind}`, given `{arg_ty}`"
                     ),
                 };
                 return err("type-argument", message, arg.span());
@@ -1207,7 +1225,7 @@ pub fn expand_path<'a>(
                     return err(
                         "type-argument",
                         format!(
-                            "`path(\"{}\", ...)` query parameter `{qname}` expects `{declared_kind:?}`, given `{arg_ty}`",
+                            "`path(\"{}\", ...)` query parameter `{qname}` expects `{declared_kind}`, given `{arg_ty}`",
                             route.name
                         ),
                         qval.span(),
@@ -1348,13 +1366,7 @@ fn calls<'a>(file: &'a File, function: &str) -> Vec<&'a Expr> {
         roots.extend(row.fields.iter().map(|f| &f.value));
     }
     for c in file.components.iter().chain(file.members.iter()) {
-        roots.extend(
-            c.states
-                .iter()
-                .chain(&c.derives)
-                .chain(&c.provides)
-                .map(|b| &b.expr),
-        );
+        roots.extend(c.bindings().map(|b| &b.expr));
         for r in &c.resources {
             roots.extend(&r.args);
             roots.extend(r.gate.iter());

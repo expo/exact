@@ -28,6 +28,7 @@ impl LayoutJob {
     #[must_use]
     pub fn commit_txn(&mut self, budget: &mut Budget) -> bool {
         finished!(self, "commit_txn", "turn", "commit");
+        self.state.placed.get_mut().clear();
         if !self.state.txn.active {
             return true;
         }
@@ -42,7 +43,7 @@ impl LayoutJob {
                 if let Some(&key) = self.state.txn.removed_on_commit.last() {
                     // A removed boundary is taken off the boxes above it first, 64 a
                     // record.
-                    if !self.uncount_chain(key) {
+                    if !self.forget_patched(key) {
                         continue;
                     }
                     self.state.txn.removed_on_commit.pop();
@@ -51,7 +52,6 @@ impl LayoutJob {
                         self.state.arena.release_space(s);
                         self.state.arena.release(f);
                     }
-                    self.forget_patched(key);
                 } else if let Some(item) = self.state.txn.undo.pop() {
                     self.evict_stale(item.edited_nodes(), Ordering::Less, &mut last_evicted);
                     item.release(&self.state.arena);
@@ -87,6 +87,7 @@ impl LayoutJob {
     #[must_use]
     pub fn rollback_txn(&mut self, budget: &mut Budget) -> Option<usize> {
         finished!(self, "rollback_txn", "turn", "revalidation", "rollback");
+        self.state.placed.get_mut().clear();
         if !self.state.txn.active {
             return Some(0);
         }
@@ -189,10 +190,9 @@ impl LayoutJob {
             }
             _ => return true,
         };
-        if !self.uncount_chain(key) {
+        if !self.forget_patched(key) {
             return false;
         }
-        self.forget_patched(key);
         let Some(TxnUndo::PatchedLive { old, .. }) = self.state.txn.undo.last_mut() else {
             unreachable!("read above")
         };
@@ -350,6 +350,11 @@ impl LayoutJob {
                 self.state.txn.pending_obs.remove(&key);
             }
             TxnUndo::AcceptedRoot { key, old } => self.restore_root(key, old),
+            TxnUndo::PatchedFragment(key, old) => {
+                let live = self.state.patched_live.get_mut(&key);
+                let now = core::mem::replace(&mut live.expect("a held boundary").0, old);
+                self.state.arena.release(now);
+            }
             // Put back a part at a time before it is taken off the log.
             TxnUndo::PatchedLive { .. } | TxnUndo::PatchedChain(..) => {}
             TxnUndo::AcceptedLegacy(old) => {

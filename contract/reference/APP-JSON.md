@@ -64,7 +64,7 @@ Use the optional `host.web.head` array for extra tags. Omitting it has the same 
 | `display` | `fullscreen`, `standalone`, `minimal-ui` or `browser` | How an installed web app is framed. `standalone` gives it its own window without browser chrome. |
 | `display_override` | list of display modes | Preferred display modes in order, such as `window-controls-overlay` for content beside the window controls. |
 | `orientation` | Screen Orientation value, such as `portrait` | The default orientation. iPhone and Android lock to it; iPad keeps every orientation, as its multitasking requires. |
-| `lang` | BCP 47 tag | The page's `<html lang>` and the web manifest's language. Default: `en`. |
+| `lang` | BCP 47 tag | The page's `<html lang>` and the macOS bundle's development region. Exact titles its standard macOS menus in Japanese for `ja` and tags such as `ja-JP`, and in English for other languages. Default: `en`. |
 | `icons` | list of `{ src, sizes, type, purpose }` | Put icons under `assets/`. Static web accepts PNG, SVG, ICO and WebP and uses the first icon as the favicon. For an iOS distribution build, supply an Icon Composer project in `host.ios.icon` or a square `maskable` or `any` icon of at least 1024 px. |
 | `background_color` | `#RGB`, `#RRGGBB` or `#RRGGBBAA` | The first frame's background: the web page, the iOS launch screen and the Android launch window. Unset, each platform uses its own. |
 | `theme_color` | color | The web manifest's theme color, which a browser uses for its toolbar and an installed app's title bar. |
@@ -82,7 +82,7 @@ How the app appears outside its own window: the system's menus, share sheets, li
 | `shortcuts` | list of `{ name, url, short_name, description, icons }` | Menu items for the app icon. Each opens its `url` at the navigation root. Set `navigate=` on the root component's outermost node. |
 | `protocol_handlers` | list of `{ protocol, url }` | URL schemes the app opens. A native host delivers the whole incoming URL at the `%s` of `url`, an absolute app path such as `/open?u=%s`. `distribution_only: true` registers a handler in Apple bundles only for an archive or `--distribution` build (and skips registering it on local module routes). |
 | `file_handlers` | list of `{ action, accept, name }` | The file types the app can open and the action to run for each. |
-| `share_target` | `{ action, params, method, enctype }` | Set `action` to the receiving route. On the web, publish a [web app manifest](#identity-and-install) and give at least one of `params.title`, `params.text` and `params.url` a distinct query parameter name. The browser sends these fields by GET. Static sites cannot receive files. Omit this key for iOS. Exact does not build an iOS share extension. |
+| `share_target` | `{ action, params, method, enctype }` | Set `action` to the receiving route. On the web, publish a [web app manifest](#identity-and-install) and give at least one of `params.title`, `params.text` and `params.url` a distinct query parameter name. The browser sends these fields by GET. Static sites cannot receive files. A [standalone iOS app](#receiving-text-on-ios) can receive plain text. |
 | `launch_handler` | `{ client_mode }` | Where a launch or an opened document lands: `navigate-existing` (default) delivers it to the front window, `navigate-new` opens a window per document, and `focus-existing` brings the front window forward. |
 | `open_url` | `{ schemes }` | URL schemes `openURL` may hand to the system beyond `http`, `https`, `mailto` and `tel`, such as an editor's `vscode`. An undeclared scheme stays refused. |
 | `intents` | `{ entities, tools }` | Describes Contract tools for Apple App Intents, Android AppFunctions and WebMCP. The prebuilt iOS host cannot run these tools through Siri or Shortcuts. |
@@ -93,6 +93,22 @@ How the app appears outside its own window: the system's menus, share sheets, li
 | `audio_session` | `ambient`, `playback` or `playback-mix` | The audio session the app's sounds share. `ambient` (default) mixes with other apps and obeys the silent switch, `playback` ignores the switch and interrupts other audio, and `playback-mix` ignores the switch and mixes with other audio. |
 | `background_tasks` | list of `{ id, kind, handler, constraints }` | Background sync tasks. `kind` is `refresh` or `processing`. `handler` names an app source that takes no arguments. `constraints` sets network requirements (`any`, `connected`, `unmetered`) and power flags (`ios.requiresExternalPower`, `android.charging`). iOS derives `UIBackgroundModes` and `BGTaskSchedulerPermittedIdentifiers` from this list and registers the tasks before the first scene connects. See [`@exact/background`](../../modules/PACKAGES.md#exactbackground). |
 
+### Receiving text on iOS
+
+Declare the receiving route and the name of its text query parameter in `app.json`.
+
+```json
+"share_target": { "action": "/share", "method": "GET", "params": { "text": "text" } }
+```
+
+Read the value with `searchParam(top(nav), "text")` on `/share`. The extension accepts one inline text item up to 65,536 UTF-8 bytes. It keeps the text of an attributed string and ignores formatting. Share text directly, without a file attachment. The extension saves the text and returns to the sender.
+
+The inbox holds up to 32 shares. On each foreground entry the app opens the oldest valid share once the receiving view is ready. It removes the item after the route opens. If opening fails, the app tries the same item on the next foreground entry. If the user needs to sign in, save the text in persistent app state when the route opens.
+
+Use a single-window app without collections, Canvas drawers or worlds. Build from source with `exact build ios --sdk simulator`. For `exact build ios --sdk device --unsigned`, enable the same App Group `group.<bundle-id>.share` on the app and the `<bundle-id>.share` extension. Use `host.ios.bundleId` when set, otherwise `app.id`. Sign the extension first using `share-entitlements.plist`, then the app using `entitlements.plist`. Release plans report the required archive or catalogue link. Omit `share_target` for Android, macOS, Linux and Windows builds.
+
+### Background tasks on iOS
+
 On iOS, background tasks require a standalone app. Handlers run only bundled bytecode, so the build refuses tasks in an app with `delivery.json`. Declare each handler in Contract with a return type of `unit`, `bool` or `string` and export it from `app.ts`. Return `null`, `true` or `"done"`, respectively, to complete the task. Returning `false` or any other string requests a retry.
 
 An iOS background handler can await an `async` operation from a `local/*` package. Background calls carry no user activation, so Exact refuses `present` operations. If the task expires, Exact cancels pending calls.
@@ -101,7 +117,11 @@ An iOS background handler can await an `async` operation from a `local/*` packag
 
 Keep `app.ts` on the phone. In `app.json`, set `"watch": {"source": "watch.contract", "component": "Workout"}`.
 Put `watch.contract` beside `app.contract` and declare `Workout` first. Use plain text, a column
-and buttons with one text child each. The watch owns its state while the session is open.
+and buttons with one text child each. The watch owns its state. Mark a root state `persist` to keep
+it when the app closes, as the example does for its current set. A value whose
+JSON text is over 256 KiB is not saved.
+watchOS draws a button up to 56 points high, centred in its box. Leave at least 16 points between
+buttons with `height=44`.
 
 The [workout example](../../host/trials/watchos/workout/) reads the same `routine.json` at
 build time in both entries. The phone computes the total in TypeScript. The watch advances
@@ -152,7 +172,7 @@ Which packages and native modules the app links, and how each is configured.
 | `moduleConfig` | object | Settings keyed by module name. Settings alone do not activate a launch module. |
 | `implementations` | object | The implementation each module interface binds on a target when the build cannot choose alone, as `{ "@exact/geolocation": { "web": "@fast/geolocation-web" } }`. Two candidates with no entry here are refused (`bake-implementation-ambiguous`). |
 | `launch` | list of module names | Launch modules in startup order on macOS. iOS refuses these entries with `contract-module-target-unsupported`. |
-| `hatches` | list of words, or an object | The app's hatch words: a node marked `hatch="word"` hands its platform view to the app module. An object names the platforms that handle each word, as `{ "avatar": ["ios", "macos", "web"] }`. A word the Contract uses that this key lacks is refused (`bake-undeclared-hatch`). |
+| `hatches` | list of words, or an object | The app's hatch words: a node marked `hatch="word"` hands its platform view to the app module. An object names the platforms that handle each word, as `{ "avatar": ["ios"] }`. Only iOS passes the view to Swift, and the web and Linux refuse a word listed for them, which a plain list does. See [Set a native property on iOS](../../docs/site/pages/access-hatches.md). A word the Contract uses that this key lacks is refused (`bake-undeclared-hatch`). |
 | `data` | list of words | The app's `data-*` attribute words, without `data-`. A `data-*` attribute in the Contract that this key lacks is refused (`bake-undeclared-data`). |
 | `permissions` | object | Permission names and usage text, shared by platforms. Standard packages with Android permissions require each permission here (for example, `"android.permission.CAMERA": "Take a photo."`). |
 | `android` | `{ permissions }` | List of Android permissions the app approves for `AndroidManifest.xml` fragments from the local modules it selects. |
@@ -165,7 +185,7 @@ List the capabilities your operations require in `grants`. For `app.contract`, `
 
 If the entry file has another name or none of those hosts is configured, a check without a target can pass with a missing grant. Name a target to check it alone, as in `exact check ios`. With no target, `exact check --strict` also checks the preview used by `exact open` and `exact test`. The [security philosophy](../../security-philosophy.md) describes what grants enforce today.
 
-Check [which standard package calls run on each host](../../modules/PACKAGES.md#where-packages-run) before adding grants. The web supports selected operations. On iOS, Android, macOS and Linux, Contract can call `writeText` from `@exact/clipboard` as a statement. Standalone iOS apps without collections, Canvas drawers or `worlds` can also record audio with [`@exact/media`](../../modules/PACKAGES.md#exactmedia) and call `scheduleLocal`, `subscribePush` and `unsubscribePush` from [`@exact/notifications`](../../modules/PACKAGES.md#exactnotifications). Standalone macOS apps without collections can also call `scheduleLocal`. The table below lists declared capabilities, including ones a host refuses.
+Check [which standard package calls run on each host](../../modules/PACKAGES.md#where-packages-run) before adding grants. The web supports selected operations. On iOS, Android, macOS and Linux, Contract can call `writeText` from `@exact/clipboard` as a statement. Standalone iOS, macOS and Android apps without collections can record audio and [read the level](../../modules/PACKAGES.md#show-a-live-recording-level) with `@exact/media`. On iOS the app must also omit Canvas drawers and `worlds`. The same iOS apps can call `scheduleLocal`, `subscribePush` and `unsubscribePush` from [`@exact/notifications`](../../modules/PACKAGES.md#exactnotifications). Standalone macOS apps without collections can also call `scheduleLocal`. The table below lists declared capabilities, including ones a host refuses.
 
 - For `manifest-usage-description-missing`, add the Apple usage text in `apple.permissions`.
 - For `manifest-android-permission-missing`, add the Android permission and its purpose in top-level `permissions`.
@@ -179,7 +199,7 @@ For example, a web app that takes photos and copies text includes these entries 
 }
 ```
 
-Contract refuses imports of standard package streams (`contract-module-stream-unsupported`), views (`contract-module-view-unsupported`) and operations that require bytes, such as `writePng` (`contract-module-bytes`).
+On iOS and macOS, import the [`Map` view](../../modules/PACKAGES.md#exactmaps) from `@exact/maps`. Contract accepts the `audioLevel` stream from `@exact/media`. It refuses imports of other standard package streams (`contract-module-stream-unsupported`), other views (`contract-module-view-unsupported`) and operations that require bytes, such as `writePng` (`contract-module-bytes`).
 
 | Capability | Package | Needed by |
 |---|---|---|
@@ -191,7 +211,7 @@ Contract refuses imports of standard package streams (`contract-module-stream-un
 | `ipc.listen` | `@exact/local-server` | `bindUnixSocket` |
 | `local-auth` | `@exact/local-auth` | `authenticate` and `canAuthenticate` |
 | `media.camera` | `@exact/media` | `takePhoto` and the `Viewfinder` view |
-| `media.microphone` | `@exact/media` | `startAudioRecording` and `stopAudioRecording`. The schema also lists `pcmTap`, but Contract cannot import that live PCM stream on any beta target (`contract-module-stream-unsupported`). |
+| `media.microphone` | `@exact/media` | `startAudioRecording`, `stopAudioRecording` and the latest-value stream `audioLevel`. The schema also lists `pcmTap`, but Contract cannot import that live PCM stream on any beta target (`contract-module-stream-unsupported`). |
 | `net.listen.loopback` | `@exact/local-server` | `bindLoopback`, `closeListener` and the `requests` stream |
 | `notifications.deliver` | `@exact/notifications` | `scheduleLocal` and the `actions` stream |
 | `notifications.push` | `@exact/notifications` | `subscribePush`, `unsubscribePush` and the `silentPush` stream |
@@ -345,11 +365,32 @@ How the app's TypeScript and Rust run, what the build reads and which commands t
 | `ndjson_posts` | object | One [Windows loopback POST](../../host/windows/README.md#stream-a-post-response) keyed by source name. Set `gate` and `when_body` to matching boolean state and request parameter names. Provide `on_open`, `on_record` and `idle_ms` (100 to 3,600,000). A true parameter requests ordered JSON lines. |
 | `auth` | object | System browser sign-in. `{ "scope": ... }` names the scope. For [OAuth clients](#oauth-clients), set `kind` to `"oauth2-pkce"`. On the web, configure `auth.web` for a [cookie session](#web-cookie-sessions) or a [public browser client](../../docs/site/pages/sign-in.md#sign-in-from-a-static-site). |
 | `forma` | path | The app's design: a `.forma` file relative to `app.json`. Default: `app.forma` beside `app.contract`, when there is one. |
-| `frame_health` | `{ mode }` | Frame timing preference. `core` requests counters from launch and `off` disables them. |
+| `frame_health` | `{ mode }` | [Count late UI updates on iOS](#count-late-ui-updates-on-ios) with `core`. Omit the setting or use `off` to leave the observer out. |
 | `regions` | object | Linked region requests and their transport and artifact limits. |
 | `brand` | `{ logo, wordmark }` | The app's logo and wordmark (`image`, `text`, `font` and `weight`). |
 | `verify` | `{ accept }` | Findings of `verify`'s check that are the app's design, such as a brand palette's contrast, so the check accepts them. |
 | `dev` | `{ rebuild }` | Rebuild preferences for `rust` and `typescript`, each `"save"` (default) or `"manual"`. |
+
+### Count late UI updates on iOS
+
+To measure a run without drawing a card over the app, include these settings in `app.json` and rebuild the standalone iOS app. Keep a higher minimum if your app already requires one.
+
+```json
+{
+  "host": { "ios": { "minimumOS": "18.0" } },
+  "frame_health": { "mode": "core" }
+}
+```
+
+Use the direct profile and run `exact check ios`. The preview host, host packs, distribution profiles and apps with a collection cannot run the observer. Set `frame_health.mode` to `"off"` for those builds.
+
+On a Mac with Xcode, the source CLI can build a development app with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` for separate signing. For a release measurement, build the per-app device binary with `cargo run -p exact-apple-tool -- build device core --app /path/to/app.contract` from the repository and sign it for your phone.
+
+1. Open the screen you want to measure. Tap with four fingers and choose **Clear**.
+2. Exercise the app. Each window counts its own UIKit updates without requesting a refresh.
+3. Tap with four fingers again. Counting pauses only while the report is open and resumes when it closes. **Copy Report** copies JSON. **Resume** closes the report without copying.
+
+An update is late if its final Core Animation commit finishes past UIKit’s deadline. The `ui-update` report gives `updates`, `lateUpdates` and `observer_us` (total microseconds spent inside the counting callbacks). Input used to open the report can contribute updates. These counts cannot tell you when the GPU finished or when a frame reached the display.
 
 ### OAuth clients
 
@@ -408,7 +449,7 @@ Switches for `exact --static-web build`. See the [web reference](../../web/REFER
 |---|---|---|
 | `web` | `{ url_states, snapshots }` | The finite URL states a static build publishes and their snapshots; see [URL snapshots](../../web/REFERENCE.md#url-snapshots). |
 | `web_host` | `patterns` or `exact-path` | Whether the host that serves the build routes by pattern (`patterns`, default) or only by exact path (`exact-path`). A single client shell needs `patterns`. |
-| `web_routes` | object | `client_shell` publishes one document for all client routes. For another site on this origin, list non-root prefixes in `external_paths` and individual paths in `external_exact`. Matching root-relative links use browser navigation and stay out of static publication. See [paths another site serves](#paths-another-site-serves). With `reserved_literals`, an earlier literal path reserves that URL. Two capture patterns can overlap if all literals in the table use only ASCII letters, digits, `-`, `.`, `_` or `~`. At the first literal opposite a capture, the earlier row must hold the literal. It owns every shared URL, including in tabs. This option excludes typed parameters and redirects. Static pages require disjoint capture patterns. `preserve_query_order` keeps query keys in order. `numbered_queries` lists keys that also accept a suffix such as `-1`. |
+| `web_routes` | object | `client_shell` publishes one document for all client routes. In a web app with one stack, set `transition` to `"slide"` to [slide between visits](../../web/REFERENCE.md#slide-between-pages-in-one-document). For another site on this origin, list non-root prefixes in `external_paths` and individual paths in `external_exact`. Matching root-relative links use browser navigation and stay out of static publication. See [paths another site serves](#paths-another-site-serves). With `reserved_literals`, an earlier literal path reserves that URL. Two capture patterns can overlap if all literals in the table use only ASCII letters, digits, `-`, `.`, `_` or `~`. At the first literal opposite a capture, the earlier row must hold the literal. It owns every shared URL, including in tabs. This option excludes typed parameters and redirects. Static pages require disjoint capture patterns. `preserve_query_order` keeps query keys in order. `numbered_queries` lists keys that also accept a suffix such as `-1`. |
 | `web_entries` | list of paths | Paths to pre-render beyond `/`. |
 | `web_closure_limit` | integer from 1 to 4096 | The most URLs the build pre-renders as cold documents. Default: 512. |
 | `web_drawers` | object | Canvas 2D drawers by name, each `{ wasm, memory_pages }`: a WebAssembly file inside the app and its fixed memory, 1 to 65536 pages. |

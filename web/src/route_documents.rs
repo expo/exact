@@ -78,6 +78,96 @@ macro_rules! worker_inputs {
 }
 pub(crate) use worker_inputs;
 
+pub(crate) struct Sheets {
+    pub(crate) root_css: String,
+    layout_css: String,
+    mode_css: String,
+    scheme: Option<&'static str>,
+}
+
+pub(crate) fn sheets(
+    plan: &plan::Plan,
+    census: &mut census::Census,
+    page: &projection::Page,
+    fonts: &str,
+    pointer_local_insets: u32,
+    control_paired_paint: bool,
+    file: Option<&str>,
+) -> Sheets {
+    let root_css = if page.root_height {
+        projection::styles::ROOT_CHAIN
+    } else {
+        pick(routes::joined(plan), "html,body{height:100%}")
+    };
+    let paint_scheme =
+        page.paired_paint || control_paired_paint || census.edit_scheme != "light dark";
+    if let Some(file) = file.filter(|_| paint_scheme && census.edit_scripts.is_some()) {
+        census.paired_documents.insert(file.to_owned());
+    }
+    let scheme = (paint_scheme || !page.grouped_style.is_empty()).then_some(census.edit_scheme);
+    let mode_css = census.mode_css.values().cloned().collect::<String>();
+    if let Some(file) = file.filter(|_| census.edit_scripts.is_some() && !mode_css.is_empty()) {
+        census
+            .edit_mode_css
+            .insert(file.to_owned(), mode_css.clone());
+    }
+    use projection::styles::{html_css, local_insets, HtmlCss};
+    let (pointer, _) = census.pointer.sheets();
+    let mut layout_css =
+        census.layout_defaults.css() + html_css(&mode_css, HtmlCss::StyleElement).as_ref();
+    census.css_sheet.apply_doc(
+        &mut layout_css,
+        page.covered,
+        !page.drag_style.is_empty(),
+        !census.sites.is_empty(),
+        census.paint.is_some(),
+    );
+    plan.facts.replies.style(&mut layout_css);
+    active::events::refresh_style(plan, &mut layout_css);
+    for rule in census.control_paint.values() {
+        layout_css.push_str(html_css(rule, HtmlCss::StyleElement).as_ref());
+    }
+    layout_css.push_str(html_css(pointer, HtmlCss::StyleElement).as_ref());
+    layout_css.push_str(html_css(&page.part_style, HtmlCss::StyleElement).as_ref());
+    let whole = census.embed.is_none() && census.fragment.is_none();
+    let sheets = pick(whole, routes::split::sheet_style(plan));
+    layout_css.push_str(sheets);
+    layout_css.push_str(html_css(&page.animation_style, HtmlCss::StyleElement).as_ref());
+    layout_css.push_str(html_css(&page.grouped_style, HtmlCss::StyleElement).as_ref());
+    layout_css.push_str(html_css(&page.drag_style, HtmlCss::StyleElement).as_ref());
+    let button_scheme =
+        (scheme.is_none() && census.scheme_cookie.is_none()).then_some(census.edit_scheme);
+    page.destructive_ink
+        .append_css(&mut layout_css, button_scheme);
+    let insets = census.local_insets
+        | pointer_local_insets
+        | projection::styles::reads_local_inset(&page.grouped_style);
+    if insets != 0 {
+        let selector = census.fragment.as_ref().map_or(":root", |_| ":scope");
+        local_insets(&mut layout_css, selector, insets, !sheets.is_empty());
+    }
+    let cover = page.covered || census.embed.is_some() && routes::joined(plan);
+    let route_css = if cover && page.split_style.is_empty() {
+        output::covering_css(plan)
+    } else {
+        &page.split_style
+    };
+    let ground = &page.ground.css;
+    let mut root_css = format!("{root_css}{ground}{layout_css}{route_css}{}", fonts);
+    if plan.facts.route_options.slide {
+        root_css.extend(include_str!("route-slide.css").lines());
+    }
+    if let Some(scheme) = scheme {
+        output::append_scheme(&mut root_css, scheme);
+    }
+    Sheets {
+        root_css,
+        layout_css,
+        mode_css,
+        scheme,
+    }
+}
+
 pub(crate) fn project(
     shared: &Shared<'_>,
     plan: &plan::Plan<'_>,
@@ -98,6 +188,9 @@ pub(crate) fn project(
     let mut development_scripts = BTreeMap::<String, Vec<&str>>::new();
     let mut tab_cache = BTreeMap::new();
     let mut list_hint_cache = list_hint::Cache::default();
+    let can_share_url_reader =
+        census.data_regions && static_pages::has_static_pages(plan) && !routes::stateful(plan);
+    let mut last_reader: Option<(String, String)> = None;
     // Parameterized pages share derive values and handler facts by route shape.
     let mut split_facts = std::collections::HashMap::new();
     let mut session_derives = None;
@@ -118,7 +211,11 @@ pub(crate) fn project(
             .cloned()
             .collect::<std::collections::BTreeSet<_>>();
         let starting = timed();
-        let ordinals = shared.tx_split && (pattern_shell || url_inputs::needed(plan));
+        // Only the booted view tells us which live styles are mounted. A style
+        // in an inactive branch can still leave the page adopting rows by key.
+        let ordinals = shared.tx_split && (pattern_shell || url_inputs::needed(plan))
+            || shared.base_live && resource::adopts_by_key(plan, options.development)
+            || control::submit::repeated(plan);
         let runner = plan.boot_document(url, ordinals);
         crate::finish_edit(
             starting,
@@ -126,6 +223,7 @@ pub(crate) fn project(
             || json!({"route":url,"nodes":plan.nodes.len()}),
         );
         let projecting = timed();
+        let mut share_url_reader = false;
         let (mut page, route_proof, route_draws, own_selection, tx_doc) = runner
             .and_then(|mut runner| {
                 if !readers.is_empty() {
@@ -200,13 +298,15 @@ pub(crate) fn project(
                 } else {
                     all_tabs
                 };
-                census.authored_tab_keys.clone_from(&tabs.authored);
-                // Sibling templates share the first installed listener.
-                let script = if shared.tx_split {
-                    tabs.script.and(all_tabs.script)
+                // Sibling templates share the first installed listener. A template can install it
+                // after this document has loaded.
+                let shared_script = if shared.tx_split && activates {
+                    all_tabs.script
                 } else {
                     tabs.script
                 };
+                let script = tabs.script.and(shared_script);
+                census.authored_tab_keys = tabs.marks(shared_script);
                 if let Some(script) = script {
                     out.tabs_by_document.insert(file.clone(), script);
                 }
@@ -282,11 +382,15 @@ pub(crate) fn project(
                         .get_or_insert_with(|| region_tx::constant_derives(plan, &runner))
                         .clone();
                 }
+                // A shared reader cannot rely on a document's class names.
+                // Emit inline styles in both the initial markup and its patches.
+                share_url_reader = can_share_url_reader && live_page;
+                let classes = census.css_sheet.enabled;
+                census.css_sheet.enabled &= !share_url_reader;
                 let mut page = projection::project_plan(
                     projection_plan,
                     &runner,
-                    map,
-                    app,
+                    Some((map, app)),
                     shared.routes,
                     census,
                     (
@@ -295,6 +399,7 @@ pub(crate) fn project(
                             && (shared.development_view || activates && snapshot.is_none()),
                     ),
                 )?;
+                census.css_sheet.enabled = classes;
                 if census.shared_region_url && pattern_shell && page.activation_view.is_some() {
                     page.region_draft = Some(
                         regions::Draft::settled(plan, &runner).map_err(projection::unsupported)?,
@@ -350,21 +455,6 @@ pub(crate) fn project(
         if let Some(status) = page.head.status {
             out.statuses.insert(file.clone(), status);
         }
-        let root_css = if page.root_height {
-            projection::styles::ROOT_CHAIN
-        } else {
-            pick(routes::joined(plan), "html,body{height:100%}")
-        };
-        let paint_scheme =
-            page.paired_paint || shared.control_paired_paint || census.edit_scheme != "light dark";
-        if paint_scheme && census.edit_scripts.is_some() {
-            census.paired_documents.insert(file.clone());
-        }
-        let scheme = (paint_scheme || !page.grouped_style.is_empty()).then_some(census.edit_scheme);
-        let mode_css = census.mode_css.values().cloned().collect::<String>();
-        if census.edit_scripts.is_some() && !mode_css.is_empty() {
-            census.edit_mode_css.insert(file.clone(), mode_css.clone());
-        }
         let viewport = if page.viewport_activation {
             resource::sources::paint_guard(
                 census.fragment.is_none(),
@@ -387,57 +477,28 @@ pub(crate) fn project(
                     &viewport,
                     viewport_meta,
                     &page.request_head.html,
+                    &page.ground.script,
                     &page.shape_data,
                     page.edit_activation.as_deref().unwrap_or(&page.activation),
                 ],
                 out.tabs_by_document.get(file).copied(),
             );
         }
-        use projection::styles::{html_css, local_insets, HtmlCss};
-        let (pointer, sizes) = census.pointer.sheets();
-        let mut layout_css =
-            census.layout_defaults.css() + html_css(&mode_css, HtmlCss::StyleElement).as_ref();
-        census.css_sheet.apply_doc(
-            &mut layout_css,
-            page.covered,
-            !page.drag_style.is_empty(),
-            !census.sites.is_empty(),
-            census.paint.is_some(),
+        let Sheets {
+            root_css,
+            layout_css,
+            mode_css,
+            scheme,
+        } = sheets(
+            plan,
+            census,
+            &page,
+            shared.fonts,
+            shared.pointer_local_insets,
+            shared.control_paired_paint,
+            Some(file),
         );
-        plan.facts.replies.style(&mut layout_css);
-        active::events::refresh_style(plan, &mut layout_css);
-        for rule in census.control_paint.values() {
-            layout_css.push_str(html_css(rule, HtmlCss::StyleElement).as_ref());
-        }
-        layout_css.push_str(html_css(pointer, HtmlCss::StyleElement).as_ref());
-        layout_css.push_str(html_css(&page.part_style, HtmlCss::StyleElement).as_ref());
-        let whole = census.embed.is_none() && census.fragment.is_none();
-        let sheets = pick(whole, routes::split::sheet_style(plan));
-        layout_css.push_str(sheets);
-        layout_css.push_str(html_css(&page.animation_style, HtmlCss::StyleElement).as_ref());
-        layout_css.push_str(html_css(&page.grouped_style, HtmlCss::StyleElement).as_ref());
-        layout_css.push_str(html_css(&page.drag_style, HtmlCss::StyleElement).as_ref());
-        let button_scheme =
-            (scheme.is_none() && census.scheme_cookie.is_none()).then_some(census.edit_scheme);
-        page.destructive_ink
-            .append_css(&mut layout_css, button_scheme);
-        let insets = census.local_insets
-            | shared.pointer_local_insets
-            | projection::styles::reads_local_inset(&page.grouped_style);
-        if insets != 0 {
-            let selector = options.fragment.as_ref().map_or(":root", |_| ":scope");
-            local_insets(&mut layout_css, selector, insets, !sheets.is_empty());
-        }
-        let cover = page.covered || census.embed.is_some() && routes::joined(plan);
-        let route_css = if cover && page.split_style.is_empty() {
-            output::covering_css(plan)
-        } else {
-            &page.split_style
-        };
-        let mut root_css = format!("{root_css}{layout_css}{route_css}{}", shared.fonts);
-        if let Some(scheme) = scheme {
-            output::append_scheme(&mut root_css, scheme);
-        }
+        let (_, sizes) = census.pointer.sheets();
         let editable_sheet = census.edit_scripts.is_some() && options.fragment.is_none();
         if editable_sheet {
             census.edit_sheets.insert(file.clone(), root_css.clone());
@@ -459,6 +520,24 @@ pub(crate) fn project(
         }
         if !viewport.is_empty() {
             page.html.insert_str(0, &viewport);
+        }
+        // A live URL read includes the entire slug list. Share it before retaining
+        // the documents so neither memory nor published bytes grow quadratically.
+        if share_url_reader && !page.activation.is_empty() {
+            if last_reader
+                .as_ref()
+                .is_none_or(|(js, _)| js != &page.activation)
+            {
+                last_reader = output::session_asset(&page.activation).map(|(path, tag, script)| {
+                    out.files.entry(path).or_insert_with(|| script.to_vec());
+                    (page.activation.clone(), tag)
+                });
+            }
+            if let Some((_, tag)) = &last_reader {
+                page.html.truncate(page.html.len() - page.activation.len());
+                page.html.push_str(tag);
+                page.activation.clone_from(tag);
+            }
         }
         let html = if let Some(embed) = &census.embed {
             embed_build::bundle_module(plan, &page, &root_css, embed, census.app_id.as_deref())
@@ -520,6 +599,7 @@ pub(crate) fn project(
                     regions::Document {
                         cold: page.cold,
                         rebind_controls: page.rebind_controls,
+                        stamp_keys: page.stamp_keys,
                         activation: html.len() - page.activation.len()..html.len(),
                         shape_bytes: if shared.literal_regions {
                             page.shape_data.len()

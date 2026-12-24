@@ -106,9 +106,9 @@ const WCAG_AA_COLORS = { [THEMES.light]: { '#e36209': '#953800', '#d73a49': '#cf
 const contractGrammar = JSON.parse(readFileSync(join(SITE, 'constants/exact-contract.tmLanguage.json'), 'utf8'));
 const highlighter = await createHighlighter({
   themes: [THEMES.light, THEMES.dark],
-  langs: ['ts', 'js', 'json', 'rust', 'swift', 'shellscript', { ...contractGrammar, name: 'contract', aliases: ['contract-test', 'forma'] }],
+  langs: ['ts', 'tsx', 'js', 'json', 'rust', 'swift', 'shellscript', { ...contractGrammar, name: 'contract', aliases: ['contract-test', 'forma'] }],
 });
-const LANG: Record<string, string> = { sh: 'shellscript', bash: 'shellscript', shell: 'shellscript', ts: 'ts', js: 'js', json: 'json', rust: 'rust', swift: 'swift', contract: 'contract', 'contract-test': 'contract', forma: 'contract' };
+const LANG: Record<string, string> = { sh: 'shellscript', bash: 'shellscript', shell: 'shellscript', ts: 'ts', tsx: 'tsx', js: 'js', json: 'json', rust: 'rust', swift: 'swift', contract: 'contract', 'contract-test': 'contract', forma: 'contract' };
 const TERMINAL = new Set(['sh', 'bash', 'shell', 'console']);
 
 function localImage(input: VersionInput, from: string, href: string) {
@@ -781,7 +781,18 @@ for (const built of builtVersions) {
     }
     const markdownPath = page.path === '/' ? '/index.md' : `${page.path}.md`;
     const markdownUrl = ORIGIN ? ORIGIN + markdownPath : GITHUB_DOCS + page.repoSource;
-    const markdown = pageMarkdown(page.tokens, raw => rewriteMarkdown(raw, page.source), page.part ? page.title : undefined);
+    let markdown = pageMarkdown(page.tokens, raw => rewriteMarkdown(raw, page.source), page.part ? page.title : undefined);
+    let bodyHtml: string;
+    if (page.path === '/' && page.source === 'site/pages/root.md') {
+      const { benchmarkHtml, benchmarkMarkdown } = await import('./benchmarks.ts');
+      markdown += `\n\n${benchmarkMarkdown}`;
+      // The landing component renders the introduction and the trial prompt.
+      const start = blocks.findIndex(b => b.kind === 'heading' && b.href === 'design-principles');
+      if (start < 0) throw new Error('Expected the design principles in pages/root.md');
+      bodyHtml = `<section class="principles">${renderBlocksHtml(blocks.slice(start), page.path)}</section>${benchmarkHtml}`;
+    } else {
+      bodyHtml = renderBlocksHtml(blocks, page.path);
+    }
     const body = `${markdown}\n${page.route === 'docs' ? homeMarkdown() : ''}`;
     writeFileSync(join(MARKDOWN, `${page.route}.md`), body);
     if (!page.hidden) {
@@ -803,7 +814,7 @@ for (const built of builtVersions) {
     // The gallery has a document but no entry in the public page index.
     const bodyFile = join(OUT, 'bodies', posix.resolve('/', page.path), 'index.html');
     mkdirSync(dirname(bodyFile), { recursive: true });
-    writeFileSync(bodyFile, renderBlocksHtml(blocks as Block[], page.path));
+    writeFileSync(bodyFile, bodyHtml);
     const data = {
       slug: page.route,
       version: page.version,

@@ -262,17 +262,17 @@ mod dialog_tests {
     #[test]
     fn sheet_footer_follows_the_canvas_and_releases_its_height_on_close() {
         let bytes = compile_plan(
-            r#"component App:
+            r##"component App:
   view:
     column(height="100%", testId="page"):
       button("Open", commandfor="sheet", command="show-modal", testId="open")
-      dialog(id="sheet", width="100%", height="100%", navigationDetent="95%", navigationGrabber="hidden"):
+      dialog(id="sheet", background-color="#203040", width="100%", height="100%", navigationDetent="95%", navigationGrabber="hidden"):
         column(height="100%", width="100%"):
           text("Fixed header", padding=16)
           scroll(flex=1, min-height=0, overflow-y="auto", testId="list"):
             column(height=1400)
           button("Close footer", commandfor="sheet", command="close", height=60, testId="close")
-"#,
+"##,
         );
         let mut session = Session::boot(
             &bytes,
@@ -297,6 +297,7 @@ mod dialog_tests {
             pump_all(&mut session, &mut scene);
             let [_, top, _, h] = scene.nodes[&close].frame;
             let [_, y, _, visible] = scene.nodes[&list].frame;
+            assert_eq!(scene.nodes[&sheet].background, 0xff203040);
             assert_eq!(top + h, height);
             assert_eq!(h, 60.);
             assert_eq!(y + visible, top);
@@ -1373,12 +1374,14 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     #[cfg(unix)]
     {
         let start = build_sh.find("jni_map_file=").unwrap();
-        let (select, _) = build_sh[start..].split_once("\n{\n").unwrap();
+        let (select, _) = build_sh[start..].split_once("\nif ! cmp").unwrap();
+        let stage = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
         for (dialogs, name) in [("0", "jni.map"), ("1", "jni-dialogs.map")] {
             let result = std::process::Command::new("/bin/sh")
                 .args(["-ec", &format!("{select}\necho \"$jni_map_file\"")])
                 .env_clear()
                 .env("storage", "maps")
+                .env("stage", stage)
                 .env("has_dialogs", dialogs)
                 .output()
                 .unwrap();
@@ -1387,6 +1390,9 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
                 String::from_utf8(result.stdout).unwrap(),
                 format!("maps/{name}\n")
             );
+            let map = std::fs::read_to_string(stage.join("jni.map")).unwrap();
+            assert!(map.contains("Java_exact_android_Native_*;"));
+            assert_eq!(map.contains("DialogNative_*;"), dialogs == "1", "{map}");
         }
     }
     assert!(build_sh.contains("ExactDialogHostStub.kt"));
@@ -1448,6 +1454,9 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
         rec_pos < insets_pos,
         "presentSheet must initialize record before setOnApplyWindowInsetsListener"
     );
+    let (_, modal) = sheet_fn.split_once("return@let").unwrap();
+    assert!(modal.contains("configureSheet(Build.VERSION.SDK_INT)"));
+    assert!(modal.contains("applyEdgeToEdge(Color.TRANSPARENT)"));
     assert!(scene_kt.contains("FLAG_DIALOG_ROOT"));
     assert!(scene_kt.contains("gesturesVersion"));
     assert!(canvas_kt.contains("renderRootOverride"));

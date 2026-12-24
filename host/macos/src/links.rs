@@ -98,8 +98,14 @@ func workerTextFrame(
     }
     updates::emit(&mut swift, delivery, ibex, framed);
     if delivery && selected.archive_plan.mac_table {
+        writeln!(
+            swift,
+            "private let macTableActivation = {}\nprivate let macTableTypeSelect = {}",
+            selected.workspace_activation, selected.archive_plan.mac_type_select
+        )
+        .unwrap();
         header.push_str(
-            "bool exact_mac_table_matches(const uint8_t *, size_t, const uint8_t *, size_t);\n",
+            "bool exact_mac_table_matches(const uint8_t *, size_t, const uint8_t *, size_t, bool, bool);\n",
         );
         swift.push_str(r#"
 func deliverySessionRefusal(_ plan: Data) -> String? {
@@ -108,9 +114,12 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
   else { return "Missing workspace settings" }
   var ids = ([options.rows] + macTableIDs).joined(separator: "\0")
   let matches = withDecodedPlanBytes(plan) { bytes in
-    ids.withUTF8 { exact_mac_table_matches(bytes.baseAddress, bytes.count, $0.baseAddress, $0.count) }
+    ids.withUTF8 {
+      exact_mac_table_matches(bytes.baseAddress, bytes.count, $0.baseAddress, $0.count,
+                              macTableActivation, macTableTypeSelect)
+    }
   }
-  return matches == true ? nil : "The update must match the installed workspace table columns"
+  return matches == true ? nil : "The update must match the installed workspace table columns and row actions"
 }
 "#);
     }
@@ -150,15 +159,27 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         );
         swift.push_str(include_str!("../swift/MarkdownImages.swift"));
         swift.push_str(include_str!("../swift/MarkdownPaste.swift"));
-        swift.push_str("typealias MacAreaView = MacMarkdownArea\n");
     } else {
-        swift_sources!(swift; selected.field => ["typealias MacAreaView = SceneTextAreaView\n"]);
         swift.push_str(
             "@inline(__always) func macMarkdownCommand(_ key: String) -> String? { nil }\n\
-             @inline(__always) func macEditsMarkdown(_ editor: NSTextView?) -> Bool { false }\n",
+             @inline(__always) func macEditsMarkdown(_ editor: NSTextView?) -> Bool { false }\n\
+             @inline(__always) func macMarkdownText(_: NSTextView, _: NSPasteboard) -> String? { nil }\n",
         );
     }
     if selected.field {
+        let area = if selected.markdown_editor {
+            "MacMarkdownArea"
+        } else {
+            "SceneTextAreaView"
+        };
+        if selected.archive_plan.mac_paste {
+            swift.push_str(&format!("typealias MacPasteBase = {area}\n"));
+            swift.push_str(include_str!("../swift/FieldPaste.swift"));
+        } else {
+            swift.push_str(&format!(
+                "typealias MacAreaView = {area}\ntypealias MacLineCell = SceneTextFieldCell\n"
+            ));
+        }
         swift_sources!(header; selected.worker_engine => ["bool exact_worker_field_settled(void *, uint32_t, uint32_t);\n"]);
         swift_sources!(swift; selected.worker_engine => [r#"@MainActor func macFieldSettled(_ host: SessionView, _ node: ExactSceneNode) -> Bool {
   guard let session = host.session else { return false }
@@ -334,8 +355,8 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
                 ", acceptRun: kind == EXACT_GEOMETRY_RESIZE || kind == EXACT_GEOMETRY_INTERSECT",
             );
             swift.push_str(&format!(
-                r#"func postAppNativeEventWithRequest(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ request: UInt64, _ value: String, _ snapshot: Snapshot) -> Bool {{
-  postShownInput(session, target, snapshot{accept}) {{ t, authority, queued in
+                r#"func postAppNativeEventWithRequest(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ request: UInt64, _ value: String, _ snapshot: Snapshot, requireRun: Bool = false) -> Bool {{
+  postShownInput(session, target, snapshot, requireRun: requireRun{accept}) {{ t, authority, queued in
     Array(value.utf8).withUnsafeBufferPointer {{
       exact_session_native(session, &t, authority, kind, request, $0.baseAddress, $0.count, &queued)
     }}
@@ -441,7 +462,31 @@ func closeAppTransport(_ host: SessionView) {{
     let observer = if selected.archive_plan.wall_clock {
         link_wall_clock(header, swift, selected.worker_engine, selected.origin);
         swift.push_str(include_str!("../swift/WallClock.swift"));
-        "observeWallClock(host)"
+        // The language list and regional settings can have different first choices.
+        if selected.archive_plan.localized {
+            swift.push_str(
+                r#"@_cdecl("exact_mac_locale")
+public func exactMacLocale(
+  _ language: UnsafeMutablePointer<CChar>, _ format: UnsafeMutablePointer<CChar>, _ size: Int
+) -> Bool {
+  let current = Locale.current
+  var components = Locale.Components(locale: current)
+  if current.hourCycle != Locale(identifier: current.identifier).hourCycle {
+    components.hourCycle = current.hourCycle
+  }
+  let tag = Locale.preferredLanguages.first ?? current.identifier(.bcp47)
+  let regional = Locale(components: components).identifier(.bcp47)
+  return strlcpy(language, tag, size) < size && strlcpy(format, regional, size) < size
+}
+"#,
+            );
+            r#"observeWallClock(host)
+  NotificationCenter.default.addObserver(
+    host, selector: #selector(SessionView.wallClockChanged(_:)),
+    name: NSLocale.currentLocaleDidChangeNotification, object: nil)"#
+        } else {
+            "observeWallClock(host)"
+        }
     } else {
         ""
     };
@@ -659,7 +704,8 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
 "#;
     swift_sources! { swift;
         selected.field => [
-            r#"final class SceneTextFieldCell: NSTextFieldCell, MacInsetCell {
+            optional(!selected.archive_plan.mac_paste, "final "),
+            r#"class SceneTextFieldCell: NSTextFieldCell, MacInsetCell {
   // The first keystroke can precede controlTextDidBeginEditing.
   override func setUpFieldEditorAttributes(_ textObj: NSText) -> NSText {
     let editor = super.setUpFieldEditorAttributes(textObj)
@@ -754,7 +800,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
   draft.changeOnly = policy && node.flags & SceneFlag.fieldInput == 0
   let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
   let font = fonts.textFont(host, snapshot, id, ts, ts.map(snapshotTextStyleExtra))
-  let dark = view.superview != nil ? macViewIsDark(view) : host.isDarkAppearance
+  let dark = macAppearanceScope(view).map(macAppearanceIsDark) ?? host.isDarkAppearance
   let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
   let color = ink.map { packedNSColor(dark ? $0.dark : $0.light) } ?? .labelColor
   let hints = snapshotFieldHints(snapshot, id)
@@ -790,7 +836,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     if macFieldSettled(host, node) { area.applyControlledValue(snapshot.text(id)) }
     if area.alignment != alignment { area.alignment = alignment }
     areaScroll.writingSettings = MacWritingSettings(hints)
-    area.applyPlaceholder(hints?.placeholder ?? "", colour: phColor)
+    area.applyPlaceholder(hints?.placeholder ?? "", colour: phColor, dark: dark)
 "#,
         optional(selected.growing_textarea, "    if hints?.contentSizing == 1 { area.applyGrowingEditor(ts) }\n"),
         r#"  }

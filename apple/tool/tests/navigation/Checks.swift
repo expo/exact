@@ -461,8 +461,8 @@ final class NavigationChecks {
       headingInset(h)
       return
     }
-    if argument("--nested-sheet") != nil {
-      nestedSheet(h)
+    if let mode = argument("--nested-sheet") {
+      mode == "picker" ? sheetPicker(h) : nestedSheet(h)
       return
     }
     if let sample = argument("--scroll-inset-limit") {
@@ -480,6 +480,7 @@ final class NavigationChecks {
       emptyFirstScroll(h)
       return
     }
+    if let mode = argument("--segments") { return searchSwitch(h, mode) }
     if argument("--late-navigation-scroll") != nil {
       lateScroll(h)
       return

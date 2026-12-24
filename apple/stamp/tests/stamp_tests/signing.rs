@@ -34,6 +34,22 @@ component App:
 "#,
     )
     .unwrap();
+    let path = app.path().join("app.json");
+    let original = fs::read(&path).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    for (modes, supported) in [
+        (serde_json::json!(["audio", "voip"]), false),
+        (serde_json::json!(["audio"]), true),
+    ] {
+        manifest["host"]["ios"]["backgroundModes"] = modes;
+        fs::write(&path, manifest.to_string()).unwrap();
+        for sdk in [SdkTarget::Simulator, SdkTarget::Device] {
+            let plan = classify_template(app.path(), sdk, &HostPackManifest::default_for(sdk));
+            assert!(!plan.stampable);
+            assert_eq!(plan.module_link, supported, "{plan:?}");
+        }
+    }
+    fs::write(&path, original).unwrap();
     build_host_pack(pack.path(), SdkTarget::Device, COMMIT_A, "core");
     let req = StampRequest {
         app_dir: app.path(),
@@ -286,6 +302,23 @@ fn replace_host(req: &StampRequest<'_>, m: &mut HostPackManifest, bytes: &[u8]) 
         serde_json::to_vec(m).unwrap(),
     )
     .unwrap();
+}
+
+#[test]
+fn seeded_device_vector_reader_gets_a_record_count_even_for_hello() {
+    with_template(SdkTarget::Device, |req, mut manifest| {
+        manifest.hosts[0].svg_vectors = true;
+        fs::write(
+            req.host_pack_dir.join(HOST_MANIFEST_REL_PATH),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        let hello = stamp(req, |_| {}).unwrap();
+        assert_eq!(
+            fs::read(hello.bundle_path.join("vectors.bin")).unwrap(),
+            0u32.to_le_bytes()
+        );
+    });
 }
 
 #[test]

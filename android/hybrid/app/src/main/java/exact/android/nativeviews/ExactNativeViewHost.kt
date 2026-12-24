@@ -3,7 +3,6 @@ package exact.android
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Rect
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -79,7 +78,6 @@ internal class ExactNativeViewHost private constructor(
     private val lastVisibleOrder = ArrayList<Int>(4)
     private val occlusionCache = OcclusionSyncCache()
     private val punchClipScratch = BackdropClipOutScratch()
-    private val canvasScreenLoc = IntArray(2)
     private var destroyed = false
     private var hardwareLayerAcquired = false
     private var syncDeferredWhileDeferring = false
@@ -111,7 +109,6 @@ internal class ExactNativeViewHost private constructor(
         canvasView.nativeViewPreLayerPunch = ::punchNativeViewDescendants
         canvasView.nativeViewPunchClipOut = ::applyCanvasPunchClipOut
         canvasView.hasVisibleNativeViewAt = ::hasVisibleNativeViewAt
-        canvasView.setOnGenericMotionListener { _, ev -> canvasView.handleNativeGenericMotion(ev) }
         try {
             val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
             accessibilityManager = am
@@ -647,7 +644,6 @@ internal class ExactNativeViewHost private constructor(
             canvasView.nativeViewPreLayerPunch = null
             canvasView.nativeViewPunchClipOut = null
             canvasView.hasVisibleNativeViewAt = null
-            canvasView.setOnGenericMotionListener(null)
             accessibilityManager?.removeAccessibilityStateChangeListener(accessibilityStateListener)
         } catch (t: Throwable) {
             android.util.Log.w("Exact", formatNativeViewErrorLog("host", "destroy", t))
@@ -661,17 +657,6 @@ internal class ExactNativeViewHost private constructor(
             if (ownsModule) {
                 shared.close()
             }
-        }
-    }
-
-    private fun forwardTouchInCanvasCoords(ev: MotionEvent): Boolean {
-        canvasView.getLocationOnScreen(canvasScreenLoc)
-        val mapped = MotionEvent.obtain(ev)
-        return try {
-            mapped.setLocation(ev.rawX - canvasScreenLoc[0], ev.rawY - canvasScreenLoc[1])
-            canvasView.dispatchNativeViewHandoffTouch(mapped)
-        } finally {
-            mapped.recycle()
         }
     }
 
@@ -690,8 +675,9 @@ internal class ExactNativeViewHost private constructor(
             clipChildren = true
             clipToPadding = false
             bgColor = node.bgColor
-            ancestorScrollAxes = { scrollableAncestorAxes(scene, id, canvasView.renderRootOverride) }
-            forwardTouchToCanvas = ::forwardTouchInCanvasCoords
+            val route = NativeHandoff(scene, canvasView, id)
+            handoff = route
+            forwardTouchToCanvas = route::forward
         }
         val binding = NativeBinding(nodeId = id, container = container, generation = node.generation).apply {
             this.isHidden = startHidden

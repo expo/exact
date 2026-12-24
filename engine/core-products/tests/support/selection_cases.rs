@@ -5,6 +5,20 @@ use std::{fs, path::Path};
 // The first source includes the fragment, the second omits or replaces it.
 pub const UIKIT: &[(&str, &str, &str, &str)] = &[
     (
+        "tested-size",
+        r#"component App:
+  state size = "space.sm"
+  action grow:
+    size = "44px"
+  view:
+    column:
+      button "Grow" press=grow testId="go"
+      text "A" testId="letter" font-size=15 height=(size == "space.sm" ? "20px" : size)
+"#,
+        r#"(size == "space.sm" ? "20px" : size)"#,
+        "20",
+    ),
+    (
         "selection-group",
         r#"component App:
   state active = true
@@ -24,24 +38,46 @@ pub const UIKIT: &[(&str, &str, &str, &str)] = &[
         "",
     ),
     (
+        "blur-identical",
+        r#"component App:
+  state ok = true
+  state query = ""
+  derive effect = ok ? "blur(2px)" : "blur(2px)"
+  view:
+    column:
+      let empty = query == ""
+      text "Lake" filter=effect
+      text "Peak" filter=(empty ? "none" : "none")
+"#,
+        "blur(2px)",
+        "none",
+    ),
+    (
         "blur-query",
         r#"component App:
   state query = " "
   state shown = true
-  derive effect = query.trim().isEmpty() ? "blur(4px)" : "none"
+  state names: string[2] = ["Lake", "Peak"]
+  derive prefix = names.slice(0, 0)
+  derive rows = prefix.concat(names)
+  derive live = query
+  action swap:
+    names = ["Peak", "Lake"]
   action change:
     query = query == " " ? "Lake" : " "
   action toggle:
     shown = !shown
   view:
     column:
+      let effect = query.trim().isEmpty() ? "blur(4px)" : "none"
+      button "Swap" press=swap testId="swap"
       button "Change" press=change testId="change"
       button "Toggle" press=toggle testId="toggle"
       if shown:
-        for name in ["Lake", "Peak"] key=name:
-          text name testId=name filter=(name == "Lake" ? effect : "none")
+        for name, i in rows key=name:
+          text name testId=name filter=(i == 0 ? effect : "none")
         Panel(label="Fixed", query=" ")
-        Panel(label="Live", query=query)
+        Panel(label="Live", query=live)
 component Panel(label: string, query: string):
   derive effect = query.trim().isEmpty() ? "none" : "blur(3px)"
   view:
@@ -88,6 +124,38 @@ component Panel(label: string, query: string):
 ];
 
 pub const CASES: &[(&str, &str, &str, &str)] = &[
+    (
+        "web-size",
+        r#"type Page = {
+  platform: string,
+}
+component App:
+  state n = 20
+  resource page = exactPage() as shape Page
+  action grow:
+    n = 44
+  view:
+    column:
+      button "Grow" press=grow testId="go"
+      text "A" testId="letter" font-size=15 height=(page.platform == "web" ? "calc(env(viewport-segment-width 1 0, 17px) + 1px)" : `${n}px`)
+"#,
+        r#""calc(env(viewport-segment-width 1 0, 17px) + 1px)""#,
+        r#""24px""#,
+    ),
+    (
+        "called-size",
+        r#"component App:
+  state name = "Al"
+  action rename:
+    name = name == "Al" ? "Alexandria" : "Al"
+  view:
+    column:
+      button "Rename" press=rename testId="go"
+      text name testId="letter" font-size=(name.length > 8 ? "min(1rem, 15px)" : "min(2rem, 30px)") line-height=(name.length > 8 ? "min(2rem, 20px)" : "min(3rem, 44px)")
+"#,
+        "name.length > 8",
+        r#"name == "Alexandria""#,
+    ),
     (
         "outline",
         r#"component App:
@@ -205,10 +273,11 @@ component App:
       button "Switch" testId="switch" press=switchPane
       button "Shift" testId="shift" press=shift
       if seen:
-        view testId="notice" position="absolute" top=(pane ? tablet(gap) : phone(gap)) left=`calc(env(safe-area-inset-left) - ${gap}px)` width=48 height=44
+        view testId="notice" position="absolute" top=(pane ? tablet(gap) : phone(gap)) left=`calc(env(safe-area-inset-left) - ${gap}px)` width=`calc(50% - 8px - ${gap}px)` height=`calc(0% - 4px + ${gap}px)`
+        view testId="end" position="absolute" right=(pane ? `calc(50% - ${gap}px)` : `min(${gap}px, 8px)`) bottom=`calc(10.3px + ${gap}px)` width=`calc(-4px + ${gap}px)` height=10
 "#,
-        "${gap}",
-        "10",
+        "(pane ? tablet(gap) : phone(gap))",
+        "16",
     ),
     (
         "route-colour",

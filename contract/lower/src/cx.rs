@@ -31,6 +31,10 @@ pub enum StopMode {
 /// Optional controls passed into a lowering run (`LLP 1243.003` D1).
 #[derive(Clone, Default)]
 pub struct LowerOptions {
+    /// True only for an explicit Android publication or check.
+    pub android_target: bool,
+    /// Admit web-only handlers during a web build or language check.
+    pub web_target: bool,
     /// Recheck named paths after expansion for opted-in web tables.
     pub reserve_literals: bool,
     /// Declared package views for this compilation, keyed by tag.
@@ -68,6 +72,8 @@ pub struct LowerCapture {
     pub framing_census: Option<crate::FramingCensus>,
     /// Files and targets consulted by this run, when requested.
     pub reads: Option<LowerReads>,
+    /// The task of each `timer_delays` row of the plan, in order.
+    pub delays: Vec<contract_syntax::Task>,
 }
 
 /// Inputs read during lowering, after source and manifest loading.
@@ -128,6 +134,8 @@ impl LowerReads {
 /// Per-compilation design/theme/icon/view state threaded explicitly through lowering and checks.
 #[derive(Default)]
 pub(crate) struct LowerCx {
+    pub android_target: bool,
+    pub web_target: bool,
     pub scene_names: bool,
     pub reserve_literals: bool,
     pub style_cache: std::cell::RefCell<StyleValidationCache>,
@@ -185,12 +193,16 @@ pub(crate) struct LowerCx {
     pub capture_framing_census: bool,
     /// Collected opt-in framing admission census, populated only when requested.
     pub framing_census: Option<crate::FramingCensus>,
+    /// [`LowerCapture::delays`].
+    pub delays: Vec<contract_syntax::Task>,
 }
 
 impl LowerCx {
     /// Build a fresh compilation context from `options`.
     pub(crate) fn from_options(options: LowerOptions) -> Self {
         Self {
+            android_target: options.android_target,
+            web_target: options.web_target,
             reserve_literals: options.reserve_literals,
             icon_paths: options.observe_icon_paths.then(Vec::new),
             reads: options.record_reads.then(LowerReads::default),
@@ -232,6 +244,7 @@ impl LowerCx {
             left: std::mem::take(&mut self.left),
             design_scan: self.design_scan.take(),
             framing_census: self.framing_census.take(),
+            delays: std::mem::take(&mut self.delays),
         }
     }
 }

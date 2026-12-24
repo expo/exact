@@ -135,6 +135,64 @@ fn notebook_admits_its_origin_envelope_for_apple_selection() {
     );
 }
 
+fn health_app(name: &str, source: &str, mut manifest: serde_json::Value) -> App {
+    let app = App::new(name, source);
+    if manifest["app"].is_null() {
+        manifest["app"] = serde_json::json!({"id":"org.exact.health","name":"Health"});
+    }
+    manifest["host"] = serde_json::json!({"ios":{"minimumOS":"18.0"}});
+    manifest["frame_health"] = serde_json::json!({"mode":"core"});
+    fs::write(app.0.join("app.json"), manifest.to_string()).unwrap();
+    app
+}
+
+#[test]
+fn frame_health_refuses_shared_and_reference_hosts_before_compiling() {
+    let app = health_app(
+        "shared-health",
+        "component App:\n  view:\n    text \"Hello\"\n",
+        serde_json::json!({}),
+    );
+    for (action, reference) in [
+        (BuildAction::Link, true),
+        (BuildAction::LinkOwn(core_product::Own::DynamicCore), false),
+        (BuildAction::ModuleHost(&app.0), false),
+    ] {
+        let err = Options {
+            reference,
+            ..OPTIONS
+        }
+        .link_standalone("shared-health", &app.source(), action)
+        .unwrap_err();
+        assert!(err.to_string().contains("frame_health"), "{err}");
+    }
+}
+
+#[test]
+fn frame_health_requires_the_app_window_delegate() {
+    let fixture = root().join("contract/tests/fixtures/account");
+    let account = fs::read_to_string(fixture.join("app.contract")).unwrap();
+    let manifest = serde_json::from_slice(&fs::read(fixture.join("app.json")).unwrap()).unwrap();
+    for app in [
+        health_app("local-health", ORIGIN, serde_json::json!({})),
+        health_app("account-health", &account, manifest),
+    ] {
+        let result = origin::compile_for_build(
+            None,
+            &app.source(),
+            origin::Target::Standalone(&app.0, false),
+            true,
+            |errors| contract::format_compile_errors(&errors).into(),
+        );
+        let err = result.err().expect("collection admitted frame_health");
+        let message = err.to_string();
+        assert!(
+            message.contains("frame_health") && message.contains("off"),
+            "{message}"
+        );
+    }
+}
+
 #[test]
 fn another_origin_declaration_names_the_account_partition() {
     let app = App::new("other-origin", &ORIGIN.replace("notes", "journal"));
@@ -150,6 +208,7 @@ fn the_origin_registry_selects_geometry_used_only_by_a_write_argument() -> Resul
     );
     let source = app.source();
     let ((plan, _), selected) = origin::compile_for_build(
+        None,
         &source,
         origin::Target::Standalone(&app.0, false),
         true,
@@ -182,6 +241,7 @@ fn the_origin_registry_selects_a_clock_used_only_by_a_write_argument() -> Result
     ] {
         let app = App::new(name, source);
         let (_, selected) = origin::compile_for_build(
+            None,
             &app.source(),
             origin::Target::Standalone(&app.0, false),
             true,
@@ -473,6 +533,28 @@ fn ordered(name: &str, order: &str) -> (App, contract::CompiledCollection) {
     let app = App::new(name, &ORIGIN.replacen("  order (id)\n", order, 1));
     let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
     (app, compiled)
+}
+
+#[test]
+fn field_defaults_select_the_origin_reader_only_for_a_populated_table() -> Result<()> {
+    for (text, expected) in [
+        (ORIGIN.to_owned(), "flat"),
+        (
+            ORIGIN.replace("title: string,", r#"title: string = "New","#),
+            "flat+defaults",
+        ),
+    ] {
+        let app = App::new("field-default", &text);
+        let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
+        let selected = crate::selection::OriginArchive::for_envelope(&compiled.envelope)?;
+        let mut cargo = std::process::Command::new("cargo");
+        super::origin_product::select_code(&mut cargo, selected);
+        assert!(cargo
+            .get_envs()
+            .any(|(key, value)| key == "EXACT_ORIGIN_CODE"
+                && value == Some(std::ffi::OsStr::new(expected))));
+    }
+    Ok(())
 }
 
 #[test]

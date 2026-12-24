@@ -49,7 +49,7 @@ impl Node {
     }
     fn html(
         &self,
-        site: Option<usize>,
+        site: Option<(usize, &str)>,
         serial: &mut usize,
         links: &mut Option<(&Plan, &mut Vec<String>)>,
     ) -> String {
@@ -61,7 +61,9 @@ impl Node {
         }
         let n = *serial;
         *serial += 1;
-        let key = site.map_or(String::new(), |site| format!(" data-k=\"m{site}-{n}\""));
+        let key = site.map_or(String::new(), |(site, suffix)| {
+            format!(" data-k=\"m{site}-{n}{suffix}\"")
+        });
         let attrs = self
             .attrs
             .iter()
@@ -123,7 +125,7 @@ impl Content {
 
     pub(crate) fn html(
         &self,
-        site: Option<usize>,
+        site: Option<(usize, &str)>,
         mut links: Option<(&Plan, &mut Vec<String>)>,
     ) -> String {
         let mut serial = 0;
@@ -192,6 +194,11 @@ fn text_binding(plan: &Plan, site: NodesId) -> Result<Option<exact_plan::Binding
         .ok_or_else(|| "markup needs text".into())
 }
 
+pub(crate) fn preview_paragraph(plan: &Plan, site: usize) -> bool {
+    crate::mode::parent(plan, &plan.node(NodesId(site as u32)))
+        .is_some_and(|id| crate::events::source_selection(plan, &plan.node(id)))
+}
+
 fn parse(plan: &Plan, site: usize, source: &str) -> Result<Content, String> {
     let aligned = crate::mode::ancestry(plan, Some(NodesId(site as u32))).any(|id| {
         [StyleId::TextAlign, StyleId::Direction]
@@ -203,7 +210,45 @@ fn parse(plan: &Plan, site: usize, source: &str) -> Result<Content, String> {
         return Err("markup atoms need their own reader activation".into());
     }
     let blocks = exact_markdown::style(source, None).paragraphs;
-    Ok(structure(blocks, &pieces, aligned).unwrap_or_else(|| flat(&pieces)))
+    let structured = structure(blocks, &pieces, aligned);
+    let list_markers_in_css = structured.is_some();
+    let mut content = structured.unwrap_or_else(|| flat(&pieces));
+    if preview_paragraph(plan, site) {
+        // A fixed reader ships no parser. Keep its map with the first rendered
+        // child so a keyed replacement also replaces the source coordinates.
+        if let Some(first) = content.nodes.first_mut() {
+            let mut ranges = Vec::new();
+            for piece in pieces {
+                let text = if list_markers_in_css && piece.hang && piece.role == Role::Marker {
+                    marker_parts(&piece.text).0
+                } else {
+                    &piece.text
+                };
+                // A line break renders as an element, so only the text on
+                // either side contributes to the browser's character offset.
+                let widths: Vec<_> = text.split('\n').map(|s| s.encode_utf16().count()).collect();
+                if widths.iter().all(|&n| n == 0) {
+                    continue;
+                }
+                ranges.push((
+                    widths,
+                    piece.source.map(|r| r.start),
+                    piece.source.map(|r| r.end),
+                ));
+            }
+            first.attrs.insert(
+                "data-exact-source-ranges",
+                serde_json::to_string(&(source, ranges)).unwrap(),
+            );
+        }
+    }
+    Ok(content)
+}
+
+// Only quote bars remain in the DOM when CSS draws a list marker.
+fn marker_parts(prefix: &str) -> (&str, &str) {
+    let symbol = prefix.trim_start_matches("▎ ");
+    prefix.split_at(prefix.len() - symbol.len())
 }
 
 fn structure(blocks: Vec<Paragraph>, pieces: &[Piece], aligned: bool) -> Option<Content> {
@@ -224,8 +269,7 @@ fn structure(blocks: Vec<Paragraph>, pieces: &[Piece], aligned: bool) -> Option<
             .first()
             .filter(|p| p.source.is_none() && p.role == Role::Marker);
         let prefix = marker.map_or("", |p| p.text.as_str());
-        let symbol = prefix.trim_start_matches("▎ ");
-        let bars = &prefix[..prefix.len() - symbol.len()];
+        let (bars, symbol) = marker_parts(prefix);
         let item = marker.filter(|p| p.hang);
         let range = block.range;
         let mut sources = runs.iter().filter_map(|p| p.source);

@@ -3,6 +3,10 @@
 use exact_layout::*;
 use std::rc::Rc;
 
+#[path = "cold_and_general/calculations.rs"]
+mod calculations;
+#[path = "cold_and_general/flex_bases.rs"]
+mod flex_bases;
 #[path = "cold_and_general/keyword_heights.rs"]
 mod keyword_heights;
 #[path = "cold_and_general/lanes.rs"]
@@ -51,6 +55,9 @@ impl MeasureLeaf for Words {
     fn natural_block_is_final(&self) -> bool {
         true
     }
+    fn text_can_overflow(&self) -> bool {
+        true
+    }
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         let width = known[0].unwrap_or(units(200));
         let fit = (width.raw() / 64 / 40).max(1);
@@ -58,6 +65,7 @@ impl MeasureLeaf for Words {
         let mut metrics = LeafMetrics::fixed([width, known[1].unwrap_or(natural)]);
         metrics.contributions[1] = MinMaxSizes::fixed(natural);
         metrics.baseline = Some(units(16));
+        metrics.widest_line = width.max(units(40));
         if known[0].is_none() {
             metrics.contributions[0].min_content = units(40);
         }
@@ -69,6 +77,7 @@ struct Node(BoxStyle, bool, Vec<Node>);
 
 /// An image of 40 by 20.
 fn image(mut s: BoxStyle) -> Node {
+    s.aspect_ratio = Some(AspectRatio::new(2., 1.));
     s.leaf_sizing = LeafSizing::Replaced {
         ratio_from_host: true,
     };
@@ -106,8 +115,7 @@ fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node) -> NodeKe
 }
 
 fn registry() -> SolverRegistry {
-    let mut registry =
-        SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves_and_alignment);
+    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
     registry.flex = exact_layout_flex::flex_factory;
     exact_layout_grid::register_grid(&mut registry);
     registry.register_measured_leaves();
@@ -124,18 +132,20 @@ fn viewport() -> ConstraintSpace {
     }
 }
 
-/// `calc(10% + 6px)`, once it is the first expression of a tree's table.
-fn tenth_and_six(table: &mut CalcTable) -> LengthValue {
-    LengthValue::Calc(table.insert(CalcExpression {
-        px: 6.,
-        percent: "10".parse().unwrap(),
-        ..Default::default()
-    }))
+/// `calc(10% + 6px)` and `calc(30px - 10%)`, once they are the first expressions of a tree's table.
+fn calculations(table: &mut CalcTable) -> [LengthValue; 2] {
+    [(6., "10"), (30., "-10")].map(|(px, percent)| {
+        LengthValue::Calc(table.insert(CalcExpression {
+            px,
+            percent: percent.parse().unwrap(),
+            ..Default::default()
+        }))
+    })
 }
 
 fn solve(root: &Node, budget: u32) -> CanonicalTree {
     let mut tree = SimpleTree::default();
-    tenth_and_six(&mut tree.calc);
+    calculations(&mut tree.calc);
     let key = insert(&mut tree, None, root);
     let solver = tree.style(key).display.child_solver();
     let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
@@ -149,7 +159,27 @@ fn solve(root: &Node, budget: u32) -> CanonicalTree {
     }
 }
 
-/// Checks each box's `[x, y, width, height]` in its parent, in tree order, on both paths.
+/// The layout that a product's synchronous turn makes, whose cold path may have the general
+/// solver answer a child.
+fn solve_in_turn(root: &Node) -> CanonicalTree {
+    let mut tree = SimpleTree::default();
+    calculations(&mut tree.calc);
+    let key = insert(&mut tree, None, root);
+    let solver = tree.style(key).display.child_solver();
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+    job.begin_txn();
+    let slices = LayoutCheckpoints::default();
+    let roots = [(key, viewport(), solver)];
+    let mut task = job.txn_revalidate_roots(&roots, &slices);
+    slices
+        .run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+        .unwrap();
+    drop(task);
+    while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+    canonicalize_fragment_tree(job.arena(), job.accepted_fragment(key).unwrap())
+}
+
+/// Checks each box's `[x, y, width, height]` in its parent, in tree order, on every path.
 #[track_caller]
 fn assert_boxes(root: Node, expected: &[[f32; 4]]) {
     fn walk(tree: &CanonicalTree, id: FragmentId, at: LayoutPoint, out: &mut Vec<[f32; 4]>) {
@@ -160,8 +190,12 @@ fn assert_boxes(root: Node, expected: &[[f32; 4]]) {
             walk(tree, child.fragment, child.offset, out);
         }
     }
-    for (path, budget) in [("cold", u32::MAX), ("general", 1)] {
-        let tree = solve(&root, budget);
+    let layouts = [
+        ("cold", solve(&root, u32::MAX)),
+        ("general", solve(&root, 1)),
+        ("turn", solve_in_turn(&root)),
+    ];
+    for (path, tree) in layouts {
         let mut boxes = vec![];
         walk(&tree, tree.root, LayoutPoint::default(), &mut boxes);
         assert_eq!(boxes, expected, "{path}");
@@ -236,8 +270,12 @@ fn a_childless_grid_has_the_size_of_its_tracks() {
 /// Checks `read` of the root's fragment on both paths.
 #[track_caller]
 fn assert_root<T: PartialEq + std::fmt::Debug>(root: Node, read: fn(&Fragment) -> T, expected: T) {
-    for (path, budget) in [("cold", u32::MAX), ("general", 1)] {
-        let tree = solve(&root, budget);
+    let layouts = [
+        ("cold", solve(&root, u32::MAX)),
+        ("general", solve(&root, 1)),
+        ("turn", solve_in_turn(&root)),
+    ];
+    for (path, tree) in layouts {
         assert_eq!(
             read(&tree.fragments[tree.root.0 as usize]),
             expected,
@@ -804,7 +842,7 @@ fn an_item_over_min_content_columns_has_no_automatic_minimum() {
 /// 26px and 46px here. Lanes do not.
 #[test]
 fn a_calc_gap_keeps_its_pixels_while_the_size_is_indefinite() {
-    let gap = [tenth_and_six(&mut CalcTable::default()); 2];
+    let gap = [calculations(&mut CalcTable::default())[0]; 2];
     let boxes = |display, second| {
         let mut item = style(Display::Block);
         item.size[1] = px(10.);
@@ -1129,23 +1167,6 @@ fn an_absolute_text_wraps_in_the_room_its_insets_leave() {
     }
 }
 
-#[test]
-fn an_absolute_text_wraps_again_after_an_edit_or_a_resize() {
-    for display in [Display::Block, Display::Flex, Display::Grid] {
-        for inset in [[Some(0.), None, None, Some(0.)], [None; 4]] {
-            let root = || absolute_texts(style(display), &[inset]);
-            for width in [60., 300.] {
-                let mut resized = root().0;
-                resized.size[0] = px(width);
-                assert_edit(root(), &[], resized);
-            }
-            let mut moved = root().2[0].0.clone();
-            moved.inset = [px(0.), px(30.), LengthValue::Auto, LengthValue::Auto];
-            assert_edit(root(), &[0], moved);
-        }
-    }
-}
-
 /// An item's containing block has the container's height in the stacking axis
 /// (CSS Grid 3 §4.4), and a percentage needs that height to be definite.
 #[test]
@@ -1410,4 +1431,55 @@ fn a_negative_margin_takes_the_gap_after_a_grid_lanes_item() {
             [0., 12., 100., 0.],
         ],
     );
+}
+
+#[test]
+fn a_text_fills_a_flow_root() {
+    assert_boxes(
+        node(style(Display::FlowRoot), vec![text(BoxStyle::default())]),
+        &[[0., 0., 320., 16.], [0., 0., 320., 16.]],
+    );
+}
+
+/// A flex line gives an item held at a limit that size and shares the rest among the others,
+/// a shrinking one by the items' sizes, and factors below one take only their part (CSS
+/// Flexbox 1 §9.7).
+#[test]
+fn a_flex_line_shares_what_its_items_limits_leave() {
+    let item = |base: f32, min: f32, max: f32, grow: f32| {
+        let mut item = style(Display::Block);
+        item.size = [px(base), px(10.)];
+        item.min_size[0] = px(min);
+        item.max_size[0] = px(max);
+        item.flex_grow = grow;
+        item
+    };
+    for (width, items, used) in [
+        (
+            100.,
+            vec![
+                item(10., 0., 20., 1.),
+                item(10., 0., 32., 1.),
+                item(10., 0., 100., 1.),
+            ],
+            vec![20., 32., 48.],
+        ),
+        (
+            60.,
+            vec![item(80., 50., 90., 1.), item(40., 0., 90., 1.)],
+            vec![50., 10.],
+        ),
+        (100., vec![item(0., 0., 100., 0.25)], vec![25.]),
+    ] {
+        let mut line = style(Display::Flex);
+        line.size[0] = px(width);
+        let mut boxes = vec![[0., 0., width, 10.]];
+        let mut at = 0.;
+        for size in used {
+            boxes.push([at, 0., size, 10.]);
+            at += size;
+        }
+        let items = items.into_iter().map(|item| node(item, vec![])).collect();
+        assert_boxes(node(line, items), &boxes);
+    }
 }

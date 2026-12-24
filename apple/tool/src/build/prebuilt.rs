@@ -122,20 +122,20 @@ impl ResidentKind {
 
 pub(super) struct Recipe {
     pub(super) kind: ResidentKind,
-    pub(super) live_transport: bool,
+    pub(super) stampable: bool,
 }
 
 impl Recipe {
     pub(super) fn new(kind: ResidentKind) -> Self {
         Self {
             kind,
-            live_transport: false,
+            stampable: false,
         }
     }
 
     pub(super) const SIMULATOR_PACK: Self = Self {
         kind: ResidentKind::Core,
-        live_transport: true,
+        stampable: true,
     };
 
     pub(super) fn archive(&self) -> &'static str {
@@ -151,24 +151,28 @@ impl Recipe {
         &["exact-apple-development", "exact-apple-tool"]
     }
 
-    pub(super) fn cache_version(&self) -> &'static str {
+    pub(super) fn rust_features(&self) -> Option<&'static str> {
         match self.kind {
-            ResidentKind::Core if self.live_transport => "resident-simulator-pack-v1",
+            ResidentKind::Core if self.stampable => Some("exact-apple-session/gestures"),
+            ResidentKind::Calls | ResidentKind::CanvasCalls => Some("app-calls"),
+            _ => None,
+        }
+    }
+
+    pub(super) fn cache_recipe(&self) -> String {
+        let version = match self.kind {
+            ResidentKind::Core if self.stampable => "resident-simulator-pack-v1",
             ResidentKind::Core => "resident-all-v1",
             ResidentKind::Calls => "resident-app-calls-v1",
             ResidentKind::Canvas => "resident-canvas-draw-v1",
             ResidentKind::CanvasCalls => "resident-canvas-calls-v1",
-        }
+        };
+        let features = self.rust_features().unwrap_or_default();
+        format!("{TRIPLE};{version};{features}")
     }
 
     fn key(&self, read: impl Fn(&Path) -> std::io::Result<Vec<u8>>) -> Result<Identity> {
-        input_key(
-            &root(),
-            self.packages(),
-            SDK,
-            &format!("{TRIPLE};{}", self.cache_version()),
-            read,
-        )
+        input_key(&root(), self.packages(), SDK, &self.cache_recipe(), read)
     }
 
     pub(super) fn rust_flags(&self, development: bool, app: Option<Configuration>) -> String {
@@ -185,6 +189,7 @@ impl Recipe {
             (!canvas, "exact_vectors"),
             (!canvas, "exact_vector_images"),
             (!canvas, "exact_select_control"),
+            (!canvas, "exact_live_options"),
             (!canvas, "exact_switch_control"),
             (!canvas, "exact_grouped_rows"),
             (!canvas, "exact_key_routes"),
@@ -207,7 +212,7 @@ impl Recipe {
         let ordinary = !self.kind.draws();
         swift_defines([
             (true, "RESIDENT"),
-            (self.live_transport, "TRANSPORT"),
+            (self.stampable, "TRANSPORT"),
             (true, "SCROLL"),
             (ordinary, "ACCESSIBILITY_HIDDEN"),
             (true, "REPORTS"),
@@ -280,12 +285,7 @@ impl Recipe {
             ("rust flag selection".into(), self.rust_flags(true, None)),
             (
                 "rust features".into(),
-                if self.kind.calls() {
-                    "app-calls"
-                } else {
-                    "default"
-                }
-                .into(),
+                self.rust_features().unwrap_or("default").into(),
             ),
             ("swift flag selection".into(), swift),
         ])
@@ -408,7 +408,7 @@ pub(super) fn input_key(
     let files = run("git", &args)?;
     hash_files(&mut hash, workspace, &files, &read)?;
     let env: BTreeMap<std::ffi::OsString, std::ffi::OsString> = std::env::vars_os().collect();
-    let cargo_home = catalogue::inputs::cargo_home(workspace, &env);
+    let cargo_home = cargo_home(workspace, &env);
     hash_build_inputs(&mut hash, workspace, &env, cargo_home.as_deref(), &read)?;
     let sdk = sdk_tool("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"]))?;
     for identity in [
@@ -549,10 +549,9 @@ pub(super) fn stamp_with<'a>(
     mut stage: impl FnMut(&str) -> Result<()>,
     edit: Option<Edit<'_>>,
 ) -> Result<Publication> {
-    let (previous, compile_session, input) = match edit {
-        Some(edit) => (Some(edit.previous), edit.compiler, edit.input),
-        None => (None, None, None),
-    };
+    let (previous, compile_session, input) = edit
+        .map(|edit| (Some(edit.previous), edit.compiler, edit.input))
+        .unwrap_or_default();
     let app = source.parent().ok_or("app source needs a directory")?;
     if previous.is_none() {
         resident::Resident::validate(session, app)?;
@@ -563,16 +562,22 @@ pub(super) fn stamp_with<'a>(
     let plan_started = Instant::now();
     let editing = compile_session.is_some();
     let failure = |mut errors: Vec<contract::CompileError>| {
-        // The edit host needs the input path to give a relative name and a repair.
-        return_if!(editing && errors.len() == 1 && errors[0].id.ends_with("-unreadable") =>
-            Failure::Compile(Box::new(errors.remove(0))));
+        // A single diagnostic can name its input directly. For a group, require
+        // a related file for each error so an outside path cannot hide another error.
+        let unreadable = |e: &contract::CompileError| {
+            e.id.ends_with("-unreadable")
+                && (errors.len() == 1 || e.related.iter().any(|r| r.file.is_some()))
+        };
+        return_if!(editing && !errors.is_empty() && errors.iter().all(unreadable) =>
+            Failure::Compile(Box::new(errors.swap_remove(0))));
         let checks = errors
             .into_iter()
             .map(|e| crate::failure::check_failed(e.to_string(), &["exact", "build", "ios"]));
         Failure::Admission(checks.collect())
     };
-    let (plan, map) =
-        origin::compile_in(compile_session, source, origin::Target::Resident, failure)?;
+    let target = origin::Target::Resident;
+    let ((plan, map), _) =
+        origin::compile_for_build(compile_session, source, target, false, failure)?;
     if previous.is_some() {
         resident::Resident::validate(session, app)?;
     }
@@ -677,7 +682,6 @@ pub(super) fn stamp_with<'a>(
     let mut opts = publication::plist_options(
         &identifier,
         &manifest.name,
-        true,
         false,
         publication::supports_multiple_scenes(&plan),
         app_fonts,

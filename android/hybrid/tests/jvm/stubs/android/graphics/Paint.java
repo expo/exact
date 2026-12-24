@@ -10,11 +10,17 @@ public class Paint {
         public int leading;
     }
 
+    public enum Cap { BUTT, ROUND, SQUARE }
+
+    public void setStrokeCap(Cap cap) {}
+    public void setStrokeWidth(float width) {}
+
     public enum Style {
         FILL,
         STROKE
     }
 
+    private boolean antiAlias;
     private boolean underline;
     private boolean strike;
     private int color;
@@ -24,7 +30,17 @@ public class Paint {
 
     public Paint() {}
 
-    public Paint(int flags) {}
+    public Paint(int flags) {
+        antiAlias = (flags & ANTI_ALIAS_FLAG) != 0;
+    }
+
+    public boolean isAntiAlias() {
+        return antiAlias;
+    }
+
+    public void setAntiAlias(boolean value) {
+        antiAlias = value;
+    }
 
     public boolean isUnderlineText() {
         return underline;

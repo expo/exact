@@ -128,6 +128,8 @@ pub type PrepareSigner<'a> =
 pub struct SigningInputs {
     pub entitlements: crate::plist::Entitlements,
     pub nested_code: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extensions: BTreeMap<PathBuf, crate::plist::Entitlements>,
 }
 
 /// The module linker admits only sibling frameworks. Sign each before the app.
@@ -251,8 +253,8 @@ pub fn assemble(
         finish(BuildStatus::Rebuilt, "baked SVG vectors.bin".into());
         bytes
     } else {
-        // The interim template and the module host read the record count even with no drawings.
-        let bytes = if interim || link.is_some() {
+        // The reader opens the catalogue before applying the first frame.
+        let bytes = if verified.template.has_vector_reader() || link.is_some() {
             0u32.to_le_bytes().to_vec()
         } else {
             Vec::new()
@@ -410,6 +412,7 @@ pub fn assemble(
         Some(SigningInputs {
             entitlements: compiled.entitlements,
             nested_code: nested_code(&bundle_path)?,
+            extensions: BTreeMap::new(),
         })
     } else {
         None

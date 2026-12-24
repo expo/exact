@@ -288,7 +288,8 @@ fn column(plan: &Plan, proof: &Plan, census: &Census, id: usize) -> Option<Colum
     let dialogs = &plan.facts.dialog_row_handlers;
     (!dialogs.borrow().contains(&handler_id.0)).then_some(())?;
     let handler = plan.handler(handler_id);
-    (handler.event == EventKind::Press).then_some(())?;
+    (handler.event == EventKind::Press && !crate::routes::slide::press(plan, &handler))
+        .then_some(())?;
     let action = plan.action(handler.action);
     (handler.args.len == action.params.len).then_some(())?;
     let body = action.body;
@@ -567,13 +568,9 @@ const REGION: &str = "\nfunction region(";
 const SHAPE_SAME_INPUTS: &str = "function shapeSameInputs(a,b){if(a.length!==b.length)return false;for(let i=0;i<a.length;i++)if(!cacheEqual(a[i],b[i]))return false;return true;}";
 
 pub(crate) fn scopes(plan: &Plan, source: String) -> Result<String, String> {
-    let runtime = arguments(plan, source, SCOPE)?;
-    if !plan.facts.range_prior.get() {
-        return Ok(runtime);
-    }
-    hooks(
-        runtime,
-        &[
+    let mut runtime = arguments(plan, source, SCOPE)?;
+    if plan.facts.range_prior.get() {
+        runtime.patch_all(&[
             (
                 SCOPE[0].1,
                 "function scopeCapture(identity,compute,site,key,inputs,prior){",
@@ -582,8 +579,9 @@ pub(crate) fn scopes(plan: &Plan, source: String) -> Result<String, String> {
                 SCOPE[1].1,
                 "return {value:compute(site,key,inputs,prior),scope};",
             ),
-        ],
-    )
+        ])?;
+    }
+    Ok(runtime)
 }
 
 pub(crate) fn kept(
@@ -600,7 +598,7 @@ pub(crate) fn kept(
         .filter(|(_, tail)| !tail.contains(REGION))
         .ok_or("Expected one region boundary after kept")?;
     let compute = if scoped { COMPUTE_SCOPED } else { COMPUTE };
-    let mut kept = hooks(kept.to_owned(), &[KEPT, SAME_INPUTS, compute])?;
+    let mut kept = crate::bindings::hooks(kept, &[KEPT, SAME_INPUTS, compute])?;
     if root_only && plan.facts.flat_view.get() && !crate::viewport_list::enabled(plan) {
         kept.patch("const identity=id+'|'+key,", "const identity=id,")?;
     }
@@ -621,38 +619,24 @@ pub(crate) fn kept(
         let (_, rollback) = region
             .split_once("\nfunction cacheRefuse(")
             .ok_or("Expected cache rollback after region")?;
-        let kept = crate::active::events::replace_once(&kept, ",regionCache=new Map()", "")?;
+        kept.patch(",regionCache=new Map()", "")?;
         let rollback = crate::active::events::replace_once(rollback, "regionCache.clear();", "")?;
         return Ok(format!(
             "{SHAPE_SAME_INPUTS}{kept}\nfunction cacheRefuse({rollback}"
         ));
     }
-    let region = if plan.facts.flat_view.get() {
-        let mut region = hooks(
-            region.into(),
-            &[
-                ("compute,members){", "compute,members,site){"),
-                SAME_INPUTS,
-                ("version()", "version(site,key)"),
-                compute,
-            ],
-        )?;
+    let mut region = region.to_owned();
+    if plan.facts.flat_view.get() {
+        region.patch_all(&[
+            ("compute,members){", "compute,members,site){"),
+            SAME_INPUTS,
+            ("version()", "version(site,key)"),
+            compute,
+        ])?;
         if scoped {
-            region = hooks(
-                region,
-                &[
-                    (
-                        "scopeCovered(identity,old,version,members)",
-                        "scopeCovered(identity,old,version,members,site,key)",
-                    ),
-                    ("members()", "members(site,key)"),
-                ],
-            )?;
+            region.patch_all(crate::bindings::FLAT_MEMBER_HOOKS)?;
         }
-        region
-    } else {
-        region.into()
-    };
+    }
     Ok(format!("{SHAPE_SAME_INPUTS}{kept}{REGION}{region}"))
 }
 
@@ -662,20 +646,13 @@ fn selected(plan: &Plan) -> bool {
 
 pub(crate) fn arguments(
     plan: &Plan,
-    runtime: String,
+    mut runtime: String,
     rows: &[(&str, &str)],
 ) -> Result<String, String> {
     if selected(plan) || plan.facts.flat_view.get() {
-        hooks(runtime, rows)
-    } else {
-        Ok(runtime)
+        runtime.patch_all(rows)?;
     }
-}
-
-fn hooks(runtime: String, rows: &[(&str, &str)]) -> Result<String, String> {
-    rows.iter().try_fold(runtime, |source, (from, to)| {
-        crate::active::events::replace_once(&source, from, to)
-    })
+    Ok(runtime)
 }
 
 #[cfg(test)]

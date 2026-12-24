@@ -590,8 +590,9 @@ component App
 
 - Store `performanceNow()` in state. A derive does not update as time passes.
   Missed ticks fire once on resume. In tests, advance time with `clock +N`.
-- Each child use gets its own timer. An `if` or view `match` arm stops it
-  while hidden and keeps the child's state. In a `for` row, an optional
+- Each child use gets its own timer. Changing the key in `Card(id=selected) key=selected`
+  restarts the child's state and timers together. An `if` or view `match` arm stops
+  an unkeyed child's timer while hidden and keeps its state. In a `for` row, an optional
   `match` arm, a tab panel or a route screen, keep the task in the root.
 
 More: docs/recipes/timers.md, docs/recipes/timer-in-a-component.md
@@ -690,8 +691,11 @@ component App
   `code` and `reason`. Add `refusal "error"` to try `error` second. An `api` sets a default
   that a source can override or clear with `refusal none`. Without a matching string,
   `code` is `"error"` and `reason` is `""`.
-- `failure(now)` can also report `offline`, `timeout`, `refused`, a GraphQL error
-  (`extensions.code` supplies `reason`) or `shape` for an answer outside the shape.
+- For a GraphQL error in a 2xx reply, check the first error's `extensions.code`,
+  then `extensions.errorCode`. The first nonempty string supplies both `code` and
+  `reason`. The same defaults apply if neither qualifies.
+- `failure(now)` can also report `offline`, `timeout`, `refused` or `shape` for an
+  answer outside the shape.
   Custom transforms, token refresh, pagination, and offline queues use named
   exports in `app.ts`, or Rust when TypeScript cannot express the work well.
 - A `send` may use one with `method "POST"` and `body json`; rename a field in a `derive`.
@@ -809,8 +813,8 @@ component App
 names: record, struct, interface, typedef, model
 
 `type Item = { field: type, ... }` declares a record; a type is `number`, `string`, `bool`,
-`T?`, `T[]` or another shape. A record is built with every field named, `Item(id="1", ...)`,
-and updated with postfix `item with { done: true }`. A resource's `as shape T` and a data
+`T?`, `T[]` or another shape. Build a record with named arguments, `Item(id="1", ...)`,
+and update it with postfix `item with { done: true }`. A resource's `as shape T` and a data
 source's answer are this type.
 
 ```contract
@@ -829,7 +833,9 @@ component App
       text `${item.title}: ${item.done ? "done" : "to buy"}`
 ```
 
-- A shape has no optional fields and declares no methods: a field that may be missing is an `option<T>`.
+- A constructor, JSON data file or source answer can omit a field with a literal default such as `done: bool = false`.
+  Use a matching boolean, finite number or string. A supplied `null` requires `T?` and stays `none`.
+- A settled record has every field. Use `T?` for a field whose value can be absent.
 
 ## props: a component's inputs, and its children
 names: prop, children, slot, inject, provide, component
@@ -838,6 +844,16 @@ A child `component` declares `props` as indented `name: type` lines (a type `act
 handler) and is used with named arguments, `Tag(label="Tea", pick=choose("Tea"))`. The root is
 the file's first component. A `slot` line in a child (after its `props`) and `children` in its view place the nodes
 the caller indents under the use, as `Card` does. Props are read-only.
+
+A `slot:` block can list bindings such as `groupValue = current` and `groupSelect = select`
+for matching `inject:` declarations in the default fill. Write the action parameter types
+in the group. A plain `slot` keeps only the caller's providers. A slot cannot replace a
+provider or a different component's slot binding. Nested uses of the same group read the
+nearest group.
+
+In `Card(id=selected) key=selected`, the suffix gives the child a string, finite number or
+Boolean key. Changing the key starts the child and its descendants with fresh state.
+Changing only a prop keeps their state. A `key` inside the parentheses is a prop.
 
 ```contract
 component App
@@ -1059,9 +1075,9 @@ component App
                   text n
 ```
 
-- On iOS the field scrolls away with the content while it is empty, as UIKit's does;
-  `position="sticky" top=0` on the `input` keeps it shown (`hidesSearchBarWhenScrolling =
-  false`, `hideWhenScrolling={false}`).
+- When iOS places search below the title, the empty field scrolls away with the list.
+  Add `position="sticky" top=0` to the `input` to keep it visible. UIKit ignores this
+  setting when it integrates search into a bar.
 - `flex-wrap` and `width="100%"` give the field its own line on the web; iOS places it
   itself. A field in the content with a Search button beside it is a web form's, a tell.
 - While the person searches, iOS hides the bar and its buttons
@@ -1253,7 +1269,7 @@ component App
   a child (a `text`, an `image`).
 
 ## glass: Liquid Glass, a material or a blur behind a box
-names: Liquid Glass, liquid-glass, liquidGlass, material, materials, vibrancy, blur, frosted, UIVisualEffectView, UIGlassEffect, BlurView, GlassView, tintColor, glass tint, tinted glass, isInteractive, UIBlurEffect, dark blur, blur tint, blur intensity, intensity
+names: Liquid Glass, liquid-glass, liquidGlass, material, materials, vibrancy, blur, frosted, UIVisualEffectView, UIGlassEffect, BlurView, GlassView, tintColor, glass tint, tinted glass, isInteractive, UIBlurEffect, dark blur, blur tint, blur intensity, intensity, progressive blur, variable blur, fading blur
 
 Bars, tab bars, sheets and menus are the platform's, glass included: leave them unsaid. A
 surface of your own takes `backgroundMaterial`: `"glass"` or `"glass-clear"` is
@@ -1290,6 +1306,14 @@ component App
   box's own `background-color` is no way to do it, as each host differs: iOS paints it under
   the blur, so it colours what is blurred; the Mac's material covers it; the web and Linux
   paint it in place of the material's tint.
+- `backgroundMaterial="progressive-blur"` blurs what is behind the box most at its top edge and
+  not at all at its bottom, with no tint: a header that floats over a scrolling list.
+  `progressiveBlurRadius` is the blur at the top, a length as in `blur(16px)`, from 0 (none) to
+  100, and 16 when unset. iOS, Android 12 and later, and the web draw it; macOS and Linux refuse it, so choose a
+  uniform material there. System glass behind the box shows through it as a flat tint on iOS.
+  On the web the radius is a number or a choice between numbers, and the material goes on a box
+  around a control or image, not on the element itself. iOS and the web refuse it on a box that
+  scrolls: put it on a box around that one or over it.
 - A navigation bar's buttons share one glass capsule on iOS 26; `buttonStyle="glass"` on
   each gives it a capsule of its own (`contract vocab bar-buttons`).
 - `-exact-glass-tint="rgba(10,12,16,0.55)"` tints the glass itself (`UIGlassEffect.tintColor`);
@@ -1361,20 +1385,21 @@ Use `exact check web`, `exact check ios` or `exact check android` to check the a
 ## status-bar: the phone's status bar icons, and hiding the system bars
 names: status bar, statusbar, setStatusBarStyle, UIStatusBarStyle, preferredStatusBarStyle, system-bars-hidden, statusBarHidden, prefersStatusBarHidden, prefersHomeIndicatorAutoHidden, autoHideHomeIndicator, immersive
 
-`status-bar-style="light-content"` (light text, for a dark surface), `"dark-content"` or
-`"auto"` on any node, bound to state if it changes, sets the status bar on iOS and Android;
-of what the bar sits over, the declaration painted on top wins. `auto` follows the winner's
-scheme; no valid declaration follows the page's scheme. Android's navigation bar icons
-follow the page's scheme independently (LLP 1105 D7). Android's modal routes are covering
-pages, with no native sheet detent or transition completion; see host/android/README.md,
-Edge to edge. `status-bar-animation="fade"` fades a change on iOS alone. Other hosts ignore
-both properties.
+`status-bar-style="light-content"` requests light text on a dark surface.
+Use `"dark-content"` on a light surface or `"auto"` to follow the local
+colour scheme. Bind the value to state to change it with a header.
 
-`system-bars-hidden=true` (or `=toyOpen`) hides the status bar and auto-hides the home
-indicator on iOS, and hides the status and navigation bars on Android (a swipe from the edge
-shows them for a moment), while that node's screen is under them, resolved the same way: a
-`fullscreen` route's wins over the stack, a `medium` sheet's does not (iOS), and a
-descendant's `false` shows them again.
+On Android 11 and later, the last styled box painted at the status bar
+wins. On a page inside the safe area, the first row of content decides.
+The icons keep their contrast during predictive Back. Navigation icons
+follow the system theme, as do both bars on Android 10.
+
+On iOS, the top page controls the icons. A fullscreen presentation
+takes over from the stack. A medium sheet leaves the presenter in
+control. Two more options apply only on iOS (LLP 1105).
+`status-bar-animation="fade"` fades a change. `system-bars-hidden=true`
+requests status bar hiding and home indicator auto-hiding. A descendant’s
+`false` requests visibility.
 
 More: docs/contract-for-agents.md (`status-bar-style`, `system-bars-hidden`)
 
@@ -1415,7 +1440,7 @@ component App
   takes such an announcement (out of flow, `aria-live`, letting taps through) as lying over
   the page by design, so a test may end while it shows.
 - The action the task runs clears the message whatever it reads: a gated task is armed at
-  commits, not by the clock (docs/agent-pitfalls.md, "A gate reads state at commits").
+  commits, not by the clock.
 
 ## titlebar: a row beside the Mac's traffic lights
 names: titlebar-area, titlebar-area-x, titlebar-area-y, titlebar-area-width, titlebar-area-height, title-bar, traffic-lights, trafficLightPosition, window-controls-overlay, hiddenInset
@@ -1623,7 +1648,8 @@ its first box pads `var(--exact-safe-area-inset-top)` itself. A box may set
 - A scroller's last row sits its `padding-bottom` above UIKit's inset: subtract the inset
   from the original's gap rather than adding `env(safe-area-inset-bottom)`.
 
-More: docs/agent-pitfalls.md ("Native presentation and navigation (iOS)"), docs/contract-grammar.md (length strings)
+See https://exact.expo.dev/docs/reference/pitfalls/layout#a-safe-area-inset-is-zero-inside-a-route
+and https://exact.expo.dev/docs/learn/styles#safe-areas-and-layout-regions
 
 ## var: a design token by CSS's `var(--name)`, and a stylesheet's custom properties
 names: var(), custom-property, custom-properties, tokens.css
@@ -1801,8 +1827,10 @@ component NotFoundPage:
       h1("Missing")
 ```
 
-- Refuses impure expressions, invalid segments (`""`, `".."`, `"a/b"`), NFD case-folded duplicates,
-  collisions with literal routes or redirects, and values exceeding 4,096 per route / 16,384 per app.
+- The app can list up to 32,768 pages across all static `pages=` expressions.
+  One route can use the entire limit. Literal routes do not count.
+- Refuses impure expressions, invalid segments (`""`, `".."`, `"a/b"`), NFD case-folded duplicates
+  and collisions with literal routes or redirects.
 - Recorded builds with `--previous` enforce URL continuity (`web.url-continuity`): add a `redirect`
   before removing a previously published slug.
 

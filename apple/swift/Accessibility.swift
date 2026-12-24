@@ -104,14 +104,17 @@ import UIKit
       object.accessibilityElements = nil
       setAutomationElements(object, nil)
     }
-    func resetRecycledAccess(_ id: UInt32, _ view: UIView) {
-      if let element = accessObjects.removeValue(forKey: id)?.1 {
-        containerAccess.remove(ObjectIdentifier(element))
-      }
-      syncSeparatorHook(self, view, id, true)
-      view.accessibilityValue = nil
+    private func retireAccessObject(_ id: UInt32) {
+      if let element = accessObjects.removeValue(forKey: id)?.1 { clearContainerElements(element) }
+    }
+    func retireAccess(_ id: UInt32) {
+      retireAccessObject(id)
       presentedStates.removeValue(forKey: id)
       liveRegionCadence.removeValue(forKey: id)
+    }
+    func resetRecycledPresentation(_ id: UInt32, _ view: UIView) {
+      syncSeparatorHook(self, view, id, true)
+      view.accessibilityValue = nil
       containerAccess.remove(ObjectIdentifier(view))
       view.accessibilityContainerType = .none
       view.accessibilityViewIsModal = false
@@ -169,11 +172,12 @@ import UIKit
       view.semanticContentAttribute =
         n.flags & SceneFlag.layoutRtl != 0 ? .forceRightToLeft : .unspecified
       #if STATUS_ANNOUNCEMENTS
-        if (role == .status || role == .alert) && name.isEmpty {
+        if role == .status || role == .alert, view.accessibilityLabel?.isEmpty ?? true {
           view.accessibilityLabel = snapshot.text(id)
         }
       #endif
       if let access = role.access, !access.element {
+        retireAccessObject(id)
         let silent = access.container == .none && access.traits.isEmpty && !access.modal
         let active = !silent && !(access.named && name.isEmpty)
         view.isAccessibilityElement = false
@@ -308,6 +312,7 @@ import UIKit
         return false
       #endif
     }
+    private func applyViewlessHint<T>(_ node: T, _ scene: Snapshot) {}
     /// Keep the object that speaks for a viewless node across changes to its state.
     func accessObject(_ id: UInt32) -> UIAccessibilityElement? {
       guard let snapshot = snapshot, let n = snapshot.node(id), let (parent, frame) = placement(id)
@@ -317,11 +322,12 @@ import UIKit
           && frame.size.height.isFinite ? frame : .zero
       let held = accessObjects[id].flatMap {
         if $0.0 == n.generation { return $0.1 }
-        containerAccess.remove(ObjectIdentifier($0.1))
+        clearContainerElements($0.1)
         return nil
       }
       let element = held ?? UIAccessibilityElement(accessibilityContainer: parent)
       accessObjects[id] = (n.generation, element)
+      if held == nil { applyViewlessHint(n, snapshot) }
       element.accessibilityContainer = parent
       element.accessibilityFrameInContainerSpace = safeFrame
       element.accessibilityIdentifier = testIdentifier(id) ?? String(id)

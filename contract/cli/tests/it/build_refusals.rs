@@ -10,6 +10,29 @@ const BUILD: &[&str] = &["app.contract", "--json", "-o", "out.plan", "--map"];
 const MAP: &str = "out.plan.map.json";
 
 #[test]
+fn native_build_refuses_inline_screenshot_steps_before_writing_a_plan() {
+    let app = App::new("screenshot-target");
+    let source = r#"component App:
+  view:
+    box testId="stage"
+test "read":
+  remember screenshot "stage" at 0 0 size 1 1 as original
+"#;
+    let mut args = PLAIN.to_vec();
+    args.extend(["--target", "ios"]);
+    app.write("app.contract", source);
+    let errors = diagnostics(&app.run(&args), 1);
+    assert_eq!(errors[0]["id"], "screenshot-target");
+    assert_eq!(errors[0]["line"], 5);
+    assert!(errors[0]["message"].as_str().unwrap().contains("on web"));
+    assert!(!app.0.join("out.plan").exists());
+    let web = source.replace("\"read\":", "\"read\" on web:");
+    app.write("app.contract", &web);
+    assert!(diagnostics(&app.run(&args), 0).is_empty());
+    assert!(app.0.join("out.plan").is_file());
+}
+
+#[test]
 fn typescript_requires_tools_and_names_the_entry_that_refuses_the_module() {
     let app = App::new("typescript-unsupported");
     app.write(
@@ -438,4 +461,72 @@ fn typescript_driver_publishes_and_rolls_back_app_ibc_atomically() {
         "{msg}"
     );
     assert_eq!(fs::read(app.0.join("app.ibc")).unwrap(), b"IBC0\x02\x00ok");
+}
+
+#[test]
+fn maps_selects_a_typed_view_and_refuses_hosts_without_a_provider() {
+    let app = App::new("maps");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"example.places","name":"Places"},"packages":["@exact/maps"]}"#,
+    );
+    let source = r#"use Map, MapCenter, MapRegion from "@exact/maps"
+
+component App:
+  state north = 0
+  action moved(region: MapRegion):
+    north = region.bounds.north
+  view:
+    column:
+      map center=MapCenter(latitude=37.78, longitude=-122.42) zoom=12 width="100%" height=320 onregionchange=moved
+      text `North: ${north}`
+"#;
+    app.write("app.contract", source);
+    let build = |target| {
+        app.run(&[
+            "app.contract",
+            "--target",
+            target,
+            "--json",
+            "-o",
+            "out.plan",
+        ])
+    };
+    for target in ["ios", "macos"] {
+        diagnostics(&build(target), 0);
+    }
+    let file = app.0.join("out.plan");
+    let mut plan = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(
+        contract::reached_module_slices(&plan),
+        [("@exact/maps".into(), "core".into())]
+    );
+    contract::check_plan_target(&plan, "ios", None, &file).unwrap();
+    for target in ["android", "linux", "windows", "tvos", "web"] {
+        let saved = contract::check_plan_target(&plan, target, None, &file).unwrap_err();
+        assert_eq!(saved[0].id, "contract-module-target-unsupported");
+        let errors = diagnostics(&build(target), 1);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e["id"] == "contract-module-target-unsupported"
+                    && e["message"]
+                        .as_str()
+                        .is_some_and(|m| m.contains("@exact/maps") && m.contains(target))),
+            "{errors:?}"
+        );
+    }
+    plan.views[0].extension = plan.views[0].tag;
+    let stale = contract::check_plan_target(&plan, "ios", None, &file).unwrap_err();
+    assert_eq!(stale[0].id, "contract-use-standard-unavailable");
+    for invalid in [
+        source.replace("zoom=12", ""),
+        source.replace("zoom=12", "zoom=\"near\""),
+        source
+            .replace("MapRegion):", "number):")
+            .replace("region.bounds.north", "region"),
+    ] {
+        app.write("app.contract", &invalid);
+        diagnostics(&build("ios"), 1);
+    }
 }

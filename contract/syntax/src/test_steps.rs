@@ -122,6 +122,13 @@ steps! {
 /// One step of a `test`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
+    /// Inputs committed in order before the test lets replies land.
+    Burst {
+        /// Plain taps, edits and key presses.
+        steps: Vec<Step>,
+        /// The block's opening line.
+        span: Span,
+    },
     /// `tap "testId"`, or one of the driver's other forms of it
     /// (`modifiers "Shift"` for a press with keys held).
     Tap {
@@ -295,6 +302,20 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// Keep a mutation's replies pending until `release send`.
+    DeferSend {
+        /// The mutation name in the app.
+        slot: String,
+        /// Where.
+        span: Span,
+    },
+    /// Resume delivery and land the slot's live replies in readiness order.
+    ReleaseSend {
+        /// The mutation name in the app.
+        slot: String,
+        /// Where.
+        span: Span,
+    },
     /// `pass fetch "…"`: the prefix stops failing (LLP 1103).
     PassFetch {
         /// The prefix a `fail fetch` armed.
@@ -459,6 +480,19 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// Save a crop for this test or compare it with a saved one.
+    ScreenshotRegion {
+        /// The node whose top left anchors the crop.
+        target: String,
+        /// Left, top, width and height in logical pixels.
+        rect: [u32; 4],
+        /// The reference local to this test.
+        name: String,
+        /// None saves the reference. Some compares each channel with this tolerance.
+        within: Option<u8>,
+        /// Where.
+        span: Span,
+    },
     /// `expect refusal "mutation"`: the named send must be refused.
     ExpectRefusal {
         /// Mutation name, as reported by the runner.
@@ -519,6 +553,27 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// Answer the live browser invocation with a dismissal.
+    DismissBrowser {
+        /// Source extent.
+        span: Span,
+    },
+    /// Reveal a mounted test ID through its enclosing scroll views.
+    Scroll {
+        /// The test ID.
+        target: String,
+        /// Source extent.
+        span: Span,
+    },
+    /// Count committed sends or read a path in the most recent arguments.
+    ExpectSent {
+        /// Source name with an optional argument index and field path.
+        path: String,
+        /// Expected count or argument literal.
+        value: Expr,
+        /// Source extent.
+        span: Span,
+    },
     /// `expect name "testId" == "value"` reads a control's accessible name.
     ExpectName {
         /// The control's test ID.
@@ -572,7 +627,7 @@ pub enum Step {
         name: String,
         /// The comparison.
         comparison: StateComparison,
-        /// The literal, or a list of alternatives for `in`.
+        /// A literal, alternatives for `in`, or an identifier holding the other state path.
         value: Expr,
         /// Where.
         span: Span,

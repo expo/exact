@@ -6,7 +6,7 @@ pub fn text_input_hints(selection: bool) -> String {
     guard let snapshot, let r: ExactSceneFieldHints = snapshot.row(id, .fieldhints) else { return false }
 "#.to_owned();
     out.when(selection, r"    if let field = input as? UITextField {
-      let observer = r.selection_change == 0 ? nil : textAreaSelections
+      let observer = r.editor_events & 1 == 0 ? nil : textAreaSelections
       objc_setAssociatedObject(field, TextAreaSelections.key, observer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 ");
@@ -84,6 +84,7 @@ impl SwiftHooks {
         swift_sources! { out;
             self.file_picker => [&flag("FileCancel", self.file_cancel)];
             self.slider => [&flag("SliderText", self.slider_text)];
+            self.select_control => [&flag("LiveOptions", self.live_options)];
             self.radio_segments && self.scroll_touch => ["extension RadioSegments: SceneTapTarget {}\n"];
             !self.radio_segments => [r#"struct RadioGroups {
   @inline(__always) func dispose() {}
