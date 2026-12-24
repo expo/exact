@@ -180,7 +180,10 @@ pub(crate) fn script(
     let shell = authored.unwrap_or(plan);
     let startup = routed && page.initial_read && !platform && large_view(shell);
     if launch {
-        js.push_str(&crate::routes::requests::attach_launch(startup));
+        js.push_str(&crate::routes::requests::attach_launch(
+            startup,
+            crate::route_window::decodes(plan),
+        ));
         js.push_if(development, "r.routeRequestWork=launch.work;");
     }
     js.push_str(&page.cold.activation());

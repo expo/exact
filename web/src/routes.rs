@@ -1208,6 +1208,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "input-gates", sources::tracks_inputs(plan));
     let source = select_template(&source, "world-gates", plan.facts.worlds.enabled());
     let source = select_template(&source, "route-gates", !plan.resources.is_empty());
+    let clears = !crate::tx_opt::no_resources(plan, plan.facts.development);
+    let source = select_template(&source, "clear-refresh", clears);
     let source = select_template(&source, "route-delivery", !options.deferred_local);
     let source = select_template(&source, "tab-focus", plan.routes.iter().any(|r| r.tab));
     let autofocus = plan.facts.route_options.client_shell

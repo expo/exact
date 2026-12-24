@@ -11,14 +11,15 @@ use std::fmt::Write;
 
 const RETIRE_LAUNCH: &str = "launch.retire();launch=null;";
 
-pub(crate) fn attach_launch(startup: bool) -> String {
+pub(crate) fn attach_launch(startup: bool, decodes: bool) -> String {
     // Adoption pairs the root's children with view rows before the retirement microtask.
     const ATTACH: &str = "const launchScript=r.exactLaunchScript;delete r.exactLaunchScript;let launch=launchScript.exactLaunch;launchScript.remove();";
-    const SHARE: &str = "const {routeRows,paramNames,routeURL,routePathname,urlEncode,formatters,fetchRequest,requestArgs}=launch;";
+    let decoder = pick(decodes, ",urlDecode");
+    let share = format!("const {{routeRows,paramNames,routeURL,routePathname,urlEncode,formatters,fetchRequest,requestArgs{decoder}}}=launch;");
     if startup {
-        format!("{ATTACH}{SHARE}")
+        format!("{ATTACH}{share}")
     } else {
-        format!("{ATTACH}{SHARE}launch.attach();queueMicrotask(()=>{{{RETIRE_LAUNCH}}});")
+        format!("{ATTACH}{share}launch.attach();queueMicrotask(()=>{{{RETIRE_LAUNCH}}});")
     }
 }
 
@@ -226,6 +227,7 @@ pub(crate) fn document(
         plan.facts.development,
         compares,
         eager,
+        crate::route_window::decodes(plan),
     )?;
     let (dev_cold, caught) = pick(
         plan.facts.development,
@@ -417,6 +419,7 @@ fn launch_template(
     development: bool,
     compares: bool,
     startup: bool,
+    decodes: bool,
 ) -> Result<String, String> {
     for (marker, count) in [
         ("/*work{*/", 8),
@@ -425,7 +428,9 @@ fn launch_template(
         ("/*}args*/", 2),
         ("/*settle{*/", 1),
         ("/*}settle*/", 1),
-        ("/*}else{*/", 11),
+        ("/*decode{*/", 1),
+        ("/*}decode*/", 1),
+        ("/*}else{*/", 12),
     ] {
         if template.matches(marker).count() != count {
             return Err(format!("Restore the launch alternatives: {marker}"));
@@ -433,6 +438,7 @@ fn launch_template(
     }
     let template = super::select_template(template, "work", development);
     let template = super::select_template(&template, "settle", startup);
+    let template = super::select_template(&template, "decode", decodes);
     Ok(super::select_template(&template, "args", compares)
         .lines()
         .map(str::trim)
