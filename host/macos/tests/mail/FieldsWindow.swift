@@ -80,7 +80,8 @@ extension ExactMacAppDelegate {
     func contentBox(_ phase: Int) {
       window.layoutIfNeeded()
       let inset = phase == 1
-      let rect = field.cell!.drawingRect(forBounds: field.bounds)
+      let rect = field.alignmentRect(
+        forFrame: field.cell!.drawingRect(forBounds: field.bounds))
       guard !field.isBezeled, !field.isBordered, !field.drawsBackground,
         rect.minX == (inset ? 19 : 0), rect.maxX == field.bounds.width - (inset ? 7 : 0),
         abs(rect.midY - field.bounds.midY - (inset ? 2 : 0)) <= 0.5
@@ -186,7 +187,8 @@ extension ExactMacAppDelegate {
     }
     func checkEditor(_ input: NSTextField, _ editing: NSTextView, inset: CGFloat) {
       window.layoutIfNeeded()
-      let bounds = input.convert(editing.visibleRect, from: editing)
+      let bounds = input.alignmentRect(
+        forFrame: input.convert(editing.visibleRect, from: editing))
       guard abs(bounds.minX - inset) <= 0.5, abs(bounds.maxX - (input.bounds.maxX - inset)) <= 0.5
       else { fatalError("editor moved to \(bounds), expected inset \(inset) in \(input.bounds)") }
     }
@@ -848,7 +850,7 @@ extension ExactMacAppDelegate {
       hint.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
         == packedNSColor(0x365a_b7ff)
     else { fatalError("recipient field ignored its border, colors or placeholder") }
-    precondition(cell.drawingRect(forBounds: to.bounds).minX == 10)
+    precondition(to.alignmentRect(forFrame: cell.drawingRect(forBounds: to.bounds)).minX == 10)
     precondition(to.alignment == .right && addressEditor.alignment == .right, "address alignment")
     checkEditor(to, addressEditor, inset: 10)
     addressEditor.insertText(red, replacementRange: addressEditor.selectedRange())

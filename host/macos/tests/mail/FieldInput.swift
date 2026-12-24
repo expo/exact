@@ -237,8 +237,11 @@ for method in ["unmark", "cancel", "blur"] {
   }
   fatalError("no text")
 }
-for field in [secure, plain] as [NSTextField] {
+for (field, side) in [
+  (secure, .right), (secure, .left), (plain, .right), (plain, .center), (plain, .left),
+] as [(NSTextField, NSTextAlignment)] {
   precondition(window.makeFirstResponder(other))
+  field.alignment = side
   field.isBezeled = false
   field.isBordered = false
   field.drawsBackground = false
@@ -252,9 +255,10 @@ for field in [secure, plain] as [NSTextField] {
   let editor = field.currentEditor() as! NSTextView
   editor.setSelectedRange(NSRange(location: 5, length: 0))
   let origin = editor.convert(editor.textContainerOrigin, to: field)
-  precondition(origin.x + editor.textContainer!.lineFragmentPadding == 33)
   precondition(origin.y == cell.contentRect(field.bounds).minY)
-  precondition(still >= 33 && abs(firstInk(field) - still) < 1, "the text moved on focus")
+  precondition(abs(firstInk(field) - still) < 1, "the text moved on focus")
+  guard side == .left else { continue }
+  precondition(origin.x + editor.textContainer!.lineFragmentPadding == 33 && still >= 33)
 }
 
 // An edit can reveal another control alongside the field.
@@ -271,3 +275,16 @@ let rect = bare.firstRect(forCharacterRange: end, actualRange: nil)
 let visible = window.convertToScreen(bare.convert(bare.visibleRect, to: nil))
 precondition(bare.string == query && bare.selectedRange() == end)
 precondition(rect.height > 0 && rect.minX >= visible.minX - 0.5 && rect.minX <= visible.maxX + 0.5)
+
+// A selection and marked text keep the place where the person left them.
+let bareClip = bare.superview as! NSClipView
+for marked in [false, true] {
+  if marked {
+    bare.setMarkedText("かな", selectedRange: caret, replacementRange: end)
+  } else {
+    bare.selectAll(nil)
+  }
+  bareClip.scroll(to: NSPoint(x: 5, y: bareClip.bounds.minY))
+  plain.alignMacEditor(fieldNarrowed: true)
+  precondition(bareClip.bounds.minX == 5, "a resize scrolled away")
+}
