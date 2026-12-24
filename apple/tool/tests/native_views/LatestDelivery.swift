@@ -129,10 +129,10 @@ private func verifyIdleProvider() async {
     // The provider cannot complete this pull until the host has retired the request.
     if cancel { request.cancel() } else { latest.flush() }
     let result = await request.result
+    guard case .failure(is CancellationError) = result else { fatalError("expected retirement") }
+    precondition(latest.frame == nil && attempts == (cancel ? 0 : 1))
     idle.resume(returning: nil)
     let end = await iterator.next()
     precondition(end == nil)
-    guard case .failure(is CancellationError) = result else { fatalError("expected retirement") }
-    precondition(latest.frame == nil && attempts == (cancel ? 0 : 1))
   }
 }

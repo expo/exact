@@ -88,10 +88,11 @@ final class ExactLatestSamples<Element: Sendable> {
       self?.finish(flushing: !Swift.Task.isCancelled)
     }
     defer { producer.cancel() }
-    return try await Swift.withTaskCancellationHandler {
-      try await deliver(publish, encode: encode)
-    } onCancel: {
-      producer.cancel()
-    }
+    // Swift 6.4 can abort in the implicit overload when the host and SDK
+    // link copies built at different optimization levels.
+    return try await Swift.withTaskCancellationHandler(
+      operation: { try await deliver(publish, encode: encode) },
+      onCancel: { producer.cancel() },
+      isolation: Swift.MainActor.shared)
   }
 }
