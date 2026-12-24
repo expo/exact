@@ -51,6 +51,11 @@ fn unreadable_edit_input_is_an_authored_finding() {
     let finding = &failure.outcome().findings[0];
     assert_eq!(finding.class, Class::Finding);
     assert_eq!(finding.id, "apple.check-failed");
+    assert!(
+        finding.message.contains("[data-unreadable]"),
+        "{}",
+        finding.message
+    );
     assert!(finding.message.contains("missing.json"));
     assert!(finding.fixes[0].title.contains("Repair"));
 }

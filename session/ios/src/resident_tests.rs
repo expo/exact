@@ -737,6 +737,13 @@ fn replacement_compile_refusal_leaves_no_output() {
         prepared.after
     );
     check_missing_input(&refusal(&missing), &scratch.0, "names.json");
+    for input in ["names.json", "tags.json"] {
+        let outside = refusal(&missing.replace(&format!("./{input}"), &format!("../{input}")));
+        assert!(
+            outside.contains("names.json") && outside.contains("tags.json"),
+            "{outside}"
+        );
+    }
     let mixed = refusal(&missing.replace("tags.json", "tags.csv"));
     assert!(
         mixed.contains("[data-unreadable]") && mixed.contains("[data-unsupported-format]"),

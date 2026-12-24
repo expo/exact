@@ -80,14 +80,12 @@ impl Failure {
     }
 
     pub fn class(&self) -> Class {
+        use Failure::*;
         match self {
-            Failure::Usage(..) => Class::Usage,
-            Failure::Environment(_) => Class::Environment,
-            Failure::Check(_)
-            | Failure::Compile(_)
-            | Failure::Findings(_)
-            | Failure::Admission(_) => Class::Finding,
-            Failure::ResidentSwift { .. } | Failure::Internal(_) => Class::Internal,
+            Usage(..) => Class::Usage,
+            Environment(_) => Class::Environment,
+            Check(_) | Compile(_) | Findings(_) | Admission(_) => Class::Finding,
+            ResidentSwift { .. } | Internal(_) => Class::Internal,
         }
     }
 

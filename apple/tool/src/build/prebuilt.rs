@@ -548,10 +548,9 @@ pub(super) fn stamp_with<'a>(
     mut stage: impl FnMut(&str) -> Result<()>,
     edit: Option<Edit<'_>>,
 ) -> Result<Publication> {
-    let (previous, compile_session, input) = match edit {
-        Some(edit) => (Some(edit.previous), edit.compiler, edit.input),
-        None => (None, None, None),
-    };
+    let (previous, compile_session, input) = edit
+        .map(|edit| (Some(edit.previous), edit.compiler, edit.input))
+        .unwrap_or_default();
     let app = source.parent().ok_or("app source needs a directory")?;
     if previous.is_none() {
         resident::Resident::validate(session, app)?;
@@ -562,10 +561,14 @@ pub(super) fn stamp_with<'a>(
     let plan_started = Instant::now();
     let editing = compile_session.is_some();
     let failure = |mut errors: Vec<contract::CompileError>| {
-        // Keep the first input's path for the edit host's repair. Mixed findings need the full report.
-        if editing && !errors.is_empty() && errors.iter().all(|e| e.id.ends_with("-unreadable")) {
-            return Failure::Compile(Box::new(errors.swap_remove(0)));
-        }
+        // An unreadable reference outside the app has no public target.
+        // Keep the full report if the edit host cannot name every missing file.
+        let unreadable = |e: &contract::CompileError| {
+            e.id.ends_with("-unreadable")
+                && (errors.len() == 1 || e.related.iter().any(|r| r.file.is_some()))
+        };
+        return_if!(editing && !errors.is_empty() && errors.iter().all(unreadable) =>
+            Failure::Compile(Box::new(errors.swap_remove(0))));
         let checks = errors
             .into_iter()
             .map(|e| crate::failure::check_failed(e.to_string(), &["exact", "build", "ios"]));
