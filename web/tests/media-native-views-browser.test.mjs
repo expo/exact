@@ -928,9 +928,9 @@ test('metro overlays change in place and the view retires its price button', asy
 test('standard map children retain the panned camera and price', async () => {
   await openUrl(`http://127.0.0.1:${server.port}/places/`, 'window.metro?.layers.length === 3');
   expect(await evaluate('metro.camera')).toEqual({center: [-122.42, 37.78], zoom: 12});
-  await evaluate('metro.moveend()');
+  await evaluate('window.pan = metro.camera; metro.moveend()');
   await fixtureReady({ evaluate }, 'region delivered', "document.body.innerText.includes('Panned')");
-  await evaluate('window.pin = metro.pin; pin.focus(); window.pan = metro.camera; document.querySelector("button").click()');
+  await evaluate('window.pin = metro.pin; pin.focus(); document.querySelector("button").click()');
   await fixtureReady({ evaluate }, 'route hidden', 'metro.layers.length === 2');
   expect(await evaluate('metro.pin === pin && metro.camera === pan && pin.getRootNode().activeElement === pin')).toBe(true);
   await evaluate('pin.click()');

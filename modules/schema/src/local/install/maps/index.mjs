@@ -55,7 +55,7 @@ function overlay(item) {
 /*}else{*//*}layers*/
 class MapView {
   constructor({ element, props, events, implementation }) {
-    this.style = implementation?.styleUrl;
+    this.style = props.styleUrl === undefined && implementation?.styleUrl;
     this.events = events;
     /*layers{*/
     this.markers = new Map();
@@ -73,12 +73,14 @@ class MapView {
       this.map = new maplibre.Map({ container, ...(this.style && { minZoom: 0, maxZoom: 22 }) });
       if (this.style) this.map.on('moveend', () => {
         const { lng, lat } = this.map.getCenter().wrap();
+        const zoom = this.map.getZoom();
+        this.settled = { center: [lng, lat], zoom };
         const bounds = this.map.getBounds();
         const west = bounds.getWest(), east = bounds.getEast();
         const wrap = x => x - 360 * Math.floor((x + 180) / 360);
         const full = east - west >= 360;
         events.emit('onregionchange', {
-          center: { latitude: lat, longitude: lng }, zoom: this.map.getZoom(),
+          center: { latitude: lat, longitude: lng }, zoom,
           bounds: { north: bounds.getNorth(), south: bounds.getSouth(),
             west: full ? -180 : wrap(west), east: full || wrap(east) === -180 ? 180 : wrap(east) },
         });
@@ -88,12 +90,10 @@ class MapView {
         this.styleState = 'failed';
         events.emit('unavailable', 'Check the map style URL and access to its resources');
       });
-      /*layers{*/
       this.map.on('style.load', () => {
         this.styleState = 'ready';
-        this.draw();
+        this.draw?.();
       });
-      /*}else{*//*}layers*/
       this.setProps(props);
     } catch (error) {
       this.destroy();
@@ -129,8 +129,8 @@ class MapView {
       /*}else{*//*}layers*/
     }
     const camera = {};
-    if (!same(this.center, next)) camera.center = next;
-    if (this.zoom !== zoomLevel) camera.zoom = zoomLevel;
+    if (!same(this.center, next) && !same(this.settled?.center, next)) camera.center = next;
+    if (this.zoom !== zoomLevel && this.settled?.zoom !== zoomLevel) camera.zoom = zoomLevel;
     if (Object.keys(camera).length) this.map.jumpTo(camera);
     this.center = next;
     this.zoom = zoomLevel;
