@@ -313,6 +313,59 @@ fn shared_inputs<'a>(
 
 /// Group expansions by their literals and names. Only equal expressions
 /// share a check, even when different patterns fall in the same bucket.
+fn normalize_lifted_idents(expr: &mut Expr) {
+    match expr {
+        Expr::Ident(s, _) => {
+            if let Some(pos) = s.find('#') {
+                s.truncate(pos);
+            }
+        }
+        Expr::Unary(_, e, _) | Expr::Some(e, _) | Expr::Member(e, _, _) | Expr::Typed(e, _, _) => {
+            normalize_lifted_idents(e);
+        }
+        Expr::Binary(_, l, r, _) => {
+            normalize_lifted_idents(l);
+            normalize_lifted_idents(r);
+        }
+        Expr::Ternary(c, y, n, _) => {
+            normalize_lifted_idents(c);
+            normalize_lifted_idents(y);
+            normalize_lifted_idents(n);
+        }
+        Expr::Call(_, args, _) | Expr::List(args, _) => {
+            for arg in args {
+                normalize_lifted_idents(arg);
+            }
+        }
+        Expr::NamedArg(_, e, _) => normalize_lifted_idents(e),
+        Expr::RecordUpdate { base, fields, .. } => {
+            normalize_lifted_idents(base);
+            for e in fields {
+                normalize_lifted_idents(e);
+            }
+        }
+        Expr::Template(parts, _) => {
+            for p in parts {
+                if let contract_syntax::TemplatePart::Expr(e) = p {
+                    normalize_lifted_idents(e);
+                }
+            }
+        }
+        Expr::Match {
+            subject, some, none, ..
+        } => {
+            normalize_lifted_idents(subject);
+            normalize_lifted_idents(some);
+            normalize_lifted_idents(none);
+        }
+        Expr::Let { value, body, .. } => {
+            normalize_lifted_idents(value);
+            normalize_lifted_idents(body);
+        }
+        _ => {}
+    }
+}
+
 fn style_bucket(value: &Expr) -> u64 {
     let mut hash = DefaultHasher::new();
     for e in value.walk() {
@@ -320,8 +373,12 @@ fn style_bucket(value: &Expr) -> u64 {
         match e {
             Expr::Number(n, _) => n.to_bits().hash(&mut hash),
             Expr::Bool(b, _) => b.hash(&mut hash),
-            Expr::Str(s, _) | Expr::Ident(s, _) | Expr::Call(s, ..) | Expr::Member(_, s, _) => {
-                s.hash(&mut hash)
+            Expr::Str(s, _) | Expr::Call(s, ..) | Expr::Member(_, s, _) => s.hash(&mut hash),
+            Expr::Ident(s, _) => {
+                // Strip lifted `#N` suffix so identical expressions across component instances
+                // hash into the same bucket.
+                let base = s.split_once('#').map_or(s.as_str(), |(b, _)| b);
+                base.hash(&mut hash);
             }
             Expr::Binary(op, ..) => discriminant(op).hash(&mut hash),
             Expr::Unary(op, ..) => discriminant(op).hash(&mut hash),
@@ -368,9 +425,11 @@ fn expanded_style_refusals<'a>(
     let (_theme, _) = crate::theme::lint_scope_folded(&mut cx, file, folding());
     let root = &expanded.root;
     let scope = types.component_scope(root, &types.components[0]);
-    // Numeric props expand directly to literals in large repeated views.
-    // Keep just their bits beside the authored attribute's span.
+    // Numeric, string, and boolean literals expand directly in large repeated views.
+    // Avoid cloning/normalizing ASTs for those common cases.
     let mut numbers = HashSet::new();
+    let mut strings: HashSet<(Span, String)> = HashSet::new();
+    let mut bools: HashSet<(Span, bool)> = HashSet::new();
     let mut expressions: HashMap<(Span, u64), Vec<Expr>> = HashMap::new();
     for node in Node::walk(&root.view) {
         #[cfg(test)]
@@ -387,24 +446,47 @@ fn expanded_style_refusals<'a>(
             if refused.contains(name) {
                 continue;
             }
-            if let Expr::Number(n, _) = a.value {
-                if !numbers.insert((a.span, n.to_bits())) {
-                    continue;
+            match &a.value {
+                Expr::Number(n, _) => {
+                    if !numbers.insert((a.span, n.to_bits())) {
+                        continue;
+                    }
                 }
-            } else {
-                let mut value = a.value.clone();
-                value.visit_spans(&mut |span| *span = Span::default());
-                let seen = expressions
-                    .entry((a.span, style_bucket(&value)))
-                    .or_default();
-                #[cfg(test)]
-                {
-                    work.style_probes += seen.len();
+                Expr::Str(s, _) => {
+                    if !strings.insert((a.span, s.clone())) {
+                        continue;
+                    }
                 }
-                if seen.contains(&value) {
-                    continue;
+                Expr::Bool(b, _) => {
+                    if !bools.insert((a.span, *b)) {
+                        continue;
+                    }
                 }
-                seen.push(value);
+                Expr::Ident(..) => {
+                    let ty = contract_types::infer(&a.value, &scope, &types.shapes)
+                        .unwrap_or(contract_types::Ty::Unknown);
+                    let mut h = DefaultHasher::new();
+                    std::mem::discriminant(&ty).hash(&mut h);
+                    let bucket = h.finish() ^ 0x9e37_79b9_7f4a_7c15;
+                    if !numbers.insert((a.span, bucket)) {
+                        continue;
+                    }
+                }
+                _ => {
+                    let bucket = style_bucket(&a.value);
+                    let mut value = a.value.clone();
+                    value.visit_spans(&mut |span| *span = Span::default());
+                    normalize_lifted_idents(&mut value);
+                    let seen = expressions.entry((a.span, bucket)).or_default();
+                    #[cfg(test)]
+                    {
+                        work.style_probes += seen.len();
+                    }
+                    if seen.contains(&value) {
+                        continue;
+                    }
+                    seen.push(value);
+                }
             }
             #[cfg(test)]
             {
@@ -413,8 +495,13 @@ fn expanded_style_refusals<'a>(
             let fails = if shorthand {
                 crate::values::scheme_colour(a, rows).is_err()
             } else {
-                let ty = contract_types::infer(&a.value, &scope, &types.shapes)
-                    .unwrap_or(contract_types::Ty::Unknown);
+                let ty = match &a.value {
+                    Expr::Str(..) => contract_types::Ty::String,
+                    Expr::Number(..) => contract_types::Ty::Number,
+                    Expr::Bool(..) => contract_types::Ty::Bool,
+                    _ => contract_types::infer(&a.value, &scope, &types.shapes)
+                        .unwrap_or(contract_types::Ty::Unknown),
+                };
                 crate::values::check_style_value(&cx, a, rows, &ty, &[], &scope, &types.shapes)
                     .is_err()
             };
@@ -1029,15 +1116,15 @@ pub(crate) fn prepare_with_expanded_tier(
             defs.retain(|(name, _), _| next_keep.contains(name));
             site_contexts.retain(|(name, ..), _| next_keep.contains(name));
         }
-        let covered = |name: &str, span, ctx: Option<ContextKey>| {
+        let is_covered = |sc: &SiteContexts, name: &str, span, ctx: Option<ContextKey>| {
             ctx.is_some_and(|c| {
-                site_contexts.get(&(name.to_owned(), span, c.popover_child)) == Some(&c)
+                sc.get(&(name.to_owned(), span, c.popover_child)) == Some(&c)
             })
         };
         if next_keep == keep && !body_sites.is_empty() {
             let mut uncovered = BTreeSet::new();
             for (name, span, ctx, owner) in body_sites {
-                if next_keep.contains(name) && !covered(name, span, ctx) {
+                if next_keep.contains(name) && !is_covered(&site_contexts, name, span, ctx) {
                     uncovered.insert(owner);
                 }
             }
@@ -1069,7 +1156,7 @@ pub(crate) fn prepare_with_expanded_tier(
         }
         let all_retained = contexts
             .iter()
-            .all(|(name, list)| list.iter().all(|&(sp, ctx, _)| covered(name, sp, ctx)));
+            .all(|(name, list)| list.iter().all(|&(sp, ctx, _)| is_covered(&site_contexts, name, sp, ctx)));
         if next_keep == keep && all_retained {
             let full = &expanded.root;
             let same = errors.is_empty()
@@ -1101,6 +1188,32 @@ pub(crate) fn prepare_with_expanded_tier(
             keep = next_keep;
             allowed_sites = None;
         } else if allowed_sites.as_ref() == Some(&site_contexts) {
+            // Drop any component that still has an uncovered occurrence instead of
+            // falling back the entire file to inline expansion.
+            let mut dropped_any = false;
+            for (name, list) in &contexts {
+                if !keep.contains(*name) {
+                    continue;
+                }
+                if !list
+                    .iter()
+                    .all(|&(sp, ctx, _)| is_covered(&site_contexts, name, sp, ctx))
+                    && !expanded.unexpanded.contains(*name)
+                    && keep.remove(*name)
+                {
+                    dropped_any = true;
+                    if let Some(cs) = census.as_deref_mut() {
+                        cs.drop_candidate(name, "site-fixpoint-fallback");
+                    }
+                }
+            }
+            if dropped_any {
+                if allow_frames {
+                    crate::components_frames::prune_nested_dag(file, &mut keep, &copied);
+                }
+                allowed_sites = None;
+                continue;
+            }
             if let Some(cs) = census.as_deref_mut() {
                 cs.reject_all_unset("site-fixpoint-fallback");
             }

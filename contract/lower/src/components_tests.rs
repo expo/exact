@@ -764,3 +764,46 @@ component GoodCard
     assert_eq!(d0.stage, crate::FramingStage::Fallback);
     assert_eq!(d0.rejection_reason.as_deref(), Some("nested-dag-pruned"));
 }
+
+#[test]
+fn expanded_style_refusals_deduplicates_lifted_identifiers_across_instances() {
+    let src = r#"component App
+  view
+    column
+      Chip(label="a")
+      Chip(label="b")
+      Chip(label="c")
+      Chip(label="d")
+      Chip(label="e")
+      Chip(label="f")
+
+component Chip
+  props
+    label: string
+  state active = false
+  derive w = active ? 120 : 80
+  action toggle
+    active = !active
+  view
+    button appearance="none" press=toggle width=(w + 4)
+      text label
+"#;
+    let file = contract_syntax::parse(src).unwrap();
+    let checked = contract_types::check(&file, crate::is_module_tag).unwrap();
+    let mut work = crate::components::AdmissionWork::default();
+    let _ = crate::components_admit::prepare_with_expanded_tier(
+        &file,
+        &checked.types,
+        &checked.expanded,
+        true,
+        true,
+        None,
+        &mut work,
+    );
+    assert_eq!(
+        work.style_checks,
+        1,
+        "6 instances of the same lifted derive expression must share 1 style check, got {}",
+        work.style_checks
+    );
+}

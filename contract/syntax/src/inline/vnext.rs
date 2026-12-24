@@ -24,12 +24,20 @@ pub(super) fn inline_non_compiled_body_uses(
     let mut instances = BTreeMap::new();
     // Expand each body as the root without injecting the app's router slot.
     let routes = called.routes.take();
+    let any_non_compiled = |view: &[Node]| {
+        Node::walk(view).any(|n| match n {
+            Node::Use { name, span, .. } => {
+                !compiled.contains(name)
+                    || sites.is_some_and(|keep| !keep(name, *span, false) && !keep(name, *span, true))
+            }
+            _ => false,
+        })
+    };
     for idx in 1..called.components.len() {
         let c = &called.components[idx];
         if !compiled.contains(&c.name)
             || Node::walk(&c.view).any(|n| matches!(n, Node::Children { .. } | Node::Slot { .. }))
-            || !Node::walk(&c.view)
-                .any(|n| matches!(n, Node::Use { name, .. } if !compiled.contains(name)))
+            || !any_non_compiled(&c.view)
         {
             continue;
         }
