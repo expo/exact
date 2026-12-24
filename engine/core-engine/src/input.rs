@@ -79,6 +79,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
+    /// The canvas must project even changes that may leave the revision unchanged.
+    #[cfg(exact_android_image_events)]
+    pub fn image_scene_pending(&self) -> bool {
+        #[cfg(exact_dialogs)]
+        if self.has_pending_dialog_commands() {
+            return true;
+        }
+        self.session
+            .as_ref()
+            .is_some_and(|session| self.view.status.has_scene(session.core()))
+    }
+
     pub(super) fn refused_at_posting(&self, event: &Event) -> Option<Verdict> {
         match event {
             Event::MousePress {
@@ -766,6 +778,14 @@ where
                     Some((k, n)) => (Some(k), n.node_type == NodeType::Image as u8),
                     None => (None, false),
                 };
+                // An earlier timer can change the source or close a dialog in this turn.
+                #[cfg(exact_android_image_events)]
+                if image
+                    && matches!(kind, NativeEvent::Load | NativeEvent::ImageError)
+                    && self.image_scene_pending()
+                {
+                    return Verdict::Dropped;
+                }
                 if (kind == NativeEvent::ImageError && !image)
                     || node == Some(Kind::Field)
                     || (kind == NativeEvent::Submit && node != Some(Kind::NativeView))
