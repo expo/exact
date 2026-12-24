@@ -507,6 +507,7 @@ grow = [
   [123, "Web menus focus the requested item even when it loads later, shared buttons respect toolbar key handlers, and Tab returns to the checked radio or selected tab."],
   [647, "A release build can require a route to load separately, and reads from the published files which routes do and why the others do not."],
   [78, "The web publisher names each module, gesture and preview script by its contents, so that apps on one origin keep their own."],
+  [74, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
 ]
 
 [[piece]]
@@ -1754,6 +1755,7 @@ grow = [
   [132, "These lines tell a development session when an app on live time releases a Rust-backed call, and answer a live read at the revision it saw. session: these lines collect those calls without a command, refuse a value read after the bound of a wait, and stop a live host whose navigation or first open failed."],
   [73, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
   [55, "Gives a watch app's timers a clock that counts the time asleep, and gives its session the device's time before each turn."],
+  [37, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
 ]
 
 [[piece]]
@@ -2716,6 +2718,7 @@ grow = [
   [42, "A deck view can key a local stream by its typed filters and keep the last rows visible when the subscription fails."],
   [67, "Select a macOS paragraph with links, loops and conditions among its runs. `user-select=\"text\"` was refused on a paragraph with nested text, a link, an `if` or a `for` among its runs, so an app that renders rich text could not make a paragraph selectable as a whole."],
   [4, "Starts the timers of a state that arrives from another device at the current time."],
+  [42, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
 ]
 
 [[piece]]
@@ -5450,6 +5453,7 @@ grow = [
   [1, "A Mac app links the layout of a button's other titles only when it names some."],
   [8, "Select a macOS paragraph with links, loops and conditions among its runs. `user-select=\"text\"` was refused on a paragraph with nested text, a link, an `if` or a `for` among its runs, so an app that renders rich text could not make a paragraph selectable as a whole."],
   [10, "Draws remote SVG images at the size and shape their box needs."],
+  [10, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
 ]
 
 [[piece]]
