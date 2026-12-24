@@ -158,137 +158,85 @@ pub const TEXT_ROOT_TABLES: u128 = {
     (1 << TYPES) | (1 << STACKS) | (1 << STACK_MEMBERS) | (1 << NODES) | (1 << BINDINGS)
 };
 
-/// The Format 7 table groups a product can decode. The wire reader and the
-/// validation pass must select the same groups for a given plan.
-#[derive(Clone, Copy)]
-pub struct Tables {
-    /// Component and frame records for typed routes or compiled components.
-    pub components: bool,
-    /// Resource pagination metadata, independent of code pool paging.
-    pub paginated: bool,
-    /// Shared arithmetic functions.
+// Keep the reader groups and their wire masks in one place. This also lets a
+// release build tell which groups its plan never asks the decoder to read.
+macro_rules! readers {
+    ($($(#[cfg($when:meta)])? $field:ident: $bits:expr => $doc:literal,)+) => {
+        /// The Format 7 table groups a product can decode. The wire reader and the
+        /// validation pass must select the same groups for a given plan.
+        #[derive(Clone, Copy)]
+        pub struct Tables {$(
+            #[doc = $doc]
+            $(#[cfg($when)])?
+            pub $field: bool,
+        )+}
+        impl Tables {
+            /// A decoder with no optional table groups selected.
+            pub const BASE: Self = Self::cover(0);
+
+            const fn cover(populated: u128) -> Self {
+                use crate::table_id::*;
+                Self { $($(#[cfg($when)])? $field: populated & ($bits) != 0,)+ }
+            }
+
+            /// Table IDs the wire reader may admit for this product.
+            pub const fn mask(&self) -> u128 {
+                use crate::table_id::*;
+                let mut mask = if cfg!(exact_text_root) { TEXT_ROOT_TABLES } else { BASE_MASK };
+                $($(#[cfg($when)])? if self.$field { mask |= $bits; })+
+                mask
+            }
+
+            /// Choose a const-generic validator so unused readers drop out of the binary.
+            pub const fn validator(&self) -> Validator {
+                use crate::table_id::*;
+                readers!(select self, Tables::BASE.mask(); $($(#[cfg($when)])? $field: $bits,)+)
+            }
+        }
+    };
+
+    (select $tables:ident, $mask:expr; $(#[cfg($when:meta)])? $field:ident: $bits:expr, $($rest:tt)*) => {{
+        $(#[cfg($when)])?
+        if $bits != 0 && $tables.$field {
+            return readers!(select $tables, $mask | $bits; $($rest)*);
+        }
+        readers!(select $tables, $mask; $($rest)*)
+    }};
+    (select $tables:ident, $mask:expr;) => {{
+        const WITH_PAGES: u128 = $mask;
+        Self::check::<{ WITH_PAGES & !PAGINATED_MASK }, WITH_PAGES>
+    }};
+}
+
+readers! {
+    components: COMPONENT_MASK | FRAMES_MASK => "Component and frame records for typed routes or compiled components.",
+    paginated: PAGINATED_MASK => "Resource pagination metadata, independent of code pool paging.",
     #[cfg(exact_functions)]
-    pub functions: bool,
-    /// Private failure actions for mutations.
-    pub failures: bool,
-    /// Fallback JSON members for failed HTTP requests.
-    pub refusals: bool,
-    /// Sources whose answers are kept up to date.
+    functions: FUNCTION_MASK => "Shared arithmetic functions.",
+    failures: FAILURE_MASK => "Private failure actions for mutations.",
+    refusals: REFUSAL_MASK => "Fallback JSON members for failed HTTP requests.",
     #[cfg(exact_live_reads)]
-    pub lives: bool,
-    /// Expressions read when gated or keyed one-shots arm.
-    pub timer_delays: bool,
-    /// Declared scalar literals for omitted fields.
+    lives: LIVE_MASK => "Sources whose answers are kept up to date.",
+    timer_delays: TIMER_MASK => "Expressions read when gated or keyed one-shots arm.",
     #[cfg(exact_field_defaults)]
-    pub field_defaults: bool,
+    field_defaults: DEFAULT_MASK => "Declared scalar literals for omitted fields.",
 }
 
 /// Validate a view with the selected table groups and resource page policy.
 pub type Validator = for<'a> fn(PlanView<'a>, bool) -> Result<&'a Plan, PlanError>;
 
 impl Tables {
-    const fn base(components: bool, paginated: bool) -> u128 {
-        use crate::table_id::*;
-        let mut mask = if cfg!(exact_text_root) {
-            TEXT_ROOT_TABLES
-        } else {
-            BASE_MASK
-        };
-        if components {
-            mask |= COMPONENT_MASK | FRAMES_MASK;
+    /// Predict the table IDs a per-plan release links. Use the same page
+    /// selector as the format build and check this mask in the target crate.
+    pub fn for_release(populated: u128, unit: &str) -> u128 {
+        let mask = Self::cover(populated).mask();
+        #[cfg(not(exact_no_page))]
+        if !unit.contains(crate::code_links::PAGE) {
+            return mask & !(1 << crate::table_id::PAGE_TARGETS);
         }
-        if paginated {
-            mask |= PAGINATED_MASK;
-        }
+        #[cfg(exact_no_page)]
+        let _ = unit;
         mask
-    }
-
-    /// Table IDs the wire reader may admit for this product.
-    pub const fn mask(&self) -> u128 {
-        let mut mask = Self::base(self.components, self.paginated);
-        #[cfg(exact_functions)]
-        if self.functions {
-            mask |= crate::table_id::FUNCTION_MASK;
-        }
-        if self.failures {
-            mask |= crate::table_id::FAILURE_MASK;
-        }
-        if self.refusals {
-            mask |= crate::table_id::REFUSAL_MASK;
-        }
-        #[cfg(exact_live_reads)]
-        if self.lives {
-            mask |= crate::table_id::LIVE_MASK;
-        }
-        #[cfg(exact_field_defaults)]
-        if self.field_defaults {
-            mask |= crate::table_id::DEFAULT_MASK;
-        }
-        if self.timer_delays {
-            mask |= crate::table_id::TIMER_MASK;
-        }
-        mask
-    }
-
-    /// Choose a specialized entry so unused tables have no validation code.
-    pub const fn validator(&self) -> Validator {
-        use crate::table_id::{FAILURE_MASK, REFUSAL_MASK, TIMER_MASK};
-        macro_rules! specialized {
-            ($extra:expr) => {{
-                const BASE: u128 = Tables::base(false, false) | $extra;
-                const COMPONENT: u128 = Tables::base(true, false) | $extra;
-                const RESOURCES: u128 = Tables::base(false, true) | $extra;
-                const ALL: u128 = Tables::base(true, true) | $extra;
-                match (self.components, self.paginated) {
-                    (false, false) => Self::check::<BASE, BASE>,
-                    (true, false) => Self::check::<COMPONENT, COMPONENT>,
-                    (false, true) => Self::check::<BASE, RESOURCES>,
-                    (true, true) => Self::check::<COMPONENT, ALL>,
-                }
-            }};
-        }
-        macro_rules! select {
-            ($extra:expr) => {{
-                #[cfg(exact_field_defaults)]
-                if self.field_defaults {
-                    return specialized!($extra | crate::table_id::DEFAULT_MASK);
-                }
-                specialized!($extra)
-            }};
-        }
-        macro_rules! functions {
-            ($extra:expr) => {{
-                #[cfg(exact_functions)]
-                if self.functions {
-                    return select!($extra | crate::table_id::FUNCTION_MASK);
-                }
-                select!($extra)
-            }};
-        }
-        macro_rules! refusals {
-            ($extra:expr) => {{
-                if self.refusals {
-                    functions!($extra | REFUSAL_MASK)
-                } else {
-                    functions!($extra)
-                }
-            }};
-        }
-        macro_rules! failures {
-            ($extra:expr) => {{
-                #[cfg(exact_live_reads)]
-                if self.lives {
-                    return refusals!($extra | crate::table_id::LIVE_MASK);
-                }
-                refusals!($extra)
-            }};
-        }
-        match (self.timer_delays && TIMER_MASK != 0, self.failures) {
-            (false, false) => failures!(0),
-            (true, false) => failures!(TIMER_MASK),
-            (false, true) => failures!(FAILURE_MASK),
-            (true, true) => failures!(TIMER_MASK | FAILURE_MASK),
-        }
     }
 
     fn check<const ORDINARY: u128, const RESOURCES: u128>(

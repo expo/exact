@@ -23,7 +23,7 @@ impl Options {
         source: &Path,
         action: BuildAction<'_>,
     ) -> Result<Product> {
-        app_product_at(self, (app, source), true, false, None, action, None)
+        app_product_at(self, (app, source), true, false, action)
     }
 }
 
@@ -84,7 +84,7 @@ pub fn compile_app(options: Options, app: &str) -> Result<()> {
 /// Compile the selected Swift and C sources for `source` with the target SDK, without linking.
 pub fn compile_app_from(options: Options, app: &str, source: &Path) -> Result<()> {
     let action = BuildAction::Compile;
-    build_at(options, (app, source), true, false, None, action, None).map(drop)
+    build_at(options, (app, source), true, false, action).map(drop)
 }
 
 pub(super) fn app_product(
@@ -95,15 +95,7 @@ pub(super) fn app_product(
 ) -> Result<Product> {
     let source = app_source(app);
     let action = BuildAction::Link;
-    app_product_at(
-        options,
-        (app, &source),
-        transport,
-        unused,
-        None,
-        action,
-        None,
-    )
+    app_product_at(options, (app, &source), transport, unused, action)
 }
 
 pub(super) fn app_product_at(
@@ -111,18 +103,8 @@ pub(super) fn app_product_at(
     source: (&str, &Path),
     transport: bool,
     unused: bool,
-    resident: Option<(&str, &Path, &prebuilt::Recipe)>,
     action: BuildAction<'_>,
-    selected_canvas: Option<&canvas::CanvasProduct>,
 ) -> Result<Product> {
-    build_at(
-        options,
-        source,
-        transport,
-        unused,
-        resident,
-        action,
-        selected_canvas,
-    )?
-    .ok_or_else(|| "product build ended before linking".into())
+    build_at(options, source, transport, unused, action)?
+        .ok_or_else(|| "product build ended before linking".into())
 }

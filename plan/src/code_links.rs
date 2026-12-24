@@ -10,6 +10,9 @@ pub const fn header(paged: bool) -> &'static str {
     }
 }
 
+/// Page facts also select the table that pins the publication target.
+pub const PAGE: &str = ".with_page()";
+
 /// This decoder selection also links the optional table into the product's plan type.
 pub const FIELD_DEFAULTS: &str = ".with_field_defaults()";
 

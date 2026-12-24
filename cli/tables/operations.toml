@@ -2650,7 +2650,7 @@ flags = [
 ]
 args = [
   { name = "set", type = "path", required = false, help = "Release set JSON." },
-  { name = "ios-build", type = "string", required = false, omit_if_absent = true, help = "Check expressions and selected styles for RECORD_SHA256:EXECUTABLE." },
+  { name = "ios-build", type = "string", required = false, omit_if_absent = true, help = "Pin RECORD_SHA256:EXECUTABLE. V2 records need a v2: prefix and can't check tables." },
   { name = "fleet-sha256", type = "string", required = false, help = "Pin this digest and require all routes." },
   { name = "profile", type = "string", required = false, help = "Policy check only." },
   { name = "bootstrap", type = "path", required = false, help = "Binary delivery.json." },

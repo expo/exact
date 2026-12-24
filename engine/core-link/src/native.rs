@@ -413,24 +413,24 @@ fn capped_bodies(
 }
 
 pub(super) fn decoder_link(p: &Plan, property_mask: u32) -> String {
-    let failures = !p.mutation_failures.is_empty();
-    let mut decoder = if !p.has_timer_delays() {
-        let name = if failures { "with_failures" } else { "new" };
-        format!("{name}({property_mask}, PAGED_CODE)")
+    use exact_plan::{code_links as unit, table_id::*};
+    let tables = p.populated_tables_mask();
+    let failed = tables & FAILURE_MASK != 0;
+    let mut decoder = if tables & TIMER_MASK != 0 {
+        format!("with_timer_delays({property_mask}, PAGED_CODE, {failed})")
     } else {
-        format!("with_timer_delays({property_mask}, PAGED_CODE, {failures})")
+        let read = if failed { "with_failures" } else { "new" };
+        format!("{read}({property_mask}, PAGED_CODE)")
     };
-    if !p.declared_defaults().is_empty() {
-        decoder.push_str(exact_plan::code_links::FIELD_DEFAULTS);
-    }
-    if p.populated_tables_mask() & exact_plan::table_id::FUNCTION_MASK != 0 {
-        decoder.push_str(exact_plan::code_links::FUNCTIONS);
-    }
-    if !p.refusals.is_empty() {
-        decoder.push_str(".with_refusals()");
-    }
-    if p.has_live_sources() {
-        decoder.push_str(exact_plan::code_links::LIVE_READS);
+    for (ids, reader) in [
+        (DEFAULT_MASK, unit::FIELD_DEFAULTS),
+        (FUNCTION_MASK, unit::FUNCTIONS),
+        (REFUSAL_MASK, ".with_refusals()"),
+        (LIVE_MASK, unit::LIVE_READS),
+    ] {
+        if tables & ids != 0 {
+            decoder.push_str(reader);
+        }
     }
     decoder
 }

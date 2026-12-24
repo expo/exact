@@ -12,8 +12,7 @@ pub(super) struct Request<'a> {
     pub(super) compile_only: bool,
     pub(super) qualify_origin: bool,
     pub(super) shared_host: bool,
-    pub(super) resident: Option<(&'a str, &'a Path, &'a prebuilt::Recipe)>,
-    pub(super) selected_canvas: Option<&'a canvas::CanvasProduct>,
+    pub(super) resident: Option<ResidentBuild<'a>>,
     pub(super) app_worlds: &'a BTreeMap<String, String>,
 }
 
@@ -42,9 +41,10 @@ pub(super) fn admit(
         qualify_origin,
         shared_host,
         resident,
-        selected_canvas,
         app_worlds,
     } = request;
+    let resident_canvas = resident.is_some_and(|host| host.canvas.is_some());
+    let is_resident = resident.is_some();
     let Options {
         development,
         reference,
@@ -64,7 +64,7 @@ pub(super) fn admit(
     } else {
         let fix = build_fix(platform);
         let target = match action {
-            _ if resident.is_some() => origin::Target::Resident,
+            _ if is_resident => origin::Target::Resident,
             BuildAction::ModuleHost(_)
             | BuildAction::LinkPath { core: true, .. }
             | BuildAction::LinkSimulatorApp
@@ -84,7 +84,7 @@ pub(super) fn admit(
         origin = selected;
         let standalone = !shared_host
             && origin.is_none()
-            && selected_canvas.is_none()
+            && !resident_canvas
             && app_worlds.is_empty()
             && !selection::app_drawers_requested(&compiled.0, app_dir, compile_only);
         manifest
@@ -93,30 +93,25 @@ pub(super) fn admit(
         own.config.data_actor = manifest.data_actor().map(str::to_owned);
         let bytes = compiled.0.encode();
         if origin.as_ref().is_none_or(|o| o.account_sources) {
-            app_bytecode = app_bytecode::resolve(
-                app_dir,
-                &compiled.0,
-                &compiled.1,
-                development,
-                resident.is_some(),
-            )
-            .map_err(|why| Failure::finding(why, &fix))?;
+            app_bytecode =
+                app_bytecode::resolve(app_dir, &compiled.0, &compiled.1, development, is_resident)
+                    .map_err(|why| Failure::finding(why, &fix))?;
         }
         widgets::check(manifest, &compiled.0, standalone && development).map_err(Failure::check)?;
-        if resident.is_none() && (!compile_only || manifest.json.get("share_target").is_some()) {
+        if !is_resident && (!compile_only || manifest.json.get("share_target").is_some()) {
             publication::check_extensions(&manifest.json, &compiled.0, standalone)?;
             share_bytecode = share_target::handler(&manifest.json, &compiled.1, true, development)
                 .map_err(Failure::check)?;
         }
         let has_world = !app_worlds.is_empty();
-        reject_if!(has_world && resident.is_some() =>
+        reject_if!(has_world && is_resident =>
             "resident iOS sessions cannot mount declared worlds; build a standalone iOS app instead".into());
         own.set_worlds(has_world);
         // Before the kind refusals: this one names each canvas and its surface.
-        if selected_canvas.is_none() && !has_world {
+        if !resident_canvas && !has_world {
             standalone_drawers = selection::app_canvas(&compiled.0, app_dir, compile_only)?;
         }
-        let has_canvas = selected_canvas.is_some() || !standalone_drawers.is_empty();
+        let has_canvas = resident_canvas || !standalone_drawers.is_empty();
         if let Some((_, message)) = button_metrics::target_error(&compiled.0, manifest) {
             return Err(Failure::finding(message, &fix));
         }
@@ -125,7 +120,7 @@ pub(super) fn admit(
                 .map_err(|error| Failure::finding(error, &fix))?;
         }
         let mut refusals = crate::admit::canvas_refusals(&compiled.0, has_canvas);
-        let tier2_promotions = if resident.is_none() && !reference {
+        let tier2_promotions = if !is_resident && !reference {
             selection::tier2_text_promotions(&compiled.0)
         } else {
             Vec::new()
@@ -163,15 +158,15 @@ pub(super) fn admit(
         own.configure_plan_providers(
             &compiled.0,
             &manifest.json,
-            (has_canvas, resident.is_some(), origin.is_some()),
+            (has_canvas, is_resident, origin.is_some()),
         )
         .map_err(|message| Failure::finding(message.to_string(), &fix))?;
-        if resident.is_none() {
+        if !is_resident {
             origin::admit_mapped(&compiled, origin.as_ref(), |reason| {
                 Failure::finding(format!("iOS core engine cannot admit plan: {reason}"), &fix)
             })?;
         }
-        let vector_data = own.vector_data(&compiled.0, resident.is_some(), has_canvas)?;
+        let vector_data = own.vector_data(&compiled.0, is_resident, has_canvas)?;
         Some((compiled, bytes, vector_data))
     };
     Ok(Admitted {

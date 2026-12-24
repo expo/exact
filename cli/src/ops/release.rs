@@ -258,6 +258,17 @@ fn build_ios(
             DistributionProfile::AppDrop | DistributionProfile::Direct
         );
     let archive = sdk == SdkTarget::Device && profile == DistributionProfile::AppDrop;
+    let receipt = |mut class: exact_apple_stamp::classify::PlanClassification, release| {
+        class.module_link = module_link;
+        class.sdk = sdk;
+        let mut result = json!(class);
+        result["target"] = json!("ios");
+        result["profile"] = json!(profile.as_str());
+        result["release"] = json!(release);
+        result["permits_native_code_ota"] = json!(profile.permits_native_code_ota());
+        result["distributable"] = json!(false);
+        result
+    };
     if planning {
         let flavor = classification.flavor.as_str();
         let sdk = sdk.as_str();
@@ -286,28 +297,7 @@ fn build_ios(
                 summary.push_str(&reason.detail);
             }
         }
-        let mut outcome = Outcome::new(
-            json!({
-                "target": "ios",
-                "release": release,
-                "flavor": flavor,
-                "sdk": sdk,
-                "profile": profile.as_str(),
-                "build_mode": classification.build_mode,
-                "permits_native_code_ota": profile.permits_native_code_ota(),
-                "distributable": false,
-                "stampable": classification.stampable,
-                "module_link": module_link,
-                "plan_digest": classification.plan_digest,
-                "host": classification.host,
-                "native_reasons": classification.native_reasons,
-                "grants": classification.grants,
-                "entitlements": classification.entitlements,
-                "privacy_manifest": classification.privacy_manifest,
-                "symbol_archive": classification.symbol_archive,
-            }),
-            summary,
-        );
+        let mut outcome = Outcome::new(receipt(classification, release), summary);
         if cfg!(windows) && !release {
             block_ios(&mut outcome);
         }
@@ -411,35 +401,30 @@ fn build_ios(
 
     let signed = stamped.product.signed;
     let product = stamped.product.ipa.as_ref().unwrap_or(&stamped.bundle_path);
+    let mut built = stamped.classification;
+    built.flavor = exact_apple_stamp::Flavor::Development;
+    built.native_reasons.clear();
+    built.build_mode = Some(if module_link {
+        HostBuildMode::LocalXcode
+    } else {
+        HostBuildMode::LocalStampPrebuiltHost
+    });
+    let mut result = receipt(built, false);
+    result["signed"] = json!(signed);
+    result["ipa"] = json!(stamped.product.ipa);
+    result["unpinned_host_pack"] = json!(stamped.product.unpinned_host_pack);
+    result["steps"] = json!(stamped.build_record.steps);
+    for (key, path) in [
+        ("bundle", &stamped.bundle_path),
+        ("entitlements_path", &stamped.entitlements_path),
+        ("cohort_path", &stamped.cohort_path),
+        ("product_path", &stamped.product_path),
+        ("build_record_path", &stamped.build_record_path),
+    ] {
+        result[key] = json!(path.display().to_string());
+    }
     Outcome::new(
-        json!({
-            "target": "ios",
-            "release": false,
-            "flavor": "development",
-            "sdk": sdk.as_str(),
-            "profile": profile.as_str(),
-            "build_mode": if module_link {"local-xcode"}else{"local-stamp"},
-            "permits_native_code_ota": profile.permits_native_code_ota(),
-            "distributable": false,
-            "stampable": stamped.classification.stampable,
-            "module_link": module_link,
-            "ipa": stamped.product.ipa,
-            "plan_digest": stamped.classification.plan_digest,
-            "host": stamped.classification.host,
-            "native_reasons": [],
-            "grants": stamped.classification.grants,
-            "entitlements": stamped.classification.entitlements,
-            "privacy_manifest": stamped.classification.privacy_manifest,
-            "symbol_archive": stamped.classification.symbol_archive,
-            "signed": signed,
-            "unpinned_host_pack": stamped.product.unpinned_host_pack,
-            "bundle": stamped.bundle_path.display().to_string(),
-            "entitlements_path": stamped.entitlements_path.display().to_string(),
-            "cohort_path": stamped.cohort_path.display().to_string(),
-            "product_path": stamped.product_path.display().to_string(),
-            "build_record_path": stamped.build_record_path.display().to_string(),
-            "steps": stamped.build_record.steps,
-        }),
+        result,
         format!(
             "build ios ({}, {}): {} {}",
             sdk.as_str(),
@@ -1148,89 +1133,80 @@ fn build_macos(
 /// Validate a profile and optional recovery pair. Only an explicit preflight
 /// may pass while this CLI lacks a signed OTA publisher (LLP 1209.002 D2).
 fn policy(request: &Request) -> Outcome {
-    let profile_raw = request.string("profile").unwrap_or("app-store");
-    let profile = match DistributionProfile::parse(profile_raw) {
-        Ok(p) => p,
-        Err(refusal) => return profile_refusal(profile_raw, refusal),
-    };
-    if request.path("recovery").is_some() != request.path("candidate").is_some() {
-        return Outcome::refused(vec![Diagnostic::new(
-            ids::CLI_MISSING_ARGUMENT,
-            "Supply both --recovery and --candidate for update admission.",
-        )]);
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Receipt {
+        State(EvolutionManifest),
+        Native(exact_module_schema::local::Release),
     }
-    let mut verdict = "admitted-no-evolution-check";
-    if let (Some(rec_path), Some(cand_path)) = (request.path("recovery"), request.path("candidate"))
-    {
-        #[derive(serde::Deserialize)]
-        #[serde(untagged)]
-        enum Receipt {
-            State(EvolutionManifest),
-            Native(exact_module_schema::local::Release),
-        }
-        let read = |p: &Path| read_json::<Receipt>(p).map_err(|e| format!("{}: {e}", p.display()));
-        let (rec, cand) = match (read(&rec_path), read(&cand_path)) {
-            (Ok(r), Ok(c)) => (r, c),
-            (Err(e), _) | (_, Err(e)) => {
-                return Outcome::refused(vec![Diagnostic::new(ids::CLI_ARGUMENT_MALFORMED, e)
-                    .fix(super::help::step("push", "Show OTA manifest options"))]);
-            }
-        };
-        let check = match (rec, cand) {
-            (Receipt::State(a), Receipt::State(b)) => check_beta_ota_evolution(&a, &b)
+
+    let raw = request.string("profile").unwrap_or("app-store");
+    let profile = match DistributionProfile::parse(raw) {
+        Ok(p) => p.as_str(),
+        Err(e) => return profile_refusal(raw, e),
+    };
+    let read = |p: &Path| read_json::<Receipt>(p).map_err(|e| format!("{}: {e}", p.display()));
+    let check = match (request.path("recovery"), request.path("candidate")) {
+        (None, None) => Ok("admitted-no-evolution-check"),
+        (Some(a), Some(b)) => match (read(&a), read(&b)) {
+            (Ok(Receipt::State(a)), Ok(Receipt::State(b))) => check_beta_ota_evolution(&a, &b)
                 .map(|_| "rollback-safe")
                 .map_err(|e| format!("{e:?}")),
-            (Receipt::Native(linked), Receipt::Native(candidate)) => {
+            (Ok(Receipt::Native(linked)), Ok(Receipt::Native(candidate))) => {
                 linked.check(&candidate).map(|_| "native-surface-contained")
             }
-            _ => Err("Compare two ExactModules.json records or two evolution manifests.".into()),
-        };
-        verdict = match check {
-            Ok(v) => v,
-            Err(refusal) => {
-                let mut out = Outcome::new(
-                    json!({
-                        "profile": profile.as_str(),
-                        "admitted": false,
-                        "published": false,
-                        "verdict": format!("{refusal}"),
-                    }),
-                    format!("push refused: {refusal}"),
-                );
-                out.findings.push(
-                    Diagnostic::new(
-                        ids::PUSH_EVOLUTION_REFUSED,
-                        format!("The candidate failed the compatibility check: {refusal}"),
-                    )
-                    .fix(super::help::step("push", "Show OTA check options")),
-                );
-                return out;
+            (Err(e), _) | (_, Err(e)) => {
+                return Outcome::refused(vec![Diagnostic::new(ids::CLI_ARGUMENT_MALFORMED, e)
+                    .fix(super::help::step("push", "Show OTA manifest options"))])
             }
-        };
-    }
-    if !request.flag("check") {
-        return Outcome::refused(vec![Diagnostic::new(
+            _ => Err("Compare two ExactModules.json records or two evolution manifests.".into()),
+        },
+        _ => {
+            return Outcome::refused(vec![Diagnostic::new(
+                ids::CLI_MISSING_ARGUMENT,
+                "Supply both --recovery and --candidate for update admission.",
+            )])
+        }
+    };
+
+    let receipt = |admitted, verdict: &str, text| {
+        Outcome::new(
+            json!({
+                "profile": profile,
+                "admitted": admitted,
+                "published": false,
+                "verdict": verdict,
+            }),
+            text,
+        )
+    };
+    match check {
+        Ok(v) if request.flag("check") => receipt(
+            true,
+            v,
+            format!("Local check ({profile}) completed with {v}. No update was published."),
+        ),
+        Ok(_) => Outcome::refused(vec![Diagnostic::new(
             ids::PUSH_UNAVAILABLE,
             "This CLI cannot publish over-the-air updates. No update was uploaded.",
         )
         .fix(Fix::command(
             "Check the distribution profile locally without publishing",
             Applicability::PossiblyWrong,
-            ["exact", "push", "--check", "--profile", profile.as_str()],
-        ))]);
+            ["exact", "push", "--check", "--profile", profile],
+        ))]),
+        Err(reason) => {
+            let mut out = receipt(false, &reason, format!("push refused: {reason}"));
+            out.findings.push(
+                Diagnostic::new(
+                    ids::PUSH_EVOLUTION_REFUSED,
+                    format!("The candidate failed the compatibility check: {reason}"),
+                )
+                .fix(super::help::step("push", "Show OTA check options")),
+            );
+            out
+        }
     }
-    Outcome::new(
-        json!({
-            "profile": profile.as_str(),
-            "admitted": true,
-            "published": false,
-            "verdict": verdict,
-        }),
-        format!(
-            "Local check ({}) completed with {verdict}. No update was published.",
-            profile.as_str()
-        ),
-    )
 }
 
 /// Compare before signing or stage the signed pair locally (LLP 1209.002.000 D3).

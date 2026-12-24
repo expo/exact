@@ -25,7 +25,7 @@ impl Selection {
             url: !links.contains(code_links::NO_URL),
             digest: !links.contains(code_links::NO_DIGEST),
             normalize: !links.contains(code_links::NO_NORMALIZE),
-            page: links.contains(".with_page()"),
+            page: links.contains(code_links::PAGE),
             field_defaults: links.contains(code_links::FIELD_DEFAULTS),
             functions: links.contains(code_links::FUNCTIONS),
             live: links.contains(code_links::LIVE_READS),

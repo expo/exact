@@ -292,12 +292,15 @@ pub(super) fn prepare_for(
         ("host", &root().join("apple/development/app.contract")),
         recipe.live,
         false,
-        Some(("host", &work, &recipe)),
         BuildAction::RecordSwift {
             selection: &mut swift,
             archive: Some(&archive),
+            resident: Some(ResidentBuild {
+                out: &work,
+                recipe: &recipe,
+                canvas: None,
+            }),
         },
-        None,
     )?;
     reject_if!(selection["swift flag selection"] != swift =>
         "resident Swift arguments differ from its build record: compiled {swift:?}, recorded {:?}",

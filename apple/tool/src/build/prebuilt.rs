@@ -636,12 +636,15 @@ pub(super) fn stamp_with<'a>(
             ("host", &root().join("apple/development/app.contract")),
             false,
             false,
-            Some(("host", &host, &recipe)),
             BuildAction::RecordSwift {
                 selection: &mut swift_selection,
                 archive: None,
+                resident: Some(ResidentBuild {
+                    out: &host,
+                    recipe: &recipe,
+                    canvas: Some(&canvas),
+                }),
             },
-            Some(&canvas),
         )?;
         let link_step = step(
             LINK,

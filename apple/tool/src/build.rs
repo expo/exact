@@ -154,6 +154,13 @@ pub mod seed_patches;
 mod vectors;
 pub mod wakelock;
 
+#[derive(Clone, Copy)]
+struct ResidentBuild<'a> {
+    out: &'a Path,
+    recipe: &'a prebuilt::Recipe,
+    canvas: Option<&'a canvas::CanvasProduct>,
+}
+
 enum BuildAction<'a> {
     Compile,
     Link,
@@ -179,6 +186,7 @@ enum BuildAction<'a> {
     LinkImageFieldProbe,
     LinkScrollOnlyAutomationSeed,
     RecordSwift {
+        resident: Option<ResidentBuild<'a>>,
         selection: &'a mut String,
         archive: Option<&'a Path>,
     },
@@ -195,11 +203,13 @@ fn build_at(
     (app, source): (&str, &Path),
     transport: bool,
     unused: bool,
-    resident: Option<(&str, &Path, &prebuilt::Recipe)>,
     action: BuildAction<'_>,
-    selected_canvas: Option<&canvas::CanvasProduct>,
 ) -> Result<Option<Product>> {
     let compile_only = matches!(action, BuildAction::Compile);
+    let resident = match action {
+        BuildAction::RecordSwift { resident, .. } => resident,
+        _ => None,
+    };
     let mut own = core_product::Selected::for_build(&action, options.development);
     let probe = match action {
         BuildAction::LinkOriginProbe(source) => Some(source),
@@ -260,13 +270,12 @@ fn build_at(
             qualify_origin,
             shared_host,
             resident,
-            selected_canvas,
             app_worlds: &app_worlds,
         },
     )?;
     // Account apps dispatch through the door. Their view is never a Session pointer.
     // A shared host links both before it has seen an app's code.
-    let live = resident.is_some_and(|(_, _, recipe)| recipe.live);
+    let live = resident.is_some_and(|host| host.recipe.live);
     let ibex_carrier = live || origin.is_none() && app_bytecode.is_some();
     let app_http = live || ibex_carrier && app_http(app_bytecode.as_deref());
     own.config.app_http = app_http;
@@ -301,7 +310,7 @@ fn build_at(
     );
     let matrix = compile_only.then(|| product_directory("compile-only"));
     let out = resident
-        .map(|(_, out, _)| out.to_path_buf())
+        .map(|host| host.out.to_owned())
         .or_else(|| matrix.as_ref().map(|root| root.join(&name)))
         .or_else(|| match action {
             BuildAction::LinkPath { out, .. } => out.map(Path::to_owned),
@@ -333,10 +342,11 @@ fn build_at(
     let identifier = publication::identifier(
         manifest_id,
         (app, engine, flavor),
-        resident.map(|(id, _, _)| id),
+        resident.map(|_| app),
         probe.map(|p| p.name),
     );
-    let resident = resident.map(|(_, _, recipe)| recipe);
+    let selected_canvas = resident.and_then(|host| host.canvas);
+    let resident = resident.map(|host| host.recipe);
     let is_resident = resident.is_some();
     let mut flags = swift_link::SwiftFlags {
         scene_admission: is_resident,

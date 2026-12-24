@@ -250,20 +250,16 @@ and the file receipts. The local result contains `stage/candidate.json` and
 verified blobs. Neither command changes a live origin, verifies that a device
 runs the named predecessor or tests recovery on hardware.
 
-### Check expressions and style values for an iOS build
+### Check an update against an iOS build
 
-Keep the unsigned `.app`, its sibling `linked-expressions.json` and a
-trusted copy of the release build receipt. Signing changes the executable
-digest. For a Mac worker build, extract the unsigned app from its archive
-or IPA and put the worker's top-level record beside the app.
+Use the unsigned `.app` from your release archive. Signing changes its digest.
+Put `linked-expressions.json` beside it. Set `record_sha256` to that artifact's
+revision in the trusted build receipt, without the `sha256:` prefix. For a
+worker build, take the worker's top-level record and use
+`files["linked-expressions.json"].sha256` from the verified `input.json`.
+If you hash the record itself to get the pin, an edited record could pass.
 
-Set `record_sha256` to the 64 hex digits in the build receipt's artifact
-revision for `linked-expressions.json` (omit the `sha256:` prefix). For
-a worker build, use `files["linked-expressions.json"].sha256` from the
-verified `input.json`. Calculating the digest from the record you are
-checking would let edits to the link record pass undetected.
-
-Use the bundled bootstrap, which can differ from the source file.
+Check the candidate against the bundled bootstrap for each installed build.
 
 ```sh
 exact push --check --ios-build "$record_sha256:App.app/App" \
@@ -271,23 +267,24 @@ exact push --check --ios-build "$record_sha256:App.app/App" \
   --candidate next/manifest.json --json
 ```
 
-Run the check for each installed build. When the recorded keys match,
-`result.ios_expressions.status` reads `checked` and `result.ios_styles.status`
-reads `partial`. The check covers generated style cases and selected readers.
-Other readers, including display scope and paint options, can still prevent
-the app from opening the plan. Test the signed update on each build through
-an isolated feed before rollout.
+For example, extracting an inline note as a component may need a
+`component_defs` reader. If your app lacks it, push names the table.
+Keep the note inline or ship a new binary.
 
-Pass the same option and bootstrap to `--stage`. For a local set, supply
-the option to both `--check` and `--publish`. A missing key stops the
-command before any route stages. Changing or dropping the record
-invalidates approval. An unchanged publication retry acknowledges the
-earlier check.
+On a v3 match, `ios_tables` and `ios_expressions` report `checked`.
+Table IDs leave other decoder limits unchecked. Styles report `partial`.
+Display scope and paint options can still stop the plan from opening.
+Test through an isolated signed feed before rollout.
 
-Use a version 2 record. A missing, mismatched or expression-only record
-stops the command with `not checked`.
-Dynamic world products and separate Canvas archives have no fixed record.
-Omitting the option skips the check and leaves the receipt unchanged.
+A v2 pin now stops the command. If you've tested the older release, keep its
+expression and style checks with `--ios-build v2:RECORD_SHA256:EXECUTABLE`.
+Its table status reads `not checked`. V3 always checks tables. Missing,
+mismatched and expression-only records still stop the command.
+
+Pass the same option and bootstrap to `--stage`. For a local set, use the
+option on both `--check` and `--publish`. A refusal stops the command before
+any route stages. Changing or dropping the record invalidates approval.
+An unchanged publication retry acknowledges the earlier check.
 
 The check counts missing expression uses and style bindings that need
 a value or reader key absent from the record. Changing `padding-top` from

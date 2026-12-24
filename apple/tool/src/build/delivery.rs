@@ -8,17 +8,29 @@ pub const EXPRESSION_RECORD: &str = "linked-expressions.json";
 pub struct LinkedValues {
     pub bodies: Vec<Vec<u8>>,
     pub styles: Vec<String>,
+    /// Bit n marks table n, low byte first. V2 records had no table list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table_ids: Option<[u8; 16]>,
 }
 
 impl LinkedValues {
-    pub fn collect(plan: &exact_plan::Plan, images: bool) -> std::result::Result<Self, String> {
+    pub fn collect(
+        plan: &exact_plan::Plan,
+        images: bool,
+        unit: &mut String,
+    ) -> std::result::Result<Self, String> {
         let bodies = linked_bodies(plan, images)?;
         let mut styles = std::collections::BTreeSet::new();
         each_style(plan, |_, key| {
             styles.insert(key);
         })?;
+        // Make the compiler check this record against the decoder that ships.
+        use std::fmt::Write;
+        let ids = exact_plan::input::Tables::for_release(plan.populated_tables_mask(), unit);
+        writeln!(unit, ".assert_table_ids({ids})").unwrap();
         Ok(Self {
             bodies,
+            table_ids: Some(ids.to_le_bytes()),
             styles: styles.into_iter().collect(),
         })
     }
@@ -48,7 +60,7 @@ impl<L> BuildRecord<L> {
     pub fn new(executable: &[u8], bootstrap: Option<&[u8]>, links: L) -> Self {
         let digest = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
         Self {
-            version: 2,
+            version: 3,
             target: "ios-arm64".into(),
             executable_sha256: digest(executable),
             bootstrap_sha256: bootstrap.map(digest),
@@ -71,6 +83,23 @@ pub fn linked_bodies(
 }
 
 impl BuildRecord {
+    /// Older records can still check expressions and styles.
+    pub fn supported(&self) -> bool {
+        self.target == "ios-arm64"
+            && self.links.bodies.is_sorted()
+            && self.links.styles.is_sorted()
+            && match (self.version, self.links.table_ids) {
+                (2, None) => true,
+                (3, Some(ids)) => u128::from_le_bytes(ids) & !exact_plan::table_id::ALL_MASK == 0,
+                _ => false,
+            }
+    }
+
+    pub fn first_unreadable(&self, plan: &exact_plan::Plan) -> Option<&'static str> {
+        let missing = !u128::from_le_bytes(self.links.table_ids?) & plan.populated_tables_mask();
+        (missing != 0).then(|| exact_plan::table_id::name(missing.trailing_zeros() as u8))
+    }
+
     /// One binding can lack several alternatives or metric columns.
     pub fn each_missing_style(
         &self,

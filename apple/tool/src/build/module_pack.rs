@@ -52,9 +52,7 @@ pub(super) fn pack(out: &Path, manifest: &HostPackManifest, simulator: bool) -> 
         ("module-host", &root().join("apps/frame/app.contract")),
         false,
         false,
-        None,
         BuildAction::ModuleHost(&dir),
-        None,
     )?;
     let index = Index::read(&dir, manifest)?;
     fs::write(dir.join("index.json"), serde_json::to_vec_pretty(&index)?)?;

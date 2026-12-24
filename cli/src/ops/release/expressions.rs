@@ -10,13 +10,13 @@ use std::{cell::Cell, io::Read};
 pub(super) struct Build {
     record: BuildRecord,
     digest: [u8; 32],
-    missing: Cell<usize>,
-    missing_styles: Cell<usize>,
+    missing: Cell<(usize, usize, Option<&'static str>)>,
 }
 
 impl Build {
     pub fn load(cwd: &Path, selection: &str) -> Result<Self, String> {
-        let (pin, path) = selection.split_once(':').ok_or(
+        let older = selection.strip_prefix("v2:");
+        let (pin, path) = older.unwrap_or(selection).split_once(':').ok_or(
             "Use --ios-build RECORD_SHA256:EXECUTABLE with the digest from the trusted build receipt.")?;
         let executable = cwd.join(path);
         let bundle = executable
@@ -36,14 +36,10 @@ impl Build {
         if encode_hex(digest) != pin {
             return Err("Record digest mismatch. Restore the original record.".into());
         }
-        let invalid = "Use the version 2 record from the iOS release build. Earlier records lack style values.";
+        let invalid = "Use a version 2 or 3 record from the iOS release build.";
         let record: BuildRecord = serde_json::from_slice(&raw)
             .map_err(|e| format!("Invalid build record ({e}). {invalid}"))?;
-        if record.version != 2
-            || record.target != "ios-arm64"
-            || !record.links.bodies.is_sorted()
-            || !record.links.styles.is_sorted()
-        {
+        if !record.supported() {
             return Err(invalid.into());
         }
         let mut hash = Sha256::new();
@@ -51,19 +47,20 @@ impl Build {
         if record.executable_sha256 != encode_hex(hash.finalize().into()) {
             return Err("Executable digest mismatch. Restore the original app.".into());
         }
+        if older.is_none() && record.links.table_ids.is_none() {
+            return Err("This v2 record cannot say which plan tables the app can read. Pin a v3 record from the iOS release your users run. If you have tested this update on the older release, use --ios-build v2:RECORD_SHA256:EXECUTABLE to check only its expressions and styles.".into());
+        }
         Ok(Self {
             record,
             digest,
-            missing: Cell::new(0),
-            missing_styles: Cell::new(0),
+            missing: Cell::default(),
         })
     }
 
     pub fn receipt(&self, mut out: Outcome) -> Outcome {
-        let bodies = self.missing.get();
-        let styles = self.missing_styles.get();
+        let (bodies, styles, table) = self.missing.get();
         if out.result.is_null() {
-            if bodies == 0 && styles == 0 {
+            if bodies == 0 && styles == 0 && table.is_none() {
                 return unchecked(out);
             }
             out.result = json!({"plan_decoding":"pending"});
@@ -74,6 +71,7 @@ impl Build {
         let exclusions = [
             "other style readers, including display scope and paint options",
             "runtime results of open style expressions, animation playback and layout admission",
+            "other plan decoder limits",
             "native providers",
             "imported modules",
             "bytecode execution (app.ibc)",
@@ -82,23 +80,39 @@ impl Build {
             "Android",
             "update safety",
         ];
-        let mut coverage = json!({
-            "builds":1,"executable_sha256":exe,
-            "bootstrap_sha256":self.record.bootstrap_sha256,
-            "record_sha256":encode_hex(self.digest),"record_trust":"operator-supplied build digest",
-            "not_checked":exclusions
-        });
-        let mut expressions = coverage.clone();
-        expressions["status"] = json!(expressions_status);
-        expressions["scope"] = json!("hello.plan evaluator wire bytes");
-        expressions["missing_uses"] = json!(bodies);
-        out.result["ios_expressions"] = expressions;
-        coverage["status"] = json!(style_status);
-        coverage["scope"] =
-            json!("hello.plan generated UIKit style cases and selected reader keys");
-        coverage["missing_bindings"] = json!(styles);
-        out.result["ios_styles"] = coverage;
-        out.text.push_str(&format!(" iOS hello.plan expressions {expressions_status}, style coverage {style_status} for one build ({exe}) using the supplied build digest. The check excludes {}.", exclusions.join(", ")));
+        let table_status = match (table, self.record.links.table_ids) {
+            (Some(_), _) => "refused",
+            (_, Some(_)) => "checked",
+            _ => "not checked",
+        };
+        let coverage = |status, scope, key: &str, value| {
+            json!({
+                "status":status, "scope":scope, (key):value,
+                "builds":1, "executable_sha256":exe,
+                "bootstrap_sha256":self.record.bootstrap_sha256,
+                "record_sha256":encode_hex(self.digest), "record_trust":"operator-supplied build digest",
+                "not_checked":exclusions
+            })
+        };
+        out.result["ios_expressions"] = coverage(
+            expressions_status,
+            "hello.plan evaluator wire bytes",
+            "missing_uses",
+            json!(bodies),
+        );
+        out.result["ios_styles"] = coverage(
+            style_status,
+            "hello.plan generated UIKit style cases and selected reader keys",
+            "missing_bindings",
+            json!(styles),
+        );
+        out.result["ios_tables"] = coverage(
+            table_status,
+            "hello.plan Format 7 table IDs",
+            "first_unreadable",
+            json!(table),
+        );
+        out.text.push_str(&format!(" iOS hello.plan expressions {expressions_status}, style coverage {style_status}, table IDs {table_status} for one build ({exe}) using the supplied build digest. The check excludes {}.", exclusions.join(", ")));
         out
     }
 }
@@ -142,14 +156,19 @@ impl PlanCheck for Build {
                 }
             })
             .map_err(|e| format!("iOS expressions and styles not checked. {e}"))?;
+        let table = self.record.first_unreadable(&plan);
+        self.missing.set((missing, count, table));
         let mut gaps = Vec::new();
+        if let Some(name) = table {
+            gaps.push(format!(
+                "there is no reader for the {name} table in hello.plan"
+            ));
+        }
         if missing != 0 {
-            self.missing.set(missing);
             let noun = if missing == 1 { "use" } else { "uses" };
             gaps.push(format!("evaluator.body-unlinked: {missing} {noun} in hello.plan at code offsets {offsets:?}"));
         }
         if count != 0 {
-            self.missing_styles.set(count);
             let names = names.join(", ");
             let noun = if count == 1 { "binding" } else { "bindings" };
             gaps.push(format!(
@@ -168,6 +187,9 @@ impl PlanCheck for Build {
 }
 
 pub(super) fn unchecked(mut out: Outcome) -> Outcome {
-    out.result = json!({"ios_expressions":{"status":"not checked"},"ios_styles":{"status":"not checked"},"plan_decoding":"pending"});
+    out.result = json!({"plan_decoding":"pending"});
+    for key in ["ios_expressions", "ios_styles", "ios_tables"] {
+        out.result[key] = json!({"status":"not checked"});
+    }
     out
 }

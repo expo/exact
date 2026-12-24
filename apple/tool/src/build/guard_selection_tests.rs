@@ -77,12 +77,11 @@ component App
                 (name, &plan),
                 true,
                 false,
-                None,
                 super::super::BuildAction::RecordSwift {
                     selection: &mut flags,
                     archive: None,
+                    resident: None,
                 },
-                None,
             )?;
             let link_map = fs::read(product.bundle.parent().unwrap().join("link.map"))
                 .map_err(|e| e.to_string())?;
@@ -149,12 +148,11 @@ component App
             ),
             true,
             false,
-            None,
             super::super::BuildAction::RecordSwift {
                 selection: &mut flags,
                 archive: None,
+                resident: None,
             },
-            None,
         )?;
         let map = fs::read(navigation.bundle.parent().unwrap().join("link.map"))
             .map_err(|error| error.to_string())?;

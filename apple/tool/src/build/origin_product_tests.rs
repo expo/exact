@@ -611,13 +611,11 @@ fn build_seed_of(
         (app, source),
         true,
         false,
-        None,
         BuildAction::OriginLinkSeed {
             origin,
             out,
             edit: &edit,
         },
-        None,
     )
 }
 

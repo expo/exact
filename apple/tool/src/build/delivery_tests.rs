@@ -433,6 +433,13 @@ fn only_the_linked_release_leaves_an_expression_record_beside_the_app() {
     fs::hard_link(&product.executable, &path).unwrap();
     record_links(&product, Some(b"bootstrap"), linked.delivery.as_ref()).unwrap();
     let record: BuildRecord = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(record.version, 3);
+    assert!(record.supported());
+    let tables = u128::from_le_bytes(record.links.table_ids.unwrap());
+    assert!(linked
+        .links
+        .unwrap()
+        .contains(&format!(".assert_table_ids({tables})")));
     assert!(!record.links.bodies.is_empty());
     assert!(!record.links.styles.is_empty());
     record
@@ -512,10 +519,10 @@ fn expression_records_match_the_apple_builder_fixtures() {
             let Ok(plan) = contract::compile_path(&path) else {
                 continue;
             };
-            let Ok(links) = exact_core_link::emit_uikit(&plan, true, true, true, true) else {
+            let Ok(mut links) = exact_core_link::emit_uikit(&plan, true, true, true, true) else {
                 continue;
             };
-            let keys = LinkedValues::collect(&plan, true).unwrap();
+            let keys = LinkedValues::collect(&plan, true, &mut links).unwrap();
             launch_link_tests::check_expression_record(&links, &keys.bodies);
             check_style_record(&links, &keys);
             checked += 1;
@@ -588,8 +595,8 @@ component App:
 "#;
     let build = |source: &str| {
         let plan = contract::compile(source).unwrap();
-        let links = exact_core_link::emit_uikit(&plan, false, true, true, false).unwrap();
-        let keys = LinkedValues::collect(&plan, false).unwrap();
+        let mut links = exact_core_link::emit_uikit(&plan, false, true, true, false).unwrap();
+        let keys = LinkedValues::collect(&plan, false, &mut links).unwrap();
         check_style_record(&links, &keys);
         (links, keys.styles)
     };

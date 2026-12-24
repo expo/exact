@@ -265,8 +265,24 @@ pub struct Bodies {
 #[derive(Clone, Copy)]
 pub struct Decoder {
     validate: exact_plan::input::Validator,
-    tables: exact_plan::input::Tables,
+    tables: Tables,
     paged: bool,
+}
+
+// Keep the mask and its validator together. In a build without this
+// optional reader, leave both untouched.
+macro_rules! select_reader {
+    ($name:ident, $table:ident $(, cfg($when:meta))?) => {
+        pub const fn $name(self) -> Self {
+            let decoder = self;
+            $(#[cfg($when)])?
+            let decoder = Self::for_tables(
+                Tables { $table: true, ..decoder.tables },
+                decoder.paged,
+            );
+            decoder
+        }
+    };
 }
 
 impl Decoder {
@@ -283,19 +299,17 @@ impl Decoder {
     }
 
     const fn select(properties: u32, paged: bool, failures: bool, timer_delays: bool) -> Self {
-        let tables = exact_plan::input::Tables {
+        let tables = Tables {
             components: properties & DECODE_COMPONENTS != 0,
             paginated: properties & PAGINATED != 0,
             failures,
             timer_delays: timer_delays && !cfg!(exact_literal_timers),
-            refusals: false,
-            #[cfg(exact_live_reads)]
-            lives: false,
-            #[cfg(exact_field_defaults)]
-            field_defaults: false,
-            #[cfg(exact_functions)]
-            functions: false,
+            ..Tables::BASE
         };
+        Self::for_tables(tables, paged)
+    }
+
+    const fn for_tables(tables: Tables, paged: bool) -> Self {
         Self {
             validate: tables.validator(),
             tables,
@@ -303,52 +317,14 @@ impl Decoder {
         }
     }
 
-    pub const fn with_field_defaults(self) -> Self {
-        #[cfg(exact_field_defaults)]
-        {
-            let tables = exact_plan::input::Tables {
-                field_defaults: true,
-                ..self.tables
-            };
-            Self {
-                validate: tables.validator(),
-                tables,
-                ..self
-            }
-        }
-        #[cfg(not(exact_field_defaults))]
-        {
-            self
-        }
-    }
-
-    pub const fn with_functions(self) -> Self {
-        #[cfg(exact_functions)]
-        {
-            let mut reader = self;
-            reader.tables.functions = true;
-            reader.validate = reader.tables.validator();
-            reader
-        }
-        #[cfg(not(exact_functions))]
-        self
-    }
-
-    #[cfg_attr(not(exact_live_reads), allow(unused_mut))]
-    pub const fn with_live_reads(mut self) -> Self {
-        #[cfg(exact_live_reads)]
-        {
-            self.tables.lives = true;
-            self.validate = self.tables.validator();
-        }
-        self
-    }
-
-    pub const fn with_refusals(mut self) -> Self {
-        self.tables.refusals = true;
-        self.validate = self.tables.validator();
-        self
-    }
+    select_reader!(
+        with_field_defaults,
+        field_defaults,
+        cfg(exact_field_defaults)
+    );
+    select_reader!(with_functions, functions, cfg(exact_functions));
+    select_reader!(with_live_reads, lives, cfg(exact_live_reads));
+    select_reader!(with_refusals, refusals);
 }
 
 #[derive(Clone, Copy)]
@@ -475,12 +451,22 @@ impl Links {
         self.with_provider(WAKELOCK, linked)
     }
 
+    /// Check a release record when the compiler evaluates these product links.
+    /// The target build must select exactly these Format 7 table IDs.
+    pub const fn assert_table_ids(self, tables: u128) -> Self {
+        assert!(
+            self.admitted_tables_mask() == tables && self.decoder.tables.mask() == tables,
+            "iOS decoder and build record disagree on table IDs. Rebuild with this app's core-links.rs."
+        );
+        self
+    }
+
     /// The Format-7 admitted-table mask for this product (`LLP 1248` D4).
     /// Admits `BASE_MASK` on plain products and adds `COMPONENT_MASK | FRAMES_MASK`
     /// whenever `DECODE_COMPONENTS` is set on `property_mask` (typed routes OR
     /// compiled components), independently of `COMPONENTS` execution linking.
     pub const fn admitted_tables_mask(&self) -> u128 {
-        exact_plan::input::Tables {
+        Tables {
             components: self.property_mask & DECODE_COMPONENTS != 0,
             paginated: self.property_mask & PAGINATED != 0,
             failures: matches!(self.data, Some(d) if d.failures),
@@ -844,6 +830,7 @@ pub use tags::{needs_conditional_descriptions, FIXED_EFFECTS};
 pub use translate::{fixed_position, href, mount_order, valid_href_scheme};
 
 use exact_core::layout_seam::Constraints;
+use exact_plan::input::Tables;
 use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};
 use support::Lower;
 

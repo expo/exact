@@ -16,6 +16,12 @@ fn exact_bin() -> &'static str {
     env!("CARGO_BIN_EXE_exact")
 }
 
+fn exact_in(dir: &Path) -> Command {
+    let mut cli = Command::new(exact_bin());
+    cli.current_dir(dir);
+    cli
+}
+
 #[cfg(target_os = "macos")]
 fn dev_ios_fixture() -> TempDir {
     use std::os::unix::fs::PermissionsExt;
@@ -108,8 +114,7 @@ fn dev_ios_once_preserves_the_simulator_selection_hint() {
 fn dev_ios_selects_a_simulator_for_the_meter_provider() {
     let dir = dev_ios_fixture();
     let app = dir.path();
-    let created = Command::new(exact_bin())
-        .current_dir(app)
+    let created = exact_in(app)
         .args(["module", "new", "meter"])
         .output()
         .unwrap();
@@ -289,8 +294,7 @@ fn make_host_pack(dir: &Path, sdk: SdkTarget) {
 fn build_ios_plan_classifies_in_process_without_download_or_checkout() {
     let app = TempDir::new().unwrap();
     make_app(app.path());
-    let output = Command::new(exact_bin())
-        .current_dir(app.path())
+    let output = exact_in(app.path())
         .env_remove("EXACT_TOOLCHAIN_ROOT")
         .env_remove("EXACT_TOOLCHAIN_ORIGIN")
         .env_remove("EXACT_REMOTE_IOS_HOST")
@@ -304,6 +308,11 @@ fn build_ios_plan_classifies_in_process_without_download_or_checkout() {
     );
     let env: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(env["verdict"], "pass");
+    let schema = exact_cli::schema::output(exact_cli::operation("build").unwrap());
+    let fields = &schema["properties"]["result"]["anyOf"][1]["properties"];
+    for key in env["result"].as_object().unwrap().keys() {
+        assert!(fields.get(key).is_some(), "Undocumented build field {key}");
+    }
     assert_eq!(env["result"]["flavor"], "development");
     assert_eq!(env["result"]["stampable"], true);
     assert_eq!(env["result"]["module_link"], false);
@@ -327,8 +336,7 @@ fn seeded_local_plan_requires_a_usable_host_template() {
     make_app(app.path());
     make_host_pack(pack.path(), SdkTarget::Device);
     let plan = || {
-        let output = Command::new(exact_bin())
-            .current_dir(app.path())
+        let output = exact_in(app.path())
             .env_remove("EXACT_TOOLCHAIN_ROOT")
             .args(["build", "ios", "--plan", "--json", "--host-pack"])
             .arg(pack.path())
@@ -369,8 +377,7 @@ fn seeded_local_plan_requires_a_usable_host_template() {
 fn build_ios_plan_identifies_an_invalid_toolchain_root() {
     let app = TempDir::new().unwrap();
     make_app(app.path());
-    let output = Command::new(exact_bin())
-        .current_dir(app.path())
+    let output = exact_in(app.path())
         .env("EXACT_TOOLCHAIN_ROOT", app.path())
         .args(["build", "ios", "--plan", "--json"])
         .output()
@@ -389,8 +396,7 @@ fn a_simulator_build_without_a_host_pack_names_dev_ios() {
     let app = tempfile::tempdir().unwrap();
     make_app(app.path());
     let refusal = |args: &[&str]| {
-        let output = Command::new(exact_bin())
-            .current_dir(app.path())
+        let output = exact_in(app.path())
             .env_remove("EXACT_TOOLCHAIN_ROOT")
             .args(["build", "ios", "--json"])
             .args(args)
@@ -425,8 +431,7 @@ fn build_ios_unsigned_emits_pure_stdout_envelope_and_stderr_ndjson_events() {
     make_app(app.path());
     make_host_pack(pack.path(), SdkTarget::Device);
 
-    let output = Command::new(exact_bin())
-        .current_dir(app.path())
+    let output = exact_in(app.path())
         .env("PATH", "")
         .env("EXACT_IOS_SIGNER", "missing-signer")
         .env_remove("EXACT_TOOLCHAIN_ROOT")
@@ -524,8 +529,7 @@ fn build_events(stderr: &[u8]) -> Vec<serde_json::Value> {
 fn build_ios_release_unsigned_is_always_refused() {
     let app = TempDir::new().unwrap();
     make_app(app.path());
-    let output = Command::new(exact_bin())
-        .current_dir(app.path())
+    let output = exact_in(app.path())
         .args(["build", "ios", "--release", "--unsigned", "--json"])
         .output()
         .unwrap();
@@ -598,8 +602,7 @@ fn seeded_clipboard_link_requires_the_grant_and_a_supported_plan() {
 fn release_plan_derives_metadata_without_opening_a_development_pack() {
     let app = clipboard_app();
     let plan = |extra: &[&str]| {
-        let output = Command::new(exact_bin())
-            .current_dir(app.path())
+        let output = exact_in(app.path())
             .env_remove("EXACT_TOOLCHAIN_ROOT")
             .args([
                 "build",
@@ -686,8 +689,7 @@ fn windows_remote_ios_requires_a_worker() {
     let app = TempDir::new().unwrap();
     make_app(app.path());
     let run = |host: &str, args: &str| {
-        let output = Command::new(exact_bin())
-            .current_dir(app.path())
+        let output = exact_in(app.path())
             .env("EXACT_REMOTE_IOS_HOST", host)
             .env_remove("EXACT_TOOLCHAIN_ROOT")
             .env("PATH", "")
@@ -946,8 +948,7 @@ fn release_stages_an_approved_export_without_signing_or_uploading() {
     let destination = ios_destination("com.exact.hello");
     fs::write(dir.path().join("destination.json"), destination.to_string()).unwrap();
     let run = |flags: &str| -> serde_json::Value {
-        let output = Command::new(exact_bin())
-            .current_dir(&app)
+        let output = exact_in(&app)
             .args([
                 "release",
                 "ios",
@@ -1211,8 +1212,7 @@ fn seeded_device_signing_is_explicit_and_private() {
         "--sign-identity private-duplicate",
         "--unknown",
     ] {
-        let output = Command::new(exact_bin())
-            .current_dir(app.path())
+        let output = exact_in(app.path())
             .env_remove("EXACT_TOOLCHAIN_ROOT")
             .args(["build", "ios", "--json", "--device", "private-phone"])
             .args(pair.split_whitespace())

@@ -520,15 +520,16 @@ impl Selected {
                 development,
                 &mut gaps,
             );
-            self.links = Some(links.map_err(|reason| {
+            let mut links = links.map_err(|reason| {
                 let failure = map.and_then(|map| crate::admit::paint_failure(plan, map, &gaps));
                 let message =
                     format!("the incremental core does not admit this plan whole: {reason}");
                 failure.unwrap_or_else(|| Failure::finding(message, &build_fix("device")))
-            })?);
+            })?;
             if !self.development && !self.config.worlds {
-                self.delivery = Some(delivery::LinkedValues::collect(plan, images)?);
+                self.delivery = Some(delivery::LinkedValues::collect(plan, images, &mut links)?);
             }
+            self.links = Some(links);
         }
         header.clear();
         if self.is_tier2() {

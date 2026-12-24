@@ -869,10 +869,14 @@ fn ios_products_bake_appearance_pairs_and_preserve_transparent_ink() {
 }
 
 #[test]
-fn ios_hello_links_are_byte_identical_without_semantic_colours() {
+fn hello_links_base_readers_without_page_targets() {
+    use exact_plan::table_id::{BASE_MASK, PAGE_TARGETS};
+
     let plan = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
     let reference = exact_core_link::emit_native(&plan, false, false, false, false).unwrap();
-    assert_eq!(registered_links(&plan, Own::Core), reference);
+    let base = BASE_MASK & !(1 << PAGE_TARGETS);
+    let expected = format!("{reference}.assert_table_ids({base})\n");
+    assert_eq!(registered_links(&plan, Own::Core), expected);
 }
 
 fn native_archive_args(app: &exact_plan::Plan, hints: bool) -> Vec<String> {

@@ -5683,7 +5683,7 @@ Hosts: none; it takes no host.
 Target: none.
 Arguments:
   --set <path>  optional. Release set JSON.
-  --ios-build <string>  optional. Check expressions and selected styles for RECORD_SHA256:EXECUTABLE.
+  --ios-build <string>  optional. Pin RECORD_SHA256:EXECUTABLE. V2 records need a v2: prefix and can't check tables.
   --fleet-sha256 <string>  optional. Pin this digest and require all routes.
   --profile <string>  optional. Policy check only.
   --bootstrap <path>  optional. Binary delivery.json.

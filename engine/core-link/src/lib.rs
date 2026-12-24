@@ -424,7 +424,7 @@ fn link_product<const EMIT: bool>(
         }
         // The window's page also tells a live read when nothing is on screen.
         if has("resource.exactPage") || host == AdmissionHost::AppKit && p.has_live_sources() {
-            selectors.push_str(".with_page()");
+            selectors.push_str(exact_plan::code_links::PAGE);
         }
         data = if !selectors.is_empty() {
             format!("Some(const {{ &exact_core_plan::{link}{selectors} }})")

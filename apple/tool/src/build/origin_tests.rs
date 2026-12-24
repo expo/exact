@@ -467,9 +467,7 @@ fn the_incremental_core_product_refuses_its_collection_before_linking() {
             ("origin", &source),
             true,
             false,
-            None,
             BuildAction::LinkOwn(core_product::Own::Core),
-            None,
         )
         .unwrap_err();
         refuse(
