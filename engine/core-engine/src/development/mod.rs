@@ -759,7 +759,7 @@ where
             .filter_map(|i| {
                 let slot = SlotsId(i as u32);
                 let mut write = journal::write(&self.plan, slot, session.slot(slot)?);
-                if let Some(passwords) = &self.view.sites.passwords {
+                if let Some(passwords) = &self.log.passwords {
                     passwords.hide_previous(&mut write);
                 }
                 Some((write.slot, write.value))
@@ -804,7 +804,7 @@ where
         for (old, write) in detail.old.iter_mut().zip(&turn.writes) {
             if let Some((_, value)) = old_slots.iter().find(|(slot, _)| *slot == write.slot) {
                 let mut value = value.clone();
-                if let Some(passwords) = &self.view.sites.passwords {
+                if let Some(passwords) = &self.log.passwords {
                     passwords.hide(&mut value);
                 }
                 *old = Some(value);

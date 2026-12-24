@@ -503,7 +503,7 @@ fn an_unmounted_email_or_text_field_keeps_its_value_readable() {
     let turn = fields.engine.latest_turn().unwrap();
     let draft = turn.writes.iter().find(|w| w.slot == "draft").unwrap();
     assert_eq!(draft.value, "\"plain text\"");
-    assert!(fields.engine.view.sites.passwords.is_none());
+    assert!(fields.engine.log.passwords.is_none());
 }
 
 #[cfg(exact_engine_development)]
@@ -596,6 +596,7 @@ component App:
     assert_eq!(engine.run(), Verdict::Accepted);
     engine.forget_turns(engine.next_turn_index());
     assert_eq!(engine.turns(0).len(), 1);
+    engine.replace_design_plan(&engine.plan().encode()).unwrap();
     fields.press("clear");
     let turn = fields.engine.latest_turn().unwrap();
     let old = &fields.engine.detail(turn.index).unwrap().old;

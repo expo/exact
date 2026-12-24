@@ -59,8 +59,6 @@ pub(super) struct Sites<const SELECT: u32> {
     pub invokers: bool,
     #[cfg(exact_native)]
     pub submit: bool,
-    #[cfg(any(exact_native, exact_engine_development))]
-    pub passwords: Option<Box<crate::input::fields::Passwords>>,
     #[cfg(exact_native)]
     pub native_views: bool,
     #[cfg(exact_native)]
@@ -226,11 +224,6 @@ impl<const SELECT: u32> Sites<SELECT> {
                 && crate::native::needs_dialogs(plan),
             #[cfg(exact_native)]
             submit: false,
-            #[cfg(any(exact_native, exact_engine_development))]
-            passwords: match has("prop.type") {
-                true => crate::input::fields::declared::<SELECT>(plan),
-                false => None,
-            },
             #[cfg(exact_native)]
             native_views: has("node.NativeView"),
             #[cfg(exact_native)]

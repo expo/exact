@@ -211,7 +211,7 @@ mod passwords {
             if const { !typed(SELECT) } {
                 return;
             }
-            if let Some(passwords) = &mut self.view.sites.passwords {
+            if let Some(passwords) = &mut self.log.passwords {
                 if !passwords.recording && self.session.is_some() {
                     passwords.texts.clear();
                     passwords.recording = true;
@@ -224,7 +224,7 @@ mod passwords {
             if const { !typed(SELECT) } {
                 return;
             }
-            let Some(mut passwords) = self.view.sites.passwords.take() else {
+            let Some(mut passwords) = self.log.passwords.take() else {
                 return;
             };
             if passwords.recording {
@@ -235,14 +235,14 @@ mod passwords {
                         .filter_map(|field| self.password_text(field)),
                 );
             }
-            self.view.sites.passwords = Some(passwords);
+            self.log.passwords = Some(passwords);
         }
 
         pub(crate) fn mask_passwords(&mut self, writes: &mut [Write]) {
             if const { !typed(SELECT) } {
                 return;
             }
-            let Some(passwords) = &mut self.view.sites.passwords else {
+            let Some(passwords) = &mut self.log.passwords else {
                 return;
             };
             passwords.recording = false;

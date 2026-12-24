@@ -314,6 +314,9 @@ impl HostConfig {
 /// Recorded turn history, forgetting watermark, and refusal diagnostics.
 #[derive(Default)]
 pub(super) struct TurnLog {
+    /// A design edit replaces scene sites but leaves the recorded state in place.
+    #[cfg(any(exact_native, exact_engine_development))]
+    pub(super) passwords: Option<Box<input::fields::Passwords>>,
     /// The turns kept, oldest first; `forgotten` turns before them are dropped.
     pub(super) turns: Vec<Turn>,
     pub(super) forgotten: u64,

@@ -476,6 +476,14 @@ where
         let window = make_window(used);
         let reply_epoch = (DATA && exact_core_plan::uses_data(plan, used)).then_some(epoch.clone());
         let sites = publication::Sites::new(shared.clone(), used, links)?;
+        let log = TurnLog {
+            #[cfg(any(exact_native, exact_engine_development))]
+            passwords: match input::fields::typed(SELECT) && used.contains_key("prop.type") {
+                true => input::fields::declared::<SELECT>(plan),
+                false => None,
+            },
+            ..TurnLog::default()
+        };
         Ok(Self {
             plan: shared.clone(),
             links,
@@ -499,7 +507,7 @@ where
             reply_epoch,
             window,
             host,
-            log: TurnLog::default(),
+            log,
             timing: ClockState::default(),
             view: PublicationState::new(scene, generation, sites),
             kept: None,
@@ -1071,7 +1079,7 @@ where
         if secure {
             let edit = input::mask(&mut event);
             if const { input::fields::typed(SELECT) } {
-                let passwords = self.view.sites.passwords.get_or_insert_default();
+                let passwords = self.log.passwords.get_or_insert_default();
                 passwords.edit = Some(edit);
                 #[cfg(exact_engine_development)]
                 if let (input::SecureEdit::Text, Some((_, _, old))) = (edit, &dev_aimed) {
