@@ -16,7 +16,7 @@ mod android_url;
 mod android_url_tests;
 pub use android_url::android_open_url;
 mod appkit;
-pub use appkit::{appkit_presenter_refusals, appkit_workspace_refusal};
+pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes, appkit_workspace_refusal};
 mod development;
 #[cfg(feature = "desktop")]
 mod dynamic_desktop;
@@ -1105,7 +1105,7 @@ fn style_entries<const EMIT: bool>(
             painted_edges.insert(b.id);
             open_edge = true;
         }
-        let edge = border_style || operand.is_some_and(|p| p.border_width_side().is_some());
+        let edge = operand.is_some_and(|p| p.paints_edge());
         let forms = native::product_forms(p, &b, base_links).or_else(|| {
             paint::optional_scheme(p, &b, parse_fn).inspect(|_| selection |= paint::OPTIONAL_SCHEME)
         });
@@ -1147,7 +1147,8 @@ fn style_entries<const EMIT: bool>(
                     bound_paint = true;
                     open_paint = true;
                     root_paint |= matches!(field, Some(F::Corner(_)));
-                    open_scalar = true;
+                    // Numeric degrees go straight to the mounted transform.
+                    open_scalar |= id != StyleId::Rotate;
                 } else if paint {
                     paint_gaps.push((COMPUTED, AdmissionSite::Binding(binding)));
                 } else if operand.is_some_and(exact_core_plan::open_style_supported) {
@@ -1255,7 +1256,7 @@ fn style_entries<const EMIT: bool>(
         return None;
     }
     let borders = selected(borders, "Some(exact_core_plan::read_border)");
-    let scalar = arms.is_empty() && metrics.is_empty() && !open_scalar;
+    let scalar = arms.is_empty() && metrics.is_empty() && !open_scalar && !paints;
     let named = native::named_reader(named, lengths, body, scalar);
     let typography_fn = typography.then_some(if terminal_surface {
         "exact_core_layout::terminal::with_typography"
