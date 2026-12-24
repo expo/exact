@@ -392,8 +392,8 @@ pub unsafe extern "C" fn exact_app_modules_live(raw: *mut c_void, ticket: u64) -
     })
 }
 
-// Publishing a sample settles on acceptance. Completing a call settles only
-// when the reply advanced the engine, which a nested call need not do.
+// Settle after a refused sample too when a timer due before it ran. A nested call
+// can complete without moving the engine. The answer says only what was accepted.
 unsafe fn update_modules(
     raw: *mut c_void,
     update: impl FnOnce(&mut Pending<Ticket>, &mut CoreEngine) -> bool,
@@ -402,9 +402,12 @@ unsafe fn update_modules(
     let settle = session.settler();
     let_or_return!(Some(pending) = session.modules.as_mut() => false);
     let_or_return!(Some(loaded) = session.engine.as_mut() => false);
-    return_if!(!update(pending, &mut loaded.engine) => false);
-    settle(loaded);
-    true
+    let before = loaded.engine.next_turn_index();
+    let accepted = update(pending, &mut loaded.engine);
+    if accepted || before != loaded.engine.next_turn_index() {
+        settle(loaded);
+    }
+    accepted
 }
 
 /// # Safety
@@ -447,13 +450,10 @@ pub unsafe extern "C" fn exact_app_modules_reply(
     length: usize,
 ) -> bool {
     update_modules(raw, |pending, engine| {
-        let body = if bytes.is_null() {
-            &[]
-        } else {
-            std::slice::from_raw_parts(bytes, length)
-        };
+        let body = (!bytes.is_null()).then(|| std::slice::from_raw_parts(bytes, length));
+        let reply = provider_reply(success, body.unwrap_or_default());
         let before = engine.next_turn_index();
-        let _ = pending.complete(engine, ticket, provider_reply(success, body));
+        let _ = pending.complete(engine, ticket, reply);
         before != engine.next_turn_index()
     })
 }

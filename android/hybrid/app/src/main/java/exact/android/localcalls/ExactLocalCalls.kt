@@ -223,12 +223,10 @@ internal class LocalCalls(context: Activity) {
                 publish = { bytes ->
                     suspendCoroutine { continuation ->
                         val posted = owner.post {
-                            val ok = handle() == h && leases.containsKey(id) &&
-                                sample(h, id, sequence + 1, bytes, now())
-                            if (ok) {
-                                sequence++
-                                drain()
-                            }
+                            val live = handle() == h && leases.containsKey(id)
+                            val ok = live && sample(h, id, sequence + 1, bytes, now())
+                            if (ok) sequence++
+                            if (live) drain()
                             try {
                                 worker.execute {
                                     continuation.resumeWith(runCatching { check(ok) { "Subscription retired" } })

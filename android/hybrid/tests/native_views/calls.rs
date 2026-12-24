@@ -140,6 +140,72 @@ fn local_stream_preserves_one_lease_until_resource_stop_and_rejects_stale_sample
     assert!(!session.complete_local_call(ticket, Some(first), 30));
 }
 
+#[cfg(feature = "app-modules")]
+#[test]
+fn a_sample_starts_its_wait_on_arrival_and_shows_the_timer_that_closes_its_stream() {
+    use exact_plan::{builder::PlanBuilder, SourcesId, Value};
+    let source = r#"
+component App:
+  state open = true
+  state status = "weighing"
+  resource now = weight() when open as shape number else empty()
+  resource total = receipt() when !open as shape number else empty()
+  task hold when now >= 1:
+    after(2000, held)
+  task limit mount:
+    after(4500, close)
+  action held:
+    status = "held"
+  action close:
+    open = false
+    status = "closed"
+  view:
+    text status testId="status"
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let mut names = compiled.sources.iter().map(|row| compiled.str(row.name));
+    let weight = names.position(|name| name == "weight").unwrap() as u32;
+    let mut plan = PlanBuilder::from_plan(compiled);
+    for (row, name) in [(weight, "weight"), (1 - weight, "receipt")] {
+        let module = ("scale", "local/scale");
+        let stream = row == weight;
+        plan.module(SourcesId(row), module, name, false, stream, "", "", "");
+    }
+    let plan = plan.finish().unwrap();
+    let mut session = Session::boot(
+        &plan.encode(),
+        77,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    session.set_test_clock_ms(0.);
+    session.install_live_clock();
+    let mut mirror = Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let frame = session.take_local_calls();
+    let ticket = u64::from_le_bytes(frame[4..12].try_into().unwrap());
+    let publish = |session: &mut Session, sequence, at: f64, value: f64| {
+        session.set_test_clock_ms(at);
+        let bytes = Value::Number(value).to_bytes();
+        session.publish_local_sample(ticket, sequence, &bytes, at as u64)
+    };
+    assert!(publish(&mut session, 1, 1000., 1.));
+    assert_eq!(session.next_deadline().unwrap().at_ms, 3000.);
+    assert!(publish(&mut session, 2, 2000., 0.));
+    // The closing timer runs first. The sample is refused, and the call that the timer
+    // starts and the text that it changes still reach the host.
+    assert!(!publish(&mut session, 3, 4600., 1.));
+    let calls = session.take_local_calls();
+    assert!(calls.windows(7).any(|name| name == b"receipt"));
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let status = mirror.by_test_id("status").unwrap();
+    assert_eq!(mirror.nodes[&status].text, "closed");
+    assert!(session.next_deadline().is_none());
+    assert!(!publish(&mut session, 3, 4700., 1.));
+}
+
 #[test]
 fn local_presentation_activation_belongs_to_one_accepted_input() {
     let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

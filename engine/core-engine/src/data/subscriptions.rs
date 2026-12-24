@@ -36,6 +36,8 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// The first sample is numbered 1. A rejected proposal consumes no sequence.
     /// A new resource generation gets a fresh ticket, even for an identical source.
+    /// A timer due before the sample runs first and moves the turn index, also when the
+    /// sample is then refused.
     pub fn publish_module_value(
         &mut self,
         cap: &Capability,
@@ -45,11 +47,8 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Err(verdict) = self.check_reply_admitted(cap) {
             return verdict;
         }
-        let Some(session) = self.session.as_mut() else {
-            return Verdict::OwnerGone;
-        };
-        let Some(exact_core_plan::WorkTarget::Resource(index)) = session.work_target(cap.record)
-        else {
+        let target = (self.session.as_ref()).and_then(|s| s.work_target(cap.record));
+        let Some(WorkTarget::Resource(index)) = target else {
             return Verdict::AppRefused;
         };
         let ticket = cap.record.ticket();
@@ -61,7 +60,11 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if previous.checked_add(1) != Some(sequence) {
             return Verdict::Dropped;
         }
-        if session.publish_module_value(cap.record, value).is_err() {
+        self.settle_arrival();
+        let session = self.session.as_mut().expect("admitted session");
+        let committed = session.publish_module_value(cap.record, value);
+        session.set_change_key(None);
+        if committed.is_err() {
             return Verdict::CommitRefused;
         }
         self.module_samples.insert(index, (ticket, sequence));

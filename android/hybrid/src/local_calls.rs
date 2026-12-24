@@ -223,6 +223,7 @@ impl Session {
     }
 
     /// One sample may be outstanding. Refusals leave the expected sequence unchanged.
+    /// The host drains after either answer, because a timer due before the sample can run.
     #[cfg(feature = "app-modules")]
     pub fn publish_local_sample(
         &mut self,
@@ -233,24 +234,22 @@ impl Session {
     ) -> bool {
         self.engine.sync_auth_fence();
         let calls = &mut self.local_calls;
-        let Some(cap) = calls.active.get(&id) else {
-            return false;
-        };
-        let Some(previous) = calls.sequences.get_mut(&id) else {
+        let (Some(cap), Some(previous), Ok(value)) = (
+            calls.active.get(&id),
+            calls.sequences.get_mut(&id),
+            exact_plan::Value::from_bytes(bytes),
+        ) else {
             return false;
         };
         if previous.checked_add(1) != Some(sequence) {
             return false;
         }
-        let Ok(value) = exact_plan::Value::from_bytes(bytes) else {
-            return false;
-        };
-        if self.engine.publish_module_value(cap, sequence, value) != Verdict::Accepted {
-            return false;
+        let accepted = self.engine.publish_module_value(cap, sequence, value) == Verdict::Accepted;
+        if accepted {
+            *previous = sequence;
         }
-        *previous = sequence;
         self.pump_loader(now_ms);
-        true
+        accepted
     }
 
     /// Consume the ticket before delivering, including cancellation and decoding failures.
