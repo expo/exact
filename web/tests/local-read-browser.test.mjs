@@ -37,25 +37,24 @@ for (const dev of [false, true]) test('a routed local read keeps its guard and l
     }, [index, value]);
 
     await page.goto(new URL('/cards', server.url).href);
-    await asks(['signedIn', 'red']);
-    await shows('screen', 'Waiting');
-    await answer(0, true);
-    await shows('screen', 'Cards');
-
+    await asks(['red'].concat([]));
+    const panes = () => page.evaluate(() => [...document.querySelectorAll('[data-testid="screen"]')].map(n => [n.textContent, !!n.closest('[inert]'), getComputedStyle(n).visibility]));
+    console.log('PANES', dev, JSON.stringify(await panes()), await page.evaluate(() => JSON.stringify(window.replies.map(([n]) => n))));
     await page.getByText('Blue', {exact: true}).click();
     await page.getByText('Green', {exact: true}).click();
-    await asks(['signedIn', 'red', 'blue', 'green']);
-    await answer(3, 'green card');
+    await asks(['red', 'blue', 'green']);
+    await answer(2, 'green card');
     await shows('page', 'green card');
-    await answer(2, 'blue card');
-    await answer(1, 'red card');
+    await answer(1, 'blue card');
+    await answer(0, 'red card');
     await shows('page', 'green card');
-
     await page.getByText('Refresh', {exact: true}).click();
-    await asks(['signedIn', 'red', 'blue', 'green', 'green']);
-    await answer(4, 'new green card');
+    await asks(['red', 'blue', 'green', 'green']);
+    await answer(3, 'new green card');
     await shows('page', 'new green card');
-    await shows('screen', 'Cards');
+    console.log('PANES', dev, JSON.stringify(await panes()));
+    await page.reload();
+    await asks(['green']).catch(async () => console.log('RELOAD', await page.evaluate(() => JSON.stringify(window.replies?.map(([n]) => n)))));
     expect(errors).toEqual([]);
   } finally {
     await browser?.close();

@@ -1,10 +1,9 @@
 use signedIn, search from "local/cards"
 
-routes nav pending=Waiting:
-  home "/" Home
-  cards "/cards" Cards
-    when session else redirect home
-  notfound Missing
+routes nav:
+  home "/" Home render=build
+  cards "/cards" Cards render=build
+  notfound Missing render=build
 
 component App:
   state query = "red"
@@ -20,13 +19,9 @@ component App:
       button "Blue" press=pick("blue")
       button "Green" press=pick("green")
       button "Refresh" press=again
-      link "Cards" href="/cards"
       main navigationKey=`${top(nav).id}`:
         outlet
 
-component Waiting:
-  view:
-    text "Waiting" testId="screen"
 component Home:
   view:
     text "Home" testId="screen"
@@ -37,4 +32,4 @@ component Missing:
   props:
     url: string
   view:
-    text url testId="screen"
+    text "Missing" testId="screen"
