@@ -2490,6 +2490,7 @@ grow = [
   [15, "Move blocks out of four engine and Android files near the limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [242, "Apps retain line heights assembled from optional values and shared action writes."],
   [272, "An editor can close while the session finishes its save without sending results or handlers to a reopened editor, and static web directs authors to a root mutation when that lifetime is unavailable."],
+  [9, "Move the run-time link tables out of the core link library file. A source file holds at most 1,500 lines. engine/core-link/src/lib.rs had 1,497 on main, so the next change to it could not land."],
 ]
 
 [[piece]]
