@@ -848,6 +848,7 @@ impl<'a> NodeContext<'a> {
         }
         let mut handlers = Vec::new();
         let mut mounted_action = None;
+        let mut within = String::new();
         let window = crate::list_window::pitch(plan, node_id);
         for id in node.handlers.iter() {
             use exact_plan::EventKind;
@@ -915,13 +916,12 @@ impl<'a> NodeContext<'a> {
             }
             let extra = events::extended(h.event);
             let mut capture = String::new();
+            let read = plan.event_field_read(h.action, events::WITHIN);
             if plan.view_event_name(&h).is_none()
                 && (extra || matches!(h.event, EventKind::Press | EventKind::Input))
             {
                 let (prefix, early) =
-                    events::parameters(plan, &h, event, window.is_some(), |field| {
-                        plan.reads_event_field(Some(h.action), field)
-                    })?;
+                    events::parameters(plan, &h, event, window.is_some(), read.as_deref())?;
                 capture = early;
                 body = prefix + &body;
             }
@@ -939,12 +939,18 @@ impl<'a> NodeContext<'a> {
                     turn = format!("/*split-blur{{*/if(/*}}split-blur*/{turn}/*split-blur{{*/==='Deferred'&&{})e.preventDefault();/*}}split-blur*/", plain_link(plan));
                 }
                 let transactional = census.development || transactional(plan);
-                let bubble = matches!(h.event, EventKind::Focusin | EventKind::Focusout)
-                    && plan.reads_event_field(None, events::WITHIN);
-                let stop = pick(
-                    !(bubble || transactional && crate::commands::handles_key(plan, &h)),
-                    "e.stopPropagation();",
-                );
+                let focus = matches!(h.event, EventKind::Focusin | EventKind::Focusout);
+                if let Some(test) = read.filter(|_| focus && plan.shared_focus_path()) {
+                    within = format!(",within:{test}");
+                }
+                let stop = if focus && plan.focus_paths().contains(&id) {
+                    pick(plan.shared_focus_path(), "stopFocus(e);")
+                } else {
+                    pick(
+                        !(transactional && crate::commands::handles_key(plan, &h)),
+                        "e.stopPropagation();",
+                    )
+                };
                 if !transactional {
                     if scope.guarded_resource
                         || guarded(plan, None)
@@ -978,8 +984,9 @@ impl<'a> NodeContext<'a> {
             press = crate::modules::handler(plan, &h, event, press)?;
             if node.handlers.len > 1 {
                 handlers.push(format!(
-                    "{{press:{press}{}}}",
-                    crate::active::events::event_field(h.event)
+                    "{{press:{press}{}{}}}",
+                    events::event_field(h.event),
+                    std::mem::take(&mut within)
                 ));
             }
             let key = format!("handler {}", id.0);
@@ -1153,7 +1160,7 @@ impl<'a> NodeContext<'a> {
                 props::artwork::namespace(namespace, &node, census.defer_art)
             });
             let row = format!(
-                "{{tag:'{tag}'{namespace_field}{},{fields},{content}{interaction}{event}{inert}{split_row}{scroll_frame}{choice}{pins}{pin}{window}{focus}{media}{native_view}{editor}}}",
+                "{{tag:'{tag}'{namespace_field}{},{fields},{content}{interaction}{event}{within}{inert}{split_row}{scroll_frame}{choice}{pins}{pin}{window}{focus}{media}{native_view}{editor}}}",
                 ["", ",control:1", ",control:2"][control as usize]
             );
             let row = props::artwork::wrap(plan, &node, row);

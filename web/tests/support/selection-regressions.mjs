@@ -46,6 +46,86 @@ export function registerSelectionRegressions({mode, app, column, editorSource, p
     }
   });
 
+  test(`${mode} focus within keeps unrelated listeners local`, async () => {
+    const source = `component App
+  state events = ""
+  action mark(tag: string)
+    events = events + tag
+  action left(e: FocusEvent)
+    events = events + (e.within ? "+" : "-")
+  action named(e: FocusEvent)
+    events = events + "n" + e.target
+  view
+    column
+      column focusin=mark("outer") focusout=left
+        Pair(mark=mark, leave=left)
+      column focusin=mark("other") focusout=mark("other")
+        Pair(mark=mark, leave=named)
+      button "End" blur=left
+      text events testId="events"
+
+component Pair(mark: action(string), leave: action(FocusEvent))
+  action forward(e: FocusEvent)
+    leave(e)
+  view
+    column focusin=mark("i") focusout=forward
+      button "First"
+      button "Second"
+`;
+    await page(mode, source, async p => {
+      await p.evaluate(`{
+        const group = document.querySelectorAll('button')[2].parentElement;
+        group.contains = () => { throw Error('unused within'); };
+      }`);
+      await press(p, 'button');
+      for (let i = 0; i < 4; i++) await key(p, 'Tab', 'Tab', 9);
+      expect((await read(p)).events).toBe('i++i--inin');
+    });
+  });
+
+  test(`${mode} focus within survives a deferred turn and focused removal`, async () => {
+    const source = `component App
+  state events = ""
+  state shown = true
+  action note(tag: string, e: FocusEvent)
+    events = events + tag + (e.within ? "+" : "-")
+  action hide
+    shown = false
+  action hover(inside: bool)
+    shown = inside
+  view
+    column
+      button "Hide" press=hide hover=hover
+      if shown
+        column focusout=note("out")
+          Fields(note=note)
+      text events testId="events"
+
+component Fields(note: action(string, FocusEvent))
+  view
+    column focusout=note("inner")
+      input aria-label="First" blur=note("blur")
+      input aria-label="Second" blur=note("blur")
+`;
+    const product = await publish(mode, source);
+    expect(product.html).toContain('retireEvents');
+    const move = p => p.evaluate(`(async () => {
+      const [first, second] = document.querySelectorAll('input');
+      const log = document.querySelector('[data-testid=events]');
+      first.focus();
+      window.move = () => { delete window.move; second.focus(); };
+      document.querySelector('button').click();
+      const sync = log.textContent;
+      await Promise.resolve();
+      return [sync, log.textContent];
+    })()`);
+    const during = patch('patching++;', 'patching++;window.move?.();');
+    const expected = ['', 'blur-inner+out+blur-inner-out-'];
+    expect(await page(mode, product, move, {seed:during})).toEqual(expected);
+    const late = html => during(html).replaceAll(/(const p\d+=\[e\.target\.id[^;]+;(?:if\([^;]+;)?)(turn\(\(\)=>\{)/g, '$2$1');
+    expect(await page(mode, product, move, {seed:late})).toEqual(['', 'blur-inner-out-']);
+  });
+
   test(`${mode} direct focus within follows a child into the top layer`, async () => {
     const source = `component App
   state events = ""

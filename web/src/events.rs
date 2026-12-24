@@ -71,6 +71,7 @@ const MEDIA_ERROR_ARGS: &[&str] = &["e.message??e.mediaError??mediaErrorCode(e.t
 const MOUSE_ARGS: &[&str] =
     &["[!!e.shiftKey,!!e.ctrlKey,!!e.altKey,!!e.metaKey,e.clientX??0,e.clientY??0,e.detail??0]"];
 pub(crate) const WITHIN: &str = "FocusEvent.within";
+const FOCUS_IDS: &str = "[e.target.id??'',e.relatedTarget?.id||null]";
 
 #[rustfmt::skip]
 #[deny(unreachable_patterns)]
@@ -286,16 +287,21 @@ pub(crate) fn parameters(
     h: &HandlersRow,
     row: Lowered,
     window: bool,
-    reads: impl Fn(&str) -> bool,
+    within: Option<&str>,
 ) -> Result<(String, String), String> {
     let authored = h.args.len as usize;
     let count = (plan.action(h.action).params.len as usize)
         .checked_sub(authored)
         .ok_or("event arguments exceed action parameters")?;
     // The browser clears currentTarget after dispatch. A patch can defer the turn.
-    if row.carried == Carried::Focus && count == 1 && reads(WITHIN) {
-        let value = "[e.target.id??'',e.relatedTarget?.id||null,e.relatedTarget!=null&&e.currentTarget.contains(e.relatedTarget)]";
-        return Ok((String::new(), format!("const p{authored}={value};")));
+    if let Some(test) = within.filter(|_| row.carried == Carried::Focus && count == 1) {
+        let value = "e.relatedTarget!=null&&e.currentTarget.contains(e.relatedTarget)";
+        let capture = if test == "true" {
+            format!("const p{authored}=[e.target.id??'',e.relatedTarget?.id||null,{value}];")
+        } else {
+            format!("const p{authored}={FOCUS_IDS};if({test})p{authored}[2]={value};")
+        };
+        return Ok((String::new(), capture));
     }
     let prefix = arguments(row, count, window)?
         .iter()
@@ -315,7 +321,7 @@ pub(crate) fn arguments(
     const INPUT_DETAIL: &str = "e.selection??((v,t)=>[e.target.value??t.value,!!(e.target.checked??t.checked),t.selectionStart??0,t.selectionEnd??0,t.selectionDirection??'none',v.inputType??'',v.data??null,!!v.cancelable,!!(v.isComposing||t.composing||t._eventComposing)])(e.raw??e,e.field??e.target)";
     let values: &[&str] = match row.carried {
         Carried::Fixed(values) => values,
-        Carried::Focus => &["[e.target.id??'',e.relatedTarget?.id||null]"],
+        Carried::Focus => &[FOCUS_IDS],
         Carried::Selection => &[INPUT_DETAIL],
         Carried::None => &[],
         Carried::Location => &["e.location"],
@@ -591,15 +597,21 @@ fn runtime_for(
             if focusout {
                 // Retirement walks parents first. Replay only listeners that could not
                 // receive the native event on this branch, after the turn commits.
+                let save = choose(
+                    hooks.focus_path,
+                    "out.push(e=>{e.currentTarget=p;p._retireOut(e)})",
+                    "out.push(p._retireOut.bind(p))",
+                );
+                let kind = pick(hooks.focus_path, "type:'focusout',");
                 format!(
                     r#"if(node===document.activeElement){{
                     const out=[];
                     for(let p=node;p?._retired;p=p.parentElement)
-                        if(p._retireOut)out.push(p._retireOut.bind(p));
+                        if(p._retireOut){save};
                     const blur=node._retireBlur{owner};
                     if(blur||out.length)retiredBlur=()=>{{
                         {guard}blur?.call(node,{{target:node,stopPropagation(){{}}}});
-                        const e={{target:node,relatedTarget:null,stopPropagation(){{this.cancelBubble=true}}}};
+                        const e={{{kind}target:node,relatedTarget:null,stopPropagation(){{this.cancelBubble=true}}}};
                         for(const run of out)if({guard}!e.cancelBubble)run(e);
                     }};
                 }}"#
@@ -625,7 +637,19 @@ fn runtime_for(
     if attachments.is_empty() {
         return removal;
     }
+    removal.push_if(
+        hooks.focus_path,
+        r#"function stopFocus(e){
+        for(let p=e.currentTarget.parentElement;p&&p!==r;p=p.parentElement)
+            if(p['_within'+e.type])return;
+        e.stopPropagation();
+    }"#,
+    );
     let mut out = String::from("function attachEvent(n,row){");
+    out.push_if(
+        hooks.focus_path,
+        "if('within'in row)n['_within'+row.event[0]]=row.within;",
+    );
     out.push_if(
         hooks.text_input,
         "if(n._control&&row.event[0]==='input')return;",

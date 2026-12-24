@@ -23,34 +23,44 @@ pub(super) fn event_readers(plan: &mut Plan, sites: &mut Sites) {
     if sites.event_fields.is_empty() || plan.component_use_actions.is_empty() {
         return;
     }
-    let mut callers = BTreeMap::<ActionsId, Vec<ActionsId>>::new();
+    let mut callers = BTreeMap::<ActionsId, Vec<(ActionsId, u32)>>::new();
     for frame in &plan.component_use_frames {
         let Some(def) = plan.def_frame(plan.component_use(frame.use_id).def) else {
             continue;
         };
-        for (arg, prop) in frame.action_args.iter().zip(def.action_props.iter()) {
+        for (slot, (arg, prop)) in frame
+            .action_args
+            .iter()
+            .zip(def.action_props.iter())
+            .enumerate()
+        {
             callers
                 .entry(plan.component_use_action(arg).target)
                 .or_default()
-                .push(prop);
+                .push((prop, slot as u32));
         }
     }
     for action in targets(plan).map(|id| *id).collect::<BTreeSet<_>>() {
         for op in instructions(plan.code(plan.action(action).body)) {
             let op = op.expect("lowered action");
             if op.op == Opcode::CallActionProp && op.args[1] != 0 {
-                callers
-                    .entry(ActionsId(op.args[0] as u32))
-                    .or_default()
-                    .push(action);
+                let prop = ActionsId(op.args[0] as u32);
+                let (_, slot) = plan.component_action_prop(prop).expect("action prop");
+                callers.entry(prop).or_default().push((action, slot));
             }
         }
     }
     for read in sites.event_fields.values_mut() {
         let mut pending: Vec<_> = read.actions.iter().copied().collect();
         while let Some(id) = pending.pop() {
-            if let Some(actions) = callers.get(&id) {
-                pending.extend(actions.iter().copied().filter(|a| read.actions.insert(*a)));
+            for &(action, slot) in callers.get(&id).into_iter().flatten() {
+                if read.actions.insert(action) {
+                    pending.push(action);
+                    read.forwarded.entry(action).or_default();
+                }
+                if let Some(slots) = read.forwarded.get_mut(&action) {
+                    slots.insert(slot);
+                }
             }
         }
     }

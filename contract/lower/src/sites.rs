@@ -64,6 +64,9 @@ pub struct EventField {
     pub first: Span,
     /// Handlers that read the field, including through a component action.
     pub actions: std::collections::BTreeSet<exact_plan::ActionsId>,
+    /// Actions that need the field only if one of these callback slots reads it.
+    pub forwarded:
+        std::collections::BTreeMap<exact_plan::ActionsId, std::collections::BTreeSet<u32>>,
 }
 
 /// Where every row the map describes came from, in plan order.
@@ -298,6 +301,7 @@ impl Sites {
         let read = self.event_fields.entry(name).or_insert_with(|| EventField {
             first: span,
             actions: Default::default(),
+            forwarded: Default::default(),
         });
         if let Some(action) = self.current_action {
             read.actions.insert(action);
