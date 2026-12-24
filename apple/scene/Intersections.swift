@@ -13,10 +13,15 @@ extension SessionView {
   }
 }
 
-@MainActor func pendingIntersections(_ host: SessionView, _ revision: Revision)
-  -> ((SessionView, Bool) -> Void)?
-{
-  { view, accepted in view.geometryObservers.applied(view, revision, accepted) }
+struct PendingIntersections {
+  let revision: Revision
+  @MainActor func apply(_ host: SessionView, _ accepted: Bool) {
+    host.geometryObservers.applied(host, revision, accepted)
+  }
+}
+
+func pendingIntersections(_: SessionView, _ revision: Revision) -> PendingIntersections {
+  PendingIntersections(revision: revision)
 }
 
 @MainActor func moveIntersections(_ host: SessionView, _ id: UInt32?) {

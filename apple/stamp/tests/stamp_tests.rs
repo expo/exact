@@ -550,9 +550,13 @@ fn seeded_end_placement_and_wakelock_require_a_per_app_host() {
                 Some("orientationlock_unlinked"),
             ),
             ("start", r#"wakelock="screen""#, Some("wakelock_unlinked")),
+            ("start", "intersect=seen", Some("intersect_unlinked")),
         ] {
             let source = format!(
                 r#"component App
+  state visible = false
+  action seen(e: IntersectionObserverEntry)
+    visible = e.isIntersecting
   view
     list virtualized=true listStyle="none" height=200 scroll-start="{start}" scrollFollowEnd=true {extra}
       for i in range(40) key=i

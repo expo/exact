@@ -283,6 +283,10 @@ impl Selected {
 
     pub(super) fn link_intersections(&self, swift: &mut String, worker: bool) {
         if self.config.geometry_observers {
+            swift.push_str(&format!(
+                "let observerDisplayNoneMask: UInt32 = {}\n",
+                exact_scene::state::DISPLAYNONE
+            ));
             swift.push_str(include_str!("../../../scene/GeometryObservers.swift"));
             swift.push_str(include_str!("../../../scene/Intersections.swift"));
             swift.push_str(if worker {

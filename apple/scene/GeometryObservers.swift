@@ -208,7 +208,7 @@
       let box = view?.bounds ?? frame
       let authored: ExactSceneAuthored? = scene.row(id, .authored)
       let hidden =
-        (authored?.state ?? 0) & SceneState.displayNone != 0
+        (authored?.state ?? 0) & observerDisplayNoneMask != 0
         || sequence(first: source, next: { $0.superview }).contains(where: { $0.isHidden })
     #endif
     var visible = box

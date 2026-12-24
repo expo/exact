@@ -6,7 +6,7 @@ struct Header {
   var revision: UInt64 = 0
 }
 enum SceneTable: UInt32 { case node, site, cliprect, authored }
-enum SceneState { static let displayNone: UInt32 = 1 }
+let observerDisplayNoneMask: UInt32 = 1
 struct Revision {
   let header: Header
   let sites: [ExactSceneSite]
@@ -72,7 +72,7 @@ final class SessionView: UIView {
   func apply(_ initial: Bool = false) {
     scene.header.revision += 1
     let change = Revision(header: scene.header, sites: initial ? Array(scene.sites.values) : [])
-    pendingIntersections(self, change)?(self, true)
+    pendingIntersections(self, change).apply(self, true)
   }
   func expect(_ expected: [String], line: UInt = #line) {
     let deadline = Date().addingTimeInterval(5)
