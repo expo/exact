@@ -398,6 +398,7 @@ grow = [
   [21, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
   [3, "Web pages pass the marker of a sandboxed preview through the style escaper before it enters the page."],
   [23, "The publisher asks whether the small script holds each action of a page and selects the script with turns otherwise."],
+  [1, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
 ]
 
 [[piece]]
@@ -1499,6 +1500,7 @@ grow = [
   [28, "Move a docked field and its list with the iOS keyboard, in routed pages and after a focus action, by taking the new layout inside the keyboard's animation (LLP 1172.012 E10)."],
   [25, "Apps can open source links in Safari or a Custom Tab and resume on dismissal while apps that never open links omit the provider and browser queries."],
   [16, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
+  [18, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
 ]
 
 [[piece]]
@@ -2353,6 +2355,7 @@ grow = [
   [32, "Apps can update a label beside a snap pager without rebuilding unrelated snap targets."],
   [59, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
   [70, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
+  [78, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
 ]
 
 [[piece]]
@@ -4539,6 +4542,7 @@ grow = [
   [11, "Expand PNG rows into the final pixel buffer while preserving interlace order (LLP 1231.000 D3)."],
   [50, "Expand checked opaque PNGs into native pixels and preserve RGBA for catalogue callers (LLP 1231.000 D3)."],
   [2, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
+  [2, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
 ]
 
 [[piece]]
@@ -4937,6 +4941,7 @@ grow = [
   [74, "Gives a Mac app that declares Japanese the standard menus in Japanese, and finds a standard menu by a fixed identifier so that a translated title never decides where a command goes."],
   [11, "On iOS and Mac, Back follows the interface direction and uses the system’s localized name or the app’s current accessibility label."],
   [1, "Keep Mac draft text visible across appearance changes. AppKit can refresh the session while the editor still reports its previous appearance."],
+  [104, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
 ]
 
 [[piece]]
