@@ -993,6 +993,7 @@ fn build_at(
                     companion,
                     accessible: hooks.accessibility,
                     navigation,
+                    back_history: hooks.back_history,
                     live_routes: hooks.live_routes(),
                     dialog_owner,
                     core_in_app: navigation && own.is_core(),
