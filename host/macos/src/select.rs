@@ -49,6 +49,7 @@ macro_rules! selection_flags {
             pub worker_font_weights: Vec<u32>,
             pub image_events: exact_apple_tool::build::ImageEvents,
             pub route_heights: Vec<(u32, String)>,
+            pub form_widths: Vec<(u32, f64)>,
             pub reader_loads: Vec<usize>,
             pub reader_navigations: Vec<usize>,
             pub reader_messages: Vec<usize>,
@@ -147,7 +148,7 @@ macro_rules! selection_flags {
                 add("store", mac_store.is_some() || mac_store_package.is_some() || !mac_store_sources.is_empty());
                 add("launch", !self.launch.is_empty());
                 add("tooltip_delays", self.archive_plan.interest && self.tooltip_delays != [None; 2]);
-                add("route_heights", !self.route_heights.is_empty());
+                add("route_heights", !self.route_heights.is_empty() || !self.form_widths.is_empty());
                 add("reader", !self.reader_loads.is_empty() || !self.reader_navigations.is_empty()
                     || !self.reader_messages.is_empty() || !self.reader_closes.is_empty());
                 flags
@@ -311,6 +312,7 @@ selection_flags! {
         retain_focus: true [hint] from selection::native_property(plan, &[PropId::RetainFocus]),
         dialogs: true [shown] => "macosHasDialogs",
         prompt_fields: true,
+        alert_checkboxes: true,
         dialog_commands: true from exact_core_link::dialog_commands_required(plan),
         dialog_sheets: true,
         toggle_events: true => "macosHasToggleEvents" from handles(plan, &[Toggle]),
@@ -514,6 +516,7 @@ pub(crate) fn select_with_modules(
         || s.archive_plan.interest;
     s.dialog_sheets = s.dialogs && selection::dialog_sheet(plan);
     s.prompt_fields = s.dialogs && s.field && selection::prompt_fields(plan);
+    s.alert_checkboxes = s.dialogs && s.form_controls && exact_core_plan::alert_checkboxes(plan);
     (s.layout_transitions, s.transitions, s.transform) = selection::appkit::motion(plan);
     s.native_chain |= s.auxiliary_areas;
     (s.window_content_insets, s.screen_insets) = if s.auxiliary_areas {
@@ -639,6 +642,11 @@ pub(crate) fn select_with_modules(
         && exact_core_plan::native_tables::opening_viewport_cover(plan);
     s.image_data = images && exact_apple_tool::build::uses_image_data(plan);
     if s.route_sheets {
+        s.form_widths.extend(
+            plan.route_form_widths
+                .iter()
+                .map(|s| (s.route.0 + 1, s.width)),
+        );
         for (index, route) in plan.routes.iter().enumerate() {
             let first = plan
                 .str(route.detents)
