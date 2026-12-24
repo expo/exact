@@ -90,7 +90,7 @@ component App:
 
 ## how
 ### a second screen, a sheet
-Use routes. Sheets use `navigationPresentation="modal"`. Match Cancel to `navigationBack` (`pattern list-detail`).
+Set `navigationPresentation="modal"`. Bind Cancel to `navigationBack` (`pattern list-detail`).
 ```contract
 routes nav:
   home "/":
