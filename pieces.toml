@@ -1604,6 +1604,7 @@ grow = [
   [32, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
   [62, "A label or paragraph in a font with a line gap measures and draws at the font's ascent, descent and gap, as it does with an authored line height, and an app without its own fonts links none of it."],
   [6, "The iOS development launcher warns when the prebuilt host omits a declared split and gives the app’s standalone build command without repeating it on every reload."],
+  [193, "A streaming chat can keep its growing last line in view while yielding to a drag or a jump and preserving the settled position across inset changes."],
 ]
 
 [[piece]]
