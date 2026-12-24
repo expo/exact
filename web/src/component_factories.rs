@@ -177,8 +177,13 @@ fn def_timers(
             _ => (t.interval_ms.to_string(), "null".into()),
         };
         let action = census.action_expression(plan, t.action, &action_scope, &site);
+        let name = quote(&format!(
+            "{}.{}",
+            plan.component_name(def),
+            plan.str(t.name)
+        ));
         out.push_str(&format!(
-            "clockTask($o,k+':t{index}',{interval},{},{},()=>({gate})?[{key}]:null,{delay},()=>{{{sample}{action}}});",
+            "clockTask($o,k+':t{index}',{name},{interval},{},{},()=>({gate})?[{key}]:null,{delay},()=>{{{sample}{action}}});",
             !t.once && !t.frame,
             t.frame
         ));
@@ -269,7 +274,12 @@ fn emit_action_prop_arg(
         inner = format!("((p{ci})=>{{{inner}}})({val});");
     }
     let params: Vec<_> = rem_params.into_iter().chain(event).collect();
-    format!("({})=>{{{inner}}}", params.join(","))
+    let callback = format!("({})=>{{{inner}}}", params.join(","));
+    if let Some(test) = plan.event_field_read(ua.target, crate::events::WITHIN) {
+        format!("Object.assign({callback},{{within:{test}}})")
+    } else {
+        callback
+    }
 }
 
 /// The fill reads state in its caller. Replace the innermost use with the outlet so that
