@@ -2393,7 +2393,16 @@ For a window with a custom title bar, set `host.macos.window.hiddenTitle` to
 true. The main and named windows open with a hidden title and an empty unified
 toolbar so the window buttons keep their position when the scene appears.
 Restore the requested content size after attaching the toolbar. AppKit can
-otherwise add the old title bar's height to the content.
+otherwise add the old title bar's height to the content. Store a named
+window's frame with a plain title bar. On reopening, recover the content
+size and top edge with the current toolbar. Keep the title bar transparent
+when the page leaves cover mode. When the last toolbar action goes away,
+leave the empty toolbar in place.
+
+`menus::hidden_title_survives_reopening_and_toolbar_changes` checks two
+reopenings with and without cover, then removes the last toolbar item and
+checks all three window buttons in both toolbar styles.
+
 Set `host.macos.window.background` to a pair of `light` and `dark` colors in
 `#rrggbb` form to match the page before the first scene. The default is the
 system window background. Both choices follow changes in appearance. Select

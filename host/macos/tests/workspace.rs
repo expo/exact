@@ -86,11 +86,18 @@ fn window_flags_are_independent_and_opt_in() {
     let colors = |dark: &str| parse(&json!({"background": {"light":"#ffffff", "dark":dark}}));
     let xml = render_info_plist(&colors("#00000A").unwrap()).unwrap();
     assert!(xml.contains("<array><integer>16777215</integer><integer>10</integer></array>"));
-    for invalid in [json!(null), json!("#fff"), json!({"dark":"#000000"})] {
+    for invalid in [json!(null), json!("#fff")] {
         assert!(parse(&json!({"background":invalid}))
             .unwrap_err()
-            .contains("window.background.light"));
+            .contains("window.background must be an object"));
     }
+    assert!(parse(&json!({"background":{"dark":"#000000"}}))
+        .unwrap_err()
+        .contains("window.background.light"));
+    let extra = json!({"light":"#ffffff", "dark":"#000000", "typo":"#111111"});
+    assert!(parse(&json!({"background":extra}))
+        .unwrap_err()
+        .contains("window.background.typo"));
     for invalid in ["blue", "#000", "#+12345", "#ff0011ff"] {
         assert!(colors(invalid)
             .unwrap_err()

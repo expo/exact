@@ -65,6 +65,13 @@ pub struct WindowConfig {
 }
 
 fn window_background(value: &serde_json::Value) -> Result<[u32; 2], String> {
+    let pair = value
+        .as_object()
+        .ok_or("host.macos.window.background must be an object with light and dark colors")?;
+    for key in pair.keys() {
+        reject_if!(!matches!(key.as_str(), "light" | "dark") =>
+            "unknown host.macos.window.background.{key}, use only light and dark");
+    }
     let color = |key: &str| {
         value[key]
             .as_str()

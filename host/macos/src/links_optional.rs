@@ -1204,6 +1204,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     th.sync(items: items, showBack: showBack, search: search)
     let attached = win.toolbar === th.toolbar
     guard attached != (toolbar != nil) else { return }
+    if toolbar == nil, win.reservesWindowButtons { return }
     // AppKit sizes the window in points even when its content has zoomed bounds.
     let prevSize = win.contentView?.frame.size ?? .zero
     if toolbar != nil, win is ExactWindow,

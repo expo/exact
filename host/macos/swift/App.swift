@@ -67,7 +67,9 @@ extension ExactWindow {
       titlebarAppearsTransparent = true
       titlebarSeparatorStyle = .none
       toolbarStyle = Self.options["compactToolbar"] as? Bool == true ? .unifiedCompact : .unified
-      toolbar = NSToolbar(identifier: "exact.opening")
+      let opening = NSToolbar(identifier: "exact.opening")
+      opening.displayMode = .iconOnly
+      toolbar = opening
       // Attaching a toolbar can add the old title bar's height to the content.
       setContentSize(contentRect.size)
     }
@@ -81,6 +83,10 @@ extension ExactWindow {
 }
 
 extension NSWindow {
+  var reservesWindowButtons: Bool {
+    macosHasHiddenTitle && self is ExactWindow && titleVisibility == .hidden
+  }
+
   /// Puts the top edge back after the title bar changed around the same content, unless that makes
   /// a window that fitted the screen leave it.
   func keepTop(of before: NSRect) {
