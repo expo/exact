@@ -28,6 +28,20 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             files
         }
         "contacts" => apple!("contacts"),
+        "maps" => vec![
+            (
+                "module.contract".into(),
+                include_str!("install/maps/module.contract").into(),
+            ),
+            (
+                "package.json".into(),
+                include_str!("install/maps/package.json").into(),
+            ),
+            (
+                "web/index.mjs".into(),
+                include_str!("install/maps/index.mjs").into(),
+            ),
+        ],
         "reminders" => apple!("reminders"),
         "scanner" => apple!("scanner"),
         "speech" => apple!("speech"),
@@ -59,7 +73,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         }
         _ => {
             return Err(
-                "Choose camera, contacts, reminders, scanner, speech, speech-synthesis or storage."
+                "Choose camera, contacts, maps, reminders, scanner, speech, speech-synthesis or storage."
                     .into(),
             )
         }

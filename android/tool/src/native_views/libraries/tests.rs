@@ -44,11 +44,11 @@ fn seeded_aar_minimum_preserves_decimal_spellings() {
         let mut errors = Vec::new();
         let source = "widgets.aar!/AndroidManifest.xml".to_owned();
         manifest(
-            (source, xml.into()),
+            (source, xml.into(), Some("widgets".into())),
             29,
             &mut Requests::new(),
-            &mut false,
             &mut errors,
+            &mut Default::default(),
         );
         assert_eq!(
             errors.len(),
@@ -70,10 +70,116 @@ fn seeded_only_a_library_can_name_the_api_it_targets() {
         ("AndroidManifest.xml", 1),
     ] {
         let mut errors = Vec::new();
-        let input = (source.to_owned(), xml.into());
-        manifest(input, 29, &mut Requests::new(), &mut false, &mut errors);
+        let input = (source.to_owned(), xml.into(), None);
+        let mut requests = Requests::new();
+        manifest(
+            input,
+            29,
+            &mut requests,
+            &mut errors,
+            &mut Default::default(),
+        );
         assert_eq!(errors.len(), refused, "{source}: {errors:?}");
     }
+}
+
+#[test]
+fn speech_synthesis_installs_one_read_along_contract_and_only_queries_tts() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    let module = app.join("modules/speech-synthesis");
+    for (file, content) in exact_module_schema::local::install::files("speech-synthesis").unwrap() {
+        let path = module.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.reader","name":"Reader"},"packages":["local/speech-synthesis"]}"#,
+    ).unwrap();
+    let entry = app.join("app.contract");
+    std::fs::write(&entry, r#"use speak, cancelSpeech, speechSynthesisState, SpeechUtteranceInfo, SpeechSynthesisState from "local/speech-synthesis"
+
+component Reader:
+  resource word = speechSynthesisState() as shape SpeechSynthesisState
+  mutation reading as shape SpeechUtteranceInfo
+  action tea:
+    send reading = speak(text="🍵を飲む", lang="ja-JP")
+  action stop:
+    cancelSpeech()
+  view:
+    column:
+      button "Tea" press=tea
+      button "Stop" press=stop
+      text `${word.utterance} ${word.charIndex} ${word.charLength}`
+"#).unwrap();
+    for host in ["ios", "macos", "web", "android"] {
+        contract::compile_path_ported_for_target(&entry, host).unwrap();
+    }
+    let plan = contract::compile_path(&entry).unwrap();
+    let out = temp.path().join("stage");
+    stage_android_native_views(&plan, &app, &out).unwrap();
+    // A speech request must be replaceable while the engine loads the voice.
+    let calls = std::fs::read_to_string(out.join("calls.kt")).unwrap();
+    assert!(!calls.contains("local/speech-synthesis/speak"));
+    let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    assert_eq!(
+        manifest
+            .matches("android.intent.action.TTS_SERVICE")
+            .count(),
+        1
+    );
+    assert!(!manifest.contains("RECORD_AUDIO"));
+    assert!(!manifest.contains("CustomTabsService"));
+
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.reader","name":"Reader"},"packages":["local/speech-synthesis","@exact/in-app-browser"]}"#,
+    ).unwrap();
+    std::fs::write(
+        &entry,
+        r#"use openBrowser, BrowserResult from "@exact/in-app-browser"
+use speak, SpeechUtteranceInfo from "local/speech-synthesis"
+component Reader:
+  mutation source as shape BrowserResult
+  mutation reading as shape SpeechUtteranceInfo
+  action link:
+    send source = openBrowser(url="https://www.rfc-editor.org/")
+  action read:
+    send reading = speak(text="🍵を飲む", lang="ja-JP")
+  view:
+    column:
+      button "Source" press=link
+      button "Read" press=read
+"#,
+    )
+    .unwrap();
+    let both = contract::compile_path_for_build(&entry, Default::default(), Some("android"))
+        .unwrap()
+        .compiled
+        .0
+        .unwrap()
+        .0;
+    let out = temp.path().join("with-browser");
+    stage_android_native_views(&both, &app, &out).unwrap();
+    let combined = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    assert_eq!(combined.matches("<queries>").count(), 1);
+    assert!(combined.contains("CustomTabsService"));
+    assert_eq!(
+        combined
+            .matches("android.intent.action.TTS_SERVICE")
+            .count(),
+        1
+    );
+
+    let path = module.join("android/AndroidManifest.xml");
+    let wrong = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("TTS_SERVICE", "OTHER");
+    std::fs::write(path, wrong).unwrap();
+    assert!(crate::check_manifests(&plan, &app, 29)
+        .unwrap_err()
+        .contains("queries"));
 }
 
 // All cases inspect one staging attempt. Only the immutable report survives the temporary app.
@@ -242,4 +348,168 @@ fn seeded_aar_permissions_keep_their_sources_across_archives_and_packages() {
             expect_issue(&path, name, "app.json android.permissions");
         }
     }
+}
+
+#[test]
+fn seeded_missing_host_kotlin_names_the_setting_without_a_traceback() {
+    let tmp = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new("python3")
+        .args(["-I", "-c", super::STAGE])
+        .arg(tmp.path())
+        .args([super::KOTLIN, ""])
+        .env("KOTLIN_STDLIB", tmp.path().join("absent.jar"))
+        .output()
+        .unwrap();
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(!output.status.success());
+    assert!(
+        error.contains("KOTLIN_STDLIB") && !error.contains("Traceback"),
+        "{error}"
+    );
+}
+
+#[test]
+fn seeded_library_manifest_requires_the_apps_exact_approval() {
+    use std::fs;
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let dir = root.join("modules/one/android");
+    let out = tmp.path().join("out");
+    let app = root.join("android/AndroidManifest.xml");
+    fs::create_dir(root.join("android")).unwrap();
+    let xml = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+        xmlns:tools="http://schemas.android.com/tools" package="example.store">
+        <uses-permission android:name="example.LOCATION"/>
+        <uses-feature android:name="android.hardware.wifi" android:required="false"/>
+        <queries>
+          <intent><action android:name="example.BIND"/></intent>
+          <intent><action android:name="example.TEST"/></intent>
+          <package android:name="example.companion"/>
+        </queries>
+        <application>
+          <meta-data android:name="example.version" android:value="9.1.0"/>
+          <activity android:name="example.Proxy" android:exported="false" android:configChanges="keyboard|orientation" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+          <activity android:name="example.ProxyV2" android:exported="false" android:launchMode="singleTop"/>
+        </application>
+    </manifest>"#;
+    let library = |text: &str| {
+        run(
+            &dir,
+            "python3",
+            &[
+                "-I",
+                "-c",
+                r#"
+import io, sys, zipfile
+classes = io.BytesIO()
+with zipfile.ZipFile(classes, "w") as jar:
+    for name in ("Proxy", "ProxyV2"):
+        jar.writestr("example/" + name + ".class", b"stub")
+with zipfile.ZipFile("store.aar", "w") as z:
+    z.writestr("AndroidManifest.xml", sys.argv[1])
+    z.writestr("classes.jar", classes.getvalue())
+"#,
+                text,
+            ],
+        );
+    };
+    let refused = |needle: &str| {
+        let err = crate::check_manifests(&plan, &root, 29).unwrap_err();
+        assert!(err.contains(needle), "{err}");
+        assert_eq!(
+            err,
+            stage_android_native_views(&plan, &root, &out).unwrap_err()
+        );
+        assert!(!out.exists());
+    };
+    library(xml);
+    refused("android/AndroidManifest.xml");
+    let approved = xml.replace(
+        "example.LOCATION\"",
+        r#"example.LOCATION" tools:node="remove" tools:selector="example.store""#,
+    );
+    fs::write(&app, approved.replace("example.store", "example.other")).unwrap();
+    refused("matched 0 declarations");
+    fs::write(&app, approved.replace("9.1.0", "8.0.0")).unwrap();
+    refused("example.version");
+    fs::write(&app, &approved).unwrap();
+    library(&xml.replace(
+        "<intent><action android:name=\"example.BIND\"/></intent>",
+        "<action android:name=\"example.BIND\"/>",
+    ));
+    refused("one action");
+    library(&xml.replace("exported=\"false", "exported=\"true"));
+    refused("example.Proxy");
+    library(&xml.replace("required=\"false", "required=\"true"));
+    refused("android.hardware.wifi");
+    fs::write(
+        &app,
+        approved.replace(r#"android:required="false""#, r#"tools:node="remove""#),
+    )
+    .unwrap();
+    refused("Cannot remove uses-feature");
+    let missing = |s: &str| s.replace("example.ProxyV2", "example.Missing");
+    fs::write(&app, missing(&approved)).unwrap();
+    library(&missing(xml));
+    crate::check_manifests(&plan, &root, 29).unwrap();
+    let error = stage_android_native_views(&plan, &root, &out).unwrap_err();
+    assert!(
+        error.contains("Missing Android activity example.Missing"),
+        "{error}"
+    );
+    assert!(!out.exists());
+
+    library(&xml.replace(r#"package="example.store""#, ""));
+    fs::write(&app, &approved).unwrap();
+    refused("matched 0 declarations");
+    fs::write(
+        &app,
+        approved.replace(r#"tools:selector="example.store""#, ""),
+    )
+    .unwrap();
+    crate::check_manifests(&plan, &root, 29).unwrap();
+    stage_android_native_views(&plan, &root, &tmp.path().join("unscoped")).unwrap();
+
+    fs::write(&app, &approved).unwrap();
+    library(xml);
+    crate::check_manifests(&plan, &root, 29).unwrap();
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let merged = fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    for name in [
+        "example.BIND",
+        "example.TEST",
+        "example.companion",
+        "example.version",
+        "example.ProxyV2",
+        "android.hardware.wifi",
+    ] {
+        assert_eq!(merged.matches(name).count(), 1, "{merged}");
+    }
+    assert!(!merged.contains("example.LOCATION"));
+    let config = root.join("app.json");
+    let mut settings: serde_json::Value =
+        serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    settings["android"]["permissions"] = serde_json::json!(["example.LOCATION"]);
+    fs::write(config, settings.to_string()).unwrap();
+    fs::write(
+        &app,
+        approved.replace(
+            "<queries>",
+            r#"<uses-permission android:name="example.LOCATION"/><queries>"#,
+        ),
+    )
+    .unwrap();
+    let retained = tmp.path().join("retained");
+    stage_android_native_views(&plan, &root, &retained).unwrap();
+    assert!(fs::read_to_string(retained.join("AndroidManifest.xml"))
+        .unwrap()
+        .contains("example.LOCATION"));
+    assert_ne!(
+        fs::read(out.join("ExactModules.json")).unwrap(),
+        fs::read(retained.join("ExactModules.json")).unwrap()
+    );
+    assert_eq!(merged.matches("android:exported=\"false\"").count(), 2);
+    assert!(fs::read_to_string(out.join("activities.pro"))
+        .unwrap()
+        .contains("example.ProxyV2"));
 }
