@@ -42,8 +42,10 @@ component App
 - A virtualized `list` (rows not built yet) scrolls to a row by its key:
   `scrollIntoView("list-id", key, block="center")`. A chat opens at its newest row with
   `scroll-start="end"` on a `list virtualized=true` on iOS, and `scrollFollowEnd=true` keeps it
-  there as messages arrive, while the reader is at the end (`chat-thread`; a grouped list
-  is never virtualized).
+  there as messages arrive, while the reader is at the end (`chat-thread`).
+  With `listStyle="inset-grouped"`, `"grouped"` or `"plain"`, repeat one `section` per key.
+  The list mounts whole sections. Use the section key to scroll and give
+  `estimated-item-height` the height of a section.
   To restore after remount, save `ScrollEvent.firstVisibleKey` and
   `firstVisibleOffset` in the app, then call `scrollIntoView("list-id", key, offset=within)`.
   The optional key is text; the offset is signed CSS pixels into the row on the list's axis.
