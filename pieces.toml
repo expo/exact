@@ -472,6 +472,7 @@ grow = [
   [106, "Web popups can stay open when focus moves between their controls, even when those controls have no IDs."],
   [189, "Responsive pages paint the matching layout and colors before activation and share static styles across live links, theme changes and parallel route publications."],
   [20, "The frame that places a routed page leaves the boxes that a command has scrolled since the page opened."],
+  [92, "A conditional editor can close while accepted saves finish and refresh their resources without changing a reopened editor."],
 ]
 
 [[piece]]
