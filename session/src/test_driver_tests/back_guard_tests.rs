@@ -114,25 +114,47 @@ fn hostless_back_dispatches_active_navigation_back_guard_with_display_none() {
 
 component App:
   state saved = false
+  state events = ""
   action edit:
     nav = push(nav, "/entry")
   action close:
     saved = true
     nav = back(nav)
+  action ask:
+    showModal("confirm")
+  action cancel:
+    if events == "":
+      preventDefault()
+    events = events + "cancel "
+  action record(event: string):
+    events = events + event
   view:
     main navigationKey=`${top(nav).id}` navigationBack="back":
       if top(nav).name == "home":
         button "Edit" press=edit testId="edit"
       else:
         button "Back" id="back" press=close display="none"
-        text "Editing"
+        button "Pick" command="show-modal" commandfor="picker"
+        dialog id="picker" aria-label="Pick" close=record("picker"):
+          button "Ask" press=ask
+        dialog id="confirm" aria-label="Confirm" cancel=cancel close=record("confirm "):
+          text "Save changes?"
 "#,
     )
     .unwrap();
     std::fs::write(
         dir.0.join("app.test.contract"),
-        r#"test "Back dispatches the active page guard":
+        r#"test "Back reaches the page guard only after both dialogs close":
   tap "edit"
+  tap "Pick"
+  tap "Ask"
+  back
+  expect state events == "cancel "
+  back
+  expect state events == "cancel cancel confirm "
+  back
+  expect state events == "cancel cancel confirm picker"
+  expect state saved == false
   back
   expect state saved == true
   expect tree has "edit"

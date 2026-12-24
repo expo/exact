@@ -608,6 +608,11 @@ where
                 }
                 self.deliver_action(id, kind, payload, writes)
             }
+            #[cfg(exact_engine_development)]
+            Event::Back if let Some(name) = self.top_modal().filter(|_| self.authored_test()) => {
+                self.authored_dialog(name.to_owned(), None, writes)
+                    .unwrap_or(Verdict::Dropped)
+            }
             Event::Back if self.plan.router.is_none() => Verdict::Accepted,
             #[cfg(all(exact_native, exact_host_appkit))]
             Event::Back if self.view.sites.history_policy && self.back_withheld() => {

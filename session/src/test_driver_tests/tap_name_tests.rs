@@ -285,6 +285,10 @@ fn a_name_is_read_on_the_dialog_and_menu_a_person_sees() {
     assert_eq!(log, "dialog ");
     let closed = "  tap \"Edit\"\n  tap \"Done\"\n  tap \"Save\"\n";
     assert_eq!(pressed(SURFACES, closed), "page ");
+    assert_eq!(
+        pressed(SURFACES, "  tap \"Edit\"\n  back\n  tap \"Save\"\n"),
+        "page "
+    );
     // The open menu has its items, and does not cover the page.
     let chosen = "  tap \"More\"\n  tap \"Share\"\n  tap \"Save\"\n";
     assert_eq!(pressed(SURFACES, chosen), "item page ");
