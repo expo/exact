@@ -2407,6 +2407,7 @@ grow = [
   [38, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
   [17, "Web lists keep typed text and local state with each row when a shared component displays its caller's children."],
   [130, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
+  [34, "Windows follows component calls and slot fills to find a reachable shortcut button and preserves the first change a screen reader needs to report."],
 ]
 
 [[piece]]
@@ -4233,6 +4234,7 @@ grow = [
   [160, "Follow the system's text size, contrast theme, clock and zone (LLP 1271.004 D2 and LLP 1271.005 D4)."],
   [108, "Keep an app's sample rows on this computer (LLP 1271.004 D4)."],
   [94, "Offer a select's options in a system menu (LLP 1271.002 D5)."],
+  [70, "Windows follows component calls and slot fills to find a reachable shortcut button and preserves the first change a screen reader needs to report."],
 ]
 
 [[piece]]
