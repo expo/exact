@@ -644,7 +644,7 @@
       "replace": "      let (inertNodes, effectiveInert, inputInert) = inertGateProjection(snapshot, inertRoots)\n      if !inertNodes.isEmpty && !seeded(\"misses-inert-gates\") { gates.formUnion(inertNodes) }\n    #else\n"
     },
     {
-      "file": "ApplierApply.swift",
+      "file": "ApplierTake.swift",
       "seeds": [
         "keeps-failure"
       ],
@@ -825,8 +825,8 @@
         "drops-refusal"
       ],
       "infrastructure": false,
-      "find": "      #if CANVAS\n        let accepted = settleCanvasPublication(session, &ack, refused: true)\n      #else\n        let accepted = !whole && exact_session_refuse(session, &ack)\n      #endif\n",
-      "replace": "      #if CANVAS\n        let accepted = !seeded(\"drops-refusal\") && settleCanvasPublication(session, &ack, refused: true)\n      #else\n        let accepted = !seeded(\"drops-refusal\") && !whole && exact_session_refuse(session, &ack)\n      #endif\n"
+      "find": "      #if CANVAS\n        let accepted = settleCanvasPublication(session, &ack, refused: true)\n      #else\n        let accepted = exact_session_refuse(session, &ack)\n      #endif\n",
+      "replace": "      #if CANVAS\n        let accepted = !seeded(\"drops-refusal\") && settleCanvasPublication(session, &ack, refused: true)\n      #else\n        let accepted = !seeded(\"drops-refusal\") && exact_session_refuse(session, &ack)\n      #endif\n"
     },
     {
       "file": "ApplierTake.swift",

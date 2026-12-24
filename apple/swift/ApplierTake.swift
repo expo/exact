@@ -4,12 +4,30 @@ private func consumeSheetLayout(_: some UIView) -> Bool { false }
 private func flushOwnerLayout(_: some UIView, _: Revision) -> Bool { false }
 private func refreshUnpublishedPadding(_: some UIView) {}
 
+#if RESIDENT
+  final class OpenPresentation {
+    enum End {
+      case presented
+      case refused(String)
+    }
+    private(set) var end: End?
+    var attempts = 0
+    func finish(_ result: End) {
+      if end == nil { end = result }
+    }
+  }
+#endif
+
 extension SessionView {
   @inline(__always)
   func rearmWakeIfClock() {
     #if CLOCK
       wake.rearm(self)
     #endif
+  }
+  private func clearFailure() {
+    failure?.removeFromSuperview()
+    failure = nil
   }
   private func drainImmediateCommands() {
     drainHapticCommands(self)
@@ -23,6 +41,18 @@ extension SessionView {
   private func applyAutofocus<T>(_ ids: T, owner: UnsafeMutableRawPointer) {}
   func fieldCompletionAcknowledged<T>(_ accepted: T) {}
   func fieldCompletionDidRun<T>(_ session: T, reported: Bool? = nil) {}
+
+  #if RESIDENT
+    func takeOpening(_ attempt: OpenPresentation) {
+      guard acknowledgement == nil, !unappliedFrame, nextOpenFrame == nil else {
+        return attempt.finish(.refused("present the previous frame before opening a URL"))
+      }
+      let earlierError = sessionError()
+      if !earlierError.isEmpty { refuse(earlierError) }
+      nextOpenFrame = attempt
+      take()
+    }
+  #endif
 
   func take(resizingDialog: Bool = false) {
     // A field's acknowledgement takes a keyboard resize after the edit is current.
@@ -68,8 +98,9 @@ extension SessionView {
     }
     if taken != nil { unappliedFrame = true }
     #if RESIDENT
+      // An empty take leaves the opening for any synchronous successor.
       let opening = nextOpenFrame
-      nextOpenFrame = nil
+      if taken != nil { nextOpenFrame = nil }
       opening?.attempts += 1
     #endif
     takeSequence &+= 1
@@ -79,19 +110,20 @@ extension SessionView {
     guard let raw = taken else {
       if sequence == takeSequence { completeModuleCommands(self, error.isEmpty) }
       guard hatchSessionAlive(self, session) else { return }
-      #if RESIDENT
-        guard finishEmptyOpening(opening, error: error) else { return }
-      #endif
-      // A command or identifier update can synchronously finish a newer take without any rows.
       guard sequence == takeSequence else { return }
+      #if RESIDENT && CANVAS && IMAGES
+        if opening != nil, error.isEmpty, exact_canvas_waiting_on_mount(session) {
+          return exerciseDeferredCanvasOpen()
+        }
+      #endif
       if !error.isEmpty {
+        projectionFailure = error
         refuse(error)
-        projectionFailed = true
       } else {
-        if projectionFailed {
-          failure?.removeFromSuperview()
-          failure = nil
-          projectionFailed = false
+        if let projectionFailure {
+          // Another refusal may have replaced the projection diagnostic.
+          if failure?.text == projectionFailure { clearFailure() }
+          self.projectionFailure = nil
         }
         finishListRestHook(self)
         settleFoldDisplay(self)
@@ -107,6 +139,12 @@ extension SessionView {
         if error.isEmpty { fieldCompletionInputsDrained(postedRuns) }
       #endif
       if error.isEmpty { applyFieldCommands(session, nil) }
+      #if RESIDENT
+        if let opening, sequence == takeSequence {
+          nextOpenFrame = nil
+          opening.finish(error.isEmpty ? .presented : .refused(error))
+        }
+      #endif
       return
     }
     #if CANVAS
@@ -134,12 +172,12 @@ extension SessionView {
         }
         guard hatchSessionAlive(self, session) else { return }
         canvasFrame.present(self, revision: revision.header.revision)
-        failure?.removeFromSuperview()
-        failure = nil
+        clearFailure()
         notifyCanvasPublished()
       #else
         autofocus = try withHatchApply(self) { try apply(revision) }
         guard hatchSessionAlive(self, session) else { return }
+        clearFailure()
         #if CAPTURED_SHOWN && !ALERTS && !HREFS && !FIELD_KEYS && !HOVER
           if let raw = exact_session_shown_identity(session) {
             snapshot?.authority = ShownAuthority(raw)
@@ -178,11 +216,12 @@ extension SessionView {
       #if CANVAS
         let accepted = settleCanvasPublication(session, &ack, refused: true)
       #else
-        let accepted = !whole && exact_session_refuse(session, &ack)
+        let accepted = exact_session_refuse(session, &ack)
       #endif
       unappliedFrame = !accepted
       let detail = accepted ? "" : sessionError()
       let message = String(describing: error) + (detail.isEmpty ? "" : "; " + detail)
+      projectionFailure = message
       let retry = accepted && !whole
       #if RESIDENT
         if let opening {
@@ -319,7 +358,7 @@ extension SessionView {
       nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_500_000, acknowledge)
     CFRunLoopAddObserver(CFRunLoopGetMain(), acknowledgement, .commonModes)
     unappliedFrame = false
-    projectionFailed = false
+    projectionFailure = nil
     setViewportAck(self, acknowledge)
     // UIKit can commit a push or deliver another drag position before the
     // run loop waits. Finish the measured layout while the scene is held.
@@ -465,7 +504,7 @@ extension SessionView {
           self.take()
         } else {
           self.drainImmediateCommands()
-          if ready && accepted && !self.projectionFailed { self.drainWorldCommands() }
+          if ready && accepted && self.projectionFailure == nil { self.drainWorldCommands() }
         }
         if accepted && publish && observeClose { self.recordListCloseWake() }
       #else
@@ -475,7 +514,7 @@ extension SessionView {
       reconcileRefreshHost(self, refreshTurn)
       completion?(
         ready && accepted && publish && self.session == session && !self.unappliedFrame
-          && !self.projectionFailed)
+          && self.projectionFailure == nil)
       #if FIELD
         self.postedRuns -= 1
         #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS

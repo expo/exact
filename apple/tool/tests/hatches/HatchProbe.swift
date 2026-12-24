@@ -118,6 +118,7 @@ final class Revision {
   init() {}
   init(_ raw: UnsafeMutableRawPointer) {
     header.revision = UInt64(UInt(bitPattern: raw))
+    if header.revision == 0x7105 || header.revision == 0x7106 { header.whole = 1 }
   }
 }
 
@@ -172,7 +173,7 @@ final class SessionView: UIView {
   var takeSequence: UInt64 = 0
   var unappliedFrame = false
   var failure: UILabel?
-  var projectionFailed = false
+  var projectionFailure: String?
   var takeError = ""
   var fieldSettlements = 0
   var views: [UInt32: UIView] = [:]

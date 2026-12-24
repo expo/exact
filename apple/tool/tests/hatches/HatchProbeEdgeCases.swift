@@ -39,7 +39,11 @@ func exactTestSessionAcknowledge(
 func exactTestSessionRefuse(
   _ session: UnsafeMutableRawPointer?, _ ack: UnsafePointer<ExactSceneAcknowledgement>?
 ) -> Bool {
-  ack?.pointee.revision == 0x7101
+  if ack?.pointee.revision == 0x7105 {
+    MainActor.assumeIsolated { nextTakeRevision = UnsafeMutableRawPointer(bitPattern: 0x7106) }
+    return true
+  }
+  return ack?.pointee.revision == 0x7101
 }
 
 @_cdecl("exact_test_session_press")
@@ -381,18 +385,33 @@ func runTestIdentifierCursorProbes() {
     identifierPendingDeltas = []
   }
 
-  // A command can finish an independent turn without installing an acknowledgement.
-  for refused in [false, true] {
+  // A synchronous command transfers the opening to its own take.
+  enum Nested { case empty, refused, revision }
+  for nested in [Nested.empty, .refused, .revision] {
+    let refused = nested == .refused
     let s = SessionView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     s.session = UnsafeMutableRawPointer(bitPattern: 0x6013)
     s.onCompleteCommands = { [weak s] _ in
       guard let s else { return }
       s.onCompleteCommands = nil
-      s.takeError = refused ? "nested refusal" : ""
+      if nested == .revision { nextTakeRevision = UnsafeMutableRawPointer(bitPattern: 0x7106) }
+      if refused { s.takeError = "nested refusal" }
       s.take()
     }
     _ = HatchProbeMain.takeEvents()
-    s.take()
+    let attempt = OpenPresentation()
+    s.takeOpening(attempt)
+    if nested == .revision {
+      check(
+        attempt.end == nil && s.acknowledgement != nil, "opening preceded nested acknowledgement")
+      s.acknowledgement.map(CFRunLoopObserverInvalidate)
+      s.dispose()
+      continue
+    }
+    switch attempt.end {
+    case .refused("nested refusal") where refused, .presented where !refused: break
+    default: check(false, "opening missed nested result: \(String(describing: attempt.end))")
+    }
     let ev = HatchProbeMain.takeEvents()
     check(ev.contains("refuse:nested refusal") == refused, "missing nested result: \(ev)")
     check(
@@ -462,6 +481,27 @@ func runTestIdentifierCursorProbes() {
     check(
       s.session == nil && !ev.contains { $0.hasPrefix("refuse:") },
       "failed revision completed after disposal: \(ev)")
+  }
+
+  // Refuse the whole frame once. Its replacement belongs to the next opening.
+  do {
+    let s = SessionView(frame: .zero)
+    s.session = UnsafeMutableRawPointer(bitPattern: 0x6017)
+    s.onApplyRevision = { revision in
+      if revision.header.revision == 0x7105 {
+        throw NSError(domain: "whole failed", code: 1)
+      }
+      return []
+    }
+    nextTakeRevision = UnsafeMutableRawPointer(bitPattern: 0x7105)
+    let first = OpenPresentation()
+    s.takeOpening(first)
+    guard case .refused = first.end else { return check(false, "whole frame retried inline") }
+    let second = OpenPresentation()
+    s.takeOpening(second)
+    check(s.acknowledgement != nil && second.end == nil, "whole refusal blocked the next opening")
+    s.acknowledgement.map(CFRunLoopObserverInvalidate)
+    s.dispose()
   }
 
   // Rebuilding a tab for a new identifier calls the module before the outer take returns.

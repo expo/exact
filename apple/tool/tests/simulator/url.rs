@@ -800,10 +800,6 @@ print("SESSION VIEW PROBE OK")
                 .join("apple/swift/ApplierTake.swift")
                 .display()
                 .to_string(),
-            root()
-                .join("apple/development/OpenPresentation.swift")
-                .display()
-                .to_string(),
             dir.join("main.swift").display().to_string(),
             transport_a.display().to_string(),
             stub_obj.display().to_string(),

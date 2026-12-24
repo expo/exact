@@ -241,6 +241,13 @@ private func checkShown(
       {
         failures.append("refused menu returned \(titles) at revision \(failed.revision)")
       }
+      if transform {
+        host.refuse("unrelated refusal")
+        host.runPosted(shown: true, immediately: true)
+        if host.projectionFailure == nil {
+          failures.append("an unrelated refusal released the failed projection")
+        }
+      }
       guard let arm = host.wake.arm else {
         throw NSError(domain: "menu recovery did not arm", code: 1)
       }

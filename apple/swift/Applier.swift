@@ -260,7 +260,7 @@ final class SessionView: UIView {
   #endif
   var takeSequence: UInt64 = 0
   var unappliedFrame = false
-  var projectionFailed = false
+  var projectionFailure: String?
   var acknowledgement: CFRunLoopObserver?
   #if DIALOG_COMMANDS
     var heldDialogPresses: [() -> Void] = []
@@ -803,7 +803,6 @@ final class SessionView: UIView {
     if let refusal { refuse(refusal) }
   }
   func refuse(_ message: String) {
-    projectionFailed = false
     settleBarSelection(self, false)
     NSLog("Exact refused: %@", message)
     let label = failure ?? UILabel()
@@ -819,7 +818,7 @@ final class SessionView: UIView {
     acknowledgement.map(CFRunLoopObserverInvalidate)
     (acknowledgement, snapshot) = (nil, nil)
     unappliedFrame = false
-    projectionFailed = false
+    projectionFailure = nil
     setViewportAck(self, nil)
     settleBarSelection(self, false)
     fieldCompletionAcknowledged(false)

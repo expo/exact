@@ -316,7 +316,6 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
             .arg(hatch_host_swift)
             .arg(test_ids_swift)
             .arg(applier_take_swift)
-            .arg(repo_root().join("apple/development/OpenPresentation.swift"))
             .arg(repo_root().join("apple/swift/RowRecycle.swift"))
             .arg(repo_root().join("apple/tabs/TabBarHost.swift"))
             .arg(links_swift)
@@ -483,8 +482,8 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
     for (tag, needle, replacement, expected_err) in [
         (
             "take_superseded",
-            "      guard sequence == takeSequence else { return }\n      if !error.isEmpty {",
-            "      if !error.isEmpty {",
+            "      guard sequence == takeSequence else { return }\n",
+            "",
             "superseded empty take drained commands or settled stale edits",
         ),
         (
