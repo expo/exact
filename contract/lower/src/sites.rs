@@ -280,6 +280,16 @@ impl Origin {
 }
 
 impl Sites {
+    pub(crate) fn record_mouse_read(&mut self, field: &str, span: Span) {
+        let site = match field {
+            "detail" => &mut self.mouse_detail,
+            "offsetX" => &mut self.mouse_offsets[0],
+            "offsetY" => &mut self.mouse_offsets[1],
+            _ => return,
+        };
+        site.get_or_insert(span);
+    }
+
     pub(crate) fn record_filter(&mut self, tag: &crate::tags::Tag, span: Span) {
         use exact_kernel_style::{NodeType, PropId};
         let name = match (tag.node_type, tag.fixed_props) {
