@@ -45,6 +45,7 @@ fn windows_data_actor_refuses_before_compiling_typescript() {
     for command in ["build ios", "build ios --profile Direct"] {
         let build = mobile(dir, command, false);
         let finding = &build["findings"][0];
+        assert_eq!(build["findings"].as_array().unwrap().len(), 1, "{build}");
         assert_eq!(finding["id"], "build.host-unavailable", "{build}");
         assert!(finding["message"]
             .as_str()
@@ -59,6 +60,15 @@ fn windows_data_actor_refuses_before_compiling_typescript() {
             .contains("physical iPhone"),
         "{release}"
     );
+
+    fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
+    let plan = mobile(dir, "build ios --plan", false);
+    let findings = &plan["findings"];
+    assert_eq!(findings[0]["id"], "build.host-unavailable", "{plan}");
+    let host = findings[0]["message"].as_str().unwrap();
+    let tools = findings[1]["message"].as_str().unwrap();
+    assert!(host.contains("macOS with Xcode"), "{plan}");
+    assert!(tools.contains("EXACT_TS_TOOLS_DIR"), "{plan}");
 }
 
 #[test]

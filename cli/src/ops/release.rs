@@ -165,6 +165,10 @@ fn block_ios(plan: &mut Outcome) {
     plan.text.push_str(&text);
 }
 
+fn windows_ios_refusal() -> Outcome {
+    host_unavailable(Refusal::new("setup.remote-ios-required", WINDOWS_IOS))
+}
+
 fn host_unavailable(refusal: Refusal) -> Outcome {
     Outcome::refused(vec![Diagnostic::new(
         ids::BUILD_HOST_UNAVAILABLE,
@@ -376,7 +380,7 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
         )]);
     }
     if cfg!(windows) && !planning {
-        return host_unavailable(Refusal::new("setup.remote-ios-required", WINDOWS_IOS));
+        return windows_ios_refusal();
     }
     let allow_unpinned = request.flag("allow-unpinned-host-pack");
     let host_target = current_target();
@@ -642,9 +646,10 @@ fn build_target(request: &Request) -> Outcome {
     }
     let ios_development = host_str == "ios" && !request.flag("release");
     if contract::Manifest::needs_standalone_build(&request.cwd, ios_development) {
-        let direct = direct_profile(request.string("profile"));
-        if cfg!(windows) && ios_development && direct && !request.flag("plan") {
-            return host_unavailable(Refusal::new("setup.remote-ios-required", WINDOWS_IOS));
+        let needs_mac =
+            cfg!(windows) && ios_development && direct_profile(request.string("profile"));
+        if needs_mac && !request.flag("plan") {
+            return windows_ios_refusal();
         }
         let mut target = request.clone();
         target.host = Some(host_str);
@@ -652,6 +657,11 @@ fn build_target(request: &Request) -> Outcome {
         if exact_op::Verdict::of(&checked.findings, request.flag("strict"))
             != exact_op::Verdict::Pass
         {
+            if needs_mac {
+                let mut refusal = windows_ios_refusal();
+                refusal.findings.extend(checked.findings);
+                return refusal;
+            }
             return Outcome::refused(checked.findings);
         }
         if host_str == "ios" {
