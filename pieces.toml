@@ -462,7 +462,7 @@ grow = [
   [25, "Each built page keeps values written only on other pages in its HTML and chooses a script that can update its own labels after a press."],
   [102, "A shared library screen can switch between its list and sidebar shortcuts as the web outlet changes size while keeping the selected detail."],
   [15, "Web pages keep the components of a column current and draw those of a pointer condition in their place."],
-  [25, "Reading charts count calendar days across clock changes, show full or narrow weekday labels and display percentages at the requested precision on native and web hosts."],
+  [1, "The web host reserves the data word that carries a routed form's preferred width."],
 ]
 
 [[piece]]
@@ -765,6 +765,7 @@ grow = [
   [8, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
   [22, "Check that an iOS app selects one approved call transport and keeps the recorder and video player from taking over its audio session."],
   [7, "Standalone UIKit apps can request icons as rows enter a scroll view or sheet, discard readings from recycled rows and retry busy workers while shared hosts explain which build supports the handler."],
+  [7, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
 ]
 
 [[piece]]
@@ -1655,6 +1656,7 @@ grow = [
   [136, "Keyed iOS stacks can return to the selected Back menu visit with its scroll position intact while respecting shared Back controls and leaving the UIKit handler out of Mac apps."],
   [3, "Check that an iOS app selects one approved call transport and keeps the recorder and video player from taking over its audio session."],
   [414, "Standalone UIKit apps can request icons as rows enter a scroll view or sheet, discard readings from recycled rows and retry busy workers while shared hosts explain which build supports the handler."],
+  [203, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
 ]
 
 [[piece]]
@@ -2577,7 +2579,7 @@ grow = [
   [9, "Modal routes with declared heights open as Material bottom sheets on Android."],
   [78, "Keyed iOS stacks can return to the selected Back menu visit with its scroll position intact while respecting shared Back controls and leaving the UIKit handler out of Mac apps."],
   [2, "Standalone UIKit apps can request icons as rows enter a scroll view or sheet, discard readings from recycled rows and retry busy workers while shared hosts explain which build supports the handler."],
-  [35, "Reading charts count calendar days across clock changes, show full or narrow weekday labels and display percentages at the requested precision on native and web hosts."],
+  [218, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
 ]
 
 [[piece]]
