@@ -2477,6 +2477,7 @@ grow = [
   [72, "After a list refresh, a sheet can return VoiceOver to the current control or the list heading for a deleted item while preserving keyboard focus and text selection."],
   [97, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
   [34, "Windows follows component calls and slot fills to find a reachable shortcut button and preserves the first change a screen reader needs to report."],
+  [15, "Move blocks out of four engine and Android files near the limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
 ]
 
 [[piece]]
@@ -3590,6 +3591,7 @@ grow = [
   [7, "Native text-transform: capitalize finds words as browsers do, so an app shows Don't rather than Don'T."],
   [25, "Let empty iOS header search scroll away unless pinned. Use the sticky position and zero top inset to pin search below the title."],
   [5, "Mac apps follow the outer corners of buttons and materials, keep motion continuous when a scale keyframe changes and include focus, navigation and paste handling only where needed."],
+  [3, "Move blocks out of four engine and Android files near the limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
 ]
 
 [[piece]]
