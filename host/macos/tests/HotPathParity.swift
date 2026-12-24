@@ -586,7 +586,8 @@ final class SessionView: NSView {
   var snapshot: Snapshot?
   var views: [UInt32: NSView] = [:]
   var hiddenByScene: Set<UInt32> = []
-  var hoveredNode: UInt32?
+  var hoverPath: [ExactSceneTarget] = []
+  var crossings = ""
   var fieldFocus: (node: UInt32, generation: UInt32)?
   var placementScale: CGFloat = 2.0
   var textScale: CGFloat = 2.0
@@ -655,9 +656,6 @@ final class TestBackdrop: NSView {}
 func isAppBackdropSubview(_ v: NSView) -> Bool { v is TestBackdrop }
 func isFormControlSceneKind(_ kind: UInt32) -> Bool { false }
 func macHeaderCovered(_ s: Snapshot, _ id: UInt32) -> Bool { false }
-func postAppNativeEvent(
-  _ s: UnsafeMutableRawPointer, _ t: ExactSceneTarget, _ k: Int32, _ m: String, _ snap: Snapshot
-) -> Bool { false }
 func macTabRanksChanged(_ r: Revision, _ before: Snapshot) -> Bool { false }
 func restoreMacCovers(_ h: SessionView, _ s: Snapshot, _ r: Revision, _ i: inout [UInt32]) {}
 func refreshShownAuthority(_ s: UnsafeMutableRawPointer, _ snap: Snapshot) {}
@@ -1489,6 +1487,7 @@ private func checkKeyListenersFocusPlacementAndScrollExtent() {
 MainActor.assumeIsolated {
   let app = NSApplication.shared
   app.setActivationPolicy(.prohibited)
+  checkHoverPath()
   checkDisplayNoneOwnership()
   checkHiddenContainer()
   checkRouteVisibility()

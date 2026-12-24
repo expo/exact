@@ -189,6 +189,7 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         include_str!("../swift/Reveal.swift"),
         include_str!("../swift/MacRefresh.swift"),
         include_str!("Pull.swift"),
+        include_str!("../swift/Hover.swift"),
         include_str!("ScrollInsets.swift"),
         include_str!("SheetClearance.swift"),
         include_str!("ZoomScroll.swift"),

@@ -321,3 +321,70 @@ func checkInertTabs(_ host: SessionView, _ number: inout UInt64) {
     }
   }
 #endif
+
+enum SceneNativeEvent: UInt32 {
+  case hoverenter = 7
+  case hoverleave = 8
+}
+
+@MainActor func macScrollIsLive(_ view: NSView) -> Bool {
+  (view as? SceneScrollView)?.isLiveScrolling == true
+}
+
+@MainActor func postAppNativeEvent(
+  _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ value: String,
+  _ scene: Snapshot
+) -> Bool {
+  let host = Unmanaged<SessionView>.fromOpaque(session).takeUnretainedValue()
+  let sign = kind == SceneNativeEvent.hoverenter.rawValue ? "+" : "-"
+  host.crossings += sign + String(target.node)
+  return true
+}
+
+@MainActor private func checkHoverPath() {
+  let host = SessionView(frame: NSRect(x: 0, y: 0, width: 240, height: 200))
+  host.session = Unmanaged.passUnretained(host).toOpaque()
+  var number: UInt64 = 0
+  let hover = SceneFlag.nativeHover | SceneFlag.pressable
+  try! host.apply(
+    makeRevision(&number, whole: true, roots: [1]) { _, add in
+      add(1, .box, SceneFlag.nativeHover, 0, 0, 240, 200, [2])
+      add(2, .scroll, SceneFlag.scrolls, 0, 0, 240, 200, [3, 5])
+      add(3, .pressable, hover, 0, 0, 240, 40, [4])
+      add(4, .pressable, hover, 200, 0, 40, 40, [])
+      add(5, .pressable, hover, 0, 50, 240, 40, [])
+    })
+  func move(_ id: UInt32?, _ expected: String, line: Int = #line) {
+    host.crossings = ""
+    host.updateHover(id.flatMap { host.views[$0] })
+    precondition(host.crossings == expected, "line \(line) received \(host.crossings)")
+  }
+  move(3, "+1+3")
+  move(4, "+4")
+  move(4, "")
+  move(3, "-4")
+  move(4, "+4")
+  move(5, "-4-3+5")
+  host.snapshot!.nodes[5]!.generation += 1
+  move(5, "+5")
+  let list = host.views[2] as! SceneScrollView
+  list.isLiveScrolling = true
+  move(5, "-5")
+  move(4, "")
+  list.isLiveScrolling = false
+  move(5, "+5")
+  host.snapshot!.inertSet.insert(2)
+  move(5, "-5")
+  move(nil, "-1")
+  host.snapshot!.inertSet.remove(2)
+  move(4, "+1+3+4")
+  host.crossings = ""
+  try! host.apply(
+    makeRevision(&number, whole: false, roots: [1]) { rev, add in
+      rev.removals.append(.init(table: SceneTable.node.rawValue, key: 4))
+      add(3, .pressable, hover, 0, 0, 240, 40, [])
+    })
+  precondition(host.crossings == "-4")
+  move(3, "")
+  move(nil, "-3-1")
+}

@@ -293,10 +293,11 @@ where
         kind: exact_scene::NativeEvent,
     ) -> Option<SlotId> {
         use exact_scene::NativeEvent as E;
-        // Finishing an existing drag needs the original mount, even under a modal.
+        // Finishing a drag or hover needs the original mount, even under a modal.
         let finish = match kind {
             E::DragEnd => Some(EventKind::Dragend),
             E::LocalLeave => Some(EventKind::Dragleave),
+            E::HoverLeave => Some(EventKind::Hover),
             _ => None,
         };
         let id = self.displayed(target, |scene, t| {
@@ -676,8 +677,13 @@ where
             return self.dispatch_native_size(target, request, value);
         };
         let listener = || {
-            self.live_native_slot(target, true)
-                .filter(|&id| session.handler(id, event_kind).is_some())
+            let slot = match kind {
+                NativeEvent::HoverLeave | NativeEvent::DragEnd => {
+                    session.shown_target(&self.view.numbers, target.node, target.generation)
+                }
+                _ => self.live_native_slot(target, true),
+            };
+            slot.filter(|&id| session.handler(id, event_kind).is_some())
         };
         match kind {
             NativeEvent::Navigate => {
@@ -780,12 +786,7 @@ where
                 if request != 0 || !value.is_empty() {
                     return Verdict::AppRefused;
                 }
-                let slot = if kind == NativeEvent::DragStart {
-                    self.live_native_slot(target, true)
-                } else {
-                    session.shown_target(&self.view.numbers, target.node, target.generation)
-                };
-                let Some(id) = slot.filter(|&id| session.handler(id, event_kind).is_some()) else {
+                let Some(id) = listener() else {
                     return Verdict::Dropped;
                 };
                 self.deliver_action(id, event_kind, None, writes)

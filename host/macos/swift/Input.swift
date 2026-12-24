@@ -137,6 +137,14 @@ extension SessionView {
     return isWindowKey && (event.window == nil || event.window === window)
   }
 
+  func routePointer(_ event: NSEvent, from sender: NSWindow) -> Bool {
+    let handled = pointerInput.route(self, event, from: sender)
+    if event.type == .leftMouseDown, !retired, tracksPointer(event) {
+      updatePointerTarget(windowPoint: event.locationInWindow)
+    }
+    return handled
+  }
+
   override func mouseMoved(with event: NSEvent) {
     guard tracksPointer(event) else { return }
     updatePointerTarget(windowPoint: event.locationInWindow, motion: event)

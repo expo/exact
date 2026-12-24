@@ -341,7 +341,11 @@ struct MacInterest {
 }
 "#);
     swift_sources!(swift; selected.hover => [include_str!("../swift/Hover.swift")]
-        else "extension SessionView { @inline(__always) func updateHover(_ hit: NSView?) {} }\n");
+        else r#"extension SessionView {
+  @inline(__always) func updateHover(_ hit: NSView?) {}
+  @inline(__always) func leaveHover(where leaves: (UInt32) -> Bool) {}
+}
+"#);
     emit_router_and_href_links(selected, header, swift);
     emit_dialog_and_menu_links(selected, swift);
     emit_chrome_material_and_scope_links(selected, swift);

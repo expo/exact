@@ -1001,7 +1001,11 @@ struct MacPointerInput {
 @inline(__always) func applyMacPointerTarget(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) {}
 "#);
     swift.push_str("extension ExactWindow {\n  override func sendEvent(_ event: NSEvent) {\n");
-    let routing = replay_keys || selected.editor_keys || selected.pointer || selected.shortcuts;
+    let routing = replay_keys
+        || selected.editor_keys
+        || selected.pointer
+        || selected.hover
+        || selected.shortcuts;
     swift_sources!(swift; routing => [
         "    if let host = sessionView, let session = host.session {\n",
         optional(selected.opening_keys, "      if host.openingKeys.hold(event, host) { return }\n"),
@@ -1014,7 +1018,7 @@ struct MacPointerInput {
       }
 "#),
         r#"      if host.shortcutInput.hold(event, session) { return }
-      if host.pointerInput.route(host, event) { return }
+      if host.routePointer(event, from: self) { return }
       if routeAppEditorKey(host, self, event) { return }
     }
 "#
