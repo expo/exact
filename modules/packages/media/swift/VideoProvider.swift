@@ -3,7 +3,14 @@
 import ExactModules
 import UIKit
 
-final class ExactMediaModule: RecordingProvider {
+final class ExactMediaModule: RecordingProvider, ExactMediaVideoSlice {
+  nonisolated let packageId = "@exact/media"
+  nonisolated let sliceName = "video"
+
+  func destroy(sessionId: UInt64) async {
+    if self.sessionId == sessionId { destroy() }
+  }
+
   private var movie: MovieCapture?
   private var finishing = false
   private var opening: Task<Void, Error>?

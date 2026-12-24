@@ -82,5 +82,15 @@ fn compile_video_provider() {
             has_exact_modules: false,
         };
         pkg.attach(&ctx, &mut Vec::new()).unwrap();
+        let nm = std::process::Command::new("nm")
+            .arg(out.path().join("libExactMedia.a"))
+            .output()
+            .unwrap();
+        assert!(nm.status.success());
+        let symbols = String::from_utf8(nm.stdout).unwrap();
+        let video = pkg.purposes.contains_key("NSCameraUsageDescription");
+        for name in ["AVCaptureSession", "MovieWriter"] {
+            assert_eq!(symbols.contains(name), video, "{name}");
+        }
     });
 }

@@ -17,7 +17,7 @@ On **iOS, Android, macOS and Linux**, Contract can call
   the app must also omit Canvas drawers and `worlds`.
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
   can also record audio or video with sound through
-  [`@exact/media`](#exactmedia) and `scheduleLocal`, `subscribePush` and
+  [`@exact/media`](#exactmedia) and call `scheduleLocal`, `subscribePush` and
   `unsubscribePush` from [`@exact/notifications`](#exactnotifications).
 - Standalone macOS apps without collections can also call `scheduleLocal`.
 
@@ -47,7 +47,7 @@ Check each package's entry for browser requirements.
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/maps`](#exactmaps) | Pan and zoom a map and read its bounds | Refused |
-| [`@exact/media`](#exactmedia) | Record audio or video and take photos | `startAudioRecording`, `stopAudioRecording`, `startVideoRecording`, `setVideoRecordingMuted`, `stopVideoRecording`, `takePhoto` |
+| [`@exact/media`](#exactmedia) | Record audio or video and take photos | `startAudioRecording`, `stopAudioRecording`, `takePhoto` |
 | [`@exact/notifications`](#exactnotifications) | Local reminders and iOS push registration | `scheduleLocal` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
