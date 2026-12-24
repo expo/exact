@@ -32,19 +32,12 @@ pub fn run(request: &Request) -> Outcome {
         fn field<'a>(entry: &'a Value, key: &str) -> &'a str {
             entry[key].as_str().expect("diagnostic summary")
         }
-        let width = entries
-            .iter()
-            .map(|e| field(e, "id").len())
-            .max()
-            .unwrap_or(0);
+        let widths = entries.iter().map(|entry| field(entry, "id").len());
+        let width = widths.max().unwrap_or(0);
         let mut text = String::new();
         for entry in &entries {
-            text.push_str(&format!(
-                "{:<width$}  {:<11}  {}\n",
-                field(entry, "id"),
-                field(entry, "class"),
-                field(entry, "title")
-            ));
+            let [id, class, title] = ["id", "class", "title"].map(|key| field(entry, key));
+            text.push_str(&format!("{id:<width$}  {class:<11}  {title}\n"));
         }
         return Outcome::new(json!({ "entries": entries }), text);
     };
@@ -65,10 +58,7 @@ pub fn run(request: &Request) -> Outcome {
         })
         .actual(format!("`{name}`"));
         let ids = ENTRIES.iter().map(|e| e.id.name);
-        let guess = nearest(
-            name,
-            ids.chain(contract::diagnostics::entries().map(|e| e.id)),
-        );
+        let guess = nearest(name, ids.chain(contract::diagnostics::ids()));
         let d = suggest(d, &line, at, guess);
         let list = Fix::command(
             "List the ids",

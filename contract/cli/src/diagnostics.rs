@@ -19,6 +19,11 @@ fn sections() -> impl Iterator<Item = (&'static str, &'static str)> {
         .filter_map(|entry| entry.split_once('`'))
 }
 
+/// Compiler IDs for spelling suggestions, without reading their examples.
+pub fn ids() -> impl Iterator<Item = &'static str> {
+    sections().map(|(id, _)| id)
+}
+
 /// Every entry, in the page's order.
 pub fn entries() -> impl Iterator<Item = Entry> {
     sections().map(|(id, body)| Entry::read(id, body))
