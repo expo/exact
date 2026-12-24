@@ -125,8 +125,11 @@ pub(super) fn open_collecting(
     size: (u32, u32),
     links: exact_core_plan::Links,
     launch: exact_origin_start::Launched,
+    #[cfg(test)] inspect: impl FnOnce(&text::Measurer),
 ) -> Result<Collecting, String> {
     let measure = font.for_plan(selection.plan().plan());
+    #[cfg(test)]
+    inspect(&measure);
     Collecting::from_styled_selection(
         selection,
         1,
