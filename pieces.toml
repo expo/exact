@@ -459,6 +459,7 @@ grow = [
   [46, "Apps can disable a group of controls while keeping the first legend usable and applying each control’s enabled state to styles, keyboard navigation and submission."],
   [17, "Routed pages share removed row paths when they have no local state and include the saved reply scan only when a cold patch needs it."],
   [46, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
+  [25, "Each built page keeps values written only on other pages in its HTML and chooses a script that can update its own labels after a press."],
 ]
 
 [[piece]]
