@@ -731,7 +731,7 @@ export async function mountMotion(root, options = {}) {
 // activation, insertion gaps, keyboard stepping, displacement and edge scrolling.
 function bindReorder(w, root) {
   const abort = new AbortController();
-  const on = (target, name, fn) => target.addEventListener(name, fn, {capture:true, signal:abort.signal});
+  const on = (target, name, fn, capture=true) => target.addEventListener(name, fn, {capture, signal:abort.signal});
   const ids = new Map(), values = [null], preview = new Map();
   const steps = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
   let drag, frame = 0, dirty, last;
@@ -775,7 +775,6 @@ function bindReorder(w, root) {
   function tileGrid({row,from}, down) {
     const pitch = 100;
     const start = row.getBoundingClientRect();
-    const zoom = row.currentCSSZoom || 1;
     const tiles = [...from.children];
     const keys = tiles.map(key);
     const index = new Map(tiles.map((el,i)=>[el,i]));
@@ -800,7 +799,7 @@ function bindReorder(w, root) {
       w.m_order_list(intern(list), 0, rows.length, 0, 0, start.width, extent, 0, extent);
       for (const [i,el] of rows.entries()) {
         // A replaced key or a changed order invalidates the measured path.
-        if (el!==tiles[i] || keys[i]===undefined || keys[i]!==key(el) ||
+        if (el!==tiles[i] || keys[i]===undefined || keys[i]!==key(el) || !boxes[i].width || !boxes[i].height ||
             !near(boxes[i].width,start.width) || !near(boxes[i].height,start.height)) return false;
         w.m_order_row(intern(el), i, intern(keys[i]), i*pitch, pitch, i===source);
       }
@@ -808,15 +807,17 @@ function bindReorder(w, root) {
     }
 
     // Choose the row first. A short last row owns the space past its last tile.
-    function nearest(axis, value, top) {
+    function nearest(axis, value, top, direction) {
       const size = axis==='y' ? start.height : start.width;
-      const hysteresis = Math.min(5, .12*size);
+      const hold = direction===undefined ? 2*Math.min(5, .12*size) : 0;
       let best = current;
       let distance = Infinity;
       for (const [i,box] of boxes.entries()) {
         if (top!==undefined && !near(box.y,top)) continue;
         const prior = near(boxes[current][axis],box[axis]);
-        const d = Math.abs(box[axis]-value) - (prior ? 2*hysteresis : 0);
+        const delta = box[axis]-value;
+        if (direction && (delta*direction<=0 || axis==='y' && prior)) continue;
+        const d = Math.abs(delta) - (prior ? hold : 0);
         if (d<distance) {
           best = i;
           distance = d;
@@ -830,18 +831,15 @@ function bindReorder(w, root) {
       if (kind>=5 && kind<=8) {
         const {x,y} = boxes[current];
         const sign = kind===5 || kind===7 ? -1 : 1;
-        const candidates = boxes.filter(p=>kind<7 ? !near(p.y,y) && (p.y-y)*sign>0 :
-          near(p.y,y) && (p.x-x)*sign>0);
-        candidates.sort((a,b)=>near(a.y,b.y) ? Math.abs(a.x-x)-Math.abs(b.x-x) : (a.y-b.y)*sign);
-        if (!candidates.length) return send(0);
-        const next = boxes.indexOf(candidates[0]);
+        const band = kind<7 ? nearest('y',y,undefined,sign) : current;
+        const next = nearest('x',x,boxes[band].y,kind<7 ? 0 : sign);
         const direction = Math.sign(next-current);
         let count;
         while (current!==next) {
           count = send(direction<0 ? 5 : 6);
           current += direction;
         }
-        return count;
+        return count ?? send(0);
       }
       if (kind===2 || kind===3 || (kind===0 && moved && drag.pointer!=null)) {
         const dx = (e?.clientX ?? drag.x)-down.clientX;
@@ -861,21 +859,19 @@ function bindReorder(w, root) {
       return send(kind);
     }
 
-    function draw(data) {
-      const translate = (x,y)=>x/zoom+'px '+y/zoom+'px';
-      const target = boxes[current], origin = boxes[source];
-      const lift = drag.pointer==null ? translate(target.x-origin.x,target.y-origin.y) :
-        translate(start.x+drag.x-down.clientX-origin.x,start.y+drag.y-down.clientY-origin.y);
-      // Keep the lifted tile in flow so the grid never closes the gap itself.
-      paint(row,{translate:lift,scale:String(data[4]),zIndex:'2147483647',boxShadow:'0 4px 20px #0003',pointerEvents:'none'});
-      for (let i=6;i<data.length;i+=2) {
-        const sibling = values[data[i]], pos = index.get(sibling);
-        const progress = data[i+1]/pitch;
-        const here = boxes[pos], there = boxes[pos+Math.sign(progress)] || here;
-        paint(sibling,{translate:translate((there.x-here.x)*Math.abs(progress),(there.y-here.y)*Math.abs(progress))});
-      }
+    // WAAPI applies this offset in the tile's own space, before the page scale.
+    const offset = (box,to,f=100)=>({transformBox:'border-box',
+      translate:(to.x-box.x)*f/box.width+'% '+(to.y-box.y)*f/box.height+'%'});
+    function lift() {
+      const to = drag.pointer==null ? boxes[current] :
+        {x:start.x+drag.x-down.clientX,y:start.y+drag.y-down.clientY};
+      return offset(boxes[source],to);
     }
-    return {measure,step,draw,ranges};
+    function shift(tile,delta) {
+      const i = index.get(tile), here = boxes[i];
+      return offset(here,boxes[i+Math.sign(delta)] ?? here,100*Math.abs(delta)/pitch);
+    }
+    return {measure,step,lift,shift,ranges};
   }
   /*}else{*//*}tiles*/function measure() {
     clear();
@@ -919,10 +915,10 @@ function bindReorder(w, root) {
       const scrollX=!movedX && width<el.scrollWidth, scrollY=!movedY && height<el.scrollHeight;
       if (!scrollX && !scrollY) continue;
       const page=el===document.scrollingElement, box=el.getBoundingClientRect();
-      /*tiles{*/const zoom=page ? 1 : el.currentCSSZoom || 1;
-      /*}else{*//*}tiles*/const x=/*tiles{*/zoom!==1 ? (drag.x-box.left)/zoom-el.clientLeft :
+      /*tiles{*/if (!page && (!box.width || !box.height)) continue;
+      /*}else{*//*}tiles*/const x=/*tiles{*/!page ? (drag.x-box.left)*el.offsetWidth/box.width-el.clientLeft :
         /*}else{*//*}tiles*/drag.x-(page ? 0 : box.left+el.clientLeft);
-      const y=/*tiles{*/zoom!==1 ? (drag.y-box.top)/zoom-el.clientTop :
+      const y=/*tiles{*/!page ? (drag.y-box.top)*el.offsetHeight/box.height-el.clientTop :
         /*}else{*//*}tiles*/drag.y-(page ? 0 : box.top+el.clientTop);
       if (x<0 || x>width || y<0 || y>height) continue;
       const style=getComputedStyle(el);
@@ -978,16 +974,15 @@ function bindReorder(w, root) {
       drag.pressed = grip.getAttribute('aria-pressed');
       grip.setAttribute('aria-pressed','true');
     }
-    /*tiles{*/if (drag.grid) drag.grid.draw(data);
-    else {
-    /*}else{*//*}tiles*/paint(row,{position:'fixed',left:x+'px',right:'auto',top:y+'px',width:drag.width+'px',
-      scale:String(scale),zIndex:'2147483647',boxShadow:'0 4px 20px #0003',pointerEvents:'none'});
+    const lift = /*tiles{*/drag.grid ? drag.grid.lift() :
+      /*}else{*//*}tiles*/{position:'fixed',left:x+'px',right:'auto',top:y+'px',width:drag.width+'px'};
+    paint(row,{...lift,scale:String(scale),zIndex:'2147483647',boxShadow:'0 4px 20px #0003',pointerEvents:'none'});
     for (let i=6;i<count;i+=2) {
-      const sibling=values[data[i]];
-      if (sibling!==row) paint(sibling,{translate:'0 '+data[i+1]+'px'});
+      const sibling=values[data[i]], delta=data[i+1];
+      if (sibling!==row) paint(sibling,/*tiles{*/drag.grid ? drag.grid.shift(sibling,delta) :
+        /*}else{*//*}tiles*/{translate:'0 '+delta+'px'});
     }
-    /*tiles{*/}
-    /*}else{*//*}tiles*/if (kind===0 && drag.pointer!=null) {
+    if (kind===0 && drag.pointer!=null) {
       /*tiles{*/if (!drag.grid) /*}else{*//*}tiles*/edgeScroll(to,now-last);
       last=now;
     }
@@ -1023,7 +1018,7 @@ function bindReorder(w, root) {
       else stop();
     });
   }
-  on(root,'keydown',e=>{
+  function keyDown(e) {
     if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
     if (!drag) {
       if (!e.repeat && (e.key===' ' || e.key==='Enter')) begin(e,4);
@@ -1036,13 +1031,17 @@ function bindReorder(w, root) {
     if (e.key==='Escape') stop();
     else if (steps.includes(e.key)) sample(5+steps.indexOf(e.key));
     else if (!e.repeat && (e.key===' ' || e.key==='Enter')) sample(9);
-  });
+  }
+  on(root,'keydown',keyDown);
   on(root,'focusout',e=>{if (e.target===drag?.grip && drag.pointer==null) stop();});
-  on(root,'scroll',()=>{dirty=true;});
-  /*tiles{*/const view = root.ownerDocument?.defaultView;
-  if (view && view!==root) on(view,'scroll',()=>{dirty=true;});
-  /*}else{*//*}tiles*/on(window,'resize',stop);
-  on(window,'blur',e=>{if (e.target===window) stop();});
+  const view = root.ownerDocument?.defaultView ?? window;
+  // An embed can start a pointer drag while focus is still on its host page.
+  on(view,'keydown',e=>{if (drag?.pointer!=null && e.key==='Escape') keyDown(e);},false);
+  on(view,'resize',stop);
+  on(view,'blur',e=>{if (e.target===view) stop();});
+  const scrolled = ()=>{dirty=true;};
+  /*tiles{*/on(view,'scroll',scrolled);
+  /*}else{*//*}tiles*/on(root,'scroll',scrolled);
   return ()=>{stop();abort.abort();};
 }
 /*}else{*//*}order*/
