@@ -122,6 +122,99 @@ fn a_second_document_binds_its_own_stack_and_tab() {
 }
 
 #[test]
+fn local_actions_can_run_as_turns_on_both_build_routes() {
+    let counter = "state count = 0";
+    let conditional = "action run:\n    if count < 3:\n      count = count + 1";
+    let pair = "action run(a: number, b: number):\n    count = a + b";
+    let record = "action run:\n    p = p with { n: p.n + 1 }";
+    for (state, action, call, value, values) in [
+        (counter, conditional, "run", "count", "[1,2,3,3]"),
+        (counter, pair, "run(1, 2)", "count", "[3]"),
+        ("state p = P(n=0)", record, "run", "p.n", "[1,2]"),
+    ] {
+        let app = format!(
+            r#"type P = {{ n: number }}
+routes nav:
+  home "/" render=build
+  about "/about" render=build
+component App:
+  {state}
+  {action}
+  view:
+    column:
+      button "Run" press={call}
+      text {value}.toString()
+"#
+        );
+        for path in ["/", "/about/"] {
+            component_dom::run(
+                &page(&app, path, false),
+                &format!(
+                    r#"
+const assert = require('node:assert/strict');
+assert.deepEqual(walk(root), ['Run', '0']);
+for (const value of {values}) {{
+    buttons(root)[0].onclick(ev());
+    assert.deepEqual(walk(root), ['Run', String(value)]);
+}}
+"#
+                ),
+            );
+        }
+    }
+}
+
+const MIXED: &str = r#"routes nav:
+  home "/" render=build
+  counter "/counter" render=build
+  about "/about" render=build
+component App:
+  state count = 0
+  action run:
+    if count < 3:
+      count = count + 1
+  action add:
+    count = count + 1
+  view:
+    column:
+      if top(nav).name == "home":
+        button "Run" press=run
+        text count.toString()
+      elif top(nav).name == "counter":
+        button "Add" press=add
+        text count.toString()
+      else:
+        text "About"
+"#;
+
+#[test]
+fn a_local_turn_only_ships_on_the_route_that_needs_it() {
+    component_dom::run(
+        &page(MIXED, "/", false),
+        r#"
+buttons(root)[0].onclick(ev());
+require('node:assert/strict').deepEqual(walk(root), ['Run', '1']);
+"#,
+    );
+    assert!(script(MIXED, "/about/", false).is_empty());
+    let simple = MIXED.replace("if count < 3:\n      ", "");
+    assert_eq!(
+        script(MIXED, "/counter/", false),
+        script(&simple, "/counter/", false)
+    );
+}
+
+#[test]
+fn an_unsupported_local_action_identifies_its_button() {
+    let app = MIXED.replacen("count + 1", "sin(count)", 1);
+    let (_temp, mut request) = fixture(&app);
+    request.development = false;
+    let error = crate::regressions_tests::refused(&request, "Sin");
+    let range = error.range.unwrap();
+    assert_eq!(&app[range.start..range.end], r#"button "Run" press=run"#);
+}
+
+#[test]
 fn unused_router_reads_and_moves_do_not_change_a_local_script() {
     let baseline = source("\"visible\"");
     let dead = baseline.replace(

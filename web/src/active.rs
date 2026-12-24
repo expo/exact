@@ -222,14 +222,13 @@ pub(crate) fn form(plan: &Plan) -> bool {
     })
 }
 
-/// Whether a page that nothing else makes live has an action beyond the small script, such as one
-/// that takes several values or those of an event, writes in a branch or changes a list. The page
-/// then runs each action as a turn, like the pages with regions.
+/// A route table alone needs no live router. Test the handlers this document
+/// emits to decide whether direct assignments suffice.
 pub(crate) fn refuses_action(plan: &Plan) -> bool {
     use TypeKind::{Bool, Number, String};
     *plan.facts.refused_action.get_or_init(|| {
-        if plan.router.is_some()
-            || crate::resource::independent_live(plan)
+        if plan.handlers.is_empty()
+            || crate::resource::ordinary_live(plan)
             || crate::height_drag::releases(plan)
         {
             return false;
@@ -375,9 +374,15 @@ impl Active {
     }
 
     fn handler(&mut self, plan: &Plan, id: HandlersId) -> Result<Handler, String> {
+        use events::Carried::{Control, Key, Text};
         let handler = plan.handler(id);
         let event = events::admit(handler.event)?;
         let action = plan.action(handler.action);
+        let single_param = || plan.param(action.params.iter().next().unwrap());
+        let lower = |code, args: &[Expr], site: &str| {
+            parameters(plan, code, args)
+                .map_err(|why| format!("{site}: {}", crate::lowering::refusals(plan, code, why)))
+        };
         let mut checks = Vec::new();
         let mut argument = None;
         let uses = || {
@@ -394,17 +399,12 @@ impl Active {
             (0, 0, false) => vec![],
             (1, 1, false) => {
                 let code = plan.arg(handler.args.iter().next().unwrap()).expr;
-                let body = parameters(plan, code, &[]).map_err(|why| {
-                    format!(
-                        "an event handler argument: {}",
-                        crate::lowering::refusals(plan, code, why)
-                    )
-                })?;
+                let body = lower(code, &[], "an event handler argument")?;
                 if !body.writes.is_empty() {
                     return Err("an event handler argument writes state".into());
                 }
                 checks.extend(body.checks);
-                let param = plan.param(action.params.iter().next().unwrap());
+                let param = single_param();
                 let name = plan.str(param.name);
                 let name = (!name.starts_with('@')
                     && numeric(plan, param.ty)
@@ -425,13 +425,8 @@ impl Active {
                 }
             }
             (0, 1, _)
-                if matches!(
-                    event.carried,
-                    events::Carried::Text | events::Carried::Control | events::Carried::Key
-                ) && plan
-                    .type_(plan.param(action.params.iter().next().unwrap()).ty)
-                    .kind
-                    == exact_plan::TypeKind::String =>
+                if matches!(event.carried, Text | Control | Key)
+                    && plan.type_(single_param().ty).kind == TypeKind::String =>
             {
                 if uses() > 1 {
                     argument = Some(Argument {
@@ -446,12 +441,7 @@ impl Active {
             }
             _ => return Err("an event handler beyond one scalar parameter".into()),
         };
-        let body = parameters(plan, action.body, &args).map_err(|why| {
-            format!(
-                "an event handler: {}",
-                crate::lowering::refusals(plan, action.body, why)
-            )
-        })?;
+        let body = lower(action.body, &args, "an event handler")?;
         if !matches!(body.value, Expr::Unit) || body.writes.is_empty() {
             return Err("an event handler needs state assignments".into());
         }

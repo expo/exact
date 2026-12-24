@@ -190,6 +190,13 @@ pub(crate) fn project(
     let mut list_hint_cache = list_hint::Cache::default();
     let can_share_url_reader =
         census.data_regions && static_pages::has_static_pages(plan) && !routes::stateful(plan);
+    // A local action can require turns on just one side of a route-name guard.
+    let local_actions = shared.base_live
+        && !shared.routed
+        && !options.development
+        && plan.router.is_some()
+        && !plan.regions.is_empty()
+        && active::refuses_action(plan);
     let mut last_reader: Option<(String, String)> = None;
     // Parameterized pages share derive values and handler facts by route shape.
     let mut split_facts = std::collections::HashMap::new();
@@ -256,7 +263,6 @@ pub(crate) fn project(
                     .then(|| native_route::prove(plan, map, app, url, Some(&runner)));
                 let native = proof.as_ref().is_some_and(native_route::Proof::is_static);
                 census.native = native && !options.development;
-                census.mixed |= census.native;
                 let independent = census.native || !shared.routed && !options.development;
                 let drawless_plan = without_drawing.filter(|_| independent && !route_draws);
                 let document_plan = drawless_plan.unwrap_or(plan);
@@ -318,7 +324,7 @@ pub(crate) fn project(
                 );
                 let live_page = shared.development_view || activates && base_live;
                 let split = shared.tx_split && activates && base_live;
-                let arms = if split {
+                let arms = if split || local_actions {
                     Some(
                         route_arms
                             .get_or_insert_with(|| regions::selection(plan, &runner))
@@ -346,6 +352,9 @@ pub(crate) fn project(
                         .name_guards
                         .clone_from(&plan.facts.name_guards);
                 }
+                let live_page =
+                    live_page && (!local_actions || active::refuses_action(&projection_plan));
+                census.mixed |= census.native || local_actions && !live_page;
                 projection_plan.facts.release_single_session =
                     shared.release_single_session || split;
                 let mut tx_doc = None;

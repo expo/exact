@@ -138,7 +138,7 @@ fn independent_turns(plan: &Plan) -> bool {
 pub(crate) fn ordinary_live(plan: &Plan) -> bool {
     independent_live(plan) || extended_events(plan)
 }
-pub(crate) fn independent_live(plan: &Plan) -> bool {
+fn independent_live(plan: &Plan) -> bool {
     independent_turns(plan)
         || !plan.resources.is_empty()
         || crate::routes::enabled(plan)
