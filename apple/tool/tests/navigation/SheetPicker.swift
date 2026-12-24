@@ -209,17 +209,46 @@ extension NavigationChecks {
       press("Open form")
       guard await waitUntil({ ready(root?.presentedViewController) && shows("Root refused") }),
         let next = root?.presentedViewController as? UINavigationController,
-        let page = next.topViewController, let presentation = next.presentationController,
-        await toggleBanner("Show banner", on: next, open: true), let pick = button("Pick")
-      else { return check(false, "missing banner before native dismissal") }
-      // A Back handler can leave the scene unchanged.
-      var dismissed = false
-      host.backSink = { _ in dismissed = true }
+        let page = next.topViewController, let presentation = next.presentationController
+      else { return check(false, "missing form before native Back") }
+      press("Detail")
+      guard await waitUntil({ ready(next) && button("Pop")?.window != nil }),
+        let detail = next.topViewController,
+        await toggleBanner("Detail banner", on: next, open: true), let pick = button("Pick")
+      else { return check(false, "missing banner on the detail page") }
+      // Inspect UIKit's completed transitions before letting Back update the scene.
+      var pending: UInt32?
+      host.backSink = { pending = $0 }
+      next.popViewController(animated: true)
+      guard await waitUntil({ pending != nil && ready(next) && next.topViewController === page }),
+        let outlet = pending
+      else { return check(false, "native pop did not report Back") }
+      check(!pick.isDescendant(of: detail.view), "popped page kept the banner mounted")
+      host.backSink = nil
+      host.postBack(outlet)
+      guard await waitUntil({ ready(next) && button("Pop") == nil }),
+        await toggleBanner("Show banner", on: next, open: true),
+        let visit = host.snapshot?.entries.last?.visit
+      else { return check(false, "popped page kept the banner open") }
+      pending = nil
+      host.backSink = { pending = $0 }
       host.presentationControllerWillDismiss(presentation)
       next.dismiss(animated: false) { host.presentationControllerDidDismiss(presentation) }
-      check(await waitUntil { dismissed }, "native dismissal did not report Back")
+      guard await waitUntil({ pending != nil }), let dismissed = pending else {
+        return check(false, "native dismissal did not report Back")
+      }
       check(!pick.isDescendant(of: page.view), "native dismissal kept the banner mounted")
+      #if ALERTS
+        check(host.dialogues.presentedChain().isEmpty, "native dismissal kept the banner open")
+      #endif
       host.backSink = nil
+      host.postBack(dismissed, dismissModal: (visit, 1))
+      guard await waitUntil({ ready(root) && button("Show banner") == nil }) else {
+        return check(false, "dismissal did not return to the root")
+      }
+      check(
+        await toggleBanner("Banner", on: root, open: true) && pick.isDescendant(of: host),
+        "native dismissal blocked reopening the banner on the root")
     }
   }
 }

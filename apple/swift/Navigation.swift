@@ -1310,6 +1310,12 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         ObjectIdentifier(active) != diverged
       else { return }
     }
+    #if ALERTS
+      // UIKit can finish a pop before Back publishes a replacement stack.
+      if modals.group(of: navigationController) != nil {
+        dialogues.reconcilePresented(report: true)
+      }
+    #endif
     refreshSystemBars(self)
     guard !posted, let (outlet, entries) = popStack(navigationController) else { return }
     // Compare the shown platform destination with the entries; the native array is never the stack.

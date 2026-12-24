@@ -65,6 +65,7 @@ component App:
         if e.name == "detail":
           column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none" padding=64:
             button "Pop" press=close
+            button "Detail banner" popovertarget="banner"
         if e.name == "options":
           column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none":
             column height=40
