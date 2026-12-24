@@ -13,15 +13,14 @@ where
         };
         #[cfg(feature = "pointing")]
         let mut left = _left;
-        let mut at = self.snapshot.parent(node);
+        // An open dialog is painted over the page that holds it, which must stay.
+        #[cfg(feature = "dialogs")]
+        let dialog = (self.companion.open_modals.last()).and_then(|id| self.find(id));
+        #[cfg(not(feature = "dialogs"))]
+        let dialog = None;
+        let mut at = self.snapshot.parent(node).filter(|_| dialog != Some(node));
         while let Some(scroller) = at {
-            at = self.snapshot.parent(scroller);
-            // An open dialog is painted over the page that holds it, which must stay.
-            #[cfg(feature = "dialogs")]
-            {
-                let id = self.companion.node(scroller).and_then(|m| m.id.as_ref());
-                at = at.filter(|_| id.is_none_or(|id| !self.companion.open_modals.contains(id)));
-            }
+            at = (self.snapshot.parent(scroller)).filter(|_| dialog != Some(scroller));
             let Some((clip, most)) = self.port(scroller) else {
                 continue;
             };
