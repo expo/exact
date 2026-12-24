@@ -391,6 +391,10 @@ let titles: @convention(c) (
         hooks.images = true;
         hooks.select_image_readers(&plan, false);
         assert!(hooks.image_cache_only);
+        hooks.row_raster = true;
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert!(links.contains("func rowRasterNeedsImageView("));
     }
 
     #[test]

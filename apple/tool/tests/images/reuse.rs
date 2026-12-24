@@ -183,13 +183,15 @@ pub(super) fn check(device: &mut Simulator, out: &Path) -> Result<()> {
             let counts = server.counts.lock().unwrap();
             for (path, expected) in [
                 ("fresh", 0),
-                ("stale", 0),
+                ("stale", 1),
                 ("validate", 0),
                 ("corrupt", 0),
                 ("missing", 1),
             ] {
                 let key = format!("{prefix}/offline/{path}");
-                assert_eq!(counts.get(&key).copied().unwrap_or(0), expected, "{key}");
+                let requests = counts.get(&key).copied().unwrap_or(0);
+                eprintln!("{key} requests={requests}");
+                assert_eq!(requests, expected, "{key}");
             }
             assert_eq!(counts[&format!("{prefix}/corrupt")], 2);
             assert_eq!(counts[&format!("{prefix}/abort")], 3);

@@ -672,7 +672,16 @@ extension MacImageLoader {
     ) { _ in fatalError("Recycled row received a cache miss") }
     view.resetForRecycle(newId: 3)
     precondition(!hasPendingLoads)
+    var failures = 0
+    for _ in 0..<2 {
+      loadRemote(absent, kind: 3, pixels: size, fit: 2) { result in
+        guard case .failure = result else { fatalError("Expected a cache miss") }
+        failures += 1
+      }
+    }
+    let failed = flights.values.first!
     show(absent, 3, hit: false)
+    precondition(failures == 2 && failed.waiters.isEmpty, "A failed flight retained its waiters")
     expectNoNetwork()
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [CardResponse.self]

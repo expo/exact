@@ -356,11 +356,11 @@ final class ImageLoader {
     }
     assetFlights[key] = AssetFlight(jobId: ticket, waiters: [ticket: waiter])
     let inSession = delivered?.contains(url as NSURL) == true
-    let finish: (Result<LoadedImage, Error>) -> Void = { [weak self] result in
+    let finish: (Result<LoadedImage, Error>, Bool) -> Void = { [weak self] result, fresh in
       guard let self, self.assetFlights[key]?.jobId == ticket,
         let entry = self.assetFlights.removeValue(forKey: key)
       else { return }
-      if case .success(let loaded) = result, self.lookupDecoded(key) == nil {
+      if fresh, case .success(let loaded) = result, self.lookupDecoded(key) == nil {
         self.remember(loaded, key)
         if (self.delivered?.count ?? 0) < 1024 { self.rememberDelivery(url) }
       }
@@ -368,21 +368,23 @@ final class ImageLoader {
     }
     diskCache.lookupAsync(url) { [weak self] disk in
       guard let self else { return }
-      let hit = disk.flatMap { entry -> Data? in
+      // Stale pixels may satisfy this read. Promoting them would suppress ordinary revalidation.
+      let hit = disk.flatMap { entry -> (data: Data, fresh: Bool)? in
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         switch self.diskCache.freshness(entry.meta, nowWallMs: now, inSessionDelivered: inSession) {
-        case .fresh, .staleWhileRevalidate: return entry.data
+        case .fresh: return (entry.data, true)
+        case .staleWhileRevalidate: return (entry.data, false)
         case .revalidate, .expired: return nil
         }
       }
       DispatchQueue.main.async {
         guard let flight = self.assetFlights[key], flight.jobId == ticket else { return }
-        guard let hit else { return finish(.failure(URLError(.resourceUnavailable))) }
+        guard let hit else { return finish(.failure(URLError(.resourceUnavailable)), false) }
         self.scheduler.enqueue(id: ticket, priority: flight.priority ?? priority) {
           let result = Result {
-            try ImageDiskCache.decodeRemote(hit, pixels: pixels, fit: fit, scale: scale)
+            try ImageDiskCache.decodeRemote(hit.data, pixels: pixels, fit: fit, scale: scale)
           }
-          DispatchQueue.main.async { finish(result) }
+          DispatchQueue.main.async { finish(result, hit.fresh) }
         }
       }
     }

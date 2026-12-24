@@ -495,7 +495,11 @@ final class MacImageLoader {
     DispatchQueue.main.async {
       guard self.flights[request] === flight else { return }
       self.flights.removeValue(forKey: request)
-      for waiter in flight.waiters.values { waiter.done(.failure(error)) }
+      let waiters = flight.lock.withLock {
+        defer { flight.waiters.removeAll() }
+        return flight.waiters.values
+      }
+      for waiter in waiters { waiter.done(.failure(error)) }
     }
   }
 
@@ -675,7 +679,11 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     super.viewDidEndLiveResize()
     loadRaster()
   }
-  deinit { if let (url, ticket) = interest { loader?.cancel(url, ticket, kind: kind) } }
+  deinit {
+    guard let loader, let (url, ticket) = interest else { return }
+    let cancel = { [kind] in loader.cancel(url, ticket, kind: kind) }
+    if Thread.isMainThread { cancel() } else { DispatchQueue.main.async(execute: cancel) }
+  }
   // Non-interactive images pass clicks through to enclosing buttons (`apps/shop`, `apps/apple-images`).
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   private func remountEdges() {

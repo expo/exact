@@ -788,7 +788,15 @@ struct ImageLoadMain {
     host.imageLoader.diskCache.store(cached, response: response, data: sample)
     host.views[18] = SceneImageView()
     snap.nodes[18] = ExactSceneNode(node: 18, generation: 1)
-    for (url, event) in [(cached, SceneNativeEvent.load), (cached.appendingPathComponent("miss"), .imageerror)] {
+    for (url, event) in [
+      (cached, SceneNativeEvent.load), (cached, .imageerror),
+      (cached.appendingPathComponent("miss"), .imageerror),
+    ] {
+      if url == cached && event == .imageerror {
+        host.imageLoader.diskCache.remove(cached)
+        check(host.imageLoader.diskCache.lookup(cached) == nil, "disk eviction failed")
+        snap.nodes[18]!.frame.size = CGSize(width: 80, height: 80)
+      }
       snap.setSource(18, kind: 3, source: url.absoluteString)
       let before = host.eventLog.count
       host.imageFace(18)
@@ -796,7 +804,11 @@ struct ImageLoadMain {
       while host.eventLog.count == before && Date() < limit {
         _ = RunLoop.main.run(mode: .default, before: limit)
       }
-      check(host.eventLog.last?.0 == 18 && host.eventLog.last?.3 == event, "wrong cache-only event")
+      check(
+        host.eventLog.count == before + 1 && host.eventLog.last?.0 == 18
+          && host.eventLog.last?.3 == event, "wrong cache-only event after resize or source change")
+      check(((host.views[18] as? SceneImageView)?.image != nil) == (event == .load),
+        "cache-only miss kept a thumbnail")
     }
 
     // A queued failure cannot follow the slot to a replacement view.
@@ -1029,9 +1041,18 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
     let stubs_path = tmp.path().join("Stubs.swift");
     let unused = exact_apple_tool::build::image_loader_swift(false, false);
     let raster = include_str!("../../row-raster/RowRasterImages.swift");
+    // Keep the scroll callback reachable when the product only uses ordinary images.
+    let scroll = r#"
+@_cdecl("scrollBundledImage")
+func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
+  let loader = Unmanaged<ImageLoader>.fromOpaque(raw).takeUnretainedValue()
+  let asset = Unmanaged<NSString>.fromOpaque(key).takeUnretainedValue()
+  loader.updateRemotePriorityForRaster(asset, UUID(), to: .visible)
+}
+"#;
     fs::write(
         &stubs_path,
-        format!("{COMMON_STUBS_SWIFT}\n{unused}\n{raster}"),
+        format!("{COMMON_STUBS_SWIFT}\n{unused}\n{raster}\n{scroll}"),
     )
     .unwrap();
 
@@ -1085,6 +1106,7 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
         String::from_utf8_lossy(&nm_all.stdout)
     );
     for forbidden in [
+        "updateAssetPriority",
         "loadCachedRemote",
         "ImageLoadHost",
         "notifyImageLoadedHook",

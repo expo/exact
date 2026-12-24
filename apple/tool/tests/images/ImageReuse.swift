@@ -212,7 +212,10 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
         headerFields: ["Cache-Control": policy, "ETag": "card"])
       reader.diskCache.store(url, response: response, data: png)
       try await show(path, hit: hit)
-      if hit {
+      if path == "/stale" {
+        precondition(reader.delivered?.contains(url as NSURL) != true)
+      }
+      if path == "/fresh" {
         guard reader.delivered?.contains(url as NSURL) == true else {
           throw URLError(.resourceUnavailable)
         }
@@ -252,7 +255,7 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
       precondition(queue.scheduler.pendingPriority(first) == .visible)
       queue.cancelAsset(key, second)
       precondition(queue.scheduler.pendingPriority(first) == .lookahead)
-      queue.updateRemotePriorityForRaster(key, first, to: .visible)
+      queue.updateAssetPriority(key, first, to: .visible)
       precondition(queue.scheduler.pendingPriority(first) == .visible)
       queue.cancelAsset(key, first)
       precondition(queue.scheduler.pendingPriority(first) == nil)
@@ -262,6 +265,9 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
       reader.session.getAllTasks { reply.resume(returning: $0) }
     }
     guard tasks.isEmpty, reader.flights.isEmpty else { throw URLError(.badServerResponse) }
+    try awaitRequests(base + "/stale", count: 0)
+    try await show("/stale", kind: 0, hit: true)
+    try awaitRequests(base + "/stale", count: 1)
     try await show("/missing", kind: 0, hit: true)
     let fetched = photo.image
     try await show("/missing", hit: true)
@@ -271,7 +277,7 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
       var returned = false
       let pixels = CGSize(width: 40 * scale, height: 20 * scale)
       let ticket = reader.loadRemoteForRaster(
-        URL(string: base + "/missing")!, pixels: pixels, fit: 2, scale: scale, kind: 3
+        URL(string: base + "/missing")!, pixels: pixels, fit: 2, scale: scale
       ) { result in reply.resume(returning: returned && (try? result.get())?.image === fetched) }
       precondition(ticket == nil)
       returned = true

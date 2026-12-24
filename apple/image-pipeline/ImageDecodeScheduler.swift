@@ -624,17 +624,12 @@ extension ImageLoader {
 
   func loadRemoteForRaster(
     _ url: URL, pixels: CGSize, fit: UInt32, scale: CGFloat, priority: ImagePriority = .visible,
-    kind: UInt32 = 0,
     done: @escaping (Result<LoadedImage, Error>) -> Void
   ) -> (NSString, UUID)? {
     dispatchPrecondition(condition: .onQueue(.main))
     if let cached = lookupDecoded(remoteCacheKey(url, pixels, fit, scale)) {
       DispatchQueue.main.async { done(.success(cached)) }
       return nil
-    }
-    if cacheOnlyImage(kind) {
-      return loadCachedRemote(
-        url, pixels: pixels, fit: fit, scale: scale, priority: priority, done: done)
     }
     let ticket = load(url, pixels: pixels, fit: fit, scale: scale, priority: priority, done: done)
     return ("url:\(url.absoluteString)" as NSString, ticket)
@@ -649,11 +644,7 @@ extension ImageLoader {
 
   func updateRemotePriorityForRaster(_ key: NSString, _ ticket: UUID, to priority: ImagePriority) {
     dispatchPrecondition(condition: .onQueue(.main))
-    if let url = rasterURL(key) {
-      updatePriority(url, ticket, to: priority)
-    } else {
-      updateAssetPriority(key, ticket, to: priority)
-    }
+    if let url = rasterURL(key) { updatePriority(url, ticket, to: priority) }
   }
 
   private func rasterURL(_ key: NSString) -> URL? {
