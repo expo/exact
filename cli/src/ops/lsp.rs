@@ -341,16 +341,34 @@ impl Server {
         Some(())
     }
 
-    fn uri(&self, file: &Path) -> String {
+    fn uri(&self, file: &Path) -> Option<String> {
         if let Some(doc) = self.docs.get(file) {
-            return doc.uri.clone();
+            return Some(doc.uri.clone());
         }
         let shown = self.aliases.iter().find_map(|(real, shown)| {
             let path = shown.join(file.strip_prefix(real).ok()?);
             (canonical(&path)? == file).then_some(path)
         });
-        let shown = shown.as_deref().unwrap_or(file);
-        Url::from_file_path(shown).unwrap().into()
+        shown
+            .and_then(|path| Url::from_file_path(path).ok())
+            .or_else(|| Url::from_file_path(file).ok())
+            .map(Into::into)
+    }
+
+    /// Module declarations use app-relative paths. The CLI can also shorten
+    /// a source path relative to the directory that launched the editor.
+    fn reported_file(&self, root: &Path, cwd: &Path, name: &str) -> Option<PathBuf> {
+        if name.is_empty() || name.starts_with("exact:") {
+            return None;
+        }
+        let path = root.parent()?.join(name);
+        let file = if path.is_file() || self.docs.contains_key(&path) || !cwd.is_absolute() {
+            path
+        } else {
+            cwd.join(name)
+        };
+        let file = canonical(&file)?;
+        self.uri(&file).map(|_| file)
     }
 
     fn text(&self, file: &Path) -> Option<Arc<str>> {
@@ -424,9 +442,8 @@ impl Server {
                 let mut file = root.to_owned();
                 let mut range = self.range("", 0, 0);
                 if let Some(r) = &d.range {
-                    if !r.file.starts_with("exact:") {
-                        file = request.cwd.join(&r.file);
-                        file = canonical(&file).unwrap_or(file);
+                    if let Some(path) = self.reported_file(root, &request.cwd, &r.file) {
+                        file = path;
                         range = self.range(&self.text(&file).unwrap_or_default(), r.start, r.end);
                     }
                 }
@@ -459,7 +476,8 @@ impl Server {
             }
         }
         for (file, diagnostics) in files {
-            let mut params = json!({"uri":self.uri(&file),"diagnostics":diagnostics});
+            let Some(uri) = self.uri(&file) else { continue };
+            let mut params = json!({"uri":uri,"diagnostics":diagnostics});
             if let Some(doc) = self.docs.get(&file) {
                 params["version"] = json!(doc.version);
             }

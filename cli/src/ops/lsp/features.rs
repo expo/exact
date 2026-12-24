@@ -49,7 +49,7 @@ impl Server {
                 .iter()
                 .map(|r| json!({"range":self.range(&text,r.start,r.end),"newText":r.text}))
                 .collect();
-            changes.insert(self.uri(&file), edits);
+            changes.insert(self.uri(&file)?, edits);
         }
         Some(json!({"title":fix.title,"kind":"quickfix","edit":{"changes":changes}}))
     }
@@ -115,7 +115,7 @@ impl Server {
                 .map(source)
                 .or_else(|| self.text(&s.file))?;
             let (start, end) = s.offsets(&text)?;
-            Some(json!({"uri":self.uri(&s.file),"range":self.range(&text,start,end)}))
+            Some(json!({"uri":self.uri(&s.file)?,"range":self.range(&text,start,end)}))
         };
         if method == "textDocument/documentSymbol" {
             let mut list = Vec::new();
@@ -146,7 +146,7 @@ impl Server {
             .iter()
             .position(hit)
             .or_else(|| symbols.references.iter().find(|s| hit(s))?.to)?;
-        let def = &symbols.definitions[index];
+        let def = symbols.definitions.get(index)?;
         if method == "textDocument/definition" {
             return location(def);
         }
@@ -186,7 +186,7 @@ impl Server {
                 }
                 let range = self.range(&text, start, end);
                 changes
-                    .entry(self.uri(path))
+                    .entry(self.uri(path)?)
                     .or_default()
                     .push(json!({"range":range,"newText":new}));
                 text.replace_range(start..end, new);

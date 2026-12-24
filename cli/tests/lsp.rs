@@ -129,6 +129,44 @@ fn opening_and_closing_an_unsaved_app_moves_the_open_member() {
     editor.finish();
 }
 
+#[test]
+fn relative_module_diagnostics_use_the_app_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let module = dir.path().join("modules/probe");
+    std::fs::create_dir_all(module.join("ios")).unwrap();
+    std::fs::write(module.join("ios/Probe.swift"), "").unwrap();
+    let declaration = module.join("module.contract");
+    std::fs::write(&declaration, "module:\n  requires notifications.push\n  view probe-view:\n    prop title: string = \"APNs\"\n").unwrap();
+    std::fs::write(
+        dir.path().join("app.json"),
+        json!({
+            "name":"Probe", "app":{"name":"Probe","id":"com.example.probe"},
+            "packages":["local/probe"], "grants":["notifications.push"]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let app = uri(&dir.path().join("app.contract"));
+    let mut editor = Editor::start(json!({"hosts":["ios"]}), json!([]));
+    editor.edit(&app, 1, "use probe-view from \"local/probe\"\ncomponent App:\n  view:\n    probe-view(width=350, height=140)\n");
+    assert_eq!(editor.diagnostics(&app)["diagnostics"], json!([]));
+    let refusal = editor.diagnostics(&uri(&declaration));
+    assert_eq!(
+        refusal["diagnostics"][0]["range"]["start"],
+        json!({"line":1,"character":2})
+    );
+    let symbols = editor.request(
+        "textDocument/documentSymbol",
+        json!({"textDocument":{"uri":app}}),
+    );
+    assert!(symbols
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s["name"] == "App"));
+    editor.finish();
+}
+
 fn byte_offset(src: &str, pos: &Value) -> usize {
     src.split_inclusive('\n')
         .take(pos["line"].as_u64().unwrap() as usize)
