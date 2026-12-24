@@ -526,9 +526,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         core.table_work()
             .count(|c| c.bytes_copied += last.tables.extent().1);
         let reader = core.reader();
-        #[cfg(exact_tier2_text)]
-        self.add_text_ancestors(core, &mut updates);
-        self.add_button_parents(core, numbers, last, &mut updates);
+        self.add_parents(core, numbers, last, &mut updates);
         for (at, row) in next.rows.changes(updates).map_err(fault)? {
             let node = numbers.number(&reader, row.id).map_err(fault)?;
             let children = core::mem::take(&mut tables.items[at].children);
@@ -572,10 +570,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         navigation: bool,
         #[cfg(exact_native)] (scene, pushed): (&exact_scene::Snapshot, &BTreeSet<u64>),
     ) -> Result<Option<Staged>, String> {
-        #[cfg(all(exact_native, exact_tier2_text))]
-        self.add_text_ancestors(core, updates);
         #[cfg(exact_native)]
-        self.add_button_parents(core, numbers, last, updates);
+        self.add_parents(core, numbers, last, updates);
         #[cfg(exact_native)]
         if !self.keeps_bars(core, numbers, last, updates, pushed, scene) {
             return Ok(None);
@@ -1061,6 +1057,12 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             _ => crate::carried::separator_role(kind, row, core),
         };
+        #[cfg(exact_canvas_images)]
+        let loading = if kind == Kind::Image {
+            crate::carried::ImageLoading::read(carried_ref)
+        } else {
+            Default::default()
+        };
         // Carried columns put focus and disabled flags on the node and accessibility state on its row.
         let (flags, mut state) = match (carried_ref.is_some(), self.columns) {
             (true, Some(columns)) => {
@@ -1074,7 +1076,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     flags |= f::AUTOFOCUS;
                 }
                 #[cfg(exact_canvas_images)]
-                if kind == Kind::Image && crate::carried::image_is_lazy(&row.properties) {
+                if loading == crate::carried::ImageLoading::Lazy {
                     flags |= f::IMAGELAZY;
                 }
                 (flags, (columns.state)(&row.properties))
@@ -1189,7 +1191,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
                 insert(
                     sides,
-                    exact_scene::ImageSource::new(node, image.kind),
+                    exact_scene::ImageSource::new(node, loading.kind(image.kind)),
                     image.source,
                 );
                 let fit = paint.as_ref().map_or(0, |p| p.object_fit);
