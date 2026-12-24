@@ -454,6 +454,7 @@ grow = [
   [1, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
   [70, "A shared web component hands its handler's event to the action its caller gave it, so the action can cancel the event."],
   [133, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
+  [4, "The web publisher leaves the position of a dialog to the browser, also under a progressive blur."],
   [3, "Load the location adapter and let its permission prompt wait outside the module call queue."],
 ]
 
@@ -1632,6 +1633,8 @@ grow = [
   [115, "UIKit clips bordered scrollers at the padding edge without moving a mask during a bounce and keeps material-backed rows, negative margins, paging and keyboard clearance aligned."],
   [11, "Apps keep a retiring sheet visible during page transfers and receive one dismissal for the original visit even when UIKit retries or a dialog reopens."],
   [33, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
+  [8, "A hidden run inside a paragraph is neither measured, drawn nor spoken on any native host."],
+  [11, "Publish a macOS line's baseline where its glyphs stand. A label on one line published the fraction that its fonts report: 16.29 points for 14-point text in a 22-point line, and 15.47 for 16-point text with no line height."],
   [10, "Link the location provider and name it when an iOS app cannot host a standard provider."],
 ]
 
@@ -4706,6 +4709,7 @@ grow = [
   [62, "A dialog opened by an action gives the focus back to its button, focus stays inside an open dialog, and blur leaves any control."],
   [210, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
   [65, "Scroll bars, keys and the wheel move the scroller on top and rest on the next snap position when the scroller holds all of them, and a button's symbol stands where the page puts it."],
+  [3, "A hidden run inside a paragraph is neither measured, drawn nor spoken on any native host."],
 ]
 
 [[piece]]
@@ -5211,6 +5215,8 @@ grow = [
   [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
   [67, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
   [70, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
+  [2, "A hidden run inside a paragraph is neither measured, drawn nor spoken on any native host."],
+  [28, "Publish a macOS line's baseline where its glyphs stand. A label on one line published the fraction that its fonts report: 16.29 points for 14-point text in a 22-point line, and 15.47 for 16-point text with no line height."],
 ]
 
 [[piece]]
