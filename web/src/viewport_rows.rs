@@ -398,7 +398,8 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         runtime.after("do{changed=false;", "for(const i of platformRows){const row=resources[i],before=row.enabled;platformGate(row,forced.has(i));if(row.enabled!==before)changed=true;}",
         )?;
     }
-    let initialize = crate::viewport_list::adoption(plan).initialize;
+    let initialize =
+        !plan.facts.route_blur.get() && crate::viewport_list::adoption(plan).initialize;
     if initialize {
         runtime.push_str("let awaitingSample=true;");
         runtime.after("commitView();", "awaitingSample=false;")?;
@@ -571,12 +572,16 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     } else {
         "commitView();"
     };
-    // A refused first turn may repaint the published rows, but must leave
-    // their local state uninitialized for the next accepted sample.
-    let retry = pick(initialize, "if(awaitingSample)putBack(saved);");
+    // Install handlers on a refused first paint without committing its
+    // component scopes or initializing locals in the restored snapshot.
+    let mut rollback = format!("prepared=view();{repaint}");
+    if initialize {
+        rollback =
+            format!("if(awaitingSample){{patch(r,prepared=publishedView());}}else{{{rollback}}}");
+    }
     runtime.patch(
         "putBack(saved);forced.clear();",
-        &format!("putBack(saved);prepared=view();{repaint}{retry}forced.clear();"),
+        &format!("putBack(saved);{rollback}forced.clear();"),
     )?;
     Ok(runtime)
 }

@@ -1082,6 +1082,14 @@ component App:
     let plan = Plan::decode(&plan.encode()).unwrap();
     assert_eq!(plan.page_platform(), Some(std::env::consts::OS));
     assert_eq!(DYNAMIC.admit(&plan).unwrap().used["table.page_targets"], 1);
+    let mut foreign = contract::compile(source).unwrap();
+    let target = if cfg!(target_os = "android") {
+        "ios"
+    } else {
+        "android"
+    };
+    foreign.bind_page_target(target).unwrap();
+    assert_eq!(DYNAMIC.admit(&foreign).is_err(), cfg!(exact_core_product));
     let links = Links {
         data: Some(SOURCES),
         ..DYNAMIC

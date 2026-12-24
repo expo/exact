@@ -11,7 +11,7 @@ type Checked<T> = Result<T, String>;
 #[derive(Clone, Default)]
 pub(crate) struct Adoption {
     pub platform: bool,
-    pub persisted: bool,
+    pub defaults: BTreeSet<u32>,
     pub current: BTreeSet<u32>,
     pub pending: BTreeSet<u32>,
     pub initialize: bool,
@@ -31,7 +31,9 @@ pub(crate) fn adoption<'a>(plan: &'a Plan) -> &'a Adoption {
         let sampled =
             |id: u32| crate::resource::sources::platform(plan, &plan.resources[id as usize]);
         view_inputs(plan, placement(plan), true, |op, id| match op {
-            Opcode::LoadSlot => a.persisted |= plan.slots[id as usize].persist,
+            Opcode::LoadSlot if plan.slots[id as usize].persist => {
+                a.defaults.insert(id);
+            }
             Opcode::CurrentResource if pages => {
                 a.current.insert(id);
             }
@@ -41,6 +43,19 @@ pub(crate) fn adoption<'a>(plan: &'a Plan) -> &'a Adoption {
             op if pages && reads_resource(op) => a.platform |= sampled(id),
             _ => {}
         });
+        // Root initializers read earlier slots. Recompute only those that
+        // would otherwise retain a value restored from storage.
+        if !a.defaults.is_empty() {
+            for &id in crate::resource::slots(plan) {
+                let slot = &plan.slots[id as usize];
+                if slot.owner.is_none()
+                    && !crate::resource::sources::delayed(plan, slot)
+                    && !crate::derive::dependencies(plan, slot.init).is_disjoint(&a.defaults)
+                {
+                    a.defaults.insert(id);
+                }
+            }
+        }
         if pages {
             let mut init = Vec::new();
             for slot in &plan.slots {
@@ -90,49 +105,54 @@ impl Adoption {
         capture: Option<&crate::routes::InstanceSlots>,
     ) -> Checked<()> {
         if defer {
-            js.push_str("let adopted=false;");
-            js.after(
-                "function commitView(){",
-                "if(!adopted){adopt(r,prepared);adopted=true;}",
-            )?;
+            js.push_str("let adopted=false;function adoptOnce(rows){if(!adopted){adopt(r,rows);adopted=true;}}");
+            js.after("function commitView(){", "adoptOnce(prepared);")?;
             js.push_if(
                 plan.facts.development,
-                "if(globalThis.exactSessionCold){adopt(r,view());adopted=true;}",
+                "if(globalThis.exactSessionCold)adoptOnce(view());",
             );
-            return Ok(());
         }
-        // An early read uses its published argument until a queued write replaces it.
-        js.push_if(capture.is_some(), "let publishedLocals,captured;");
+        // Only a committed early write supersedes its published argument.
+        js.push_if(
+            capture.is_some(),
+            "let publishedLocals,replaying,undoLocal;",
+        );
         if capture.is_some_and(|slots| slots.ordinary) {
             head.patch("routeLocal(slot,key)", "routeLocal(slot,key,false)")?;
             head.before(
                 "if(!routeLocals.has(identity))routeLocals.set(identity,",
                 concat!(
-                    "if(captured?.has(identity)){",
-                    "if(init===undefined)return captured.get(identity);",
-                    "if(init===false)captured.delete(identity);}"
+                    "if(undoLocal&&publishedLocals.has(identity)){const old=publishedLocals.get(identity);",
+                    "if(init===undefined)return old;",
+                    "if(init===false){undoLocal.push(()=>publishedLocals.set(identity,old));publishedLocals.delete(identity);}}"
                 ),
             )?;
         }
         js.push_str("function publishedView(){const saved=snapshot();");
         js.push_str(init);
         js.push_str("const rows=view();");
-        js.push_if(capture.is_some(), "publishedLocals=routeLocals;");
+        js.push_if(
+            capture.is_some(),
+            "if(publishedLocals===undefined){publishedLocals=routeLocals;",
+        );
         if capture.is_some_and(|slots| slots.keeps()) {
             // Visit ids are numbers. Ordinary local keys are strings.
             js.push_str("for(const id in keptRows)publishedLocals.set(+id,keptRows[id].slice());");
             head.before(
                 "if(!writing){",
                 concat!(
-                    "if(captured?.has(id)){const old=captured.get(id);",
-                    "if(writing)delete old[position];",
-                    "else if(init===undefined&&position in old)return old[position];}"
+                    "if(undoLocal&&publishedLocals.has(id)){const old=publishedLocals.get(id);",
+                    "if(position in old){const prior=old[position];",
+                    "if(writing){undoLocal.push(()=>old[position]=prior);delete old[position];}",
+                    "else if(init===undefined)return prior;}}"
                 ),
             )?;
         }
+        js.push_if(capture.is_some(), "}");
         js.push_str("putBack(saved);");
         js.push_if(enabled(plan), "viewportRegions.clear();");
         js.push_if(plan.facts.cache_journal.get(),"bindingCache.clear();regionCache.clear();if(typeof deriveCache!=='undefined')deriveCache.clear();");
+        js.push_if(defer, "adoptOnce(rows);");
         js.push_str("return rows;}");
         Ok(())
     }
@@ -264,7 +284,11 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
         RUNTIME.to_owned()
     };
     let cold = adoption(plan);
-    if cold.platform || cold.persisted || !cold.current.is_empty() || !cold.pending.is_empty() {
+    if cold.platform
+        || !cold.defaults.is_empty()
+        || !cold.current.is_empty()
+        || !cold.pending.is_empty()
+    {
         // A newly marked range can already have siblings on both sides.
         // Find its physical ends before placing the rows in live key order.
         runtime.patch("const first=slots.values().next().value,last=Array.from(slots.values()).at(-1);",concat!(
@@ -507,7 +531,7 @@ function adopt(parent,rows){
 "#;
 
 pub(crate) fn adopt_rows(plan: &Plan, development: bool, startup: bool) -> &'static str {
-    if startup || !enabled(plan) && adoption(plan).persisted {
+    if startup || !enabled(plan) && !adoption(plan).defaults.is_empty() {
         if development {
             "const children=parent===r?Array.from(parent.children).filter(n=>n.dataset.k!==undefined):parent.children;if(children.length!==rows.length){hostAdoptionAgrees=false;return;}rows.forEach((row,i)=>{const node=children[i];"
         } else {

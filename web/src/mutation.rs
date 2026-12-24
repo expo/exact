@@ -335,7 +335,7 @@ pub(crate) fn script(
     for (i, id) in reached.iter().enumerate() {
         census.record(format!("slot {id}"), "script");
         let init = crate::resource::sources::initial(plan, *id, census);
-        if adoption_inputs.persisted && !persisted_slots.is_empty() {
+        if !persisted_slots.is_empty() && adoption_inputs.defaults.contains(id) {
             write!(published, "s{i}={init};").unwrap();
         }
         let init = crate::web_persist::wrap_init(&persisted_slots, i, init);
@@ -680,7 +680,11 @@ pub(crate) fn script(
     if locals {
         runtime.patch(
             "/*mode.body*/",
-            "captured=publishedLocals;try{/*mode.body*/}finally{captured=null;}",
+            "if(replaying)undoLocal=saved.early=[];try{/*mode.body*/}finally{undoLocal=null;}",
+        )?;
+        runtime.after(
+            "function putBack(saved){",
+            "if(saved.early)for(const undo of saved.early)undo();",
         )?;
     }
     let window_pins = census.mode_children && crate::window_mode::managed_pins(plan);
@@ -1368,7 +1372,7 @@ pub(crate) fn script(
                 "mountedReferences([]);",
             );
             js.push_if(plan.facts.worlds.enabled(), "worldStart();");
-            controls.boot_turn(&mut js, development, platform, page.cold.actions());
+            controls.boot_turn(&mut js, development, platform, page.cold.actions(), locals);
             js.push_if(locals, "publishedLocals=null;");
             if cooperative {
                 // The route loader owns both pauses and keeps capturing presses

@@ -2,7 +2,7 @@ import {afterAll, beforeAll, expect, test} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {observedBrowser} from './observed-browser.mjs';
-import {publications, site} from './sites.mjs';
+import {activationScript, publications, site} from './sites.mjs';
 
 const pages = {
   branch: `type Page = { onLine: bool }
@@ -136,7 +136,7 @@ component App:
 `,
   persist: `component App:
   state ready = false persist
-  state draft = ""
+  state draft = "unrelated draft"
   view:
     column:
       for i in (ready ? [2,1] : [1,2]) key=i:
@@ -190,6 +190,25 @@ component App:
 
 component Choice:${pages.choice.split("component Choice:")[1]}`;
 
+for (const [kind, page] of Object.entries({localWrite: pages.keptChoice, visitWrite: pages.routed})) {
+  pages[kind] = page.replace('  view:\n    button initial press=pick(initial)', `  derive value = 10 / (initial == "blue!" ? 0 : 1)
+  action change:
+    initial = initial + "!"
+  view:
+    column:
+      button "Send" press=pick(initial)
+      button "Change" press=change
+      text initial
+      text \`\${value}\``);
+}
+pages.retryLocals = pages.resizeRetry.replace('      Badge(ready=page.navigationType != "")\n', '')
+  .replace('      for i', '      text (page.navigationType == "" ? "Waiting" : "Applied")\n      for i')
+  .replace('        input', '        Badge(ready=page.navigationType != "")\n        input');
+pages.blurRetry = pages.routed.split('type Page')[0] + pages.resizeRetry
+  .replace('  derive value', '  state draft = ""\n  action clear:\n    draft = ""\n  derive value')
+  .replace('    column:', '    main navigationKey=`${top(nav).id}`:')
+  .replace('input aria-label', 'input blur=clear aria-label');
+
 let browser, published;
 beforeAll(async () => {
   published = publications(pages);
@@ -206,10 +225,14 @@ for (const mode of ['release', 'development']) {
     const server = site(dir, 'script');
     const page = await browser.newPage();
     try {
-      if (kind === 'viewport' || kind === 'resizeRetry') await page.setViewportSize({width:1280, height:800});
+      const retry = ['resizeRetry', 'retryLocals', 'blurRetry'].includes(kind);
+      const writeCase = ['localWrite', 'visitWrite'].includes(kind);
+      if (kind === 'viewport' || retry) await page.setViewportSize({width:1280, height:800});
       const loaded = page.goto(server.url);
       await page.waitForSelector('input, button');
-      if (kind === 'early') {
+      if (writeCase) {
+        for (const name of ['Send', 'Change', 'Send']) await page.getByRole('button', {name}).click();
+      } else if (kind === 'early') {
         for (const edit of ['A', 'B']) {
           await page.getByLabel('Draft').fill(edit);
           await page.getByRole('button').click();
@@ -237,6 +260,17 @@ for (const mode of ['release', 'development']) {
       server.release();
       await loaded;
       const text = () => page.innerText('body');
+      if (kind === 'persist') {
+        const html = readFileSync(join(dir, 'index.html'), 'utf8');
+        const {bodyStart, end} = activationScript(html);
+        expect(html.slice(bodyStart, end).match(/unrelated draft/g)).toHaveLength(1);
+      }
+      if (writeCase) {
+        const picked = () => page.getByText(/^blue/).innerText();
+        expect(await picked()).toBe('blueblue');
+        await page.getByRole('button', {name:'Send'}).click();
+        return expect(await picked()).toBe('bluebluegreen');
+      }
       if (kind === 'early') return expect(await text()).toBe('Ready\nYes\nB/2/AB');
       if (kind === 'choice') {
         expect(await page.locator('button').count()).toBe(0);
@@ -261,19 +295,21 @@ for (const mode of ['release', 'development']) {
         await page.getByRole('button', {name:'Add'}).evaluate(node => node.click());
         expect(await text()).toBe('1\nAdd');
       }
-      if (kind === 'unrelated') {
-        expect(await text()).toBe('Loaded\nYes\nYes');
+      if (kind === 'unrelated') expect(await text()).toBe('Loaded\nYes\nYes');
+      if (kind === 'unrelated' || kind === 'blurRetry') {
         expect(readFileSync(join(dir, 'index.html'), 'utf8').includes('awaitingSample')).toBe(false);
       }
-      if (kind === 'resizeRetry') {
-        expect(await text()).toBe('10\nNo');
+      if (retry) {
+        const locals = kind === 'retryLocals';
+        expect(await text()).toBe(locals ? '10\nWaiting\nNo\nNo' : '10\nNo');
         await page.evaluate(() => {
           window.writes = 0;
           window.stamps = new MutationObserver(records => writes += records.length);
           stamps.observe(selected, {attributes:true, attributeFilter:['data-k']});
         });
         await page.setViewportSize({width:600, height:800});
-        await page.getByText('Yes', {exact:true}).waitFor();
+        await page.getByText(locals ? 'Applied' : 'Yes', {exact:true}).waitFor();
+        if (locals) expect(await text()).toBe('10\nApplied\nYes\nYes');
         expect(await page.evaluate(() => writes + stamps.takeRecords().length)).toBe(0);
       }
       if (kind === 'viewport') expect(await text()).toBe('Yes');

@@ -119,6 +119,24 @@ fn paginated_opcodes_negotiate_with_their_table() {
 }
 
 #[test]
+fn page_target_decoder_and_counts_follow_the_page_provider() {
+    let linked = option_env!("EXACT_ORIGIN_CODE").is_some()
+        || option_env!("EXACT_CORE_LINKS").is_none_or(|file| {
+            std::fs::read_to_string(file)
+                .unwrap()
+                .contains(".with_page()")
+        });
+    let plan = exact_plan::builder::PlanBuilder::new(12, 34)
+        .finish()
+        .unwrap();
+    assert_eq!(exact_plan::table_id::BASE_MASK & (1 << 66) != 0, linked);
+    assert_eq!(
+        plan.section_counts().contains(&("table.page_targets", 0)),
+        linked
+    );
+}
+
+#[test]
 fn sheet_sizing_keeps_its_wire_id_without_a_timer_decoder() {
     use exact_plan::{builder::PlanBuilder, table_id, Plan, PlanError, RoutePresentation};
     let mut builder = PlanBuilder::new(12, 34);
