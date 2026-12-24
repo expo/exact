@@ -125,17 +125,16 @@ impl SourceMap {
                 format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."),
             ));
         }
-        self.resolve_refusals(errors)
-    }
-
-    fn resolve_refusals(&self, errors: Vec<CompileError>) -> Result<(), Vec<CompileError>> {
-        }
         if let Some(span) = sites.interest.filter(|_| target != "macos") {
             errors.push(refusal(
                 "lower-attr-tag", span,
                 format!("`interestfor` needs hover and keyboard tooltip presentation on `{target}`. Use `aria-describedby` for help text or an explicit `showPopover` on hosts with popovers."),
             ));
         }
+        self.resolve_refusals(errors)
+    }
+
+    fn resolve_refusals(&self, errors: Vec<CompileError>) -> Result<(), Vec<CompileError>> {
         if errors.is_empty() {
             Ok(())
         } else {
