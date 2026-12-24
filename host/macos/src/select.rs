@@ -43,7 +43,7 @@ macro_rules! selection_flags {
         #[derive(Clone, Debug, Default)]
         pub struct SelectedPlan {
             pub archive_plan: CoreArchivePlan,
-            release_links: Option<Result<String, String>>,
+            release_links: Option<Result<String, crate::MacosAdmissionRefusal>>,
             pub(crate) account: Option<exact_apple_tool::build::account_origin::Account>,
             pub(crate) workspace_columns: Vec<String>,
             pub worker_font_weights: Vec<u32>,
@@ -54,6 +54,7 @@ macro_rules! selection_flags {
             pub reader_messages: Vec<usize>,
             pub reader_closes: Vec<usize>,
             pub launch: Vec<String>,
+            pub tooltip_delays: [Option<u16>; 2],
             pub(crate) world_selector: String,
             pub captured: Option<CapturedInputs>,
             $(pub $flag: bool,)*
@@ -101,6 +102,7 @@ macro_rules! selection_flags {
                     reader_closes: crate::reader::listeners($plan, Close),
                     worker_font_weights: worker_font_weights($plan),
                     launch: $config.launch.clone(),
+                    tooltip_delays: $config.tooltip_delays,
                     world_selector: exact_apple_tool::build::world_surface_selector($plan, "world"),
                     ..Self::default()
                 };
@@ -144,6 +146,7 @@ macro_rules! selection_flags {
                 add("captured_shown", self.captured.is_some_and(|c| c.shown));
                 add("store", mac_store.is_some() || mac_store_package.is_some() || !mac_store_sources.is_empty());
                 add("launch", !self.launch.is_empty());
+                add("tooltip_delays", self.archive_plan.interest && self.tooltip_delays != [None; 2]);
                 add("route_heights", !self.route_heights.is_empty());
                 add("reader", !self.reader_loads.is_empty() || !self.reader_navigations.is_empty()
                     || !self.reader_messages.is_empty() || !self.reader_closes.is_empty());
@@ -169,6 +172,7 @@ selection_flags! {
         mac_table: false,
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
         selection_events: true,
+        mac_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
         composition: false,
         field_length: false,
         mac_replacements: false,
@@ -192,9 +196,11 @@ selection_flags! {
         audio: false,
         clipboard_writer: false from exact_core_plan::clipboard_writer_required(plan),
         bar_menus: false,
+        leading_titles: false,
         shortcut_rows: false,
         button_hints: false,
         invokers: true,
+        interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),
         arrangement: false,
         hatches: false,
         key_routes: false,
@@ -205,6 +211,7 @@ selection_flags! {
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
         date_picker: true from selection::date_picker(plan, false, false),
         select_control: true from exact_core_link::plan_uses_select(plan),
+        live_options: false,
         switch_control: false,
         grouped_rows: false,
         localized: false from plan.locale.is_some(),
@@ -212,6 +219,7 @@ selection_flags! {
         bundle_version: false from exact_core_plan::host_facts::reads_bundle_version(plan),
         button_metrics: false,
         sheet_return: false,
+        modal_blur: false,
         root_settings: false from plan.root_settings_required(),
         shared_settings: false derived(base.multi_window && base.archive_plan.root_settings),
         timer_delays: true from plan.has_timer_delays(),
@@ -333,6 +341,7 @@ selection_flags! {
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
             || exact_core_link::plan_uses_glass_button(plan),
         button_face: true [hint] from exact_core_link::plan_uses_button_face(plan),
+        button_accent: true derived(base.button_face && uses_accent_button(plan)),
         box_shadow: true [hint] from exact_core_link::plan_uses_box_shadow(plan),
         gradient: true from exact_core_link::plan_uses_gradient(plan),
         text_selection: true from exact_core_plan::uses_text_selection(plan),
@@ -340,13 +349,13 @@ selection_flags! {
         inline_paragraphs: true derived(base.archive_plan.markdown_runs || selection::inline_paragraphs(plan)),
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),
+        scale_keyframes: true => "macScaleKeyframes" derived(base.fades && exact_core_link::appkit_scale_keyframes(plan)),
         transitions: true,
         layout_transitions: true,
         hover: true [input] from handles(plan, &[Hover]),
         pointer: true [input],
         wheel: true from handles(plan, &[Wheel]),
         history_swipe: true from handles(plan, &[Historyswipe]),
-        field_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
         mouse_press: true [input] => "macMouseValues" from plan.takes_mouse_record(),
         field_keys: true [input] derived(base.key_capture || handles(plan, &[Key, Focus, Blur, Focusin, Focusout])),
         editor_keys: true,
@@ -367,17 +376,24 @@ selection_flags! {
 }
 
 impl SelectedPlan {
-    pub(crate) fn core_links(&mut self, plan: &Plan, development: bool) -> Result<String, String> {
+    pub(crate) fn core_links(
+        &mut self,
+        plan: &Plan,
+        development: bool,
+    ) -> Result<String, crate::MacosAdmissionRefusal> {
         if let Some(links) = self.release_links.take() {
             return links;
         }
-        self.archive_plan.emit_links(
-            plan,
-            self.tier2,
-            self.native_hints.then_some(self.scene_admission),
-            development,
-            &mut Default::default(),
-        )
+        let mut gaps = Default::default();
+        self.archive_plan
+            .emit_links(
+                plan,
+                self.tier2,
+                self.native_hints.then_some(self.scene_admission),
+                development,
+                &mut gaps,
+            )
+            .map_err(|raw| crate::admit::link_refusal(raw, gaps))
     }
 
     pub(crate) fn mac_prefix(&self) -> &'static str {
@@ -454,6 +470,20 @@ fn has_style(plan: &Plan, id: StyleId) -> bool {
     plan.bindings.iter().any(|b| b.is_style(id))
 }
 
+fn uses_accent_button(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .filter(|b| b.is_prop(PropId::ButtonStyle))
+        .any(|b| {
+            let mut accent = false;
+            let closed = exact_core_plan::closed_words(plan, &b, |name| {
+                accent |= exact_schema::button_style(name)
+                    .is_some_and(|style| style.macos.trim_start_matches('~') == "push-accent");
+            });
+            accent || !closed
+        })
+}
+
 pub(crate) fn select_with_modules(
     plan: &Plan,
     config: &MacosAppConfig,
@@ -467,7 +497,11 @@ pub(crate) fn select_with_modules(
     let context_popover = has_prop(PropId::ContextPopover);
     use exact_plan::EventKind::*;
     s.context_menus = context_popover || handles(plan, &[Contextmenu]);
-    s.dialogs = selection::alerts(plan) || s.dialog_commands || s.toggle_events || context_popover;
+    s.dialogs = selection::alerts(plan)
+        || s.dialog_commands
+        || s.toggle_events
+        || context_popover
+        || s.archive_plan.interest;
     s.dialog_sheets = s.dialogs && selection::dialog_sheet(plan);
     s.prompt_fields = s.dialogs && s.field && selection::prompt_fields(plan);
     (s.layout_transitions, s.transitions, s.transform) = selection::appkit::motion(plan);

@@ -917,6 +917,8 @@ fn a_link_selects_inline_geometry_only_inside_the_paragraph() {
             .unwrap();
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert!(has("Paragraph.kt"));
+        assert!(has("links/LinkRole.kt"));
+        assert!(!has("LinkRoleStub.kt"));
         for name in ["InlineControls", "VirtualHitTest"] {
             assert_eq!(has(&format!("{name}.kt")), inline, "{body}");
             assert_eq!(has(&format!("{name}Stub.kt")), !inline, "{body}");
@@ -968,6 +970,8 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
             .unwrap();
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         let input = body.starts_with("input ");
+        assert!(has("LinkRoleStub.kt"), "{body}");
+        assert!(!has("links/LinkRole.kt"), "{body}");
         let limited = body.contains("maxlength=");
         assert_eq!(has("FieldLength.kt"), limited);
         assert_eq!(has("FieldLengthStub.kt"), !limited);
@@ -1269,9 +1273,15 @@ fn image_sizing_can_become_automatic() {
 fn only_a_field_selects_keyboard_motion() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
-    for (body, moves) in [
-        (r#"text "Hello""#, false),
-        (r#"input value="" aria-label="Name""#, true),
+    for (body, moves, scheme) in [
+        (r#"text "Hello""#, false, false),
+        (r#"text "Hello" color-scheme="dark""#, false, false),
+        (r#"input value="" aria-label="Name""#, true, false),
+        (
+            r#"textarea aria-label="Note" color-scheme="dark""#,
+            true,
+            true,
+        ),
     ] {
         let sources = Features::for_plan(&hello_plan(dir.path(), body))
             .kotlin_sources(&root, dir.path())
@@ -1279,5 +1289,7 @@ fn only_a_field_selects_keyboard_motion() {
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("KeyboardMotionStub.kt"), !moves);
         assert_eq!(has("keyboard/KeyboardMotion.kt"), moves);
+        assert_eq!(has("FieldSchemeStub.kt"), !scheme);
+        assert_eq!(has("fields/FieldScheme.kt"), scheme);
     }
 }

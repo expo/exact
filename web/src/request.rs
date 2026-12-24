@@ -272,7 +272,8 @@ impl Server {
             insets,
             self.paired,
             None,
-        );
+        )
+        .map_err(|d| Answer::refused(d.message))?;
         let html = output::open_document(
             &self.title,
             &self.lang,
@@ -302,7 +303,7 @@ enum Policy {
 }
 
 // Resolve the guard's dependencies and the route-name branches once, at publication.
-// The request engine alone decides the guard and data-dependent branches.
+// The request engine alone decides the guard and the branches that depend on data.
 fn policy(plan: &Plan, routes: &RouteTables, sample: &str) -> Policy {
     // Launch includes the implicit root and every background tab. A redirect
     // can hold on its own guard before the engine commits a new URL.

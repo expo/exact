@@ -1,5 +1,35 @@
 use super::*;
 
+#[test]
+fn stock_materials_link_for_loaded_plans_not_per_app_hello() {
+    let app = root().join("apps/hello");
+    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    for (action, resident, linked) in [
+        (BuildAction::LinkOwn(Own::Core), false, false),
+        (BuildAction::LinkOwn(Own::DynamicCore), false, true),
+        (BuildAction::ModuleHost(&app), false, false),
+        (BuildAction::LinkOwn(Own::Core), true, true),
+    ] {
+        let own = Selected::of(&action);
+        let mut sources = vec![];
+        let hooks = swift_link::select_opt_in_hosts(
+            &plan,
+            &app,
+            false,
+            resident,
+            own.is_dynamic_core(),
+            &mut sources,
+            &own,
+        )
+        .unwrap();
+        assert_eq!(hooks.material, linked);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("glass/GlassHost.swift")),
+            linked
+        );
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn recipe(
     directory: &str,
@@ -563,5 +593,37 @@ fn field_defaults_select_a_per_app_reader_outside_the_shared_catalogue() {
         let (dedicated, archive) = selected.select_session_archive(Some(&plan), false, false, None);
         assert!(!dedicated, "Notes exercises the general session");
         assert!(archive.unwrap().field_defaults);
+    }
+}
+
+#[test]
+fn live_options_link_only_for_changing_menus_or_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    for (body, live) in [
+        ("option \"Calm\"", false),
+        ("for m in [\"Calm\"] key=m:\n        option m", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    select aria-label=\"Mood\":\n      {body}\n"
+        ))
+        .unwrap();
+        let args = native_archive_args(&plan, true);
+        assert_eq!(args.iter().any(|a| a.contains("exact_live_options")), live);
+        for (resident, dynamic) in [(false, false), (true, false), (false, true)] {
+            let hooks = swift_link::select_opt_in_hosts(
+                &plan,
+                dir.path(),
+                false,
+                resident,
+                dynamic,
+                &mut Vec::new(),
+                &Selected::default(),
+            )
+            .unwrap();
+            let mut swift = String::new();
+            hooks.emit(&mut swift);
+            let expected = live || resident || dynamic;
+            assert!(swift.contains(&format!("linksLiveOptions() -> Bool {{ {expected} }}")));
+        }
     }
 }

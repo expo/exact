@@ -4,7 +4,7 @@ pub(crate) mod events;
 use crate::control_emission::choose;
 use crate::diagnostic::reject_if;
 use crate::events::Template;
-use crate::lowering::{lower, parameters, Expr, Stage};
+use crate::lowering::{live, lower, Expr, Stage};
 use crate::plan::Plan;
 use crate::projection::props::{disposition, Disposition};
 use exact_kernel_style::{NodeType, PropId, PropList};
@@ -230,7 +230,7 @@ pub(crate) fn refuses_action(plan: &Plan) -> bool {
     *plan.facts.refused_action.get_or_init(|| {
         if plan.router.is_some()
             || crate::resource::independent_live(plan)
-            || crate::height_drag::releases(plan)
+            || crate::height_drag::selected(plan).is_some()
         {
             return false;
         }
@@ -337,7 +337,8 @@ impl Active {
         let body = match lower(plan, binding.expr) {
             Ok(body) => body,
             Err(_) if !reads_changing_state(plan, binding.expr) => return Ok(None),
-            Err(why) => return Err(crate::lowering::refusals(plan, binding.expr, why)),
+            Err(_) => live(plan, binding.expr, None)
+                .map_err(|why| crate::lowering::refusals(plan, binding.expr, why))?,
         };
         let mut slots = BTreeSet::new();
         body.value.slots(&mut slots);
@@ -394,7 +395,7 @@ impl Active {
             (0, 0, false) => vec![],
             (1, 1, false) => {
                 let code = plan.arg(handler.args.iter().next().unwrap()).expr;
-                let body = parameters(plan, code, &[]).map_err(|why| {
+                let body = live(plan, code, Some(&[])).map_err(|why| {
                     format!(
                         "an event handler argument: {}",
                         crate::lowering::refusals(plan, code, why)
@@ -446,7 +447,7 @@ impl Active {
             }
             _ => return Err("an event handler beyond one scalar parameter".into()),
         };
-        let body = parameters(plan, action.body, &args).map_err(|why| {
+        let body = live(plan, action.body, Some(&args)).map_err(|why| {
             format!(
                 "an event handler: {}",
                 crate::lowering::refusals(plan, action.body, why)
@@ -463,7 +464,7 @@ impl Active {
                 .enumerate()
                 .filter(|(id, _)| crate::derive::may_need_root_guard(plan, *id))
                 .filter_map(|(id, d)| {
-                    let body = parameters(plan, d.body, &[]).ok()?;
+                    let body = live(plan, d.body, Some(&[])).ok()?;
                     let numeric = numeric(plan, d.ty) && body.value.arithmetic();
                     if !numeric && !body.temporaries {
                         return None;
@@ -558,7 +559,12 @@ impl Active {
             }
         }
         let mut helpers = crate::expr::Helpers::default();
-        let mut js = "const r=document.currentScript.parentElement;".to_string();
+        let mut js = match &census.fragment {
+            Some(id) if crate::control::submit::needed(plan) => {
+                format!("const r={};", crate::embed_build::fragment_root(id))
+            }
+            _ => "const r=document.currentScript.parentElement;".to_string(),
+        };
         let mut buttons = self
             .handlers
             .iter()
@@ -566,7 +572,8 @@ impl Active {
         let single = buttons
             .next()
             .map(|((id, _), _)| *id)
-            .filter(|_| cold.press && !cold.reader && !cold.submit && buttons.next().is_none());
+            .filter(|_| cold.press && !cold.reader && !cold.submit && !cold.media)
+            .filter(|_| buttons.next().is_none());
         if single.is_none() {
             js.push_str(&cold.activation());
         }
@@ -620,6 +627,7 @@ impl Active {
                 plan,
                 plan.multiple_handlers(),
                 false,
+                cold.sent(),
             ));
         }
         let mut attribute_writer = "";
@@ -1295,12 +1303,7 @@ pub(crate) fn extend_async_inputs(plan: &Plan, codes: &mut Vec<Code>) {
     for r in &plan.resources {
         codes.extend(resource_inputs(plan, r));
     }
-    codes.extend(
-        plan.mutations
-            .iter()
-            .filter_map(|m| m.then)
-            .map(|id| plan.action(id).body),
-    );
+    codes.extend(plan.mutation_actions().map(|id| plan.action(id).body));
     codes.extend(plan.all_timer_codes());
 }
 
@@ -1337,6 +1340,9 @@ pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
     plan.facts.writable.get_or_init(|| {
         let mut bodies = handler_roots(plan, |_| true);
         bodies.extend(plan.facts.replies.actions().map(|id| plan.action(id).body));
+        if !plan.mutation_failures.is_empty() {
+            bodies.extend(plan.mutation_actions().map(|id| plan.action(id).body));
+        }
         stores(plan, bodies, false)
     })
 }
@@ -1350,7 +1356,10 @@ pub(crate) fn stores(plan: &Plan, bodies: Vec<Code>, mutations: bool) -> BTreeSe
             } else if mutations && i.op == Opcode::Send {
                 let row = &plan.mutations[i.args[0] as usize];
                 slots.insert(row.slot.0);
-                pending.extend(row.then.map(|id| plan.action(id).body));
+                pending.extend(
+                    plan.mutation_arms(i.args[0] as usize)
+                        .map(|id| plan.action(id).body),
+                );
             }
         }
     });
@@ -1418,12 +1427,31 @@ pub(crate) fn focus_placement(plan: &Plan) -> bool {
     if plan.regions.is_empty() || !can_hold_focus(plan) {
         return false;
     }
-    let inputs = plan
-        .regions
+    let mut changes = false;
+    view_inputs(plan, placement(plan), false, |op, id| match op {
+        Opcode::LoadSlot => changes |= !crate::bindings::fixed_slot(plan, id),
+        op => changes |= reads_request_state(op),
+    });
+    changes
+}
+
+pub(crate) fn placement(plan: &Plan) -> Vec<Code> {
+    plan.regions
         .iter()
         .filter(|r| crate::regions::included(plan, r.parent, r.arm))
         .flat_map(|r| [r.subject, r.key])
-        .collect();
+        .collect()
+}
+
+pub(crate) fn view_inputs(
+    plan: &Plan,
+    inputs: Vec<Code>,
+    initializers: bool,
+    mut read: impl FnMut(Opcode, u32),
+) {
+    if inputs.is_empty() {
+        return;
+    }
     // A shared component's prop reads the corresponding argument at each call.
     let mut args = BTreeMap::<_, Vec<_>>::new();
     for site in &plan.component_uses {
@@ -1434,18 +1462,19 @@ pub(crate) fn focus_placement(plan: &Plan) -> bool {
             }
         }
     }
-    let mut changes = false;
     visit(plan, inputs, |ops, pending| {
         for op in ops {
             let id = op.args[0] as u32;
             match op.op {
                 Opcode::LoadDerive => pending.extend(args.remove(&id).unwrap_or_default()),
-                Opcode::LoadSlot => changes |= !crate::bindings::fixed_slot(plan, id),
-                op => changes |= reads_request_state(op),
+                Opcode::LoadSlot if initializers => {
+                    read(op.op, id);
+                    pending.push(plan.slots[id as usize].init);
+                }
+                op => read(op, id),
             }
         }
     });
-    changes
 }
 
 // A static document settles its own route. Live navigation has a separate runtime.

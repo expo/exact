@@ -245,6 +245,7 @@ fn slice1a_builds_launches_and_measures_hello_appearance_and_text_against_appkit
         "MacSheetHeight",
         "MacToolbarHost",
         "MacMaterialView",
+        "setBezelColor:",
         "MacDragDropHost",
         "SceneTextField",
         "SceneSecureTextField",
@@ -1068,6 +1069,7 @@ fn check_viewport(parts: &[&str]) -> String {
     let shared = concat!(
         include_str!("../swift/PageZoom.swift"),
         include_str!("../swift/Viewport.swift"),
+        "extension NSWindow { func keepTop(of _: NSRect) {} }\n",
         include_str!("ViewportSession.swift")
     );
     let source = format!("{shared}\n{}", parts.join("\n"));
