@@ -20,14 +20,14 @@ exact --static-web build apps/web-fixture/counter --out target/site/counter --js
 exact --static-web build apps/hello --out target/site/left --fragment left --json
 ```
 
-The output destination must be new, or a directory that an earlier build of
-this app wrote there. An added or edited file makes the build refuse, and so
-can a removed one. The build also needs the hidden `.exact-build-*.json`
-record left beside the directory by that build. Any other existing path is
-refused, so a build cannot erase unrelated files. A build stages all its
-files beside the destination and renames the complete directory into place.
-A rebuild first moves the old site aside, and tries to move it back if the
-new one cannot be put in place.
+The output destination must be new, or a directory that an earlier build
+from the same app folder wrote there. An added or edited file makes the
+build refuse, and so can a removed one. The build also needs the hidden
+`.exact-build-*.json` record left beside the directory by that build. Any
+other existing path is refused, so a build does not replace unrelated files.
+A build stages all its files beside the destination and renames the complete
+directory into place. A rebuild first moves the old site aside, and tries to
+move it back if the new one cannot be put in place.
 `/` becomes `index.html`; a literal route `/about` becomes `about/index.html`.
 Unknown URLs use the emitted `404.html`, under the static host's 404 convention.
 An authored `notfound render=build` route is settled at an unmatched URL and
