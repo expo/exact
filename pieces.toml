@@ -5433,6 +5433,7 @@ grow = [
   [8, "A `textarea` on macOS draws its own background, border and corners."],
   [2, "A pill on macOS has round ends with no line beside them in a snapshot."],
   [10, "An `image` on macOS shows an SVG file from `assets/`."],
+  [10, "Shows the requested rows of a visible list before it accepts input."],
 ]
 
 [[piece]]
