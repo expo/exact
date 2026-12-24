@@ -160,6 +160,7 @@ macro_rules! admission {
             readers(&mut out);
             $($(writeln!(out, "{} if metadata => {},", PropId::$scene_reader as u16, $scene_bit).unwrap();)*)*
             out.push_str("_ => 0, } }\n");
+            writeln!(out, "pub const WEB_POSITION: &str = {WEB_POSITION:?};").unwrap();
             writeln!(out, "pub const DELIVERY_CHECK: &str = {DELIVERY_CHECK:?};\npub const DELIVERY_CHECK_KEY: &str = \"command.{DELIVERY_CHECK}\";").unwrap();
             writeln!(out, "pub(crate) const LIST_SELECTION: &str = {LIST_SELECTION:?};").unwrap();
             writeln!(out, "pub const PAGE_ZOOM_COMMAND: &str = {PAGE_ZOOM_COMMAND:?};").unwrap();
@@ -217,6 +218,7 @@ fn main() {
     }
     println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
+    println!("cargo:rustc-check-cfg=cfg(exact_popover_side)");
     println!("cargo:rustc-check-cfg=cfg(exact_interest)");
     if env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
         || env::var_os("CARGO_CFG_EXACT_CORE_DYNAMIC").is_some()
@@ -249,6 +251,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_delivery_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_composition)");
+    println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_export_check)");

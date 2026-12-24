@@ -112,18 +112,19 @@ impl StylePropId {
     pub const TEXT_BOX_EDGE: Self = Self(86);
     pub const FIELD_SIZING: Self = Self(87);
     pub const SCROLL_SNAP_STOP: Self = Self(90);
-    pub const PAD_INLINE_START: Self = Self(92);
-    pub const PAD_INLINE_END: Self = Self(93);
-    pub const MARGIN_INLINE_START: Self = Self(94);
-    pub const MARGIN_INLINE_END: Self = Self(95);
-    pub const INSET_INLINE_START: Self = Self(96);
-    pub const INSET_INLINE_END: Self = Self(97);
+    pub const FIXED_CONTAINER: Self = Self(92);
+    pub const PAD_INLINE_START: Self = Self(93);
+    pub const PAD_INLINE_END: Self = Self(94);
+    pub const MARGIN_INLINE_START: Self = Self(95);
+    pub const MARGIN_INLINE_END: Self = Self(96);
+    pub const INSET_INLINE_START: Self = Self(97);
+    pub const INSET_INLINE_END: Self = Self(98);
     const INLINE_MASK: u128 =
         (1u128 << Self::INSET_INLINE_END.0) - (1u128 << (Self::PAD_INLINE_START.0 - 1));
     const LAST: Self = if cfg!(exact_inline_sides) {
         Self::INSET_INLINE_END
     } else {
-        Self::CONTROL_CORNER_STYLE
+        Self::FIXED_CONTAINER
     };
 
     /// The two sides share a value grammar. Only the cascade needs the actual direction.
@@ -380,7 +381,8 @@ impl StylePropId {
             Self::WEIGHT => matches!(v, Keyword(1..=1000) | HeadingWeight),
             Self::TEXT_ALIGN => matches!(v, Keyword(1..=6)),
             Self::APPEARANCE => matches!(v, Keyword(1..=2)),
-            Self::POSITION => matches!(v, Keyword(0..=3)),
+            Self::POSITION => matches!(v, Keyword(0..=4)),
+            Self::FIXED_CONTAINER => matches!(v, Keyword(1)),
             Self::BOX_SIZING | Self::SHORTHAND => matches!(v, Keyword(0 | 1)),
             Self(id) => id >= 0x8000,
         }
@@ -893,6 +895,8 @@ impl ComputedStyle {
                     && (!cfg!(exact_button_metrics)
                         || (self.button_configuration() == other.button_configuration()
                             && self.control_corner_style() == other.control_corner_style()))
+                    && self.extension(StylePropId::FIXED_CONTAINER)
+                        == other.extension(StylePropId::FIXED_CONTAINER)
                     && self.content_sized_field() == other.content_sized_field()
                     && self.grid_columns() == other.grid_columns()
                     && self.justify_items() == other.justify_items()
@@ -1110,7 +1114,7 @@ impl ComputedStyle {
             _ => {}
         }
         match (p, v) {
-            (P::TOP | P::RIGHT | P::BOTTOM | P::LEFT, value) => {
+            (p, value) if p.offset() => {
                 if matches!(value, StyleValue::Length(i32::MIN)) {
                     return Err(MalformedStyle);
                 }
@@ -1186,6 +1190,7 @@ impl ComputedStyle {
                 | P::TEXT_WRAP_STYLE
                 | P::TEXT_BOX_TRIM
                 | P::TEXT_BOX_EDGE
+                | P::FIXED_CONTAINER
                 | P::FIELD_SIZING
                 | P::TEXT_TRANSFORM,
                 v,
