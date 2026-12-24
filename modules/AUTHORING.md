@@ -1403,9 +1403,9 @@ screen locks, request background audio in `app.json`.
 }
 ```
 
-Call the module from the app. Listing the package alone leaves it unlinked.
-You can also select the module through `link` in a source build. For
-the installed module SDK, use the call and leave out `link`.
+Call the module from the app so the builder links the player. Listing
+the package alone leaves it unlinked. Leave out `link` when using the
+installed module SDK.
 
 Build a standalone app. The builder writes `audio` once in
 `UIBackgroundModes`. Check the selection with `exact module inspect ios`.
