@@ -243,7 +243,7 @@ assert.throws(() => createSafeSvg(doc, "path", { fill: "url(#raw-author-id)" }),
 if (svgDefId(7, "area") === svgDefId(8, "area")) throw new Error("SubArenaId defs collision");
 if (svgLocalRef(7, "area") !== "url(#x3a-7-area)") throw new Error("Unexpected namespaced ref");
 
-// Mount area chart and verify native HTML axes + O(log P) scrubbing with zero engine wakes.
+// Mount area chart and verify native HTML axes + scrubbing with zero engine wakes.
 const host = doc.createElement("div");
 const pts = Array.from({ length: 30 }, (_, i) => ({ x: i + 1, y: 400000 * (1 - (i + 1) / 30) }));
 const mounted = mountChart(doc, host, { arenaId: 42, mark: 2, points: pts, width: 320, height: 160 });
@@ -269,6 +269,42 @@ assert.equal(paths(pie.svg)[0], topToBottom + "Z");
 console.log("OK");
 "#;
         run(&[DOCUMENT, script].concat());
+    }
+
+    /// A chart of 200 by 200 that takes presses.
+    const CHART: &str = r#"
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { mountChart } from "./web/src/sdui/chart.mjs";
+const BAR = 1, SCATTER = 3, PIE = 4;
+const mount = (mark, points, box = { left: 0, top: 0, width: 200, height: 200 }) => {
+  const live = { ...doc, createElementNS: (ns, tag) => Object.assign(doc.createElementNS(ns, tag), {
+    addEventListener(kind, listener) { this[kind] = listener; },
+    getBoundingClientRect: () => box,
+  }) };
+  const chart = mountChart(live, doc.createElement("div"), { arenaId: 1, mark, width: 200, height: 200, points });
+  chart.press = (clientX, clientY) => {
+    chart.svg.pointerdown({ clientX, clientY });
+    return chart.callout.textContent;
+  };
+  return chart;
+};
+const all = (n, tag) => [...(n.tag === tag ? [n] : []), ...n.children.flatMap((c) => all(c, tag))];
+"#;
+
+    /// `exact-sdui-host` draws the same table (`sdui/server/tests/charts.rs`).
+    #[test]
+    fn web_chart_bars_rise_and_fall_from_zero() {
+        let script = r#"
+for (const { values, scale, bars } of JSON.parse(readFileSync("sdui/server/tests/chart_bars.json", "utf8"))) {
+  const chart = mount(BAR, values.map((y, x) => ({ x, y })));
+  const plot = all(chart.svg, "g")[1];
+  assert.deepEqual(all(plot, "rect").map(({ attrs }) => [+attrs.y, +attrs.height]), bars, `${values}`);
+  const axes = chart.root.children[2].children.map((label) => label.textContent);
+  assert.deepEqual(axes.slice(0, 2).map(Number), scale, `${values}`);
+}
+"#;
+        run(&[DOCUMENT, CHART, script].concat());
     }
 
     #[test]

@@ -52,6 +52,7 @@ export function mountChart(doc, host, spec) {
   const w = M.min(M.max(N(spec.width) || 320, 40), 10000);
   const h = M.min(M.max(N(spec.height) || 160, 32), 10000);
   const pad = mark === 5 ? 2 : 8, pw = M.max(w - 2 * pad, 1), ph = M.max(h - 2 * pad, 1);
+  const cx = w / 2, cy = h / 2, r = M.min(pw, ph) / 2;
   const fmt = spec.format || S;
   const ce = (t) => doc.createElement(t), cs = (t, a) => createSafeSvg(doc, t, a), ac = (p, c) => p.appendChild(c);
 
@@ -89,79 +90,55 @@ export function mountChart(doc, host, spec) {
   }
 
   const targets = [];
-  let lastPts = null;
+  let lastPts = [];
   const update = (rawPts) => {
     const pts = (rawPts || []).slice(0, 120).filter((p) => N.isFinite(p.x) && N.isFinite(p.y));
-    if (lastPts && lastPts.length === pts.length && !pts.some((p, i) => p.x !== lastPts[i].x || p.y !== lastPts[i].y)) return;
+    if (lastPts.length === pts.length && !pts.some((p, i) => p.x !== lastPts[i].x || p.y !== lastPts[i].y)) return;
     lastPts = pts;
     if (plot.replaceChildren) plot.replaceChildren();
     else if (plot.children) plot.children.length = 0;
     targets.length = 0;
     reticle.setAttribute("opacity", "0");
-    if (!pts.length) {
-      callout.textContent = "";
-      for (const sp of axisSpans) sp.textContent = "";
-      return;
-    }
+    if (!pts.length) callout.textContent = "";
 
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const p of pts) { minX = M.min(minX, p.x); maxX = M.max(maxX, p.x); minY = M.min(minY, p.y); maxY = M.max(maxY, p.y); }
     if (mark === 1 || mark === 2) minY = M.min(minY, 0);
+    if (mark === 1) maxY = M.max(maxY, 0);
     const dx = M.abs(maxX - minX) < 1e-12 ? 1 : maxX - minX;
     const dy = M.abs(maxY - minY) < 1e-12 ? 1 : maxY - minY;
-    const px = (x) => pad + ((x - minX) / dx) * pw;
     const py = (y) => pad + (1 - (y - minY) / dy) * ph;
-
-    if (mark === 0 || mark === 2 || mark === 5) {
-      let d = "";
-      for (let i = 0; i < pts.length; i++) {
-        const x = px(pts[i].x), y = py(pts[i].y);
-        d += `${i ? "L" : "M"}${f2(x)} ${f2(y)}`;
-        targets.push({ x, y, i, label: `${pts[i].x}: ${fmt(pts[i].y)}` });
-      }
-      if (mark === 2) {
-        const by = f2(py(minY));
-        const areaD = `M${f2(targets[0].x)} ${by}L${d.slice(1)}L${f2(targets[targets.length - 1].x)} ${by}Z`;
-        ac(plot, cs("path", { d: areaD, fill: svgLocalRef(arenaId, "area"), stroke: "none" }));
-      }
-      ac(plot, cs("path", { d, fill: "none", stroke: PALETTE[0], "stroke-width": mark === 5 ? "1.5" : "2", "stroke-linecap": "round", "stroke-linejoin": "round" }));
-    } else if (mark === 1) {
-      const sw = pw / pts.length, bw = M.max(sw * 0.72, 1), by = py(minY);
-      for (let i = 0; i < pts.length; i++) {
-        const cx = pad + (i + 0.5) * sw, y = py(pts[i].y);
-        ac(plot, cs("rect", { x: f2(cx - bw / 2), y: f2(M.min(y, by)), width: f2(bw), height: f2(M.max(M.abs(by - y), 1)), rx: "2", fill: PALETTE[0] }));
-        targets.push({ x: cx, y, i, label: `${pts[i].x}: ${fmt(pts[i].y)}` });
-      }
-    } else if (mark === 3) {
-      for (let i = 0; i < pts.length; i++) {
-        const x = px(pts[i].x), y = py(pts[i].y);
+    const sw = pw / pts.length, bw = M.max(sw * 0.72, 1), by = py(0);
+    const tot = pts.reduce((a, p) => a + M.max(0, p.y), 0) || 1;
+    const at = (a) => `${f2(cx + r * M.sin(a))} ${f2(cy - r * M.cos(a))}`;
+    const arc = `A${f2(r)} ${f2(r)} 0 0 1 `;
+    let d = "", end = 0;
+    pts.forEach((p, i) => {
+      let x = mark === 1 ? pad + (i + 0.5) * sw : pad + ((p.x - minX) / dx) * pw, y = py(p.y);
+      if (mark === 1) {
+        // A value too small to see still gets one unit; zero gets none.
+        const bh = p.y && M.max(M.abs(by - y), 1);
+        ac(plot, cs("rect", { x: f2(x - bw / 2), y: f2(p.y > 0 ? by - bh : by), width: f2(bw), height: f2(bh), rx: "2", fill: PALETTE[0] }));
+      } else if (mark === 3) {
         ac(plot, cs("circle", { cx: f2(x), cy: f2(y), r: "3.5", fill: PALETTE[0] }));
-        targets.push({ x, y, i, label: `${pts[i].x}: ${fmt(pts[i].y)}` });
-      }
-    } else if (mark === 4) {
-      const tot = pts.reduce((a, p) => a + M.max(0, p.y), 0) || 1;
-      const cx = w / 2, cy = h / 2, r = M.min(pw, ph) / 2;
-      const at = (a) => `${f2(cx + r * M.cos(a))} ${f2(cy + r * M.sin(a))}`;
-      const arc = `A${f2(r)} ${f2(r)} 0 0 1 `;
-      let ang = -M.PI / 2;
-      for (let i = 0; i < pts.length; i++) {
-        const sw = M.max(0, pts[i].y) / tot * M.PI * 2;
-        if (sw <= 1e-5) continue;
-        const m = ang + sw / 2;
-        let d = `M${cx} ${cy}L${at(ang)}`;
+      } else if (mark === 4) {
+        const sweep = M.max(0, p.y) / tot * M.PI * 2, m = end + sweep / 2;
+        if (sweep <= 1e-5) return;
         // Split large slices because SVG omits an arc whose rounded endpoints coincide.
-        if (sw > M.PI) d += arc + at(m);
-        d += arc + at(ang + sw) + "Z";
-        ac(plot, cs("path", { d, fill: PALETTE[i % PALETTE.length] }));
-        targets.push({ x: cx + r * 0.65 * M.cos(m), y: cy + r * 0.65 * M.sin(m), i, label: `${pts[i].x}: ${fmt(pts[i].y)}` });
-        ang += sw;
-      }
+        const half = sweep > M.PI ? arc + at(m) : "";
+        ac(plot, cs("path", { d: `M${cx} ${cy}L${at(end)}${half}${arc}${at(end += sweep)}Z`, fill: PALETTE[i % PALETTE.length] }));
+        x = cx + r * 0.65 * M.sin(m); y = cy - r * 0.65 * M.cos(m);
+      } else d += `${i ? "L" : "M"}${f2(x)} ${f2(y)}`;
+      targets.push({ x, y, i, label: `${p.x}: ${fmt(p.y)}` });
+    });
+    if (d && mark === 2) {
+      const base = f2(py(minY));
+      ac(plot, cs("path", { d: `M${f2(targets[0].x)} ${base}L${d.slice(1)}L${f2(targets[targets.length - 1].x)} ${base}Z`, fill: svgLocalRef(arenaId, "area"), stroke: "none" }));
     }
+    if (d) ac(plot, cs("path", { d, fill: "none", stroke: PALETTE[0], "stroke-width": mark === 5 ? "1.5" : "2", "stroke-linecap": "round", "stroke-linejoin": "round" }));
     targets.sort((a, b) => a.x - b.x || a.i - b.i);
-    if (axisSpans.length === 4) {
-      const labels = [fmt(minY), fmt(maxY), S(minX), S(maxX)];
-      for (let i = 0; i < 4; i++) axisSpans[i].textContent = labels[i];
-    }
+    const labels = [fmt(minY), fmt(maxY), S(minX), S(maxX)];
+    axisSpans.forEach((sp, i) => { sp.textContent = pts.length ? labels[i] : ""; });
   };
 
   const scrubAt = (localX) => {
