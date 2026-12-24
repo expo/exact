@@ -81,10 +81,12 @@ impl Graph {
         owner: Option<&str>,
     ) -> usize {
         let index = self.definitions.len();
-        // Locals use the lexical stack; IDs use the multi-target index below.
-        // testId/provide are declarations only. All stay in navigation output,
-        // without unused entries in the named-declaration lookup index.
-        if !matches!(kind, "local" | "parameter" | "id" | "testId" | "provide") {
+        // Locals use the lexical stack and IDs use the multi-target index.
+        // Test IDs and provider bindings appear only as declarations.
+        if !matches!(
+            kind,
+            "local" | "parameter" | "id" | "testId" | "provide" | "slot"
+        ) {
             let names = (self.index.entry(kind).or_default())
                 .entry(component.unwrap_or("").into())
                 .or_default()
@@ -437,6 +439,9 @@ pub(crate) fn symbols_in(
         owner: None,
     };
     r.declarations();
+    for (span, owner) in &sources.member_owners {
+        r.refer("component", owner, *span, None, None);
+    }
     for import in &sources.imports {
         let kinds: &[&str] = match import.kind {
             Kind::Component => &["component"],
@@ -564,9 +569,12 @@ impl<'a> Resolver<'a> {
             }
             let cn = Some(c.name.as_str());
             for (kind, params) in [("prop", &c.props), ("inject", &c.injects)] {
-                for p in params {
+                for p in params.iter().filter(|p| p.is_authored()) {
                     self.graph.define(kind, &p.name, p.span, cn, None);
                 }
+            }
+            if let Some(&span) = self.file.vnext().and_then(|v| v.sized.get(&c.name)) {
+                self.graph.define("prop", "style", span, cn, None);
             }
             for (kind, bindings) in [("state", &c.states), ("derive", &c.derives)] {
                 for b in bindings {
@@ -973,9 +981,9 @@ impl<'a> Resolver<'a> {
             }
             // A provided name is a declaration; its value reads the
             // component's scope (a bare name reads the name it spells).
-            for b in &c.provides {
+            for (kind, b) in crate::vnext::providers(c) {
                 self.graph
-                    .define("provide", &b.name, b.span, Some(c.name.as_str()), None);
+                    .define(kind, &b.name, b.span, Some(c.name.as_str()), None);
                 self.expr(&b.expr);
             }
             self.nodes(&c.view);
@@ -1120,8 +1128,14 @@ impl<'a> Resolver<'a> {
                     span,
                 } => {
                     self.refer("component", name, *span, None, None);
+                    let mut sized = None;
                     for a in args {
-                        self.refer("prop", &a.name, a.span, Some(name), None);
+                        // A call's style is several numbers written at one place.
+                        if !a.name.starts_with('@') {
+                            self.refer("prop", &a.name, a.span, Some(name), None);
+                        } else if sized.replace(a.span) != Some(a.span) {
+                            self.refer("prop", "style", a.span, Some(name), None);
+                        }
                         self.expr(&a.value);
                     }
                     self.nodes(children);
@@ -1136,6 +1150,10 @@ impl<'a> Resolver<'a> {
                     self.expr(cond);
                     self.nodes(then);
                     self.nodes(otherwise);
+                }
+                Node::Each { key, body, .. } if node.is_keyed_use() => {
+                    self.expr(key);
+                    self.nodes(body);
                 }
                 Node::Each {
                     var,
@@ -1281,7 +1299,7 @@ impl<'a> Resolver<'a> {
                 }
             }
             Expr::Call(name, args, span) => {
-                if contract_types::records::is_record_call(name, &self.types.shapes) {
+                if contract_types::records::constructs(name, args, &self.types.shapes) {
                     // `Shape(field=…)` (LLP 1035.005.000 D3): the shape and
                     // each field it names.
                     if self.callee("shape", name, *span) {

@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "typed_control_tests.rs"]
+mod typed_control_tests;
+
 #[test]
 fn hostless_test_drives_select_range_dialog_modal_route_svg_role_and_app_ts() {
     let dir = Dir::fresh().unwrap();
@@ -630,6 +633,14 @@ test "unavailable":
     else {
         panic!("missing search field")
     };
+    assert_eq!(
+        live.post(Event::Key {
+            node,
+            key: "j".into()
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(live.run(), Verdict::AppRefused);
     assert_eq!(live.post(Event::Enter { node }), Verdict::Queued);
     assert_eq!(live.run(), Verdict::AppRefused);
 

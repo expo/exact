@@ -31,6 +31,7 @@ const SHARED_EXTERNAL_MIN_DOCS: usize = 4;
 pub(crate) struct Boot {
     pub cold: bool,
     pub early_actions: bool,
+    pub widget_press: bool,
     // Bytes after the split marker, then after its loader once the shim is installed.
     pub split: Option<usize>,
     pub launch: bool,
@@ -242,7 +243,14 @@ pub(crate) fn maybe_wrap_documents(
                     .boot
                     .nav_span()
                     .map(|span| cand.boot.initializer(&raw_body[span]));
-                let wrapped = apply_external_wrap(html, &cand, boot_path, sri, init.as_deref());
+                let wrapped = apply_external_wrap(
+                    html,
+                    &cand,
+                    boot_path,
+                    sri,
+                    init.as_deref(),
+                    plan.uses_mouse_offsets(),
+                );
                 pending.insert(cand.file, wrapped.into_bytes());
                 pending
                     .entry(boot_path.clone())
@@ -294,15 +302,20 @@ pub(crate) fn can_wait_for_input(plan: &Plan) -> bool {
         Keycapture => capture_keys,
         _ => false,
     })
+        // A guard decides as the page opens.
+        && plan.route_guards.is_empty()
         && plan.module_events.is_empty()
         && plan.tools.is_empty()
         && plan.sequences.is_empty()
+        // Atom fields must show their initial labels before the first gesture.
+        && !plan.facts.replies.atoms
         && !plan.facts.drawings.enabled()
         && !plan.facts.media.enabled()
         && !plan.facts.modules.enabled()
         && !crate::window_mode::enabled(plan)
         // The page asks for the reader's language as it opens.
         && !crate::texts::loads(plan)
+        && !crate::commands::selected(plan).locale
 }
 
 /// True when the plan has zero timers, or every timer is statically proven off at cold load
@@ -335,6 +348,7 @@ fn analyze_document(
         return None;
     }
     let mut hasher = Sha256::new();
+    hasher.update([u8::from(boot.widget_press)]);
     if let Some(span) = boot.nav_span() {
         hasher.update(raw_body.as_bytes().get(..span.start)?);
         hasher.update(b"\0EXACT_NAV_INIT\0");
@@ -370,7 +384,8 @@ fn build_wrap_payload(
     let mut first_link = String::from("wake().nav?.(e);");
     let ret_tail = if boot.nav.is_some() {
         let scroll = crate::route_scroll::link_scroll(plan, "u");
-        first_link = format!("const b=wake();e.intercept({{focusReset:'manual',scroll:{scroll},handler:()=>b.rl(e,u,a)}});");
+        let leave = crate::tx_opt::leave("e");
+        first_link = format!("{leave}const b=wake();e.intercept({{focusReset:'manual',scroll:{scroll},handler:()=>b.rl(e,u,a)}});");
         "return {rl:regionRunLink,ec:regionEntryChange};"
     } else if boot.links != 0 {
         let mut links = boot_body.split_off(boot_body.len() - boot.links);
@@ -413,6 +428,8 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
             &boot_body,
             &settle_hook,
             &first_link,
+            external,
+            boot.widget_press,
             plan,
         );
         let ext_src = format!("(()=>{{{ext_body}}})();");
@@ -433,9 +450,17 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
         &boot_body,
         &resume,
         &first_link,
+        external,
+        boot.widget_press,
         plan,
     );
     Some(BuiltWrap::Inline(door_body))
+}
+
+fn buttons(widgets: bool) -> String {
+    let buttons =
+        r#"button,[role="button"],[role="tab"],[role="checkbox"],[role="switch"],[role="radio"]"#;
+    format!("{buttons}{}", pick(widgets, ",[data-exact-press]"))
 }
 
 fn apply_external_wrap(
@@ -444,11 +469,12 @@ fn apply_external_wrap(
     boot_path: &str,
     sri: &str,
     nav_init: Option<&str>,
+    offsets: bool,
 ) -> String {
     let capture_door = "const s=document.currentScript,r=s.parentElement;s.remove();\
 const q=r._eq=[],dirty=r._ed=new Map(),ac=r._eac=new AbortController(),sig={capture:1,signal:ac.signal};\
-r.addEventListener('click',e=>{const t=e.target?.closest?.('button,[role=\"button\"],[role=\"tab\"],[role=\"checkbox\"],[role=\"switch\"],[role=\"radio\"]');\
-if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();q.push([0,t,e]);},sig);\
+r.addEventListener('click',e=>{const t=e.target?.closest?.('/*buttons*/');\
+if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();/*point*/q.push([0,t,e]);},sig);\
 r.addEventListener('submit',e=>{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);},sig);\
 const mk=e=>{const t=e.target;if(t?.matches?.('input,textarea,select')){/*note*/}};\
 r.addEventListener('input',mk,sig);r.addEventListener('change',mk,sig);";
@@ -463,7 +489,12 @@ r.addEventListener('input',mk,sig);r.addEventListener('change',mk,sig);";
     } else {
         out.push_str(head);
     }
-    out.push_str(&capture_door.replace("/*note*/", crate::tx_wake::NOTE_EDIT));
+    out.push_str(
+        &capture_door
+            .replace("/*buttons*/", &buttons(cand.boot.widget_press))
+            .replace("/*note*/", crate::tx_wake::NOTE_EDIT)
+            .replace("/*point*/", &crate::active::events::hold_point(offsets)),
+    );
     if let Some(init) = nav_init {
         let init = if cand.boot.wrapped_shape {
             &init["routeShape(".len()..init.len() - 1]
@@ -524,50 +555,52 @@ fn build_lazy_door_body(
     boot_body: &str,
     settle_hook: &str,
     first_link: &str,
+    held_clicks: bool,
+    widgets: bool,
     plan: &Plan,
 ) -> String {
-    let click = crate::active::events::replay_click(plan.takes_mouse_record());
+    use crate::tx_wake::{HELD_EDITS, NOTE_EDIT};
+    let replay = crate::tx_wake::replay(plan, held_clicks);
+    let buttons = buttons(widgets);
     let external = crate::routes::external_guard(plan, "a");
     let warm = crate::routes::external_guard(plan, "e.target?.closest?.('a')");
     // Window capture can install the document listener before this same key reaches it.
-    let keydown = match crate::events::root_capture(plan) {
-        true if warm.is_empty() => "on(self,'keydown',wake);".into(),
-        true => format!("on(self,'keydown',e=>{{{warm}wake();}});"),
-        false => format!("on(r,'keydown',e=>{{{warm}if(e.key==='Enter'||e.key===' '||e.key.startsWith('Arrow'))wake();}});"),
+    let (key_target, key_test) = if crate::events::root_capture(plan) {
+        ("self", "e.key!=null")
+    } else {
+        ("r", "/^(Arrow|Enter$| $)/.test(e.key)")
     };
     let head = format!("{root_init}function _boot(_s,initUrl){{");
     let native = crate::routes::NATIVE_LINK;
-    // A checkbox is already toggled during click capture. Keep that value through boot and
-    // let the click finish. A click cancelled before the shared script loaded needs native
-    // activation again so the browser toggles the field and sends input and change.
+    // Let the click finish after synchronous startup. A nested click() on the same button
+    // would do nothing. Preserve the checkbox value the browser already toggled before capture.
     let controls = crate::projection::nodes::controlled(plan);
+    let point = crate::active::events::hold_point(plan.uses_mouse_offsets());
     let toggle = pick(controls, "if(t.localName==='input')return mk(e);");
-    let button = pick(controls, "t.localName!=='input'&&");
     // While starting a session, distinguish live text from a completed edit.
     let text = plan.view_nodes().any(|(_, n)| managed_text(plan, &n));
     let (begin, end) = pick(text, ("r._ed=e;try{", "}finally{delete r._ed}"));
-    use crate::tx_wake::{HELD_EDITS, NOTE_EDIT, REPLAY_EDITS};
     // The door forwards the first navigation itself. Listen for it in the same phase as the
     // session, so the listener that wake installs cannot receive that event a second time.
     let tail = format!(
         "}}let api,aw=0;const dirty=new Map(),q=[],ac=new AbortController(),nv=globalThis.navigation,sig={{capture:1,signal:ac.signal}},\
 on=(t,e,f)=>t.addEventListener(e,f,sig),\
-inp='input,textarea,select',btn='button,[role=\"button\"],[role=\"tab\"],[role=\"checkbox\"],[role=\"switch\"],[role=\"radio\"]',\
+stop=e=>{{e.preventDefault();e.stopPropagation();}},\
+inp='input,textarea,select',btn='{buttons}',\
 ev=(n,t)=>n.dispatchEvent(new Event(t,{{bubbles:1,cancelable:1}}));\
 function wake(){{if(aw)return api;aw=1;ac.abort();\
 {HELD_EDITS}\
 api=_boot(1,iu);\
-{REPLAY_EDITS}\
-for(const[k,t,e]of q.splice(0)){{if(!r.contains(t)||t.disabled||t.closest('[inert]'))continue;\
-if(k)ev(t,'submit');else if({button}t._door&&t._press)t._door(e);else t.{click};}}\
+{replay}\
 return api;}}\
 on(r,'pointerdown',e=>{{{warm}if(e.target?.closest?.('a,'+btn+','+inp+',label'))wake();}});\
 on(r,'focusin',e=>{{if(e.target?.matches?.(inp))wake();}});\
-{keydown}\
+on({key_target},'keydown',e=>{{{warm}if({key_test})wake();}});\
 const mk=e=>{{const t=e.target;if(t?.matches?.(inp)){{{NOTE_EDIT}{begin}wake();{end}}}}};\
 on(r,'input',mk);on(r,'change',mk);\
-on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;{toggle}e.preventDefault();e.stopPropagation();q.push([0,t,e]);wake();}});\
-on(r,'submit',e=>{{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);wake();}});\
+on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;{toggle}{point}wake();\
+if(!r.contains(t)||t.disabled||t.closest('[inert]'))stop(e);}});\
+on(r,'submit',e=>{{if(!e.target)return;stop(e);q.push([1,e.target]);wake();}});\
 sig.capture=0;if(nv){{\
 on(nv,'navigate',e=>{{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
 const a=e.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
@@ -609,7 +642,11 @@ mod tests {
         assert!(ext.is_empty());
         assert!(wrapped.contains("function _boot(_s,initUrl){"));
         assert!(wrapped.contains("on(r,'pointerdown'"));
+        let keydown = &wrapped[wrapped.find("on(r,'keydown',").unwrap()..];
+        let bytes = keydown.find("});").unwrap() + "});".len();
+        assert!(bytes <= 88, "button-only keydown listener is {bytes} bytes");
         assert!(wrapped.contains("sig.capture=0;if(nv){on(nv,"));
+        assert!(!wrapped.contains("t.click()"));
         assert!(!wrapped.contains("const r=document.currentScript.parentElement;"));
         // Only a page whose router arrives with the first link intercepts it here. The browser
         // goes to the part that this link names. The commit places the others.
@@ -646,6 +683,7 @@ mod tests {
             "const r=document.body,iu=location.pathname+location.search;function _boot(_s,initUrl){"
         ));
         assert!(js_str.contains("_s||!startupBoundary(activate))activate();"));
+        assert!(js_str.contains("else t.click();"));
 
         let keys = contract::compile(
             r#"component App:
@@ -661,7 +699,7 @@ mod tests {
         let keys = Plan::new(&keys);
         assert!(wrap_document(&keys, &big_html)
             .0
-            .contains("on(self,'keydown',wake);"));
+            .contains("on(self,'keydown',e=>{if(e.key!=null)wake();});"));
         assert_eq!(wrap_document(&keys, &startup_html).0, startup_html);
 
         // Seeded small script (< MIN_LAZY_SCRIPT_BYTES) stays eager inline (P9).

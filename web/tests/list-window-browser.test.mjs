@@ -18,6 +18,7 @@ import { routeReadings, routeReadingSource, registerRouteReadings } from './supp
 import { registerMountedControls } from './support/list-window-controls.mjs';
 import { registerRoots, rootSelections, rootSource } from './support/list-window-roots.mjs';
 import { registerListImages } from './support/list-window-images.mjs';
+import { registerSplitLists } from './support/list-window-split.mjs';
 import { brotliCompressSync, constants } from 'node:zlib';
 const root = resolve(import.meta.dir, '../..');
 const engine = process.env.EXACT_WINDOW_BROWSER ?? 'chromium';
@@ -350,7 +351,7 @@ function seed(port, mode, name, pivot, substitute, source = '') {
 const measuredSeed = (...args) => seed(...args, '-variable');
 test('a full-band seed fails the mounted-row acceptance after publication', async () => {
   const port = 'document', mode = 'release';
-  seed(port, mode, 'full', /const end=Math\.min\(rows\.length,Math\.max\(first,[^;]+;/, 'const end=rows.length;');
+  seed(port, mode, 'full', /end=Math\.min\(rows\.length,Math\.max\(first,[^;]+;/, 'end=rows.length;');
   expect(await rejectionMessage(withPage(port, mode, page => counts(page, port, mode), '-full'))).toMatch('mount bound for 24 rows');
 });
 
@@ -364,6 +365,7 @@ registerFirstMeasuredPaint(withPage, seed, engine);
 registerMeasuredCases({ withPage, seed, frames, changeDocument, engine, replyUrl });
 registerMountedControls({ cli, engine });
 registerListImages({ cli, engine });
+registerSplitLists({ cli, root, frames, browser: () => browser });
 async function layoutsDuringCrossing(page, port) {
   const cdp = await page.context().newCDPSession(page);
   const framesAndLayouts = [];

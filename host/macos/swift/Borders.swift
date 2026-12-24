@@ -75,6 +75,8 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
   ) {
     if target.backgroundColor !== bg && target.backgroundColor != bg { target.backgroundColor = bg }
     if target.cornerRadius != radius { target.cornerRadius = radius }
+    // Drawn into an image, a continuous curve leaves a line at each end of a pill.
+    let curve = radius * 2 < min(target.bounds.width, target.bounds.height) ? curve : .circular
     if radius > 0 && target.cornerCurve != curve { target.cornerCurve = curve }
     if target.borderWidth != width { target.borderWidth = width }
     if target.borderColor !== border && target.borderColor != border { target.borderColor = border }
@@ -261,7 +263,7 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
     (owner, bounds, scale) = (nil, .null, 0)
   }
 
-  func layout(_ view: NSView, applying next: MacBoxBorder? = nil) {
+  func layout(_ view: NSView, applying next: MacBoxBorder? = nil, maskOnly: Bool = false) {
     if let next, border != next {
       border = next
       bounds = .null
@@ -284,7 +286,7 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
       if layer.mask === mask { layer.mask = nil }
       self.mask = nil
     }
-    border.draw(on: layer, bounds: bounds, scale: scale, layers: &layers)
+    if !maskOnly { border.draw(on: layer, bounds: bounds, scale: scale, layers: &layers) }
   }
 }
 

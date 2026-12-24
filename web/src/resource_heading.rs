@@ -30,6 +30,10 @@ pub(crate) fn heading_tag(
             Ok(crate::lowering::Expr::Number(n)) => exact_plan::Value::Number(n),
             Ok(crate::lowering::Expr::Text(s)) => exact_plan::Value::str(&s),
             _ if b.id == PropId::AccessibilityRole as u16 => {
+                // A widget's live role stays an attribute, even when supplied by a row.
+                if crate::press_keys::widget(plan, node) {
+                    return Ok(None);
+                }
                 let mut scope = scope.clone();
                 scope.finite_items = true;
                 crate::expr::finite(plan, b.expr, &scope, &mut |role| match role.as_str() {
@@ -102,10 +106,6 @@ pub(crate) fn outlet_key(plan: &Plan) -> Option<Code> {
 // resource inputs belong to the pane even when none of its arms read them.
 pub(crate) fn pane_inputs(plan: &Plan, site: usize) -> Option<Code> {
     (!plan.resources.is_empty() && crate::routes::split::pane(plan, site)).then_some(())?;
-    outlet_key(plan).filter(|&code| {
-        active::walk(plan, vec![code]).iter().any(|i| {
-            i.op.operands()
-                .contains(&exact_plan::Operand::Idx("resources"))
-        })
-    })
+    outlet_key(plan)
+        .filter(|&code| plan.any_instruction(vec![code], |i| active::uses_resource(i.op)))
 }

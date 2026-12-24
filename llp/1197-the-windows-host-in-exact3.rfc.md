@@ -12,6 +12,8 @@ The [Windows preview](../host/windows/README.md) defaults to the CPU comparison 
 
 One `ExactApp` owns shared data. Each window has a session and URL. Use direct Win32, a retained scene and one TSF editor. Prove admission, input, accessibility, text and application behavior on the CPU path. LLP 1197.000 supplies the failure cases. A preview qualifies only the combinations exercised.
 
+[LLP 1271](1271-windows-as-an-app-target.research.md) makes Windows an app target. Its sub-RFCs own the general app runner, its package and admission, the `check`, `dev` and `build` commands, and what that runner draws and operates. This document keeps every decision about the platform underneath, and the executables built for one app.
+
 The optional D3D11 and DirectComposition tally measures presentation. W1 still requires M3 authorization under LLP 1172.023.006 D7. The workspace lacks the proposed Ink implementation. Direct3D 12 remains deferred.
 
 ## 1. Decisions (D1–D7)
@@ -21,10 +23,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 `exact3`'s Windows UI host owns its Win32 window class, `CreateWindowExW`, `WndProc`, and message loop directly over `windows` / `windows-sys`. (`exact3`'s standalone `game/native` harness stays governed by `LLP 1183`.)
 
 - **Admission.** Derive capabilities from the selected links. Inspect the entire validated plan, including inactive routes, conditional bodies, application calls and the declared update envelope. Check at bake and again before creating a window or replacing a revision. Name the unsupported feature. Include the [shared repair advice](../engine/core-plan/src/admission_support.rs) for unsupported list layouts in a display plan. The loose-plan preview checks at load and has no update channel.
+- **Loose plans.** The runner uses the same admission for `--check` and launch.
 - **Display stills.** The optional `screen-capture` link exposes
   [the Windows provider](../modules/packages/screen-capture/src/capture.rs)
   to Rust hosts under LLP 1172.008.000. Before arming a capture action,
-  call `Consent::request` with the session's grants. Require `native.module`
+  call `Consent::request` with the session's grants and the window that
+  asks, which then owns the question. Require `native.module`
   for `screen-capture` with `captureScreens` and ask for one capture of all
   displays. Drop unused consent on session teardown. The action consumes
   consent and checks the current grants. The worker samples the physical
@@ -42,6 +46,22 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [Check](../modules/packages/screen-capture/src/capture/tests.rs) a
   negative origin at 144 DPI beside a 96-DPI display. Verify native pixels
   with an owned window. Monitor qualification remains attended.
+
+  [Koma](../apps/koma/app.contract) links both capabilities with
+  `cargo run -p exact-windows --features koma --bin exact-koma`.
+  Its [Windows provider](../host/windows/koma/windows.rs) asks for consent after
+  reserving the shortcut and before showing the window. A shortcut conflict
+  skips the prompt. Declining releases the shortcut and closes the app.
+  The shortcut grant in `app.json` permits registration.
+  The separate native grant in `grants.json` permits one confirmed still.
+  Control+Shift+PrintScreen and the button start the same Contract resource.
+  Disable the button on the first request. A new capture needs a fresh launch
+  and consent. The capture worker holds a weak reference to that request.
+  Retiring the call or closing the window drops the capture handle and ends the request.
+  Keep the pixels in the requesting session and return only the display count,
+  pointer display, local pixel and DPI through `Answer`. No overlay opens.
+  [Test](../host/windows/tests/koma/app.rs) the presented command with simulated displays
+  and a delayed reply after close.
 - **Build diagnostics.** Name the authored input relative to the workspace.
   Preserve the compiler's location, diagnostic code and message. For a
   [missing binding](../host/windows/tests/loopback.rs), point to the name
@@ -137,10 +157,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   use. Decode them with the [static decoder](../host/linux/api/src/images.rs)
   and bound the longer side to 1,024 pixels. Give pictures workers of
   their own, since a full queue refuses a data read. Request a source
-  once while it stays mounted. Keep 32 MiB of decoded pictures for
+  once while it stays mounted. A completed picture wakes the window
+  even when the app has no data reads. Keep 32 MiB of decoded pictures for
   sources that return, and wait ten seconds before retrying a failure.
   A window's own picture provider takes precedence. [Check](../host/windows/tests/web_pictures.rs)
   the wake, a return, a broken file and a refused address.
+  [Check the window notifier](../host/windows/src/tests.rs) with no data reads or platform events.
 - **Drag and drop.** Inspect the decoded plan with the same
   [transfer check](../engine/core-plan/src/native_tables.rs) as
   LLP 1231.000 D21. Refuse drag sources, drop targets, spring loading
@@ -5058,7 +5080,10 @@ dismissal against the picker window itself.
     for the original field, selection and revision outside composition.
     [Check cancellation, a stale selection, navigation and undo](../host/windows/form/tests/desktop/actions.rs).
   - On the first plain Enter in a Markdown list item, apply the
-    shared newline command to the current line alone. Split a
+    shared newline command to the block around the line, as the line
+    alone does not tell a list from a paragraph. In a long block, begin
+    at the first line within 4,096 bytes that must start a quote, a list
+    item or another block. Split a
     nonempty item or continue the list at the end. Keep the first
     task's state and start the second unchecked. Join changes to
     inline markers and the list prefix in one replacement. Use a
@@ -5066,7 +5091,7 @@ dismissal against the picker window itself.
     would fall away from the end of the replacement. Leave later
     lines untouched. An empty item loses its prefix at the end. Keep the change
     and caret movement in one undo step. Skip fenced code and tables.
-    [Bound the input](../host/windows/editor/tests/markdown.rs) to
+    [Bound the line](../host/windows/editor/tests/markdown.rs) to
     4,096 UTF-8 bytes before copying, excluding the line ending.
     Keep literal breaks for Shift+Enter, key repeats, selections,
     longer lines and a continuation that exceeds the field limit.
@@ -5664,6 +5689,20 @@ to the window so moving a clip leaves the glyph origin unchanged.
 Apply opacity to the premultiplied color and coverage together, inside the
 inherited clip and before the next sibling. Refuse a failed measurement or draw
 before publishing the frame or its targets.
+
+Draw the backgrounds of inline text before drawing the paragraph. Translate
+each displayed byte range to UTF-16 units. Ask the same DirectWrite layout
+for the boxes on each line and in each writing direction. Reuse the layout
+when only the background moves
+(`seeded_a_moving_mark_reuses_its_layout_and_mixed_ink_stays_out`).
+Recompute the fills in the current scheme and submit them before the glyphs
+in the same clip. The display joins the runs once. The painter gives each
+run its own face and ink, and caches the layout only when every run has the
+paragraph's. Check the glyphs against a plain label after moving the
+highlight (`seeded_directwrite_repaints_ranges_on_cached_text`). Compare
+each marked segment to individual character positions after an emoji,
+across a direction change and on wrapped lines
+(`seeded_directwrite_marks_each_visual_segment_after_an_emoji`).
 
 For the optional [Markdown reader](../host/windows/src/labels/markdown.rs),
 select just the Markdown scene table and run record from LLP 1186.005
@@ -6656,12 +6695,21 @@ embedding. Set `Sources::COMMAND_BUTTONS`, supply the
 `device.global-shortcuts` grant in the packaged manifest and set
 `Sources::GLOBAL_SHORTCUT` to `PrintScreen` or
 `Control+Shift+PrintScreen`. Put that token in one named button's
-`aria-keyshortcuts`. Before creating a window, refuse a missing grant, an
-unsupported chord, hidden commands and a plan in which no button can ever
-carry the token. A button inside a scroll region or a list counts only with
-`Sources::SCROLL_BUTTONS`. A loose plan or a focused shortcut alone cannot
-reserve a key. The general package import and generated selection remain open under
-LLP 1172.008.000.
+`aria-keyshortcuts`. Before creating a window, check the grant, chord
+and command support. Require a candidate with a press action that can
+name the chord and have the button role. Use the first recognized role,
+or the kind's role when the attribute is empty or absent. A row or an
+image with the button role needs `tabindex` to take focus. `autofocus`
+requests focus but does not make a row focusable.
+
+Follow component calls and slot fills. Require one path from the candidate
+to the page without a literal `aria-hidden=true` and, unless
+`Sources::SCROLL_BUTTONS` is set, outside scroll regions and lists.
+Refuse a candidate with a literal `inert=true` or `display="none"` of its own.
+Admission leaves open bindings, inert or undisplayed containers and layout to
+presentation.
+A loose plan or a focused shortcut alone cannot reserve a key. The general
+package import and generated selection remain open under LLP 1172.008.000.
 
 Before showing the window, call
 [RegisterHotKey](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey)
@@ -6679,6 +6727,12 @@ open menu, and delivers a buffered edit first. Do nothing when two buttons
 carry the token. The key does not activate the window. As with UI
 Automation, the action can write the clipboard only while the window
 already has focus.
+
+The shortcut and the custom title bar can each keep the displayed commands
+available. When a UI Automation provider attaches, share the current
+snapshot under the lock that registers the provider. Compare the next
+change with that snapshot. Only the current provider can stop
+notifications when it disconnects.
 
 The [admission and selection tests](../host/windows/tests/window/hotkey.rs) run on every
 build host. The [desktop tests](../host/windows/tests/desktop/hotkey.rs)
@@ -6905,8 +6959,12 @@ UTF-16 caret position against the original notes.
 
 For a development build of [Hello](../apps/hello/app.contract), embed
 the compiled plan and Windows compatibility manifest in one executable.
-Before replacing the previous build, ask the executable to admit its plan
-and compare the returned bytes with a fresh compilation of the input.
+Both the CLI and the build script use the native compiler’s sRGB palette
+for fixed theme colours. The single-file plan needs no app manifest at launch.
+Ask the executable to admit its plan and compare the returned bytes
+with the plan from the start of the build. After staging the file,
+compile the input again. Replace the previous build only if all three
+plans agree.
 Report the host's admission error when a compiled plan cannot run.
 A failed compilation, refusal, mismatch or locked destination leaves the
 previous executable in place. On a clean machine, open the executable

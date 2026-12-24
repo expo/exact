@@ -69,9 +69,9 @@ final class MacAreaView: MacPasteBase {
   static func offers(
     _ item: any NSValidatedUserInterfaceItem, _ editor: NSTextView, to field: (any MacTextDraft)?
   ) -> Bool {
-    let plain = item.action == #selector(NSTextView.pasteAsPlainText(_:))
-    return (plain || item.action == #selector(NSText.paste(_:))) && accepts(editor, field)
-      && !contents(.general, editor, plain: plain, reading: false).sources.isEmpty
+    (item.action == #selector(NSTextView.pasteAsPlainText(_:))
+      || item.action == #selector(NSText.paste(_:))) && accepts(editor, field)
+      && NSPasteboard.general.availableType(from: [.fileURL, .png, .tiff]) != nil
   }
 
   /// Returns whether the handler took files, which leaves AppKit nothing to insert.
@@ -79,18 +79,21 @@ final class MacAreaView: MacPasteBase {
     guard Self.accepts(editor, field), let field, let host = field.host,
       let node = host.snapshot?.node(field.nodeId)
     else { return false }
-    let (text, sources) = Self.contents(.general, editor, plain: plain)
+    let board = NSPasteboard.general
+    let ((text, sources), html) = MacPasteHTML.read(board, plain: plain) {
+      Self.contents(board, editor, plain: plain)
+    }
     guard !sources.isEmpty else {
       if text.isEmpty { return false }
       if waiting == 0 {
-        host.post(paste: text, files: [], to: node)
+        host.post(paste: text, html, files: [], to: node)
         return false
       }
       waiting += 1
       queue.async { [weak self, weak host] in
         DispatchQueue.main.async {
           self?.waiting -= 1
-          host?.post(paste: text, files: [], to: node)
+          host?.post(paste: text, html, files: [], to: node)
         }
       }
       return false
@@ -101,7 +104,7 @@ final class MacAreaView: MacPasteBase {
       DispatchQueue.main.async {
         self?.waiting -= 1
         guard let copied = try? copied.get() else { return NSSound.beep() }
-        if host?.post(paste: text, files: copied.paths, to: node) != true {
+        if host?.post(paste: text, html, files: copied.paths, to: node) != true {
           try? FileManager.default.removeItem(at: copied.directory)
         }
       }
@@ -114,7 +117,7 @@ final class MacAreaView: MacPasteBase {
   }
 
   private static func contents(
-    _ board: NSPasteboard, _ editor: NSTextView, plain: Bool, reading: Bool = true
+    _ board: NSPasteboard, _ editor: NSTextView, plain: Bool
   ) -> (text: String, sources: [Source]) {
     let text =
       board.string(forType: .string) ?? (plain ? nil : macMarkdownText(editor, board)) ?? ""
@@ -126,9 +129,18 @@ final class MacAreaView: MacPasteBase {
     }
     if !files.isEmpty { return (text, files.map(Source.file)) }
     // Office apps add a picture of the text they copy. A browser adds an image's address as text.
-    guard text.isEmpty || text == NSURL(from: board)?.absoluteString,
-      let type = board.availableType(from: [.png, .tiff]),
-      let data = reading ? board.data(forType: type) : Data()
+    func matchesAddress() -> Bool {
+      guard let address = NSURL(from: board) as URL?, let readable = URL(string: text) else {
+        return false
+      }
+      func normalized(_ url: URL) -> String {
+        url.absoluteString.replacing(#/%[0-9a-fA-F]{2}/#) { $0.output.uppercased() }
+      }
+      return normalized(address) == normalized(readable)
+    }
+    guard let type = board.availableType(from: [.png, .tiff]),
+      text.isEmpty || matchesAddress(),
+      let data = board.data(forType: type)
     else { return (text, []) }
     return (text, [.bitmap(data)])
   }
@@ -171,15 +183,17 @@ final class MacAreaView: MacPasteBase {
 
 extension SessionView {
   @discardableResult
-  fileprivate func post(paste text: String, files: [String], to field: ExactSceneNode) -> Bool {
+  fileprivate func post(
+    paste text: String, _ html: MacPasteHTML, files: [String], to field: ExactSceneNode
+  ) -> Bool {
     guard !retired, let session, let snapshot, let node = snapshot.node(field.node),
       node.generation == field.generation, acceptsMacEditor(node, snapshot),
       postAppNativeEventWithRequest(
         session,
         ExactSceneTarget(
           revision: snapshot.header.revision, node: node.node, generation: node.generation),
-        SceneNativeEvent.paste.rawValue, 0, files.joined(separator: "\n") + "\0" + text, snapshot,
-        requireRun: true)
+        SceneNativeEvent.paste.rawValue, html.request,
+        files.joined(separator: "\n") + "\0" + html.payload(text), snapshot, requireRun: true)
     else { return false }
     take()
     return true
