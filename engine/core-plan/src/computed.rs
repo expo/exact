@@ -623,9 +623,12 @@ fn split_top<'a>(raw: &'a str, sep: impl Fn(char) -> bool + 'a) -> impl Iterator
 }
 
 /// A glyph shadow can use the current ink and has neither spread nor an inset.
-fn parse_shadows_open(plan: &Plan, raw: &str, text: bool) -> Option<Declaration> {
+fn parse_shadows_open(
+    raw: &str,
+    text: bool,
+    read: impl Fn(&str) -> Option<StyleValue>,
+) -> Option<Declaration> {
     use crate::paint::{ShadowColour, ShadowLayer, ShadowList};
-    let raw = raw.trim();
     if css_wide(raw, &["none"]) {
         return Some(Declaration::EmptyShadow);
     }
@@ -648,7 +651,7 @@ fn parse_shadows_open(plan: &Plan, raw: &str, text: bool) -> Option<Declaration>
             } else if text && colour.is_none() && token.eq_ignore_ascii_case("currentcolor") {
                 colour = Some(ShadowColour::Current);
             } else if colour.is_none() {
-                colour = Some(match literal_colour(plan, token)? {
+                colour = Some(match read(token)? {
                     StyleValue::Color(c) => ShadowColour::Fixed(c),
                     StyleValue::ColorPair(p) => ShadowColour::Pair(p),
                     _ => return None,
@@ -696,6 +699,8 @@ fn parse_scalar(
     let css = || value.as_str().map(legacy::trim);
     let srgb = |s: &str| parse_colour?(crate::theme::colour(p, s).unwrap_or(s));
     let pair = |s: &str| colour_pair(literal_colour(p, s)?);
+    // A choice the generator took for closed can reach a reader linked without sRGB.
+    let shade = |s: &str| srgb(s).or_else(|| literal_colour(p, s));
     if let Some(id) = StyleId::from_bit(u32::from(b.id)) {
         if id == StyleId::PlaceholderColor {
             let raw = text()?;
@@ -759,7 +764,7 @@ fn parse_scalar(
                     });
                 }
                 F::Shadows => {
-                    return parse_shadows_open(p, value.as_str()?, b.is_style(StyleId::TextShadow))
+                    return parse_shadows_open(text()?, b.is_style(StyleId::TextShadow), shade)
                 }
                 F::ColorScheme => {
                     let raw = text()?;
