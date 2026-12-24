@@ -447,6 +447,7 @@ grow = [
   [16, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
   [116, "Prerendered pages update their title and metadata after local actions, preserve the previous input on a refused edit and leave unrelated pages free of script."],
   [40, "Web apps keep drafts, focus and selection with their keyed controls across startup and retries, initialize components from the first accepted sample and deliver early actions once with their original arguments."],
+  [1, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
 ]
 
 [[piece]]
@@ -603,6 +604,7 @@ grow = [
   [11, "The Apple builder and module inspector record the same linked Swift calls so updates cannot use operations missing from the installed app."],
   [18, "The iOS development launcher warns when the prebuilt host omits a declared split and gives the app’s standalone build command without repeating it on every reload."],
   [29, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
+  [2, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
 ]
 
 [[piece]]
@@ -738,6 +740,7 @@ grow = [
   [11, "The iOS builder and installed SDK include background audio for linked app-owned players, explain incompatible requests and show the selected mode in module inspection."],
   [1, "A card can tilt and move from one drag sample while the Windows checker tells authors to omit rotation where it cannot be drawn."],
   [20, "Apps get the source location and remedy for each unsupported video setting while Mac builds preserve other linker errors and iOS plans distinguish a missing player from an unsupported setting."],
+  [8, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
 ]
 
 [[piece]]
@@ -1609,6 +1612,7 @@ grow = [
   [16, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
   [43, "UIKit keeps commands and URL openings with the frame that presents them and restores link actions when an app repairs a failed projection."],
   [129, "Lets a phone app send chosen saved states to its watch app, and lets the watch app take each one in a single turn when it can hold it."],
+  [147, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
 ]
 
 [[piece]]
@@ -2518,6 +2522,7 @@ grow = [
   [140, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
   [219, "The core keeps the text of password fields out of the turn record on every way an action can copy it, and drops edits to a field that the app has made read-only."],
   [16, "Lets a host settle root states that arrive from another device in one turn, and leaves every state alone when the turn is refused."],
+  [16, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
 ]
 
 [[piece]]
