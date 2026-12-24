@@ -1150,12 +1150,14 @@ mod turn_retention;
 mod window_dialogs;
 
 #[cfg(not(exact_apple_canvas))]
-pub(crate) const INVALID_SCROLL_REPORTS: [(f64, f64); 5] = [
+pub(crate) const INVALID_SCROLL_REPORTS: [(f64, f64); 7] = [
     (70., -1.),
     (f64::NAN, 90.),
     (70., f64::INFINITY),
     (f64::INFINITY, 90.),
     (70., f64::NAN),
+    (f64::NEG_INFINITY, 90.),
+    (70., f64::NEG_INFINITY),
 ];
 
 #[cfg(any(exact_native, all(feature = "plain-scroll", not(exact_apple_canvas))))]

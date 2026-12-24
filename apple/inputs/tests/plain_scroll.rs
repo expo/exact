@@ -68,6 +68,7 @@ fn plain_scroll_rejects_bad_ranges_before_posting_and_completes_once() {
     assert_eq!((lo, hi), (f64::NEG_INFINITY, f64::INFINITY));
     unsafe { exact_session_scroll_interactive(raw, true) };
     assert!(report(&mut session, 17., 300., false));
+    assert!(session.error_output().is_empty());
     let changed = session.engine().unwrap().turns(0).pop().unwrap();
     assert_eq!(changed.verdict, Verdict::Accepted);
     assert!(changed.writes.is_empty());
