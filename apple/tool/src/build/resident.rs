@@ -252,7 +252,8 @@ pub(super) fn admit_manifest(app: &Path) -> Result<contract::Manifest> {
     if exact_apple_stamp::icons::has_alternates(&manifest.json) {
         exact_apple_stamp::icons::catalog(app, &manifest.json, false).map_err(Failure::check)?;
     }
-    return_if!(exact_apple_stamp::plist::associated_domains(&manifest).next().is_none() => Ok(manifest));
+    let field = classify::simulator_link_fields(&manifest).next();
+    let_or_return!(Some((field, _)) = field => Ok(manifest));
     let plan = simulator_plan(app)?;
     let command: &[&str] = if plan.module_link {
         &["exact", "build", "ios", "--sdk", "simulator"]
@@ -269,7 +270,7 @@ pub(super) fn admit_manifest(app: &Path) -> Result<contract::Manifest> {
     };
     Err(Failure::finding(
         format!(
-            "The resident host cannot embed host.ios.associatedDomains. On macOS with Xcode, run `{}` from the app directory.",
+            "The resident host cannot embed host.ios.{field}. On macOS with Xcode, run `{}` from the app directory.",
             command.join(" ")
         ),
         command,

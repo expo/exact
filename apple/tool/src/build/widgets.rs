@@ -161,6 +161,7 @@ fn metadata(ctx: &SwiftLinkInputs<'_>, bundle: &Path, module: &str, target: &str
 pub(super) fn package(
     ctx: &SwiftLinkInputs<'_>,
     opts: &mut exact_apple_stamp::plist::PlistOptions,
+    app: &exact_apple_stamp::plist::Entitlements,
 ) -> Result<()> {
     return_if!(ctx.manifest.json.get("controls").is_none() => Ok(()));
     metadata(ctx, ctx.bundle, &opts.module_name, "app")?;
@@ -192,7 +193,14 @@ pub(super) fn package(
         "-o",
         &executable.display().to_string(),
     ]));
+    let sections = swift_link::entitle_simulator(
+        &mut args,
+        &bundle,
+        ctx.options.simulator,
+        &app.widget_extension(),
+    )?;
     run_swift(&args, ctx.swift_cache_root)?;
+    sections.remove()?;
     metadata(ctx, &bundle, name, "widget")?;
     publication::finish_extension(&bundle, &executable, ctx.options.simulator)
 }

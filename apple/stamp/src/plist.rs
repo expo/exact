@@ -796,8 +796,18 @@ pub struct Entitlements {
     pub application_groups: Vec<String>,
 }
 
-pub fn associated_domains(manifest: &contract::Manifest) -> impl Iterator<Item = &str> {
-    strings(&manifest.json["host"]["ios"]["associatedDomains"])
+fn keychain_groups(
+    identifier: &str,
+    needs_private: bool,
+    shared: impl Iterator<Item = String>,
+) -> Vec<String> {
+    let mut shared = shared.peekable();
+    if !needs_private && shared.peek().is_none() {
+        return Vec::new();
+    }
+    std::iter::once(identifier.to_owned())
+        .chain(shared.filter(|group| group != identifier))
+        .collect()
 }
 
 pub fn share_group(identifier: &str) -> String {
@@ -814,14 +824,15 @@ impl Entitlements {
         account_origin: bool,
     ) -> Self {
         let device = sdk == SdkTarget::Device;
-        let application_identifier = if device {
-            format!("$(AppIdentifierPrefix){identifier}")
-        } else {
-            identifier.to_owned()
-        };
-        let group = (local_modules || account_origin).then(|| application_identifier.clone());
+        let prefix = if device { "$(AppIdentifierPrefix)" } else { "" };
+        let application_identifier = format!("{prefix}{identifier}");
+        let ios = &manifest.json["host"]["ios"];
         Self {
-            keychain_access_groups: group.into_iter().collect(),
+            keychain_access_groups: keychain_groups(
+                &application_identifier,
+                local_modules || account_origin,
+                strings(&ios["keychainGroups"]).map(|name| format!("{prefix}{name}")),
+            ),
             application_groups: if manifest.json.get("share_target").is_some() {
                 vec![share_group(identifier)]
             } else {
@@ -833,7 +844,9 @@ impl Entitlements {
             apple_sign_in: Vec::new(),
             healthkit: false,
             aps_environment: None,
-            associated_domains: associated_domains(manifest).map(str::to_owned).collect(),
+            associated_domains: strings(&ios["associatedDomains"])
+                .map(str::to_owned)
+                .collect(),
         }
     }
 
@@ -847,15 +860,21 @@ impl Entitlements {
     }
 
     fn extension(&self, suffix: &str, application_groups: Vec<String>) -> Self {
+        let application_identifier = format!("{}.{suffix}", self.application_identifier);
         Self {
-            application_identifier: format!("{}.{suffix}", self.application_identifier),
+            // The app's default group stays private even when an extension shares other items.
+            keychain_access_groups: keychain_groups(
+                &application_identifier,
+                false,
+                self.keychain_access_groups.iter().skip(1).cloned(),
+            ),
+            application_identifier,
             team: self.team.clone(),
             get_task_allow: self.get_task_allow,
             application_groups,
             associated_domains: Vec::new(),
             apple_sign_in: Vec::new(),
             healthkit: false,
-            keychain_access_groups: Vec::new(),
             aps_environment: None,
         }
     }
