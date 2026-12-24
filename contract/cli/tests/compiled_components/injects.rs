@@ -310,6 +310,39 @@ fn slot_bindings_follow_the_nearest_group_and_keep_other_caller_providers() {
 }
 
 #[test]
+fn a_slot_binding_wins_over_an_inject_default() {
+    use crate::compiled_components::find_by_test_id;
+    let src = r#"component App:
+  view:
+    column:
+      Word(id="outside")
+      Compact():
+        Word(id="inside")
+component Compact:
+  slot:
+    compact = true
+  view:
+    column:
+      children
+component Word(id: string):
+  inject:
+    compact: bool = false
+  view:
+    text "Word" testId=id padding=(compact ? 4 : 12)
+"#;
+    let (shared, inline) = accepted(src);
+    assert_eq!(shared.component_uses.len(), 2);
+    for plan in [shared, inline] {
+        let r = boot(plan).unwrap();
+        for (id, points) in [("outside", 12.), ("inside", 4.)] {
+            let word = find_by_test_id(&r, id).unwrap();
+            let style = &r.kernel().node(word).unwrap().style;
+            assert_eq!(style.padding_top, Dimension::Points(points), "{id}");
+        }
+    }
+}
+
+#[test]
 fn slot_bindings_cannot_replace_caller_or_other_slot_bindings() {
     let source = GROUPS.replacen(
         "    prefix =",
