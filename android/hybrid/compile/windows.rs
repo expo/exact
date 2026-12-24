@@ -22,6 +22,7 @@ pub(crate) struct Features {
     tap_positions: bool,
     images: bool,
     image_sizes: bool,
+    image_data: bool,
     paragraphs: bool,
     inline_controls: bool,
     link_role: bool,
@@ -98,6 +99,7 @@ impl Features {
             tap_positions: plan.uses_tap_positions(),
             images,
             image_sizes,
+            image_data: images && contract::uses_image_data(plan),
             tier2,
             gradients: link::plan_uses_gradient(plan),
             backdrop_blur: link::plan_uses_progressive_blur(plan),
@@ -214,6 +216,11 @@ impl Features {
             for name in [
                 "AppFiles.kt",
                 "AppImages.kt",
+                if self.image_data {
+                    "ImageData.kt"
+                } else {
+                    "stubs/ImageDataStub.kt"
+                },
                 "ImageDiskCache.kt",
                 "ImageStore.kt",
             ] {

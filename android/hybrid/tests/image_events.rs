@@ -25,7 +25,7 @@ const APP: &str = r#"component App:
 #[test]
 fn android_raster_headers_match_contract() {
     use contract_types::url::RASTER_DATA_IMAGE_PREFIXES;
-    let store = include_str!("../app/src/main/java/exact/android/images/ImageStore.kt");
+    let store = include_str!("../app/src/main/java/exact/android/images/ImageData.kt");
     let headers = RASTER_DATA_IMAGE_PREFIXES
         .iter()
         .map(|prefix| format!("    {prefix:?},\n"))

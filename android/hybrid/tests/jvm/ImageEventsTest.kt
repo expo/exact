@@ -9,6 +9,7 @@ import exact.android.images.ImageResults
 import exact.android.images.ImageStore
 import exact.android.images.imageDataBytes
 import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -126,7 +127,7 @@ internal object ImageEventsTest {
                 width: Float = 32f,
                 fit: Int = FIT_FILL,
             ) {
-                val buf = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN)
+                val buf = ByteBuffer.allocate(512 + nodes.sumOf { it.second.length }).order(ByteOrder.LITTLE_ENDIAN)
                 buf.putLong(scene.revision + 1).putInt(1).put(1)
                 buf.putInt(nodes.size)
                 for ((id, _) in nodes) buf.putInt(id)
@@ -356,15 +357,44 @@ internal object ImageEventsTest {
             check(imageDataBytes(inline, bytes.size).contentEquals(bytes))
             check(imageDataBytes(inline, 1) == null)
             check(imageDataBytes("data:image/png;base64,AAAB", 1) == null)
-            for (source in listOf(inline, " DATA:IMAGE/PNG;BASE64,$body ")) {
-                show(1 to source)
-                val redraw = drain()
+            val cache = ImageStore::class.java.getDeclaredField("cache").apply { isAccessible = true }
+                .get(store) as android.util.LruCache<*, *>
+            cache.evictAll()
+            val maxSize = cache.maxSize()
+            cache.resize(inline.length + 8)
+            show(1 to inline)
+            check(drain().single() == inline)
+            expect("${scene.revision}/1/1/$IMAGE_LOAD")
+            val bitmap = checkNotNull(store.getOrFetch(inline, 32, 32, FIT_FILL))
+            check(bitmap.width == 2 && bitmap.height == 1 && bitmap.getPixel(0, 0) == color)
+            check(store.getOrFetch(inline, 32, 32, FIT_FILL) === bitmap)
+            check(cache.size() == inline.length + bitmap.allocationByteCount) { "inline charge ${cache.size()}" }
+
+            // A larger key is held only while the scene already owns the source.
+            val larger = " DATA:IMAGE/PNG;BASE64,$body "
+            cache.evictAll()
+            show(good)
+            drain()
+            expect("${scene.revision}/1/1/$IMAGE_LOAD")
+            val neighbor = checkNotNull(store.getOrFetch(good.second, 32, 32, FIT_FILL))
+            show(1 to larger)
+            check(drain().single() == larger)
+            expect("${scene.revision}/1/1/$IMAGE_LOAD")
+            check(store.getOrFetch(larger, 32, 32, FIT_FILL)?.getPixel(0, 0) == color)
+            check(store.getOrFetch(good.second, 32, 32, FIT_FILL) === neighbor) { "inline key evicted its neighbor" }
+            check(cache.size() == bitmap.allocationByteCount + neighbor.allocationByteCount)
+            show()
+            check(cache.size() == neighbor.allocationByteCount) { "oversized key outlived its view" }
+            cache.resize(maxSize)
+
+            for (format in listOf("jpeg", "gif")) {
+                val encoded = ByteArrayOutputStream()
+                check(ImageIO.write(BufferedImage(2, 1, BufferedImage.TYPE_INT_RGB), format, encoded))
+                val url = "data:image/$format;base64," + Base64.getEncoder().encodeToString(encoded.toByteArray())
+                show(1 to url)
+                check(drain().single() == url)
                 expect("${scene.revision}/1/1/$IMAGE_LOAD")
-                check(redraw.single() == source)
-                val node = scene.nodes.getValue(1)
-                val bitmap = checkNotNull(store.getOrFetch(node.imageUrl, 32, 32, node.objectFit))
-                check(bitmap.width == 2 && bitmap.height == 1 && bitmap.getPixel(0, 0) == color)
-                check(store.getOrFetch(source, 32, 32, node.objectFit) === bitmap)
+                check(store.getOrFetch(url, 32, 32, FIT_FILL)?.width == 2)
             }
             for (source in listOf(
                 "data:image/png;base64,",

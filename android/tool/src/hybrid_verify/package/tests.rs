@@ -1209,6 +1209,31 @@ fn relinking_hello_requires_restage_when_the_minimum_changes() {
 }
 
 #[test]
+fn only_image_sources_with_a_raster_header_select_the_data_decoder() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (source, selected) in [
+        (r#""assets/photo.png""#, false),
+        (r#""https://example.com/photo.png""#, false),
+        (r#"" DATA:IMAGE/PNG;BASE64,AA== ""#, true),
+        (r#"`data:image/webp;base64,${body}`"#, true),
+    ] {
+        let app = format!("component App:\n  state body = \"\"\n  view:\n    image ({source})\n");
+        let plan = contract::compile(&app).unwrap();
+        let files = Features::for_plan(&plan)
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        for (file, expected) in [("ImageData.kt", selected), ("ImageDataStub.kt", !selected)] {
+            assert_eq!(
+                files.iter().any(|p| p.ends_with(file) && p.is_file()),
+                expected,
+                "{source} {file}"
+            );
+        }
+    }
+}
+
+#[test]
 fn only_images_missing_an_axis_select_natural_size_reporting() {
     let dir = tempfile::tempdir().unwrap();
     for (dimensions, needs_size) in [

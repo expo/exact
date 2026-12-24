@@ -17,7 +17,6 @@ import exact.android.HttpTransport
 import exact.android.IMAGE_BODY_CEILING_BYTES
 import exact.android.IMAGE_EVENTS
 import java.nio.ByteBuffer
-import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.PriorityBlockingQueue
@@ -27,35 +26,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.ceil
-
-// Checked against Contract by android_raster_headers_match_contract.
-private val imageDataHeaders = listOf(
-    "data:image/png;base64,",
-    "data:image/jpeg;base64,",
-    "data:image/webp;base64,",
-    "data:image/gif;base64,",
-)
-
-private fun imageDataHeader(url: String): String? {
-    val start = url.indexOfFirst { it != ' ' }
-    if (start < 0) return null
-    val header = imageDataHeaders.firstOrNull { url.startsWith(it, start, ignoreCase = true) } ?: return null
-    // Kotlin's ignoreCase folds non-ASCII letters too.
-    return header.takeIf { (start until start + it.length).all { i -> url[i].code < 128 } }
-}
-
-// The last group may encode one, two or three bytes. Check both sides of the conversion.
-internal fun imageDataBytes(url: String, limit: Int): ByteArray? {
-    val start = url.indexOf(',') + 1
-    val end = url.indexOfLast { it != ' ' } + 1
-    val size = end - start
-    if (start == 0 || size !in 4..((limit + 2) / 3 * 4) || size % 4 != 0) return null
-    return try {
-        Base64.getDecoder().decode(url.substring(start, end)).takeIf { it.size <= limit }
-    } catch (_: IllegalArgumentException) {
-        null
-    }
-}
 
 data class ImageCacheKey(
     val url: String,
@@ -87,17 +57,19 @@ class ImageStore(
     private val maxRamBytes = (Runtime.getRuntime().maxMemory() / 8L)
         .coerceIn(12L * 1024L * 1024L, 32L * 1024L * 1024L)
         .toInt()
-    // The canvas draws from the LRU. A no-store entry belongs only to its live scene.
-    private val noStoreKeys = HashSet<ImageCacheKey>()
+    // The canvas draws from the LRU. A no-store image or a key too large to retain
+    // belongs only to its live scene.
+    private val liveKeys = HashSet<ImageCacheKey>()
     private val cache = object : LruCache<ImageCacheKey, Decoded>(maxRamBytes) {
         override fun sizeOf(key: ImageCacheKey, value: Decoded): Int {
             val pixels = value.bitmap.allocationByteCount
-            // A thumbnail can keep a much larger inline source alive through its key.
-            if (pixels >= maxRamBytes || imageDataHeader(key.url) == null) return pixels
-            return pixels + minOf(key.url.length, maxRamBytes - pixels)
+            if (IMAGE_DATA && imageDataHeader(key.url) != null && key !in liveKeys) {
+                return pixels + key.url.length
+            }
+            return pixels
         }
         override fun entryRemoved(evicted: Boolean, key: ImageCacheKey, oldValue: Decoded, newValue: Decoded?) {
-            if (evicted) noStoreKeys.remove(key)
+            if (evicted) liveKeys.remove(key)
         }
     }
     private val diskCache = ImageDiskCache(context.cacheDir)
@@ -252,7 +224,7 @@ class ImageStore(
             }
         }
         synchronized(cache) {
-            noStoreKeys.removeAll { key ->
+            liveKeys.removeAll { key ->
                 if (key.url in liveUrls) return@removeAll false
                 cache.remove(key)
                 true
@@ -260,7 +232,7 @@ class ImageStore(
         }
         // A file missing on the previous mount may be present for this one.
         appImages.sync(liveUrls)
-        failures.pruneInline(liveUrls)
+        if (IMAGE_DATA) failures.pruneInline(liveUrls)
         if (IMAGE_SIZES) sizes?.beginScene(liveUrls)
         for (spec in liveSpecs) {
             if (spec.url.isEmpty()) continue
@@ -293,7 +265,6 @@ class ImageStore(
         val isHttp = url.startsWith("http://") || url.startsWith("https://")
         val appFile = url.startsWith("app:/")
         val assetPath = if (isHttp || appFile) null else bundledAssetPath(url)
-        val header = if (isHttp || appFile || assetPath != null) null else imageDataHeader(url)
         val flight: Flight
         while (true) {
             if (shutdown.get()) return
@@ -309,7 +280,8 @@ class ImageStore(
             val hit = if (appFile) null else cache.get(key)
             if (IMAGE_SIZES && hit != null) sizes?.decoded(key, hit)
             val failed = !appFile && hit == null &&
-                ((!isHttp && assetPath == null && header == null) || failures.suppressed(key, SystemClock.uptimeMillis()))
+                ((!isHttp && assetPath == null && (!IMAGE_DATA || imageDataHeader(url) == null)) ||
+                    failures.suppressed(key, SystemClock.uptimeMillis()))
             if (hit != null || failed) {
                 if (IMAGE_EVENTS && reportCached(spec, hit != null)) scheduleBatch()
                 return
@@ -333,8 +305,7 @@ class ImageStore(
                         if (appFile) {
                             loadAppImages(flight)
                         } else if (!flight.cancelled && !shutdown.get()) {
-                            val bytes = header?.let { imageDataBytes(url, IMAGE_BODY_CEILING_BYTES) }
-                            decodeAndDeliverAll(flight, bytes, assetPath, header)
+                            decodeAndDeliverAll(flight, null, assetPath, null, null)
                         }
                     } finally {
                         flight.cancel()
@@ -365,7 +336,7 @@ class ImageStore(
                             if (!enqueueDecode(priority) {
                                     try {
                                         if (!flight.cancelled && !shutdown.get()) {
-                                            decodeAndDeliverAll(flight, diskEntry.bytes)
+                                            decodeAndDeliverAll(flight, diskEntry.bytes, null, null, null)
                                         }
                                     } finally {
                                         flight.cancel()
@@ -382,7 +353,7 @@ class ImageStore(
                             if (!enqueueDecode(priority) {
                                     try {
                                         if (!flight.cancelled && !shutdown.get()) {
-                                            decodeAndDeliverAll(flight, diskEntry.bytes)
+                                            decodeAndDeliverAll(flight, diskEntry.bytes, null, null, null)
                                         }
                                     } finally {
                                         flight.cancel()
@@ -455,7 +426,7 @@ class ImageStore(
                     if (!enqueueDecode(priority) {
                             try {
                                 if (!flight.cancelled && !shutdown.get()) {
-                                    decodeAndDeliverAll(flight, revalidating.bytes, headers = reply.headers)
+                                    decodeAndDeliverAll(flight, revalidating.bytes, null, reply.headers, null)
                                 }
                             } finally {
                                 flight.cancel()
@@ -476,7 +447,7 @@ class ImageStore(
                 if (!enqueueDecode(priority) {
                         try {
                             if (!flight.cancelled && !shutdown.get()) {
-                                decodeAndDeliverAll(flight, bytes, headers = reply.headers, storeUrl = flight.url)
+                                decodeAndDeliverAll(flight, bytes, null, reply.headers, flight.url)
                             }
                         } finally {
                             flight.cancel()
@@ -578,13 +549,13 @@ class ImageStore(
     private fun decodeAndDeliverAll(
         flight: Flight,
         bytes: ByteArray?,
-        assetPath: String? = null,
-        dataHeader: String? = null,
-        headers: List<Pair<String, String>>? = null,
-        storeUrl: String? = null,
+        assetPath: String?,
+        headers: List<Pair<String, String>>?,
+        storeUrl: String?,
     ) {
         val processed = HashSet<ImageCacheKey>(4)
-        val local = assetPath != null || dataHeader != null
+        val dataHeader = if (IMAGE_DATA && bytes == null && assetPath == null) imageDataHeader(flight.url) else null
+        val body = if (IMAGE_DATA && dataHeader != null) imageDataBytes(flight.url, IMAGE_BODY_CEILING_BYTES) else bytes
         val noStore = headers != null && ImageDiskCache.noStore(headers)
         var anyDecoded = false
         while (true) {
@@ -592,16 +563,18 @@ class ImageStore(
             processed.add(key)
             if (flight.cancelled || shutdown.get()) return
             val hit = cache.get(key)
-            val bmp = hit ?: decodeBitmap(bytes, assetPath, key.bucketW, key.bucketH, key.fit, dataHeader)
+            val bmp = hit ?: decodeBitmap(body, assetPath, key.bucketW, key.bucketH, key.fit, dataHeader)
                 ?.also { it.bitmap.prepareToDraw() }
             // Publish each outcome before the flight can close, including misses
             // when another size in this download succeeds.
             synchronized(flight) {
                 if (flight.cancelled || shutdown.get() || flights[flight.url] !== flight) return
-                failures.decoded(key, bmp != null, local, SystemClock.uptimeMillis())
+                failures.decoded(key, bmp != null, assetPath != null || dataHeader != null, SystemClock.uptimeMillis())
                 if (bmp != null) {
                     if (hit == null) synchronized(cache) {
-                        if (noStore) noStoreKeys.add(key) else noStoreKeys.remove(key)
+                        val liveOnly = noStore || (IMAGE_DATA && dataHeader != null &&
+                            key.url.length > cache.maxSize() - bmp.bitmap.allocationByteCount)
+                        if (liveOnly) liveKeys.add(key) else liveKeys.remove(key)
                         cache.put(key, bmp)
                     }
                     if (IMAGE_SIZES) sizes?.decoded(key, bmp)
@@ -611,7 +584,7 @@ class ImageStore(
             }
         }
         if (flight.cancelled || shutdown.get()) return
-        if (anyDecoded && !local) {
+        if (anyDecoded && dataHeader == null) {
             if (!noStore && deliveredInSession.size < 1024) {
                 deliveredInSession.add(flight.url)
             }
@@ -645,7 +618,7 @@ class ImageStore(
                 return null
             }
             decodeImage(src) { decoder, info, _ ->
-                if (dataHeader != null) require(dataHeader == "data:${info.mimeType};base64,")
+                if (IMAGE_DATA && dataHeader != null) require(dataHeader == "data:${info.mimeType};base64,")
                 // Software allocator keeps GestureController software-canvas rendering safe (LLP 1240.003 D3).
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
@@ -755,13 +728,13 @@ class ImageStore(
         // Failed keys hold the entire payload. Release it when its last view leaves.
         @Synchronized
         fun pruneInline(liveUrls: Set<String>) {
-            if (!hasInlineFailures) return
+            if (!IMAGE_DATA || !hasInlineFailures) return
             hasInlineFailures = false
-            bitmaps.keys.removeIf { key ->
-                if (imageDataHeader(key.url) == null) return@removeIf false
-                if (key.url !in liveUrls) return@removeIf true
-                hasInlineFailures = true
-                false
+            val keys = bitmaps.keys.iterator()
+            while (keys.hasNext()) {
+                val url = keys.next().url
+                if (imageDataHeader(url) == null) continue
+                if (url in liveUrls) hasInlineFailures = true else keys.remove()
             }
         }
 
@@ -781,7 +754,7 @@ class ImageStore(
             if (loaded) {
                 bitmaps.remove(key)
             } else {
-                if (asset && imageDataHeader(key.url) != null) hasInlineFailures = true
+                if (IMAGE_DATA && asset && imageDataHeader(key.url) != null) hasInlineFailures = true
                 bitmaps[key] = backoff(bitmaps[key], asset, now)
             }
         }
@@ -797,7 +770,7 @@ class ImageStore(
         fun clear() {
             sources.clear()
             bitmaps.clear()
-            hasInlineFailures = false
+            if (IMAGE_DATA) hasInlineFailures = false
         }
     }
 }
