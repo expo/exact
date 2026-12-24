@@ -157,6 +157,79 @@ struct Playback {
     precondition(received == [CGSize(width: 192, height: 320)])
   }
 
+  static func checkInput(
+    _ screen: VideoSurface, _ player: ExactNativeInstance,
+    _ props: [String: String], _ events: () -> [VideoInput]
+  ) throws {
+    let window = screen.window!
+    func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) -> NSEvent {
+      NSEvent.mouseEvent(
+        with: type, location: screen.convert(CGPoint(x: x, y: y), to: nil),
+        modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,
+        eventNumber: 1, clickCount: 1, pressure: 1)!
+    }
+    func key(_ type: NSEvent.EventType) -> NSEvent {
+      NSEvent.keyEvent(
+        with: type, location: .zero, modifierFlags: .shift, timestamp: 1,
+        windowNumber: window.windowNumber, context: nil, characters: "A",
+        charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0)!
+    }
+    precondition(!screen.acceptsFirstResponder)
+    precondition(
+      LoopbackRelay(source: "https://example.org/frames", token: UUID().uuidString, failure: {})
+        == nil)
+    precondition(
+      LoopbackRelay(source: "http://127.0.0.1:8090/frames", token: nil, failure: {}) == nil)
+    var active = props
+    active["interactive"] = "true"
+    try player.setProps(active)
+    for scale: CGFloat in [1, 2] {
+      screen.layer!.contentsScale = scale
+      screen.mouseDown(with: mouse(.leftMouseDown, 120, 80))
+      precondition(window.firstResponder === screen)
+      let down = events().last!
+      precondition(down.kind == "pointerdown" && down.x == 0.25 && down.y == 0.25)
+      screen.mouseDragged(with: mouse(.leftMouseDragged, 240, 240))
+      precondition(events().last!.kind == "pointermove" && events().last!.y == 0.75)
+      screen.mouseUp(with: mouse(.leftMouseUp, 520, -20))
+      precondition(
+        events().last!.kind == "pointerup" && events().last!.x == 1 && events().last!.y == 0)
+    }
+    let wheel = CGEvent(
+      scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+      wheel1: -12, wheel2: 4, wheel3: 0)!
+    wheel.location = CGPoint(x: 120, y: NSScreen.screens[0].frame.height - 240)
+    screen.scrollWheel(with: NSEvent(cgEvent: wheel)!)
+    precondition(events().last!.kind == "scroll" && events().last!.dy < 0 && events().last!.dx > 0)
+    screen.keyDown(with: key(.keyDown))
+    precondition(
+      events().last!.kind == "keydown" && events().last!.text == "A"
+        && events().last!.modifiers == 1)
+    screen.keyUp(with: key(.keyUp))
+    precondition(events().last!.kind == "keyup")
+    for (degrees, x, y) in [(90, 0.25, 0.75), (180, 0.75, 0.75), (270, 0.75, 0.25)] {
+      active["rotation"] = String(degrees)
+      try player.setProps(active)
+      let swap = degrees != 180
+      let expected = swap ? CGFloat(240 - 320.0 / 6.0) : 120
+      let count = events().count
+      if swap {
+        screen.mouseDown(with: mouse(.leftMouseDown, 10, 80))
+        precondition(events().count == count)
+      }
+      screen.mouseDown(with: mouse(.leftMouseDown, expected, 80))
+      let down = events().last!
+      precondition(down.kind == "pointerdown" && abs(down.x - x) < 0.001 && abs(down.y - y) < 0.001)
+      screen.mouseUp(with: mouse(.leftMouseUp, expected, 80))
+    }
+    screen.mouseDown(with: mouse(.leftMouseDown, 240, 160))
+    screen.keyDown(with: key(.keyDown))
+    window.makeFirstResponder(nil)
+    precondition(events().suffix(3).map(\.kind) == ["pointercancel", "keyup", "blur"])
+    try player.setProps(props)
+    precondition(!screen.acceptsFirstResponder)
+  }
+
   static func main() throws {
     _ = NSApplication.shared
     NSApp.finishLaunching()
@@ -170,6 +243,7 @@ struct Playback {
         styleMask: [.borderless], backing: .buffered, defer: false)
       window.isReleasedWhenClosed = false
       defer { window.close() }
+      var inputs: [VideoInput] = []
       var sizes: [CGSize] = []
       var stalls: [String] = []
       let events = ExactNativeEvents(
@@ -177,6 +251,10 @@ struct Playback {
           let event = try! JSONSerialization.jsonObject(with: Data(text.utf8)) as! [String: Any]
           let payload = (event["args"] as! [Any]).first!
           switch event["exact:event"] as! String {
+          case "interaction":
+            inputs.append(
+              try! JSONDecoder().decode(
+                VideoInput.self, from: JSONSerialization.data(withJSONObject: payload)))
           case "playing":
             let size = payload as! [String: Int]
             sizes.append(CGSize(width: size["width"]!, height: size["height"]!))
@@ -205,6 +283,7 @@ struct Playback {
       precondition(sizes == [CGSize(width: 240, height: 160)])
       let layer = screen!.layer!.sublayers!.first as! AVSampleBufferDisplayLayer
       if #available(macOS 14.4, *) { until { layer.isReadyForDisplay } }
+      try checkInput(screen!, player!, props) { inputs }
       server.send(jpeg(160, 240) + jpeg(160, 240))
       until { sizes.last == CGSize(width: 160, height: 240) }
       server.clients.last?.cancel()

@@ -1652,6 +1652,45 @@ or three seconds without a picture. The view retries after half a second.
 Set `paused=true` to close the connection while keeping the view mounted.
 Hiding or removing the view also stops decoding.
 
+#### Send input from the picture
+
+Set `interactive=true` and handle `interaction(value: VideoInput)`. A click
+inside the picture focuses the view. Read `kind` to interpret the record.
+
+- `pointerdown`, `pointermove`, `pointerup` and `pointercancel` carry `x`
+  and `y` in the original, unrotated picture. Both range from 0 to 1 with
+  the origin at top left. Presses in the margins are ignored. A drag
+  outside the picture ends at the nearest edge.
+- `scroll` carries the same position and AppKit scroll deltas `dx` and
+  `dy` along the original picture axes. A wheel step counts as ten points.
+- `keydown` and `keyup` carry the macOS virtual key `code`. A key press
+  includes `text` and `repeated`. The `modifiers` bits are Shift (1),
+  Control (2), Option (4) and Command (8). Command shortcuts stay local.
+- `focus` and `blur` delimit keyboard input. Losing focus cancels the drag
+  and releases any held keys before `blur`.
+
+The viewer shows event names locally. To exercise a round trip, keep the
+generated stream running on port 8090. From `apps/live-video`, run the
+[example receiver](../apps/live-video/receiver.mjs) and the app from the
+same shell so they share a fresh token.
+
+```sh
+exact build macos --out build
+export VIEWER_INPUT_TOKEN="$(openssl rand -hex 32)"
+bun receiver.mjs &
+receiver=$!
+build/Viewer.app/Contents/MacOS/Viewer
+kill "$receiver"
+unset VIEWER_INPUT_TOKEN
+```
+
+Choose **Send input to loopback** and click the picture. The receiver
+prints event names. Choose **Stop sending** to disconnect. The example
+accepts only the local source shown above and connects to
+`ws://127.0.0.1:8091/input`. The receiver checks the host, origin and bearer
+token before accepting the socket. Keep `relay` off for other sources.
+Your app can send the typed events over its own authenticated connection.
+
 ### Recognize selected strokes on iPad
 
 Start with the [transparent canvas](https://github.com/expo/exact/blob/main/apple/tool/tests/appearance/ink/app.contract).
