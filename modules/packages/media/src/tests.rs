@@ -803,3 +803,28 @@ fn audio_files_declare_recording_output_and_camera_files_declare_no_media_type()
         }
     }
 }
+
+#[test]
+fn video_needs_both_inputs_and_a_writer_on_the_target() {
+    let s = schema();
+    let video = s.slice("video").expect("separate video link unit");
+    for name in ["media.camera", "media.microphone"] {
+        assert!(video
+            .grants
+            .contains(&GrantSpec::Capability { name: name.into() }));
+    }
+    for target in &s.providers[0].targets {
+        assert_eq!(
+            target.refusal_for_slice("video").is_none(),
+            target.target == Target::Ios
+        );
+    }
+    let (active, _) = reply_at(&MediaReducer.initial_state(), "startVideoRecording", 50);
+    let (still_active, _) = reply_at(&active, "stopAudioRecording", 80);
+    assert_eq!(active, still_active);
+    let (_, reply) = reply_at(&active, "stopVideoRecording", 125);
+    assert!(
+        matches!(reply.as_slice(), [ReducerEffect::Reply {result: Ok(v), ..}]
+        if v["durationMs"] == 75 && v["path"].as_str().unwrap().ends_with(".mp4"))
+    );
+}

@@ -3,3 +3,7 @@ pub const PACKAGE_ID: &str = "@exact/media";
 pub const START: &str = "startAudioRecording";
 pub const STOP: &str = "stopAudioRecording";
 pub const AUDIO: &str = "audio";
+pub const VIDEO: &str = "video";
+pub const START_VIDEO: &str = "startVideoRecording";
+pub const STOP_VIDEO: &str = "stopVideoRecording";
+pub const MUTE_VIDEO: &str = "setVideoRecordingMuted";

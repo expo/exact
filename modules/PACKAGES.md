@@ -16,7 +16,7 @@ On **iOS, Android, macOS and Linux**, Contract can call
   [`openBrowser`](#exactin-app-browser) from a button press. On iOS,
   the app must also omit Canvas drawers and `worlds`.
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
-  can also call `startAudioRecording` and `stopAudioRecording` from
+  can also record audio or video with sound through
   [`@exact/media`](#exactmedia) and `scheduleLocal`, `subscribePush` and
   `unsubscribePush` from [`@exact/notifications`](#exactnotifications).
 - Standalone macOS apps without collections can also call `scheduleLocal`.
@@ -47,7 +47,7 @@ Check each package's entry for browser requirements.
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/maps`](#exactmaps) | Pan and zoom a map and read its bounds | Refused |
-| [`@exact/media`](#exactmedia) | Record audio and take photos | `startAudioRecording`, `stopAudioRecording`, `takePhoto` |
+| [`@exact/media`](#exactmedia) | Record audio or video and take photos | `startAudioRecording`, `stopAudioRecording`, `startVideoRecording`, `setVideoRecordingMuted`, `stopVideoRecording`, `takePhoto` |
 | [`@exact/notifications`](#exactnotifications) | Local reminders and iOS push registration | `scheduleLocal` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
@@ -336,16 +336,29 @@ them from each settled region, then set them to the starting values.
 
 ### `@exact/media`
 
-Records audio from the microphone and takes photos with the camera. The
-web runs all three operations. A standalone iOS app without collections,
-Canvas drawers or `worlds` runs `startAudioRecording` and
-`stopAudioRecording`.
+The web can record audio and take photos. A standalone iOS app without
+collections, Canvas drawers or `worlds` can record audio or video with sound.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `startAudioRecording` | none | none | `media.microphone` |
 | `stopAudioRecording` | none | `RecordingOutput` | `media.microphone` |
+| `startVideoRecording` | none | none | `media.camera`, `media.microphone` |
+| `setVideoRecordingMuted` | `muted: bool` | none | `media.camera`, `media.microphone` |
+| `stopVideoRecording` | none | `RecordingOutput` | `media.camera`, `media.microphone` |
 | `takePhoto` | none | `string` | `media.camera` |
+
+On iOS, add both `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`
+under `apple.permissions` for video. Call `startVideoRecording()` from a button
+press to record the front camera at 640 × 480 and the microphone together.
+Use `setVideoRecordingMuted(muted=true)` for silence and `muted=false` to
+restore sound. Finish with `send stopped = stopVideoRecording()`, where
+`stopped` is a mutation of shape `RecordingOutput`. The result points to one
+MP4 with H.264 video and AAC audio.
+
+Stop before ten minutes and keep the app in the foreground. An interruption,
+a clock failure or reaching the limit discards the take. In that case stop
+reports a failure and you can start again. Only one recording can run at a time.
 
 `RecordingOutput` is `{ durationMs: number, fragmentedMp4: bool, path: string? }`.
 On iOS and the web, match `result.path` and pass the string in `some(path)` to a

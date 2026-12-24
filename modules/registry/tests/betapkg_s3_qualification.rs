@@ -133,7 +133,7 @@ const SLICE3_SPECS: &[BetaSlice3Spec] = &[
         kotlin_package: "exact.modules.exact_media",
         kotlin_interface: Some("ExactMediaAudioSlice"),
         rust_native_rel: "src/native.rs",
-        swift_rel: Some("swift/ExactMedia.swift"),
+        swift_rel: Some("swift/Voice.swift"),
         kotlin_rel: Some("android/ExactMedia.kt"),
         web_rel: "web/audio.mjs",
         web_test_rel: "web/media.test.mjs",
@@ -505,6 +505,12 @@ fn build_impl_inputs(
                 "{swift_rel} must conform to generated {swift_protocol}"
             );
             inputs.impl_files.insert(swift_rel.into(), swift_bytes);
+            if swift_rel == "swift/Voice.swift" {
+                let session = "swift/ExactMedia.swift";
+                inputs
+                    .impl_files
+                    .insert(session.into(), read_non_empty(&pkg_dir.join(session)));
+            }
             let gen = generate_swift6(schema, spec.slice, "ExactModules").unwrap();
             assert!(gen.content.contains(swift_protocol));
             inputs
@@ -1392,6 +1398,10 @@ fn swift6_slice3_adapters_typecheck_against_live_generated_protocols_with_warnin
             .arg(&tmp)
             .arg(&gen_path)
             .arg(&impl_path)
+            .args(
+                (impl_rel == "media/swift/ExactMedia.swift")
+                    .then(|| packages_root().join("media/swift/Voice.swift")),
+            )
             .output()
             .unwrap();
         assert!(

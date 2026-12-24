@@ -1489,3 +1489,6 @@ component App:
             .contains("notifications.push"));
     }
 }
+
+#[path = "movie_tests.rs"]
+mod movie;

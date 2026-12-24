@@ -654,6 +654,11 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
         };
         let linked = match (m.package.as_str(), slice, m.declared.as_str()) {
             (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP) => ios,
+            (
+                media::PACKAGE_ID,
+                media::VIDEO,
+                media::START_VIDEO | media::STOP_VIDEO | media::MUTE_VIDEO,
+            ) => ios,
             (browser::PACKAGE_ID, browser::CORE, browser::OPEN) => {
                 matches!(target, "ios" | "macos" | "android")
             }

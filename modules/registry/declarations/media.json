@@ -15,6 +15,33 @@
         {
           "kind": "capability",
           "name": "media.microphone"
+        },
+        {
+          "kind": "capability",
+          "name": "media.camera"
+        }
+      ],
+      "name": "setVideoRecordingMuted",
+      "options": {
+        "muted": {
+          "optional": false,
+          "type": "bool",
+          "wire": {
+            "kind": "bool"
+          }
+        }
+      },
+      "result": {
+        "kind": "unit"
+      },
+      "slice": "video"
+    },
+    {
+      "answers": null,
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "media.microphone"
         }
       ],
       "name": "startAudioRecording",
@@ -23,6 +50,25 @@
         "kind": "unit"
       },
       "slice": "audio"
+    },
+    {
+      "answers": null,
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "media.microphone"
+        },
+        {
+          "kind": "capability",
+          "name": "media.camera"
+        }
+      ],
+      "name": "startVideoRecording",
+      "options": {},
+      "result": {
+        "kind": "unit"
+      },
+      "slice": "video"
     },
     {
       "answers": "RecordingOutput",
@@ -39,6 +85,26 @@
         "name": "RecordingOutput"
       },
       "slice": "audio"
+    },
+    {
+      "answers": "RecordingOutput",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "media.microphone"
+        },
+        {
+          "kind": "capability",
+          "name": "media.camera"
+        }
+      ],
+      "name": "stopVideoRecording",
+      "options": {},
+      "result": {
+        "kind": "named",
+        "name": "RecordingOutput"
+      },
+      "slice": "video"
     },
     {
       "answers": "string",
@@ -116,6 +182,32 @@
       "linkUnit": "exact_pkg_media_camera",
       "usageDescriptions": [
         "NSCameraUsageDescription"
+      ]
+    },
+    "video": {
+      "androidPermissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
+      ],
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "media.microphone"
+        },
+        {
+          "kind": "capability",
+          "name": "media.camera"
+        }
+      ],
+      "linkUnit": "exact_pkg_media_video",
+      "targetRefusals": {
+        "android": "Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app.",
+        "macos": "Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app.",
+        "web": "Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app."
+      },
+      "usageDescriptions": [
+        "NSCameraUsageDescription",
+        "NSMicrophoneUsageDescription"
       ]
     }
   },

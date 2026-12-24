@@ -211,12 +211,31 @@ pub fn apple_provider(
             plan,
             id,
             media_schema(),
-            &[(media::AUDIO, &[media::START, media::STOP])],
+            &[
+                (media::AUDIO, &[media::START, media::STOP]),
+                (
+                    media::VIDEO,
+                    &[media::START_VIDEO, media::STOP_VIDEO, media::MUTE_VIDEO],
+                ),
+            ],
             include_bytes!("../../../registry/declarations/media.json"),
         )?;
         let folder = root.join("modules/packages/media/swift");
-        let sources = ["ExactMedia.swift", "RecordingProvider.swift"].map(|name| folder.join(name));
-        (schema, folder, sources.into())
+        let mut sources = vec![
+            folder.join("ExactMedia.swift"),
+            folder.join("RecordingProvider.swift"),
+        ];
+        if schema.slice(media::AUDIO).is_some() {
+            sources.push(folder.join("Voice.swift"));
+            sources.push(folder.join("VoiceProvider.swift"));
+        }
+        if schema.slice(media::VIDEO).is_some() {
+            sources.push(folder.join("Movie.swift"));
+            sources.push(folder.join("VideoProvider.swift"));
+        } else {
+            sources.push(folder.join("AudioProvider.swift"));
+        }
+        (schema, folder, sources)
     } else if provider_interface(id) == browser::PACKAGE_ID {
         let schema = browser_provider(plan, id, browser_schema())?;
         let folder = root.join("modules/packages/in-app-browser");

@@ -2,6 +2,15 @@ use crate::harness::{Probe, Seed};
 
 pub const PROBES: &[Probe] = &[
     Probe {
+        name: "media-video",
+        dir: "media",
+        slices: &["video"],
+        swift: "media-video.swift",
+        support: &[],
+        rust_core: None,
+        checks: 13,
+    },
+    Probe {
         name: "media-audio",
         dir: "media",
         slices: &["audio"],
@@ -49,6 +58,14 @@ pub const PROBES: &[Probe] = &[
 ];
 
 pub const SEEDS: &[Seed] = &[
+    Seed {
+        tag: "media-muted-audio",
+        probe: "media-video",
+        dir: "media",
+        file: "Movie.swift",
+        edits: &[("try input.append(isVideo ? sample : sound.filter(sample, at: now))", "input.append(sample)")],
+        message: "muted samples reached the MP4",
+    },
     // Releasing one holder deactivates the audio session another session still holds.
     Seed {
         tag: "media-shared-holder",

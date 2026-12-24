@@ -79,7 +79,13 @@ pub const SLICES: &[Slice] = &[
         dir: "media",
         slice: "audio",
         schema: exact_pkg_media::schema,
-        swift: &["swift/ExactMedia.swift"],
+        swift: &["swift/ExactMedia.swift", "swift/Voice.swift"],
+    },
+    Slice {
+        dir: "media",
+        slice: "video",
+        schema: exact_pkg_media::schema,
+        swift: &["swift/Movie.swift"],
     },
     Slice {
         dir: "media",
@@ -244,8 +250,8 @@ fn every_swift_slice_typechecks_alone_and_with_its_package() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-    // Sixteen slices alone, and media, sign-in and webview with both slices.
-    assert_eq!(passed, 19);
+    // Seventeen slices alone, and media, sign-in and webview with all their slices.
+    assert_eq!(passed, 20);
     assert_eq!(packages().len(), 13);
     println!("Swift 6 typecheck against iphonesimulator: {passed} modules");
 }

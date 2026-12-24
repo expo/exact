@@ -1,0 +1,86 @@
+use super::*;
+use local::media::{PACKAGE_ID, START, START_VIDEO};
+
+fn recording_providers(check: impl Fn(&Packages)) {
+    let app = tempfile::tempdir().unwrap();
+    let entry = app.path().join("app.contract");
+    let manifest = app.path().join("app.json");
+    let mut doc = serde_json::json!({
+        "app":{"name":"Movie","id":"dev.exact.movie"},"packages":[PACKAGE_ID],
+        "grants":["media.microphone","media.camera"],
+        "apple":{"permissions":{"NSMicrophoneUsageDescription":"Sound","NSCameraUsageDescription":"Video"}}
+    });
+    for calls in [&[START][..], &[START_VIDEO], &[START, START_VIDEO]] {
+        let video = calls.contains(&START_VIDEO);
+        let mut source = format!(
+            "use {} from \"{PACKAGE_ID}\"\ncomponent App:\n",
+            calls.join(", ")
+        );
+        for name in calls {
+            writeln!(source, "  action do{name}:\n    {name}()").unwrap();
+        }
+        source.push_str("  view:\n    column:\n");
+        for name in calls {
+            writeln!(source, "      button \"{name}\" press=do{name}").unwrap();
+        }
+        fs::write(&entry, source).unwrap();
+        doc["grants"] = serde_json::json!(["media.microphone", "media.camera"]);
+        fs::write(&manifest, doc.to_string()).unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+        else {
+            panic!("expected a standalone recorder")
+        };
+        let pkg = ios(&plan, app.path()).unwrap();
+        let provider = &pkg.providers[0];
+        assert_eq!(pkg.purposes.contains_key("NSCameraUsageDescription"), video);
+        assert_eq!(
+            provider.sources.iter().any(|p| p.ends_with("Movie.swift")),
+            video
+        );
+        assert_eq!(
+            provider.bindings.matches("struct RecordingOutput:").count(),
+            1
+        );
+        assert_eq!(provider.bindings.contains(START), calls.contains(&START));
+        assert_eq!(provider.bindings.contains(START_VIDEO), video);
+        check(&pkg);
+        if video {
+            doc["grants"] = serde_json::json!(["media.microphone"]);
+            fs::write(&manifest, doc.to_string()).unwrap();
+            assert!(ios(&plan, app.path())
+                .err()
+                .unwrap()
+                .contains("media.camera"));
+        }
+    }
+}
+
+#[test]
+fn video_provider_selection() {
+    recording_providers(|_| {});
+}
+
+#[test]
+#[ignore = "requires the iOS Simulator SDK"]
+fn compile_video_provider() {
+    let sdk = std::process::Command::new("xcrun")
+        .args(["--sdk", "iphonesimulator", "--show-sdk-path"])
+        .output()
+        .unwrap();
+    let sdk = String::from_utf8(sdk.stdout).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    recording_providers(|pkg| {
+        let out = tempfile::tempdir().unwrap();
+        let ctx = Build {
+            out: out.path(),
+            cache: cache.path(),
+            resources: out.path(),
+            sdk: sdk.trim(),
+            sdk_name: "iphonesimulator",
+            triple: "arm64-apple-ios16.0-simulator",
+            has_exact_modules: false,
+        };
+        pkg.attach(&ctx, &mut Vec::new()).unwrap();
+    });
+}
