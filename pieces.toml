@@ -1609,6 +1609,7 @@ grow = [
   [16, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
   [43, "UIKit keeps commands and URL openings with the frame that presents them and restores link actions when an app repairs a failed projection."],
   [129, "Lets a phone app send chosen saved states to its watch app, and lets the watch app take each one in a single turn when it can hold it."],
+  [2, "A full swipe keeps Delete visible until the write finishes or the next horizontal drag dismisses it."],
 ]
 
 [[piece]]
