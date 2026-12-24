@@ -131,6 +131,8 @@ pub struct Sites {
     pub list_selection: Option<Span>,
     /// First query of a split decision.
     pub split_read: Option<Span>,
+    /// First preferred width requested by a form sheet.
+    pub form_width: Option<Span>,
     /// Literal file paths in share requests, once per authored entry.
     pub share_paths: std::collections::BTreeSet<Span>,
     /// First field with inline atoms, for host admission.
@@ -480,6 +482,7 @@ impl Sites {
             list_action: None,
             list_selection: None,
             split_read: None,
+            form_width: None,
             share_paths: Default::default(),
             atoms: None,
             backdrop: None,
