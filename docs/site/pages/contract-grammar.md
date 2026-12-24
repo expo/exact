@@ -696,7 +696,7 @@ component App:
 
 - `mount` starts the timer when the component appears. `when` runs it while the condition is true. `key=` starts it again when the value changes.
 - `every` and a `mount` task's `after` need a literal duration. With `when` or `key=`, `after(delay, act)` reads the delay in milliseconds each time the timer starts.
-- `change(act)` calls the action once when the component appears and once after each update that changes the `key=` value. It needs `key=` and takes no options.
+- `change(act)` calls the action when the component appears and after the `key=` value changes. If the value changes again before the action runs, the action runs once and reads the latest state. It needs `key=` and takes no options.
 - `wait=` holds the action for the next frame, the next update, the end of a scroll or an idle moment. `max=` limits that wait in milliseconds, for `scrollend` and `idle`. `tolerance=` lets the host group timers, and cannot be used with `wait=`. `every(frame, …)` takes no `wait=` or `tolerance=`.
 
 ### Sequences and tools

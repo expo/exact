@@ -521,17 +521,24 @@ fn a_change_task_runs_in_each_row_that_stays() {
     }
 }
 
-/// Calls outside a row keep the order of the page, whichever component they use.
+/// Calls outside a row keep the order of the page, whichever component they use. A keyed call
+/// in a fill that no receiver places does not count.
 #[test]
 fn change_tasks_outside_rows_run_in_the_order_of_the_calls() {
     let calls = r#"      Item(id="a", selected=selected, report=log)
       Last(selected=selected, report=log)
       Item(id="b", selected=selected, report=log)
+      Empty():
+        Item(id="c", selected=selected, report=log) key=selected
 "#;
     let source = CHANGES.replace(
         "      for name in names key=name:\n        Item(id=name, selected=selected, report=log)\n",
         calls,
     ) + r#"
+component Empty:
+  slot
+  view:
+    text "empty"
 component Last(selected: string, report: action(string)):
   action sync:
     report("z")
@@ -545,6 +552,46 @@ component Last(selected: string, report: action(string)):
     let mut r = boot(plan).unwrap();
     r.advance(0.).unwrap();
     assert_eq!(texts(&r, ["log"])[0].as_deref(), Some("azb"));
+}
+
+/// The key of the call and the key of the task change apart: one mounts the child again, the
+/// other runs its task.
+#[test]
+fn a_keyed_call_runs_its_change_task_for_each_mount_and_each_key() {
+    let source = CHANGES.replace(
+        "      for name in names key=name:\n        Item(id=name, selected=selected, report=log)\n",
+        "      Item(id=names.join(\"\"), selected=selected, report=log) key=names.join(\"\")\n",
+    );
+    let mut r = boot(contract::compile(&source).unwrap()).unwrap();
+    for (now, edit, log) in [
+        (0., None, "ab"),
+        (1., Some("pick"), "abab"),
+        (2., Some("swap"), "ababba"),
+        (3., Some("swap"), "ababba"),
+    ] {
+        if let Some(edit) = edit {
+            let button = find_by_test_id(&r, edit).unwrap();
+            r.dispatch(button, Event::Press).unwrap();
+        }
+        r.advance(now).unwrap();
+        assert_eq!(texts(&r, ["log"])[0].as_deref(), Some(log), "{now}");
+    }
+}
+
+/// A row's task that changes its own key would never settle. The compiler refuses it, as it
+/// does for a child outside a row.
+#[test]
+fn a_change_task_in_a_row_cannot_change_its_own_key() {
+    for (from, to) in [
+        (
+            "ran = ran + name",
+            r#"selected = selected == name ? "-" : name"#,
+        ),
+        ("follow key=selected", "follow key=tabStop"),
+    ] {
+        let error = contract::compile(&CHANGES.replace(from, to)).unwrap_err();
+        assert_eq!(error.id, "analyze-change-cycle", "{to}");
+    }
 }
 
 #[test]

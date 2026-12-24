@@ -119,9 +119,10 @@ the root and pass values and actions as props.
 **Targets** Web, iOS, Android, macOS, Linux. The example also works on Windows.
 
 `change(action)` waits for no delay. Each row runs it when it mounts and
-once after an update that changes the task's key, in mount order. Moving a
-row does not run it, and a row removed by that update does not run it. On
-native hosts, a row that a virtualized list drops runs it again when
+after the task's key changes, in mount order. If the key changes again
+before the action runs, the action runs once. Moving a row does not run it,
+and a row that leaves with the change does not run it. The action cannot
+write a value that its own key reads. On native hosts, a row that a virtualized list drops runs it again when
 scrolling mounts the row afresh. On the web, stateful rows also run it
 while offscreen.
 

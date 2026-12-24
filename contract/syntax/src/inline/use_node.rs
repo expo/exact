@@ -959,6 +959,9 @@ fn prepare_use<'a>(
                 task.gate = t.gate.as_ref().map(|e| subst_expr(e, &mut child));
                 task.key = t.key.as_ref().map(|e| subst_expr(e, &mut child));
                 task.timer.0 = subst_expr(&t.timer.0, &mut child);
+                if let Some(Expr::Call(action, ..)) = child.map().get(&t.timer.1) {
+                    task.timer.1.clone_from(action);
+                }
                 ctx.framed_tasks.push(task);
             }
         }
