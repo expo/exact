@@ -40,7 +40,7 @@ struct SharePage {
         guard let shared = ShareInbox.text(await load(provider, .plainText)) else { return nil }
         text = shared
       } else if url.isEmpty {
-        text = item.attributedContentText?.string ?? ""
+        text = link ?? item.attributedContentText?.string ?? ""
       }
     }
     title = parts.contains("title") ? Self.shortened(title) : ""
@@ -55,11 +55,8 @@ struct SharePage {
     let title = page["title"] ?? ""
     let own = address(page["url"].flatMap(URL.init(string:)))
     var canonical = address(page["canonical"].flatMap(URL.init(string:)))
-    if let address = canonical,
-      address.utf8.count > 4096 || own?.hasPrefix("https:") == true && !address.hasPrefix("https:")
-    {
-      canonical = nil
-    }
+    let secure = [own, canonical].map { Self.place($0)?.scheme == "https" }
+    if secure == [true, false] || (canonical?.utf8.count ?? 0) > 4096 { canonical = nil }
     guard let link else { return (canonical ?? own, title) }
     let place = Self.place(link)
     // The reader held down a link to another page, whose title is unknown.

@@ -319,7 +319,7 @@ fn unsigned_share_product_separates_app_and_extension_grants() {
         (
             json!({"text": "b", "title": "t"}),
             json!(["title", "text"]),
-            json!({text: true}),
+            json!({link: 1, page: 1, text: true}),
         ),
         (
             json!({"text": "b", "url": "u"}),
@@ -332,7 +332,7 @@ fn unsigned_share_product_separates_app_and_extension_grants() {
         assert_eq!(rule(&info), activation);
         let script =
             &info["NSExtension"]["NSExtensionAttributes"]["NSExtensionJavaScriptPreprocessingFile"];
-        assert_eq!(script == "Page", activation.get(page).is_some());
+        assert_eq!(script, "Page");
     }
     let info = info(json!({"text": "body"}));
     assert!(info.get("ExactShareParts").is_none());

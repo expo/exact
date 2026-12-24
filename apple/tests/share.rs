@@ -41,6 +41,8 @@ fn a_shared_link_reaches_the_route_with_its_title() {
         .split_once("@main")
         .unwrap();
     let stubs = stubs.replace(r#""/share?text=""#, r#""/inbox""#);
+    let script = include_str!("../share/Page.js");
+    let stubs = format!("{stubs}\nlet script = {script:?}\n");
     let result = screen::compile_and_run(
         "share-page",
         &[

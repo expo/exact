@@ -8,17 +8,13 @@ pub(super) const EXTENSION: &str = "PlugIns/ExactShare.appex";
 /// The parts of a share, in the order that apple/share/Page.swift writes them.
 const PARTS: [&str; 3] = ["url", "title", "text"];
 
-/// Whether the extension takes a link, and runs Page.js in the page that a reader shares.
-fn takes_link(parts: &[&str]) -> bool {
-    parts.contains(&"url") || parts == ["title"]
-}
-
 fn parameter(target: &Value, part: &str) -> Option<String> {
     let name = target["params"][part].as_str()?;
     Some(exact_core_route::encode_uri_component(name))
 }
 
-/// The parts that Page.swift takes, or none for an app that takes text alone.
+/// The parts that Page.swift takes, or none for an app that takes text alone. With parts, the
+/// extension also takes a link, and runs Page.js in the page that a reader shares.
 fn parts(target: &Value) -> Vec<&'static str> {
     let named = PARTS
         .into_iter()
@@ -96,7 +92,7 @@ pub(super) fn info(target: &Value, opts: &PlistOptions, app: &Entitlements) -> V
     if parts.is_empty() || parts.contains(&"text") {
         rule["NSExtensionActivationSupportsText"] = true.into();
     }
-    if takes_link(&parts) {
+    if !parts.is_empty() {
         rule["NSExtensionActivationSupportsWebURLWithMaxCount"] = 1.into();
         rule["NSExtensionActivationSupportsWebPageWithMaxCount"] = 1.into();
     }
@@ -119,8 +115,6 @@ pub(super) fn info(target: &Value, opts: &PlistOptions, app: &Entitlements) -> V
     });
     if !parts.is_empty() {
         info["ExactShareParts"] = json!(parts);
-    }
-    if takes_link(&parts) {
         info["NSExtension"]["NSExtensionAttributes"]["NSExtensionJavaScriptPreprocessingFile"] =
             "Page".into();
     }
@@ -152,14 +146,13 @@ pub(super) fn package(
         "-Xlinker",
         "_NSExtensionMain",
     ]));
-    if takes_link(&parts(target)) {
+    let mut files = vec!["Inbox", "Controller"];
+    if !parts(target).is_empty() {
         fs::copy(root().join("apple/share/Page.js"), bundle.join("Page.js"))?;
+        files.extend(["Page", "Parts"]);
     }
     let executable = bundle.join("ExactShare");
-    let page = ["Page", "Parts"]
-        .into_iter()
-        .filter(|_| !parts(target).is_empty());
-    for file in ["Inbox", "Controller"].into_iter().chain(page) {
+    for file in files {
         args.push(
             root()
                 .join(format!("apple/share/{file}.swift"))

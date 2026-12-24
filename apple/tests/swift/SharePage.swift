@@ -1,4 +1,5 @@
 import Foundation
+import JavaScriptCore
 import UniformTypeIdentifiers
 
 let shareNames = ["link", "name", "body"]
@@ -40,7 +41,7 @@ let shareNames = ["link", "name", "body"]
     let session = SessionView()
     screen.soleSession = session
     for _ in 0..<5 { await receiveSharedText(screen, foreground: true)?.value }
-    session.opened.forEach { print($0) }
+    for url in session.opened { print(url) }
     let left = try inbox.pending().count
     precondition(session.opened.count == 4 && left == 0, "each share opens once")
 
@@ -91,6 +92,32 @@ let shareNames = ["link", "name", "body"]
       precondition(record == "\0\(address)\0\(title)\0", "\(shared): \(record ?? "none")")
     }
     await refuses(item(page("", "https://name:word@example.org/")))
+    let long = await SharePage(
+      item(page("https://example.org/" + String(repeating: "a", count: 4077))), parts: all)
+    precondition(long?.url == own, "a canonical address of 4,097 bytes")
+
+    // Without a name for the address, it is the text.
+    for shared in [item(page(canonical)), item(page(canonical), URL(string: canonical)!)] {
+      shared.attributedContentText = NSAttributedString(string: "A page")
+      let texts = await SharePage(shared, parts: ["title", "text"])
+      precondition(texts?.record == "\0\0A page\0\(canonical)")
+    }
+
+    // What Safari would do with Page.js, in a document that has only these members.
+    let safari = JSContext()!
+    safari.evaluateScript(
+      """
+      var link = { href: '\(canonical)' };
+      var document = {
+        title: 'A page', querySelector: s => s == 'link[rel~=canonical]' ? link : null
+      };
+      var location = { href: '\(own)' };
+      """)
+    safari.evaluateScript(script)
+    safari.evaluateScript("var got, extension = { completionFunction: r => got = r }")
+    safari.evaluateScript("ExtensionPreprocessingJS.run(extension)")
+    let results = safari.objectForKeyedSubscript("got")
+    precondition(results?.toDictionary() as? [String: String] == page(canonical))
 
     let person = "\u{1F469}\u{200D}\u{1F680}"
     let edge = String(repeating: "a", count: 4095)
