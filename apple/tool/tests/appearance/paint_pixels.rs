@@ -401,7 +401,7 @@ fn simple_box_pixels_match_the_masked_path() -> Result<()> {
     let hover = build::build_app_from(
         development,
         "apple-appearance",
-        &super::super::styled_hover_source()?,
+        &super::super::hover::styled_hover_source()?,
     )?;
     assert_eq!(dev.bundle, hover.bundle);
     device.install(&dev)?;
