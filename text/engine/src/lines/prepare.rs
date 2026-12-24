@@ -525,12 +525,11 @@ impl Prepared {
                 }
             }
         }
-        let box_fonts = crate::work::collect(
+        let style_fonts = crate::work::collect(
             work,
-            itemization
-                .boxes
+            styles[1..]
                 .iter()
-                .map(|bx| shaper.metrics(styles[bx.style].font.font)),
+                .map(|style| shaper.metrics(style.font.font)),
         )
         .await;
         let has_edges = !itemization.edges.is_empty();
@@ -804,7 +803,7 @@ impl Prepared {
             && spaced_hyphens.is_empty()
             && tabs.is_empty()
             && !has_edges
-            && box_fonts.is_empty()
+            && style_fonts.is_empty()
             && word_segmentations.is_empty()
             && vertical_calc.is_empty()
         {
@@ -818,7 +817,7 @@ impl Prepared {
                 edge_width,
                 edge_prefix,
                 removed_edge_prefix,
-                box_fonts,
+                style_fonts,
                 word_segmentations,
                 vertical_calc,
             }))
