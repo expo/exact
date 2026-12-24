@@ -721,6 +721,33 @@ fn seeded_array_annotations_leave_runtime_keys_checked() {
 }
 
 #[test]
+fn seeded_method_names_are_not_expressions() {
+    let methods = r#"
+        class Hash { process(view, offset) { return view.getUint32(offset); } }
+        const schema = { with(...checks) { return this.check(...checks); } };
+        schema.with(new Hash().process(view, 0));
+    "#;
+    for origin in [ModuleOrigin::AppAuthored, ModuleOrigin::NodeModules] {
+        let check = |src| admit_source(src, origin, Default::default());
+        assert!(check(methods).passed(), "{origin:?} {:?}", check(methods));
+        for (src, name) in [
+            ("process()", "process"),
+            ("class Hash { field = process() }", "process"),
+            ("const x = { [process()]() {} };", "process"),
+            ("class Hash { process(x = process()) {} }", "process"),
+            ("const x = { with() { return process.env; } };", "process"),
+            ("with (obj) { read() }", "with"),
+        ] {
+            let report = check(src);
+            assert_eq!(report.findings.len(), 1, "{origin:?} {src} {report:?}");
+            let finding = &report.findings[0];
+            assert_eq!(finding.symbol, name);
+            assert_eq!(finding.byte_start, src.rfind(name).unwrap());
+        }
+    }
+}
+
+#[test]
 fn seeded_numeric_indices() {
     let numeric = [
         "for (let i = 0; i < 2; i++) a[i] = i;",

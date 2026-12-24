@@ -576,6 +576,7 @@ fn inspect(
         // `with (...)` creates dynamic object environments and is forbidden in ES modules.
         if matches!(&tok.kind, TokKind::Ident(id) if id == "with")
             && matches!(tokens.get(i + 1).map(|t| &t.kind), Some(TokKind::LParen))
+            && !locals().names.contains(&(tok.start, tok.end))
         {
             report.findings.push(Finding {
                 symbol: "with".into(),

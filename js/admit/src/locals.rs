@@ -192,6 +192,15 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
             }
             // An enum member is emitted as a string key.
             AstKind::TSEnumMember(member) => member.id.span(),
+            // Only the static name is inert. A computed key, parameter
+            // initializer or method body can still read a host global.
+            AstKind::IdentifierName(id) if checked_name(&id.name) || id.name == "with" => {
+                match nodes.parent_kind(node.id()) {
+                    AstKind::MethodDefinition(_) => id.span,
+                    AstKind::ObjectProperty(p) if p.method => id.span,
+                    _ => continue,
+                }
+            }
             AstKind::ExportSpecifier(spec) if spec.exported.name() == "crypto" => {
                 spec.exported.span()
             }
