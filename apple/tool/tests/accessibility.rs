@@ -999,8 +999,18 @@ func runChecks(_ rootView: UIView) -> [String] {
                 let footer = UIButton(type: .system); footer.accessibilityLabel = "Footer"; footer.isAccessibilityElement = true
                 host.views = [2: header, 4: insideBefore, 6: msg, 7: cancel, 8: insideAfter, 9: footer]
                 if containerHasView {
+                    _ = host.accessibleTree(nil)
+                    _ = host.accessibleTree(nil, forAutomation: true)
+                    guard let old = host.accessObjects[3]?.1 else {
+                        failures.append("\(tag): missing viewless container")
+                        continue
+                    }
                     let cv = UIView(); cv.accessibilityLabel = "Section"
                     host.views[3] = cv; host.presentAccess(cv, 3)
+                    check(host.accessObjects[3] == nil && !host.containerAccess.contains(ObjectIdentifier(old)),
+                          "\(tag): retained viewless container after mounting a view")
+                    check(old.accessibilityElements == nil, "\(tag): retired container retained children")
+                    checkAutomation(old, [], "\(tag): retired container")
                 }
                 if dialogHasView {
                     let dv = UIView(); dv.accessibilityLabel = "Delete item?"
