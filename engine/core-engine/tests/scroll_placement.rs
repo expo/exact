@@ -1315,3 +1315,76 @@ fn mac_keeps_only_the_contiguous_reserve_after_a_deferred_prepend() {
         assert!(!lab.mounted(&format!("item-{}", first + 200)));
     }
 }
+
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+#[test]
+fn uikit_keeps_velocity_lookahead_and_the_usual_resting_window() {
+    let source = r#"component App
+  view
+    list virtualized=true listStyle="none" height=800 width=320 estimated-item-height=65 testId="list"
+      for i in range(82) key=i
+        view height=65 testId=`item-${i}`
+"#;
+    let mut lab = Lab::with_screen(source, Some(0.), 800.);
+    lab.scroll(0., 4530.);
+    lab.engine.set_scroll_interactive(true);
+    lab.scroll(1600., 4530.);
+    assert!(lab.mounted("item-70"));
+    assert!(!lab.mounted("item-71"));
+    // UIKit projects 4.5 steps ahead on a fast drag. Both samples
+    // still have coverage, even though a slow coast can refill earlier.
+    let hi = lab.engine.scroll_quiet_interval(lab.list).unwrap().1;
+    let coast = lab.engine.scroll_coast_interval(lab.list).unwrap().1;
+    assert!((2500.0..2520.0).contains(&coast));
+    assert!(hi >= 2100. + 4.5 * 250., "fast limit {hi}");
+    lab.engine.set_scroll_interactive(false);
+    lab.scroll(1800., 4530.);
+    // The visible rows end at 2,600. One more viewport ends within row 52.
+    assert!(lab.mounted("item-52"));
+    assert!(!lab.mounted("item-53"));
+}
+
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+#[test]
+fn uikit_keeps_the_cached_interval_until_rows_can_change() {
+    let source = r#"component App
+  view
+    list virtualized=true listStyle="none" height=800 width=320 estimated-item-height=200 testId="list"
+      for i in range(82) key=i
+        view height=200
+"#;
+    let mut lab = Lab::with_screen(source, Some(0.), 800.);
+    lab.scroll(0., 15600.);
+    lab.engine.set_scroll_interactive(true);
+    lab.scroll(500., 15600.);
+    let rev = lab.snapshot.header.revision;
+    let hi = lab.engine.scroll_quiet_interval(lab.list).unwrap().1;
+    assert_eq!(lab.engine.scroll_coast_interval(lab.list), None);
+    lab.scroll(890., 15600.);
+    assert_eq!(lab.snapshot.header.revision, rev);
+    assert!(hi >= 990., "cached limit {hi}");
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn writing_the_current_end_does_not_release_following() {
+    let app = source("scrollFollowEnd=true scrollTop=requested", 40)
+        .replace("state before", "state requested = 1401\n  state before")
+        .replace(
+            "scrollIntoView(\"feed\", 0, block=\"start\")",
+            "requested = requested == 1400 ? 1401 : 1400",
+        );
+    // AppKit can round the end by one physical pixel.
+    for offset in [1400., 1399.5] {
+        let mut lab = Lab::from_source(&app, Some(0.5));
+        lab.drag_to(offset, 1400.);
+        // AppKit clamps both writes to the same offset, so neither sends a report.
+        for _ in 0..2 {
+            lab.press("jump");
+            assert_eq!(lab.row(), None);
+        }
+        lab.press("add");
+        assert_eq!(lab.row().map(|row| row.kind), Some(0));
+        assert!(lab.mounted("item-40"));
+    }
+}

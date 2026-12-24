@@ -75,7 +75,7 @@ test "at the limit":
   expect state draft == "{full}"
 "#
     );
-    std::fs::write(dir.0.join("app.contract"), source).unwrap();
+    std::fs::write(dir.0.join("app.contract"), &source).unwrap();
     let out = exact_test(&dir.0, "app.contract");
     assert_eq!(out.text, "6 tests, 5 failed", "{:?}", out.findings);
     let rows = failures(&out);
@@ -85,6 +85,9 @@ test "at the limit":
         .enumerate()
     {
         let error = &rows[i].1[0];
+        let at = out.findings[i].range.as_ref().unwrap();
+        assert_eq!(&source[at.start..at.end], "stored", "{error}");
+        assert_eq!(at.line, 9 + 2 * i);
         assert!(
             error.contains("stored") && error.contains(reason),
             "{error}"
@@ -105,16 +108,16 @@ pub(super) fn single_test_reload(app: &Path, items: &str, build: crate::cli::App
 "#;
     std::fs::write(app.join("app.test.contract"), reload).unwrap();
     let tests = parse(app, reload, mode).unwrap();
-    let uncached = crate::startup::SuitePlan::new(false, Some(build));
-    let error = run_case(
-        (app, app),
-        crate::built_carrier(),
-        &tests[0],
-        mode,
-        Some(&uncached),
-        |_, _| Ok(()),
-    )
+    let plan = crate::startup::suite_source(app, mode).unwrap();
+    let mut uncached = SuitePlan::new(plan, true, Some(build));
+    uncached.build.cache = None;
+    let (at, error) = TestApp {
+        suite: Some(&uncached),
+        ..TestApp::new(app, &crate::built_carrier())
+    }
+    .run(&tests[0], mode, |_, _| Ok(()))
     .unwrap_err();
+    assert_eq!(at.line, 4);
     assert!(error.contains("missing items.ts"), "{error}");
 
     std::fs::write(app.join("items.ts"), items).unwrap();
@@ -131,7 +134,10 @@ fn seeded_launch_time_survives_reload_and_resolves_each_tests_zone_at_its_instan
 component App:
   resource wall = exactTime() as shape Clock
   view:
-    text `${wall.epochAtZero} ${wall.utcOffset} ${wall.timeZone}` testId="clock"
+    column:
+      text `${wall.epochAtZero} ${wall.utcOffset} ${wall.timeZone}` testId="clock"
+      text `${utcOffsetAt(1772944200000, wall.timeZone) ?? 0} ${utcOffsetAt(1772955000000, wall.timeZone) ?? 0}` testId="history"
+      text formatDate(1772944200000, utcOffsetAt(1772944200000, wall.timeZone) ?? 0, "iso") testId="day"
 
 test "winter":
   epoch "2026-12-06T15:00:00Z"
@@ -139,6 +145,23 @@ test "winter":
   expect text "clock" == "1796569200000 -210 America/St_Johns"
   reload
   expect text "clock" == "1796569200000 -210 America/St_Johns"
+  clock +30000
+  reload
+  expect text "clock" == "1796569230000 -210 America/St_Johns"
+  clock +2.5
+  reload
+  expect text "clock" == "1796569230002.5 -210 America/St_Johns"
+test "cross the spring transition":
+  epoch "2026-03-08T06:59:59Z"
+  time-zone "America/New_York"
+  expect text "clock" == "1772953199000 -300 America/New_York"
+  expect text "history" == "-300 -240"
+  expect text "day" == "2026-03-07"
+  clock +1000
+  reload
+  expect text "clock" == "1772953200000 -240 America/New_York"
+  expect text "history" == "-300 -240"
+  expect text "day" == "2026-03-07"
 test "summer":
   time-zone "America/St_Johns"
   epoch 1782864000000
@@ -151,11 +174,14 @@ test "default instant":
   expect text "clock" == "0 330 Asia/Kolkata"
 test "unconfigured":
   expect text "clock" == "0 0 UTC"
+  clock +10
+  reload
+  expect text "clock" == "10 0 UTC"
 "#,
     )
     .unwrap();
     let out = exact_test(&dir.0, "app.contract");
-    assert_eq!(out.text, "5 tests, 0 failed", "{:?}", out.findings);
+    assert_eq!(out.text, "6 tests, 0 failed", "{:?}", out.findings);
 }
 
 #[test]
@@ -201,6 +227,9 @@ test "fixed offset":
   prefer prefers-reduced-motion no-preference
   expect text "motion" == "Moving"
   expect text "clock" == "1000 540 Asia/Tokyo"
+  clock +30000
+  reload
+  expect text "clock" == "31000 540 Asia/Tokyo"
 test "collection setting":
   stored draft "old note"
 "#,
@@ -307,4 +336,82 @@ test "unknown name":
     assert_eq!(launch.lost.as_deref(), Some("Nothing ran."));
     assert!(launch.actual.is_none());
     assert_eq!(out.findings[3].lost.as_deref(), Some("The test failed."));
+}
+
+fn notes_app() -> Dir {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.json"),
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+component Notes:
+  action add:
+    write added = notes.add(Note(title="Saved"))
+  derive ready = current(notes) && !pending(added)
+  view:
+    column:
+      text "Notes" user-select="text" testId="heading"
+      button "Add" press=add testId="add"
+      list virtualized=true height=200 estimated-item-height=40:
+        for n in notes:
+          text n.title testId=n.title
+"#,
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn collection_tests_mount_selectable_text() {
+    let dir = notes_app();
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        r#"test "read the heading":
+  expect text "heading" == "Notes"
+"#,
+    )
+    .unwrap();
+    let outcome = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
+}
+
+#[test]
+fn collection_cases_and_reloads_share_the_compilation() {
+    let dir = notes_app();
+    let tests = contract::tests(
+        r#"test "a reload keeps the note":
+  clock until state ready == true within 10000
+  tap "add"
+  clock until state ready == true within 10000
+  expect text "Saved" == "Saved"
+  reload
+  clock until state ready == true within 10000
+  expect text "Saved" == "Saved"
+test "a new case starts empty":
+  clock until state ready == true within 10000
+  expect tree missing "Saved"
+"#,
+    )
+    .unwrap();
+    let plan = crate::startup::suite_source(&dir.0, CompileMode::Authored).unwrap();
+    std::fs::write(dir.0.join("app.contract"), "invalid").unwrap();
+    let suite = SuitePlan::new(plan, true, None);
+    let carrier = crate::built_carrier();
+    let app = TestApp {
+        suite: Some(&suite),
+        ..TestApp::new(&dir.0, &carrier)
+    };
+    for test in tests {
+        let (run, _) = app.authored(&test).unwrap();
+        assert!(
+            run.failures.is_empty() && run.assertions.is_empty() && run.unknown.is_none(),
+            "{run:?}"
+        );
+    }
 }

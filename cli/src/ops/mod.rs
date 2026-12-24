@@ -11,14 +11,18 @@ pub mod fix;
 pub mod fmt;
 pub mod help;
 mod linux;
+pub mod lsp;
 pub mod module;
 pub mod operations;
+mod providers;
 pub mod release;
 pub mod signing;
+mod stage;
 pub mod update;
 #[cfg(unix)]
 pub mod verify;
 pub mod version;
+mod windows;
 
 use exact_op::Request;
 

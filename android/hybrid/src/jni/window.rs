@@ -6,10 +6,10 @@ use super::{
     call_void_method_a, clear_exception, create_jni, delete_global_ref, delete_local_ref, env_fn,
     get_method_id, get_object_class, new_global_ref, new_string_array, read_jstring, safe_area,
     try_read_jstring, JBoolean, JByteArray, JClass, JFloat, JInt, JLong, JMethodId, JNIEnv,
-    JObject, JObjectArray, JString, JWindowFont, JavaVM, ScopedEnv, FN_GET_JAVA_VM, JNI_OK,
+    JObject, JObjectArray, JString, JWindowFont, JavaVM, ScopedEnv, WindowArgs, FN_GET_JAVA_VM,
+    JNI_OK,
 };
 use crate::Session;
-use exact_engine_api::{SafeAreaInsets, Viewport};
 use std::ptr;
 
 struct JniCallback {
@@ -83,10 +83,12 @@ impl JniCallback {
     }
 }
 
-#[cfg(exact_rust_sources)]
-pub(super) unsafe fn source_wake(env: JNIEnv, obj: JObject) -> Option<crate::SourceWake> {
-    let callback = JniCallback::new(env, obj, b"onAuthFenceWake\0", b"()V\0")?;
-    Some(std::sync::Arc::new(move || unsafe { callback.wake() }))
+pub(super) unsafe fn owner_wake(env: JNIEnv, obj: JObject) -> Option<impl Fn() + Send + Sync> {
+    let Some(callback) = JniCallback::new(env, obj, b"onAuthFenceWake\0", b"()V\0") else {
+        throw_refusal(env, "provide an Android owner with onAuthFenceWake()");
+        return None;
+    };
+    Some(move || unsafe { callback.wake() })
 }
 
 impl Drop for JniCallback {
@@ -251,15 +253,7 @@ pub(super) unsafe fn create_in_app_with_kept_and_ibc_inner(
     rooted: JBoolean,
     initial_url: JString,
     saved_nav: JByteArray,
-    kept_bytes: JByteArray,
-    ibc_bytes: Option<JByteArray>,
-    #[cfg(exact_wall_clock)] wall_clock: Option<crate::WallClockSample>,
-    width: JFloat,
-    height: JFloat,
-    font: JWindowFont,
-    insets: SafeAreaInsets,
-    measurer: JObject,
-    wake_obj: JObject,
+    window: WindowArgs,
 ) -> JLong {
     if app_handle == 0 {
         return 0;
@@ -279,32 +273,23 @@ pub(super) unsafe fn create_in_app_with_kept_and_ibc_inner(
     let Some(nav) = read_byte_array(env, saved_nav) else {
         return 0;
     };
-    let Some(kept) = read_byte_array(env, kept_bytes) else {
+    let Some(kept) = read_byte_array(env, window.kept) else {
         return 0;
     };
-    let Some((inputs, font, measure)) =
-        super::boot_inputs(env, &kept, ibc_bytes, font, measurer, wake_obj)
-    else {
+    let insets = window.insets;
+    let Some(wake_fn) = owner_wake(env, window.waker) else {
         return 0;
     };
-    #[cfg(exact_wall_clock)]
-    let inputs = crate::BootInputs {
-        wall_clock,
-        ..inputs
+    let Some((inputs, viewport, measure)) = window.read(env, &kept) else {
+        return 0;
     };
-    let wake_box = JniCallback::new(env, wake_obj, b"onAuthFenceWake\0", b"()V\0");
-    let viewport = Viewport {
-        width,
-        height,
-        font,
-    };
-    let wake_fn = move || {
-        if let Some(ref w) = wake_box {
-            w.wake();
-        }
+    #[cfg(exact_rust_sources)]
+    let (inputs, wake_fn) = {
+        let wake = std::sync::Arc::new(wake_fn);
+        (inputs.with_linked_sources(wake.clone()), move || wake())
     };
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
-    let vm = measure.vm;
+    let (vm, measurer) = (measure.vm, measure.measurer);
     let booted = Session::new_in_app_with_hook(
         app,
         session_id as u64,
@@ -340,7 +325,12 @@ session_jni!(Java_exact_android_Native_open(
     now_ms: JLong,
 ) -> JBoolean, fallback(0) {
     let u = read_jstring(env, url);
-    u8::from(session.open_url_at(&u, now_ms.max(0) as u64))
+    let now = now_ms.max(0) as u64;
+    #[cfg(exact_reduced_motion)]
+    let opened = session.open_with_motion(&u, super::raw::reduced_motion(env), now);
+    #[cfg(not(exact_reduced_motion))]
+    let opened = session.open_url_at(&u, now);
+    u8::from(opened)
 });
 
 session_jni!(Java_exact_android_Native_exportNav(
@@ -365,7 +355,7 @@ session_jni!(Java_exact_android_Native_restoreNav(
 session_jni!(Java_exact_android_Native_syncAuthFence(
     _env, session: &mut Session, now_ms: JLong,
 ) -> JBoolean, fallback(0) {
-    u8::from(session.owner_wake(now_ms as u64))
+    u8::from(session.owner_wake(now_ms.max(0) as u64))
 });
 
 session_jni!(Java_exact_android_Native_takeWindowIntents(

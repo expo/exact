@@ -1,12 +1,12 @@
-//! Integration & P9 opt-in tests for precompiled `app.ibc` (`ibex-carrier`) on `android/hybrid`.
-
-#[cfg(exact_rust_sources)]
-mod wire;
+//! Android app sources can use precompiled bytecode or a linked Rust worker.
 
 #[cfg(exact_rust_sources)]
 use exact_android::SourceSession;
 use exact_android::{FixedMeasure, Session};
 use exact_engine_api::{SafeAreaInsets, Viewport};
+
+#[cfg(any(exact_rust_sources, all(exact_native, exact_local_calls)))]
+mod wire;
 
 fn viewport() -> Viewport {
     Viewport {
@@ -53,8 +53,10 @@ fn non_ibc_boot_and_stub_isolation_contracts_hold() {
         "base Native.kt must carry zero IBC JNI methods (P9)"
     );
     assert!(
-        real.contains("assets.open(\"app.ibc\")") && real.contains("IbexNative"),
-        "real ExactIbexBoot must read app.ibc fail-closed and call IbexNative"
+        real.contains("context.releaseFiles().open(\"app.ibc\")")
+            && !real.contains("assets.open")
+            && real.contains("IbexNative"),
+        "real ExactIbexBoot must read app.ibc of the release that runs fail-closed and call IbexNative"
     );
     assert!(
         !real.contains("UnsatisfiedLinkError"),
@@ -443,6 +445,75 @@ export function summarizeNote(query: string): { title: string; words: number } {
             }
         }
     });
+
+    #[cfg(all(exact_native, exact_local_calls, feature = "app-modules"))]
+    #[test]
+    fn local_stream_updates_dependent_typescript_in_the_same_delta() {
+        use super::wire;
+        use exact_plan::Value;
+
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/native-calls-demo/app.contract");
+        let plan = contract::compile_path_source(
+            &path,
+            r#"use samples from "local/counter"
+component App:
+  resource raw = samples() as shape string
+  derive current = raw == "" ? "initial" : raw
+  resource echo = copyText(current) as shape string
+  view:
+    main:
+      text `Direct: ${current}`
+      text `Echo: ${echo}`
+"#,
+        )
+        .unwrap();
+        let ibc = compile_module(
+            "app.ts",
+            "export function copyText(value: string): string { return value }",
+        )
+        .unwrap();
+        let mut session = Session::boot_with_kept_and_ibc(
+            &plan.encode(),
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            None,
+            Some(ibc.bytes),
+        )
+        .unwrap();
+        let mut mirror = wire::Mirror::default();
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(
+            mirror.texts_under(mirror.roots[0]),
+            ["Direct: initial", "Echo: initial"]
+        );
+        let (ticket, _) = wire::local_call(
+            &session.take_local_calls(),
+            "local/counter",
+            "samples",
+            Value::list(vec![]),
+        );
+        for (sequence, text) in [(1, "changed"), (2, "again")] {
+            let now_ms = sequence * 10;
+            let bytes = Value::from(text).to_bytes();
+            assert_eq!(
+                session.publish_local_sample(ticket, sequence, &bytes, now_ms),
+                Some(exact_engine_api::Verdict::Accepted)
+            );
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+            assert_eq!(
+                mirror.texts_under(mirror.roots[0]),
+                [format!("Direct: {text}"), format!("Echo: {text}")]
+            );
+            assert_eq!(
+                session.publish_local_sample(ticket, sequence, &bytes, now_ms),
+                None
+            );
+            assert!(session.take_and_acknowledge_delta().is_none());
+        }
+    }
 
     #[test]
     fn http_to_source_to_http_chain_pumps_without_extra_events() {
