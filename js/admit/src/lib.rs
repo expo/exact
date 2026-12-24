@@ -185,14 +185,6 @@ fn inspect(
     let base = range.start;
     let src = &bundle.src[range];
     let whole_module = src.len() == bundle.src.len();
-    let segment = OnceCell::new();
-    let locals = || {
-        if whole_module {
-            bundle.locals()
-        } else {
-            segment.get_or_init(|| locals::analyze(src, locals::Scope::Segment))
-        }
-    };
     let mut report = AdmissionReport {
         runtime_keys: Vec::new(),
         findings: Vec::new(),
@@ -1080,8 +1072,10 @@ fn inspect(
             }
 
             if (is_foreign_global(name_str)
-                && !locals().names.contains(&(tok.start, tok.end))
-                && !bundle.locals().methods.contains(&(base + tok.start)))
+                && !bundle
+                    .locals()
+                    .names
+                    .contains(&(base + tok.start, base + tok.end)))
                 || is_nondeterministic_global(name_str)
             {
                 let bare_assign_lhs = is_assignment_target(&tokens, i, i + 1);

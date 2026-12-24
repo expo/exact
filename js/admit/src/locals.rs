@@ -2,8 +2,8 @@ use oxc_allocator::Allocator;
 use oxc_ast::{
     ast::{
         AssignmentOperator, AssignmentTarget, BinaryOperator, BindingPattern,
-        ComputedMemberExpression, Expression, ForStatementInit, LogicalOperator, Statement,
-        UnaryOperator, VariableDeclarationKind,
+        ComputedMemberExpression, Expression, ForStatementInit, LogicalOperator, UnaryOperator,
+        VariableDeclarationKind,
     },
     AstKind,
 };
@@ -65,7 +65,6 @@ impl Locals {
 pub(crate) enum Scope {
     Confined,
     Module,
-    Segment,
 }
 
 /// Escapes and concatenations can split any of the literal names.
@@ -93,37 +92,26 @@ pub(crate) fn parses_as_js_or_analyze_ts(src: &str) -> Option<Locals> {
 }
 
 pub(crate) fn analyze_typescript(src: &str, allocator: &Allocator) -> Locals {
-    let mut parsed = Parser::new(allocator, src, SourceType::ts()).parse();
-    build_locals(src, Scope::Module, &mut parsed)
+    let parsed = Parser::new(allocator, src, SourceType::ts()).parse();
+    build_locals(src, Scope::Module, &parsed)
 }
 
 // Origin segments can be incomplete JavaScript. Require a complete parse
 // before exempting any reference or member site in the segment.
 pub(crate) fn analyze(src: &str, scope: Scope) -> Locals {
     let mut allocator = Allocator::default();
-    let mut parsed = Parser::new(&allocator, src, SourceType::mjs()).parse();
+    let parsed = Parser::new(&allocator, src, SourceType::mjs()).parse();
     if !parsed.diagnostics.is_empty() && matches!(scope, Scope::Module) {
         drop(parsed);
         allocator.reset();
         return analyze_typescript(src, &allocator);
     }
-    build_locals(src, scope, &mut parsed)
+    build_locals(src, scope, &parsed)
 }
 
-fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Locals {
+fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
     if !parsed.diagnostics.is_empty() {
         return Locals::default();
-    }
-    // An export can refer to a declaration outside this segment. Only
-    // browser names need a binding proof within the segment itself.
-    if matches!(scope, Scope::Segment) {
-        for statement in &mut parsed.program.body {
-            if let Statement::ExportNamedDeclaration(export) = statement {
-                export
-                    .specifiers
-                    .retain(|spec| super::is_foreign_global(&spec.local.name()));
-            }
-        }
     }
     let built = SemanticBuilder::new()
         .with_build_nodes(true)
@@ -187,7 +175,7 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
     };
     for node in nodes.iter() {
         let span = match node.kind() {
-            AstKind::StaticMemberExpression(m) if !matches!(scope, Scope::Segment) => {
+            AstKind::StaticMemberExpression(m) => {
                 if m.property.name == "constructor" {
                     let start = m.property.span.start as usize;
                     if view_comparison(&built.semantic, m).is_some() {
@@ -205,7 +193,7 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
             }
             // The complete bundle owns key proofs. Callers and writes
             // can be in a different origin from the member.
-            AstKind::ComputedMemberExpression(member) if !matches!(scope, Scope::Segment) => {
+            AstKind::ComputedMemberExpression(member) => {
                 let known =
                     facts.get_or_insert_with(|| key_references(&built.semantic, typescript));
                 if matches!(
@@ -271,7 +259,7 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
             .names
             .insert((span.start as usize, span.end as usize));
     }
-    if !matches!(scope, Scope::Segment) && might_use_intl(src) {
+    if might_use_intl(src) {
         intl_usage(
             src,
             &built.semantic,

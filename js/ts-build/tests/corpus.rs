@@ -1433,3 +1433,47 @@ fn seeded_view_comparison_keeps_shared_output() {
     let native = run_driver(request).unwrap();
     assert_eq!(native, shared);
 }
+
+#[test]
+fn spread_resolves_a_browser_name_across_package_boundaries() {
+    use std::fs;
+    if resolve_tools_or_skip("spread across origins").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let package = app.path().join("node_modules/slides");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        package.join("index.ts"),
+        "export const frames = ['a', 'b'];",
+    )
+    .unwrap();
+    let run = |binding: &str, stateless: bool| {
+        fs::write(
+            app.path().join("app.ts"),
+            format!(
+                "{binding}\nexport function run() {{ return [...frames].reverse().join(''); }}"
+            ),
+        )
+        .unwrap();
+        run_driver(serde_json::json!({
+            "app_dir": app.path(), "sources": ["run"],
+            "contract_dts": "export interface TypeScriptSources { run(): string }",
+            "dev": false, "skip_typecheck": false, "stateless_native": stateless
+        }))
+    };
+    for stateless in [false, true] {
+        let error = run("declare const frames: string[];", stateless).unwrap_err();
+        assert_eq!(error["code"], "contract-ts-admission", "{error}");
+        assert!(
+            error["message"].as_str().unwrap().contains("`frames`"),
+            "{error}"
+        );
+        let [esm, _, _] = run(
+            "import {frames} from './node_modules/slides/index';",
+            stateless,
+        )
+        .unwrap();
+        assert!(esm.contains("...frames"), "{esm}");
+    }
+}
