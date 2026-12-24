@@ -597,6 +597,7 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
                     || super::props::literal(plan, site, PropId::Type).as_deref() == Some("select"))
         }
         Some(PropId::NavigationPresentation) => crate::routes::split::has_route_modal(plan),
+        Some(id) if id.widget_aria().is_some() => true,
         Some(id) if super::props::is_presence(id) => {
             id == PropId::Inert && crate::routes::joined(plan)
                 || !exact_plan::bytecode::instructions(plan.code(b.expr))

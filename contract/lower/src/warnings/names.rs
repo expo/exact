@@ -93,7 +93,7 @@ pub(crate) fn kind(tag: &str, attrs: &[Attr]) -> Option<(&'static str, bool)> {
             Some(_) => ("date or time picker", false),
         },
         _ => {
-            let role = super::literal(attrs, "role").and_then(super::roles::applied)?;
+            let role = super::literal(attrs, "role").and_then(crate::roles::applied)?;
             let role = WIDGETS.iter().find(|w| **w == role)?;
             (role, FROM_CONTENT.contains(role))
         }

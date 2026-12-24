@@ -238,6 +238,7 @@ impl Lowerer<'_> {
         let expanded = &*expanded;
         decorations::check_field(tag, expanded)?;
         atoms::check_field(tag, expanded)?;
+        crate::roles::check_widgets(tag, &t, expanded)?;
         values::check_paragraph_dirs(tag, expanded)?;
         menus::check_menu_remove(expanded, parent_tag.is_none())?;
         menus::check_menu_keys(expanded, parent_tag.is_none())?;

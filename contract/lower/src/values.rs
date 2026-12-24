@@ -1103,6 +1103,7 @@ pub(crate) fn check_prop_value(
     if syntax == PropSyntax::Role {
         crate::roles::check(value)?;
     }
+    let ty = crate::roles::widget_value(prop, value, ty)?;
     let want = tags::prop_ty(prop);
     if prop == PropId::Popover
         && matches!(ty, Ty::Option(inner) if matches!(**inner, Ty::String | Ty::Enum(_) | Ty::Unknown))

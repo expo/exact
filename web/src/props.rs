@@ -97,8 +97,12 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Multiple => Attribute("multiple", Printer::Presence, Target::Input),
         P::TabIndex => Attribute("tabindex", Printer::Number, Target::Any),
         P::AccessibilityHeadingLevel => Attribute("aria-level", Printer::Number, Target::Any),
-        P::AccessibilityPosInSet => Attribute("aria-posinset", Printer::Number, Target::Any),
-        P::AccessibilitySetSize => Attribute("aria-setsize", Printer::Number, Target::Any),
+        P::AccessibilityMultiSelectable | P::AccessibilityReadOnly =>
+            Attribute(id.widget_aria().unwrap().name, Printer::Boolean, Target::Any),
+        P::AccessibilityRoleDescription => Attribute(id.widget_aria().unwrap().name, Printer::String, Target::Any),
+        P::AccessibilityPosInSet | P::AccessibilitySetSize | P::AccessibilityRowCount |
+        P::AccessibilityColCount | P::AccessibilityRowIndex | P::AccessibilityColIndex =>
+            Attribute(id.widget_aria().unwrap().name, Printer::Number, Target::Any),
         P::ImageSource => Attribute("src", Printer::Image, Target::Image),
         P::Decoding => Attribute("decoding", Printer::String, Target::Image),
         P::DefaultSurface => Inert("the browser paints its default popover surface"),
@@ -550,10 +554,12 @@ fn state_attribute(node: &exact_plan::NodesRow, binding: &exact_plan::BindingsRo
     use exact_kernel_style::NodeType;
     paint_parts::is_material(binding)
         || binding.kind == exact_plan::BindingKind::Prop
-            && matches!(
-                NodeType::from_wire(node.node_type),
-                Some(NodeType::SvgFilter | NodeType::SvgFe)
-            )
+            && (PropId::from_wire(binding.id)
+                .is_some_and(|id| id == PropId::AccessibilityRole || id.widget_aria().is_some())
+                || matches!(
+                    NodeType::from_wire(node.node_type),
+                    Some(NodeType::SvgFilter | NodeType::SvgFe)
+                ))
 }
 
 /// The document's markup already holds everything this binding can show.
@@ -806,6 +812,19 @@ fn expression(
             "true" => yes.into(),
             "false" => no.into(),
             _ => format!("({value}?{yes}:{no})"),
+        }
+    } else if let Some(attr) = id.widget_aria() {
+        match attr.min {
+            Some(min) if !value.parse().is_ok_and(|n| attr.accepts_number(n)) => {
+                format!(
+                    "(v=>Number.isInteger(v)&&v>={min}&&v<={}?v:null)({value})",
+                    i32::MAX
+                )
+            }
+            _ if id == PropId::AccessibilityRoleDescription => {
+                format!("(v=>v?.trim()?v:null)({value})")
+            }
+            _ => value.into(),
         }
     } else {
         printer.live_text(plan, value, namespace)?
