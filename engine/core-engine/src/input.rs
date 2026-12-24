@@ -1436,6 +1436,7 @@ pub(super) fn pointer_record(
     buttons: f64,
     pressure: f64,
     flags: u8,
+    character: Option<Value>,
 ) -> Value {
     // PointerEvent fields follow the Contract declaration order.
     let mut fields = Vec::with_capacity(13);
@@ -1443,5 +1444,6 @@ pub(super) fn pointer_record(
     fields.push(Value::str(pointer));
     fields.extend([1., client_x, client_y].map(Value::Number));
     fields.extend([1, 2, 4, 8].map(|mask| Value::Bool(flags & mask != 0)));
+    fields.extend(character);
     Value::record(fields)
 }

@@ -36,7 +36,16 @@ fn pointer_records_refuse_invalid_edges_and_coordinates() {
     }
     assert!(parse_core_gesture_commit(PointerMove, "-120,4,5,6,0.5,1,3").is_some());
     let click = |button, buttons, flags| {
-        super::super::pointer_record("mouse", [3., 4.], [5., 6.], button, buttons, 0., flags)
+        super::super::pointer_record(
+            "mouse",
+            [3., 4.],
+            [5., 6.],
+            button,
+            buttons,
+            0.,
+            flags,
+            None,
+        )
     };
     for (payload, record) in [
         ("3,4,5,6,0,2,1", click(2., 2., 1)),

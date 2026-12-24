@@ -95,6 +95,7 @@ pub(super) fn parse_core_gesture_commit(
                 buttons,
                 pressure,
                 flags as u8,
+                None,
             );
             vec![record]
         }

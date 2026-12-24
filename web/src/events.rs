@@ -205,18 +205,8 @@ pub(crate) fn on_control(mut row: Lowered, kind: &str) -> Lowered {
     }
     row
 }
-/// The compiler gives the event this field only for an app that reads it.
-pub(crate) fn names_character(plan: &Plan) -> bool {
-    plan.types.iter().any(|ty| {
-        plan.str(ty.name) == "PointerEvent"
-            && ty
-                .fields
-                .iter()
-                .any(|f| plan.str(plan.field(f).name) == "characterRange")
-    })
-}
 pub(crate) fn on_text(plan: &Plan, mut row: Lowered) -> Lowered {
-    if row.carried == Carried::Fixed(POINTER_ARGS) && names_character(plan) {
+    if row.carried == Carried::Fixed(POINTER_ARGS) && plan.names_character() {
         row.carried = Carried::Fixed(TEXT_POINTER_ARGS);
     }
     row
@@ -560,7 +550,7 @@ pub(crate) fn runtime_for_plan(
             fieldset,
             source_selection: selects_source(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
-            character: names_character(plan),
+            character: plan.names_character(),
             early_media: early,
             settle_cancelled_input: plan.router.is_none(),
             ..RowHooks::plain()
