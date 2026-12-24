@@ -1513,6 +1513,7 @@ grow = [
   [11, "These lines run an app on the simulator's own clock from its first frame, so its timers and time readings are real while a tool drives it. session: these lines keep each iOS host on the clock it was opened with, check waits while the app runs by itself, and refuse the commands that need a replay."],
   [19, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
   [18, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
+  [184, "Apps can select wrapping text, reserve hidden space beside navigation items, animate scroll offsets and blur solid indicators on UIKit."],
 ]
 
 [[piece]]
@@ -2376,7 +2377,7 @@ grow = [
   [47, "A Badge on iOS follows the surrounding colour scheme when the app supplies label ink and restores its default scheme when the app removes the ink."],
   [70, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
   [50, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
-  [50, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
+  [113, "Apps can select wrapping text, reserve hidden space beside navigation items, animate scroll offsets and blur solid indicators on UIKit."],
 ]
 
 [[piece]]
@@ -3702,7 +3703,6 @@ grow = [
   [41, "A header can blur the content that scrolls beneath it, strongest at its top edge and fading to nothing at its bottom; neither UIKit, Android's canvas nor CSS offers a public blur of varying radius, so each host builds one, and only for an app that names the material."],
   [7, "Android content moves with the software keyboard frame by frame."],
   [15, "Android has no callback for a composition that ends without replacing text, so the field filter follows what the composition typed and trims only that when it ends."],
-  [83, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
 ]
 
 [[piece]]
@@ -3729,7 +3729,6 @@ grow = [
   [14, "Apps can open source links in Safari or a Custom Tab and resume on dismissal while apps that never open links omit the provider and browser queries."],
   [7, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
   [2, "The package check names the stub that a build without a limit compiles."],
-  [6, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
 ]
 
 [[piece]]
