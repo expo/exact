@@ -306,7 +306,8 @@ pub fn apple_provider(
     plan: &exact_plan::Plan,
     id: &str,
     root: &Path,
-    (media_schema, notification_schema, browser_schema): (
+    (media_schema, notification_schema, browser_schema, location_schema): (
+        impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
@@ -358,6 +359,14 @@ pub fn apple_provider(
             .ok_or_else(|| format!("No browser provider for {}", target.as_str()))?;
         let sources = paths.iter().map(|path| folder.join(path)).collect();
         (schema, folder, sources)
+    } else if provider_interface(id) == location::PACKAGE_ID {
+        let schema = location_provider(plan, id, location_schema())?;
+        let folder = root.join("modules/packages/location");
+        let paths = schema.slices[0]
+            .adapter_sources(target)
+            .ok_or_else(|| format!("No location provider for {}", target.as_str()))?;
+        let sources = paths.iter().map(|path| folder.join(path)).collect();
+        (schema, folder, sources)
     } else if matches!(target, Target::Ios | Target::Macos)
         && provider_interface(id) == translation::PACKAGE_ID
     {
@@ -407,7 +416,9 @@ pub fn apple_provider(
         let (schema, folder) = if id == MAPS_PROVIDER {
             use sha2::{Digest, Sha256};
             let digest = Sha256::digest(include_bytes!("../../../registry/declarations/maps.json"));
-            let expected = format!("schema:core:{digest:x}");
+            let layers = maps::has_layers(plan);
+            let prefix = if layers { maps::OVERLAYS } else { maps::CAMERA };
+            let expected = format!("{prefix}{digest:x}");
             let mut views = plan.views.iter().filter(|v| plan.str(v.package) == id);
             if views
                 .next()
@@ -423,7 +434,15 @@ pub fn apple_provider(
                     "{MAPS} needs the matching MapProvider.swift. Reinstall the Apple toolchain with the MapKit provider."
                 ).into());
             }
-            (maps::schema(), folder)
+            if layers
+                && fs::read(folder.join("swift/MapLayers.swift"))
+                    .as_deref()
+                    .ok()
+                    != Some(maps::LAYERS)
+            {
+                return Err(format!("Reinstall {MAPS} with the matching MapLayers.swift.").into());
+            }
+            (maps::projected(layers), folder)
         } else {
             (load(app, id, target)?, app.join("modules").join(slug(id)?))
         };
