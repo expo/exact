@@ -11,7 +11,7 @@ use contract_syntax::{Attr, Component, Expr, File, Node, Span};
 
 /// For a call that passes `style` to a component of this file without the prop: declare the
 /// prop, and place the style on the component's outer element. Whether calls may size a
-/// component is its author's decision, so these edits are never applied unasked.
+/// component is for the component to say, so these edits are never applied unasked.
 pub(super) fn size_prop_fix(
     error: &CompileError,
     file_display: &str,
