@@ -63,6 +63,40 @@ component Intro(still: bool):
 }
 
 #[test]
+fn reused_window_samples_motion_before_mounting_a_destination() {
+    let plan = contract::compile(
+        r#"type Media = { prefersReducedMotion: bool }
+routes nav:
+  home "/" Home
+  detail "/detail" Detail
+  notfound Home
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  view:
+    text "Home"
+component Detail:
+  resource media = exactViewport() as shape Media
+  view:
+    Intro(still=media.prefersReducedMotion)
+component Intro(still: bool):
+  state launch = still
+  view:
+    text (launch ? "still" : "animate")
+"#,
+    )
+    .unwrap();
+    let mut session = open_with_kept(&Store::default(), &plan, None);
+    session.take_and_acknowledge_delta().unwrap();
+    assert!(session.open_with_motion("/detail", true, 10));
+    session.take_and_acknowledge_delta().unwrap();
+    let texts = session.snapshot().tables().sides.texts;
+    assert!(texts.values().any(|(_, text)| text == "still"), "{texts:?}");
+}
+
+#[test]
 fn a_motion_change_starts_a_timer_and_a_refused_change_is_tried_again() {
     let plan = contract::compile(
         r#"type Media = { prefersReducedMotion: bool }
@@ -100,14 +134,15 @@ component App:
     )
     .unwrap();
     assert!(session.set_reduced_motion(false, 0));
-    let refused = session.last_error().to_owned();
+    let refused = session.take_error();
+    assert!(session.take_error().is_empty());
     assert!(refused.contains("reduced motion refused"), "{refused}");
     assert_eq!(session.engine().viewport_sample().preferences & 1, 1);
     assert_eq!(session.next_deadline(), None);
     press(&mut session, 10);
     assert!(session.set_reduced_motion(false, 20));
     assert_eq!(session.engine().viewport_sample().preferences & 1, 0);
-    assert_eq!(session.last_error(), refused);
+    assert!(session.take_error().is_empty());
     assert!(session.next_deadline().is_some());
 }
 
