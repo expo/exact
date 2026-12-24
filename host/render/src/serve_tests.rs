@@ -182,6 +182,10 @@ fn the_apps_head_scripts_are_admitted_and_its_data_blocks_are_not() {
     };
     assert!(scripts.contains(&hash("gtag('js')")), "{scripts}");
     assert!(
+        scripts.contains(&hash(crate::page::capture_js_for(true))),
+        "{scripts}"
+    );
+    assert!(
         !scripts.contains(&hash("{\"@type\":\"Person\"}")),
         "{scripts}"
     );
@@ -620,6 +624,7 @@ component App
         &Default::default(),
         None,
         Some(&tables),
+        Some(js_shell),
     )
     .unwrap();
     // #2543: no wake query for authored @media on JS pages.
@@ -727,6 +732,7 @@ component App
         &Default::default(),
         None,
         Some(&tables),
+        None,
     )
     .unwrap();
     assert!(!wasm_rendered.document.root.contains("data-exact-media"));
@@ -739,3 +745,6 @@ component App
         wasm_rendered.document.root
     );
 }
+
+#[path = "serve_faults_tests.rs"]
+mod faults_tests;

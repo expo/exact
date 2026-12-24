@@ -55,6 +55,10 @@ package protocol ImageLoader: AnyObject {
     func invalidate(_ source: String)
     /// The plan restarted.
     func reset()
+    /// A boot's tree is in (`applied`), or the boot failed. The first call ends the
+    /// window's first show and, for a tree, waits for the decodes the first show
+    /// counted (LLP 1011 §4).
+    func endFirstShow(applied: Bool)
     /// The first batch was applied.
     func bootPass()
     var hasRefusedPictures: Bool { get }
@@ -62,6 +66,9 @@ package protocol ImageLoader: AnyObject {
     func readmitPictures()
     /// A bar started drawing an image in a hidden header.
     func visibilityChanged()
+    /// A view left the window or was hidden (a route a push covered, once
+    /// its transition ends): pictures it held are off screen.
+    func leftScreen()
     /// The session ends.
     func shutdown()
     /// Frame health's sample of blank images on screen.
@@ -79,11 +86,29 @@ package protocol ImageLoader: AnyObject {
     /// A native view's picture source changed, or was revoked.
     func pictureChanged(_ source: String)
     func revokePicture(_ source: String)
+    /// Mark a shown, reparented, window-entering, or projected subtree as
+    /// affected by the current batch (LLP 1145 D6).
+    func affected(under root: NodeView)
+    /// `view` moved into or out of a window (`NodeView.didMoveToWindow`).
+    /// UIKit delivers `didMoveToWindow` to every descendant in a moved subtree,
+    /// so the loader handles `view` alone without walking descendants.
+    func viewMovedToWindow(_ view: NodeView)
+    /// After the outermost `Presenter.apply`: the pictures the batch affected
+    /// that are laid out take the results ready for them (LLP 1145 D6).
+    func finishBatchReveal()
+    /// Put ready pixels on laid-out views under `root` without forcing layout
+    /// (for projections and transition destination snapshots, LLP 1145 D6).
+    func takeReadyPixels(under root: NodeView?)
 }
 
 package extension ImageLoader {
     func destinationsChanged() { destinationsChanged(under: nil) }
     func rasterCleared(_ view: UInt32) {}
+    func endFirstShow(applied: Bool) {}
+    func affected(under root: NodeView) {}
+    func viewMovedToWindow(_ view: NodeView) {}
+    func finishBatchReveal() {}
+    func takeReadyPixels(under root: NodeView?) {}
 }
 
 /// What the core asks of animated images' players.

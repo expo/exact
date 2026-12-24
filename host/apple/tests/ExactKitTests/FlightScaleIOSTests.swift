@@ -87,6 +87,19 @@ final class FlightScaleIOSTests: XCTestCase {
         XCTAssertEqual(text.convert(text.bounds, to: nil), CGRect(x: 100, y: 362, width: 200, height: 40))
     }
 
+    func testEqualPortraitCardsKeepTheirClipRadius() throws {
+        let scene = Scene(), card = scene.card
+        let rounded: NodeStyle = ["border_radius": ["pct": 25]]
+        scene.thumb.frame = CGRect(x: 100, y: 100, width: 100, height: 200)
+        card.frame = CGRect(x: 200, y: 200, width: 100, height: 200)
+        scene.thumb.applyStyle(rounded)
+        card.applyStyle(rounded)
+        scene.fly(0.5)
+        let clip = try XCTUnwrap(card.superview as? FlightClip)
+        XCTAssertEqual(clip.layer.cornerRadius, 25, accuracy: 0.01)
+        scene.p.landFlight(try XCTUnwrap(scene.p.flights[2]))
+    }
+
     /// A card that plays a transform animation flies by the flight's scale
     /// alone, about its top left: the animation comes off its layer for the
     /// flight and goes back on, in phase, when it lands.
@@ -194,13 +207,10 @@ final class FlightScaleIOSTests: XCTestCase {
     }
 
     /// Its place gone before it lands: it goes back to the parent it flew
-    /// from, at its layout's place, unscaled, and the clip goes (LLP
+    /// from, where it lay at lift, unscaled, and the clip goes (LLP
     /// 1156.008.001 A2), so it takes touches there again.
     func testALandingWithoutItsPlaceDropsTheClipAndTheScale() throws {
         let scene = Scene()
-        var placed = BatchOp(op: .frame, nodeID: 2)
-        placed.x = 0; placed.y = 62; placed.w = 402; placed.h = 714
-        scene.p.applyGeometry(placed)
         scene.fly(0.5)
         let flight = try XCTUnwrap(scene.p.flights[2]), clip = try XCTUnwrap(flight.clip)
         flight.slot?.removeFromSuperview()

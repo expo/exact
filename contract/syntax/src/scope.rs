@@ -189,44 +189,26 @@ pub fn rescope(file: &mut File, scope: &Scope) -> Result<(), SyntaxError> {
     walk(file, scope, None)
 }
 
-/// Every name `file` binds locally: component members, parameters, and
-/// `for`, `match`, arrow and `let` binders. The loader renames another
-/// file's `fn` or shape of one of these names, so the type checker, which
-/// calls a `fn` before a binding, never reaches past the binding to it.
-pub fn bindings(file: &mut File) -> std::collections::HashSet<String> {
-    let mut seen = Seen::default();
-    walk(file, &Scope::default(), Some(&mut seen)).expect("an empty scope refuses nothing");
-    seen.bound
-}
-
-/// Every name `file` calls as `name(…)`.
-pub fn calls(file: &mut File) -> std::collections::HashSet<String> {
-    let mut seen = Seen::default();
-    walk(file, &Scope::default(), Some(&mut seen)).expect("an empty scope refuses nothing");
-    seen.called
-}
-
-/// Every source named by a resource, send, command, placeholder or route.
-pub fn sources(file: &mut File) -> std::collections::HashSet<String> {
-    let mut seen = Seen::default();
-    walk(file, &Scope::default(), Some(&mut seen)).expect("an empty scope refuses nothing");
-    seen.sources
-}
-
-/// Every named type referenced by annotations in `file`.
-pub fn type_names(file: &mut File) -> std::collections::HashSet<String> {
-    let mut seen = Seen::default();
-    walk(file, &Scope::default(), Some(&mut seen)).expect("an empty scope refuses nothing");
-    seen.typed
-}
-
-/// What a collecting walk records.
+/// The names a file uses, collected together without rewriting the file.
 #[derive(Default)]
-struct Seen {
-    bound: std::collections::HashSet<String>,
-    called: std::collections::HashSet<String>,
-    typed: std::collections::HashSet<String>,
-    sources: std::collections::HashSet<String>,
+pub struct Seen {
+    /// Local bindings outside the members block.
+    pub bound: HashSet<String>,
+    /// Bindings in the members block belong to its listing file (LLP 1091.002 D4).
+    pub members: HashSet<String>,
+    /// Names called as `name(…)`.
+    pub called: HashSet<String>,
+    /// Named types in annotations.
+    pub typed: HashSet<String>,
+    /// Sources named by resources, sends, commands, placeholders and routes.
+    pub sources: HashSet<String>,
+}
+
+/// Collect the names before resolving imports, in one walk of the file.
+pub fn collect(file: &mut File) -> Seen {
+    let mut seen = Seen::default();
+    walk(file, &Scope::default(), Some(&mut seen)).expect("an empty scope refuses nothing");
+    seen
 }
 
 fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), SyntaxError> {
@@ -250,6 +232,7 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
         // The theme's names are the app's, as roles are (LLP 1095 D4).
         theme: _,
         design: _,
+        design_searched: _,
         package_designs: _,
         library: _,
         library_packages: _,
@@ -297,7 +280,7 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
         r.scope.rename(Kind::Call, &mut e.name, e.span)?;
     }
     for style in styles {
-        r.scope.rename(Kind::Style, &mut style.name, style.span)?;
+        r.rename_style(&mut style.name, style.span)?;
         r.attrs(&mut style.attrs)?;
     }
     for decoration in decorations {
@@ -353,6 +336,16 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
                     ..
                 } => r.expr(value)?,
                 Step::Perf { steps, .. } => rewrite_test_steps(r, steps)?,
+                Step::Drag { during, path, .. } => {
+                    for op in during
+                        .iter_mut()
+                        .chain(path.iter_mut().flat_map(|leg| &mut leg.during))
+                    {
+                        if let crate::DuringOp::Expect(step) = op {
+                            rewrite_test_steps(r, std::slice::from_mut(step.as_mut()))?;
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -367,7 +360,11 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
     // A members block's name is the component's that lists it, not a
     // declaration of this file's.
     if let Some(block) = members {
+        let own = r.seen.as_deref_mut().map(|s| std::mem::take(&mut s.bound));
         r.component(block, false)?;
+        if let (Some(s), Some(own)) = (r.seen, own) {
+            s.members = std::mem::replace(&mut s.bound, own);
+        }
     }
     Ok(())
 }
@@ -401,6 +398,7 @@ impl Rewriter<'_> {
             props,
             injects,
             provides,
+            exposes,
             slot: _,
             states,
             persist: _,
@@ -425,7 +423,10 @@ impl Rewriter<'_> {
         // by those after it; the members the component's other files
         // declare (LLP 1091.002 D5); then the rest.
         let mark = self.locals.len();
-        self.bind_callable(members.props.iter().cloned());
+        // Count shared names only where they are declared.
+        if self.seen.is_none() {
+            self.bind_callable(members.props.iter().cloned());
+        }
         self.bind_callable(props.iter().chain(injects.iter()).map(|p| p.name.clone()));
         self.params(props)?;
         self.params(injects)?;
@@ -433,8 +434,10 @@ impl Rewriter<'_> {
             self.expr(&mut b.expr)?;
             self.bind([b.name.clone()]);
         }
-        for (name, callable) in &members.outer {
-            self.bind_as([name.clone()], *callable);
+        if self.seen.is_none() {
+            for (name, callable) in &members.outer {
+                self.bind_as([name.clone()], *callable);
+            }
         }
         self.bind(
             derives
@@ -444,7 +447,7 @@ impl Rewriter<'_> {
                 .chain(mutations.iter().map(|m| m.name.clone())),
         );
         self.bind_callable(actions.iter().map(|a| a.name.clone()));
-        for b in provides.iter_mut().chain(derives) {
+        for b in provides.iter_mut().chain(exposes).chain(derives) {
             self.expr(&mut b.expr)?;
         }
         for res in resources {
@@ -537,15 +540,16 @@ impl Rewriter<'_> {
     }
 
     fn bind_as(&mut self, names: impl IntoIterator<Item = String>, callable: bool) -> usize {
+        if let Some(seen) = self.seen.as_deref_mut() {
+            seen.bound.extend(names);
+            return 0;
+        }
         let mark = self.locals.len();
         self.locals.extend(names);
         for name in &self.locals[mark..] {
             *self.bound.entry(name.clone()).or_default() += 1;
         }
         self.callable.resize(self.locals.len(), callable);
-        if let Some(seen) = self.seen.as_deref_mut() {
-            seen.bound.extend(self.locals[mark..].iter().cloned());
-        }
         mark
     }
 
@@ -590,8 +594,7 @@ impl Rewriter<'_> {
                             message: format!(
                                 "`{name}` is a shape declared in `{file}`, and this file's `{name}` is a `fn`; rename one, then name the shape in a `use` (LLP 1091 D1)"
                             ),
-                            span: *span,
-                        });
+                            span: *span, related: Vec::new() });
                     }
                     Ok(())
                 }
@@ -642,16 +645,33 @@ impl Rewriter<'_> {
                     self.rename_source(source, *span);
                     self.exprs(args)?
                 }
-                Stmt::Refresh { .. } => {}
+                Stmt::Forget { .. } | Stmt::Refresh { .. } => {}
                 Stmt::If {
                     cond,
                     then,
                     otherwise,
                     ..
                 } => {
-                    self.expr(cond)?;
-                    self.stmts(then)?;
-                    self.stmts(otherwise)?;
+                    let (mut cond, mut then, mut otherwise) =
+                        (cond, then.as_mut_slice(), otherwise.as_mut_slice());
+                    loop {
+                        self.expr(cond)?;
+                        self.stmts(then)?;
+                        if let [Stmt::If {
+                            cond: next_cond,
+                            then: next_then,
+                            otherwise: next_otherwise,
+                            ..
+                        }] = otherwise
+                        {
+                            cond = next_cond;
+                            then = next_then.as_mut_slice();
+                            otherwise = next_otherwise.as_mut_slice();
+                        } else {
+                            self.stmts(otherwise)?;
+                            break;
+                        }
+                    }
                 }
                 Stmt::Match {
                     subject,
@@ -776,10 +796,19 @@ impl Rewriter<'_> {
         Ok(())
     }
 
+    fn rename_style(&mut self, name: &mut String, span: Span) -> R {
+        let written = name.clone();
+        self.scope.rename(Kind::Style, name, span)?;
+        if *name != written {
+            self.written.insert(span, written);
+        }
+        Ok(())
+    }
+
     /// `class=Name` and `class=(c ? A : B)` name styles (LLP 1017 P6).
     fn class(&mut self, value: &mut Expr) -> R {
         match value {
-            Expr::Ident(name, span) => self.scope.rename(Kind::Style, name, *span),
+            Expr::Ident(name, span) => self.rename_style(name, *span),
             Expr::Ternary(_, yes, no, _) => {
                 self.class(yes)?;
                 self.class(no)
@@ -882,8 +911,7 @@ impl Rewriter<'_> {
                                 message: format!(
                                     "`{t}` beside a computed value is the animation's name or a keyword depending on the value when it runs, and `{t}` here is keyframes another file's `{t}` renamed; quote the name (`'{bare}'`) or name the keyframes otherwise (LLP 1091 D5)"
                                 ),
-                                span,
-                            });
+                                span, related: Vec::new() });
                         }
                     }
                 }
@@ -1004,6 +1032,7 @@ impl Rewriter<'_> {
             Expr::Call(name, args, span) => {
                 if let Some(seen) = self.seen.as_deref_mut() {
                     seen.called.insert(name.clone());
+                    return self.exprs(args);
                 }
                 // As the type checker reads a call: this file's `fn` or
                 // shape first, then a binding, then the roster.

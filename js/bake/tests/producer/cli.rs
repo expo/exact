@@ -54,9 +54,65 @@ fn cargo_bake_watches_omission_and_bun_lists_and_the_shell_settings_it_uses() {
     for name in ["EXACT_LAUNCH_OMIT", "EXACT_BUN_LOADED", "BUILD_TOKEN"] {
         assert!(watches.contains(&name), "missing watch for {name}");
     }
-    for name in ["LAUNCH_TOKEN", "FILE_TOKEN"] {
+    for name in ["LAUNCH_TOKEN", "FILE_TOKEN", "PORT"] {
         assert!(!watches.contains(&name), "unexpected watch for {name}");
     }
+}
+
+#[test]
+fn cargo_bake_watches_port_only_for_fixture_servers_without_port_flag() {
+    if !exact_js::ENGINE_LINKED {
+        return;
+    }
+    let f = Fixture::new();
+    f.write(
+        "app.json",
+        r#"{"app":{"id":"test.exact.logic","name":"Logic"},"env":[{"name":"PORT","launch":true}]}"#,
+    );
+    f.write(
+        "logic.ts",
+        "const port = import.meta.env.PORT ?? '8080';\nexport const prefix = port;\n",
+    );
+    let run = |extra_manifest: Option<&str>| {
+        if let Some(manifest) = extra_manifest {
+            f.write("app.json", manifest);
+        }
+        let result = Command::new(env!("CARGO_BIN_EXE_exact-js-bake"))
+            .arg(&f.0)
+            .args(["--cargo", "macos", "aarch64-apple-darwin"])
+            .arg(f.0.join("baked"))
+            .env("EXACT_UPDATE_TRUST", "development")
+            .env("EXACT_LAUNCH_OMIT", "PORT")
+            .env("PORT", "9000")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        String::from_utf8(result.stdout)
+            .unwrap()
+            .lines()
+            .filter_map(|line| line.strip_prefix("cargo:rerun-if-env-changed="))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert!(!run(None).iter().any(|w| w == "PORT"));
+    assert!(
+        run(Some(
+            r#"{"app":{"id":"test.exact.logic","name":"Logic"},"commands":{"server":["bun","fixtures/server.mjs"]},"env":[{"name":"PORT","launch":true}]}"#
+        ))
+        .iter()
+        .any(|w| w == "PORT")
+    );
+    assert!(
+        !run(Some(
+            r#"{"app":{"id":"test.exact.logic","name":"Logic"},"commands":{"server":["bun","fixtures/server.mjs","--port","4800"]},"env":[{"name":"PORT","launch":true}]}"#
+        ))
+        .iter()
+        .any(|w| w == "PORT")
+    );
 }
 
 struct Server(Child);
@@ -130,4 +186,41 @@ fn serve_replies_carry_warnings_and_a_clean_edit_clears_them_without_restarting(
     let mut remaining = String::new();
     replies.read_to_string(&mut remaining).unwrap();
     assert!(remaining.is_empty(), "{remaining}");
+}
+
+#[cfg(unix)]
+#[path = "../../../../contract/cli/tests/it/nonblocking_output.rs"]
+mod nonblocking_output;
+
+#[cfg(unix)]
+#[test]
+fn nonblocking_stderr_pipe_delivers_all_compile_refusals() {
+    let f = Fixture::new();
+    f.write("app.contract", &nonblocking_output::many_contract_errors());
+    let out = f.0.join("out");
+
+    nonblocking_output::assert_nonblocking_matches_blocking(
+        || {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_exact-js-bake"));
+            cmd.arg(&f.0).arg("--out").arg(&out);
+            cmd
+        },
+        nonblocking_output::Stream::Stderr,
+    );
+
+    // Non-UTF-8 arguments panic during `std::env::args()` before `cli::main`;
+    // `blocking_output` must run first in the executable wrapper so stderr
+    // still delivers the diagnostic on a full nonblocking pipe.
+    nonblocking_output::assert_nonblocking_matches_blocking_with(
+        || {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt as _;
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_exact-js-bake"));
+            cmd.arg(OsStr::from_bytes(b"\xff"));
+            cmd.env("RUST_BACKTRACE", "0");
+            cmd
+        },
+        nonblocking_output::Stream::Stderr,
+        nonblocking_output::strip_panic_thread_id,
+    );
 }

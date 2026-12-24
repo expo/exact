@@ -56,7 +56,7 @@ mod doc_watch;
 pub mod documents;
 pub mod executor;
 /// The frame-health reducer, shared with the Android host (LLP 1079.000 §5.1).
-pub use exact_runner::{frame_health, frame_health_exports};
+pub use exact_runner::{frame_health, frame_health_exports, HostedSource};
 pub mod geometry;
 pub mod gradient;
 pub mod host;
@@ -68,20 +68,75 @@ pub mod markup;
 pub mod material;
 pub mod measure;
 pub mod pan_velocity;
+pub mod panic_note;
 pub mod picker;
 mod plan_bytes;
 pub mod presence_secrets;
+pub mod press;
 pub mod raster;
 mod raster_exports;
+pub mod spring_track;
 pub mod store;
 pub mod style;
 pub mod svg_image;
 pub mod textflow;
 pub mod watch_sync;
+pub mod woff2;
 
 pub use host::{Host, HostError};
 
 pub mod time;
+
+#[cfg(test)]
+mod install_id_tests;
+
+#[cfg(test)]
+thread_local! {
+    static TEST_BUNDLE_INSTALL_ID: std::cell::RefCell<Option<Option<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The installed app identity read from the signed Apple bundle (LLP 1211.001 D1):
+/// `CFBundleIdentifier` on app bundles and `ExactAppIdentifier` on extensions and
+/// watch targets. Returns `None` outside an Apple app/extension bundle so bare
+/// executables and test runners fall back to the baked `app.id`.
+pub fn bundle_install_id() -> Option<String> {
+    #[cfg(test)]
+    if let Some(overridden) = TEST_BUNDLE_INSTALL_ID.with(|cell| cell.borrow().clone()) {
+        return overridden;
+    }
+    #[cfg(target_vendor = "apple")]
+    {
+        defaults::bundle_install_id()
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        None
+    }
+}
+
+/// The host storage, preference, and Keychain identity for a session whose
+/// baked product identity is `app_id`: empty stays empty, otherwise the signed
+/// bundle's [`bundle_install_id`] overrides `app_id`.
+pub(crate) fn install_id(app_id: &str) -> String {
+    if app_id.is_empty() {
+        return String::new();
+    }
+    bundle_install_id().unwrap_or_else(|| app_id.to_owned())
+}
+
+#[cfg(test)]
+pub(crate) fn with_bundle_install_id<R>(id: Option<&str>, f: impl FnOnce() -> R) -> R {
+    struct Reset(Option<Option<String>>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_BUNDLE_INSTALL_ID.with(|cell| *cell.borrow_mut() = self.0.take());
+        }
+    }
+    let previous = TEST_BUNDLE_INSTALL_ID.with(|cell| cell.replace(Some(id.map(str::to_owned))));
+    let _reset = Reset(previous);
+    f()
+}
 
 /// A test's directory, removed when dropped, so a test that fails or panics
 /// leaves nothing in the system temp directory.
@@ -108,4 +163,37 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// Run a test with private picker roots and storage, even when the user's home is read-only.
+#[cfg(test)]
+pub(crate) fn own_process() -> bool {
+    let thread = std::thread::current();
+    let name = thread.name().unwrap();
+    const CHILD: &str = "EXACT_APPLE_OWN_PROCESS_TEST";
+    if std::env::var(CHILD).as_deref() == Ok(name) {
+        return true;
+    }
+    let path = std::env::temp_dir().join(format!(
+        "exact-apple-{}-{:?}",
+        std::process::id(),
+        thread.id()
+    ));
+    std::fs::create_dir(&path).unwrap();
+    let home = TempDir(path);
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name])
+        .env(CHILD, name)
+        .env("HOME", &*home)
+        .env_remove("EXACT_AGENT")
+        .env_remove("EXACT_STORE")
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        result.status.success() && out.contains("1 passed"),
+        "{out}{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    false
 }

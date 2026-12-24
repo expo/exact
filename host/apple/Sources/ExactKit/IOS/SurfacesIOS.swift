@@ -22,14 +22,22 @@ extension Presenter {
             !own.contains { other in candidate.0 !== other.0 && candidate.0.isDescendant(of: other.0) }
         }.map { SessionSurface(view: $0.0, label: $0.1, kind: .document) }
         let results = navigation.searchResultsSurface.map { [SessionSurface(view: $0, label: "search results", kind: .route)] } ?? []
+        let contextPreview = menus.contextPreviewSurface.map { [SessionSurface(view: $0, label: "context menu preview", kind: .popover)] } ?? []
         return documents + results + modals.surfaces(includingRetiring: includingRetiring)
             + dialogs.surfaces(includingRetiring: includingRetiring)
             + menus.sheetLayers.map { SessionSurface(view: $0, label: "popover over a sheet", kind: .popover) }
+            + contextPreview
     }
 
     /// The views of the surfaces beside the document.
     package func presentations(includingRetiring: Bool = false) -> [UIView] {
-        surfaces(includingRetiring: includingRetiring).filter { $0.kind != .document }.map(\.view)
+        var out: [UIView] = []
+        if let search = navigation.searchResultsSurface { out.append(search) }
+        for s in modals.surfaces(includingRetiring: includingRetiring) where s.kind != .document { out.append(s.view) }
+        for s in dialogs.surfaces(includingRetiring: includingRetiring) where s.kind != .document { out.append(s.view) }
+        if !menus.sheetLayers.isEmpty { out.append(contentsOf: menus.sheetLayers) }
+        if let preview = menus.contextPreviewSurface { out.append(preview) }
+        return out
     }
 
     /// The innermost surface containing a view; the document's scrolling

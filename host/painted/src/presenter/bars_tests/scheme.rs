@@ -29,7 +29,7 @@ fn each_bar_is_in_its_nodes_scheme() {
             let c = bar.pixel(2, 2).unwrap();
             [c.red(), c.green(), c.blue(), c.alpha()]
         };
-        let bottom = (nav_height(1.0) + WINDOW.bars[2]) as u32;
+        let bottom = (nav_height(&1.0.into()) + WINDOW.bars[2]) as u32;
         let case = format!("{on_root} {on_tabs} device dark {device}");
         assert_eq!(colour(116), Role::Surface.color(want.0), "top: {case}");
         assert_eq!(
@@ -133,11 +133,11 @@ fn repainting_the_header_preserves_a_finger_on_a_destination() {
         .unwrap()
         .rect;
     let (x, y) = (rect.0 + rect.2 / 2., rect.1 + rect.3 / 2.);
-    p.bar_event(BOTTOM, 0, x, y, 0.);
+    p.bar_tool(BOTTOM, 0, (x, y), 1, 0.);
     tap(&mut p, "open").unwrap();
     p.reader_bars(1.).unwrap();
     assert!(p.chrome().status_light_icons);
-    p.bar_event(BOTTOM, 1, x, y, 1.);
+    p.bar_tool(BOTTOM, 1, (x, y), 1, 1.);
     assert_eq!(top(&mut p).title, "Other");
 }
 

@@ -9,7 +9,9 @@
 //! and transports and decides which [`WorkerBudget`] its workers count against.
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
-use admission::{response_room, stream_room, StreamCounts, StreamKind};
+use admission::{
+    reserve_workers, response_room, stream_room, StreamCounts, StreamKind, WorkerSlot,
+};
 use exact_runner::{
     CompletionTiming, FailureKind, HttpScheduling, Outcome, Reply, Request, RequestClass,
     RequestOut, Response, Work as OwnedWork,
@@ -214,6 +216,7 @@ struct State {
     /// when the fence lifts), for a worker to destroy, as queued jobs are.
     discard: Vec<OwnedWork>,
     notified: bool,
+    pumping: u32,
     wake: Option<Wake>,
     /// The asynchronous core's bookkeeping (LLP 1120); idle with workers.
     book: asynch::Book,
@@ -227,6 +230,8 @@ struct Shared {
     #[cfg(test)]
     queued_deadlines: Arc<AtomicUsize>,
     abort: AbortController,
+    bodies: Arc<response_body::Budget>,
+    worker_budget: Arc<AtomicUsize>,
     http_cache: std::sync::OnceLock<SharedHttpCache>,
     /// Where the app's files are, as the host names them; unset on a host or
     /// drive that has none.
@@ -245,6 +250,7 @@ struct Shared {
     before_stream_release: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Open two-way sockets by stream ticket (LLP 1016.000 D7; `stream.rs`).
     sockets: Mutex<std::collections::HashMap<u64, stream::Socket>>,
+    render: Mutex<reach::RenderGates>,
     /// Long polls waiting to ask again, by stream ticket (LLP 1016.000 D8;
     /// `longpoll.rs`): the attempt, when it asks, and what failed.
     retrying: Mutex<std::collections::HashMap<u64, (u32, std::time::Instant, String)>>,
@@ -438,6 +444,8 @@ impl Core {
         budget: WorkerBudget,
     ) -> Self {
         let shared = Arc::new_cyclic(|me| Shared {
+            bodies: response_body::Budget::new(budget),
+            worker_budget: budget.live(),
             state: Mutex::new(State {
                 wake: Some(wake),
                 ..State::default()
@@ -458,6 +466,7 @@ impl Core {
             #[cfg(test)]
             before_stream_release: Mutex::default(),
             sockets: Mutex::default(),
+            render: Mutex::default(),
             retrying: Mutex::default(),
             fetch_fault: Mutex::default(),
             #[cfg(test)]
@@ -470,10 +479,8 @@ impl Core {
             Some((lanes, threads)) => (Some(lanes), threads),
             None => (None, owners.len()),
         };
-        let budget = budget.live();
-        let reserved = budget.try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-            (n + count <= MAX_WORKERS).then_some(n + count)
-        });
+        let budget = &shared.worker_budget;
+        let reserved = reserve_workers(budget, count);
         let lane = Lane::new(host.clone());
         let machine = lanes.map(|lanes| {
             asynch::Machine::new(shared.clone(), owners.clone(), grants, &lane, &lanes)
@@ -671,7 +678,7 @@ impl Core {
         self.shared.processes.drained.notify_all();
         place_waiting(&mut state);
         cache::serve_ready(&mut state);
-        if has_ready(&state) {
+        if state.pumping == 0 && has_ready(&state) {
             wake(&mut state);
         }
         // The independent lane's bytes and perhaps a stream's place, which
@@ -729,20 +736,6 @@ impl Core {
     pub fn waker(&self) -> std::sync::Arc<dyn Fn() + Send + Sync> {
         let shared = self.shared.clone();
         std::sync::Arc::new(move || wake(&mut shared.state.lock().unwrap()))
-    }
-
-    /// Acknowledge a coalesced wake, including turns used by refusal
-    /// settlement.
-    pub fn begin_pump(&self) {
-        // A refusal made by waiting admission keeps its wake (LLP 1162 D1).
-        self.shared.state.lock().unwrap().notified = false;
-        self.resume_waiting();
-        let mut state = self.shared.state.lock().unwrap();
-        // A refusal may use this turn instead of a completion. Preserve the
-        // completion wake even in that case. An extra empty pump is harmless.
-        if has_ready(&state) {
-            wake(&mut state);
-        }
     }
 
     fn retire(&mut self) {
@@ -803,13 +796,6 @@ impl Drop for Core {
 }
 /// A worker to start: its index, its owner's bindings, its reserved slot.
 type Starter = (usize, Option<ibex2::host::Bindings>, WorkerSlot);
-struct WorkerSlot(Arc<AtomicUsize>);
-impl Drop for WorkerSlot {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
 pub use admission::WorkerBudget;
 
 /// Forgetting runs after every commit; an idle core needs no worker wake
@@ -1081,12 +1067,6 @@ fn reads_within_ceiling(request: &Request) -> bool {
         && !request.is_native()
 }
 
-fn failed(kind: FailureKind, message: impl Into<String>) -> Outcome {
-    Outcome::Failed {
-        kind,
-        message: message.into(),
-    }
-}
 fn worker(
     shared: Arc<Shared>,
     lane: usize,
@@ -1290,13 +1270,13 @@ fn execute(
         Ok(fetch) => fetch,
         Err(unbound) => return failed(FailureKind::Refused, unbound),
     };
-    if let Some(why) = request.timeout_refusal().or(request.long_poll_refusal()) {
+    if let Some(why) = outcome::http_option_refusal(&request) {
         return failed(FailureKind::Refused, why);
     }
     let limit = body_to::limit(&request);
     let within = overlap || reads_within_ceiling(&request);
     let timeout = request.timeout_ms;
-    let fetch = reach::gate_fetch(fetch.clone(), request.reach);
+    let fetch = reach::gate_fetch(fetch.clone(), &request, Some((cache_job.0, cache_job.1)));
     // The whole exchange, headers and body, ends by the deadline: the
     // platform's idle timeout alone would let a server that trickles bytes
     // hold the ordered lane for as long as it likes. It is armed before a
@@ -1377,16 +1357,18 @@ fn execute(
             return fetch_failure(error, abort);
         }
     }
+    let place = match response_body::admit(cache_job.0, &request) {
+        Ok(place) => place,
+        Err(outcome) => return outcome,
+    };
     let mut req = fetch_request(request, forced);
     req.body_file = body_file;
     cache::observe(cache_job.0, &mut req);
     req.max_body = Some(limit);
-    // Read whole into memory, as it arrives, unless a file takes it.
+    // Plain replies share the connection pool, including readers that pause between pulls.
     req.collected = staged.is_none();
-    // The platform's idle timeout (URLSession's, 60 s by default) follows
-    // the deadline a second later: it never ends a request before the
-    // deadline does (so the reply says Timeout, not a network error), and a
-    // deadline over 60 s is not cut short by it.
+    // The transport idle timeout follows the executor deadline by a second
+    // so the guest sees Timeout when its deadline expires.
     req.timeout = timeout.map(|ms| std::time::Duration::from_millis(u64::from(ms) + 1_000));
     let retry = cache::retry_request(cache_job.0, cache_job.1, &req);
     let result = match shared_cache {
@@ -1409,8 +1391,14 @@ fn execute(
             .and_then(check_headers)
     } else {
         result
-    }
-    .and_then(|r| {
+    };
+    let result = match (place, result) {
+        (Some(place), Ok(r)) if !matches!(r.status, 204 | 205 | 304) => {
+            return response_body::open(place, r, cache_job, abort, deadline);
+        }
+        (_, other) => other,
+    };
+    let result = result.and_then(|r| {
         body_to::receive(r, staged, limit, within, || {
             body_to::admit(cache_job.0, cache_job.1, abort, deadline.as_ref())
         })
@@ -1452,6 +1440,8 @@ fn execute(
     path = "process_off.rs"
 )]
 mod process;
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+mod scratch_home;
 pub(crate) mod stream;
 pub use stream::listen;
 
@@ -1462,18 +1452,20 @@ mod asynch;
 mod outcome;
 use asynch::{asynch_lanes, asynchronous, drained};
 use outcome::{
-    bounded_outcome, build_number, check_headers, fetch_failure, fetch_request, retained, Deadline,
-    Quiet,
+    bounded_outcome, build_number, check_headers, failed, fetch_failure, fetch_request, retained,
+    Deadline, Quiet,
 };
 
 mod forget;
 mod lane;
 mod reach;
 use lane::Lane;
+pub use reach::RenderHttpStarts;
 mod admission;
 mod body;
 mod body_to;
 mod cache;
+mod response_body;
 pub use cache::{freshness_of, Freshness};
 mod shared_cache;
 pub use shared_cache::SharedHttpCache;

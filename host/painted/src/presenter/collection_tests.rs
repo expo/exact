@@ -1,4 +1,5 @@
 use super::*;
+use crate::paint::content_size;
 use exact_runner::{DataError, Value};
 
 #[derive(Default)]
@@ -244,7 +245,7 @@ fn an_edge_before_activation_commits_and_activation_asks_once() {
     let plan = contract::bake(contract::compile(source).unwrap(), Deferred(true)).unwrap();
     let (mut p, _) = Presenter::boot_with_fixture_fonts(
         &plan.encode(),
-        Deferred(false),
+        crate::test_source(Deferred(false)),
         (400., 500.),
         1.,
         PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/caltrain")),

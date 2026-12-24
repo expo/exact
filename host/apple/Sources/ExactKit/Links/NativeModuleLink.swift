@@ -87,9 +87,12 @@ package protocol NativeModuleHosting: AnyObject {
 
     // Scopes and hatches.
     func scopesChanged()
+    func flushScopes()
     func windowLeaving(_ window: FocusWindow?)
-    /// Whether the module has tab hatches (`tabs` and `tabContainer`).
-    var hasTabHatches: Bool { get }
+    /// Whether the module overrides `tabContainer(_:)`.
+    var hasTabContainerHatch: Bool { get }
+    /// Whether a tab offer is part of launch and must wait for its owner's appearance.
+    var tabContainerActivating: Bool { get }
     func tabsHatch(_ controller: AnyObject?, event: UInt32, index: Int)
     func tabContainerHatch(names: [String], nodes: [UInt32], selected: Int, controllers: [AnyObject]) -> AnyObject?
     func tabNodesChanged(_ nodes: [UInt32])
@@ -102,6 +105,8 @@ package protocol NativeModuleHosting: AnyObject {
     func update(_ owner: NodeView)
     func destroy(id: UInt32)
     func laidOut(_ owner: NodeView)
+    /// Syncs a native view's D15 safe-area clearance and lent scroll views from the kernel's terms.
+    func syncSafeArea(_ owner: NodeView, terms: ScrollTerms?)
     func release(_ owner: NodeView)
     func recycleFar(hide: CGFloat, release: CGFloat, _ distance: (NodeView) -> CGFloat?) -> [NodeView]
     var snapshotViews: [UInt32: NativePlatformView] { get }
@@ -112,6 +117,9 @@ package protocol NativeModuleHosting: AnyObject {
     #endif
     #if os(iOS) || os(tvOS)
     var observation: [String: Any] { get }
+    #if EXACT_AGENT
+    func typeText(_ owner: NodeView, _ text: String) -> [String: Any]
+    #endif
     func speaksForItself(_ owner: NodeView) -> Bool
     func declined(_ owner: NodeView, at point: CGPoint, with event: UIEvent?) -> Bool
     func refreshWorldGeometry()
@@ -134,7 +142,11 @@ package protocol NativeModuleHosting: AnyObject {
 }
 
 extension NativeModuleHosting {
+    package var tabContainerActivating: Bool { activationQueued }
     package func tabsHatch(_ controller: AnyObject?, event: UInt32) { tabsHatch(controller, event: event, index: 0) }
+    #if EXACT_AGENT && canImport(UIKit)
+    package func typeText(_ owner: NodeView, _ text: String) -> [String: Any] { ["error": "no native module"] }
+    #endif
 }
 
 /// No native module: no view, no hatch, nothing in flight.
@@ -175,8 +187,9 @@ final class NoNativeModule: NativeModuleHosting {
     func hatchesPresented(_ now: Double) -> Bool { false }
     var liveTickets: Int { 0 }
     func scopesChanged() {}
+    func flushScopes() {}
     func windowLeaving(_ window: FocusWindow?) {}
-    var hasTabHatches: Bool { false }
+    var hasTabContainerHatch: Bool { false }
     func tabsHatch(_ controller: AnyObject?, event: UInt32, index: Int) {}
     func tabContainerHatch(names: [String], nodes: [UInt32], selected: Int, controllers: [AnyObject]) -> AnyObject? { nil }
     func tabNodesChanged(_ nodes: [UInt32]) {}
@@ -187,6 +200,7 @@ final class NoNativeModule: NativeModuleHosting {
     func update(_ owner: NodeView) {}
     func destroy(id: UInt32) {}
     func laidOut(_ owner: NodeView) {}
+    func syncSafeArea(_ owner: NodeView, terms: ScrollTerms?) {}
     func release(_ owner: NodeView) {}
     func recycleFar(hide: CGFloat, release: CGFloat, _ distance: (NodeView) -> CGFloat?) -> [NodeView] { [] }
     var snapshotViews: [UInt32: NativePlatformView] { [:] }
@@ -334,7 +348,7 @@ extension Presenter {
     /// What of `node`'s scroll view changed outside Exact, which owns it.
     package func scrollOwnedChanges(_ node: NodeView) -> [String] {
         guard let scroll = node.scrollView else { return [] }
-        return RouteGeometry.ownedChanges(scroll, of: node, insetByUIKit: navigation.insetByUIKit(node))
+        return RouteGeometry.ownedChanges(scroll, of: node)
     }
     /// Whether a native list is making `id`'s row now.
     package func listCreating(_ id: UInt32) -> Bool { pool.list(creating: id) != nil }

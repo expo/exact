@@ -42,6 +42,74 @@ test('an exactBodyFrom fetch captures its options before loading the file-body m
   } finally { delete globalThis.uploads; rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('an exactBodyFrom range is captured at the call and handed to the file store, and a malformed one is a TypeError', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-ts-fetch-range-'));
+  for (const name of ['ts-fetch.js', 'ts-body-from.js']) writeFileSync(resolve(dir, name), runtimeSource(name));
+  writeFileSync(resolve(dir, 'admission.js'), `${realHelpers}export class FetchError extends Error { constructor(kind, message) { super(message); this.kind = kind; } } export const coversPath = () => true; export const fetchWith = async (set, input, init) => { globalThis.uploads.push([init.method, await init.body.text(), Object.getOwnPropertyDescriptor(init, 'exactBodyFrom')?.value, init.headers?.get('content-range')]); return new Response(); }; export const overlaying = { on: false }; export const inOverlay = api => new Error(api);\n`);
+  writeFileSync(resolve(dir, 'admission-data.js'), 'export const tsGrantSet = {};\n');
+  writeFileSync(resolve(dir, 'storage-fs.js'), 'export const requestBody = async (app, grants, path, range) => new Blob([JSON.stringify([path, range])]); export const bodyTarget = async () => ({ close() {} });\n');
+  globalThis.uploads = [];
+  try {
+    const { fetch: appFetch } = await import(pathToFileURL(resolve(dir, 'ts-fetch.js')).href);
+    const GiB = 2 ** 30, path = 'app:/data/a', put = exactBodyFrom => appFetch('https://x.test/part', { method: 'PUT', exactBodyFrom });
+    const part = { path, start: 5 * GiB, end: 5 * GiB + 3 };
+    const sent = put(part);
+    Object.assign(part, { path: 'app:/data/b', start: 0, end: 1 });
+    await sent;
+    await put({ path, start: 2 });
+    await put(path);
+    // The option reaches no transport: the body is the file's part already
+    expect(globalThis.uploads).toEqual([[5 * GiB, 5 * GiB + 3], [2, null], null].map(range => ['PUT', JSON.stringify([path, range]), undefined, undefined]));
+    const shape = 'TypeError: exactBodyFrom {path, start, end}: start and end are integers, 0 <= start <= end <= 9007199254740991';
+    for (const from of [{ path }, { path, end: 1 }, { path, start: -1, end: 1 }, { path, start: 0, end: -1 }, { path, start: 0, end: 1.5 }, { path, start: 2, end: 1 },
+      { path, start: 0, end: 2 ** 53 }, { path, start: 0, end: null }, [path, 0, 1]])
+      expect(await put(from).then(() => 'sent', e => `${e.name}: ${e.message}`)).toBe(shape);
+    for (const from of [{ start: 0, end: 1 }, { path: 42, start: 0, end: 1 }, null])
+      expect(await put(from).then(() => 'sent', e => `${e.name}: ${e.message}`)).toBe('TypeError: exactBodyFrom must be an app:/ path');
+    expect(globalThis.uploads.length).toBe(3);
+    // The option is read once, before the URL's own check of it; the others from the object given, whatever it is
+    const reads = [];
+    globalThis.location = { href: 'https://x.test/' };
+    class Options {
+      #method = 'PUT';
+      get method() { return this.#method; }
+      get headers() { return { 'Content-Range': 'bytes 2-2/10' }; }
+      get exactBodyFrom() {
+        reads.push('from');
+        return new Proxy({ path, start: 2, end: 3 }, { get(t, key) { reads.push(key); return t[key]; } });
+      }
+    }
+    await appFetch('/assets/photo.jpg', new Options());
+    expect(reads).toEqual(['from', 'path', 'start', 'end']);
+    await appFetch('https://x.test/part', Object.freeze({ method: 'PUT', exactBodyFrom: Object.freeze({ path, start: 2, end: 3 }) }));
+    const next = { path, start: 2, end: 3 };
+    const last = appFetch('https://x.test/part', new Proxy({ method: 'PUT' }, { get: (own, key) => key === 'exactBodyFrom' ? next : own[key] }));
+    Object.assign(next, { start: 6, end: 8 });
+    await last;
+    const sentPart = ['PUT', JSON.stringify([path, [2, 3]]), undefined];
+    expect(globalThis.uploads.slice(3)).toEqual([[...sentPart, 'bytes 2-2/10'], [...sentPart, undefined], [...sentPart, undefined]]);
+    // An option that was undefined when read stays so
+    let asked = 0;
+    await appFetch('https://x.test/part', { method: 'PUT', body: new Blob(['own']), get exactBodyFrom() { return asked++ ? path : undefined; } });
+    expect(asked).toBe(1);
+    let virtual = 0;
+    await appFetch('https://x.test/part', new Proxy({ method: 'PUT', body: new Blob(['own']) }, {
+      get: (target, key) => key === 'exactBodyFrom' ? (virtual++ ? path : undefined) : target[key],
+    }));
+    expect(virtual).toBe(1);
+    expect(globalThis.uploads.slice(6)).toEqual(Array(2).fill(['PUT', 'own', undefined, undefined]));
+  } finally { delete globalThis.uploads; delete globalThis.location; rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a running upload can only be reused for the same part of the file', async () => {
+  const { requestKey } = await import('../web-js/uploads.js');
+  const path = 'app:/data/a', key = exactBodyFrom => requestKey({ input: 'https://x.test/part',
+    from: exactBodyFrom, init: { method: 'PUT', exactUploadProgress: true } });
+  const first = key({ path, start: 0, end: 5 });
+  expect(first).toBe(key({ path, start: 0, end: 5 }));
+  for (const other of [{ path, start: 5, end: 10 }, { path, start: 0, end: 4 }, { path, start: 0, end: undefined }, path]) expect(first).not.toBe(key(other));
+});
+
 test('an exactBodyFrom fetch times out and aborts while its module is loading', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-ts-fetch-load-'));
   writeFileSync(resolve(dir, 'ts-fetch.js'), runtimeSource('ts-fetch.js'));
@@ -185,5 +253,55 @@ test("an exactBodyTo fetch's write is refused once its deadline has passed by th
   } finally {
     clock.now = realNow; globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear;
     delete globalThis.publishing; delete globalThis.bodyFails; delete globalThis.held; rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('inherited keepalive: false overrides a keepalive Request for exactBodyTo and exactBodyFrom', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-ts-body-keepalive-'));
+  const SavedRequest = globalThis.Request, kaFlags = new WeakMap();
+  function BrowserRequest(input, init) {
+    const had = kaFlags.has(input);
+    const flag = init?.keepalive !== undefined ? Boolean(init.keepalive) : Boolean(had ? kaFlags.get(input) : input?.keepalive);
+    if (had) delete input.keepalive;
+    let req;
+    try { req = new SavedRequest(input, init); }
+    finally { if (had) Object.defineProperty(input, 'keepalive', { value: kaFlags.get(input), configurable: true }); }
+    kaFlags.set(req, flag);
+    Object.defineProperty(req, 'keepalive', { value: flag, configurable: true });
+    return req;
+  }
+  Object.defineProperty(BrowserRequest, Symbol.hasInstance, { value: x => x instanceof SavedRequest });
+  globalThis.Request = BrowserRequest;
+  for (const name of ['ts-fetch.js', 'ts-body-from.js']) writeFileSync(resolve(dir, name), runtimeSource(name));
+  const seen = [];
+  let storageCalls = 0;
+  writeFileSync(resolve(dir, 'admission.js'), `${realHelpers}export class FetchError extends Error { constructor(kind, message) { super(message); this.kind = kind; } } export const coversPath = () => true; export const fetchWith = async (set, input, init, expires, redirect, read) => { const ka = init.keepalive !== undefined ? Boolean(init.keepalive) : Boolean(input?.keepalive); globalThis.seenKeepalive.push({ url: input instanceof Request ? input.url : String(input), keepalive: ka, ownKeepalive: init.keepalive, bodySize: init.body?.size ?? 0 }); const r = new Response('abc', { status: 200 }); if (read) await read(r, 1024); return r; }; export const overlaying = { on: false }; export const inOverlay = api => new Error(api);\n`);
+  writeFileSync(resolve(dir, 'admission-data.js'), 'export const tsGrantSet = {};\n');
+  writeFileSync(resolve(dir, 'storage-fs.js'), 'export const requestBody = async () => { globalThis.kaStorageCalls++; return new Blob([new Uint8Array(70000).fill(97)]); }; export const bodyTarget = async () => { globalThis.kaStorageCalls++; return { async put() { return 3; }, close() {} }; };\n');
+  globalThis.seenKeepalive = seen;
+  globalThis.kaStorageCalls = 0;
+  try {
+    const { fetch: appFetch } = await import(pathToFileURL(resolve(dir, 'ts-fetch.js')).href);
+    const kept = new Request('https://x.test/a', { keepalive: true });
+    // Inherited keepalive: false clears the Request's keepalive for both exactBodyTo and >64 KiB exactBodyFrom.
+    const toRes = await appFetch(kept, Object.create({ keepalive: false, exactBodyTo: 'app:/data/out.bin' }));
+    expect(toRes.exactBodyTo).toEqual({ path: 'app:/data/out.bin', bytes: 3 });
+    const fromRes = await appFetch(kept, Object.create({ keepalive: false, method: 'POST', exactBodyFrom: 'app:/data/in.bin' }));
+    expect(fromRes.status).toBe(200);
+    expect(seen).toEqual([
+      { url: 'https://x.test/a', keepalive: false, ownKeepalive: false, bodySize: 0 },
+      { url: 'https://x.test/a', keepalive: false, ownKeepalive: false, bodySize: 70000 },
+    ]);
+    // Without keepalive: false, exactBodyTo on a keepalive Request refuses synchronously before touching storage.
+    storageCalls = globalThis.kaStorageCalls;
+    const err = await appFetch(kept, Object.create({ exactBodyTo: 'app:/data/out.bin' })).catch(e => e);
+    expect(err).toBeInstanceOf(TypeError);
+    expect(err.message).toBe('keepalive: cannot be combined with exactBodyTo');
+    expect(globalThis.kaStorageCalls).toBe(storageCalls);
+  } finally {
+    globalThis.Request = SavedRequest;
+    delete globalThis.seenKeepalive;
+    delete globalThis.kaStorageCalls;
+    rmSync(dir, { recursive: true, force: true });
   }
 });

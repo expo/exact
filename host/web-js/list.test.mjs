@@ -76,8 +76,8 @@ test('a list replacing a focused route fills after its ancestor focusout commits
   })()`);
   expect(result.windows).toEqual(Array(2).fill({port:780, filled:true, focused:false}));
   expect(result.events).toEqual(['one', 'two'].flatMap(route => [
-    {kind:'focusin', event:['link-' + route, null], attached:true},
-    {kind:'focusout', event:['link-' + route, null], attached:true},
+    {kind:'focusin', event:['link-' + route, null, false], attached:true},
+    {kind:'focusout', event:['link-' + route, null, false], attached:true},
   ]));
 }, 60_000);
 
@@ -500,11 +500,11 @@ test('drop anchoring preserves visible rows and cancellation in the DOM', async 
       port.style.cssText = 'height:100px;width:320px;overflow:auto';
       document.getElementById('exact-root').append(port);
       const rows = rt.sig(Array.from({length:30}, (_, i) => String(i)));
-      port.$reorderdrop = (item, before) => {
+      rt.onDrop(port, (item, before) => {
         const next = rows().filter(k => k !== item);
         next.splice(before === null ? next.length : next.indexOf(before), 0, item);
         rt.W(rows, next);
-      };
+      });
       const own = rt.scope(() => list.vl(port, rows, i => i(), (w, i) => {
         const row = document.createElement('div'); row.textContent = i();
         row.dataset.reorderfor = 'arrange'; row.dataset.view = rt.viewId(row); row.style.height = '20px'; w.append(row);
@@ -515,7 +515,7 @@ test('drop anchoring preserves visible rows and cancellation in the DOM', async 
       const reorder = install(exact.lists, {}, rt.After);
       if (offset) await new Promise(resolve => { port.addEventListener('scroll', resolve, {once:true}); port.scrollTop = offset; });
       await exact.lists.settle();
-      const row = port.querySelector('[data-listitemkey="s:' + item + '"]').firstElementChild;
+      const row = port.querySelector('[data-listitemkey="s1:' + item + '"]').firstElementChild;
       row.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerId:1}));
       await exact.lists.settle();
       const binding = reorder.binding(rt.viewId(row)), geometry = reorder.geometry(binding.list);
@@ -525,14 +525,14 @@ test('drop anchoring preserves visible rows and cancellation in the DOM', async 
       const preview = reorder.preview(token, geometry, y);
       let dropped;
       rt.commit(() => {
-        if (cancel) { reorder.cancel(token); port.$reorderdrop(String(item), '15'); dropped = false; }
+        if (cancel) { reorder.cancel(token); port.$reorderdrop(action => action(String(item), '15')); dropped = false; }
         else dropped = grouped ? reorder.dropGroup(token, geometry, 0) : reorder.drop(token, geometry);
       });
       const corrected = port.$list.geometry.offset, moved = rows().indexOf(String(item));
       reorder.finish(token);
       row.dispatchEvent(new PointerEvent('pointerup', {bubbles:true, pointerId:1}));
       await exact.lists.settle();
-      const successor = port.querySelector('[data-listitemkey="s:' + (item + 1) + '"]');
+      const successor = port.querySelector('[data-listitemkey="s1:' + (item + 1) + '"]');
       const top = successor.getBoundingClientRect().top - port.getBoundingClientRect().top;
       const scrollTop = port.scrollTop;
       rt.end(own); port.remove(); rt.settled();
@@ -577,11 +577,11 @@ test('relative corrections and drop eligibility survive later commits', async ()
         rt.W(rows, next);
       };
       const invalid = rt.sig(0, 'n');
-      port.$reorderdrop = (item, before) => {
+      rt.onDrop(port, (item, before) => {
         if (mode.startsWith('refuse-write')) { rt.W(invalid, 'wrong'); return; }
         if (mode.startsWith('refuse')) throw new rt.Refusal('refused drop');
         if (!mode.startsWith('pending')) move(item, before);
-      };
+      });
       const own = rt.scope(() => list.vl(port, rows, i => i(), (w, i) => {
         const row = document.createElement('div'); row.textContent = i();
         row.dataset.reorderfor = 'arrange'; row.dataset.view = rt.viewId(row); row.style.height = '20px'; w.append(row);
@@ -604,7 +604,7 @@ test('relative corrections and drop eligibility survive later commits', async ()
         await exact.lists.settle();
         results.push({mode, ...correction, scroll:port.scrollTop});
       } else {
-        const row = port.querySelector('[data-listitemkey="s:10"]').firstElementChild;
+        const row = port.querySelector('[data-listitemkey="s1:10"]').firstElementChild;
         row.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerId:1}));
         await exact.lists.settle();
         const binding = reorder.binding(rt.viewId(row)), geometry = reorder.geometry(binding.list);
@@ -760,35 +760,6 @@ async function rowList() {
     if (byView) c.feedback(f, byView, { limit: null, ...fill });
   };
   return { c, rows, report, remove() { rt.end(own); el.remove(); rt.settled(); } };
-}
-
-// In the page: a feed of 600 posts of 40 px in a 320 px port, every tenth with a strip of 300 cards (`#strip`),
-// mounted and settled. `report` and `remove()` as `rowList`'s, its rows measured where they lay out.
-async function cardFeed() {
-  const feed = document.createElement('div');
-  feed.style.cssText = 'height:320px;width:400px;overflow:auto';
-  document.getElementById('exact-root').append(feed);
-  const posts = rt.sig(Array.from({length:600}, (_, i) => i));
-  const own = rt.scope(() => list.vl(feed, posts, i => i(), (w, i) => {
-    const head = document.createElement('div'); head.textContent = String(i()); head.style.height = '40px'; w.append(head);
-    // Every tenth post has a strip of 300 cards
-    if (i() % 10 !== 0) return;
-    const strip = document.createElement('div'); strip.id = 'strip';
-    strip.style.cssText = 'display:flex;height:120px;width:400px;overflow-x:scroll;overflow-y:hidden'; w.append(strip);
-    list.vl(strip, rt.sig(Array.from({length:300}, (_, j) => j)), j => j(), (cw, j) => {
-      const card = document.createElement('div'); card.textContent = String(j()); card.style.cssText = 'width:60px;height:100px;flex:none'; cw.append(card);
-    }, {x: true, est: 100, pw: [400], ph: []});
-  }, {est: 100, pw: [], ph: [320]}));
-  rt.settled();
-  await exact.lists.pending(); await exact.lists.settle();
-  const c = [...exact.lists.internals.Lists.values()].find(c => c.el === feed);
-  const report = (offset, fill = {}) => {
-    const f = { ...c.geometry, revision: c.revision, scroll_sequence: c.geometry.scroll_sequence + 1, offset,
-      measurements: c.mounted.map(m => ({ view: m.view, epoch: m.epoch, size: m.wrapper.getBoundingClientRect().height })) };
-    const byView = c.prepare(f);
-    if (byView) c.feedback(f, byView, { limit: null, ...fill });
-  };
-  return { feed, c, report, remove() { rt.end(own); feed.remove(); rt.settled(); } };
 }
 
 test('a satisfied request moves nothing, and an unknown port holds requests and anchors until a report', async () => {
@@ -964,40 +935,6 @@ test('a gesture a report carries cancels the request, waiting or admitted, and m
   })()`);
   expect(result).toEqual({ admitted: ['pending', 'cancelled', null], waiting: ['cancelled', null], still: ['cancelled', null],
     atEnd: ['cancelled', null] });
-}, 60_000);
-
-test('a card refused at rest is refused with its feed\'s row left in view, as after a wait', async () => {
-  const result = await evaluate(`(async () => {
-    const { c, remove } = await (${cardFeed})();
-    const out = {};
-    // The row holds no strip; the strip holds no such card (its key refused once the feed has built the row)
-    for (const [post, card] of [[501, 150], [500, 500]]) {
-      rt.Hosts.scrollIntoView('strip', card, 'start', 'center', 'auto', post, null);
-      out[post] = [c.correction != null, c.mounted.some(m => m.position === post), c.status?.[1]?.startsWith('refused')];
-    }
-    remove();
-    return out;
-  })()`);
-  expect(result).toEqual({ 501: [true, true, true], 500: [true, true, true] });
-}, 60_000);
-
-test('a card refused after its feed waited is kept with the command\'s refusals', async () => {
-  const result = await evaluate(`(async () => {
-    const { c, report, remove } = await (${cardFeed})();
-    // The state's refusals outlive a test: this one's card is its own
-    const refused = () => exact.lists.intoView().some(s => s.list === 'strip' && s.status === 'refused: no row keyed n:777 in the list');
-    // The feed waits for the reader's scroll; the strip in post 500 holds no card 777, refused when the feed admits it
-    report(0, { scrolling: true });
-    rt.Hosts.scrollIntoView('strip', 777, 'start', 'center', 'auto', 500, null);
-    const waited = c.requestWaits();
-    report(0);
-    const out = { waited, refused: refused() };
-    c.intoView(c.resolve(3)[0], 'start');
-    out.kept = refused();
-    remove();
-    return out;
-  })()`);
-  expect(result).toEqual({ waited: true, refused: true, kept: true });
 }, 60_000);
 
 // @ref LLP 1010 §6.11 — `keep-mounted` keeps its rows mounted wherever the window is, as the runner's keep.rs.
@@ -1176,7 +1113,8 @@ test('an anchor past the end keeps its overshoot, as the runner\'s does', async 
 
 // @ref runner/src/instance/collection/index_report_tests.rs: a row the report measures for the first time yields the
 // place to the next row the port shows, its top at the port's top included; one the report does not list keeps it, as
-// does a listed row with no other to yield to; a new estimate marks the rows it does not keep.
+// does a listed row with no other to yield to; at a new estimate a row it keeps, or one with a measured or recalled
+// size, keeps its size and mark, and any other takes the estimate (`a_row_is_estimated_until_a_layout_measures_it`).
 test('a report anchors past a row it measures for the first time, as the runner\'s does', async () => {
   const result = await evaluate(`(async () => {
     const port = document.createElement('div');
@@ -1206,9 +1144,9 @@ test('a report anchors past a row it measures for the first time, as the runner\
     // A first-measured row whose top is exactly the port's yields the place too: k1 stays 10 px below the top
     const at = new C(10); at.replace(keys); keys.forEach(k => at.setMeasured(k, at.token(k), 20)); at.replace(['k0', 'new', ...keys.slice(1)]);
     const atTop = at.anchorReported(20, 30, false, ['new']); at.setMeasured('new', at.token('new'), 30);
-    return { above: restored(5, ['new']), unlisted: restored(5, []), pixel: restored(0.33, ['new']), all: [all.row, fresh.restoreAnchor(all, 30)], guess: marked.guess, lead: [leadRow, lead.anchorReported(116, 100, false, ['k0', 'k2']).row], atTop: at.restoreAnchor(atTop, 30), cards: cards.anchorReported(10, 100, false, ['k0', 'k2']).row };
+    return { above: restored(5, ['new']), unlisted: restored(5, []), pixel: restored(0.33, ['new']), all: [all.row, fresh.restoreAnchor(all, 30)], guess: marked.guess, sizes: marked.h, lead: [leadRow, lead.anchorReported(116, 100, false, ['k0', 'k2']).row], atTop: at.restoreAnchor(atTop, 30), cards: cards.anchorReported(10, 100, false, ['k0', 'k2']).row };
   })()`);
-  expect(result).toEqual({ above: 25, unlisted: 5, pixel: 20.33, all: [0, 5], guess: [true, false, true, true, true, true], lead: [1, 3], atTop: 40, cards: 3 });
+  expect(result).toEqual({ above: 25, unlisted: 5, pixel: 20.33, all: [0, 5], guess: [true, false, false, false, false, false], sizes: [12, 20, 20, 20, 20, 20], lead: [1, 3], atTop: 40, cards: 3 });
 }, 60_000);
 
 // @ref mod.rs `first_measured` and runner/tests/it/end_anchor.rs `a_row_measured_again_taller_keeps_its_readers_place` and

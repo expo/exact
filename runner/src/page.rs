@@ -9,10 +9,11 @@
 //! (`document.hasFocus()`, #114), how the browser loaded the page
 //! (Navigation Timing's `type`), and whether the page is put away in, and
 //! how often it came back from, the back/forward cache (`pagehide` and
-//! `pageshow` with `persisted`), and the window's name (`window.name`,
-//! fixed at launch: [`crate::time::Launch`]), and whether a picture of the page has
+//! `pageshow` with `persisted`), the window's name (`window.name`,
+//! fixed at launch: [`crate::time::Launch`]), whether a picture of the page has
 //! been presented (`presented`, kept apart from the wire's bits, which are all
-//! taken). The host observes them; the app reads them
+//! taken), and the document's language and writing direction (`lang`, `dir`:
+//! HTML's `<html lang dir>`). The host observes them; the app reads them
 //! by field name from one reserved source. The word also carries the
 //! device's GPU tier, which an app reads as `exactViewport().gpuTier`.
 //! @ref LLP 1069.000 D2, D6; LLP 1003.001 D9; LLP 1069.003 D5; LLP 1069.010 D2, D8; LLP 1125 D12; LLP 1139.003 D2
@@ -39,6 +40,8 @@ pub const FIELDS: &[&str] = &[
     "iframePartition",
     "name",
     "presented",
+    "lang",
+    "dir",
 ];
 
 /// The executor that owns the page. A renderer producing a web document runs
@@ -379,6 +382,17 @@ impl Default for Page {
 }
 
 impl Page {
+    /// Putting a desktop window away under `keepRunning` persists the page.
+    /// Minimizing it changes visibility alone.
+    pub fn set_window_persisted(&mut self, persisted: bool) {
+        if self.persisted && !persisted {
+            self.restores = self.restores.wrapping_add(1);
+        }
+        self.persisted = persisted;
+        self.hidden = persisted;
+        self.background = Some(false);
+    }
+
     /// The hosts' wire form: bit 0 hidden, bit 1 offline, bit 2 can share,
     /// bit 3 can open files, bit 4 without focus, bits 5–6 the navigation
     /// type, bit 7 frozen, bit 8 shares files, bit 9 shares
@@ -475,6 +489,79 @@ impl Page {
     }
 }
 
+/// Closed sets of host answers for `exactPage()` string fields.
+pub fn field_answers(name: &str) -> Option<&'static [&'static str]> {
+    Some(match name {
+        "platform" => &[
+            "android", "ios", "linux", "macos", "terminal", "tvos", "web", "windows", "watchos",
+            "headless",
+        ],
+        "visibilityState" => &["visible", "hidden"],
+        "navigationType" => &NAVIGATION_TYPES,
+        "dir" => &["ltr", "rtl"],
+        _ => return None,
+    })
+}
+
+/// Validate an `exactPage()` resource's arguments, field types, and enum
+/// coverage before boot, including gated (`when`) readers.
+pub fn validate_resource(
+    plan: &exact_plan::Plan,
+    row: &exact_plan::ResourcesRow,
+) -> Result<(), crate::RunnerError> {
+    use crate::{DataError, RunnerError};
+    use exact_plan::TypeKind;
+    let resource = plan.str(row.name).to_string();
+    if row.args.len > 0 {
+        return Err(RunnerError::Data {
+            resource,
+            error: DataError::BadArguments(format!("{SOURCE} takes no arguments")),
+        });
+    }
+    let ty = plan.type_(row.ty);
+    if ty.kind != TypeKind::Record {
+        return Err(RunnerError::Shape {
+            resource,
+            why: format!(
+                "{SOURCE} answers a record; this one is declared `{}`",
+                plan.str(ty.name)
+            ),
+        });
+    }
+    crate::conform::check_enum_answers(plan, &resource, SOURCE, row.ty, |name| {
+        field_answers(name).map(|answers| (false, answers))
+    })?;
+    let page = Page::default();
+    let sample = ty
+        .fields
+        .iter()
+        .map(|f| {
+            let name = plan.str(plan.field(f).name);
+            let value = match name {
+                "platform" => Some(Value::str(Platform::Headless.name())),
+                "name" => Some(Value::str("")),
+                "presented" => Some(Value::Bool(false)),
+                "lang" => Some(Value::str("en")),
+                "dir" => Some(Value::str("ltr")),
+                _ => page.field(name),
+            };
+            value.ok_or_else(|| RunnerError::Shape {
+                resource: resource.clone(),
+                why: format!("{SOURCE} has no field `{name}`"),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Value::record)?;
+    if sample.conforms(plan, row.ty) {
+        Ok(())
+    } else {
+        Err(RunnerError::Shape {
+            resource,
+            why: crate::conform::mismatch(plan, &sample, row.ty),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Page;
@@ -546,5 +633,37 @@ mod tests {
             Page::from_bits(16).field("hasFocus"),
             Some(exact_plan::Value::Bool(false))
         );
+    }
+
+    #[test]
+    fn validate_resource_refuses_narrow_enums_and_accepts_full_enums() {
+        use exact_plan::builder::PlanBuilder;
+        for field in ["platform", "visibilityState", "navigationType", "dir"] {
+            let answers = super::field_answers(field).unwrap();
+            let full_members: Vec<String> = answers.iter().map(|s| (*s).into()).collect();
+            let mut full = PlanBuilder::new(0, 1);
+            let ety = full.string_enum(&full_members);
+            let pg = full.record("Page", &[(field, ety)]);
+            full.resource("page", super::SOURCE, &[], pg, None);
+            let plan = full.finish().unwrap();
+            super::validate_resource(&plan, &plan.resources[0]).unwrap();
+
+            let mut narrow = PlanBuilder::new(0, 1);
+            let ety = narrow.string_enum(&[answers[0].into()]);
+            let pg = narrow.record("Page", &[(field, ety)]);
+            narrow.resource("page", super::SOURCE, &[], pg, None);
+            let plan = narrow.finish().unwrap();
+            match super::validate_resource(&plan, &plan.resources[0]) {
+                Err(crate::RunnerError::Shape { resource, why }) => {
+                    assert_eq!(resource, "page");
+                    assert!(
+                        why.contains(&format!("Page.{field}"))
+                            && why.contains(&format!("{:?}", answers[1])),
+                        "{field}: {why}"
+                    );
+                }
+                other => panic!("{field}: expected Shape refusal, got {other:?}"),
+            }
+        }
     }
 }

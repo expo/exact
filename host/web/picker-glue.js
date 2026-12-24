@@ -8,14 +8,17 @@
 // by the first `app:/` source an `image` or `video` shows (D7): `appURL`,
 // or a GPU surface reads (LLP 1133.039 D11): `appFile`,
 // and by a `share` with `files=` (LLP 1125 D12): `share`.
-const picked = new Map(); // app:/tmp/picked/… → File
+const picked = new Map(); // Files kept only when the store or picked directory is unavailable.
 const urls = new Map(); // app:/… → [its object URL, the version it was made from], for `image`/`video` (D7)
+const urlReaders = new Map(); // app:/… → Set<(url: string) => void>, for mounted readers when a URL is replaced or retired
 let opened; // the app's file store, or null when it has none (a drive without --storage)
 let emptied; // the store once `app:/tmp/picked/` is emptied, at this page's first pick (D4)
+let lastAppId;
 
 // The store the app's own sources open (storage-environment.js `storageKey`,
 // the page's launch URL's), so what a pick puts there the data module reads.
 function fileStore(appId) {
+  if (appId) lastAppId = appId;
   return opened ??= (async () => {
     let store;
     try {
@@ -35,21 +38,19 @@ function fileStore(appId) {
 }
 
 export async function appFile(path, appId) {
-  const file = picked.get(path);
-  // Opening the app's store can succeed while preparing the picked directory fails.
-  const store = await (file ? emptied : fileStore(appId));
-  if (store) return store.blob(path, typeFor(path));
-  if (file) return { blob: file, version: file };
-  throw new Error('this page has no app files');
+  if (picked.has(path)) return { ...picked.get(path) };
+  const store = await fileStore(appId);
+  if (!store) throw new Error('this page has no app files');
+  return store.blob(path, typeFor(path));
 }
 
 const urlPending = new Map();
 /** An `app:/` source for an `image` or `video` (D7): an object URL for the
  * app's current file in its store, or this page's unstored pick — or '' when
- * there is none. A file that changed gets a new URL; the last one is revoked.
- * Concurrent readers of the same path share the newest in-flight lookup instead
- * of observing an empty cache while the later read is still pending, and
- * completed misses retain no map entries. */
+ * there is none. A file that changed gets a new URL; the last one is revoked,
+ * as a deleted file's is (`retire`). Concurrent readers of the same path share
+ * the newest in-flight lookup instead of observing an empty cache while the
+ * later read is still pending, and completed misses retain no map entries. */
 async function appURL(path, appId) {
   let promise;
   promise = (async () => {
@@ -61,7 +62,10 @@ async function appURL(path, appId) {
       if (urlPending.get(path) !== promise) return urlPending.get(path) ?? urls.get(path)?.[0] ?? '';
       const was = urls.get(path);
       urls.delete(path);
-      if (was) setTimeout(() => URL.revokeObjectURL(was[0]), 0);
+      if (was) {
+        notifyReaders(path, '');
+        retire(was[0]);
+      }
       return ''; // no such file, or not an app:/data|cache|tmp path: nothing to show
     } finally {
       if (urlPending.get(path) === promise) urlPending.delete(path);
@@ -70,17 +74,57 @@ async function appURL(path, appId) {
   urlPending.set(path, promise);
   return promise;
 }
+function notifyReaders(path, url) {
+  const set = urlReaders.get(path);
+  if (!set) return;
+  for (const listener of [...set]) listener(url);
+}
+function watchAppURL(path, listener) {
+  let set = urlReaders.get(path);
+  if (!set) urlReaders.set(path, set = new Set());
+  set.add(listener);
+  return () => {
+    set.delete(listener);
+    if (!set.size) urlReaders.delete(path);
+  };
+}
 function made(path, blob, version) {
   const was = urls.get(path);
   if (was && was[1] === version) return was[0];
   const url = URL.createObjectURL(blob);
   urls.set(path, [url, version]);
-  // Defer revocation one tick so an element optimistically showing the prior URL swaps first.
-  if (was) setTimeout(() => URL.revokeObjectURL(was[0]), 0);
+  notifyReaders(path, url);
+  if (was) retire(was[0]);
   return url;
+}
+// A URL the cache has stopped answering is revoked in the next task, not at
+// once. Mounted readers (including below-the-fold `loading="lazy"` images) are
+// notified with the replacement URL before retirement so they never fetch a
+// revoked URL; an element shown the cached URL earlier in this task still
+// resolves it in a microtask before the next task revokes it.
+function retire(url) {
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+function appFileChanged(path) {
+  if (typeof path !== 'string' || !path.startsWith('app:/')) return;
+  const hits = new Set(), prefix = path.endsWith('/') ? path : `${path}/`;
+  for (const map of [urlReaders, urlPending]) {
+    if (map.has(path)) hits.add(path);
+    for (const key of map.keys()) if (key.startsWith(prefix)) hits.add(key);
+  }
+  for (const key of [...urls.keys()]) {
+    if ((key === path || key.startsWith(prefix)) && !hits.has(key)) {
+      const was = urls.get(key);
+      urls.delete(key);
+      if (was) retire(was[0]);
+    }
+  }
+  if (hits.size) return Promise.all([...hits].map(p => appURL(p, lastAppId)));
 }
 globalThis.exact.appURL = appURL;
 globalThis.exact.appURLCached = path => urls.get(path)?.[0] ?? null;
+globalThis.exact.watchAppURL = watchAppURL;
+globalThis.exact.appFileChanged = appFileChanged;
 
 // A bundled page's given files (LLP 1020.001 D7): for a page of the app's origin
 // under its `assets/` or `deck/` (an .html or .htm file), read as the URL parser
@@ -162,6 +206,7 @@ export async function appFrame(el, state, appId, committed = () => {}, admit = (
 }
 
 globalThis.exact.picker = function install(host) {
+  if (host.appId) lastAppId = host.appId;
   // host: { dispatch(id, kind, payload), generation() (none on the JS target), pickedPath(name), appId, log(line) }
   // A view id names a view only in the generation that asked: an answer that
   // outlives a restart, which reuses ids, is dropped. `at(g)` is these
@@ -205,8 +250,8 @@ globalThis.exact.picker = function install(host) {
     const s = await pickStore(), lines = [];
     for (const file of files) {
       const path = await host.pickedPath(file.name);
-      picked.set(path, file);
       if (s) await s.putBlob(path, file);
+      else picked.set(path, { blob: file, version: file });
       const { width, height, duration } = await describe(file);
       lines.push([path, clean(file.name), clean(file.type || typeFor(file.name)), file.size, width, height, duration].join('\t'));
     }
@@ -319,6 +364,8 @@ globalThis.exact.picker = function install(host) {
     change: (el, id) => el.files?.length ? deliver(id, [...el.files], since()).finally(() => { el.value = ''; }) : Promise.resolve(),
     cancel: (id) => since()(id, 27, ''),
     appURL: (path) => appURL(path, host.appId),
+    appURLCached: path => urls.get(path)?.[0] ?? null,
+    watchAppURL,
     appFrame: (el, state, committed, admit) => appFrame(el, state, host.appId, committed, admit),
     /** The agent's answer (D9): `files` as the driver sent them, or null for `tap @t cancel`. */
     answer(id, files) {

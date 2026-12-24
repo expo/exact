@@ -37,6 +37,18 @@ extension NavigationHost {
     /// or a tab's first route while More pops to its list, which UIKit puts
     /// back in the tab's own controller as that pop ends (LLP 1075.003
     /// §9.16).
+    /// Zero-allocation check for `routesInFlight(selectedStack)` on the hot batch path.
+    var hasSelectedRouteInFlight: Bool {
+        guard let owner = tabPanels.isEmpty ? container?.id : (tabPanels.indices.contains(routerTab) ? tabPanels[routerTab] : nil),
+              let ids = logicalChildren[owner] else { return false }
+        for id in ids {
+            guard let c = controllers[id], let node = presenter.views[id], c.node === node else { continue }
+            if inFlight(c) { return true }
+            if let selected = selectedKey, c.key == selected { return false }
+        }
+        return false
+    }
+
     func routesInFlight(_ routes: [RouteController]) -> Bool {
         routes.contains(where: inFlight)
     }
@@ -50,9 +62,9 @@ extension NavigationHost {
         return route.held && !route.inStack && stacks[ObjectIdentifier(last)] != nil
     }
 
-    /// Whether `route` is in flight from a pop UIKit committed: any but a
-    /// swipe still under way, which commits only at its end, and a route UIKit
-    /// took out with its tab's root, to move the tab.
+    /// A stack snapshot alone cannot distinguish a committed swipe from one
+    /// UIKit can still cancel. The zoom callback supplies its committed source
+    /// directly. Moving a route with its tab's root also takes it out of the stack.
     private func committed(_ route: RouteController) -> Bool {
         inFlight(route) && popCoordinator(of: route)?.initiallyInteractive != true && !leftWithRoot(route)
     }
@@ -60,7 +72,7 @@ extension NavigationHost {
     /// The routes UIKit popped that the router has not followed: committed
     /// pops of routes above their stack's first route.
     func poppedByUIKit() -> [RouteController] {
-        routerStacks.flatMap { $0.dropFirst().filter(committed) }
+        routerStacks.flatMap { $0.dropFirst().filter { committed($0) && !dispatchingPops.contains($0) } }
     }
 
     /// Report the pops UIKit committed to the router, each once. It runs at
@@ -77,9 +89,8 @@ extension NavigationHost {
     /// the app pushed meanwhile, or on a tab the router has left and UIKit
     /// does not select) is not followed, and the router's stack is written
     /// back.
-    /// While UIKit moves a split, the pops are recorded instead, and the pass
-    /// after the move follows them in order, each record on its own
-    /// (`recorded`, LLP 1127 D23).
+    /// `recorded` names the routes known to have popped, either at a zoom's
+    /// interaction change or in the ordered replay after a split moves (LLP 1127 D23).
     @discardableResult
     func followPops(recorded: [RouteController]? = nil, withDetail: Bool = false) -> Bool {
         guard !syncing else { return false }
@@ -90,22 +101,41 @@ extension NavigationHost {
         // Inside the pass a transition's end follows none of UIKit's pops: the records after it hold theirs, and the
         // pass follows what is left once they are done (`reconcileSplits`)
         if recorded == nil, splitRest.replaying { return false }
-        let popped = recorded?.filter { $0.held && (withDetail || !$0.inStack) } ?? poppedByUIKit()
+        let popped = recorded?.filter { $0.held && !dispatchingPops.contains($0) && (withDetail || !$0.inStack) } ?? poppedByUIKit()
         guard !popped.isEmpty else { return false }
         for route in popped where route.search?.endEditing(completion: { [weak self, weak presenter = livePresenter] in
             guard let self, presenter != nil else { return }
             self.followPops(recorded: recorded, withDetail: withDetail)
         }) == true { return false }
         for shown in popped.compactMap({ $0.lastStack?.topViewController }) { followSelection(showing: shown) }
-        for route in popped { route.held = false }
         guard let top = selectedKey,
               let target = NavigationRules.backTarget(shownKeys: shownKeys, popped: NavigationRules.poppedKeys(Set(popped.map(\.key)), selected: top, inspecting: poppingInspectorKey, shownKeys: shownKeys), selected: top) else {
+            for route in popped { route.held = false }
             presenter.session?.log("navigation: UIKit popped \(popped.map(\.key).joined(separator: ", ")), which leaves the router's selected route \(selectedKey ?? "none") in place; the router's stacks are written back")
             return false
         }
-        lastTransition = "completed"
-        if target.steps == 1 { goBack() } else { goBack(from: top, to: target.to) }
+        dispatchBack(for: popped) {
+            if target.steps == 1 { goBack() } else { goBack(from: top, to: target.to, holdOnRefusal: true) }
+        }
+        if pendingSync, !changing { runHeldSync() }
         return true
+    }
+
+    /// Back may drain earlier batches that still select the route UIKit just popped.
+    /// Keep it in flight through those batches and exclude it from a second Back.
+    /// If the app kept the route, restore the declared stack once dispatch returns.
+    func dispatchBack(for popped: [RouteController], _ back: () -> Void) {
+        let start = dispatchingPops.count
+        dispatchingPops.append(contentsOf: popped)
+        lastTransition = "completed"
+        back()
+        guard start < dispatchingPops.count else { return }
+        let shown = Set(routerStacks.joined().map(ObjectIdentifier.init))
+        for route in dispatchingPops[start...] {
+            route.held = false
+            if !route.inStack, shown.contains(ObjectIdentifier(route)) { projectionHeld = true }
+        }
+        dispatchingPops.removeSubrange(start...)
     }
 
     /// Where UIKit and the router disagree while nothing is in flight
@@ -188,6 +218,7 @@ extension NavigationHost {
             if committed(route), let replacement = anew.first(where: { $0.key == route.key && !$0.held }) {
                 replacement.held = true
                 replacement.lastStack = route.lastStack
+                if let index = dispatchingPops.firstIndex(of: route) { dispatchingPops[index] = replacement }
             }
             route.held = false
         }
@@ -204,9 +235,9 @@ extension NavigationHost {
         }
     }
 
-    func prepare(_ batch: Batch) {
+    func prepare(_ batch: Batch, rowsOnly: Bool) {
         #if os(iOS)
-        split?.pairedSearch?.results?.prepare(batch)
+        if let results = split?.pairedSearch?.results, !rowsOnly || syncOwed { results.readFocus() }
         #endif
         checkOwned()
         presenter.elements.checkOwned()
@@ -245,6 +276,7 @@ extension NavigationHost {
     /// Fly the names both routes hold alongside `transition`, unless it zooms (LLP 1013.004 D3), cut out of the
     /// picture of a route the app removed: drawn again, that route would show the views its batch emptied.
     func crossFlights(_ transition: UIViewControllerTransitionCoordinator, to viewController: UIViewController, in nav: UINavigationController) {
+        if RouteTransition.owns(nav) { return }
         guard let from = transition.viewController(forKey: .from) as? RouteController, let to = viewController as? RouteController else { return }
         let zoom = (nav.viewControllers.contains(from) ? to : from).zoomSource
         _ = presenter.flightHost.cross(transition, leaving: from.view, arriving: to.view, zoom: zoom, picture: from.frozen)
@@ -259,20 +291,22 @@ extension NavigationHost {
         retiringRoots.contains { node === $0 || node.isDescendant(of: $0) }
     }
 
-    /// Run the sync a transition or refused stack write held.
-    func runHeldSync() {
+    /// Run the sync a transition or refused stack write held. Returns whether a held sync ran.
+    @discardableResult
+    func runHeldSync() -> Bool {
         // Leave each hold for its own release while a projection is running, or for the sync owed in the next turn: UIKit
         // reports its own move of a tab's routes as a transition's end, from within the move, where a layout of the tab
         // container can leave it a More that UIKit let go, as a tab
         // While UIKit moves a split, the pass after the move runs it (`reconcileSplits`)
-        guard !syncing, !resyncOwed, !splitsAdapting else { return }
+        guard !syncing, !resyncOwed, !splitsAdapting else { return false }
         guard pendingSync || tabsHeld || stackWritesOwed else {
             settleScrollEdges()
-            return
+            return false
         }
         projectionHeld = false
         tabsHeld = false
         resync()
+        return true
     }
 
     /// Returns true when UIKit holds the requested controllers. A new
@@ -286,12 +320,48 @@ extension NavigationHost {
                 covered.viewIfLoaded?.endEditing(true)
             }
         }
+        // UIKit calls `willShow` for an animated write after this call returns, while `viewControllers` still holds the
+        // stack as it was (iOS 27.2): until the transition the write starts ends, the host reads the written stack.
+        let id = ObjectIdentifier(nav), running = nav.transitionCoordinator, prior = stackWrites[id]
+        nextStackWriteToken &+= 1
+        let token = nextStackWriteToken
+        stackWrites[id] = (routes, token)
         nav.setViewControllers(routes, animated: animated)
+        let transition = nav.transitionCoordinator.flatMap { $0 === running ? nil : $0 }
+        let ends = transition?.animate(alongsideTransition: nil) { [weak self, weak presenter = livePresenter, weak nav] _ in
+            if self?.stackWrites[id]?.token == token { self?.stackWrites[id] = nil }
+            #if os(iOS)
+            guard let self, presenter != nil, let nav else { return }
+            if !self.syncing {
+                self.reconcileBackHistory(in: nav, settling: true)
+            } else {
+                DispatchQueue.main.async { [weak self, weak presenter = self.livePresenter, weak nav] in
+                    guard let self, presenter != nil, let nav else { return }
+                    self.reconcileBackHistory(in: nav)
+                }
+            }
+            #endif
+        } ?? false
+        if !ends { stackWrites[id] = (running != nil && nav.transitionCoordinator === running) ? prior : nil }
         let held = nav.viewControllers
-        let id = ObjectIdentifier(nav)
         if held.elementsEqual(routes, by: ===) {
             stackWriteRefusals.removeValue(forKey: id)
             exhaustedStackWrites.removeValue(forKey: id)
+            #if os(iOS)
+            if transition == nil {
+                for gone in before where !routes.contains(where: { $0 === gone }) {
+                    if let view = gone.viewIfLoaded { presenter.flightHost.dropHolds(leaving: view) }
+                }
+                if !animated { reconcileBackHistory(in: nav) }
+            }
+            if !ends, animated || transition != nil {
+                DispatchQueue.main.async { [weak self, weak presenter = livePresenter, weak nav] in
+                    guard let self, presenter != nil, let nav else { return }
+                    self.reconcileBackHistory(in: nav)
+                }
+            }
+            finishCoveredSearchDetaches(in: routes, nav: nav, transition: transition)
+            #endif
             return true
         }
         #if os(iOS)
@@ -397,10 +467,17 @@ extension RouteController {
     /// after a fold UIKit answered with the list, holds them.
     var inStack: Bool {
         guard let stack, stack.stackRoutes.contains(where: { $0 === self }) else { return false }
-        guard let host, let split = host.split, split.detail === stack else { return true }
-        // Every read takes the decision's step, while N1 is nested too, so a nest is seen in the turn it happens
-        let pop = split.listPop()
-        return split.showsDetail || pop != .closes
+        guard let host, let split = host.split else { return true }
+        if split.detail === stack {
+            // Every read takes the decision's step, while `.secondary` is nested too, so a nest is seen in the turn it happens
+            let pop = split.listPop()
+            return split.showsDetail || pop != .closes
+        }
+        if let supplementary = split.supplementary, supplementary === stack {
+            let pop = split.supplementaryPop()
+            return split.showsSupplementary || pop != .closes
+        }
+        return true
     }
 
     /// The stack it is in: its plain tab, checked first because under More

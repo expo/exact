@@ -249,7 +249,7 @@ test('a partial selection copies the text a reader sees, across row retirement',
   view
     list virtualized=true appearance="none" height=100 width=320 estimated-item-height=80 testId="list"
       text "Header" testId="lead"
-      for n in range(80) key=n
+      for n in range(80) key=\`row--%💬-\${n}\`
         column height=80 testId=\`row-\${n}\`
           text "**Hello**" markup="markdown"
           text
@@ -314,6 +314,7 @@ const FIXED_SPAN = `component App
 const rows = Array.from({ length: 80 }, (_, n) => `Row ${n}`).join('\n\n');
 // [list, anchor, focus, a row that retires, scroll before, scroll after, copy, highlighted paragraphs]
 const SPANS = {
+  'row to row': ['list', ['row-1', 2], ['row-2', 3], 'row-1', 0, 100000, 'w 1\n\nRow', 2],
   'lead to row': ['list', ['header', 2], ['row-1', 3], 'row-1', 0, 100000, 'ader line\n\nSubhead line\n\nRow 0\n\nRow', 4],
   'second lead child to row': ['list', ['subhead', 3], ['row-1', 3], 'row-1', 0, 100000, 'head line\n\nRow 0\n\nRow', 3],
   'row to trail': ['list', ['row-78', 4], ['trail', 4], 'row-78', 100000, 0, '78\n\nRow 79\n\nFoot', 3],

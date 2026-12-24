@@ -149,6 +149,7 @@ fn grant_sets() -> String {
         "",
         "secret.keep token",
         "net.fetch https://fixture.exact.test\n",
+        "net.fetch https://fixture.exact.test\nsecret.keep session\nauth.callback test.entropy:/cb\n",
         "secret.keep dpop\n",
         "net.fetch https://api.castle.xyz\nsecret.keep castle.session\n",
         // js/tests/fixtures/storage.ts's declared grants.
@@ -222,6 +223,7 @@ const startupStub=()=>{
       exact_compat:()=>out({inputs:{app:'test.startup'}}),exact_logic:()=>out(rustOnly?null:{appId:'test.startup',grants:''}),
       ...(rustOnly?{}:{exact_module_artifact:()=>0}),
       exact_plan:()=>out([]),exact_plan_fonts:()=>out([]),exact_boot:()=>out(batch),exact_boot_plan:()=>out(batch),
+      exact_store:()=>0,exact_resize:()=>out({ops:[]}),
       exact_set_screen_reader:()=>{},exact_agent:()=>out({nodes:[]}),
       exact_data_ready:()=>{startup.activations++;startup.activated=true;startup.painted=!!document.getElementById('exact-root').dataset.frameCallbackMs;return out({ops:[
         {op:'props',id:7,set:{disabled:'true'},clear:[]},
@@ -445,7 +447,7 @@ try {
     if(!dropped)throw new Error('disposed continuation executed');
     // LLP 1069.005 D2/D3, as js/tests/it/entropy.rs holds Hermes to: a draw is
     // a counted read, refused at initialization, and no realm has `subtle`.
-    const entropyIdentity=admit({appId:'test.entropy',grants:'net.fetch https://fixture.exact.test\n'});
+    const entropyIdentity=admit({appId:'test.entropy',grants:'net.fetch https://fixture.exact.test\nsecret.keep session\nauth.callback test.entropy:/cb\n'});
     for(const placement of ['main','worker']){
       const realm=await prepare(await payload(fixtures.entropy,entropyIdentity),{...entropyIdentity,placement});
       const ask=(source,args=[],outcome)=>{
@@ -699,6 +701,12 @@ try {
     const uploads=[['main',await invoke(storage,'work',['upload','app:/data/photo.jpg'],[],['session'])],
       ['worker',await workerInvoke('work',['upload','app:/data/photo.jpg'],[],['session'])]];
     for(const [where,up] of uploads)if(up.request?.body_from!=='app:/data/photo.jpg'||up.request.body||up.request.body_base64)throw new Error(`${where}: exactBodyFrom's request ${JSON.stringify(up.request)}`);
+    // A range crosses beside the path, as `[start, end]` with a null `end` for the rest of the file, from either realm.
+    for(const [where,ask] of [['main',invoke.bind(null,storage)],['worker',workerInvoke]])for(const [range,wire] of [['3 7','[3,7]'],['3','[3,null]']]){
+      const part=['upload-part','app:/data/photo.jpg '+range],up=await ask('work',part,[],['session']);
+      if(up.request?.body_from!=='app:/data/photo.jpg'||JSON.stringify(up.request.body_range)!==wire)throw new Error(`${where}: a range's request ${JSON.stringify(up.request)}`);
+      if((await ask('work',part,[],['session'],response('part'))).value?.text!=='200 part')throw new Error(`${where}: a range's reply`);
+    }
     if((await invoke(storage,'work',['upload','app:/data/photo.jpg'],[],['session'],response('ok'))).value?.text!=='200 ok'
       ||(await workerInvoke('work',['upload','app:/data/photo.jpg'],[],['session'],response('ok'))).value?.text!=='200 ok')throw new Error('exactBodyFrom reply');
     if((await invoke(storage,'work',['upload-refusals',''],[],['session'])).value?.text!==bodyFromRefusals)throw new Error('main: exactBodyFrom refusals');
@@ -1049,7 +1057,7 @@ try {
     globalThis.exact??={};globalThis.exact.moduleDigest=sha;
     const {prepare,call,run}=await import('/module-glue.js');
     const {createGrantSet}=await import('/grant-admission.js');
-    const identity={appId:'test.entropy',grants:'net.fetch https://fixture.exact.test\n',grantSet:createGrantSet(grantSetValue)};
+    const identity={appId:'test.entropy',grants:'net.fetch https://fixture.exact.test\nsecret.keep session\nauth.callback test.entropy:/cb\n',grantSet:createGrantSet(grantSetValue)};
     const script=encode(fixture);
     const payload={script,receipt:encode(JSON.stringify({version:1,abi:1,...identity,module:{sha256:'a'.repeat(64)},web:{file:'app.js',bytes:script.length,sha256:await sha(script)}}))};
     const seen=[];
@@ -1068,7 +1076,7 @@ try {
     }
     return seen;
   };
-  const lan=await call('Runtime.evaluate',{expression:`(${lanProbe.toString()})(${JSON.stringify(fixtures.entropy)},${JSON.stringify(fixtures.agentStream.split(" ")[0])},${JSON.stringify(fixtures.grantSets['net.fetch https://fixture.exact.test\n'])})`,returnByValue:true,awaitPromise:true});
+  const lan=await call('Runtime.evaluate',{expression:`(${lanProbe.toString()})(${JSON.stringify(fixtures.entropy)},${JSON.stringify(fixtures.agentStream.split(" ")[0])},${JSON.stringify(fixtures.grantSets['net.fetch https://fixture.exact.test\nsecret.keep session\nauth.callback test.entropy:/cb\n'])})`,returnByValue:true,awaitPromise:true});
   assert.equal(lan.exceptionDetails,undefined,JSON.stringify(lan.exceptionDetails));
   const abc='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
   assert.deepEqual(lan.result.value,[`main ${abc}/NotSupportedError true true`,`worker ${abc}/NotSupportedError true true`],'a LAN page digests SHA-256 through the dev protocol and has no agent stream');

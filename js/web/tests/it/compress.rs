@@ -274,7 +274,7 @@ fn transformed(engine: &str, realm: &str, t: &serde_json::Value) {
 
 const PROBE: &str = r#"
 import { Cdp } from './scripts/agent.mjs';
-import { chromium } from './scripts/agent-launch.mjs';
+import { chromium, webkitHome } from './scripts/agent-launch.mjs';
 const { executable: browserExecutable, unavailable: browserMissing } = chromium();
 if (browserMissing) { console.log(`missing chrome: ${browserMissing}`); process.exit(0); }
 import { webHostFiles } from './scripts/app.mjs';
@@ -412,7 +412,12 @@ const checks = async (origin, sets, app) => {
     return { size: [b.width, b.height], points: points.map(([x, y]) => [...c.getImageData(x, y, 1, 1).data]) };
   };
   const t = report.transform = {};
-  const turned = await fs.transformImage('app:/tmp/in.jpg', 'app:/data/turned', { rotate: 90, metadata: 'keep' });
+  const encode = OffscreenCanvas.prototype.convertToBlob;
+  let surface;
+  OffscreenCanvas.prototype.convertToBlob = function (options) { surface = this; return encode.call(this, options); };
+  const turned = await fs.transformImage('app:/tmp/in.jpg', 'app:/data/turned', { rotate: 90, metadata: 'keep' })
+    .finally(() => { OffscreenCanvas.prototype.convertToBlob = encode; });
+  if (surface.width !== 0) throw new Error('transform kept its output canvas');
   const [top, bottom] = (await at(turned.path, 'image/jpeg', [[32, 2], [32, 45]])).points;
   const turnedTags = tags(await fs.readFile(turned.path));
   t.turned = { record: turned, top, bottom, exif: Boolean(turnedTags[0x8825] || turnedTags[0x9003]) };
@@ -481,8 +486,22 @@ try {
   const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: page.targetId, flatten: true });
   const call = (method, params) => cdp.send(method, params, sessionId);
   await call('Page.enable');
-  await call('Page.navigate', { url: origin + '/' });
-  await new Promise(r => setTimeout(r, 300));
+  let listener, onClose;
+  const loaded = new Promise((ok, fail) => {
+    listener = (msg) => { if (msg.sessionId === sessionId && msg.method === 'Page.loadEventFired') ok(); };
+    onClose = (why) => fail(new Error(why));
+    cdp.listeners.push(listener);
+    cdp.closeListeners.add(onClose);
+  });
+  try {
+    const nav = await call('Page.navigate', { url: origin + '/' });
+    if (nav?.errorText) throw new Error(`Page.navigate failed: ${nav.errorText}`);
+    await loaded;
+  } finally {
+    const i = cdp.listeners.indexOf(listener);
+    if (i >= 0) cdp.listeners.splice(i, 1);
+    cdp.closeListeners.delete(onClose);
+  }
   const result = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
   if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
   reports.chrome = JSON.parse(result.result.value);
@@ -501,13 +520,13 @@ try {
     // in IndexedDB, which a picked entry is (LLP 1069.002 D5).
     const dir = mkdtempSync(resolve(tmpdir(), `exact-compress-${name}-`));
     let context;
-    try { context = await playwright[name].launchPersistentContext(dir); }
+    try { context = await playwright[name].launchPersistentContext(dir, name === 'webkit' ? webkitHome(dir) : {}); }
     catch (error) { reports[name] = { unavailable: String(error.message).split('\n')[0] }; rmSync(dir, { recursive: true, force: true }); continue; }
     try {
       const page = context.pages()[0] ?? await context.newPage();
       await page.goto(origin + '/');
       reports[name] = JSON.parse(await page.evaluate(expression));
-    } finally { await context.close(); rmSync(dir, { recursive: true, force: true }); }
+    } finally { try { await context.close(); } finally { rmSync(dir, { recursive: true, force: true }); } }
   }
 } finally {
   server.closeAllConnections(); server.close();

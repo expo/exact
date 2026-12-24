@@ -3,22 +3,52 @@
 import { test, expect } from 'bun:test';
 import { resolve } from 'node:path';
 import { chordKeys } from './agent-playwright.mjs';
-import { KEY_REPEAT, validateKey, typeFor, cdpKey, withHeldModifiers, browserKey, nativeKey, typeArguments, typeCommand, tapWords, tapArguments, swipeDrag, pointerGap, intoArguments, MalformedOperation, clockSlices, padOp, postCommand, postInto, resizeArguments } from './agent-keys.mjs';
+import { KEY_REPEAT, browserChord, validateKey, typeFor, cdpKey, withHeldModifiers, browserKey, nativeKey, typeArguments, typeCommand, tapWords, tapArguments, swipeDrag, pointerGap, intoArguments, MalformedOperation, clockSlices, padOp, postCommand, postInto, resizeArguments, mouseContact } from './agent-keys.mjs';
 import { open } from './agent.mjs';
 import { helpText } from './help.mjs';
 import { launchFacts } from './agent-launch.mjs';
 import { dragInWords } from './agent-drag.mjs';
 
-test('a hover wheel accepts its point and modifiers; a plain hover refuses them', () => {
+test('Mod follows the driven page on both browser carriers and preserves modifier order', async () => {
+  for (const [platform, primary] of [['MacIntel', 'Meta'], ['iPad', 'Meta'], ['Win32', 'Control'], ['Linux', 'Control']]) {
+    const evaluate = async () => platform;
+    const chord = await browserChord('Shift+Mod+K', evaluate);
+    expect(cdpKey(chord)).toEqual(cdpKey(`Shift+${primary}+K`));
+    expect(chordKeys(chord)).toEqual(chordKeys(`Shift+${primary}+K`));
+    expect(await browserChord('Mod++', evaluate)).toBe(`${primary}++`);
+    expect(await browserChord('Mod+KeyK', evaluate)).toBe(`${primary}+KeyK`);
+  }
+  expect(await browserChord('Meta+k', () => { throw Error('unexpected page lookup'); })).toBe('Meta+k');
+  for (const browser of ['chrome', 'webkit']) {
+    await validateKey('Mod+K', { host: 'web', browser });
+    for (const key of ['Mod', 'Mod+', 'Mod+Mod+K', 'Control+Mod+K', 'Mod+Meta+K']) {
+      await expect(validateKey(key, { host: 'web', browser })).rejects.toThrow(MalformedOperation);
+    }
+  }
+});
+
+test('hover accepts a point (`at`) on both plain hover and hover wheel, and refuses modifiers on plain hover', () => {
+  expect(tapWords(['chart', 'hover'])).toEqual(['chart', { hover: true }]);
+  expect(tapWords(['chart', 'hover', 'at', '70', '30'])).toEqual(['chart', { hover: true, at: [70, 30] }]);
+  expect(() => tapWords(['chart', 'hover', 'at', '70'])).toThrow(MalformedOperation);
+  expect(() => tapWords(['chart', 'hover', 'modifiers', 'Control'])).toThrow(MalformedOperation);
+  expect(() => tapArguments({ hover: true, at: [70, 30] })).not.toThrow();
+  expect(() => tapArguments({ hover: true, at: [70, Number.NaN] })).toThrow(MalformedOperation);
   for (const extra of [{ at: [30, 40] }, { modifiers: 'Control' }]) {
     expect(() => tapArguments({ hover: true, wheel: [3, 12], ...extra })).not.toThrow();
-    expect(() => tapArguments({ hover: true, ...extra })).toThrow(MalformedOperation);
   }
+  expect(() => tapArguments({ hover: true, modifiers: 'Control' })).toThrow(MalformedOperation);
 });
 
 test('tap midi is a MIDI input\'s message, its bytes two hex digits each; a testId `midi` keeps the other forms (LLP 1125 §4)', () => {
   expect(tapWords(['midi', 'keys', '90', '3c', '64'])).toEqual([null, { midi: { input: 'keys', data: [0x90, 0x3c, 0x64] } }]);
   expect(tapWords(['midi', 'at', '1', '2'])).toEqual(['midi', { at: [1, 2] }]);
+  expect(tapWords(['midi', 'at', '40', '30'])).toEqual(['midi', { at: [40, 30] }]);
+  expect(tapWords(['midi', 'at', '80', '90'])).toEqual(['midi', { at: [80, 90] }]);
+  expect(tapWords(['midi', 'wheel', '10', '20'])).toEqual(['midi', { wheel: [10, 20] }]);
+  expect(tapWords(['midi', '"at"', '90', '3c', '64'])).toEqual([null, { midi: { input: 'at', data: [0x90, 0x3c, 0x64] } }]);
+  expect(tapWords(['midi', 'at', '40', '30'], false, { quoted: true })).toEqual(['midi', { at: [40, 30] }]);
+  expect(() => tapWords(['midi', 'keys', '90', '3c', '64'], false, { quoted: true })).toThrow(MalformedOperation);
   expect(tapWords(['midi'])).toEqual(['midi', {}]);
   // Its clock (D9): ticks in 50 ms slices, the last one short.
   expect(tapWords(['midi', 'clk', 'clock', '125', '110'])).toEqual([null, { midi: { input: 'clk', clock: { bpm: 125, ms: 110 } } }]);
@@ -31,10 +61,22 @@ test('a drag in carries its paths, quoted text and link whole, and refuses an em
   const words = dragInWords(`--text "Mount Fuji" --url https://example.com/fuji '/tmp/a b.txt' notes.txt`);
   expect(tapWords(['zone', 'drop', ...words])).toEqual(['zone', { drop: ['/tmp/a b.txt', resolve('notes.txt')], text: 'Mount Fuji', url: 'https://example.com/fuji' }]);
   expect(tapWords(['zone', 'dragenter', ...dragInWords(`--text 'it\\'s here'`)])).toEqual(['zone', { dragenter: [], text: "it's here" }]);
-  expect(() => tapWords(['zone', 'drop'])).toThrow('drop takes one or more paths, --text "…" or --url "…"');
+  expect(() => tapWords(['zone', 'drop'])).toThrow('drop takes one or more paths, --item <type>=<value>, --text "…" or --url "…"');
+  // LLP 1094.002 D6: custom items, each its own, a path by --file, and no unknown flag read as a path
+  expect(tapWords(['zone', 'drop', ...dragInWords('--file a.png --item x-exact/landmark=7 --item "x-exact/landmark=two words"')]))
+    .toEqual(['zone', { drop: [resolve('a.png')], items: [{ type: 'x-exact/landmark', data: '7' }, { type: 'x-exact/landmark', data: 'two words' }] }]);
+  expect(tapWords(['zone', 'dragenter', '--item', 'x-exact/a='])).toEqual(['zone', { dragenter: [], items: [{ type: 'x-exact/a', data: '' }] }]);
+  expect(() => tapWords(['zone', 'drop', '--item', 'x-exact/a'])).toThrow('--item takes <type>=<value>');
+  expect(() => tapWords(['zone', 'drop', '--items', 'x'])).toThrow('no flag --items');
+  expect(() => tapWords(['zone', 'drop', '--file', '--item', 'x-exact/landmark=7'])).toThrow('--file takes a path, not --item; write a path that starts with -- as ./--item');
+  for (const words of [['zone', 'drop', ''], ['zone', 'drop', '--file', '']]) expect(() => tapWords(words)).toThrow('drop takes a path, not an empty word: write . for the working folder');
+  expect(() => tapArguments({ drop: [], items: [{ type: 'x-exact/a' }] })).toThrow('items is a list of {type, data} strings');
+  expect(() => tapArguments({ drop: [], items: [{ type: 'x-exact/a', data: '1' }] })).not.toThrow();
+  expect(() => tapArguments({ drop: [], items: [{ type: 'text/plain', data: 'Fuji' }] })).toThrow('the item type text/plain is no custom type');
+  expect(() => tapArguments({ dragenter: [], items: [{ type: 'x-exact/Landmark', data: '1' }] })).toThrow('no custom type');
   expect(() => tapWords(['zone', 'drop', '--text'])).toThrow('drop --text takes a value');
   expect(() => tapArguments({ drop: [], url: 'file:///tmp/a' })).toThrow('names a file: drop it by its path instead');
-  expect(() => tapArguments({ drop: [], text: '' })).toThrow('drop: a drag carries a path, text or a link');
+  expect(() => tapArguments({ drop: [], text: '' })).toThrow('drop: a drag carries a path, text, a link or a custom item');
   expect(() => tapArguments({ dragenter: [], url: 'https://example.com/' })).not.toThrow();
   // LLP 1094.000 D18: a drag in's dragenter and drop take the point in the target's box; its dragleave has none
   expect(tapWords(['list', 'dragenter', ...dragInWords('--text Fuji at 10 60')])).toEqual(['list', { dragenter: [], text: 'Fuji', at: [10, 60] }]);
@@ -284,4 +326,12 @@ test('dblclick touch is a finger\'s double tap, carried on iOS, Chrome, Android 
   expect(pointerGap('web', 'firefox', { dblclick: true, touch: true })).toContain('touch double tap');
   for (const host of ['android', 'windows']) expect(pointerGap(host, undefined, { dblclick: true, touch: true, at: [4, 5] })).toBeNull();
   for (const host of ['macos', 'linux']) expect(pointerGap(host, undefined, { dblclick: true, touch: true })).toContain('touch double tap');
+});
+
+test('mouseContact clears its held button when a phase reply retires the contact', async () => {
+  const held = mouseContact();
+  await held.ask('down', { mouse: true }, async button => { expect(button).toEqual({ mouse: true }); return { contact: true }; });
+  expect(held.held).toBe(true);
+  await held.ask('move', {}, async button => { expect(button).toEqual({ mouse: true }); return { contact: false }; });
+  expect(held.held).toBe(false);
 });

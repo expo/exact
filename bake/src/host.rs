@@ -3,21 +3,20 @@
 //! It compiles the app's Contract, bakes the first frame through the source, and writes the plan, the compatibility
 //! id and the entry (`entry.rs`) the crate includes.
 use contract::DataSource;
-use std::{env, fs, path::Path, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 /// What differs between the two generators' host crates.
 pub struct Shape {
     /// Whether the entry takes the manifest's Rust replacement mode (an app). A game's generated hosts require it off.
     pub replacement: bool,
-    /// Whether the desktop hosts compose the app's packages and Rust hatches from `packages.rs` and `hatches.rs`,
-    /// as a TypeScript app's generated crates do (the crate's `main` is its own), and Android's links the update
-    /// store. Otherwise the desktop entry carries `main`, with the packages and no hatches, as a game's does.
+    /// Whether the desktop hosts compose the app's packages from `packages.rs` (as a TypeScript app's generated
+    /// crates do) and Android's links the update store. Otherwise the desktop entry composes packages from the plan
+    /// (`plan_packages`), as a game's does; both compose Rust hatches from `hatches.rs`.
     pub composed: bool,
-    /// Whether the Apple entry names what it links and takes the update host when the binary has a store, as an
-    /// app's does; a game's links every capability into the plain host.
-    pub apple_linked: bool,
-    /// Whether the bake says a button shortcut on a key the game's `Actions` bind (LLP 1132 D11).
-    pub shortcuts: bool,
 }
 
 impl Shape {
@@ -25,8 +24,6 @@ impl Shape {
     pub const APP: Shape = Shape {
         replacement: true,
         composed: true,
-        apple_linked: true,
-        shortcuts: false,
     };
 }
 
@@ -52,6 +49,346 @@ pub struct Entry<'a> {
     pub constructor: &'a str,
     /// The compatibility inputs.
     pub inputs: &'a serde_json::Value,
+}
+
+impl Entry<'_> {
+    /// Whether `inputs["linked"]` matches `exact-game-apple`'s full capability set
+    /// (`Uses::ALL`, allowing macOS to omit `Uses::MAC_CORE`).
+    pub fn links_all_apple(&self) -> bool {
+        let linked = contract::linked_uses(self.inputs);
+        linked == exact_runner::Uses::ALL
+            || (self.platform == "macos"
+                && linked == exact_runner::Uses::ALL.beyond(exact_runner::Uses::MAC_CORE))
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ContractSources {
+    pub app: BTreeSet<PathBuf>,
+    pub app_names: BTreeMap<PathBuf, String>,
+    pub watch: BTreeSet<PathBuf>,
+    pub watch_names: BTreeMap<PathBuf, String>,
+}
+
+fn portable_rel(rel: &Path) -> String {
+    let out = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/");
+    if out.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        && out.as_bytes().get(1) == Some(&b':')
+        && matches!(out.as_bytes().get(2), Some(b'/' | b'\\'))
+    {
+        format!("./{out}")
+    } else {
+        out
+    }
+}
+
+fn app_roots(app: &Path, entry: Option<&Path>) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    let entry_dir = entry
+        .and_then(|p| p.canonicalize().ok())
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let app_entry_dir = app
+        .join("app.contract")
+        .canonicalize()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    for candidate in [
+        entry_dir,
+        app_entry_dir,
+        app.canonicalize().ok(),
+        Some(app.to_path_buf()),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !roots.contains(&candidate) {
+            roots.push(candidate);
+        }
+    }
+    roots
+}
+
+fn rel_has_node_modules(rel: &Path) -> bool {
+    let mut has_node_modules = false;
+    for component in rel.components() {
+        match component {
+            std::path::Component::Normal(seg) => {
+                if seg == "node_modules" {
+                    has_node_modules = true;
+                }
+            }
+            _ => return false,
+        }
+    }
+    has_node_modules
+}
+
+fn node_modules_rel(roots: &[PathBuf], path: &Path) -> Option<String> {
+    roots
+        .iter()
+        .filter_map(|base| {
+            let rel = path.strip_prefix(base).ok()?;
+            rel_has_node_modules(rel).then(|| portable_rel(rel))
+        })
+        .min_by_key(|rel| rel.len())
+}
+
+fn node_modules_pkg_name(dir: &Path) -> Option<String> {
+    let name = dir.file_name()?.to_str()?;
+    let parent = dir.parent()?;
+    if parent.file_name().is_some_and(|n| n == "node_modules") {
+        return Some(name.to_owned());
+    }
+    let scope = parent.file_name()?.to_str()?;
+    if scope.starts_with('@')
+        && parent
+            .parent()
+            .and_then(|gp| gp.file_name())
+            .is_some_and(|n| n == "node_modules")
+    {
+        return Some(format!("{scope}/{name}"));
+    }
+    None
+}
+
+fn record_shorter<K: Ord>(map: &mut BTreeMap<K, String>, key: K, candidate: String) -> bool {
+    match map.get(&key) {
+        Some(existing)
+            if existing.len() < candidate.len()
+                || (existing.len() == candidate.len() && existing <= &candidate) =>
+        {
+            false
+        }
+        _ => {
+            map.insert(key, candidate);
+            true
+        }
+    }
+}
+
+struct LogicalPackageDirs {
+    by_name: BTreeMap<(PathBuf, String), String>,
+    by_root: BTreeMap<PathBuf, String>,
+}
+
+/// Map each canonical package root (and `(root, name)` pair for aliased links) to its app-relative
+/// `.../node_modules/...` installation path, carrying a parent package's logical installation path
+/// through nested resolution.
+fn logical_package_dirs(
+    roots: &[PathBuf],
+    sources: &[contract::Source],
+    consulted: &[PathBuf],
+) -> LogicalPackageDirs {
+    struct Entry {
+        pkg_dir: PathBuf,
+        pkg_name: String,
+        canonical_root: PathBuf,
+    }
+    let mut entries = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut known_roots = BTreeSet::new();
+    for source in sources {
+        if let contract::Origin::Package { root, .. } = &source.origin {
+            known_roots.insert(root.clone());
+        }
+    }
+    let mut prev_symlink_manifest: Option<PathBuf> = None;
+    for candidate in consulted {
+        if candidate.file_name().is_none_or(|f| f != "package.json") {
+            prev_symlink_manifest = None;
+            continue;
+        }
+        // `resolve::package` pushes `found/package.json` followed immediately by its canonicalized
+        // target; skip the canonical target echo so a builder path cannot outcompete the symlink.
+        if prev_symlink_manifest.take().as_deref() == Some(candidate.as_path()) {
+            continue;
+        }
+        let Some(pkg_dir) = candidate.parent() else {
+            continue;
+        };
+        let Some(pkg_name) = node_modules_pkg_name(pkg_dir) else {
+            continue;
+        };
+        let Ok(canonical_manifest) = candidate.canonicalize() else {
+            continue;
+        };
+        if canonical_manifest != *candidate {
+            prev_symlink_manifest = Some(canonical_manifest.clone());
+        }
+        let Some(canonical_root) = canonical_manifest.parent().map(Path::to_path_buf) else {
+            continue;
+        };
+        if !seen.insert((pkg_dir.to_path_buf(), canonical_root.clone())) {
+            continue;
+        }
+        known_roots.insert(canonical_root.clone());
+        entries.push(Entry {
+            pkg_dir: pkg_dir.to_path_buf(),
+            pkg_name,
+            canonical_root,
+        });
+    }
+
+    let parent_links: Vec<Option<(PathBuf, String)>> = entries
+        .iter()
+        .map(|entry| {
+            known_roots
+                .iter()
+                .filter_map(|parent_root| {
+                    if entry.pkg_dir == *parent_root {
+                        return None;
+                    }
+                    let rel = entry.pkg_dir.strip_prefix(parent_root).ok()?;
+                    rel_has_node_modules(rel).then(|| (parent_root.clone(), portable_rel(rel)))
+                })
+                .max_by_key(|(parent_root, _)| parent_root.as_os_str().len())
+        })
+        .collect();
+
+    let mut dirs = LogicalPackageDirs {
+        by_name: BTreeMap::new(),
+        by_root: BTreeMap::new(),
+    };
+    let record = |dirs: &mut LogicalPackageDirs, entry: &Entry, logical: String| -> bool {
+        let a = record_shorter(
+            &mut dirs.by_name,
+            (entry.canonical_root.clone(), entry.pkg_name.clone()),
+            logical.clone(),
+        );
+        let b = record_shorter(&mut dirs.by_root, entry.canonical_root.clone(), logical);
+        a || b
+    };
+    // Packages installed directly under an app root (not nested inside another package).
+    for (entry, parent) in entries.iter().zip(&parent_links) {
+        if parent.is_none() {
+            if let Some(logical) = node_modules_rel(roots, &entry.pkg_dir) {
+                record(&mut dirs, entry, logical);
+            }
+        }
+    }
+    let propagate = |dirs: &mut LogicalPackageDirs| {
+        for _ in 0..=entries.len() {
+            let mut changed = false;
+            for (entry, parent) in entries.iter().zip(&parent_links) {
+                if let Some((parent_root, rel)) = parent {
+                    if let Some(parent_logical) = dirs.by_root.get(parent_root).cloned() {
+                        let logical = format!("{parent_logical}/{rel}");
+                        if record(dirs, entry, logical) {
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+    };
+    propagate(&mut dirs);
+
+    // Top-level packages hoisted outside app roots (e.g. monorepo node_modules) still propagate
+    // their logical name to nested dependencies instead of exposing builder directories.
+    let mut seeded = false;
+    for (entry, parent) in entries.iter().zip(&parent_links) {
+        if parent.is_none()
+            && !dirs
+                .by_name
+                .contains_key(&(entry.canonical_root.clone(), entry.pkg_name.clone()))
+        {
+            record(&mut dirs, entry, format!("node_modules/{}", entry.pkg_name));
+            seeded = true;
+        }
+    }
+    if seeded {
+        propagate(&mut dirs);
+    }
+
+    dirs
+}
+
+/// App-relative `.../node_modules/...` path for a package-origin Contract source so installed,
+/// subdirectory-installed, and symlinked packages stay distinct from in-app files and each other.
+fn package_source_name(
+    roots: &[PathBuf],
+    pkg_dirs: &LogicalPackageDirs,
+    path: &Path,
+    name: &str,
+    root: &Path,
+) -> Option<String> {
+    let rel = path.strip_prefix(root).ok()?;
+    let rel_str = portable_rel(rel);
+    if let Some(logical_dir) = pkg_dirs
+        .by_name
+        .get(&(root.to_path_buf(), name.to_owned()))
+        .or_else(|| pkg_dirs.by_root.get(root))
+    {
+        return Some(format!("{logical_dir}/{rel_str}"));
+    }
+    if let Some(in_app) = node_modules_rel(roots, path) {
+        return Some(in_app);
+    }
+    Some(format!("node_modules/{name}/{rel_str}"))
+}
+
+/// Watch the app's Contract entries for Cargo and keep each entry's source paths.
+pub(crate) fn watch_app<T>(
+    app: &Path,
+    manifest: &contract::Manifest,
+    main: Option<&Path>,
+    parallel: bool,
+    compile_main: impl FnOnce(contract::NativeWatch<'_>) -> T,
+) -> Result<(ContractSources, Option<T>), String> {
+    let watch = manifest.watch()?.map(|entry| app.join(entry.source));
+    let mut sources = ContractSources::default();
+    // Widgets and live activities select components from app.contract.
+    let entries = [
+        (
+            main,
+            &mut sources.app,
+            &mut sources.app_names,
+            Some(compile_main),
+        ),
+        (
+            watch.as_deref(),
+            &mut sources.watch,
+            &mut sources.watch_names,
+            None,
+        ),
+    ];
+    let mut compiled_main = None;
+    for (path, sources, names, compile) in entries {
+        let Some(path) = path else { continue };
+        let roots = app_roots(app, Some(path));
+        let (graph, compiled) =
+            contract::watch_native_build(path, parallel && compile.is_some(), |watch| {
+                compile.map(|compile| compile(watch))
+            });
+        let pkg_dirs = logical_package_dirs(&roots, &graph.sources, &graph.consulted);
+        for source in graph.sources {
+            if !source.path.is_absolute()
+                || !source.path.extension().is_some_and(|e| e == "contract")
+            {
+                continue;
+            }
+            if let contract::Origin::Package { name, root, .. } = &source.origin {
+                if let Some(logical) =
+                    package_source_name(&roots, &pkg_dirs, &source.path, name, root)
+                {
+                    names.entry(source.path.clone()).or_insert(logical);
+                }
+            }
+            sources.insert(source.path);
+        }
+        if let Some(compiled) = compiled {
+            debug_assert!(compiled_main.is_none());
+            compiled_main = Some(compiled);
+        }
+    }
+    Ok((sources, compiled_main))
 }
 
 /// Bake the app at `app_dir` (relative to the crate) for `platform` (`web`, `apple`, `linux`, `android`, `windows`)
@@ -96,6 +433,12 @@ pub fn bake<D: DataSource>(
     {
         return;
     }
+    // An Apple build that links the plan (`host/apple/build.mjs`) bakes before Cargo with this script, as Caltrain's.
+    if matches!(platform, "macos" | "ios")
+        && crate::take_linked(&["entry.rs"]).unwrap_or_else(|e| panic!("linked bake: {e}"))
+    {
+        return;
+    }
     let app = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join(app_dir);
     println!("cargo:rerun-if-env-changed=EXACT_ASSET_ROOTS");
     // The manifest is a game's resolved `.shells/app.json` where it has one (`Manifest::read`).
@@ -115,12 +458,12 @@ pub fn bake<D: DataSource>(
         }
     }
     let source = app.join("app.contract");
+    let manifest = contract::Manifest::read(&app).unwrap_or_else(|e| panic!("app.json: {e}"));
     let parallel = cfg!(windows)
         && platform == "windows"
         && env::var_os("CARGO").is_some()
         && env::var("NUM_JOBS").as_deref() != Ok("1");
-    let (graph, (manifest, compiled)) = contract::watch_native_build(&source, parallel, |watch| {
-        let manifest = contract::Manifest::read(&app).unwrap_or_else(|e| panic!("app.json: {e}"));
+    let (sources, compiled) = watch_app(&app, &manifest, Some(&source), parallel, |watch| {
         let development = matches!(
             env::var("EXACT_UPDATE_TRUST").as_deref(),
             Ok("development") | Err(env::VarError::NotPresent)
@@ -137,26 +480,32 @@ pub fn bake<D: DataSource>(
         };
         let path = canonical.as_deref().unwrap_or(&source);
         let mapped = canonical.is_some();
+        let bake_target = contract::bake_target(
+            platform,
+            env::var("CARGO_CFG_TARGET_OS").ok().as_deref(),
+            env::var("TARGET").ok().as_deref(),
+        );
         let project_swift = matches!(platform, "ios" | "macos") && {
             println!("cargo:rerun-if-env-changed=EXACT_FORMA_SWIFT");
             env::var("EXACT_FORMA_SWIFT").as_deref() == Ok("1")
         };
-        let compiled = if project_swift {
-            contract::forma_gen::compile_path_swift(path, mapped)
+        if project_swift {
+            contract::forma_gen::compile_path_swift_for_target(path, Some(bake_target), mapped)
         } else {
-            watch
-                .compile(path, mapped)
-                .map(|(plan, map)| (plan, map, None))
-        };
-        (manifest, compiled)
-    });
+            let (compiled, warned) = watch.compile_for_target(path, Some(bake_target), mapped);
+            (compiled.map(|(plan, map)| (plan, map, None)), warned)
+        }
+    })
+    .unwrap_or_else(|e| panic!("app.json: {e}"));
+    let (compiled, warned) = compiled.expect("the main entry was supplied");
+    // A build prints the compiler's warnings, not only `contract build` (LLP 1116.004 D7).
+    for warning in &warned {
+        println!("cargo:warning={}", warning.to_string().replace('\n', " "));
+    }
     let (plan, map, swift) =
         compiled.unwrap_or_else(|errors| panic!("app.contract: {}", errors[0]));
-    if shape.shortcuts {
-        for warning in contract::shortcut_findings(&app.join("app.contract")).unwrap_or_default() {
-            println!("cargo:warning={}", warning.to_string().replace('\n', " "));
-        }
-    }
+    crate::compat::check_listed_input(platform, [("app.contract", &plan)])
+        .unwrap_or_else(|e| panic!("{e}"));
     // Compatibility reads the source declarations before the bake adds boot answers.
     let mut boot_plan = plan.clone();
     if boot_plan.app_id.is_empty() {
@@ -194,7 +543,7 @@ pub fn bake<D: DataSource>(
         Some(&grants),
         None,
         host_work,
-        crate::compat::Sources::compiled(&plan, map.as_ref(), graph),
+        crate::compat::Sources::compiled(&plan, map.as_ref(), sources),
     )
     .unwrap_or_else(|e| panic!("compatibility id: {e}"));
     drop((plan, map));
@@ -241,7 +590,7 @@ pub fn bake<D: DataSource>(
     let host = host(
         platform, shape, &app, &baked, &target, &compat, &manifest, &out,
     );
-    let embedded = if platform == "android" {
+    let embedded = if platform == "android" || linked_apple(platform) {
         ""
     } else {
         r#"const PLAN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.plan"));
@@ -343,6 +692,11 @@ pub fn app<S: SourceSpec>(platform: &str, app_dir: &str, data: S, host_work: boo
     );
 }
 
+/// Whether this is an Apple bake run before Cargo (`take_linked`), whose entry reads the plan the link carries.
+fn linked_apple(platform: &str) -> bool {
+    matches!(platform, "macos" | "ios") && env::var_os("EXACT_BAKED").is_some()
+}
+
 /// The entry's host: its exports over `AppData`, and the desktop hosts' `main` with the packages they compose.
 #[allow(clippy::too_many_arguments)]
 fn host(
@@ -355,16 +709,19 @@ fn host(
     manifest: &contract::Manifest,
     out: &Path,
 ) -> String {
-    let composed = if shape.composed {
-        // The packages' Linux or Windows implementations (`exact_packages()`) and the app's Rust hatches
-        // (`exact_hatches()`, from modules/<platform>), as a TypeScript app's crates compose them.
-        contract::native::write_desktop_packages(platform, app, &baked.encode(), target, out)
-            .and_then(|()| contract::native::write_desktop_hatches(platform, app, target, out))
-            .unwrap_or_else(|e| panic!("packages: {e}"));
-        "exact_painted::Composed { packages: exact_packages(), hatches: exact_hatches() }"
-    } else {
-        "exact_painted::Composed { packages: exact_packages(), ..Default::default() }"
-    };
+    if matches!(platform, "linux" | "windows") {
+        // Both apps and games compose Rust hatches from `modules/<platform>` into `hatches.rs` (expo/exact#1468).
+        if shape.composed {
+            contract::native::write_desktop_packages(platform, app, &baked.encode(), target, out)
+                .and_then(|()| contract::native::write_desktop_hatches(platform, app, target, out))
+                .unwrap_or_else(|e| panic!("packages: {e}"));
+        } else {
+            contract::native::write_desktop_hatches(platform, app, target, out)
+                .unwrap_or_else(|e| panic!("hatches: {e}"));
+        }
+    }
+    let composed =
+        "exact_painted::Composed { packages: exact_packages(), hatches: exact_hatches() }";
     let packages = if !matches!(platform, "linux" | "windows") {
         String::new()
     } else if shape.composed {
@@ -372,9 +729,13 @@ fn host(
 include!(concat!(env!("OUT_DIR"), "/hatches.rs"));"#
             .to_string()
     } else {
-        // The packages' Linux or Windows implementations (LLP 1133.022 D10 item 5).
-        contract::native::plan_packages(app, baked, target)
-            .unwrap_or_else(|e| panic!("packages: {e}"))
+        // The packages' Linux or Windows implementations (LLP 1133.022 D10 item 5),
+        // alongside the app's Rust hatches (`hatches.rs`, expo/exact#1468).
+        format!(
+            "{}\ninclude!(concat!(env!(\"OUT_DIR\"), \"/hatches.rs\"));",
+            contract::native::plan_packages(app, baked, target)
+                .unwrap_or_else(|e| panic!("packages: {e}"))
+        )
     };
     let main = match platform {
         "linux" => compat.linux_main(composed),
@@ -386,19 +747,24 @@ include!(concat!(env!("OUT_DIR"), "/hatches.rs"));"#
             manifest.name,
         ),
         "web" => "exact_web::host!(AppData, PLAN, COMPAT, app_data);".into(),
-        "macos" | "ios" if shape.apple_linked => {
+        "macos" | "ios" => {
             let host = if compat.inputs["store"]["L"] == "0" {
                 "exact_apple"
             } else {
                 "exact_apple_update"
             };
+            let (plan, compat_json) = if linked_apple(platform) {
+                fs::write(out.join("app.hbc"), []).unwrap(); // the link's module section: no bytecode
+                ("exact_apple::baked::plan()", "exact_apple::baked::compat()")
+            } else {
+                ("PLAN", "COMPAT")
+            };
             // What the archive links, as its compatibility inputs name it (LLP 1047.001 D2).
             format!(
-                "{}{host}::host!(AppData, PLAN, COMPAT; linked = EXACT_LINKED);",
+                "{}{host}::host!(AppData, {plan}, {compat_json}; linked = EXACT_LINKED);",
                 crate::apple_link(compat, host)
             )
         }
-        "macos" | "ios" => apple_host("PLAN", "COMPAT"),
         "android" => android_host(shape.composed && compat.inputs["store"]["L"] != "0"),
         _ => panic!("unsupported host platform: {platform}"),
     };
@@ -482,96 +848,5 @@ impl exact_runner::DataSource for ExactEmptyData {{
 }
 
 #[cfg(test)]
-mod tests {
-    /// A game's Android entry connects the hatches as an app's does (expo/exact#1468).
-    #[test]
-    fn the_canvas_host_is_handed_the_hatches_with_or_without_an_update_store() {
-        for updates in [false, true] {
-            let entry = super::android_host(updates);
-            assert!(entry.starts_with("include!(concat!(env!(\"OUT_DIR\"), \"/hatches.rs\"));"));
-            assert!(
-                entry.contains("hatches = crate::exact_hatches()"),
-                "{entry}"
-            );
-            assert_eq!(
-                entry.contains("exact_painted_update::open"),
-                updates,
-                "{entry}"
-            );
-        }
-    }
-
-    #[test]
-    fn split_android_sources_take_their_name_from_the_signed_receipt() {
-        for source in ["()", "Data"] {
-            let entry = |app| {
-                let inputs = serde_json::json!({"app": app, "linked": []});
-                super::runtime_entry_named(
-                    source,
-                    "Default::default()",
-                    "off",
-                    &inputs,
-                    Some(super::ANDROID_MANIFEST_APP),
-                )
-                .unwrap()
-            };
-            let first = entry("com.example.one");
-            assert_eq!(first, entry("com.example.two"));
-            assert!(first.contains(&format!(".named({})", super::ANDROID_MANIFEST_APP)));
-            if source == "()" {
-                assert!(first.contains(&format!(
-                    "fn app_id(&self) -> &str {{ {} }}",
-                    super::ANDROID_MANIFEST_APP
-                )));
-            }
-        }
-    }
-
-    #[test]
-    fn named_source_carries_the_authored_path_for_both_owned_and_borrowed_traits() {
-        use super::{Named, SourceRef, SourceSpec};
-
-        #[derive(Default)]
-        struct LocalSource;
-        impl contract::DataSource for LocalSource {
-            fn query(
-                &mut self,
-                source: &str,
-                _args: &[exact_runner::Value],
-            ) -> Result<exact_runner::Value, exact_runner::DataError> {
-                Err(exact_runner::DataError::UnknownSource(source.into()))
-            }
-        }
-
-        let bare = LocalSource;
-        let (_, bare_ref_path) = SourceRef::as_source(&bare);
-        let (_, bare_path) = SourceSpec::into_source(bare);
-        assert_eq!(bare_ref_path, std::any::type_name::<LocalSource>());
-        assert_eq!(bare_path, std::any::type_name::<LocalSource>());
-
-        #[derive(Default)]
-        struct WorkSource;
-        impl contract::DataSource for WorkSource {
-            fn query(
-                &mut self,
-                source: &str,
-                _args: &[exact_runner::Value],
-            ) -> Result<exact_runner::Value, exact_runner::DataError> {
-                Err(exact_runner::DataError::UnknownSource(source.into()))
-            }
-        }
-        impl exact_runner::host_work::HostWork for WorkSource {
-            const LOCAL: bool = true;
-        }
-
-        let named = Named::new("koma_data::Koma", LocalSource);
-        assert!(!crate::hands_out_work!(named));
-        assert_eq!(SourceRef::as_source(&named).1, "koma_data::Koma");
-        assert_eq!(SourceSpec::into_source(named).1, "koma_data::Koma");
-
-        let work = Named::new("koma_data::Work", WorkSource);
-        assert!(crate::hands_out_work!(work));
-        assert!(crate::hands_out_work!(&work));
-        assert!(<Named<WorkSource> as exact_runner::host_work::HostWork>::LOCAL);
-    }
-}
+#[path = "host_tests.rs"]
+mod tests;

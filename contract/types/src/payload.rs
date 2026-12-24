@@ -23,6 +23,7 @@ fn payload(event: &str, control: Option<&str>) -> Vec<(&'static str, &'static st
         ("change" | "input", Some("file")) => one("files", "Picked[]", "the picked `files`"),
         ("change" | "input", Some("select")) => one("value", "string", "the select's new `value`"),
         ("change" | "input", _) => one("value", "string", "the field's new `value`"),
+        ("compositionstart" | "compositionend", _) => one("value", "string", "the field's `value`"),
         ("key" | "keycapture" | "keyup", _) => one("key", "string", "the key's name, `key`"),
         ("message", _) => one("data", "string", "the message's `data`"),
         ("error", _) => one("message", "string", "the error's `message`"),
@@ -43,6 +44,7 @@ fn payload(event: &str, control: Option<&str>) -> Vec<(&'static str, &'static st
         ("navigate", _) => one("location", "string", "the location"),
         ("scroll", _) => numbers(&["scrollLeft", "scrollTop"]),
         ("resize", _) => numbers(&["width", "height"]),
+        ("visiblerangechange", _) => numbers(&["start", "end"]),
         ("pinch" | "pinchrelease", _) => numbers(&["scale", "x", "y"]),
         ("pan", _) => numbers(&["dx", "dy"]),
         ("panrelease", _) => numbers(&["vx", "vy"]),
@@ -177,18 +179,28 @@ pub fn handler_arity_message(
             "`navigate={name}` passes no arguments of its own, then the location (string) when the action takes one; declare `action {name}` or `action {name}(location: string)`"
         );
     }
-    format!("{calls}; declare {declaration}")
+    let refused = if event == "hover"
+        && params
+            .iter()
+            .skip(args.len())
+            .any(|(_, ty)| matches!(ty, Ty::Record(r) if r == "PointerEvent"))
+    {
+        "; `hover=` supplies no `PointerEvent`"
+    } else {
+        ""
+    };
+    format!("{calls}; declare {declaration}{refused}")
 }
 
 /// The action `event=act` calls, for `contract vocab`: what the event
 /// appends, then optionally its record. `None` where the payload or record
-/// depends on the element (`change`, `input`, `select`, `selectionchange`)
-/// or the payload is optional (`navigate`): the refusal of a wrong arity
+/// depends on the element (`change`, `input`, `select`, `selectionchange`,
+/// `load`) or the payload is optional (`navigate`): the refusal of a wrong arity
 /// spells the one that fits there.
 pub fn handler_signature(event: &str) -> Option<String> {
     if matches!(
         event,
-        "change" | "input" | "select" | "selectionchange" | "navigate"
+        "change" | "input" | "select" | "selectionchange" | "navigate" | "load"
     ) {
         return None;
     }

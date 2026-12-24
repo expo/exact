@@ -12,7 +12,9 @@ pub(crate) mod metrics;
 mod pipelines;
 mod targets;
 pub(crate) use materials::MaterialBindings;
-pub use materials::{CustomMaterial, MaterialGpu, MATERIAL_SHADOWS_WGSL, MATERIAL_WGSL};
+pub use materials::{
+    CustomMaterial, MaterialGpu, TextureGpu, MATERIAL_SHADOWS_WGSL, MATERIAL_WGSL,
+};
 pub use pipelines::Pipelines;
 pub(crate) use targets::{FrameBinding, HookTargets};
 
@@ -255,6 +257,9 @@ pub struct FrameView<'a> {
     pub depth_format: wgpu::TextureFormat,
     /// Geometry pipeline sample count. Fullscreen post uses one sample.
     pub sample_count: u32,
+    /// The quality rung this frame draws at (`quality::Rung::level`): `Game::quality`
+    /// resolved against the device's tier, `High` until a binding resolves it.
+    pub rung: exact_gpu::GpuTier,
     pub(crate) poses: &'a Poses,
 }
 impl FrameView<'_> {
@@ -285,6 +290,13 @@ impl FrameView<'_> {
 ///     }
 /// }
 /// ```
+///
+/// ```compile_fail,E0616
+/// use exact_game_render::{exact_gpu::wgpu, HookGpu};
+/// fn raw_cache<'a>(gpu: &HookGpu<'a>) -> Option<&'a wgpu::PipelineCache> {
+///     gpu.pipeline_cache
+/// }
+/// ```
 pub struct HookGpu<'a> {
     /// Optional model material support, present for an assets-enabled game.
     pub materials: Option<MaterialGpu<'a>>,
@@ -296,6 +308,7 @@ pub struct HookGpu<'a> {
     pub frame_binding: &'a wgpu::BindGroup,
     /// Reflected layout of frame_binding.
     pub frame_layout: &'a wgpu::BindGroupLayout,
+    pipeline_cache: Option<&'a wgpu::PipelineCache>,
     _prepare: PrepareGpu,
 }
 
@@ -308,6 +321,7 @@ impl<'a> HookGpu<'a> {
         queue: &'a wgpu::Queue,
         frame_binding: &'a wgpu::BindGroup,
         frame_layout: &'a wgpu::BindGroupLayout,
+        pipeline_cache: Option<&'a wgpu::PipelineCache>,
     ) -> Self {
         Self {
             materials,
@@ -315,6 +329,7 @@ impl<'a> HookGpu<'a> {
             queue,
             frame_binding,
             frame_layout,
+            pipeline_cache,
             _prepare: PrepareGpu,
         }
     }
@@ -356,6 +371,15 @@ impl<'a> HookGpu<'a> {
                 name,
                 self.device.features(),
             ))
+    }
+
+    /// Engine's shared pipeline cache when the device grants `PIPELINE_CACHE`
+    /// (Vulkan: persisted to disk on Android and in-memory elsewhere; Apple hosts
+    /// persist a device-wide Metal binary archive automatically). Pass to
+    /// `create_render_pipeline` or `create_compute_pipeline`, and report created
+    /// pipelines in [`Hooks::work`] so disk snapshots save additions.
+    pub fn pipeline_cache(&self) -> Option<&'a wgpu::PipelineCache> {
+        self.pipeline_cache
     }
 }
 
@@ -427,6 +451,10 @@ pub trait Hooks: Default {
     /// Job types this GPU module can dispatch in a worker.
     /// Duplicate names are logged once on the web and leave the module's queues inline.
     const REMOTE: &'static [crate::RemoteJob] = &[];
+    /// Declared `.tex` asset names this hook samples directly through
+    /// [`MaterialGpu::texture`]. The surface keeps them presented on the first
+    /// live frame and across picture replacements without needing a dummy `Sprite`.
+    const TEXTURES: &'static [&'static str] = &[];
     /// Allocate/resize resources, extract immutable world data, and upload uniforms.
     fn prepare(
         &mut self,
@@ -442,6 +470,28 @@ pub trait Hooks: Default {
     }
     /// Whether callbacks can draw while a replacement is pending.
     fn drawable(&self) -> bool {
+        true
+    }
+    /// Skip the engine's stock fullscreen sky pass when the hook draws its own sky.
+    /// `frame.inverse_view_proj` remains populated while hooks are enabled.
+    fn skip_sky(&self) -> bool {
+        false
+    }
+    /// Whether every pixel left in the output has alpha one, matching
+    /// [`exact_gpu::Surface::opaque`] so a host can present the canvas without
+    /// alpha compositing over its window.
+    ///
+    /// The engine reads this after each frame's callbacks, and the host applies
+    /// it from the next frame, reconfiguring the swapchain when it changes:
+    /// return `false` at least one frame before writing alpha below one, and
+    /// prefer a stable value.
+    fn opaque_output(&self) -> bool {
+        false
+    }
+    /// Whether hook shaders read `frame.irradiance` from [`FRAME_WGSL`].
+    /// Return `false` to skip SH9 projection on frames with no engine geometry
+    /// consuming it; on those frames `frame.irradiance` is zero.
+    fn reads_irradiance(&self) -> bool {
         true
     }
     /// Entity histories retained at tick boundaries. New registrations prime current/current.
@@ -533,6 +583,14 @@ pub trait Hooks: Default {
     fn max_fps(&self) -> u32 {
         0
     }
+    /// Presented raster size relative to device pixels, finite in `(0, 1]`.
+    /// Read before each frame; `Some` overrides `Game::render_scale` and the
+    /// quality rung, while `None` (the default) or invalid values are ignored.
+    /// Changing the effective scale during a hook stage applies on the next
+    /// frame and wakes a resting canvas.
+    fn render_scale(&self) -> Option<f32> {
+        None
+    }
     /// Drop device-owned state immediately; the next prepare receives reset=true.
     fn device_lost(&mut self) {
         *self = Self::default();
@@ -548,6 +606,7 @@ pub(crate) struct Poses {
     tick: Option<u64>,
     generation: u64,
     parent_revision: u64,
+    parents: crate::world::ParentChanges,
 }
 impl Poses {
     pub fn track(&mut self, entities: &[Entity], world: &World) {
@@ -564,13 +623,20 @@ impl Poses {
     }
     pub fn sync(&mut self, world: &World) {
         let poses = std::cell::LazyCell::new(|| crate::world::scene::PoseRows::new(world));
-        let reset = self.generation != world.presentation_generation();
+        let initial = self.tick.is_none() || self.generation != world.presentation_generation();
         self.generation = world.presentation_generation();
         let parent_revision = world.revision::<exact_game::Parent>();
-        let parent_changed = self.parent_revision != parent_revision;
+        let parent_changed = !initial && self.parent_revision != parent_revision;
         self.parent_revision = parent_revision;
         let next = self.tick != Some(world.tick());
         self.tick = Some(world.tick());
+        if initial {
+            self.parents.reset();
+        }
+        if initial || parent_changed {
+            self.parents.begin(world);
+        }
+        let chains = parent_changed.then_some(&self.parents);
         self.entries.retain_mut(|(e, pair)| {
             let Some(pose) = poses.pose(*e) else {
                 return false;
@@ -579,11 +645,14 @@ impl Poses {
                 pair[0] = pair[1];
             }
             pair[1] = pose;
-            if reset || poses.snap(*e, parent_changed) {
+            if initial || poses.snap_in(*e, chains) {
                 pair[0] = pose;
             }
             true
         });
+        if initial || parent_changed {
+            self.parents.commit();
+        }
     }
     fn at(&self, e: Entity, alpha: f32) -> Option<Mat4> {
         let (_, pair) = self.entries.iter().find(|(id, _)| *id == e)?;
@@ -625,6 +694,46 @@ mod pose_tests {
         for (i, &e) in entities.iter().enumerate() {
             assert_eq!(poses.at(e, 0.5).unwrap().w_axis.x, i as f32);
         }
+    }
+
+    #[test]
+    fn hook_poses_snap_only_the_edited_parent_chain() {
+        struct Moving;
+        impl exact_game::Game for Moving {
+            const ID: &'static str = "hook-parent-chain";
+            type Args = ();
+            fn setup(w: &mut World, _: &()) {
+                let root = w.spawn_named("root", Transform::default());
+                w.spawn_named("free", Transform::default());
+                w.spawn_named("child", (Transform::default(), exact_game::Parent(root)));
+                w.spawn_named("other", Transform::default());
+            }
+            fn tick(w: &mut World, _: &exact_game::Input, _: &()) {
+                for name in ["free", "child"] {
+                    w.require_mut::<Transform>(name).position.x += 10.;
+                }
+            }
+        }
+        let mut sim = exact_game::Sim::<Moving>::new(()).unwrap();
+        let free = sim.world().named("free").unwrap();
+        let child = sim.world().named("child").unwrap();
+        let root = sim.world().named("root").unwrap();
+        let other = sim.world().named("other").unwrap();
+        let mut poses = Poses::default();
+        poses.track(&[free, child], sim.world());
+        poses.sync(sim.world());
+        // Edit an unrelated entity's Parent and advance one tick: neither tracked entity snaps.
+        sim.world_mut().insert(other, exact_game::Parent(root));
+        sim.run(20.);
+        poses.sync(sim.world());
+        assert_eq!(poses.at(free, 0.5).unwrap().w_axis.x, 5.);
+        assert_eq!(poses.at(child, 0.5).unwrap().w_axis.x, 5.);
+        // Reparenting `child` itself snaps `child` while `free` keeps interpolating.
+        sim.world_mut().remove::<exact_game::Parent>(child);
+        sim.run(20.);
+        poses.sync(sim.world());
+        assert_eq!(poses.at(free, 0.5).unwrap().w_axis.x, 15.);
+        assert_eq!(poses.at(child, 0.5).unwrap().w_axis.x, 20.);
     }
 }
 

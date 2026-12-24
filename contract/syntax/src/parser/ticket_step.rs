@@ -15,8 +15,7 @@ impl Parser {
                 message: format!(
                     "`{verb}` takes a non-empty held ticket name without spaces, as `tap \"@browser\" dismissed` or `type \"@date\" \"2026-10-10\"`"
                 ),
-                span,
-            });
+                span, related: Vec::new() });
         }
         if name.bytes().all(|b| b.is_ascii_digit()) {
             return Err(SyntaxError {
@@ -24,8 +23,7 @@ impl Parser {
                 message: format!(
                     "authored tests name a held ticket by its capability or target (for example `\"@browser\"`), not by numeric ticket id `{raw}`"
                 ),
-                span,
-            });
+                span, related: Vec::new() });
         }
         let answer = if typed {
             let text = self.str_lit("the text answering the held ticket")?;
@@ -53,7 +51,9 @@ impl Parser {
                 }
                 _ => return self.err("syntax-expected-step", expected),
             };
-            if !matches!(self.peek_kind(), TokenKind::Newline | TokenKind::Eof) {
+            if !self.at_ident("at")
+                && !matches!(self.peek_kind(), TokenKind::Newline | TokenKind::Eof)
+            {
                 return self.err("syntax-expected-step", expected);
             }
             TicketAnswer::Choice(choice)

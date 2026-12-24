@@ -11,18 +11,98 @@ use crate::{native, CompileError, Manifest};
 use contract_syntax::{File, Node, Span};
 use exact_plan::Plan;
 use serde_json::{json, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-/// Read `app.json` beside the app, where there is one, into `plan`.
+/// The owning app directory whose `app.json` governs a compiled entry and
+/// whether that entry is the app's main `app.contract`.
+pub(crate) struct ManifestScope {
+    pub(crate) dir: PathBuf,
+    pub(crate) app_entry: bool,
+    pub(crate) targets: std::cell::OnceCell<u16>,
+}
+
+impl ManifestScope {
+    pub(crate) fn main(app_root: &Path) -> Self {
+        Self {
+            dir: app_root.to_path_buf(),
+            app_entry: true,
+            targets: Default::default(),
+        }
+    }
+
+    pub(crate) fn resolve(
+        path: &Path,
+        app_root: &Path,
+        app_dir: Option<&Path>,
+    ) -> Result<Self, Vec<CompileError>> {
+        match app_dir {
+            Some(app) => {
+                let dir = crate::canonical_dir(app, path)?;
+                let main = dir.join("app.contract");
+                let app_entry = path == main
+                    || path
+                        .canonicalize()
+                        .ok()
+                        .zip(main.canonicalize().ok())
+                        .is_some_and(|(a, b)| a == b);
+                Ok(Self {
+                    dir,
+                    app_entry,
+                    targets: Default::default(),
+                })
+            }
+            None => Ok(Self::main(app_root)),
+        }
+    }
+
+    pub(crate) fn warning_selection<'a>(
+        &self,
+        limit: usize,
+        sources: impl IntoIterator<Item = &'a str>,
+        profile: contract_lower::Profile,
+        target: Option<&str>,
+    ) -> contract_lower::WarningSelection {
+        let targets = *self.targets.get_or_init(|| {
+            contract_lower::platform_reach::targets_mask_for(&self.dir, profile, target)
+        });
+        contract_lower::WarningSelection::new(limit, sources)
+            .with_targets(targets)
+            .with_profile(profile)
+    }
+}
+
+/// Apply an owning app manifest's identity (`app.id`) and document language
+/// (`lang`) to `plan`. Shared by every entry kind (app, widget, Live Activity,
+/// watch, and nested entries).
+pub(crate) fn apply_manifest_header(
+    manifest: &Manifest,
+    plan: &mut Plan,
+) -> Result<(), (&'static str, String)> {
+    if !plan.app_id.is_empty() && plan.app_id != manifest.id {
+        return Err((
+            "app-identity",
+            format!(
+                "the plan names app {}, but app.json names {}",
+                plan.app_id, manifest.id
+            ),
+        ));
+    }
+    let tag = manifest.lang().map_err(|m| ("app-manifest", m))?;
+    plan.set_lang(tag.unwrap_or(""));
+    plan.app_id.clone_from(&manifest.id);
+    Ok(())
+}
+
+/// Read the owning app's `app.json` from `scope.dir` (the explicit app
+/// directory when given, never beside a nested entry file) into `plan`.
 pub(crate) fn from_manifest(
     path: &Path,
-    app_root: &Path,
+    scope: &ManifestScope,
+    profile: contract_lower::Profile,
     file: &File,
     plan: &mut Plan,
 ) -> Result<(), Vec<CompileError>> {
-    if !app_root.join("app.json").is_file() && !app_root.join(".shells/app.json").is_file() {
-        return Ok(());
-    }
+    let main_entry = scope.app_entry && profile == contract_lower::Profile::Web;
     let refused = |id: &str, message: String| {
         vec![CompileError {
             pass: "app",
@@ -33,16 +113,10 @@ pub(crate) fn from_manifest(
             related: Box::new([]),
         }]
     };
-    let manifest = Manifest::read(app_root).map_err(|m| refused("app-manifest", m))?;
-    if !plan.app_id.is_empty() && plan.app_id != manifest.id {
-        return Err(refused(
-            "app-identity",
-            format!(
-                "the plan names app {}, but app.json names {}",
-                plan.app_id, manifest.id
-            ),
-        ));
-    }
+    let Some(manifest) = Manifest::find(&scope.dir).map_err(|m| refused("app-manifest", m))? else {
+        return Ok(());
+    };
+    apply_manifest_header(&manifest, plan).map_err(|(id, m)| refused(id, m))?;
     // @ref LLP 1075.003.000.001 §4.3 — each hatch word with the platforms
     // that handle it, under the plan's signature: a host calls a word only
     // where the plan says its platform handles it.
@@ -53,15 +127,17 @@ pub(crate) fn from_manifest(
     let shortcuts = (manifest.json.get("shortcuts").and_then(|s| s.as_array()))
         .filter(|s| !s.is_empty())
         .cloned();
-    let uses = |extension: &str| (plan.modules.iter()).any(|m| plan.str(m.extension) == extension);
+    let uses = |plan: &Plan, extension: &str| {
+        (plan.modules.iter()).any(|m| plan.str(m.extension) == extension)
+    };
     let navigates = navigation_root(file);
-    if !navigates && (shortcuts.is_some() || uses("quick-actions")) {
+    if !navigates && ((main_entry && shortcuts.is_some()) || uses(plan, "quick-actions")) {
         return Err(refused(
             "quick-actions-root",
             "a quick action opens its url at the navigation root, and the root component's outermost node has no `navigate=` (LLP 1133.023 D1; docs/recipes/navigation-stack.md)".into(),
         ));
     }
-    if !navigates && uses("search-index") {
+    if !navigates && uses(plan, "search-index") {
         return Err(refused(
             "search-index-root",
             "a search result opens its entry's url at the navigation root, and the root component's outermost node has no `navigate=` (LLP 1133.023 D1; docs/recipes/navigation-stack.md)".into(),
@@ -87,8 +163,12 @@ pub(crate) fn from_manifest(
     // The synthetic store's catalogue (LLP 1133.015 §9): the products the
     // agent's purchases sell, which each name's substitute carries and the
     // runner hands the implementation bound under the agent.
-    if let Some(at) = manifest.json.pointer("/purchases/catalog") {
-        let catalog = catalog(app_root, at).map_err(|m| refused("purchases-catalog", m))?;
+    if let Some(at) = manifest
+        .json
+        .pointer("/purchases/catalog")
+        .filter(|_| main_entry || uses(plan, "purchases"))
+    {
+        let catalog = catalog(&scope.dir, at).map_err(|m| refused("purchases-catalog", m))?;
         for i in 0..plan.modules.len() {
             if plan.str(plan.modules[i].extension) != "purchases" {
                 continue;
@@ -98,6 +178,11 @@ pub(crate) fn from_manifest(
             sub["catalog"] = catalog.clone();
             plan.set_module_substitute(i, &sub.to_string());
         }
+    }
+    // Controls and intents faces are owned exclusively by the main app entry;
+    // alternate, watch and terminal entries define none of the main entry's tools.
+    if !main_entry {
+        return Ok(());
     }
     // Controls are the app's own entry's; a watch entry has none.
     let controls = match path.file_name().is_some_and(|n| n == "app.contract") {
@@ -118,7 +203,6 @@ pub(crate) fn from_manifest(
         crate::controls::add(&controls, &root, navigates, plan)
             .map_err(|(id, m)| refused(id, m))?;
     }
-    plan.app_id = manifest.id;
     Ok(())
 }
 
@@ -128,8 +212,10 @@ fn catalog(app_root: &Path, at: &Value) -> Result<Value, String> {
     let file = at
         .as_str()
         .ok_or("`purchases.catalog` names a JSON file beside app.json")?;
-    let text = std::fs::read_to_string(app_root.join(file))
-        .map_err(|e| format!("`purchases.catalog`: {file}: {e}"))?;
+    let path = app_root.join(file);
+    crate::observe_file(&path);
+    let text =
+        std::fs::read_to_string(&path).map_err(|e| format!("`purchases.catalog`: {file}: {e}"))?;
     let items: Value =
         serde_json::from_str(&text).map_err(|e| format!("`purchases.catalog`: {file}: {e}"))?;
     let list = items
@@ -272,7 +358,7 @@ fn faces(
                     return Err(("intents-file-accept", format!("tool `{name}`: a file parameter needs a non-empty `accept` list of MIME types in scripts/document-utis.json; directories are not files")));
                 }
                 if let Some(door) = doors.iter().find(|d| *d != "apple") {
-                    return Err(("intents-file-door", format!("tool `{name}`: the {door} door has no file handoff (AppFunctions is not built; WebMCP takes JSON arguments); set this face's `doors` to [\"apple\"]")));
+                    return Err(("intents-file-door", format!("tool `{name}`: the {door} door has no file handoff (AppFunctions and WebMCP take their arguments as values); set this face's `doors` to [\"apple\"]")));
                 }
             } else if p.get("accept").is_some() {
                 return Err((

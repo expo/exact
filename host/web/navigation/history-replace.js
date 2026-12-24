@@ -6,14 +6,23 @@
 // write or cannot see.
 
 /** Where `op`'s top stands, which a stamp records: its tab, by name, and the visits beneath it there, none at a root. */
-export function placeOf({ top, visits, roots, tab }) {
+export function placeOf({ top, visits, roots, tab }, stamp = false) {
   const at = visits?.findIndex(([id]) => id === top) ?? -1;
   const root = at < 0 || !roots ? -1 : visits.findLastIndex(([id], i) => i <= at && roots.includes(id));
-  return root < 0 ? {} : { tab, beneath: root < at ? visits.slice(root, at).map(([id]) => id).join() : undefined };
+  if (root < 0) return {};
+  if (root === at) return { tab, beneath: undefined };
+  const stack = visits.slice(root, at);
+  const place = { tab, beneath: stack.map(([id]) => id).join() };
+  // Forward can skip several entries. Record the whole location of each visit it may need to recreate.
+  if (stamp) place.under = stack.map(([, location]) => location);
+  return place;
 }
 
 /** Whether `entry`'s stamp places its visit elsewhere than `op` does: a restored router can mint its id again there. */
-export const misplaced = (entry, op) => entry.tab !== placeOf(op).tab || entry.beneath !== placeOf(op).beneath;
+export function misplaced(entry, op) {
+  const place = placeOf(op);
+  return entry.tab !== place.tab || entry.beneath !== place.beneath;
+}
 
 /**
  * Whether `op`'s top takes the entry at `cursor` of `written`, this page's mirror of its session history (`nid`, the
@@ -33,10 +42,11 @@ export function replaces(op, { written, cursor, memory, traversing }, canonicalO
   if (shown.tab !== place.tab || beneath.tab !== place.tab || shown.beneath !== place.beneath) return false;
   // The shown visit gone, and the entry beneath its parent's, at that visit's address; the top at an address no visit
   // beneath it in its tab has, which a step back to it would otherwise find there (the router's `go`)
-  const visits = op.visits, at = visits.findIndex(([id]) => id === op.top), [parent, address] = visits[at - 1];
+  const visits = op.visits, at = visits.findIndex(([id]) => id === op.top), [parent, location] = visits[at - 1];
+  const address = location.split("#", 1)[0];
   if (visits.some(([id]) => id === shown.id) || parent !== beneath.id) return false;
   if (canonicalOf(beneath.url.split("#")[0]) !== address || op.chain[0][0] !== address || op.chain[0][1] !== place.tab) return false;
-  if (visits.slice(at - place.beneath.split(",").length, at).some(([, url]) => url === visits[at][1])) return false;
+  if (address === visits[at][1].split("#", 1)[0]) return false;
   // No entry ahead, which only a push drops: this page's, or one the browser lists (a reload left it)
   const index = memory ? null : globalThis.navigation?.currentEntry?.index ?? null;
   const listed = index === null ? null : globalThis.navigation.entries();
@@ -58,19 +68,24 @@ const pathOf = (url) => url.split(/[?#]/)[0];
 /** Whether `next` holds another page than an entry at `url`. */
 const anotherPage = (url, next) => pathOf(url) !== pathOf(next);
 
+/** Whether `record`, at `url` now, shows a page not yet displayed in that entry: replaced while covered (`unshown`) or
+ * replaced at another path with the navigation back (`replace(back(r), u)`). */
+export const firstDisplay = (record, url) => !!record && (!!record.unshown || anotherPage(record.url, url));
+
 /** Entry `at`, at `url`, is written again at `next`: one at another path is a new page, which goes back to no place
- * of the old one's. */
+ * of the old one's. Returns whether the path changed. */
 export function restamped(places, at, url, next) {
-  if (anotherPage(url, next)) places?.renewed(at, at);
+  if (!anotherPage(url, next)) return false;
+  places?.renewed(at, at);
+  return true;
 }
 
-/** The history has come back to entry `j`, `record` as this document wrote it, now at `url`, by a Back or Forward whose
- * tree update has run (`now`) or by the app's own `back`, whose echo comes later: the page goes back to its place there,
- * or, where `url` holds another page than the entry did, as a navigation that replaced it with the Back
- * (`replace(back(r), u)`), stays where its app has put it. An entry this document has not written, such as one a reload
- * left ahead of it, is the browser's to place. */
-export function landed(places, record, j, url, now) {
-  if (!record) return places?.arrived(j);
-  if (anotherPage(record.url, url)) places?.replaced(j, now);
+/** The history has come back to entry `j`, `record` as this document wrote it, now at `url` on visit `id`, by a Back
+ * or Forward whose tree update has run (`now`) or by the app's own `back`, whose echo comes later: the page goes back
+ * to its place there, or, where `url` holds another page than the entry did, as a navigation that replaced it with the
+ * Back (`replace(back(r), u)`) or while it was covered (`push(replace(r, u), ...)`), stays where its app has put it.
+ * An entry this document has not written, such as one a reload left ahead of it, is the browser's to place. */
+export function landed(places, record, j, url, now, id) {
+  if (firstDisplay(record, url)) places?.replaced(j, now, id);
   else places?.arrived(j);
 }

@@ -277,6 +277,17 @@ fn a_template_literal_ends_on_its_own_line() {
 }
 
 #[test]
+fn a_template_expression_takes_no_line_comment() {
+    // `//` starts a comment only outside a string or template, so in a
+    // `${…}` it is refused, not read as a comment that drops `2`.
+    let error = parse("component A\n  state n = 4\n  view\n    text `${n // 2}`\n").unwrap_err();
+    assert_eq!(error.id, "syntax-template-expr", "{error}");
+    assert_eq!((error.span.line, error.span.col), (4, 15), "{error}");
+    // In a string in the expression, `//` is text.
+    parse("component A\n  state n = 4\n  view\n    text `${n / 2}${\"//\"}`\n").unwrap();
+}
+
+#[test]
 fn if_when_and_their_explicit_else_need_non_empty_blocks() {
     let cases = [
         (
@@ -312,6 +323,13 @@ fn rejections_carry_stable_ids_and_spans() {
             "component A\n  state x = 1\n\tview\n",
             "syntax-tab-indent",
             3,
+        ),
+        // Indentation is spaces: a no-break space is not one, there as
+        // between tokens.
+        (
+            "component A\n\u{a0}\u{a0}view\n",
+            "syntax-unexpected-char",
+            2,
         ),
         (
             "component A\n  state x = \"open\n",
@@ -389,6 +407,9 @@ fn rejections_carry_stable_ids_and_spans() {
         assert_eq!(err.id, id, "{src:?} → {err}");
         assert_eq!(err.span.line, line, "{src:?} → {err}");
     }
+    // A no-break space is named by its code point, not shown as the space it looks like.
+    let err = parse("component A\n\u{a0}\u{a0}view\n").unwrap_err();
+    assert!(err.message.starts_with("unexpected U+00A0"), "{err}");
 }
 
 #[test]
@@ -1214,4 +1235,85 @@ fn statement_value_match_allows_empty_case_arms_while_else_and_view_match_do_not
         assert_eq!(error.id, id, "{src:?}: {error}");
         assert_eq!(error.span.line, line, "{src:?}: {error}");
     }
+}
+
+#[test]
+fn drag_during_admits_expect_layout_and_held_stationary_legs() {
+    let accepted = [
+        concat!(
+            "test \"pressed face moves and returns\"\n",
+            "  tap \"row\" drag 0 0 press 300 hold 300 during \"expect layout \\\"row\\\" top >= layout \\\"row-at\\\" top + 2\"\n",
+            "  expect layout \"row\" top == layout \"row-at\" top\n",
+        ),
+        concat!(
+            "test \"moving and multi-leg checkpoints\"\n",
+            "  tap \"row\" drag 0 -40 mouse hold 300 during \"expect layout \\\"row\\\" top <= 100\" then 0 0 hold 200 during \"expect state n >= 1\" \"expect layout \\\"label\\\" left == layout \\\"label-at\\\" left\"\n",
+        ),
+    ];
+    for src in accepted {
+        parse(src).unwrap_or_else(|e| panic!("{src:?}: {e}"));
+    }
+
+    let refused = [
+        (
+            "test \"baseline both\"\n  tap \"row\" drag 0 0 press 300 hold 300 during \"expect layout \\\"label\\\" baseline == layout \\\"label-at\\\" baseline\"\n",
+            "`during` does not admit `expect layout` `baseline`: baseline comparisons are refused at a drag waypoint",
+        ),
+        (
+            "test \"baseline lhs\"\n  tap \"row\" drag 0 0 press 300 hold 300 during \"expect layout \\\"label\\\" baseline >= 10\"\n",
+            "`during` does not admit `expect layout` `baseline`: baseline comparisons are refused at a drag waypoint",
+        ),
+        (
+            "test \"baseline rhs\"\n  tap \"row\" drag 0 -40 during \"expect layout \\\"label\\\" bottom >= layout \\\"label-at\\\" baseline\"\n",
+            "`during` does not admit `expect layout` `baseline`: baseline comparisons are refused at a drag waypoint",
+        ),
+        (
+            "test \"unheld still\"\n  tap \"row\" drag 0 0 during \"expect state n >= 1\"\n",
+            "`during \"expect …\"` requires a leg that moves (non-zero dx or dy); stationary legs are refused",
+        ),
+        (
+            "test \"zero hold still\"\n  tap \"row\" drag 0 0 hold 0 during \"expect layout \\\"row\\\" top >= 0\"\n",
+            "`during \"expect …\"` requires a leg that moves (non-zero dx or dy); stationary legs are refused",
+        ),
+        (
+            "test \"zero hold leg 2\"\n  tap \"row\" drag 0 -40 then 0 0 hold 0 during \"expect layout \\\"row\\\" top >= 0\"\n",
+            "`during \"expect …\"` on leg 2 requires a leg that moves (non-zero dx or dy); stationary legs are refused",
+        ),
+        (
+            "test \"still refused expect\"\n  tap \"row\" drag 0 -40 during \"expect focused \\\"row\\\"\"\n",
+            "`during` does not admit `expect focused`: only single-reply `expect state`, `expect tree` and `expect text` run at a drag waypoint",
+        ),
+        (
+            "test \"still refused non-read\"\n  tap \"row\" drag 0 -40 during \"tap row\"\n",
+            "`during` \"tap row\" is not a read, the clock, or an expectation (`tree`, `layout`, `state`, `logs`, `screenshot`, `clock`, `expect state`, `expect tree`, `expect text`)",
+        ),
+    ];
+    for (src, exact_msg) in refused {
+        let err = parse(src).expect_err(src);
+        assert_eq!(err.id, "syntax-expected-step", "{src:?}: {err}");
+        assert_eq!(err.message, exact_msg, "{src:?}");
+    }
+
+    // 64 distinct `expect layout` targets across two legs compile; 65 are refused.
+    let mut leg1 = String::new();
+    for i in 0..32 {
+        leg1.push_str(&format!(
+            " \"expect layout \\\"t{}\\\" top == layout \\\"t{}\\\" top\"",
+            i * 2,
+            i * 2 + 1
+        ));
+    }
+    let at_cap = format!(
+        "test \"at 64\"\n  tap \"t0\" drag 0 0 hold 100 during{leg1} then 0 0 hold 100 during \"expect layout \\\"t0\\\" top == 0\"\n"
+    );
+    parse(&at_cap).unwrap_or_else(|e| panic!("{e}"));
+    let over_cap = format!(
+        "test \"over 64\"\n  tap \"t0\" drag 0 0 hold 100 during{leg1} then 0 0 hold 100 during \"expect layout \\\"t64\\\" top == 0\"\n"
+    );
+    let err = parse(&over_cap).expect_err("65 distinct layout targets must be refused");
+    assert_eq!(err.id, "syntax-expected-step");
+    assert_eq!(
+        err.message,
+        "a drag takes at most 64 distinct `expect layout` targets"
+    );
 }

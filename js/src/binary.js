@@ -29,26 +29,23 @@
     });
   }
   var BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  var encodeBase64 = Uint8Array.prototype.toBase64;
   function toBase64(bytes) {
-    var out = [],
-      n = bytes.length,
-      i = 0,
-      v;
-    for (; i + 2 < n; i += 3) {
-      v = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
-      out.push(BASE64[(v >> 18) & 63] + BASE64[(v >> 12) & 63] + BASE64[(v >> 6) & 63] + BASE64[v & 63]);
-    }
-    if (i < n) {
-      v = (bytes[i] << 16) | (i + 1 < n ? bytes[i + 1] << 8 : 0);
-      out.push(BASE64[(v >> 18) & 63] + BASE64[(v >> 12) & 63] + (i + 1 < n ? BASE64[(v >> 6) & 63] : "=") + "=");
+    if (encodeBase64) return encodeBase64.call(bytes);
+    var out = [], n = bytes.length;
+    for (var i = 0; i < n; i += 3) {
+      var v = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+      out.push(BASE64[v >> 18] + BASE64[(v >> 12) & 63] +
+        (i + 1 < n ? BASE64[(v >> 6) & 63] : "=") + (i + 2 < n ? BASE64[v & 63] : "="));
     }
     return out.join("");
   }
   // Native fetches copy the extracted body into the request while
   // admitting its metadata. The web's string door carries base64.
-  function sendRequest(host, ticket, wire, bytes) {
+  // `blob`: a page Blob body, which the page reads (js/src/fetch.js `pageBlob`).
+  function sendRequest(host, ticket, wire, bytes, blob) {
     if (door && bytes) door(11, ticket + " " + wire, slot(viewSlots[0], bytes));
-    else return host(1, String(ticket), wire);
+    else return host(1, String(ticket), wire, blob);
   }
   // A string's UTF-8 bytes as TextEncoder makes them: a pair is 4, a lone
   // surrogate its replacement character's 3.
@@ -266,20 +263,27 @@
     if (utf8Length(path) > 4096) return name + ": a path is at most 4096 bytes";
     if (/(^|\/)\.\.?(\/|$)|\0/.test(path.slice(5))) return name + ": an app:/ path has no . or .. segment";
   }
-  function fileRefusal(init, method, url, raw) {
-    var from = init ? init.exactBodyFrom : undefined,
-      to = init ? init.exactBodyTo : undefined,
-      why;
+  // What `exactBodyFrom` names: its path and, of `{path, start, end}`, the range as the wire carries it (`end` null
+  // for the file's end). Each field is read once, so the wire carries the values checked here.
+  function bodyFile(from) {
+    if (from === null || typeof from !== "object") return { path: from };
+    var path = from.path, start = from.start, end = from.end;
+    if (!Number.isSafeInteger(start) || start < 0 || (end !== undefined && (!Number.isSafeInteger(end) || end < start)))
+      throw new TypeError("exactBodyFrom {path, start, end}: start and end are integers, 0 <= start <= end <= 9007199254740991");
+    return { path: path === undefined ? null : path, range: [start, end === undefined ? null : end] };
+  }
+  function fileRefusal(from, to, stream, method, url, raw) {
+    var why;
     if (from !== undefined) {
       if ((why = filePath("exactBodyFrom", from))) return why;
       if (method === "GET" || method === "HEAD") return "fetch: a " + method + " request cannot have a body";
       if (raw != null) return "fetch: a request has one body: body or exactBodyFrom";
-      if (init.exactStream !== undefined && /^wss?:/i.test(String(url)))
+      if (stream !== undefined && /^wss?:/i.test(String(url)))
         return "exactBodyFrom: a WebSocket sends no body";
     }
     if (to !== undefined) {
       if ((why = filePath("exactBodyTo", to))) return why;
-      if (init.exactStream !== undefined) return "exactBodyTo: a stream's body is its messages, not a file";
+      if (stream !== undefined) return "exactBodyTo: a stream's body is its messages, not a file";
       if (method === "HEAD") return "exactBodyTo: a HEAD reply has no body to write";
     }
   }
@@ -977,8 +981,9 @@
     var Headers = global.Headers,
       eachHeader = Headers && Headers.prototype.forEach,
       appendHeader = Headers && Headers.prototype.append;
-    var states = new WeakMap();
+    var states = new WeakMap(), collectors = new WeakMap();
     var streamRead = StreamBody && StreamBody.prototype.arrayBuffer,
+      streamText = StreamBody && StreamBody.prototype.text,
       streamClone = StreamBody && StreamBody.prototype.clone;
     var streamUsed = StreamBody && Object.getOwnPropertyDescriptor(StreamBody.prototype, "bodyUsed").get;
     var streamBody = StreamBody && Object.getOwnPropertyDescriptor(StreamBody.prototype, "body").get;
@@ -1232,16 +1237,22 @@
     // Fetch consumes one, a body is marked read now and read in a later turn, and none is read now, so its promise is
     // settled already, rejected if `read` throws.
     var none = new Uint8Array(0);
-    function consumed(response, read) {
+    function consumed(response, read, asText) {
       var body;
       try {
         var s = state(response);
         if (s.body === null) return Promise.resolve(read(none));
         if (unusable(s)) throw new TypeError("the body is locked or was read already");
-        if (isStreamBody(s.body))
+        if (isStreamBody(s.body)) {
+          var collect = collectors.get(slot(streamBody, s.body));
+          if (collect) {
+            collect();
+            if (asText) return reflectApply(streamText, s.body, []).then(function (text) { return read({ text: text }); });
+          }
           return reflectApply(streamRead, s.body, []).then(function (bytes) {
             return read(new Uint8Array(bytes));
           });
+        }
         s.used = true;
         body = s.body;
         // Release the body payload once claimed so large response strings/buffers
@@ -1299,13 +1310,13 @@
       return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
     }
     Response.prototype.text = function () {
-      return consumed(this, decoded);
+      return consumed(this, decoded, true);
     };
     // Parsed as the body is read, as Fetch's "package data" does, not in a turn after
     Response.prototype.json = function () {
       return consumed(this, function (body) {
         return JSON.parse(decoded(body));
-      });
+      }, true);
     };
     Response.prototype.clone = function () {
       var s = state(this);
@@ -1354,17 +1365,19 @@
       return r.bodySize === undefined ? text : { bytes: new Bytes(bytesFromHost(r.bodySize)), text: undefined };
     }
     // Fetch has a null body for HEAD, 204, 205 and 304 (RFC 9110 §§9.3.2, 15.3.5, 15.3.6 and 15.4.5).
-    function reply(r, to, head, text) {
+    function reply(r, to, head, text, readable) {
       var written = to === undefined ? undefined : bodyWritten(r),
         empty = head || r.status === 204 || r.status === 205 || r.status === 304,
         keepCookies = !isNativeHost || isNativeHost();
+      // Only an untouched host stream can batch: a sibling of a tee may be waiting for one byte.
+      if (readable) collectors.set(readable.stream, readable.collect);
       return made({
         status: r.status,
         statusText: "",
         headers: headersOf(r.headers, "immutable", keepCookies),
         guard: "immutable",
         used: false,
-        body: empty ? null : hostBody(r, text),
+        body: empty ? null : readable ? new StreamBody(readable.stream) : hostBody(r, text),
         exactBodyTo: written === undefined ? null : { path: to, bytes: written },
       });
     }
@@ -1397,8 +1410,10 @@
     keptReply: keptReply,
     replyStringLimit: REPLY_STRING_LIMIT,
     responses: responses,
+    bytesFromHost: bytesFromHost,
     copyBytes: copyBytes,
     fileRefusal: fileRefusal,
+    bodyFile: bodyFile,
     cacheMode: cacheMode,
     prefetch: function (init, read) {
       var value = init ? init.exactPrefetch : undefined;

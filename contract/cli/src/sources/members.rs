@@ -3,7 +3,7 @@
 //! component bound, and spliced into the component at its line.
 
 use super::{name_error, Loader};
-use crate::resolve::resolve;
+use crate::resolve::resolve_with;
 use crate::{CompileError, RelatedLocation};
 use contract_syntax::members::{declared, splice};
 use contract_syntax::{File, Span};
@@ -74,10 +74,10 @@ impl Loader<'_> {
             return Err(vec![name_error("contract-use-path", message, span)]);
         }
         let consulted = &mut self.sources.consulted;
-        let resolved =
-            resolve(&written, dir, from, self.app_root, consulted).map_err(|(id, message)| {
-                vec![name_error(id, format!("{described}: {message}"), span)]
-            })?;
+        let real = self.root.real.as_deref();
+        let resolved = resolve_with(&written, dir, from, self.app_root, real, consulted).map_err(
+            |(id, message)| vec![name_error(id, format!("{described}: {message}"), span)],
+        )?;
         let unit = self.load_resolved(resolved, &described, span)?;
         let part = Part {
             component,
@@ -250,31 +250,6 @@ impl Loader<'_> {
             }
         }
         listed
-    }
-
-    /// Each file's local bindings outside its members block, and those in
-    /// its block, which join the listing file's once pasted in. Neither counts
-    /// the names `prepare_members` copied across from the component's other
-    /// files: each is bound where it is declared.
-    pub(super) fn bindings_by_file(&self) -> (Vec<HashSet<String>>, Vec<HashSet<String>>) {
-        let unshared = |c: &mut contract_syntax::Component| {
-            c.members.props.clear();
-            c.members.outer.clear();
-        };
-        let mut own = Vec::new();
-        let mut blocks = Vec::new();
-        for unit in &self.units {
-            let mut file = unit.file.clone();
-            let mut block = File {
-                members: file.members.take(),
-                ..File::default()
-            };
-            file.components.iter_mut().for_each(unshared);
-            block.members.iter_mut().for_each(unshared);
-            own.push(contract_syntax::scope::bindings(&mut file));
-            blocks.push(contract_syntax::scope::bindings(&mut block));
-        }
-        (own, blocks)
     }
 
     /// Splice every members block, scoped, into its component at its line

@@ -37,7 +37,9 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// The reader's field `id` took the focus, or lost it.
     pub fn field_focused(&mut self, id: u32, generation: u32, focused: bool) {
         let now = self.now();
-        self.p.reader_field_focused(id, generation, focused, now);
+        self.p.person(now, |p| {
+            p.reader_field_focused(id, generation, focused, now)
+        });
         self.force = true;
     }
 
@@ -48,18 +50,29 @@ impl<D: DataSource + Default> CanvasHost<D> {
     }
 
     /// The reader's field `id` holds `value` after its edit `seq`, its
-    /// selection at `start` to `end`.
-    pub fn field_edited(&mut self, id: u32, edit: (u32, u32), value: &str, selection: (u32, u32)) {
+    /// selection at `start` to `end`, composing after it or not.
+    pub fn field_edited(
+        &mut self,
+        id: u32,
+        edit: (u32, u32),
+        value: &str,
+        selection: (u32, u32),
+        composing: bool,
+    ) {
         let now = self.now();
-        self.p.reader_field_edited(id, edit, value, selection, now);
+        self.p.person(now, |p| {
+            p.reader_field_edited(id, edit, value, selection, composing, now)
+        });
         self.force = true;
     }
 
     /// The reader's field `id` began to compose, holding `value`, or its
     /// composition ended.
     pub fn field_composing(&mut self, id: u32, generation: u32, composing: bool, value: &str) {
-        self.p
-            .reader_field_composing(id, generation, composing, value);
+        let now = self.now();
+        self.p.person(now, |p| {
+            p.reader_field_composing(id, generation, composing, value, now)
+        });
         self.force = true;
     }
 
@@ -78,23 +91,27 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// The reader's field `id` moved its selection.
     pub fn field_selected(&mut self, id: u32, generation: u32, selection: (u32, u32)) {
         let now = self.now();
-        self.p.reader_field_selected(id, generation, selection, now);
+        self.p.person(now, |p| {
+            p.reader_field_selected(id, generation, selection, now)
+        });
     }
 
     /// The reader's field `id` had its action key, Enter or Tab pressed
     /// ([`crate::presenter::field_action`]).
     pub fn field_action(&mut self, id: u32, generation: u32, action: i32) {
         let now = self.now();
-        self.p.reader_field_action(id, generation, action, now);
+        self.p
+            .person(now, |p| p.reader_field_action(id, generation, action, now));
         self.force = true;
     }
 }
 
-/// The reader's `Fields.measure`, found once.
+/// The reader's `Fields.measure` and `Fields.rangeFrame`, found once.
 struct Reader {
     vm: *mut JavaVM,
     class: jclass,
     measure: jmethodID,
+    range_frame: Option<jmethodID>,
 }
 // SAFETY: a JavaVM pointer, a global reference and a method id are the
 // process's, valid on every thread.
@@ -168,6 +185,8 @@ const MEASURE: (&std::ffi::CStr, &std::ffi::CStr) = (
     c"measure",
     c"(FIIFFLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;F)J",
 );
+/// `Fields.rangeFrame(id, generation, start, end, out)`.
+const RANGE_FRAME: (&std::ffi::CStr, &std::ffi::CStr) = (c"rangeFrame", c"(IIII[F)Z");
 
 /// The reader boots the host (`Native.start`, `Native.startAsync`): its
 /// field measurer is found by the class loader of the call, and from now on
@@ -208,7 +227,24 @@ pub unsafe fn attach(env: *mut JNIEnv, scale: f32) {
             clear();
             return None;
         }
-        Some(Reader { vm, class, measure })
+        let rf = ((**env).GetStaticMethodID.expect("jni"))(
+            env,
+            class,
+            RANGE_FRAME.0.as_ptr(),
+            RANGE_FRAME.1.as_ptr(),
+        );
+        let range_frame = if rf.is_null() {
+            clear();
+            None
+        } else {
+            Some(rf)
+        };
+        Some(Reader {
+            vm,
+            class,
+            measure,
+            range_frame,
+        })
     });
     if found.is_some() {
         crate::fields::host(&Bridge, scale);
@@ -220,6 +256,23 @@ pub unsafe fn attach(env: *mut JNIEnv, scale: f32) {
 /// # Safety
 /// `env` is the JNI call's.
 pub unsafe fn java(env: *mut JNIEnv, s: &str) -> jstring {
+    // Every UTF-8 byte encodes to at most one UTF-16 code unit.
+    if s.len() <= 128 {
+        let mut units = [0u16; 128];
+        let mut len = 0;
+        if s.is_ascii() {
+            for &b in s.as_bytes() {
+                units[len] = u16::from(b);
+                len += 1;
+            }
+        } else {
+            for u in s.encode_utf16() {
+                units[len] = u;
+                len += 1;
+            }
+        }
+        return ((**env).NewString.expect("jni"))(env, units.as_ptr(), len as i32);
+    }
     let units: Vec<u16> = s.encode_utf16().collect();
     ((**env).NewString.expect("jni"))(env, units.as_ptr(), units.len() as i32)
 }
@@ -235,7 +288,16 @@ pub unsafe fn text(env: *mut JNIEnv, s: jstring) -> String {
         return String::new();
     }
     let n = ((**env).GetStringLength.expect("jni"))(env, s).max(0);
-    let mut units = vec![0u16; n as usize];
+    if n == 0 {
+        return String::new();
+    }
+    let len = n as usize;
+    if len <= 128 {
+        let mut units = [0u16; 128];
+        ((**env).GetStringRegion.expect("jni"))(env, s, 0, n, units.as_mut_ptr());
+        return String::from_utf16_lossy(&units[..len]);
+    }
+    let mut units = vec![0u16; len];
     ((**env).GetStringRegion.expect("jni"))(env, s, 0, n, units.as_mut_ptr());
     String::from_utf16_lossy(&units)
 }
@@ -298,6 +360,62 @@ impl Bridge {
         // Three counts of pixels, 21 bits each: width, height, baseline.
         let part = |shift: u32| ((packed >> shift) & 0x1f_ffff) as f32;
         (!threw && packed >= 0).then(|| [part(0), part(21), part(42)])
+    }
+
+    /// Ask the reader for hosted field `id`'s range rectangle in physical pixels.
+    unsafe fn ask_range_frame(id: u32, generation: u32, start: u32, end: u32) -> Option<[f32; 4]> {
+        let reader = READER.get()?.as_ref()?;
+        let method = reader.range_frame?;
+        let vm = reader.vm;
+        let mut env: *mut JNIEnv = std::ptr::null_mut();
+        let out_ptr = (&mut env as *mut *mut JNIEnv).cast::<*mut c_void>();
+        let mut attached = false;
+        if ((**vm).GetEnv.expect("jni"))(vm, out_ptr, JNI_VERSION_1_6) != JNI_OK {
+            if ((**vm).AttachCurrentThread.expect("jni"))(vm, out_ptr, std::ptr::null_mut())
+                != JNI_OK
+            {
+                return None;
+            }
+            attached = true;
+        }
+        let array = ((**env).NewFloatArray.expect("jni"))(env, 4);
+        if array.is_null() {
+            if ((**env).ExceptionCheck.expect("jni"))(env) != 0 {
+                ((**env).ExceptionClear.expect("jni"))(env);
+            }
+            if attached {
+                ((**vm).DetachCurrentThread.expect("jni"))(vm);
+            }
+            return None;
+        }
+        let args = [
+            jvalue { i: id as i32 },
+            jvalue {
+                i: generation as i32,
+            },
+            jvalue { i: start as i32 },
+            jvalue { i: end as i32 },
+            jvalue { l: array },
+        ];
+        let ok = ((**env).CallStaticBooleanMethodA.expect("jni"))(
+            env,
+            reader.class,
+            method,
+            args.as_ptr(),
+        ) != 0;
+        let threw = ((**env).ExceptionCheck.expect("jni"))(env) != 0;
+        let mut rect = [0.0f32; 4];
+        if threw {
+            ((**env).ExceptionDescribe.expect("jni"))(env);
+            ((**env).ExceptionClear.expect("jni"))(env);
+        } else if ok {
+            ((**env).GetFloatArrayRegion.expect("jni"))(env, array, 0, 4, rect.as_mut_ptr());
+        }
+        ((**env).DeleteLocalRef.expect("jni"))(env, array);
+        if attached {
+            ((**vm).DetachCurrentThread.expect("jni"))(vm);
+        }
+        (!threw && ok).then_some(rect)
     }
 }
 
@@ -374,6 +492,11 @@ impl FieldMetrics for Bridge {
             bucket.push((key, answer));
         }
         answer
+    }
+
+    fn range_frame(&self, id: u32, generation: u32, start: u32, end: u32) -> Option<[f32; 4]> {
+        // SAFETY: `READER` was initialized by `attach` with valid JNI refs.
+        unsafe { Self::ask_range_frame(id, generation, start, end) }
     }
 }
 

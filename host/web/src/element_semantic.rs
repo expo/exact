@@ -25,6 +25,16 @@ pub fn tab_stop(tag: &str, first_root: bool, hears: &[EventKind]) -> bool {
     })
 }
 
+/// An image's `decoding` attribute (LLP 1145 D6): the keyword the author wrote, and `async`
+/// when none is written or the word is not one HTML defines.
+pub fn image_decoding(written: Option<&str>) -> &'static str {
+    match written {
+        Some("sync") => "sync",
+        Some("auto") => "auto",
+        _ => "async",
+    }
+}
+
 /// The layout row whose presentation belongs to the HTML element. An option
 /// remains visible in its native menu (LLP 1069.001 D2). A modal dialog's
 /// position that only lowering implied (LLP 1074 T1) is the browser's, and
@@ -99,13 +109,34 @@ pub(super) fn popover_insets(
     out: &mut exact_kernel::SortedMap<String, String>,
     node: &NodeFacts<'_>,
 ) {
+    if exact_kernel::position_try::anchor::uses_anchor(node.style) {
+        out.insert("data-exact-anchor-inset".into(), String::new());
+        return;
+    }
     if node.props.str(PropId::Popover).is_none() {
         return;
     }
+    let logical_inset = node
+        .style
+        .inline_relative(exact_kernel::style::sides::Pair::Inset);
     let sides = [
-        (StyleId::Left, "left"),
+        (
+            StyleId::Left,
+            if logical_inset {
+                "inset-inline-start"
+            } else {
+                "left"
+            },
+        ),
         (StyleId::Top, "top"),
-        (StyleId::Right, "right"),
+        (
+            StyleId::Right,
+            if logical_inset {
+                "inset-inline-end"
+            } else {
+                "right"
+            },
+        ),
         (StyleId::Bottom, "bottom"),
     ];
     let said: Vec<&str> = sides
@@ -160,6 +191,9 @@ pub(super) fn not_block(tag: &str) -> bool {
 pub fn attributes_by_data(node_type: NodeType) -> Vec<&'static str> {
     let mut names = vec![
         "allow",
+        "data-exact-anchor-inset",
+        "data-exact-fixed",
+        "data-exact-hidden",
         "data-exact-inset",
         "data-exact-list",
         "data-exact-said",
@@ -189,6 +223,7 @@ pub fn attributes_by_data(node_type: NodeType) -> Vec<&'static str> {
         NodeType::Image => &[
             "alt",
             "crossorigin",
+            "decoding",
             "data-exact-tinted",
             "data-symbol-evenodd",
             "data-symbol-file",
@@ -204,4 +239,66 @@ pub fn attributes_by_data(node_type: NodeType) -> Vec<&'static str> {
         _ => &[],
     });
     names
+}
+
+/// Whether an empty string on `prop` (on `node_type`) means the attribute is
+/// absent on the web rather than written as `name=""`.
+///
+/// The rule is the kernel's (`PropId::omits_empty`), which the runner's bridge
+/// also applies to bound values: every `Str` `aria-*` attribute omits `""`
+/// except `aria-invalid` (which omits or clears through `option<bool>` `none`
+/// via `PropId::admits_option_bool`, alongside bool ARIA) and a decorative
+/// image's `alt=""` (`AccessibilityLabel` on `NodeType::Image`, HTML
+/// §4.8.4.4.4). `Bool`/`Int` ARIA, `role` and `writingsuggestions` (§6.10.2,
+/// whose `""` overrides an ancestor's `false`) stay written.
+///
+/// WAI-ARIA 1.2 §6.6 treats `""` as undefined/false (`aria-current`,
+/// `aria-activedescendant`, `aria-keyshortcuts`, `aria-valuenow` where Chromium
+/// exposes `""` as `0`, and empty ID references `aria-controls` and
+/// `aria-labelledby`). HTML §6.10.1 (`spellcheck`) and §6.9.2 (`autocorrect`)
+/// map `""` to true/on; §6.8.1 (`inputmode`), §6.8.2 (`enterkeyhint`) and §6.9
+/// (`autocapitalize`) map `""` to their default states.
+pub fn omits_empty(prop: PropId, node_type: NodeType) -> bool {
+    let omit = prop.omits_empty(node_type);
+    debug_assert!(!omit || prop.kind() == exact_kernel::PropKind::Str);
+    omit
+}
+
+/// `None` when `(prop, node_type, value)` is omitted on mount/SSR and removed on update.
+pub fn attr_value(prop: PropId, node_type: NodeType, value: &str) -> Option<&str> {
+    let empty = value.is_empty()
+        || (prop == PropId::AccessibilityRoleDescription && value.trim().is_empty());
+    (!(empty && omits_empty(prop, node_type))).then_some(value)
+}
+
+pub(super) fn datetime_text(n: f64) -> Option<String> {
+    if !exact_kernel::time::instant(n) {
+        return None;
+    }
+    let n = n.trunc();
+    let (year, month, day) = exact_num::date::civil((n / 86_400_000.0).floor() as i64);
+    let ms = n.rem_euclid(86_400_000.0) as u64;
+    Some(format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        ms / 3_600_000,
+        ms / 60_000 % 60,
+        ms / 1000 % 60,
+        ms % 1000
+    ))
+}
+
+/// A link's `rel`: the author's tokens, then each of `need` it lacks,
+/// compared ASCII case-insensitively as HTML's link types are (links.js
+/// `written` writes the same as a bound `href`, `target` or `rel` changes).
+pub(super) fn link_rel(authored: Option<&str>, need: &[&str]) -> String {
+    let mut tokens: Vec<&str> = authored
+        .unwrap_or_default()
+        .split_ascii_whitespace()
+        .collect();
+    for want in need {
+        if !tokens.iter().any(|t| t.eq_ignore_ascii_case(want)) {
+            tokens.push(want);
+        }
+    }
+    tokens.join(" ")
 }

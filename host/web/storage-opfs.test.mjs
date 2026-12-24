@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { webkit } from 'playwright-core';
-import { suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { suiteBrowser, webkitHome } from '../../scripts/agent-launch.mjs';
 import { engineTests } from '../../scripts/coverage.mjs';
 import { hostFixtureFile } from './tests/glue-fixture.mjs';
 
@@ -100,7 +100,7 @@ for (const engine of engines) tests[engine](`two tabs hand off one committed SQL
   const profile = engine === 'webkit' ? mkdtempSync(resolve(tmpdir(), 'exact-storage-')) : null;
   try {
     for (const [worker, persistent] of [['/storage-worker.js', false], ['/without-opfs.js', false], ...(profile ? [['/storage-worker.js', true]] : [])]) {
-      const context = persistent ? await webkit.launchPersistentContext(profile) : await browser.newContext();
+      const context = persistent ? await webkit.launchPersistentContext(profile, webkitHome(profile)) : await browser.newContext();
       try {
         const [first, second] = await Promise.all([tab(context, 'tabs', worker), tab(context, 'tabs', worker)]);
         const path = 'app:/data/database';
@@ -363,7 +363,7 @@ for (const engine of engines) tests[engine](`open and closed database paths are 
   try {
     for (const worker of ['/storage-worker.js', '/without-opfs.js']) {
       const context = profile && worker === '/storage-worker.js'
-        ? await webkit.launchPersistentContext(profile) : await browser.newContext();
+        ? await webkit.launchPersistentContext(profile, webkitHome(profile)) : await browser.newContext();
       try {
         const [writer, reader] = await Promise.all([tab(context, 'files', worker), tab(context, 'files', worker)]);
         await reader.evaluate(async grants => {
@@ -526,7 +526,9 @@ tests.chromium('copy publishes before a competing SQL update and a rejected stat
     }, from);
     await reader.evaluate(async ({ grants, to }) => {
       globalThis.fs = (await import('/storage-fs.js')).createFileSystem('order', grants);
-      await fs.writeFile(to, new Uint8Array([0]));
+      const data = new Uint8Array([1, 0, 1]), write = fs.writeFile(to, data.subarray(1, 2));
+      data.fill(2);
+      await write;
     }, { grants: fileGrants, to });
     await parkSnapshot(reader);
     const copy = reader.evaluate(([from, to]) => fs.copyFile(from, to), [from, to]);

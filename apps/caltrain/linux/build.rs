@@ -2,9 +2,9 @@
 //! the library carries its plan and the app links exactly one archive.
 
 use contract::DataSource;
+extern crate exact_update_trust_gate as _;
 
 fn main() {
-    contract::rerun_if_changed(std::path::Path::new("../app.contract"));
     println!("cargo:rerun-if-changed=build.rs");
     let plan = match contract::compile_path(std::path::Path::new("../app.contract")) {
         Ok(p) => p,
@@ -46,8 +46,9 @@ fn main() {
         "exact_linux_update"
     };
     // The app's hatches, when it has `modules/linux/*.rs` (LLP 1075.003.000.001 §5).
-    let (hatches, run) = contract::native::rust_hatch_entry(&app_dir, &manifest, &target)
-        .unwrap_or_else(|e| panic!("hatches: {e}"));
+    let (hatches, run) =
+        contract::native::rust_hatch_entry(&app_dir, &manifest, &target, host, &compat.inputs)
+            .unwrap_or_else(|e| panic!("hatches: {e}"));
     std::fs::write(
         out_dir.join("entry.rs"),
         contract::linux_entry(
@@ -56,7 +57,7 @@ fn main() {
             &compat.inputs,
             host,
             &hatches,
-            run,
+            &run,
         )
         .unwrap_or_else(|e| panic!("entry: {e}")),
     )

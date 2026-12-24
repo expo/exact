@@ -291,7 +291,7 @@ public final class ExactPackageContext {
     public let tracks: ExactTracks
     /// The process's audio session, which the host owns (D7, D10 item 5).
     public let audioSession: ExactAudioSession
-    private let fileFn: (String) -> URL?, directoryFn: (String) -> URL?
+    private let fileFn: (String) -> URL?, directoryFn: (String) -> URL?, assetFn: (String) -> URL?
     private let replaceDirectoryFn: (String) -> FileHandle?
     /// Under the agent, unless the drive bound the implementation as in
     /// production (`--bind`): an implementation that is its own substitute
@@ -330,6 +330,8 @@ public final class ExactPackageContext {
     /// `origin`: the one `cancel(_:)` names when the call is let go (LLP
     /// 1133.016 D15 item 2). Nil for a read.
     public var request: Int?
+    /// The current read or release's number. Event producers capture it at installation.
+    public var registration: UInt64?
     /// Whether the app is in the foreground, as the runner's admission reads
     /// it; the host sets it before `foreground(_:)` is told each change.
     public var foreground = true
@@ -343,7 +345,7 @@ public final class ExactPackageContext {
     private let orientationFn: () -> Double
     private let viewFn: () -> ExactPackagePlatformView?
     private let invokeFn: (String, String, [String: Any], @escaping ([String: Any]) -> Void) -> Void
-    private let emitFn: (String, [Any]) -> Void
+    private let emitFn: (String, [Any], UInt64?) -> Void
     private let stateFn: ([String: Any]) -> Void
     private let activationFn: (String, [Any], String?) -> [AnyHashable: Any]
     private let wakeFn: (String, [Any], String, @escaping (String) -> Void) -> Void
@@ -385,12 +387,13 @@ public final class ExactPackageContext {
                 tracks: ExactTracks = ExactTracks(), file: @escaping (String) -> URL? = { _ in nil },
                 directory: @escaping (String) -> URL? = { _ in nil },
                 replaceDirectory: @escaping (String) -> FileHandle? = { _ in nil },
+                asset: @escaping (String) -> URL? = { _ in nil },
                 audioSession: ExactAudioSession = ExactAudioSession { _, _, _, _ in nil },
                 picture: @escaping (UInt32, String) -> Void = { _, _ in },
                 surfaces: ExactSurfaces = ExactSurfaces { _ in nil }, orientation: @escaping () -> Double = { 0 },
                 view: @escaping () -> ExactPackagePlatformView? = { nil },
                 invoke: @escaping (String, String, [String: Any], @escaping ([String: Any]) -> Void) -> Void = { _, _, _, reply in reply(["error": "NotSupportedError"]) },
-                emit: @escaping (String, [Any]) -> Void = { _, _ in },
+                emit: @escaping (String, [Any], UInt64?) -> Void = { _, _, _ in },
                 activation: @escaping (String, [Any], String?) -> [AnyHashable: Any] = { _, _, _ in [:] },
                 wake: @escaping (String, [Any], String, @escaping (String) -> Void) -> Void = { _, _, _, _ in },
                 wakes: ExactWakes = ExactWakes { _, _ in },
@@ -412,7 +415,7 @@ public final class ExactPackageContext {
         let scratch = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
         self.data = data ?? scratch; self.cache = cache ?? scratch; self.temporary = temporary ?? scratch
         changedFn = changed; logFn = log; nowFn = now
-        self.tracks = tracks; fileFn = file; directoryFn = directory; replaceDirectoryFn = replaceDirectory
+        self.tracks = tracks; fileFn = file; directoryFn = directory; replaceDirectoryFn = replaceDirectory; assetFn = asset
         self.audioSession = audioSession; pictureFn = picture
         self.surfaces = surfaces; orientationFn = orientation; viewFn = view; invokeFn = invoke
         emitFn = emit; activationFn = activation; wakeFn = wake; self.wakes = wakes; self.transfers = transfers
@@ -451,7 +454,7 @@ public final class ExactPackageContext {
 
     /// Raise the interface's event `name` with `args` (LLP 1133.004 D6):
     /// delivered in order, once, with the device's origin. Any thread.
-    public func emit(_ name: String, _ args: [Any]) { emitFn(name, args) }
+    public func emit(_ name: String, _ args: [Any], registration: UInt64? = nil) { emitFn(name, args, registration) }
 
     /// The `userInfo` entry for a notification the implementation posts
     /// whose opening raises event `name` with `args`, or opens `navigate`
@@ -524,6 +527,9 @@ public final class ExactPackageContext {
     public func replaceDirectory(_ path: String) -> ExactPackageDirectory? {
         replaceDirectoryFn(path).map(ExactPackageDirectory.init)
     }
+
+    /// A readable file URL for an app asset under `assets/` in the running generation (LLP 1067.001 D1, D5).
+    public func asset(_ path: String) -> URL? { assetFn(path) }
 
     /// Under the agent, what the implementation discloses of its own objects
     /// for `state.extensions` (LLP 1133.008 D8 item 9): listed as its
@@ -1201,6 +1207,7 @@ public final class ExactTracks {
         var changed = false
         for (key, old) in bindings where old.fact != next[key.tag]?[key.id]?[key.prop] {
             old.cause.revoke()
+            slots[key]?.presentation?.show(nil)
             bindings[key] = nil
             changed = true
         }
@@ -1260,6 +1267,7 @@ public final class ExactTracks {
         bindings.removeAll()
         for slot in slots.values { slot.retire()?.cancel() }
         slots.removeAll()
+        entries.removeAll()
     }
 
     /// The first matching presentation subscribes. Replacing it only changes where the node draws its reader.
@@ -1308,18 +1316,23 @@ public final class ExactTracks {
     }
 
     public init() {}
-    public func add(_ entry: ExactTrackEntry) { entries[entry.id] = entry }
+    public func add(_ entry: ExactTrackEntry) {
+        guard !ended else { return }
+        entries[entry.id] = entry
+    }
     public func lookup(_ id: String) -> ExactTrackEntry? { entries[id] }
     public func remove(_ id: String) { entries[id] = nil }
     public var all: [ExactTrackEntry] { Array(entries.values) }
     /// `consumer` joins track `id`, through its owner.
     public func subscribe(_ id: String, _ consumer: ExactTrackConsumer, start: Bool, origin: String = "app") throws -> ExactSubscription {
+        guard !ended else { throw ExactTrackError("NotFoundError") }
         applyBindings()
         guard let entry = entries[id], let owner = entry.owner else { throw ExactTrackError("NotFoundError") }
         return try owner.subscribe(id, consumer, start: start, cause: ExactTrackCause(origin))
     }
     /// `observer` watches track `id`, through its owner, taking no lease.
     public func observe(_ id: String, _ observer: ExactTrackConsumer) throws -> ExactSubscription {
+        guard !ended else { throw ExactTrackError("NotFoundError") }
         applyBindings()
         guard let entry = entries[id], let owner = entry.owner else { throw ExactTrackError("NotFoundError") }
         return try owner.observe(id, observer)
@@ -1425,6 +1438,31 @@ public final class ExactAudioSession {
     /// calls' session.
     public func callAudio(_ active: Bool) {
         _ = claimFn(active ? "call-activated" : "call-deactivated", [], false, { _ in })
+    }
+}
+
+/// Bounded reader for Apple's CMS-wrapped XML provisioning profiles (`embedded.mobileprovision` / `embedded.provisionprofile`).
+public enum ExactProvisioningProfile {
+    public static let maxBytes = 1024 * 1024
+    public enum ReadResult { case entitlements([String: Any]), missing, unreadable }
+
+    public static func read(at url: URL) -> ReadResult {
+        guard let handle = FileHandle(forReadingAtPath: url.path) else {
+            var status = stat()
+            return lstat(url.path, &status) != 0 && errno == ENOENT ? .missing : .unreadable
+        }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: maxBytes + 1),
+              let entitlements = parse(data) else { return .unreadable }
+        return .entitlements(entitlements)
+    }
+
+    public static func parse(_ data: Data) -> [String: Any]? {
+        guard data.count <= maxBytes, let start = data.range(of: Data("<?xml".utf8)),
+              let end = data.range(of: Data("</plist>".utf8), in: start.upperBound..<data.endIndex),
+              let plist = try? PropertyListSerialization.propertyList(from: data[start.lowerBound..<end.upperBound], format: nil),
+              let entitlements = (plist as? [String: Any])?["Entitlements"] as? [String: Any] else { return nil }
+        return entitlements
     }
 }
 

@@ -18,8 +18,15 @@ pub(crate) struct Acts {
     marked: bool,
     open: bool,
     renewing: bool,
+    /// Whether the presenter settles what waits around an act's input: an advance that commits nothing is
+    /// then left for the act's end to finish.
+    pub(crate) settling: bool,
     /// The end of the last act or change, while the runner still holds it.
     held_end: Option<Arc<AtomicBool>>,
+    /// Synchronous commit/recovery servicing depth: dispatch directly without running due timers.
+    pub(crate) sync_dispatch: u8,
+    /// `dispatch_at_with` or `host_navigation_at` yielded on a focus commit while the input waits in `clock.held`.
+    pub(crate) dispatch_focus_yield: bool,
 }
 
 impl<D: DataSource> Host<D> {
@@ -120,6 +127,13 @@ impl<D: DataSource> Host<D> {
         }
     }
 
+    /// Whether a watched focus removal, unseen autofocus, or focus command awaits servicing.
+    pub(crate) fn has_focus_yield(&self) -> bool {
+        self.kernel().has_removed_focus()
+            || self.kernel().has_autofocus_yield()
+            || (self.kernel().watching_focus() && self.runner.has_focus_command())
+    }
+
     /// Deliver an event at the app's clock (milliseconds). A refusal is the
     /// error; the tree is untouched (as the kernel was).
     pub fn dispatch_at(&mut self, view: ViewId, event: Event, now_ms: f64) -> Option<String> {
@@ -137,6 +151,12 @@ impl<D: DataSource> Host<D> {
         committed: Option<Box<dyn FnOnce(exact_runner::InputCommit) + Send>>,
     ) -> Option<String> {
         let event = self.document_value(view, event);
+        #[cfg(test)]
+        {
+            self.last_event = Some(event.clone());
+        }
+        let pan = matches!(event, Event::Pan(..));
+        let pan_release = matches!(event, Event::PanRelease(..));
         let press = matches!(event, Event::Press | Event::PressWith(_));
         let refused = |host: &Self, dialog| {
             let refusal = if host.neutral_dialog_invoker(view) {
@@ -158,14 +178,52 @@ impl<D: DataSource> Host<D> {
         // At the event's time: an action's `performanceNow()` is the host's (LLP 1096 D3).
         // The checks above read the event as it is; the person's act marks it for the runner.
         let event = event.acted(self.acts.open);
-        let a = crate::traced(c"exact dispatch", || match committed {
-            Some(committed) => {
+        if self.acts.sync_dispatch > 0 && !pan && !pan_release && committed.is_none() {
+            return self.dispatch_now(view, event);
+        }
+        let this_pan = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let a = crate::traced(c"exact dispatch", || {
+            if pan || pan_release {
+                let flag = std::sync::Arc::clone(&self.pan_state);
+                let this_pan_cb = std::sync::Arc::clone(&this_pan);
+                let pending = std::sync::Arc::clone(&self.pending_pan_releases);
+                if pan_release {
+                    pending.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
                 self.runner
-                    .dispatch_at_with_receipt(view, event, self.now_ms, committed)
+                    .dispatch_at_with_receipt(view, event, self.now_ms, move |ic| {
+                        if pan && matches!(ic, exact_runner::InputCommit::Committed { .. }) {
+                            this_pan_cb.store(true, std::sync::atomic::Ordering::Relaxed);
+                            flag.fetch_or(
+                                crate::host::PAN_COMMITTED,
+                                std::sync::atomic::Ordering::Relaxed,
+                            );
+                        } else if pan_release {
+                            pending.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                            flag.fetch_or(
+                                crate::host::PAN_RELEASE_DONE,
+                                std::sync::atomic::Ordering::Relaxed,
+                            );
+                        }
+                        if let Some(cb) = committed {
+                            cb(ic);
+                        }
+                    })
+            } else {
+                match committed {
+                    Some(committed) => {
+                        self.runner
+                            .dispatch_at_with_receipt(view, event, self.now_ms, committed)
+                    }
+                    None => self.runner.dispatch_at(view, event, self.now_ms),
+                }
             }
-            None => self.runner.dispatch_at(view, event, self.now_ms),
         });
-        self.commit(&a.receipts, a.error.map(|e| format!("{e:?}")))
+        self.pan_dispatch = pan && this_pan.load(std::sync::atomic::Ordering::Relaxed);
+        self.acts.dispatch_focus_yield |= a.needs_apply && self.has_focus_yield();
+        let err = self.commit(&a.receipts, a.error.map(|e| format!("{e:?}")));
+        self.pan_dispatch = false;
+        err
     }
 
     /// [`Self::dispatch_at`] with nothing the clock owes run first, for a target just

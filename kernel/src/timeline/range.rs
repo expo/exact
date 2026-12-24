@@ -15,7 +15,7 @@ use std::fmt::Write;
 /// from its start, or a percentage of its length.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Offset {
-    /// Points (`px`, or a bare number).
+    /// Points (`px`, or a bare `0`).
     Px(f32),
     /// A percentage, as written (`50` for `50%`).
     Percent(f32),
@@ -23,16 +23,31 @@ pub enum Offset {
 
 impl Offset {
     pub(super) fn parse(token: &str) -> Option<Self> {
-        let (n, percent) = match token.strip_suffix('%') {
-            Some(n) => (n, true),
-            None => (token.strip_suffix("px").unwrap_or(token), false),
-        };
-        let v: f32 = n.parse().ok()?;
-        v.is_finite().then_some(if percent {
-            Self::Percent(v)
+        enum Unit {
+            Px,
+            Percent,
+            Bare,
+        }
+        let (n, unit) = if let Some(n) = token.strip_suffix('%') {
+            (n, Unit::Percent)
+        } else if let Some((n, _)) = token
+            .len()
+            .checked_sub(2)
+            .and_then(|i| token.split_at_checked(i))
+            // CSS units match in any case (`10PX`).
+            .filter(|(_, suffix)| suffix.eq_ignore_ascii_case("px"))
+        {
+            (n, Unit::Px)
         } else {
-            Self::Px(v)
-        })
+            (token, Unit::Bare)
+        };
+        let v = crate::style::parse_css_number(n)? as f32;
+        match unit {
+            Unit::Px => v.is_finite().then_some(Self::Px(v)),
+            Unit::Percent => v.is_finite().then_some(Self::Percent(v)),
+            // A length needs its unit; only zero may go without (CSS Values 4 §6.1).
+            Unit::Bare => (v == 0.0).then_some(Self::Px(0.0)),
+        }
     }
 
     /// The point `self` names on a stretch from `start` to `end`.
@@ -158,7 +173,7 @@ impl AnimationRange {
     /// `normal`, or one or two ends, each `normal`, a `<length-percentage>`
     /// or a range name with an optional `<length-percentage>` (0% at the
     /// start, 100% at the end); a lone named start ends at its range's 100%.
-    /// Two equal ends are refused. `None` also while unlinked.
+    /// `None` while unlinked.
     pub fn parse(css: &str) -> Option<Self> {
         (super::LINKED.get()?.range)(css)
     }
@@ -214,7 +229,7 @@ impl AnimationRange {
             [start, end] => [start, end],
             _ => return None,
         };
-        (ends[0] != ends[1]).then_some(Self(Some(ends)))
+        Some(Self(Some(ends)))
     }
 
     /// The declaration's value.
@@ -269,16 +284,19 @@ impl AnimationRange {
     /// The scroll offsets where the animations are at 0% and 100% on a
     /// timeline whose whole runs from `whole[0]` to `whole[1]`, with
     /// `named` giving a named range's offsets (`None` for a timeline with
-    /// none, where a name stands for the whole).
+    /// none, where a name stands for the whole). An end before the start
+    /// is at the start: the animation's duration is never negative, so it
+    /// is not run backwards (Chrome holds its start, then its end).
     pub fn place(
         &self,
         whole: [f64; 2],
         named: impl Fn(RangeName) -> Option<[f64; 2]>,
     ) -> [f64; 2] {
         let ends = self.0.unwrap_or([RangeEdge::START, RangeEdge::END]);
-        ends.map(|edge| {
+        let [start, end] = ends.map(|edge| {
             let [a, b] = edge.name.and_then(&named).unwrap_or(whole);
             edge.offset.along(a, b)
-        })
+        });
+        [start, end.max(start)]
     }
 }

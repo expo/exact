@@ -36,6 +36,30 @@ use crate::generated::{Metric, MetricKind, MetricValue, StyleCodec, StyleId, MET
 use crate::style::{roles, StyleValue};
 use std::sync::atomic::{AtomicU8, Ordering};
 
+/// Android's dp values from zero through the largest Material line height, 44 sp.
+pub type MaterialSp = std::sync::Arc<[f32; 45]>;
+
+impl crate::Env {
+    /// An app or a drive can override the device root. That root scales linearly.
+    pub fn material_sp_at(&self, root: f32) -> Option<&MaterialSp> {
+        let sp = self.material_sp.as_ref()?;
+        (root == sp[super::relative::MEDIUM as usize] && column() == Column::Material).then_some(sp)
+    }
+
+    /// A named style's unitless leading, inherited even by a run with its own size.
+    pub fn text_style_leading(&self, id: u8, root: f32) -> crate::LineHeight {
+        if let (Some(sp), Some(style)) = (
+            self.material_sp_at(root),
+            crate::TEXT_STYLES.get(usize::from(id)),
+        ) {
+            let size = sp[style.material_size as usize];
+            let line = sp[style.material_line as usize];
+            return crate::LineHeight::Number(f64::from(line) / f64::from(size));
+        }
+        super::relative::text_style_leading(id, column(), root)
+    }
+}
+
 /// The metric table's columns: a platform or a look whose shapes Exact draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Column {
@@ -262,7 +286,6 @@ mod tests {
     fn the_columns_hold_each_platforms_grouped_form() {
         use MetricValue::{Number, Text};
         for (name, ios, mac) in [
-            ("grouped-row-min-height", Number(52.0), Number(36.0)),
             ("grouped-separator-end", Number(0.0), Number(10.0)),
             ("grouped-row-padding-block", Number(15.0), Number(10.0)),
             ("grouped-card-radius", Number(26.0), Number(10.0)),
@@ -292,6 +315,38 @@ mod tests {
             assert_eq!(value(m, Column::Web), ios, "{name} on the web");
             assert_eq!(value(m, Column::Mac), mac, "{name} on the Mac");
         }
+        // iOS's grouped row minimum heights follow UIKit's Dynamic Type ramp (LLP 1084 §2).
+        let dynamic_heights = ["grouped-row-min-height", "grouped-stack-min-height"];
+        for name in dynamic_heights {
+            let m = metric(name);
+            assert_eq!(
+                value(m, Column::Ios),
+                Text("-exact-list-row-min-height"),
+                "{name} on iOS"
+            );
+            assert_eq!(value(m, Column::Web), Number(52.0), "{name} on the web");
+            assert_eq!(value(m, Column::Mac), Number(36.0), "{name} on the Mac");
+        }
+        let ramp =
+            crate::style::relative::named_length("-exact-list-row-min-height").expect("ramp");
+        for (body, height) in [
+            (14.0, 49.0),
+            (15.0, 50.0),
+            (16.0, 51.0),
+            (17.0, 52.0),
+            (19.0, 54.0),
+            (21.0, 56.0),
+            (23.0, 59.0),
+            (28.0, 59.0),
+            (33.0, 59.0),
+            (53.0, 59.0),
+        ] {
+            assert_eq!(
+                ramp.basis(body, 0.0, 1.0, &crate::Env::default()),
+                height,
+                "list-row-min-height at body {body}"
+            );
+        }
         let MetricValue::Text(card) = value(metric("grouped-card-fill"), Column::Mac) else {
             panic!("the Mac card is a surface colour")
         };
@@ -299,8 +354,8 @@ mod tests {
         assert_eq!(card.resolve(false), crate::style::Color(0xf9f9_f9ff));
         assert_eq!(card.resolve(true), crate::style::Color(0x2727_27ff));
         assert!(matches!(card, crate::ColorValue::Platform(_)));
-        // The first web look keeps iOS's metrics except title-heading
-        // emphasis, which native text styles supply themselves.
+        // Apart from the row heights above, the web differs from iOS only
+        // in heading weights, which native text styles supply
         for m in METRICS {
             let emphasis = match m.name {
                 "heading-title-weight" => Some(700.0),
@@ -320,7 +375,7 @@ mod tests {
                     "{}",
                     m.name
                 );
-            } else {
+            } else if !dynamic_heights.contains(&m.name) {
                 assert_eq!(m.web(), m.ios(), "{}", m.name);
             }
         }

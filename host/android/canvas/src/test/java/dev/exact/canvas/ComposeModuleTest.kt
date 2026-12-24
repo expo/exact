@@ -128,7 +128,7 @@ class ComposeModuleTest {
                 val words = IntArray((bytes.size + 3) / 4)
                 for (i in bytes.indices) words[i / 4] = words[i / 4] or ((bytes[i].toInt() and 255) shl (8 * (i % 4)))
                 val ops = intArrayOf(28, 7, 2, 0, 0, 360f.toBits(), 48f.toBits()) + IntArray(8) + intArrayOf(bytes.size) + words
-                owner.queue.add(Owner.Pub(1, IntBuffer.wrap(ops), false, 0, 0, null, null, null, null))
+                owner.queue.add(Owner.Pub(1, IntBuffer.wrap(ops), false, 0, 0, 1f, null, null, null, null))
                 reader.onPublished()
                 assertFalse(owner.queue.isEmpty())
             }
@@ -162,7 +162,7 @@ class ComposeModuleTest {
 
     @After fun finish() {
         Reader.publication?.let { owner ->
-            val thread = ReflectionHelpers.getField<HandlerThread>(owner, "thread")
+            val thread = ReflectionHelpers.getField<LooperThread>(owner, "thread")
             thread.quitSafely(); thread.join(5000)
             assertFalse(thread.isAlive)
         }
@@ -430,7 +430,7 @@ class ComposeModuleTest {
             })
         } finally {
             Exact.backHandoff!!.flush()
-            val thread = ReflectionHelpers.getField<HandlerThread>(owner, "thread")
+            val thread = ReflectionHelpers.getField<LooperThread>(owner, "thread")
             thread.quitSafely()
             thread.join(5000)
             assertFalse(thread.isAlive)

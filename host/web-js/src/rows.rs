@@ -8,7 +8,11 @@ use exact_web::host::template::Parts;
 use std::fmt::Write as _;
 
 #[path = "text_style.rs"]
-mod text_style;
+pub(super) mod text_style;
+
+/// JS reader for a bound `rotate` value's non-default axis (matches `exact_motion::rotation::parse`):
+/// validates the angle and f32-rounded axis, omitting invalid values and CSS's default `+z` axis.
+pub(super) const ROTATE_AXIS_JS: &str = r#"v=>{const w=String(v??'').trim().split(/\s+/),D=/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i,A=/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)?$/i,U=/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)$/i;if(w.length===2){const a=/^[xyz]$/i.test(w[0])&&A.test(w[1])&&Number.isFinite(parseFloat(w[1]))?w[0]:/^[xyz]$/i.test(w[1])&&A.test(w[0])&&Number.isFinite(parseFloat(w[0]))?w[1]:null;return a&&!/^z$/i.test(a)?a:null}if(w.length!==4)return null;const o=U.test(w[0])&&Number.isFinite(parseFloat(w[0]))?1:A.test(w[3])&&Number.isFinite(parseFloat(w[3]))?0:-1;if(o<0)return null;const s=w.slice(o,o+3);if(!s.every(x=>D.test(x)))return null;const n=s.map(x=>Math.fround(Number(x)));return n.every(Number.isFinite)&&n.some(x=>x!==0)&&!(n[0]===0&&n[1]===0&&n[2]>0)?s.join(' '):null}"#;
 
 /// A node's bindings with their indices, a tinted image's source last:
 /// image-pass.js `template` reads the tint when the source arrives, and a source
@@ -25,9 +29,10 @@ pub(super) fn source_after_tint(
         b.kind == kind && b.id == id
     };
     if node_type == NodeType::Image
-        && order
-            .iter()
-            .any(|&(_, b)| is(b, BindingKind::Style, StyleId::TintColor as u16))
+        && order.iter().any(|&(_, b)| {
+            is(b, BindingKind::Style, StyleId::TintColor as u16)
+                || is(b, BindingKind::Prop, PropId::Decoding as u16)
+        })
     {
         order.sort_by_key(|&(_, b)| is(b, BindingKind::Prop, PropId::ImageSource as u16));
     }
@@ -148,8 +153,16 @@ impl Em<'_> {
     /// A bound paint fact for the CSS sibling-order rule. The expression is
     /// pure; the same effect scope as its style owns it. Its bits are kept
     /// on the element (tree.js `Pf`), under the binding's kind and row; a
-    /// bound `z-index` is the `data-exact-zi` attribute paint.js reads.
-    pub(super) fn paint_binding(&mut self, kind: NodeType, b: &BindingsRow, e: &str, f: &str) {
+    /// bound `z-index` is the `data-exact-zi` attribute paint.js reads, which node `i`'s entry of the node table
+    /// names so that a served element carries it.
+    pub(super) fn paint_binding(
+        &mut self,
+        i: u32,
+        kind: NodeType,
+        b: &BindingsRow,
+        e: &str,
+        f: &str,
+    ) {
         if !self.paint || kind.is_svg_element() || kind.is_metadata() {
             return;
         }
@@ -166,14 +179,21 @@ impl Em<'_> {
                 parser.emit(self.plan, &mut self.uses)
             })
         {
-            let f = if b.kind == BindingKind::Style && b.id == StyleId::BackdropFilter as u16 {
+            let filter = [
+                StyleId::BackdropFilter as u16,
+                StyleId::BackdropPartFilter as u16,
+            ];
+            let f = if b.kind == BindingKind::Style && filter.contains(&b.id) {
                 format!("()=>{}(({f})(),false)", self.uses.rt("backdropValue"))
             } else {
                 f.to_string()
             };
             let (p, name) = match name.strip_prefix("data-exact-f-") {
                 Some(fact) => (self.uses.rt("Pf"), fact),
-                None => (self.uses.rt("P"), &*name),
+                None => {
+                    self.nodes.bind(i, b.id, &name, false);
+                    (self.uses.rt("P"), &*name)
+                }
             };
             let _ = write!(
                 self.out,
@@ -215,6 +235,7 @@ impl Em<'_> {
         scope: &crate::code::Scope,
     ) -> Result<(), String> {
         let plan = self.plan;
+        let given = f;
         let row = &plan.node(NodesId(i));
         let shift = parts.css.contains("--exact-translate-composes:1");
         let binding = |id: StyleId| {
@@ -236,7 +257,7 @@ impl Em<'_> {
         let clock = |s: &str| s.trim_start().starts_with("-exact-clock(");
         let timeline = binding(StyleId::AnimationTimeline).is_some_and(|t| {
             style::literal(plan, plan.code(t.expr))
-                .map_or(true, |v| v.as_str().is_some_and(|s| !clock(s)))
+                .is_none_or(|v| v.as_str().is_some_and(|s| !clock(s)))
         });
         let id = StyleId::from_bit(b.id as u32).ok_or("unknown style row")?;
         let kind = NodeType::from_wire(row.node_type).ok_or("unknown node type")?;
@@ -250,6 +271,15 @@ impl Em<'_> {
             format!("()=>{read}({e},({f})())")
         });
         let f = leading.as_deref().unwrap_or(f);
+        let composed_animation = (id == StyleId::Animation
+            && style::can_be(plan, plan.code(b.expr), &|s| {
+                s.contains(exact_motion::animation::COMPOSED_SEP)
+            }))
+        .then(|| {
+            let compose = crate::paint::Parser::ComposedAnimation.emit(plan, &mut self.uses);
+            format!("()=>{compose}(({f})())")
+        });
+        let f = composed_animation.as_deref().unwrap_or(f);
         let checked_animation = self.svg_animation(i, id, e, f, scope)?;
         let f = checked_animation.as_deref().unwrap_or(f);
         // @ref LLP 1115.002 D6 — a metric the binding may name is its value
@@ -266,19 +296,29 @@ impl Em<'_> {
         // would inherit it (the runner refuses it as an invalid value).
         // (Asked only where one varies: a map's name stays as it was.)
         let container = self.answers.varying && !self.sites.of_node(i).is_empty();
-        let measured = if crate::measures::row(id) {
-            self.answers.map(id, attribute, container)
-        } else {
-            None
-        };
-        let measure = measured.map(|m| {
+        let control_size_font = id == StyleId::FontSize
+            && matches!(parts.tag.as_str(), "input" | "select")
+            && exact_web::css::control_size::has_control_size(plan, NodesId(i));
+        let measured = crate::measures::row(id)
+            .then(|| self.answers.map(id, attribute, container))
+            .flatten();
+        let measure_map = measured.map(|m| {
             let bases = !crate::base_scale::named(plan).is_empty();
             let name = crate::measures::map_name(id, attribute, container, bases);
-            let map = self.uses.constant(&name, || m.to_string());
-            format!("()=>{map}(({f})())")
+            self.uses.constant(&name, || m.to_string())
         });
+        let measure = (!control_size_font)
+            .then_some(measure_map.as_ref())
+            .flatten()
+            .map(|map| format!("()=>{map}(({f})())"));
         let f = measure.as_deref().unwrap_or(f);
         let length = style::length_value(id, f, &mut self.uses);
+        // The binding's own value, with the lengths it names read: a keyword is still itself.
+        let given = if f == given {
+            length.as_deref().unwrap_or(f)
+        } else {
+            given
+        };
         let f = length.as_deref().unwrap_or(f);
         // A list on a corner is the elliptical radius no row holds, which
         // the browser would draw: refused whole, as the kernel refuses it.
@@ -326,10 +366,12 @@ impl Em<'_> {
         // Mark bound rows while they are declared, a clear included, as the
         // kernel's written bit marks a literal one (data-exact-said): grouped
         // separators yield to authored edges and images (LLP 1084 D7), a native
-        // button's floor yields to authored size and padding, and a touch
-        // screen's tab keeps its padding even under an authored cap.
+        // button's floor yields to authored size and padding, a touch
+        // screen's tab keeps its padding even under an authored cap, and a
+        // select of an authored height keeps the normal leading (index.html).
         let button = kind == NodeType::Control && parts.props.contains_key("data-button-style");
         let image = kind == NodeType::Image;
+        let select = parts.tag == "select";
         // The rows that size an image beside its width and height (host/web `element_symbol.rs`).
         let sizes = |b: &BindingsRow| {
             use StyleId::{
@@ -357,14 +399,12 @@ impl Em<'_> {
             StyleId::BorderWidthBottom if b.written => Some("data-exact-bottom-width"),
             StyleId::BorderStyleBottom if b.written => Some("data-exact-bottom-style"),
             StyleId::BackgroundImage if b.written => Some("data-exact-background-image"),
-            StyleId::Display
-                if parts.props.contains_key("data-groupedrowseparator")
-                    || parts.props.contains_key("data-native") =>
-            {
-                Some("data-exact-hidden")
-            }
+            StyleId::Display if parts.tag != "option" => Some("data-exact-hidden"),
             StyleId::Width if b.written && (button || image) => Some("data-exact-width"),
-            StyleId::Height if b.written && (button || image) => Some("data-exact-height"),
+            StyleId::MaxWidth if b.written && button => Some("data-exact-max-width"),
+            StyleId::Height if b.written && (button || image || select) => {
+                Some("data-exact-height")
+            }
             StyleId::MaxHeight if b.written && button => Some("data-exact-max-height"),
             StyleId::PaddingTop if b.written && button => Some("data-exact-padding-top"),
             StyleId::PaddingRight if b.written && button => Some("data-exact-padding-right"),
@@ -400,7 +440,11 @@ impl Em<'_> {
                 }
             } else {
                 let when = if id == StyleId::Display {
-                    "v===\"none\"?\"\":null"
+                    if parts.css.split(';').any(|d| d.trim() == "display:none") {
+                        "v==null||/^\\s*none\\s*$/i.test(v)?\"\":null"
+                    } else {
+                        "/^\\s*none\\s*$/i.test(v)?\"\":null"
+                    }
                 } else {
                     "v==null?null:\"\""
                 };
@@ -416,17 +460,21 @@ impl Em<'_> {
         // may name one inside it. The plan's colour map: one module constant
         // every such site shares.
         use exact_kernel::StyleCodec as C;
-        let cm = matches!(
-            id.codec(),
-            C::ColorValue
-                | C::KeywordColor
-                | C::Paint
-                | C::BackgroundImage
-                | C::MaskImage
-                | C::BoxShadow
-                | C::TextShadow
-                | C::Filter
-        )
+        let literal_url = style::binding_literal(plan, b)
+            .and_then(|v| v.as_str().map(super::svg_refs::is_plain_url_ref))
+            .unwrap_or(false);
+        let cm = (!literal_url
+            && matches!(
+                id.codec(),
+                C::ColorValue
+                    | C::KeywordColor
+                    | C::Paint
+                    | C::BackgroundImage
+                    | C::MaskImage
+                    | C::BoxShadow
+                    | C::TextShadow
+                    | C::Filter
+            ))
         .then(|| self.uses.constant("$cm", || style::color_map(plan)));
         // (name, unit, map): a map is JavaScript of the value (`null` writes none).
         let one = |name: &str, map: Option<String>| vec![(name.to_string(), String::new(), map)];
@@ -448,13 +496,14 @@ impl Em<'_> {
             StyleId::PressTranslate => {
                 let press = self.uses.rt("pressFeedback");
                 let _ = write!(self.out, "{press}();");
-                style::press_translation_writes()
+                let pp = self.uses.rt("pressTranslateParts");
+                style::press_translation_writes(&pp)
             }
             // @ref LLP 1077 D8 — rotation keeps its axis beside the angle, each as css.rs writes it: `none` is the
             // zero angle the kernel holds for it, and the z axis, CSS's own, is left unsaid. Each translation's
             // parts share the author's whole text.
             StyleId::Rotate => vec![("rotate".into(), "deg".into(), Some("v=>/^\\s*none\\s*$/i.test(v)?0:v".into()))],
-            StyleId::RotateAxis => one("--exact-rotate-axis", Some("v=>{const w=String(v??'').trim().split(/\\s+/),a=w.length===2?w.find(x=>/^[xy]$/i.test(x)):w.length===4&&w.slice(0,3).join(' ');return a&&a!=='0 0 1'?a:null}".into())),
+            StyleId::RotateAxis => one("--exact-rotate-axis", Some(ROTATE_AXIS_JS.into())),
             StyleId::TranslateZ | StyleId::TranslatePercent | StyleId::PressTranslatePercent => {
                 let pair = if id == StyleId::PressTranslatePercent { StyleId::PressTranslate } else { StyleId::Translate };
                 if binding(pair).is_some_and(|o| plan.code(o.expr) == plan.code(b.expr)) { return Ok(()); }
@@ -476,9 +525,10 @@ impl Em<'_> {
                 "perspective",
                 Some("v=>v==null?v:/^\\s*[+-]?(0+\\.?0*|\\.0+)(px)?\\s*$/i.test(v)?\"none\":typeof v===\"number\"?`${v}px`:v".into()),
             ),
-            StyleId::BackdropFilter => {
+            StyleId::BackdropFilter | StyleId::BackdropPartFilter => {
                 let check = self.uses.rt("backdropValue");
-                one("backdrop-filter", Some(format!("v=>{check}(v)")))
+                let name = if id == StyleId::BackdropFilter { "backdrop-filter" } else { "--exact-backdrop-filter" };
+                one(name, Some(format!("v=>{check}(v)")))
             }
             // @ref LLP 1093 §1 — the row's 0 is CSS `auto`, as css.rs writes
             // it. `setProperty("column-count", "0")` does not stick, so the
@@ -591,7 +641,30 @@ impl Em<'_> {
             }
             StyleId::FontSize if parts.tag != "img" => {
                 let styles = self.answers.styles();
-                let writes = text_style::font_size(plan, row, parts, styles, &mut |map| self.uses.share('m', map));
+                let mut writes = text_style::font_size(
+                    plan,
+                    row,
+                    parts,
+                    styles,
+                    control_size_font,
+                    &mut |map| self.uses.share('m', map),
+                );
+                if control_size_font {
+                    let table = self
+                        .uses
+                        .constant("$textStyles", || style::TEXT_STYLE_TABLE.clone());
+                    let val = measure_map
+                        .as_ref()
+                        .map_or("v".to_string(), |tm| format!("{tm}(v)"));
+                    for (name, _, map) in &mut writes {
+                        if name == "font-size" {
+                            *map = Some(format!("v=>$controlFontSize({e},v,{val},{table})"));
+                        } else if let Some(tm) = &measure_map {
+                            let inner = map.take().unwrap_or_else(|| "v=>v".into());
+                            *map = Some(format!("v=>({inner})({tm}(v))"));
+                        }
+                    }
+                }
                 for (name, _, _) in writes.iter().filter(|(name, _, _)| name.starts_with("--exact-style-")) {
                     let shell = name.ends_with("-line-height") && text_style::shell_leading(parts);
                     self.nodes.bind(i, b.id, name, shell);
@@ -612,29 +685,25 @@ impl Em<'_> {
                 let t = self.uses.rt("svgTransform");
                 one("transform", Some(format!("v=>{t}(v)")))
             }
-            StyleId::MarkerStart | StyleId::MarkerMid | StyleId::MarkerEnd => {
+            StyleId::ClipPath if literal_url => one("clip-path", None),
+            StyleId::SvgMask | StyleId::MarkerStart | StyleId::MarkerMid | StyleId::MarkerEnd => {
                 let (name, _) = style::style_marker(id);
-                one(&name, Some("v=>v==null||/^\\s*none\\s*$/i.test(v)?null:v".into()))
+                let map = (!literal_url).then(|| "v=>v==null||/^\\s*none\\s*$/i.test(v)?null:v".into());
+                one(&name, map)
             }
-            // Animate the authored transform bases under the press factors
-            StyleId::Translate if shift => {
-                let tp = self.uses.rt("translateParts");
-                ["x", "y", "z"]
-                    .iter()
-                    .enumerate()
-                    .map(|(i, axis)| {
-                        (
-                            format!("--exact-translate-{axis}"),
-                            String::new(),
-                            Some(format!("v=>{tp}(v)?.[{i}]??'0px'")),
-                        )
-                    })
-                    .chain(one("translate", None))
-                    .chain(one(
-                        "--exact-base-translated",
-                        Some(format!("v=>{tp}(v)?'1':null")),
-                    ))
-                    .collect()
+            // Animate the authored transform bases under press composition, and keep `z` live for translate springs.
+            StyleId::Translate => {
+                let (tp, tv) = (self.uses.rt("translateParts"), self.uses.rt("translateValue"));
+                let mut w = one("translate", Some(format!("v=>{tv}(v)")));
+                if shift {
+                    w.extend(["x", "y", "z"].iter().enumerate().map(|(i, a)| {
+                        (format!("--exact-translate-{a}"), String::new(), Some(format!("v=>{tp}(v)?.[{i}]??'0px'")))
+                    }));
+                    w.push(("--exact-base-translated".into(), String::new(), Some(format!("v=>{tp}(v)?'1':null"))));
+                } else {
+                    w.push(("--exact-translate-z".into(), String::new(), Some(format!("v=>{{const p={tp}(v);return p?p[2]??'0px':v!=null&&/^\\s*none\\s*$/i.test(v)?'0px':null}}"))));
+                }
+                w
             }
             StyleId::Scale if press => {
                 let sa = self.uses.rt("scaleAxis");
@@ -659,14 +728,26 @@ impl Em<'_> {
             }
             StyleId::Transition => {
                 let spring = self.uses.constant("$transitionSpring", style::transition_spring);
-                let entries = self.uses.constant("$transitionEntries", || style::transition_entries(&spring));
+                let parser = crate::paint::Parser::Transition.emit(plan, &mut self.uses);
+                let entries = self.uses.constant("$transitionEntries", || style::transition_entries(&spring, &parser));
                 let mut writes = one("transition", Some(self.uses.share('m', style::transition_map(&entries, press, shift))));
                 if has_press {
-                    let parser = crate::paint::Parser::Transition.emit(plan, &mut self.uses);
-                    let map = crate::paint::press_timing_map(&parser, &spring, b.written);
+                    let map = crate::paint::press_timing_map(&parser, &spring, b.written, None);
                     writes.extend(one("--exact-press-timing", Some(self.uses.share('m', map))));
                 }
                 writes
+            }
+            StyleId::PressTransition => {
+                let parser = crate::paint::Parser::Transition.emit(plan, &mut self.uses);
+                let (say, view) = (self.uses.rt("say"), self.uses.rt("viewId"));
+                let map = if has_press {
+                    let spring = self.uses.constant("$transitionSpring", style::transition_spring);
+                    crate::paint::press_timing_map(&parser, &spring, b.written, Some((&say, &view)))
+                } else {
+                    crate::paint::press_timing_check(&parser, &say, &view)
+                };
+                let map = self.uses.share('m', map);
+                one("--exact-press-timing-in", Some(format!("v=>{map}(v,{e})")))
             }
             StyleId::LayoutTransition => {
                 let parser = crate::paint::Parser::Transition.emit(plan, &mut self.uses);
@@ -692,8 +773,9 @@ impl Em<'_> {
                 vec![]
             }
             // A side is the author's when they wrote it or the other of its
-            // pair (css.rs `unsaid_side`): only a side the sheet alone sets mirrors.
-            _ => style::style_writes(b.id, timeline, b.written || style::other_side(id).and_then(binding).is_some_and(|o| o.written))
+            // pair (css.rs `inline_side`): only a side the sheet alone sets
+            // mirrors, and every side of a pair written logically.
+            _ => style::style_writes(b.id, timeline, !super::sides::logical(plan, i, id) && (b.written || style::other_side(id).and_then(binding).is_some_and(|o| o.written)))
                 .map_err(|x| format!("node {i}: {x}"))?
                 .into_iter()
                 .map(|w| {
@@ -716,6 +798,18 @@ impl Em<'_> {
                         Some(format!(
                             "v=>{{if(v!=null&&/(^|[^a-z0-9-])({names})\\(/i.test(v)){{const x=globalThis.exact;x?.journal?.push(`t=${{x.now?.()??0}} invalid {} value ${{JSON.stringify(String(v))}}; unset`);return \"unset\"}}return({inner})(v)}}",
                             id.name().replace('_', "-")
+                        ))
+                    } else {
+                        map
+                    };
+                    let map = if matches!(id, StyleId::Top | StyleId::Bottom | StyleId::Left | StyleId::Right) {
+                        let has = self.uses.rt("hasCssFunction");
+                        let say = self.uses.rt("say");
+                        let reason = exact_kernel::position_try::anchor::BOUND_ANCHOR;
+                        let name = &w.name;
+                        let inner = map.unwrap_or_else(|| "v=>v".into());
+                        Some(format!(
+                            "v=>{{if(typeof v==='string'&&{has}(v,'anchor')){{{say}(`{reason}: invalid {name} value ${{JSON.stringify(v)}}; unset`);return 'unset'}}return({inner})(v)}}"
                         ))
                     } else {
                         map
@@ -783,9 +877,14 @@ impl Em<'_> {
                     .map(|b| {
                         let size = self.bound(i, e, &b, scope)?;
                         let styles = self.answers.styles();
+                        let row_index = usize::from(id == StyleId::LineHeight);
                         let map = self.uses.share(
                             'm',
-                            text_style::style_map(styles, &style::TEXT_STYLE_ROWS[0]),
+                            text_style::style_map(
+                                styles,
+                                row_index,
+                                &style::TEXT_STYLE_ROWS[row_index],
+                            ),
                         );
                         Ok::<_, String>(format!("({map})(({size})())"))
                     })
@@ -826,7 +925,7 @@ impl Em<'_> {
         // A reference (`url(#…)`) names an element by its authored id, which
         // the kernel scopes to the instance (LLP 1055.000 D3): resolved at
         // run time from the node (`Sr`).
-        let refs = style::can_be(plan, plan.code(b.expr), &|v| v.contains("url("));
+        let refs = self.use_targets.style_uses_sr(plan, id, plan.code(b.expr));
         let s = self.uses.rt(if refs {
             "Sr"
         } else if self.is_motion_node(i) {
@@ -846,6 +945,17 @@ impl Em<'_> {
         });
         let f = clear.as_deref().unwrap_or(f);
         let clear_css = style::clear_css(id, press, has_press);
+        let clear_css = if control_size_font {
+            exact_web::css::control_size::clamp_font_size(&clear_css)
+        } else {
+            clear_css
+        };
+        // The row's one declaration, of the binding's value as given or as the colour map leaves it.
+        if let [(name, _, map)] = &writes[..] {
+            if f == given && *map == cm && *name == exact_web::css::property_name(id) {
+                self.nodes.texts(plan, i, b.id, plan.code(b.expr));
+            }
+        }
         for (name, unit, map) in writes {
             let modes = self.answers.modes;
             let channel = crate::modes::CHANNELS
@@ -871,7 +981,7 @@ impl Em<'_> {
             };
             let value = if modes && name == "--exact-accent" {
                 format!(
-                    "()=>{{const v=({value})();if(!{e}.hasAttribute(\"data-x-b\"))return v;{e}.removeAttribute(\"data-x-accent\");if(v==null||/^\\s*(unset|inherit)?\\s*$/i.test(v))return null;const n={}.find(p=>v.includes(`var(${{p}})`));if(n){{{e}.setAttribute(\"data-x-accent\",n);return null}}return v}}",
+                    "()=>{{const v=({value})();if(!{e}.hasAttribute(\"data-x-b\"))return v;{e}.removeAttribute(\"data-x-accent\");if(v==null||/^\\s*(unset|inherit)?\\s*$/i.test(v))return null;const s=v.replace(/var\\(/gi,\"var(\"),n={}.find(p=>s.includes(`var(${{p}})`));if(n){{{e}.setAttribute(\"data-x-accent\",n);return null}}return v}}",
                     self.answers.accent()
                 )
             } else {
@@ -901,9 +1011,8 @@ impl Em<'_> {
         Ok(())
     }
 
-    /// A Markdown text field is the web host's own editor (LLP 1045 D5:
-    /// markup-editor.js over its wasm), which replaces it once loaded; a
-    /// plain one with `decorations` keeps its textarea and is painted.
+    /// The editor replaces a textarea with Markdown or atoms on mount
+    /// (LLP 1045 D5). A field with `decorations` keeps its textarea.
     pub(super) fn editor(&mut self, i: u32, element: &str, e: &str) -> Result<(), String> {
         let plan = self.plan;
         let row = &plan.node(NodesId(i));
@@ -923,18 +1032,24 @@ impl Em<'_> {
                 let decorate = self.uses.rt("decorate");
                 let _ = write!(self.out, "{decorate}({e});");
             }
-            match markup.map(|b| style::literal(plan, plan.code(b.expr))) {
-                Some(Some(v)) if v.as_str() == Some("markdown") => {
-                    self.editor = true;
-                    let mde = self.uses.rt("mde");
-                    let _ = write!(self.out, "{mde}({e});");
-                }
+            let markdown = match markup.map(|b| style::literal(plan, plan.code(b.expr))) {
+                Some(Some(v)) => v.as_str() == Some("markdown"),
                 Some(None) => {
                     return Err(format!(
                         "node {i}: a dynamic `markup` on a text field is not in the JS target"
                     ))
                 }
-                _ => {}
+                None => false,
+            };
+            let atoms = row
+                .bindings
+                .iter()
+                .map(|b| plan.binding(b))
+                .any(|b| b.kind == BindingKind::Prop && b.id == PropId::Atoms as u16);
+            if markdown || atoms {
+                self.editor = true;
+                let mde = self.uses.rt("mde");
+                let _ = write!(self.out, "{mde}({e});");
             }
         }
         Ok(())
@@ -968,18 +1083,44 @@ impl Em<'_> {
         Ok(())
     }
 
-    /// Whether node `i` is a `symbol` or inside one (through regions' arms).
-    pub(super) fn in_symbol(&self, i: u32) -> bool {
-        let plan = self.plan;
-        let mut at = Some(i);
-        while let Some(n) = at {
-            let row = &plan.node(NodesId(n));
-            if NodeType::from_wire(row.node_type) == Some(NodeType::SvgSymbol) {
-                return true;
-            }
-            at = self.parent_of(n);
+    /// Attach static `style`, class, and `<use>` shadow-tree marks for node `i`,
+    /// returning the JS class operand (`"0"` for none, or 1-based class index).
+    pub(super) fn static_style(
+        &mut self,
+        i: u32,
+        css: &str,
+        presence: &str,
+        media_id: Option<usize>,
+        attrs: &mut Vec<(String, String)>,
+    ) -> String {
+        let scope = self.use_scope(i);
+        let inline_symbol =
+            !css.is_empty() && scope == crate::svg_use::Scope::Symbol && media_id.is_none();
+        if inline_symbol {
+            attrs.push(("style".into(), format!("{css}{presence}")));
+        } else if !presence.is_empty() {
+            attrs.push(("style".into(), presence.to_string()));
         }
-        false
+        let class_at = (!css.is_empty()).then(|| {
+            if inline_symbol {
+                self.use_targets.inline_class(css, &mut self.classes)
+            } else {
+                self.class(css)
+            }
+        });
+        if let Some(at) = class_at.filter(|_| i == self.sites.root) {
+            self.root_class = Some(at);
+        }
+        if scope != crate::svg_use::Scope::None {
+            self.use_targets.mark(class_at, media_id, attrs);
+        }
+        class_at.map_or_else(|| "0".to_string(), |at| format!("{}", at + 1))
+    }
+
+    /// Whether node `i` is inside a `symbol` or an SVG element a `use` can
+    /// clone (through regions' arms). `Symbol` takes precedence over `Target`.
+    pub(super) fn use_scope(&self, i: u32) -> crate::svg_use::Scope {
+        self.use_targets.scope(self.plan, i, |n| self.parent_of(n))
     }
 
     /// Node `i`'s parent node, through regions' arms.
@@ -1033,59 +1174,55 @@ pub(super) fn press_keyframes(plan: &exact_plan::Plan) -> Vec<String> {
         .collect()
 }
 
-/// Whether a dynamic style row can reference an element (`url(#…)`).
-pub(super) fn can_refer(plan: &exact_plan::Plan) -> bool {
-    plan.bindings.iter().any(|b| {
-        b.kind == BindingKind::Style
-            && style::literal(plan, plan.code(b.expr)).is_none()
-            && style::can_be(plan, plan.code(b.expr), &|v| v.contains("url("))
-    })
-}
-
 /// Take the presence rows' declarations (LLP 1063) out of a node's static
 /// CSS, returned in the order they were written.
-pub(super) fn presence_decls(css: &mut String) -> String {
+pub(super) fn presence_decls(css: &mut String, media: &[(String, String)]) -> String {
+    let keep_press_timing = media
+        .iter()
+        .any(|(_, d)| d.contains("--exact-press-timing:"));
     let mut kept = String::new();
     let mut taken = String::new();
     for decl in css.split_inclusive(';') {
         // The drag timelines' too (LLP 1057.003 D2, D4): motion-glue.js
         // reads each from the element's own declaration.
-        if super::motion::PRESENCE_ROWS
-            .iter()
-            .chain(&[
-                "--exact-drag-timeline:",
-                "--exact-animation-timeline:",
-                "--exact-animation-play-state:",
-                // A synced animation's clock (LLP 1055.002), read the same way.
-                "--exact-animation-clock:",
-                "--exact-animation-range:",
-                "--exact-timeline-scope:",
-                "--exact-scroll-timeline:",
-                // A browser timeline's consumer, which index.html's `[style*=…]` finds.
-                "--exact-css-timeline:",
-                "--exact-view-timeline:",
-                // The press feedback's factor (LLP 1061) and haptic (LLP 1077
-                // D14), which input-glue.js reads from the element's own style.
-                "--exact-press:",
-                "--exact-press-haptic:",
-                // The pressed paint (LLP 1061 D7), read the same way.
-                "--exact-press-translate:",
-                "--exact-press-x:",
-                "--exact-press-y:",
-                "--exact-base-translated:",
-                "--exact-press-timing:",
-                "--exact-press-opacity:",
-                "--exact-press-opacity-to:",
-                "--exact-press-background-color:",
-                "--exact-press-color:",
-                // A fitted text's (LLP 1116.001 D1.4) and a symbol effect's (LLP 1077
-                // D12), which navigation.js finds by them.
-                "--exact-fit:",
-                "--exact-symbol-effect:",
-                // A hit slop's sides, which index.html's `[style*=…]` finds.
-                "--exact-hit-slop-",
-            ])
-            .any(|p| decl.starts_with(p))
+        if !(keep_press_timing && decl.starts_with("--exact-press-timing:"))
+            && super::motion::PRESENCE_ROWS
+                .iter()
+                .chain(&[
+                    "--exact-drag-timeline:",
+                    "--exact-animation-timeline:",
+                    "--exact-animation-play-state:",
+                    // A synced animation's clock (LLP 1055.002), read the same way.
+                    "--exact-animation-clock:",
+                    "--exact-animation-range:",
+                    "--exact-timeline-scope:",
+                    "--exact-scroll-timeline:",
+                    // A browser timeline's consumer, which index.html's `[style*=…]` finds.
+                    "--exact-css-timeline:",
+                    "--exact-view-timeline:",
+                    // The press feedback's factor (LLP 1061) and haptic (LLP 1077
+                    // D14), which input-glue.js reads from the element's own style.
+                    "--exact-press:",
+                    "--exact-press-haptic:",
+                    // The pressed paint (LLP 1061 D7), read the same way.
+                    "--exact-press-translate:",
+                    "--exact-press-x:",
+                    "--exact-press-y:",
+                    "--exact-base-translated:",
+                    "--exact-press-timing:",
+                    "--exact-press-timing-in:",
+                    "--exact-press-opacity:",
+                    "--exact-press-opacity-to:",
+                    "--exact-press-background-color:",
+                    "--exact-press-color:",
+                    // A fitted text's (LLP 1116.001 D1.4) and a symbol effect's (LLP 1077
+                    // D12), which navigation.js finds by them.
+                    "--exact-fit:",
+                    "--exact-symbol-effect:",
+                    // A hit slop's sides, which index.html's `[style*=…]` finds.
+                    "--exact-hit-slop-",
+                ])
+                .any(|p| decl.starts_with(p))
         {
             taken.push_str(decl);
         } else {
@@ -1101,11 +1238,52 @@ impl Em<'_> {
     /// constant values after mounting, as rt.js `drain` does for bindings.
     pub(crate) fn element_extras(
         &mut self,
+        i: u32,
+        node_type: NodeType,
         tag: &str,
         e: &str,
         attrs: &[(String, String)],
         props: &exact_kernel::SortedMap<String, String>,
     ) {
+        // Clear stale attributes for literal `""` values stripped by `omits_empty`
+        // or omitted ARIA positions and counts when adoption reuses a served element from another branch.
+        let mut omitted = self.aria_numbers.clone();
+        for b in self
+            .plan
+            .node(NodesId(i))
+            .bindings
+            .iter()
+            .map(|b| self.plan.binding(b))
+        {
+            let Some(prop) = (b.kind == BindingKind::Prop)
+                .then(|| PropId::from_wire(b.id))
+                .flatten()
+            else {
+                continue;
+            };
+            let entry = (prop.kind() == exact_kernel::PropKind::Str)
+                .then(|| style::literal(self.plan, self.plan.code(b.expr)))
+                .flatten()
+                .filter(|v| {
+                    v.as_str().is_some_and(|s| {
+                        s.is_empty()
+                            || (prop == PropId::AccessibilityRoleDescription && s.trim().is_empty())
+                    })
+                })
+                .and_then(|_| style::prop_name(node_type, prop).ok())
+                .filter(|_| exact_web::host::template::omits_empty(prop, node_type));
+            if let Some(slot) = omitted.iter_mut().find(|(p, _)| *p == prop) {
+                slot.1 = entry;
+            } else if entry.is_some() {
+                omitted.push((prop, entry));
+            }
+        }
+        let omitted: Vec<String> = omitted.into_iter().filter_map(|(_, name)| name).collect();
+        if !omitted.is_empty() {
+            let po = self.uses.rt("Po");
+            let names = serde_json::to_string(&omitted).unwrap();
+            let _ = write!(self.out, "{po}({e},{names});");
+        }
         for name in ["value", "scrollTop", "scrollLeft"] {
             if let Some(v) = props
                 .get(name)
@@ -1150,12 +1328,20 @@ impl Em<'_> {
 pub(super) fn attributes(
     element: &str,
     props: &exact_kernel::SortedMap<String, String>,
+    keep_role: Option<&str>,
 ) -> (Vec<(String, String)>, Option<String>, String) {
     let mut attrs = Vec::new();
+    // Off the page's thread by default, and always before `src` (LLP 1145 D3, D6).
+    if element == "img" {
+        let decoding =
+            exact_web::host::template::image_decoding(props.get("decoding").map(String::as_str));
+        attrs.push(("decoding".into(), decoding.into()));
+    }
     let mut content = None;
     let mut css = String::new();
     for (name, value) in props {
         match name.as_str() {
+            "decoding" if element == "img" => {}
             "aria-keyshortcuts" if exact_plan::shortcut::portable(value) => {}
             "scrollFollowEnd" | "scrollTop" | "scrollLeft" => {}
             // An authored `autofocus=false` is kept for the agent's tree
@@ -1228,7 +1414,7 @@ pub(super) fn attributes(
                     attrs.push((name.clone(), String::new()));
                 }
             }
-            "href" if !exact_web::host::document::navigable(value) => {}
+            "href" if !exact_web::host::document::navigable_any(value) => {}
             "src" if sandboxed_source(element, props).is_some() => {}
             "src"
                 if element == "iframe"
@@ -1242,8 +1428,6 @@ pub(super) fn attributes(
             _ => attrs.push((name.clone(), value.clone())),
         }
     }
-    // Off the page's thread, so an arrival does not hold a frame (LLP 1145 D3).
-    attrs.extend((element == "img").then(|| ("decoding".into(), "async".into())));
     // A role the element has natively is not restated, as the live host leaves it off.
     let implicit = exact_web::host::implicit_role(element, |name| {
         attrs
@@ -1251,72 +1435,54 @@ pub(super) fn attributes(
             .find(|(k, _)| k == name)
             .map(|(_, v)| v.as_str())
     });
-    if implicit.is_some() {
+    if implicit.is_some() && implicit != keep_role {
         attrs.retain(|(k, v)| !(k == "role" && Some(v.as_str()) == implicit));
     }
     (attrs, content, css)
 }
 
-/// Whether `src` begins with a scheme a package may serve: a lowercase word
-/// that is neither a web scheme nor a host's own (LLP 1133.019 D11 item 1;
-/// the bake's `HOST_SCHEMES`).
-fn package_scheme(src: &str) -> bool {
-    let Some((scheme, _)) = src.split_once(':') else {
-        return false;
-    };
-    scheme.starts_with(|c: char| c.is_ascii_lowercase())
-        && scheme
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-        && ![
-            "http", "https", "data", "blob", "app", "doc", "symbol", "asset", "file", "about",
-        ]
-        .contains(&scheme)
-}
-
-/// A frame's literal `data:` source (refused alone, shown in an opaque
-/// sandbox) with no literal `sandbox`: a bound one decides it, so it is no
-/// attribute (the frame shows about:blank) and rt.js `P` writes it
-/// (`element_extras`), keeping it to decide again as the sandbox changes.
-fn sandboxed_source<'a>(
+/// Places `loading="lazy"` before `src` on repeated images unless `decoding="sync"`,
+/// and defers a static `src` behind a dynamic `decoding` binding (LLP 1145 D6).
+pub(super) fn image_hints(
+    plan: &exact_plan::Plan,
     element: &str,
-    props: &'a exact_kernel::SortedMap<String, String>,
-) -> Option<&'a String> {
-    use exact_web::host::document::{frame_navigable, navigable};
-    props.get("src").filter(|v| {
-        element == "iframe"
-            && !props.contains_key("sandbox")
-            && !navigable(v)
-            && frame_navigable(v, Some(""))
-    })
+    id: NodesId,
+    attrs: &mut Vec<(String, String)>,
+) -> (bool, bool) {
+    if element != "img" {
+        return (false, false);
+    }
+    let repeated = exact_runner::rows::repeated(plan, id);
+    let dynamic_decoding = plan.node(id).bindings.iter().any(|b| {
+        let b = plan.binding(b);
+        b.kind == BindingKind::Prop
+            && b.id == PropId::Decoding as u16
+            && style::literal(plan, plan.code(b.expr)).is_none()
+    });
+    if dynamic_decoding {
+        let symbol = attrs.iter().any(|(k, _)| k == "data-symbol-source");
+        if !symbol {
+            let had_src = attrs.iter().any(|(k, _)| k == "src");
+            attrs.retain(|(k, _)| k != "src");
+            return (repeated, had_src);
+        }
+        return (repeated, false);
+    }
+    let sync = attrs.iter().any(|(k, v)| k == "decoding" && v == "sync");
+    if repeated && !sync {
+        let at = attrs
+            .iter()
+            .position(|(k, _)| k == "decoding")
+            .map_or(0, |i| i + 1);
+        attrs.insert(at, ("loading".into(), "lazy".into()));
+    }
+    (repeated, false)
 }
 
-/// Props that belong to native hosts alone and carry no DOM representation on the web
-/// (system bars, LLP 1105 D7; UIKit glass/menus/tips, LLP 1035.006.000 D4; Apple webview
-/// gestures/magnification; warm OTA delivery hold).
-pub(crate) fn native_only_prop(id: u16) -> bool {
-    matches!(
-        PropId::from_wire(id),
-        Some(
-            PropId::AppleMagnification
-                | PropId::AppleAllowsMagnification
-                | PropId::AppleAllowsBackForwardNavigationGestures
-                | PropId::AppleInactiveSchedulingPolicy
-                | PropId::StatusBarStyle
-                | PropId::StatusBarAnimation
-                | PropId::SystemBarsHidden
-                | PropId::GlassInteractive
-                | PropId::MenuOrder
-                | PropId::KeepsMenuPresented
-                | PropId::Arrangement
-                | PropId::Tip
-                | PropId::TipMessage
-                | PropId::TipImage
-                | PropId::TipDone
-                | PropId::DeliveryHold
-        )
-    )
-}
+#[path = "rows_props.rs"]
+mod rows_props;
+pub(crate) use rows_props::native_only_prop;
+use rows_props::{package_scheme, sandboxed_source};
 
 #[cfg(test)]
 #[path = "rows_tests.rs"]

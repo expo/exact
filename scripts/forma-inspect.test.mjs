@@ -219,11 +219,15 @@ test('an `:active` row lowered to the press paint is joined at its part, read-on
   const dir = mkdtempSync(joinPath(tmpdir(), 'exact-inspect-active-'));
   try {
     const app = joinPath(dir, 'app.contract');
-    const text = ['component App', '  view', '    text "x"', '', '', '', '    box', '      :active', '        background-color="accent.soft"', '        color="#f00"', ''].join('\n');
+    const text = ['component App', '  view', '    text "x"', '', '', '', '    box', '      :active', '        background-color="accent.soft"', '        color="#f00"', '        transition="opacity 60ms"', ''].join('\n');
     writeFileSync(app, text);
     const part = { file: app, line: 9, col: 9, end_col: 25 };
     const map = { digest: 'p1', sources: [{ file: app, sha256: sha(text) }], nodes: [
-      { file: app, line: 7, col: 5, end_col: 11, component: 'App', chain: [], bindings: [{ row: 'press_background_color', states: [{ state: 'active', origin: 'own', at: part }] }, { row: 'press_color', states: [{ state: 'active', origin: 'own', at: { ...part, line: 10 } }] }] },
+      { file: app, line: 7, col: 5, end_col: 11, component: 'App', chain: [], bindings: [
+        { row: 'press_background_color', states: [{ state: 'active', origin: 'own', at: part }] },
+        { row: 'press_color', states: [{ state: 'active', origin: 'own', at: { ...part, line: 10 } }] },
+        { row: 'press_transition', states: [{ state: 'active', origin: 'own', at: { ...part, line: 11 } }] },
+      ] },
     ] };
     const selected = { node: 1, site: 0, instance: [], rows: [
       { name: 'press_background_color', value: '#00f', source: 'authored', token: { names: ['accent.soft'], text: 'accent.soft', modes: '', implied: false } },
@@ -242,9 +246,17 @@ test('an `:active` row lowered to the press paint is joined at its part, read-on
     // `uses` names the part's own place; outlining it finds the node.
     expect(sitesAt(map, part)).toEqual([0]);
     // What is held (LLP 1122 D8): an `:active` row at its part, named by its state.
-    const held = join({ id: 'web-1' }, { ...selected, held: { state: 'active', rows: [{ name: 'press_background_color', value: '#00f' }, { name: 'press_scale', value: '0.95' }] } }, map);
+    const held = join({ id: 'web-1' }, { ...selected, held: { state: 'active', rows: [
+      { name: 'press_background_color', value: '#00f' },
+      { name: 'press_scale', value: '0.95' },
+      { name: 'press_transition', value: 'opacity 60ms' },
+    ] } }, map);
     // (Named as its author wrote it, under its part: theme2's 16:13 (2); the press row beside it.)
-    expect(held.held.rows.map(r => [r.name, r.row, r.state, r.source?.line])).toEqual([['background-color', 'press_background_color', 'active', 9], ['press_scale', undefined, 'active', 7]]);
+    expect(held.held.rows.map(r => [r.name, r.row, r.state, r.source?.line])).toEqual([
+      ['background-color', 'press_background_color', 'active', 9],
+      ['press_scale', undefined, 'active', 7],
+      ['transition', 'press_transition', 'active', 11],
+    ]);
     // Named on a node inside the press (stage 9 E): joined at the press's own site, its rows' tokens kept.
     const inner = { ...map, nodes: [...map.nodes, { file: app, line: 12, col: 7, end_col: 11, component: 'App', chain: [], bindings: [] }] };
     const label = { node: 2, site: 1, instance: [], rows: [], held: { state: 'active', node: 1, site: 0, instance: [], rows: [{ name: 'press_background_color', value: '#00f', token: { names: ['accent.soft'], text: 'accent.soft', modes: '', implied: false } }] } };
@@ -411,6 +423,7 @@ test('a style\'s state part row joins on the state rung for set-state, the defau
     expect(textOf('opacity=0.8//note')).toBe('0.8');
     expect(textOf('opacity=0.8 color="red"')).toBe('0.8');
     expect(textOf('background-color="a b" color="red" // c')).toBe('a b');
+    expect(stateRung({ name: 'press_translate' }, { state: 'active', origin: 'class:Card', at: { file: post, line: 2, col: 5, end_col: 14 } }, dir, () => 'style Card\n    translate="0 2px"\n')).toEqual({ rung: 'state', style: 'Card', state: 'active', row: 'translate', file: 'post.contract', text: '0 2px' });
     // A file moved since: nothing offered.
     writeFileSync(post, `${text}// edited\n`);
     expect(join({ id: 'web-1' }, selected, map, { app: dir }).rows[1].editable.rung).toBe(null);
@@ -966,6 +979,38 @@ test('forma/1.17: copies go once per plan per registration, to a build that walk
   status(P2);
   expect(inspects().filter(f => f.copies)).toEqual([]);
   expect(inspects().every(f => 'on' in f)).toBe(true);
+});
+
+test('forma/1.17: copy groups refresh when the source map changes under identical plan bytes', () => {
+  const frames = [], P1 = '1'.repeat(64);
+  let groups = 'r1:AAE=';
+  const channel = buildChannel({ send: () => {}, log: () => {}, copiesFor: d => (d === P1 ? groups : null) });
+  const opened = channel.open(f => frames.push(f));
+  const inspects = () => frames.filter(f => f.kind === 'inspect');
+  const status = planDigest => channel.report(JSON.stringify({ nonce: opened.nonce, kind: 'status', planDigest }));
+  channel.report(JSON.stringify({ nonce: opened.nonce, kind: 'register', id: 'web-1', host: 'web-js', capabilities: ['inspect', 'copies'], plan: 'g', planDigest: P1, design: 'd1' }));
+  frames.length = 0;
+  channel.inspect('tool', 'web-1', { on: true });
+  expect(inspects()).toEqual([{ kind: 'inspect', on: true, seq: expect.any(Number), copies: { plan: P1, data: 'r1:AAE=' } }]);
+
+  // While inspecting, reporting the same plan digest after the map's copy groups changed pushes the new groups.
+  groups = 'r1:AAI=';
+  frames.length = 0;
+  status(P1);
+  expect(inspects()).toEqual([{ kind: 'inspect', copies: { plan: P1, data: 'r1:AAI=' } }]);
+  frames.length = 0;
+  status(P1);
+  expect(inspects()).toEqual([]);
+
+  // Leaving inspect, changing the map's copy groups again under the same plan digest, reporting status,
+  // and re-entering inspect sends the updated groups on re-entry.
+  channel.inspect('tool', 'web-1', { on: false });
+  groups = 'r1:AAM=';
+  frames.length = 0;
+  status(P1);
+  expect(inspects()).toEqual([]);
+  channel.inspect('tool', 'web-1', { on: true });
+  expect(inspects()).toEqual([{ kind: 'inspect', on: true, seq: expect.any(Number), copies: { plan: P1, data: 'r1:AAM=' } }]);
 });
 
 test('forma/1.17: a select sends the plan\'s copies first when none went yet (its source map read after the plan was named)', () => {

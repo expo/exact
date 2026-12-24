@@ -219,7 +219,7 @@ fn a_refused_stream_option_is_marked_at_bake_and_plain_in_an_answer() {
     // placeholder; the source's own TypeError fails the bake as before.
     let deferred = bake.query("work", &super::storage::args("stream-option-uncaught", ""));
     assert!(
-        matches!(&deferred, Err(exact_runner::DataError::DeferredAtBake { message: m, warning: true }) if m.contains("a stream has no timeout")),
+        matches!(&deferred, Err(exact_runner::DataError::DeferredAtBake { message: m, warning: true, fact: false }) if m.contains("a stream has no timeout")),
         "{deferred:?}"
     );
     let fatal = bake.query("work", &super::storage::args("own-uncaught", ""));
@@ -295,7 +295,7 @@ fn stream_open_refusals_and_bake_mark() {
     );
     let deferred = bake.query("work", &super::storage::args("stream-open-uncaught", ""));
     assert!(
-        matches!(&deferred, Err(exact_runner::DataError::DeferredAtBake { message: msg, warning: true }) if msg.contains("exactStreamOpen")),
+        matches!(&deferred, Err(exact_runner::DataError::DeferredAtBake { message: msg, warning: true, fact: false }) if msg.contains("exactStreamOpen")),
         "{deferred:?}"
     );
 }
@@ -482,7 +482,7 @@ fn native_fetch_exposes_set_cookie_and_get_set_cookie_while_ssr_strips_them() {
         let root = Root::new();
         let mut m = root.module();
         if render_ssr {
-            m.render_web();
+            m.render_web(None);
         }
         m.activate().unwrap();
         let mut s = Store::new(super::storage::GRANTS, Vec::<(String, Vec<u8>)>::new());
@@ -514,10 +514,16 @@ fn native_fetch_exposes_set_cookie_and_get_set_cookie_while_ssr_strips_them() {
                 continue;
             }
             let (_, outcome, _) = ready.into_iter().next().unwrap();
-            let Answer::Now(v) = m.parse(&mut s, "work", &a, outcome).unwrap() else {
-                panic!("fetch settles");
-            };
-            return serde_json::from_str(&text(v)).unwrap();
+            let mut outcome = outcome;
+            loop {
+                match m.parse(&mut s, "work", &a, outcome).unwrap() {
+                    Answer::Now(v) => return serde_json::from_str(&text(v)).unwrap(),
+                    Answer::Later(request) => {
+                        let token = request.continuation.expect("response body read");
+                        outcome = m.continuation(token).unwrap()();
+                    }
+                }
+            }
         }
     };
 

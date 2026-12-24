@@ -213,6 +213,7 @@ const LAYOUT_EVENTS: &[&str] = &[
     "intersect",
     "reachstart",
     "reachend",
+    "visiblerangechange",
     "transformgeometry",
 ];
 
@@ -244,6 +245,8 @@ const PERSON_EVENTS: &[&str] = &[
     "keyup",
     "keycapture",
     "beforeinput",
+    "compositionstart",
+    "compositionend",
     "input",
     "change",
     "select",
@@ -340,6 +343,7 @@ fn attr_moves(name: &str) -> Option<&'static str> {
         "popover",
         "tip",
         "emojiPicker",
+        "keyboardDoneButton",
         "entersFullScreenWhenPlaybackBegins",
     ];
     const SCROLLS: &[&str] = &[
@@ -449,6 +453,12 @@ impl<'a> Fence<'a> {
             // An action only the person runs reads a fact once per event, which cannot feed back
             if on.is_some() || self.auto.contains_key(name) {
                 let mut locals = captured.get(name).cloned().unwrap_or_default();
+                locals.extend(
+                    a.params
+                        .iter()
+                        .filter(|p| !p.name.starts_with("@capture:"))
+                        .map(|p| (p.name.as_str(), None)),
+                );
                 self.body(name, &a.body, on, &mut locals, out);
             }
         }
@@ -582,7 +592,7 @@ impl<'a> Fence<'a> {
                         }
                     }
                 }
-                Stmt::Refresh { target, .. } => {
+                Stmt::Forget { target, .. } | Stmt::Refresh { target, .. } => {
                     if let Some((read, _)) = on {
                         out.push(Flow::Fed(target, read, Some(action)));
                     }
@@ -593,9 +603,27 @@ impl<'a> Fence<'a> {
                     otherwise,
                     ..
                 } => {
-                    let inner = on.or(self.reads(cond, locals).map(|read| (read, How::Branch)));
-                    self.body(action, then, inner, locals, out);
-                    self.body(action, otherwise, inner, locals, out);
+                    let (mut cond, mut then, mut otherwise) =
+                        (cond, then.as_slice(), otherwise.as_slice());
+                    let mut inner = on;
+                    loop {
+                        inner = inner.or(self.reads(cond, locals).map(|read| (read, How::Branch)));
+                        self.body(action, then, inner, locals, out);
+                        if let [Stmt::If {
+                            cond: nc,
+                            then: nt,
+                            otherwise: no,
+                            ..
+                        }] = otherwise
+                        {
+                            cond = nc;
+                            then = nt.as_slice();
+                            otherwise = no.as_slice();
+                        } else {
+                            self.body(action, otherwise, inner, locals, out);
+                            break;
+                        }
+                    }
                 }
                 Stmt::Match {
                     subject,

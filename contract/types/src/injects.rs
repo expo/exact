@@ -51,6 +51,9 @@ pub(super) fn check_injects(
         }
         provided.push(provider);
     }
+    for b in &root.exposes {
+        sink.keep(infer(&b.expr, scope, &types.shapes));
+    }
     let mut errors = InjectErrors {
         sink,
         refused,
@@ -91,10 +94,14 @@ fn check_inject_nodes<'a>(
 ) -> Result<(), TypeError> {
     for node in nodes {
         let is_site = !matches!(node, Node::Use { .. } | Node::Children { .. });
-        if is_site && site_depth >= 256 {
+        if is_site && site_depth >= contract_syntax::MAX_SITE_DEPTH {
             return err(
                 "syntax-inline-depth",
-                "inlined views nest more than 256 sites deep",
+                format!(
+                    "inlined views nest {} sites deep, over the limit of {}",
+                    site_depth + 1,
+                    contract_syntax::MAX_SITE_DEPTH
+                ),
                 node.span(),
             );
         }
@@ -165,15 +172,15 @@ fn check_inject_nodes<'a>(
                         ));
                     }
                     if !can_unify(want, got) {
-                        errors.sink.push(TypeError {
-                            id: "type-provide",
-                            message: format!(
+                        errors.sink.push(TypeError::rejected(
+                            "type-provide",
+                            format!(
                                 "the provided `{}` is `{got}`, but `{name}` injects `{want}`{}",
                                 inject.name,
                                 super::records::nominal_note(got, want, &types.shapes)
                             ),
-                            span: binding.span,
-                        });
+                            binding.span,
+                        ));
                     }
                 }
                 if depth >= 32 {
@@ -184,11 +191,17 @@ fn check_inject_nodes<'a>(
                     );
                 }
                 let target_scope = types.component_scope(target_c, target_t);
-                let child_fill = target_c.slot.then(|| Fill {
-                    nodes: children,
-                    scope: scope.clone(),
-                    provides: provides.clone(),
-                    outer: fill.cloned().map(Box::new),
+                let child_fill = target_c.slot.then(|| {
+                    let mut fill_provides = provides.clone();
+                    for b in &target_c.exposes {
+                        fill_provides.push(Provider::new(b, &target_scope, types, file));
+                    }
+                    Fill {
+                        nodes: children,
+                        scope: scope.clone(),
+                        provides: fill_provides,
+                        outer: fill.cloned().map(Box::new),
+                    }
                 });
                 let outer = provides.len();
                 for b in &target_c.provides {

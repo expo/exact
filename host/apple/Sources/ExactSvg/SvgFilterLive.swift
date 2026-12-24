@@ -114,8 +114,8 @@ final class SvgFilterLive {
         SvgFilterLive.inFlight += 1
         DispatchQueue.main.async { [weak self] in
             SvgFilterLive.inFlight -= 1
-            self?.kick()
-            if SvgFilterLive.inFlight == 0 { ExactSession.workEndedEverywhere() }
+            let showed = self?.kick() ?? false
+            if SvgFilterLive.inFlight == 0 || showed { ExactSession.workEndedEverywhere(changedScreen: showed) }
         }
     }
 
@@ -144,13 +144,23 @@ final class SvgFilterLive {
     }
 
     /// Whether `els` hold any animation at all (the picture then follows
-    /// them from its first frame).
+    /// them from its first frame). Only traverses structural container keys,
+    /// skipping path coordinates and paint payloads.
     static func animated(_ v: Any) -> Bool {
         if let d = v as? [String: Any] {
             if let specs = d["a"] as? [Any], !specs.isEmpty { return true }
-            return d.values.contains(where: animated)
+            if let els = d["els"], animated(els) { return true }
+            if let c = d["c"], animated(c) { return true }
+            if let tf = d["tf"], animated(tf) { return true }
+            if let fl = d["fl"], animated(fl) { return true }
+            if let mk = d["mk"], animated(mk) { return true }
+            if let f = d["f"] as? [String: Any], animated(f) { return true }
+            if let s = d["s"] as? [String: Any], animated(s) { return true }
+            return false
         }
-        if let a = v as? [Any] { return a.contains(where: animated) }
+        if let a = v as? [Any] {
+            for item in a { if animated(item) { return true } }
+        }
         return false
     }
 
@@ -187,14 +197,15 @@ final class SvgFilterLive {
     /// Stop drawing (the element is gone).
     func stop() { animate(false); last = nil; pending = nil }
 
-    /// Main thread: start the next draw when none is running.
-    private func kick() {
+    /// Main thread: start the next draw when none is running. Returns true if it showed a picture synchronously.
+    @discardableResult
+    private func kick() -> Bool {
         scheduled = false
-        guard !busy, gpu < 2, let p = pending else { return }
+        guard !busy, gpu < 2, let p = pending else { return false }
         pending = nil
         if p.text {
-            if let (surface, shown) = draw(p) { show(surface, shown) }
-            return
+            if let (surface, shown) = draw(p) { show(surface, shown); return true }
+            return false
         }
         // The queue encodes this draw and is free for the next one while
         // the GPU runs it (two in flight at most); its surface shows when
@@ -207,20 +218,24 @@ final class SvgFilterLive {
                 guard let self else { return }
                 self.busy = false
                 self.gpu += 1
-                if self.pending != nil, self.gpu < 2 { self.kick() }
+                if self.pending != nil, self.gpu < 2, self.kick() {
+                    ExactSession.workEndedEverywhere(changedScreen: true)
+                }
             }
             SvgFilterLive.done.async { [weak self] in
                 started?.wait()
                 DispatchQueue.main.async { [weak self] in
                     SvgFilterLive.inFlight -= 1
-                    defer { if SvgFilterLive.inFlight == 0 { ExactSession.workEndedEverywhere() } }
+                    var showed = false
+                    defer { if SvgFilterLive.inFlight == 0 || showed { ExactSession.workEndedEverywhere(changedScreen: showed) } }
                     guard let self else { return }
                     self.gpu -= 1
-                    if let started { self.show(started.surface, started.shown) }
-                    if self.pending != nil, !self.busy { self.kick() }
+                    if let started { self.show(started.surface, started.shown); showed = true }
+                    if self.pending != nil, !self.busy { showed = self.kick() || showed }
                 }
             }
         }
+        return false
     }
 
     /// Draws encoded and not yet done on the GPU (main thread).

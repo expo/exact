@@ -64,6 +64,47 @@ fn a_file_input_is_a_control_with_accept_and_multiple() {
 }
 
 #[test]
+fn photo_location_requires_an_explicit_image_picker_and_no_permissions() {
+    let input = |attrs: &str| format!("component App\n  view\n    input type=\"file\" {attrs}\n");
+    let photo = r#"accept="image/*" android.requestPhotoLocation=true"#;
+    for attrs in [
+        r#"accept="image/*""#,
+        r#"accept="image/*" android.requestPhotoLocation=false"#,
+        photo,
+    ] {
+        let plan = contract::compile(&input(attrs)).unwrap();
+        let uses = contract::native::android_uses(&plan);
+        assert_eq!(uses.contains(&"photoLocation"), attrs == photo);
+        assert!(contract::native::android_permissions(&plan, Some(""), "").is_empty());
+    }
+    for accept in ["", "*/*", "video/*", "image/*,video/*", "image/jpeg"] {
+        let source = input(&photo.replace("image/*", accept));
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "lower-picker-location");
+        assert!(error.message.contains("image/*"));
+    }
+    let dynamic =
+        input(&photo.replace("true", "ask")).replace("  view", "  state ask = true\n  view");
+    assert_eq!(
+        contract::compile(&dynamic).unwrap_err().id,
+        "lower-picker-location"
+    );
+    for element in [
+        "column",
+        "input",
+        "input type=\"checkbox\"",
+        "input type=\"file\"",
+    ] {
+        let source =
+            format!("component App\n  view\n    {element} android.requestPhotoLocation=true\n");
+        assert_eq!(
+            contract::compile(&source).unwrap_err().id,
+            "lower-picker-location"
+        );
+    }
+}
+
+#[test]
 fn change_carries_the_picked_records_and_cancel_nothing() {
     let mut r = boot(COMPOSE);
     let attach = view_of(&r, "attach");
@@ -140,6 +181,14 @@ fn the_bake_bounds_accept_and_refuses_capture() {
         refused(&view("accept=\"application/octet-stream\"")),
         "bake-picker-accept"
     );
+    assert_eq!(refused(&view("accept=\".csv\"")), "bake-picker-accept");
+    for bad in [".", ".csv.", ".c sv", ".é", ".1234567890123456", ".a/b"] {
+        assert_eq!(
+            refused(&view(&format!("accept=\"{bad}\""))),
+            "lower-picker-accept",
+            "malformed picker ending {bad:?}"
+        );
+    }
     let bound = "component App\n  state kinds = \"image/*\"\n  view\n    input type=\"file\" accept=kinds\n";
     assert_eq!(refused(bound), "lower-picker-accept");
     assert_eq!(

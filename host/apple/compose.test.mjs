@@ -1,10 +1,11 @@
 import { test, expect, spyOn } from 'bun:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { appSwiftPackageGraph, lockSwiftPackages, packageCompiler } from './compose.mjs';
+import { appleImplementations } from '../../js/bake/src/typescript.mjs';
 import * as appleToolchain from './toolchain.mjs';
 import { useXcode } from './devices.mjs';
 
@@ -354,6 +355,32 @@ public final class PeerModule: ExactPackage {
   }
 }, 120_000);
 
+test("packageCompiler refuses a half-declared Objective-C bridge by the package's name", () => {
+  const compile = half => () => packageCompiler({ packages: [{ extension: 'half', module: 'ExactPkg_half', sources: [], ...half }] });
+  expect(compile({ objc: ['/half/Bridge.m'] })).toThrow("half's Apple implementation lists Objective-C sources and no objcModule for Swift to import them by");
+  expect(compile({ objcModule: { name: 'HalfObjC', header: '/half/Bridge.h' } })).toThrow("half's Apple implementation lists an objcModule and no Objective-C sources");
+  expect(compile({ objc: ['/half/Bridge.m'], objcModule: { header: '/half/Bridge.h' } })).toThrow("half's Apple implementation's objcModule needs a name and a header");
+});
+
+test('an objcModule whose manifest gives no header reaches that refusal from the bake', () => {
+  for (const objcModule of [{ name: 'QueueObjC' }, { name: 'QueueObjC', header: '' }]) {
+    const dir = mkdtempSync(resolve(tmpdir(), 'compose-objc-manifest-'));
+    const put = (file, value) => { mkdirSync(dirname(resolve(dir, file)), { recursive: true }); writeFileSync(resolve(dir, file), typeof value === 'string' ? value : JSON.stringify(value)); };
+    try {
+      put('package.json', { dependencies: { '@fixture/queue': '1.0.0' } });
+      put('app.json', { name: 'Queue', app: { id: 'dev.exact.queue', name: 'Queue' }, host: { macos: {} } });
+      put('app.contract', 'component App\n  view\n    queue-view\n');
+      put('node_modules/@fixture/queue/package.json', { name: '@fixture/queue', version: '1.0.0', exports: { '.': './exact.json', './apple': './apple/exact.json' } });
+      put('node_modules/@fixture/queue/exact.json', { kind: 'interface', name: '@fixture/queue', names: [], views: ['queue-view'] });
+      put('node_modules/@fixture/queue/apple/exact.json', { kind: 'implementation', implements: '@fixture/queue@1.0.0', platform: 'apple', targets: ['macos'],
+        sources: { swift: ['Queue.swift'], objc: ['Bridge.m'], objcModule }, class: 'Queue' });
+      const packages = appleImplementations(dir, 'macos', { queue: '@fixture/queue' });
+      expect(packages).toHaveLength(1);
+      expect(() => packageCompiler({ packages })).toThrow("queue's Apple implementation's objcModule needs a name and a header");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
 test('Swift lock discovery skips apps with no Apple platform and passes explicit --target-dir for Apple apps (#2189)', () => {
   const scratch = mkdtempSync(resolve(tmpdir(), 'swift-lock-platforms-'));
   const dir = resolve(scratch, 'app');
@@ -473,5 +500,21 @@ test('Swift lock discovery skips apps with no Apple platform and passes explicit
     if (savedRoot === undefined) delete process.env.EXACT_ROOT;
     else process.env.EXACT_ROOT = savedRoot;
     rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test('lockSwiftPackages removes obsolete Package.resolved when no Swift packages remain', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-swift-lock-empty-'));
+  try {
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Bare', app: { id: 'dev.exact.bare', name: 'Bare' }, host: { macos: {} } }));
+    writeFileSync(resolve(dir, 'app.contract'), 'component App\n  view\n    text "hi"\n');
+    const lock = resolve(dir, 'Package.resolved');
+    writeFileSync(lock, JSON.stringify({ version: 3, pins: [{ identity: 'old', location: 'https://example.com/old.git', state: { version: '1.0.0', revision: 'a'.repeat(40) } }] }));
+    const app = { dir, target: resolve(dir, 'target'), manifest: { name: 'Bare', app: { id: 'dev.exact.bare', name: 'Bare' }, host: { macos: {} } } };
+    expect(lockSwiftPackages(app)).toBe(`${lock}: removed (no Swift packages)`);
+    expect(existsSync(lock)).toBe(false);
+    expect(lockSwiftPackages(app)).toBeNull();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

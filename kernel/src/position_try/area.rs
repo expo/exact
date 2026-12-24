@@ -1,25 +1,92 @@
 //! Region sizing and placement for painted invoker popovers (LLP 1021 D2).
 use super::BlockTactic;
-use crate::{BlockAxis, BlockMeasure, Dimension, Direction, Env, HostBlock, StyleId, StyleProps};
+use crate::{
+    BlockAxis, BlockMeasure, Dimension, Direction, Env, HostBlock, PositionArea, StyleId,
+    StyleProps,
+};
+
+impl PositionArea {
+    /// Accept CSS case and whitespace in the admitted keyword order.
+    pub fn from_css(text: &str) -> Option<Self> {
+        Self::from_name(text).or_else(|| {
+            let mut words = text.split_ascii_whitespace();
+            match (words.next()?, words.next(), words.next()) {
+                (word, None, _) => Self::from_name(&word.to_ascii_lowercase()),
+                (first, Some(second), None) => Self::from_name(&format!(
+                    "{} {}",
+                    first.to_ascii_lowercase(),
+                    second.to_ascii_lowercase()
+                )),
+                _ => None,
+            }
+        })
+    }
+}
+
+/// Resolve a logical `position-area` to its physical twin in the containing
+/// block's writing direction (CSS Anchor Positioning 1 §3.1; LLP 1021 D2).
+/// Physical values, `none` and `center` return unchanged.
+pub const fn resolve(area: PositionArea, containing_block: Direction) -> PositionArea {
+    use PositionArea::*;
+    let (ltr, rtl) = match area {
+        BlockEndSpanInlineEnd => (BottomSpanRight, BottomSpanLeft),
+        BlockEnd => (Bottom, Bottom),
+        BlockEndSpanAll => (BottomSpanAll, BottomSpanAll),
+        BlockStartSpanInlineEnd => (TopSpanRight, TopSpanLeft),
+        BlockStart => (Top, Top),
+        BlockStartSpanAll => (TopSpanAll, TopSpanAll),
+        InlineEndSpanBlockEnd => (RightSpanBottom, LeftSpanBottom),
+        BlockEndSpanInlineStart => (BottomSpanLeft, BottomSpanRight),
+        BlockStartSpanInlineStart => (TopSpanLeft, TopSpanRight),
+        InlineStart => (Left, Right),
+        InlineEnd => (Right, Left),
+        InlineStartSpanBlockStart => (LeftSpanTop, RightSpanTop),
+        InlineStartSpanBlockEnd => (LeftSpanBottom, RightSpanBottom),
+        InlineStartSpanAll => (LeftSpanAll, RightSpanAll),
+        InlineEndSpanBlockStart => (RightSpanTop, LeftSpanTop),
+        InlineEndSpanAll => (RightSpanAll, LeftSpanAll),
+        BlockStartInlineStart => (TopLeft, TopRight),
+        BlockStartInlineEnd => (TopRight, TopLeft),
+        BlockEndInlineStart => (BottomLeft, BottomRight),
+        BlockEndInlineEnd => (BottomRight, BottomLeft),
+        None | BottomSpanRight | Bottom | BottomSpanAll | TopSpanRight | Top | TopSpanAll
+        | Center | RightSpanBottom | BottomSpanLeft | TopSpanLeft | Left | Right | LeftSpanTop
+        | LeftSpanBottom | LeftSpanAll | RightSpanTop | RightSpanAll | TopLeft | TopRight
+        | BottomLeft | BottomRight => (area, area),
+    };
+    match containing_block {
+        Direction::Ltr => ltr,
+        Direction::Rtl => rtl,
+    }
+}
 
 type Rect = (f32, f32, f32, f32);
-const FALLBACKS: &str = "flip-block, flip-inline, flip-block flip-inline";
+const DEFAULT_FALLBACKS: &str = "flip-block, flip-inline, flip-block flip-inline";
 
 /// The selected option belongs to one opening and survives anchor movement and resize.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct History {
     choice: usize,
     inputs: Option<Options>,
     scroll: Option<(f32, f32)>,
 }
-#[derive(PartialEq)]
+#[derive(Clone)]
 struct Options {
-    area: String,
+    authored: PositionArea,
+    resolved: PositionArea,
     fallbacks: String,
-    rtl: bool,
     margins: [Dimension; 4],
     sizing: [Dimension; 6],
     size: (f32, f32),
+}
+impl Options {
+    fn preserves_choice(&self, other: &Self) -> bool {
+        (self.authored == other.authored || self.resolved == other.resolved)
+            && self.fallbacks == other.fallbacks
+            && self.margins == other.margins
+            && self.sizing == other.sizing
+            && self.size == other.size
+    }
 }
 
 /// A border box's origin, and the region and tactic to retain for its final layout.
@@ -45,30 +112,40 @@ struct Attempt {
 /// out again before using the origin, so descendants and percentages agree.
 /// `scroll` sums the offsets between the invoker and its viewport; the selected
 /// option keeps its sizing basis while that scroll moves it.
+/// `containing_block` is the writing direction of the popover's containing
+/// block (for a top-layer popover, the document's `direction`). It resolves
+/// logical areas, the unauthored default, fallbacks and overflow start edges.
+#[allow(clippy::too_many_arguments)]
 pub fn place<E>(
     style: &StyleProps,
     env: &Env,
+    containing_block: Direction,
     anchor: Rect,
     viewport: (f32, f32),
     scroll: (f32, f32),
     history: &mut History,
     mut measure: impl FnMut(HostBlock) -> Result<BlockMeasure, E>,
 ) -> Result<Placement, E> {
-    let rtl = style.direction == Direction::Rtl;
+    let rtl = containing_block == Direction::Rtl;
     let said = style.mask.union(style.written);
-    let area = if said.has(StyleId::PositionArea) {
-        style.position_area.name()
-    } else if rtl {
-        "bottom span-left"
+    let authored = said.has(StyleId::PositionArea);
+    let effective = if authored {
+        style.position_area
     } else {
-        "bottom span-right"
+        PositionArea::BlockEndSpanInlineEnd
     };
+    let resolved = resolve(effective, containing_block);
+    debug_assert!(
+        resolve(resolved, Direction::Ltr) == resolved
+            && resolve(resolved, Direction::Rtl) == resolved
+    );
+    let area = resolved.name();
     let fallbacks = if said.has(StyleId::PositionTryFallbacks) {
         style.position_try_fallbacks.css()
-    } else if said.has(StyleId::PositionArea) {
+    } else if authored {
         "none".into()
     } else {
-        FALLBACKS.into()
+        DEFAULT_FALLBACKS.into()
     };
     let block = |width, height, tactic| HostBlock {
         width: BlockAxis::Region(width),
@@ -104,9 +181,9 @@ pub fn place<E>(
     }
     let size = measured.border;
     let options = Options {
-        area: area.into(),
+        authored: effective,
+        resolved,
         fallbacks,
-        rtl,
         margins: [
             style.margin_top.clone(),
             style.margin_right.clone(),
@@ -125,10 +202,6 @@ pub fn place<E>(
         .map(|d| d.resolve(env)),
         size,
     };
-    if history.inputs.as_ref() != Some(&options) {
-        history.choice = 0;
-        history.scroll = None;
-    }
     let tries: Vec<_> = std::iter::once("none")
         .chain(
             options
@@ -139,6 +212,18 @@ pub fn place<E>(
         )
         .collect();
     let base = axes(area);
+    // Changing only the containing block's direction, or making the effective
+    // area explicit in its physical twin, keeps the selected fallback and
+    // remeasures it before trying the base again (CSS Anchor Positioning 1 §6.5).
+    if !history
+        .inputs
+        .as_ref()
+        .is_some_and(|prev| prev.preserves_choice(&options))
+    {
+        history.choice = 0;
+        history.scroll = None;
+    }
+    debug_assert!(history.choice < tries.len());
     let mut attempt = |index: usize, anchor: Rect| -> Result<Attempt, E> {
         let (x, y, sides) = flipped(tries[index], base, [0, 1, 2, 3], rtl);
         let r = region((x, y), anchor, viewport);
@@ -207,29 +292,40 @@ pub fn place<E>(
 pub fn origin(
     style: &StyleProps,
     env: &Env,
+    containing_block: Direction,
     anchor: Rect,
     size: (f32, f32),
     viewport: (f32, f32),
     history: &mut History,
 ) -> (f32, f32) {
-    place(style, env, anchor, viewport, (0., 0.), history, |block| {
-        let margins = [
-            style.margin_top.clone(),
-            style.margin_right.clone(),
-            style.margin_bottom.clone(),
-            style.margin_left.clone(),
-        ]
-        .map(|d| match d.resolve(env) {
-            Dimension::Points(n) => n,
-            _ => 0.,
-        });
-        Ok::<_, std::convert::Infallible>(BlockMeasure {
-            border: size,
-            used: size,
-            margin: block.tactic.0.map(|i| margins[usize::from(i)]),
-            ..Default::default()
-        })
-    })
+    // Without a host block, percentage and auto margins are not resolved against a region.
+    let margins = [
+        style.margin_top.clone(),
+        style.margin_right.clone(),
+        style.margin_bottom.clone(),
+        style.margin_left.clone(),
+    ]
+    .map(|d| match d.resolve(env) {
+        Dimension::Points(n) => n,
+        _ => 0.,
+    });
+    place(
+        style,
+        env,
+        containing_block,
+        anchor,
+        viewport,
+        (0., 0.),
+        history,
+        |block| {
+            Ok::<_, std::convert::Infallible>(BlockMeasure {
+                border: size,
+                used: size,
+                margin: block.tactic.0.map(|i| margins[usize::from(i)]),
+                ..Default::default()
+            })
+        },
+    )
     .unwrap()
     .origin
 }
@@ -363,305 +459,5 @@ fn overflowed(a: Attempt, anchor: Rect, rtl: bool, viewport: (f32, f32)) -> (f32
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    type Margins = [f32; 4];
-    type Rect4 = Rect;
-
-    fn origin(
-        style: &StyleProps,
-        env: &Env,
-        anchor: Rect,
-        size: (f32, f32),
-        viewport: (f32, f32),
-        history: &mut History,
-    ) -> (f32, f32) {
-        super::place(style, env, anchor, viewport, (0., 0.), history, |block| {
-            let margins = [
-                style.margin_top.clone(),
-                style.margin_right.clone(),
-                style.margin_bottom.clone(),
-                style.margin_left.clone(),
-            ]
-            .map(|d| d.at_basis(env, block.width.length()));
-            let margin = block.tactic.0.map(|i| margins[usize::from(i)]);
-            Ok::<_, ()>(BlockMeasure {
-                border: size,
-                margin,
-                used: size,
-                ..Default::default()
-            })
-        })
-        .unwrap()
-        .origin
-    }
-
-    fn place(
-        area: &str,
-        fallbacks: &str,
-        rtl: bool,
-        margins: Margins,
-        anchor: Rect4,
-        size: (f32, f32),
-        viewport: (f32, f32),
-    ) -> (f32, f32) {
-        let mut style = StyleProps::default();
-        style
-            .set_dynamic(StyleId::PositionArea, &crate::StyleValue::Text(area.into()))
-            .unwrap();
-        style
-            .set_dynamic(
-                StyleId::PositionTryFallbacks,
-                &crate::StyleValue::Text(fallbacks.into()),
-            )
-            .unwrap();
-        style.direction = if rtl { Direction::Rtl } else { Direction::Ltr };
-        [
-            style.margin_top,
-            style.margin_right,
-            style.margin_bottom,
-            style.margin_left,
-        ] = margins.map(Dimension::Points);
-        origin(
-            &style,
-            &Env::default(),
-            anchor,
-            size,
-            viewport,
-            &mut History::default(),
-        )
-    }
-
-    #[test]
-    fn last_successful_option_survives_more_room_but_resets_for_size_and_style() {
-        let mut history = History::default();
-        let env = Env::default();
-        let mut style = StyleProps::default();
-        let anchor = (100., 170., 40., 20.);
-        assert_eq!(
-            origin(&style, &env, anchor, (80., 50.), (300., 200.), &mut history),
-            (100., 120.)
-        );
-        assert_eq!(history.choice, 1);
-        assert_eq!(
-            origin(
-                &style,
-                &env,
-                (100., 20., 40., 20.),
-                (80., 50.),
-                (300., 60.),
-                &mut history
-            ),
-            (100., 0.)
-        );
-        assert_eq!(history.choice, 1);
-        assert_eq!(
-            origin(&style, &env, anchor, (80., 50.), (300., 300.), &mut history),
-            (100., 120.)
-        );
-        assert_eq!(
-            origin(&style, &env, anchor, (80., 60.), (300., 300.), &mut history),
-            (100., 190.)
-        );
-        assert_eq!(history.choice, 0);
-        assert_eq!(
-            origin(&style, &env, anchor, (80., 60.), (300., 200.), &mut history),
-            (100., 110.)
-        );
-        style.margin_top = Dimension::Points(4.);
-        assert_eq!(
-            origin(&style, &env, anchor, (80., 60.), (300., 300.), &mut history),
-            (100., 194.)
-        );
-        assert_eq!(history.choice, 0);
-    }
-
-    #[test]
-    fn scrolling_keeps_the_sizing_region_until_another_option_wins() {
-        let mut style = StyleProps::default();
-        style
-            .set_dynamic(
-                StyleId::PositionArea,
-                &crate::StyleValue::Text("bottom span-right".into()),
-            )
-            .unwrap();
-        style
-            .set_dynamic(
-                StyleId::PositionTryFallbacks,
-                &crate::StyleValue::Text("flip-block".into()),
-            )
-            .unwrap();
-        let env = Env::default();
-        let mut history = History::default();
-        let place = |anchor, scroll, history: &mut History| {
-            super::place(
-                &style,
-                &env,
-                anchor,
-                (400., 600.),
-                scroll,
-                history,
-                |block| {
-                    let size = (block.width.length() / 2., block.height.length() / 2.);
-                    Ok::<_, ()>(BlockMeasure {
-                        border: size,
-                        used: size,
-                        margin: [0.; 4],
-                        ..Default::default()
-                    })
-                },
-            )
-            .unwrap()
-        };
-        let first = place((100., 100., 40., 20.), (0., 0.), &mut history);
-        assert_eq!(first.origin, (100., 120.));
-        assert_eq!(first.block.unwrap().height, BlockAxis::Region(480.));
-        let scrolled = place((100., 40., 40., 20.), (0., 60.), &mut history);
-        assert_eq!(scrolled.origin, (100., 60.));
-        assert_eq!(scrolled.block, first.block);
-        let flipped = place((100., 500., 40., 20.), (0., -400.), &mut history);
-        assert_eq!(history.choice, 1);
-        assert_eq!(flipped.origin, (100., 250.));
-        assert_eq!(flipped.block.unwrap().height, BlockAxis::Region(500.));
-        let scrolled = place((100., 440., 40., 20.), (0., -340.), &mut history);
-        assert_eq!(scrolled.origin, (100., 190.));
-        assert_eq!(scrolled.block, flipped.block);
-    }
-
-    #[test]
-    fn defaults_authored_areas_and_margins() {
-        let env = Env::default();
-        let mut s = StyleProps::default().with_rows(|rows| {
-            rows.margin_top = Dimension::Points(4.);
-        });
-        assert_eq!(
-            origin(
-                &s,
-                &env,
-                (100., 80., 40., 20.),
-                (80., 50.),
-                (300., 200.),
-                &mut History::default()
-            ),
-            (100., 104.)
-        );
-        s.direction = Direction::Rtl;
-        assert_eq!(
-            origin(
-                &s,
-                &env,
-                (100., 80., 40., 20.),
-                (80., 50.),
-                (300., 200.),
-                &mut History::default()
-            ),
-            (60., 104.)
-        );
-        s.position_area = crate::PositionArea::TopSpanLeft;
-        s.mask.set(StyleId::PositionArea);
-        s.margin_bottom = Dimension::Points(6.);
-        assert_eq!(
-            origin(
-                &s,
-                &env,
-                (100., 80., 40., 20.),
-                (80., 50.),
-                (300., 200.),
-                &mut History::default()
-            ),
-            (60., 24.)
-        );
-    }
-
-    #[test]
-    fn attempts_flip_the_base_in_order_and_keep_margins() {
-        let bounds = (300., 200.);
-        let size = (80., 50.);
-        assert_eq!(
-            place(
-                "bottom span-right",
-                FALLBACKS,
-                false,
-                [4., 3., 6., 2.],
-                (250., 170., 40., 20.),
-                size,
-                bounds
-            ),
-            (208., 116.)
-        );
-        assert_eq!(
-            flipped("flip-start flip-block", (1, 2), [1., 2., 3., 4.], false),
-            (2, -1, [2., 3., 4., 1.])
-        );
-        assert_eq!(
-            flipped("flip-block flip-start", (1, 2), [1., 2., 3., 4.], false),
-            (-2, 1, [4., 1., 2., 3.])
-        );
-        assert_eq!(
-            flipped("flip-start", (1, 2), [1., 2., 3., 4.], true),
-            (-2, -1, [2., 1., 4., 3.])
-        );
-        assert_eq!(
-            place(
-                "center",
-                "none",
-                false,
-                [0.; 4],
-                (140., 90., 20., 20.),
-                size,
-                bounds
-            ),
-            (110., 75.)
-        );
-        assert_eq!(
-            place(
-                "right",
-                "none",
-                false,
-                [0.; 4],
-                (280., 80., 20., 20.),
-                size,
-                bounds
-            ),
-            (220., 65.)
-        );
-        assert_eq!(
-            place(
-                "center",
-                "none",
-                true,
-                [0.; 4],
-                (140., 90., 20., 20.),
-                (400., 250.),
-                bounds
-            ),
-            (-100., 0.)
-        );
-        // An anchor outside the viewport takes its area there, and the
-        // overflow limit with it: the box is not drawn back in (Chrome 158).
-        assert_eq!(
-            place(
-                "bottom span-right",
-                "none",
-                false,
-                [0.; 4],
-                (-60., 180., 20., 20.),
-                size,
-                bounds
-            ),
-            (-60., 150.)
-        );
-        assert_eq!(
-            place(
-                "bottom span-right",
-                "none",
-                false,
-                [0.; 4],
-                (340., 180., 20., 20.),
-                size,
-                bounds
-            ),
-            (280., 150.)
-        );
-    }
-}
+#[path = "area_tests.rs"]
+mod tests;

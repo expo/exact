@@ -11,12 +11,12 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appSourceKey, bakeTarget, cargoEnvironment, developmentBuildEnv } from './app.mjs';
 import { oneScheme, webOnly } from './app-cli.mjs';
 import { copiedAndroidEntries, copiedBuildScripts } from './app-shells.mjs';
-import { appleCargo, cargoBuildEnv } from './cargo-check.mjs';
+import { appleCargo, cargoBuildEnv, setAppleSQLiteFlags } from './cargo-check.mjs';
 import { cargoInputPaths, cargoLibraryTarget, watchedDigest } from './cargo-dep-info.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -32,18 +32,22 @@ export const bakeTool = { command: 'cargo', args: ['build', '-q', '--profile', '
 /** The Cargo arguments that build `appleBakeTool` on `host` with the app's profile arguments. */
 export const appleBakeToolArgs = (host, cargoArgs = ['--profile', 'host-dev']) => ['build', ...cargoArgs, '-p', 'exact-js-bake-tool', '--target', host];
 
-/** The bake tool an Apple build runs before Cargo (`bakeOutside`): `exact-js-bake-tool`'s build script, which runs
- * the `exact-js-bake` command. A build script's dependencies compile as the app crate's build dependency on
- * exact-js-bake does (the profile's build override, the build side's features). Built with the app's profile
- * arguments, its environment and an explicit target (Cargo then leaves RUSTFLAGS off the host's units, as in the
- * app's build), every unit of the tool is one the app's build then finds built. Built as a binary, most were others,
- * and a Rust change under the bake compiled twice for the host. The environment must be the app build's: a shared
- * build script runs again when a variable it reads differs (cc's `CXXFLAGS`, the deployment targets). The
- * executable. */
-export function appleBakeTool(env, cargoArgs) {
+/** Cargo builds the tool as a build script so the app can reuse its host
+ * dependencies. Keep the host triple explicit to isolate them from target
+ * RUSTFLAGS, and match the app's profile and SQLite build script inputs. */
+export function appleBakeTool(env, cargoArgs, target) {
   const host = bakeTarget('macos');
   const args = [...appleBakeToolArgs(host, cargoArgs), '-q', '--message-format=json-render-diagnostics'];
-  const built = spawnSync(...appleCargo('cargo', args, { cwd: ROOT, env: { ...cargoEnvironment(env), CARGO_TARGET_DIR: TOOL_TARGET }, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }));
+  const [command, build, options] = appleCargo('cargo', args, {
+    cwd: ROOT, env: { ...cargoEnvironment(env), CARGO_TARGET_DIR: TOOL_TARGET },
+  });
+  // An external app with its own output can switch destinations without
+  // invalidating the SDK's copy of the tool.
+  const buildDir = env.CARGO_BUILD_BUILD_DIR;
+  if (env.CARGO_TARGET_DIR === TOOL_TARGET || (buildDir && isAbsolute(buildDir) && !buildDir.includes('{'))) {
+    setAppleSQLiteFlags(options.env, [target]);
+  }
+  const built = spawnSync(command, build, { ...options, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (built.status !== 0) throw new Error(`the bake tool did not build (cargo ${args.join(' ')})`);
   const manifest = resolve(ROOT, 'js/bake/tool/Cargo.toml');
   const script = (built.stdout ?? '').split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line))
@@ -87,9 +91,27 @@ export const EARLIER_APPLE_BUILD_SCRIPT = `fn main() {
 }
 `;
 
+/** Remove an optional `extern crate exact_update_trust_gate as _;` line from a stock build script
+ * before comparing against the canonical bake-only script body. */
+function stripTrustGateExtern(text) {
+  if (typeof text !== 'string') return null;
+  const lines = text.replaceAll('\r\n', '\n').split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim() === 'extern crate exact_update_trust_gate as _;') {
+      if (out.length === 0 && lines[i + 1] === '') i++;
+      else if (out.length > 0 && out[out.length - 1] === '') out.pop();
+      continue;
+    }
+    out.push(lines[i]);
+  }
+  return out.join('\n');
+}
+
 /** Whether this Apple entry can read a linked plan. Standard TypeScript
  * entries bake with exact-js-bake; Rust build scripts opt in with
- * exact_bake::take_linked and register their own compiled executable.
+ * exact_bake::take_linked (a Rust-data app's generated one through
+ * exact_bake::host::app) and register their own compiled executable.
  * Other scripts and entries declaring their own PLAN/COMPAT still embed.
  * Embedding archives keep their plans, since their caller supplies no
  * linked sections. Widget builds link the plan into their shared framework. */
@@ -97,9 +119,11 @@ export function linkable(app, pkg) {
   const read = (target) => { try { return readFileSync(target.src_path, 'utf8'); } catch { return null; } };
   const script = pkg.targets.find(t => t.kind.includes('custom-build')), entry = pkg.targets.find(t => t.kind.some(k => ['lib', 'rlib', 'staticlib'].includes(k)));
   if (!script || !entry) return false;
-  if (read(script)?.includes('exact_bake::take_linked(')) return !/^(?:pub )?const (?:PLAN|COMPAT):/m.test(read(entry) ?? '');
+  // `bakeOutside` runs the registered Rust baker for an app with data/Cargo.toml, where `exact new --rust` puts it.
+  const rust = read(script) ?? '';
+  if (rust.includes('exact_bake::take_linked(') || (rust.includes('exact_bake::host::app(') && existsSync(resolve(app.dir, 'data/Cargo.toml')))) return !/^(?:pub )?const (?:PLAN|COMPAT):/m.test(read(entry) ?? '');
   if (!existsSync(resolve(app.dir, 'app.ts')) || existsSync(resolve(app.dir, 'data/Cargo.toml'))) return false;
-  if (![APPLE_BUILD_SCRIPT, EARLIER_APPLE_BUILD_SCRIPT, appleBuildScript('../../..')].includes(read(script))) return false;
+  if (![APPLE_BUILD_SCRIPT, EARLIER_APPLE_BUILD_SCRIPT, appleBuildScript('../../..')].includes(stripTrustGateExtern(read(script)))) return false;
   const source = read(entry) ?? '';
   if (!/^const PLAN:/m.test(source) || !/^const COMPAT:/m.test(source)) return true;
   console.error(`host/apple: ${entry.src_path} declares PLAN and COMPAT, so the plan is compiled into the archive and a Contract edit compiles it again; \`bun exact.mjs update\` drops them, and the link then carries the plan`);
@@ -112,7 +136,7 @@ export function androidLinkable(pkg, generated = false) {
   const script = pkg.targets.find(t => t.kind.includes('custom-build'));
   if (!script || generated) return !!script;
   const read = path => readFileSync(path, 'utf8').replaceAll('\r\n', '\n');
-  const source = read(script.src_path);
+  const source = stripTrustGateExtern(read(script.src_path));
   if (/^\s*if (?:exact_bake::host|exact_js_bake)::take_android_linked\(/m.test(source)) return true;
   const entry = cargoLibraryTarget(pkg);
   const body = text => text.replace(/^(?:\/\/![^\n]*\n|\n)*/, '');
@@ -120,7 +144,8 @@ export function androidLinkable(pkg, generated = false) {
     exact_js_bake::build_android(std::path::Path::new(".."))
         .unwrap_or_else(|e| panic!("Android bake: {e}"));
 }`;
-  if (!entry || !(copiedBuildScripts().android.includes(source) || body(source).trim() === short)) return false;
+  const stockScripts = copiedBuildScripts().android.map(stripTrustGateExtern);
+  if (!entry || !(stockScripts.includes(source) || body(source).trim() === short)) return false;
   const library = body(read(entry.src_path));
   return copiedAndroidEntries().some(stock => body(stock) === library);
 }
@@ -159,13 +184,15 @@ export function compiledBakeDir(dir, root) {
 /** Where an Apple build for `target` keeps the bake it links. */
 export const linkedBakeDir = (env, platform, target) => resolve(env.EXACT_BAKE_OUTPUT, `${platform}-${target}.baked`);
 
-/** What the bake in `dir` read (its watched paths, those absent and its package directories' entries), or null
+/** What the bake in `dir` read (its watched paths, those absent and its package directories' entries), and the
+ * digest of the Rust baker that made it (`baker`, a build script's executable `take_linked` registered), or null
  * without a readable record. The build that links the bake keeps a copy: the next bake rewrites `inputs.json`
- * before its own build has replaced this one. */
+ * and the registration before its own build has replaced this one. */
 export function linkedInputs(dir) {
   try {
     const {paths, digest, missing = [], watchedDirectories = []} = JSON.parse(readFileSync(resolve(dir, 'inputs.json'), 'utf8'));
-    return [paths, missing, watchedDirectories].every(Array.isArray) ? {paths, missing, watchedDirectories, ...(digest === null ? {unstable:resolve(dir, 'inputs.json')} : {})} : null;
+    let baker = null; try { baker = JSON.parse(readFileSync(resolve(dir, 'rust-baker.json'), 'utf8')).sha256 ?? null; } catch { /* no Rust baker */ }
+    return [paths, missing, watchedDirectories].every(Array.isArray) ? {paths, missing, watchedDirectories, ...(digest === null ? {unstable:resolve(dir, 'inputs.json')} : {}), ...(baker ? {baker} : {})} : null;
   } catch { return null; }
 }
 
@@ -188,7 +215,6 @@ function inputDigests(paths, dir, env, {since = Infinity, known = new Set(), out
   }));
 }
 const digestOf = inputs => [...inputs.values()].includes(null) ? null : createHash('sha256').update(JSON.stringify([...inputs])).digest('hex');
-const inputDigest = (paths, dir, env, options) => digestOf(inputDigests(paths, dir, env, options));
 
 /** The linked plan and its compatibility receipt, plus the Android image's module pair when present. */
 export function linkedBakeBlobs(dir, {android}) {
@@ -240,13 +266,6 @@ function fileClock(dir) {
   try { return statSync(stamp).ctimeMs; } finally { rmSync(stamp, { force: true }); }
 }
 
-/** Whether the linked output and its inputs still match the bake's record. */
-function fresh(record, dir, env, tool, outputs, android, snapshots) {
-  if (record?.version !== 2 || record.tool !== tool || !record.pair || record.pair !== pairOf(dir, android)) return false;
-  if (Object.entries(record.env).some(([name, value]) => (env[name] ?? null) !== value)) return false;
-  return record.digest != null && record.digest === inputDigest(record.paths, dir, env, {outputs, snapshots});
-}
-
 function writeInputs(at, record) {
   writeFileSync(`${at}.${process.pid}.tmp`, JSON.stringify(record));
   renameSync(`${at}.${process.pid}.tmp`, at);
@@ -277,25 +296,28 @@ export function bakeOutside(app, platform, target, env, prepareRust, { cargoArgs
     runEnv = { ...runEnv, ...baker.env, OUT_DIR: dir, EXACT_BAKED: dir, EXACT_RUST_BAKE: '1' };
   } else {
     // `toolBuilt`: the caller knows this checkout's tool is built (a read-only compiled SDK), so Cargo's check is skipped.
-    executable = toolBuilt && existsSync(bakeTool.built) ? bakeTool.built : appleBakeTool(env, cargoArgs);
+    executable = toolBuilt && existsSync(bakeTool.built) ? bakeTool.built : appleBakeTool(env, cargoArgs, target);
   }
   const tool = `${executable} ${statSync(executable).mtimeMs}`;
   // Its warnings are said on every build, as Cargo replays a build script's: the SF Symbols only the web draws blank
   // one line where the first was, as `contract build` says them (18 of them every euxy build).
   const warn = (warnings) => { for (const line of bakeWarnings(app.name, warnings ?? [])) console.error(line); };
   let record = null; try { record = JSON.parse(readFileSync(at, 'utf8')); } catch { /* none yet */ }
+  const cargoOutput = resolve(dir, 'rust-output.txt');
+  const previousOutput = rust && !record?.paths ? readFileSync(cargoOutput, 'utf8') : '';
+  const watched = record?.paths ?? cargoInputPaths(previousOutput, cwd);
+  const reusable = record?.version === 2 && record.digest != null && record.tool === tool && record.pair && record.pair === pairOf(dir, android)
+    && Object.entries(record.env).every(([name, value]) => (runEnv[name] ?? null) === value);
+  // The scan that detects an edit also supplies the pre-bake digests.
   const snapshots = new Map();
-  if (fresh(record, dir, runEnv, tool, outputs, android, snapshots)) {
+  const before = inputDigests(watched, dir, runEnv, {outputs, snapshots:reusable ? snapshots : undefined});
+  if (reusable && record.digest === digestOf(before)) {
     const watchedDirectories = [...snapshots.values()];
     if (JSON.stringify(watchedDirectories) !== JSON.stringify(record.watchedDirectories)) writeInputs(at, {...record, watchedDirectories});
     warn(record.warnings);
     return dir;
   }
   snapshots.clear();
-  const cargoOutput = resolve(dir, 'rust-output.txt');
-  const previousOutput = rust && !record?.paths ? readFileSync(cargoOutput, 'utf8') : '';
-  const watched = record?.paths ?? cargoInputPaths(previousOutput, cwd);
-  const before = inputDigests(watched, dir, runEnv, {outputs});
   rmSync(at, { force: true });
   const started = Date.now(), since = fileClock(dir);
   const r = spawnSync(executable, args, { cwd, env: runEnv, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -481,7 +503,7 @@ export function recordRustBake(env, outputs = [], workspace) {
     ...(workspace ? {link:androidLinkDigest(output, baker.cwd)} : {}),
     env: Object.fromEntries(said('rerun-if-env-changed').map(name => [name, runEnv[name] ?? null])),
     // Cargo's bootstrap predates this call: never certify inputs changed since its read.
-    paths, digest:inputDigest(paths, dir, runEnv, {since:baker.since ?? baker.started, outputs, snapshots}), missing: paths.filter(path => !existsSync(path)), watchedDirectories:[...snapshots.values()] };
+    paths, digest:digestOf(inputDigests(paths, dir, runEnv, {since:baker.since ?? baker.started, outputs, snapshots})), missing: paths.filter(path => !existsSync(path)), watchedDirectories:[...snapshots.values()] };
   writeInputs(at, record);
 }
 
@@ -489,13 +511,15 @@ export function recordRustBake(env, outputs = [], workspace) {
  * blank (`webOnly`), which are one line counting them at the first one's place, and the literal colours that stay one
  * in dark mode, one line past one (`oneScheme`), unless a drive reads them (`EXACT_WARNINGS_WHOLE`), which lists each in
  * its file and says the one line itself. */
-export function bakeWarnings(name, warnings) {
+export function bakeWarnings(name, warnings, whole = Boolean(process.env.EXACT_WARNINGS_WHOLE)) {
+  const prefix = line => `warning: ${name}: ${line}`;
+  if (whole) return warnings.map(prefix);
   const web = warnings.filter(webOnly), one = web.length === 1, lines = [];
-  for (const warning of process.env.EXACT_WARNINGS_WHOLE ? warnings : oneScheme(warnings)) {
+  for (const warning of oneScheme(warnings)) {
     if (!webOnly(warning)) lines.push(warning);
     else if (warning === web[0]) lines.push(`${warning.split(' warning [')[0]} warning [lower-symbol-platform] ${web.length} SF Symbol use${one ? '' : 's'} draw${one ? 's' : ''} blank on the web, here first: an icon token or a role draws on every host (\`bun exact.mjs contract build --json\` says each, and how)`);
   }
-  return lines.map((line) => `warning: ${name}: ${line}`);
+  return lines.map(prefix);
 }
 
 /** Places what the link carries, `plan`, the `compat` text naming it (`id`) and the module's `bytecode`, in `dir`,

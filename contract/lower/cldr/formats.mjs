@@ -96,7 +96,9 @@ function record(l) {
     if (ints.length === 1) return "331"; // not grouped: the group symbol is ""
     const primary = ints.at(-1), secondary = ints.length > 2 ? ints.at(-2) : primary;
     if (ints.slice(1, -1).some((n) => n !== secondary) || primary > 9 || secondary > 9) fail("irregular grouping");
-    return `${primary}${secondary}${parts(f, 1234 / scale).some((p) => p.type === "group") ? 1 : 2}`;
+    // The fewest integer digits grouped, from CLDR's minimumGroupingDigits (`ee`'s 3: `12345`, `123,456`).
+    const groups = (n) => parts(f, n / scale).some((p) => p.type === "group");
+    return `${primary}${secondary}${groups(1234) ? 1 : groups(12345) ? 2 : 3}`;
   };
   const currencyTemplates = [], currencies = [];
   for (const [code, fraction] of Object.entries(CODES)) {
@@ -113,8 +115,11 @@ function record(l) {
   // Compact: for 10^0 up to the last magnitude with a pattern of its own (a
   // larger number shows more digits in the last one's), none ([]) or the
   // integer digits kept and the template the shown number takes (`other`'s
-  // when it can be shown), then each plural category's that differs from it.
+  // when it can be shown), then each plural category's that differs from it,
+  // then, after `-`, a negative number's template when it is not the decimal
+  // style's negative around the positive (`sw`: `elfu -{#}`, not `-elfu {#}`).
   const cf = new Intl.NumberFormat(l, { notation: "compact", roundingMode: "trunc", signDisplay: "negative" });
+  const around = (t) => template(parts(nf, -1234.5)).replace("{#}", t);
   const pr = new Intl.PluralRules(l);
   const compact = [];
   let plural = false;
@@ -126,17 +131,24 @@ function record(l) {
     // Every last two digits: an integer's plural category repeats by them (checked below).
     for (let d = 10 ** (z - 1); d < Math.min(10 ** z, 10 ** (z - 1) + 100); d++) shown.push(d);
     if (z === 1) for (let d = 11; d < 100; d++) if (d % 10) shown.push(d / 10);
-    const byCategory = {};
+    const byCategory = {}, negatives = {};
     for (const d of shown) {
-      const t = template(parts(cf, Number(`${d}e${k - z + 1}`)));
+      const n = Number(`${d}e${k - z + 1}`);
+      const t = template(parts(cf, n)), m = template(parts(cf, -n));
       const c = CATEGORY[pr.select(d)];
-      if (byCategory[c] === undefined) byCategory[c] = t;
-      else if (byCategory[c] !== t) fail(`compact 10^${k} ${d}: ${t} against ${byCategory[c]}`);
+      if (byCategory[c] === undefined) [byCategory[c], negatives[c]] = [t, m];
+      else if (byCategory[c] !== t || negatives[c] !== m) fail(`compact 10^${k} ${d}: ${t} ${m} against ${byCategory[c]} ${negatives[c]}`);
     }
     const other = byCategory.x ?? Object.values(byCategory)[0];
     const rest = Object.entries(byCategory).filter(([, t]) => t !== other);
     if (rest.length) plural = true;
-    compact.push([String(z), other, ...rest.map(([c, t]) => c + t).sort()]);
+    // Only `other`'s template may have a negative of its own (no locale's plural forms do), and
+    // every category that takes `other`'s template takes the same negative.
+    for (const [c, t] of rest) if (negatives[c] !== around(t)) fail(`compact 10^${k} ${c}: negative ${negatives[c]}`);
+    const minus = new Set(Object.entries(byCategory).filter(([, t]) => t === other).map(([c]) => negatives[c]));
+    if (minus.size > 1) fail(`compact 10^${k}: negatives ${[...minus]}`);
+    const [negative] = minus;
+    compact.push([String(z), other, ...rest.map(([c, t]) => c + t).sort(), ...(negative === around(other) ? [] : [`-${negative}`])]);
   }
   const goesOn = (a, b) => a.length && b.length && +b[0] === +a[0] + 1 && same(a.slice(1), b.slice(1));
   while (compact.length > 1 && goesOn(compact.at(-2), compact.at(-1))) compact.pop();
@@ -217,6 +229,8 @@ function record(l) {
     return [out, periods];
   };
   const wf = dtf({ weekday: "long" });
+  const wsf = dtf({ weekday: "short" }), wnf = dtf({ weekday: "narrow" });
+  const mlf = dtf({ month: "long" }), msf = dtf({ month: "short" });
   const at = UTC(2026, 9, 5, 13, 2);
   const both = dtf({ dateStyle: "medium", timeStyle: "short" }).format(at);
   const [d, t] = [dtf({ dateStyle: "medium" }).format(at), dtf({ timeStyle: "short" }).format(at)];
@@ -273,6 +287,12 @@ function record(l) {
     time2Digit: plain2[0], time2DigitPeriods: plain2[1],
     time2Digit12: h12_2[0], time2Digit12Periods: h12_2[1],
     time2Digit23: h23_2[0], time2Digit23Periods: h23_2[1],
+    // formatDate's single-field standalone styles (LLP 1054.000.003 D2/D6.1, amended 2026-12-05):
+    // probed alone with no case change (`weekdays` above is `{ weekday: "long" }`).
+    weekdaysShort: [0, 1, 2, 3, 4, 5, 6].map((i) => literal(wsf.format(UTC(2026, 10, 4 + i)))),
+    weekdaysNarrow: [0, 1, 2, 3, 4, 5, 6].map((i) => literal(wnf.format(UTC(2026, 10, 4 + i)))),
+    months: Array.from({ length: 12 }, (_, m) => literal(mlf.format(UTC(2026, m + 1, 5)))),
+    monthsShort: Array.from({ length: 12 }, (_, m) => literal(msf.format(UTC(2026, m + 1, 5)))),
   };
 }
 
@@ -338,16 +358,18 @@ function oracle() {
   // de-AT, en-150, en-BG and rhg-BD set money's symbols or grouping apart
   // from a number's; de-u-nu-latn and en-u-hc-h23 are tables named with a
   // Unicode extension, the second forcing its hour cycle; dz writes one
-  // month's number in other digits than the rest.
+  // month's number in other digits than the rest; sw writes a negative
+  // compact's minus inside its template and sw-KE outside; ee groups only
+  // from six integer digits.
   const LOCALES = ["en", "de", "fr", "ja", "ar", "ar-EG", "hi", "pt-BR", "en-GB", "de-CH", "es", "ru", "pl", "zh", "ko", "fa", "he", "sv", "fi", "mn", "my", "vi", "tr",
-    "de-AT", "en-150", "en-BG", "rhg-BD", "de-u-nu-latn", "en-u-hc-h23", "dz"];
+    "de-AT", "en-150", "en-BG", "rhg-BD", "de-u-nu-latn", "en-u-hc-h23", "dz", "sw", "sw-KE", "ee"];
   const INSTANTS = [
     [0, 0], [-0.5, 60], [1790000000000.7, 345], [1790000000000, -720], [1791762120000, -420], [43200000, 0],
     [45000000, 0], [1800000, 0], [-62135596800000, 0], [253402300799999, 0], [951782400000, 0], [-1790000000000.7, 840],
     [1767225540000, 330], [1775000000000, 0], [1785000000000, 120], [1757000000000, -300],
   ];
   const NUMBERS = [0, -0, 0.5, 1, 1.005, 2.5, 12.3456, 999.9995, 1234.5, -1234.5, 12345, 123456.789, 1234567, -9876543.21, 1e9, 0.0042, 1e21, 26, -0.001];
-  const COMPACT = [0, -0, 0.29, 1, 999, 1000, 1250, 1999, 2000, 3000, 11000, 12345, 100000, 101000, 999999, 1234567, -1234567, 1e9, 2.5e9, 1e12, 1e15, 1.234e16, 3.5e19, 1e20, 4.56e22, 0.0012];
+  const COMPACT = [0, -0, 0.29, 1, 999, 1000, 1250, -1250, 1999, 2000, 3000, 11000, 12345, 100000, 101000, 999999, 1234567, -1234567, 1e9, 2.5e9, 1e12, 1e15, 1.234e16, 3.5e19, 1e20, 4.56e22, 0.0012];
   const wallDate = (ms, off) => new Date(Math.trunc(ms) + off * 60000);
   const rows = [];
   for (const l of LOCALES) {
@@ -363,6 +385,22 @@ function oracle() {
       rows.push([l, "formatDate", [ms, off, "medium"], dtf({ dateStyle: "medium" }).format(d)]);
       rows.push([l, "formatDate", [ms, off, "month-year"], dtf({ month: "long", year: "numeric" }).format(d)]);
       rows.push([l, "formatDate", [ms, off, "month-day"], dtf({ month: "short", day: "numeric" }).format(d)]);
+      rows.push([l, "formatDate", [ms, off, "weekday"], dtf({ weekday: "long" }).format(d)]);
+      rows.push([l, "formatDate", [ms, off, "weekday-short"], dtf({ weekday: "short" }).format(d)]);
+      rows.push([l, "formatDate", [ms, off, "weekday-narrow"], dtf({ weekday: "narrow" }).format(d)]);
+      rows.push([l, "formatDate", [ms, off, "month"], dtf({ month: "long" }).format(d)]);
+      rows.push([l, "formatDate", [ms, off, "month-short"], dtf({ month: "short" }).format(d)]);
+    }
+    for (let i = 0; i < 7; i++) {
+      const d = UTC(2026, 10, 4 + i), ms = d.getTime();
+      rows.push([l, "formatDate", [ms, 0, "weekday"], dtf({ weekday: "long" }).format(d)]);
+      rows.push([l, "formatDate", [ms, 0, "weekday-short"], dtf({ weekday: "short" }).format(d)]);
+      rows.push([l, "formatDate", [ms, 0, "weekday-narrow"], dtf({ weekday: "narrow" }).format(d)]);
+    }
+    for (let m = 1; m <= 12; m++) {
+      const d = UTC(2026, m, 5), ms = d.getTime();
+      rows.push([l, "formatDate", [ms, 0, "month"], dtf({ month: "long" }).format(d)]);
+      rows.push([l, "formatDate", [ms, 0, "month-short"], dtf({ month: "short" }).format(d)]);
     }
     const rtf = new Intl.RelativeTimeFormat(l, { numeric: "auto" });
     const word = (n) => { const [c, ...rest] = rtf.format(n, "day"); return c.toLocaleUpperCase(l) + rest.join(""); };

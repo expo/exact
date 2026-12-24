@@ -5,7 +5,9 @@ use crate::{
     buffers::{bytes, Buffer},
     FrameInput, RenderError,
 };
-use exact_game::{asset::AlphaMode, Emitter, Entity, ParticleLook, Sprite, Transform, World};
+use exact_game::{
+    asset::AlphaMode, Emitter, Entity, ParticleLook, Sprite, Transform, ViewModel, World,
+};
 use exact_gpu::wgpu;
 use glam::{Vec2, Vec3};
 use std::{collections::BTreeMap, ops::Range};
@@ -64,6 +66,7 @@ pub(crate) struct Item<T> {
     pub entity: Entity,
     pub poses: [Transform; 2],
     pub value: T,
+    pub viewmodel: bool,
     revision: u64,
 }
 struct Quad {
@@ -134,6 +137,7 @@ pub(crate) struct Quads {
     pub draws: Vec<Draw>,
     layout: wgpu::BindGroupLayout,
     bind: wgpu::BindGroup,
+    viewmodel_bind: wgpu::BindGroup,
     particle_pipelines: Option<[wgpu::RenderPipeline; 2]>,
     // Soft dots (alpha, additive), then soft textured particles.
     soft_pipelines: Option<[wgpu::RenderPipeline; 4]>,
@@ -201,6 +205,7 @@ impl Quads {
         d: &wgpu::Device,
         q: &wgpu::Queue,
         uniform: &wgpu::Buffer,
+        viewmodel_uniform: &wgpu::Buffer,
         (samples, format): (u32, wgpu::TextureFormat),
         cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
@@ -225,6 +230,14 @@ impl Quads {
                 resource: uniform.as_entire_binding(),
             }],
         });
+        let viewmodel_bind = d.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("game viewmodel quad frame"),
+            layout: &layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: viewmodel_uniform.as_entire_binding(),
+            }],
+        });
         let mut result = Self {
             cache: cache.cloned(),
             samples,
@@ -246,6 +259,7 @@ impl Quads {
             draws: Vec::with_capacity(4096),
             layout,
             bind,
+            viewmodel_bind,
             particle_pipelines: None,
             soft_pipelines: None,
             soft_layout: None,
@@ -278,17 +292,16 @@ impl Quads {
         w: &World,
         initial: bool,
         next_tick: bool,
-        parent_changed: bool,
+        chains: Option<&crate::world::ParentChanges>,
     ) -> Result<(), RenderError> {
         self.hz = w.hz();
-        self.primitives
-            .feed(w, initial, next_tick, parent_changed)?;
-        feed(w, &mut self.particles, initial, next_tick, parent_changed);
-        feed(w, &mut self.looks, initial, next_tick, parent_changed);
+        self.primitives.feed(w, initial, next_tick, chains)?;
+        feed(w, &mut self.particles, initial, next_tick, chains);
+        feed(w, &mut self.looks, initial, next_tick, chains);
         self.particles
             .retain(|item| item.value.validate_for(w, item.entity));
         if ASSETS {
-            feed(w, &mut self.sprites, initial, next_tick, parent_changed);
+            feed(w, &mut self.sprites, initial, next_tick, chains);
             self.sprites.retain(|item| match item.value.validate() {
                 Ok(()) => true,
                 Err(error) => {
@@ -855,7 +868,8 @@ impl Quads {
                 let y = up * (s.size.y * t.y_axis.truncate().length());
                 let center = t.w_axis.truncate() + x * (0.5 - s.anchor.x) + y * (0.5 - s.anchor.y);
                 let radius = 0.5 * (x.length_squared() + y.length_squared()).sqrt();
-                if cull && !crate::cull::sphere_visible(&camera, center, radius) {
+                if cull && !item.viewmodel && !crate::cull::sphere_visible(&camera, center, radius)
+                {
                     if let Some(seen) = &mut self.observed {
                         seen.push((item.entity, QuadFact::Culled, t, true));
                     }
@@ -893,7 +907,7 @@ impl Quads {
                     self.order.push(Order {
                         kind: Kind::Sprite(index),
                         depth: -f.view.transform_point3(center).z,
-                        viewmodel: false,
+                        viewmodel: item.viewmodel,
                         layer: s.layer,
                         slot: item.entity.index(),
                         index: at,
@@ -980,6 +994,7 @@ impl Quads {
         index: usize,
         textures: &'a BTreeMap<String, crate::models::Texture>,
         direct: bool,
+        has_viewmodel_proj: bool,
     ) -> QuadPipeline {
         let draw = &self.draws[index];
         fn pick<'a, T>(direct: bool, hdr: &'a Option<T>, twin: &'a Option<T>) -> &'a T {
@@ -987,7 +1002,15 @@ impl Quads {
                 .as_ref()
                 .expect("quad pipelines prepare before drawing")
         }
-        pass.set_bind_group(0, &self.bind, &[]);
+        pass.set_bind_group(
+            0,
+            if has_viewmodel_proj && self.draw_viewmodel(draw) {
+                &self.viewmodel_bind
+            } else {
+                &self.bind
+            },
+            &[],
+        );
         // Primitives share the shader and arena, but never a particle counter or batch.
         let pipeline_kind = match draw.kind {
             Kind::Primitive(_) => Kind::Particle(false, NO_LOOK, false, false),
@@ -1072,6 +1095,11 @@ impl Quads {
     pub fn opaque(&self, draw: &Draw) -> bool {
         matches!(draw.kind,Kind::Sprite(i) if self.sprites[i].value.alpha!=AlphaMode::Blend)
     }
+    pub fn draw_viewmodel(&self, draw: &Draw) -> bool {
+        matches!(draw.kind, Kind::Sprite(i) if self.sprites[i].viewmodel)
+            || matches!(draw.kind, Kind::Particle(_, _, _, true))
+            || matches!(draw.kind, Kind::Primitive(true))
+    }
     pub fn instances(&self) -> u64 {
         ((self.particle_arena.as_ref().map_or(0, |a| a.words.len())
             + self.sprite_arena.as_ref().map_or(0, |a| a.words.len()))
@@ -1098,8 +1126,10 @@ fn push_draw(
             }
             (Kind::Primitive(a), Kind::Primitive(b)) => a == b,
             (Kind::Sprite(a), Kind::Sprite(b)) => {
-                let (a, b) = (&sprites[a].value, &sprites[b].value);
-                a.texture == b.texture && a.alpha == b.alpha
+                let (a, b) = (&sprites[a], &sprites[b]);
+                a.value.texture == b.value.texture
+                    && a.value.alpha == b.value.alpha
+                    && a.viewmodel == b.viewmodel
             }
             _ => false,
         };
@@ -1118,9 +1148,9 @@ pub(crate) fn feed<T: exact_game::Component + Clone>(
     items: &mut Vec<Item<T>>,
     initial: bool,
     next_tick: bool,
-    parent_changed: bool,
+    chains: Option<&crate::world::ParentChanges>,
 ) {
-    feed_poses(w, items, initial, next_tick, parent_changed, true);
+    feed_poses(w, items, initial, next_tick, chains, true);
 }
 
 pub(crate) fn feed_poses<T: exact_game::Component + Clone>(
@@ -1128,7 +1158,7 @@ pub(crate) fn feed_poses<T: exact_game::Component + Clone>(
     items: &mut Vec<Item<T>>,
     initial: bool,
     next_tick: bool,
-    parent_changed: bool,
+    chains: Option<&crate::world::ParentChanges>,
     visible_only: bool,
 ) {
     let poses = crate::world::scene::PoseRows::new(w);
@@ -1138,7 +1168,7 @@ pub(crate) fn feed_poses<T: exact_game::Component + Clone>(
         items,
         initial,
         next_tick,
-        parent_changed,
+        chains,
         visible_only,
         |e| poses.pose(e),
     );
@@ -1150,12 +1180,13 @@ fn feed_with_pose<T: exact_game::Component + Clone>(
     items: &mut Vec<Item<T>>,
     initial: bool,
     next_tick: bool,
-    parent_changed: bool,
+    chains: Option<&crate::world::ParentChanges>,
     visible_only: bool,
     pose: impl Fn(Entity) -> Option<Transform>,
 ) {
     let revision = w.revision::<T>();
     let values = w.components::<T>();
+    let viewmodels = w.components::<ViewModel>();
     // Compact once, then append arrivals. Never shift the tail for each removal.
     items.retain_mut(|i| {
         let Some(value) = values.get(i.entity) else {
@@ -1171,9 +1202,10 @@ fn feed_with_pose<T: exact_game::Component + Clone>(
             i.poses[0] = i.poses[1];
         }
         i.poses[1] = pose;
-        if initial || poses.snap(i.entity, parent_changed) {
+        if initial || poses.snap_in(i.entity, chains) {
             i.poses[0] = pose;
         }
+        i.viewmodel = viewmodels.has(i.entity);
         if initial || i.revision != revision {
             i.value.clone_from(&*value);
             i.revision = revision;
@@ -1196,6 +1228,7 @@ fn feed_with_pose<T: exact_game::Component + Clone>(
                 entity,
                 poses: [pose; 2],
                 value: value.clone(),
+                viewmodel: viewmodels.has(entity),
                 revision,
             });
         }

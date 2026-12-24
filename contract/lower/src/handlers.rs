@@ -28,6 +28,40 @@ pub(crate) fn unheard_toggle(tag: &str, attrs: &[Attr], a: &Attr) -> Option<Lowe
     })
 }
 
+pub(crate) fn check_composition_type(attrs: &[Attr], value: &Expr) -> Result<(), LowerError> {
+    if let Some(handler) = attrs.iter().find(|attr| {
+        matches!(attr.name.as_str(), "compositionstart" | "compositionend")
+            && !composition_input_type(value)
+    }) {
+        return err(
+            "lower-attr-tag",
+            format!(
+                "`{}` requires a text, search, email, url or tel input",
+                handler.name
+            ),
+            handler.span,
+        );
+    }
+    Ok(())
+}
+
+fn composition_input_type(value: &Expr) -> bool {
+    match value {
+        Expr::Str(kind, _) => matches!(
+            kind.as_str(),
+            "" | "text" | "search" | "email" | "url" | "tel"
+        ),
+        Expr::Ternary(_, yes, no, _)
+        | Expr::Match {
+            some: yes,
+            none: no,
+            ..
+        } => composition_input_type(yes) && composition_input_type(no),
+        Expr::Let { body, .. } => composition_input_type(body),
+        _ => false,
+    }
+}
+
 impl Lowerer<'_> {
     /// A panel link has one default action across hosts. Keeping its destination in
     /// that action also prevents a browser from following it before hydration.
@@ -113,6 +147,15 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
+        if matches!(event, "compositionstart" | "compositionend")
+            && !matches!(control, Some("field" | "atoms"))
+        {
+            return err(
+                "lower-attr-tag",
+                format!("`{event}` requires a plain text input or textarea"),
+                a.span,
+            );
+        }
         if (event == "beforeinput" || event == "selectionchange" && tag != "text")
             && !contract_syntax::edits_text(control)
         {
@@ -187,6 +230,7 @@ impl Lowerer<'_> {
                 | "heightrelease"
                 | "transformgeometry"
                 | "transformrelease"
+                | "visiblerangechange"
         ) && self.types.components[0].actions[ai][args.len()..]
             .iter()
             .any(|ty| *ty != Ty::Number)

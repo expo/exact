@@ -12,14 +12,14 @@ state in exactly this form; the two texts are compared line by line.
   `# <reason>`             after a refused or poisoned outcome or `ran`;
                            commentary, never compared
   `slot <name> <value>`    each root slot, declaration order, mutations last
-  `store <name> <value>`   each persisted state (LLP 1116 D5), declaration
-                           order: what the device's store keeps for it,
-                           which after every commit that stands is the
-                           slot's value
+  `store <name> <value>`   each persisted state (LLP 1116 D5, LLP 1018 D2),
+                           declaration order: `-` while absent at launch and
+                           still at rest, else what the device's store keeps
   `derive <name> <value>`  each derive, declaration order
   `resource <name> <value>`
   `queued <name> <count>`   each `queue` mutation's waiting sends
   `command <name> <value>…` each command the step's commit issued
+  `effect <name> <value>…`  each declared module effect the step's standing commits ran
   `view <testId> <text>`   each element with a `testId`, in preorder, but
                            omitting virtualized data rows: the runner
                            shows only its window, the semantics every row.
@@ -155,16 +155,18 @@ def advanceTrace (p : Program) (o : Oracle) (c : Config) (t : F64)
         | (c, .refused e) => refused c e "queue" m (go n)
         | (c, out@(.poisoned _)) => ((c, out), [⟨"queue", m, out⟩])
       | .some (.andThen m w a) =>
+        let reply := armedReply c.armed m
         let c := { c with armed := c.armed.filter (·.1 != m), now := if c.now < w then w else c.now }
-        match thenCommit p o c a (thenArgsOf p m) [] [] with
+        match thenCommit p o c a (thenArgsOf p m) [] [] reply with
         | (c, .ok) =>
           let (result, ran) := go n c
           (result, ⟨"then", a, .ok⟩ :: ran)
         | (c, .refused e) => refused (c.armNexts p) e "then" a (go n)
         | (c, out@(.poisoned _)) => ((c.armNexts p, out), [⟨"then", a, out⟩])
       | .some (.owned i w a) =>
+        let reply := ownedReply c.sendRows i
         let c := { c with sendRows := disarm c.sendRows i, now := if c.now < w then w else c.now }
-        match ownedThen p o c i a with
+        match ownedThen p o c i a reply with
         | (c, .ok) =>
           let (result, ran) := go n c
           (result, ⟨"then", a, .ok⟩ :: ran)
@@ -211,15 +213,17 @@ def land (p : Program) (o : Oracle) (c : Config) : (Config × Outcome) × List R
           (result, ⟨"queue", m, .ok⟩ :: ran)
         | (c, out) => ((c, out), [⟨"queue", m, out⟩])
       | .some (.andThen m _ a) =>
+        let reply := armedReply c.armed m
         let c := { c with armed := c.armed.filter (·.1 != m) }
-        match thenCommit p o c a (thenArgsOf p m) [] [] with
+        match thenCommit p o c a (thenArgsOf p m) [] [] reply with
         | (c, .ok) =>
           let (result, ran) := go n c
           (result, ⟨"then", a, .ok⟩ :: ran)
         | (c, out) => ((c.armNexts p, out), [⟨"then", a, out⟩])
       | .some (.owned i _ a) =>
+        let reply := ownedReply c.sendRows i
         let c := { c with sendRows := disarm c.sendRows i }
-        match ownedThen p o c i a with
+        match ownedThen p o c i a reply with
         | (c, .ok) =>
           let (result, ran) := go n c
           (result, ⟨"then", a, .ok⟩ :: ran)
@@ -243,8 +247,10 @@ def Ran.line (r : Ran) : String :=
   | .poisoned e => head ++ "poisoned\n# " ++ why e
 
 /-- The label, outcome and attempted commits, then (unless poisoned)
-the state, commands issued since `commandsBefore`, and view. -/
-def lines (p : Program) (label : String) (c : Config) (out : Outcome) (commandsBefore : Nat) (ran : List Ran := []) :
+the state, commands issued since `commandsBefore`, module effects run since
+`effectsBefore`, and view. -/
+def lines (p : Program) (label : String) (c : Config) (out : Outcome) (commandsBefore : Nat)
+    (ran : List Ran := []) (effectsBefore : Nat := 0) :
     List String :=
   let head := ["== " ++ label, outcome out] ++ ran.map Ran.line
   match out with
@@ -257,8 +263,9 @@ def lines (p : Program) (label : String) (c : Config) (out : Outcome) (commandsB
     ((c.slots.filter fun (x, _) => p.locale != .some x && x != Format.formatSlot &&
         !isOwnedMutation p x).map fun (x, v) =>
       "slot " ++ x ++ " " ++ value v) ++
-    ((p.states.filter (·.persist)).filterMap fun st => (lookup st.name c.slots).map fun v =>
-      "store " ++ st.name ++ " " ++ value v) ++
+    ((p.states.filter (·.persist)).filterMap fun st =>
+      if (lookup st.name c.persistedRest).isSome then .some ("store " ++ st.name ++ " -")
+      else (lookup st.name c.slots).map fun v => "store " ++ st.name ++ " " ++ value v) ++
     (p.derives.filterMap fun d => (lookup d.name c.settled.derives).map fun v =>
       "derive " ++ d.name ++ " " ++ value v) ++
     -- A child's resource has a value per instance, which the view shows.
@@ -268,6 +275,8 @@ def lines (p : Program) (label : String) (c : Config) (out : Outcome) (commandsB
       "queued " ++ m.name ++ " " ++ toString ((c.queued.filter (·.1 == m.name)).length)) ++
     ((c.commands.drop commandsBefore).map fun (n, vs) =>
       "command " ++ n ++ String.join (vs.map (" " ++ value ·))) ++
+    ((c.effects.drop effectsBefore).map fun (n, vs) =>
+      "effect " ++ n ++ String.join (vs.map (" " ++ value ·))) ++
     viewLines c.view
 
 /-- A host event, as a script names it. -/
@@ -455,18 +464,19 @@ deriving instance Repr for TabInfo
 deriving instance Repr for Settled
 deriving instance Repr for VNode
 deriving instance Repr for Timer
+deriving instance Repr for ArmedThen
 deriving instance Repr for SendRow
 deriving instance Repr for Config
 deriving instance Repr for Outcome
 
 /-- Check the complete result, including state the observation does not print. -/
 def checkedLines (p : Program) (label : String) (result twin : Config × Outcome)
-    (before : Nat) (ran : List Ran) : List String :=
-  if reprStr result == reprStr twin then lines p label result.1 result.2 before ran
+    (before : Nat) (ran : List Ran) (effectsBefore : Nat := 0) : List String :=
+  if reprStr result == reprStr twin then lines p label result.1 result.2 before ran effectsBefore
   else ["== " ++ label, outcome result.2] ++ ran.map Ran.line ++ ["trace disagrees"]
 
 #guard let c : Config := default
-  (checkedLines default "clock +0" (c, .ok) ({ c with armed := [("m", 0)] }, .ok) 0 []).contains "trace disagrees"
+  (checkedLines default "clock +0" (c, .ok) ({ c with armed := [("m", ⟨0, none⟩)] }, .ok) 0 []).contains "trace disagrees"
 #guard let c : Config := default
   (checkedLines default "tap" (c, .ok) (c, .refused (.refused "x")) 0 []).contains "trace disagrees"
 #guard let c : Config := { (default : Config) with now := F64.ofBits 0x7ff8000000000000 }
@@ -531,6 +541,7 @@ def runScript (p : Program) (o : Oracle) (events : List ScriptEvent) : List Stri
   for e in events do
     o := e.oracle p.resources o
     let mut before := c.commands.length
+    let mut effectsBefore := c.effects.length
     -- The work due at an input's arrival, when it ran anything and did not
     -- poison, is its own step before the input's (LLP 1151 D1); `ready` is
     -- what it left.
@@ -545,9 +556,10 @@ def runScript (p : Program) (o : Oracle) (events : List ScriptEvent) : List Stri
       -- Due work that poisons ends the step as the input's, below.
       let poisoned := match result.2 with | .poisoned _ => true | _ => false
       if !due.isEmpty && !poisoned then
-        acc := acc ++ checkedLines p "due" result (c₁, o₁) before due
+        acc := acc ++ checkedLines p "due" result (c₁, o₁) before due effectsBefore
         ready := .some (c₁, o₁)
         before := c₁.commands.length
+        effectsBefore := c₁.effects.length
     let (label, result, twin, ran) := match e, e.event, ready with
       | .keyPress target key label down up, _, .some (c₁, o₁) =>
         let (result, ran) := keyHandlers p o c₁ o₁ target key down up
@@ -568,7 +580,7 @@ def runScript (p : Program) (o : Oracle) (events : List ScriptEvent) : List Stri
         let (result, ran) := land p o c
         (e.label, result, result, ran)
     let (c', out) := result
-    acc := acc ++ checkedLines p label result twin before ran
+    acc := acc ++ checkedLines p label result twin before ran effectsBefore
     c := c'
     match out with
     | .poisoned _ => return acc

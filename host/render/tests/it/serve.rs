@@ -1,6 +1,5 @@
-//! The server (LLP 1048.000 D10, D11) over a small dist: each route's
-//! policy, the statuses and headers of the HTTP contract, its files, and a
-//! full queue.
+//! Server tests (LLP 1048.000 D10, D11) for route policies, HTTP status
+//! and headers, static files and a full queue.
 
 use exact_plan::Value;
 use exact_render::{Serve, Server};
@@ -13,6 +12,7 @@ use std::time::Duration;
 
 mod crawl;
 mod generations;
+mod stale;
 
 const SRC: &str = r#"
 routes nav
@@ -95,7 +95,7 @@ impl DataSource for Posts {
                 "Read {}",
                 CACHE_READS.fetch_add(1, Ordering::SeqCst) + 1
             )))),
-            ("post", id) => Ok(Answer::Now(post(&format!("Post {id}")))),
+            ("post", id) => stale::answer(id),
             (other, _) => Err(DataError::UnknownSource(other.into())),
         }
     }
@@ -1369,8 +1369,8 @@ fn a_navigation_gets_the_head_before_the_render_and_the_rest_after() {
     assert!(page.contains("data-activate=\"eager\""), "{page}");
     // The rest: at the deadline, the document with what is pending, which
     // the runtime asks again once it adopts the page. Its language is the
-    // shell's, the manifest's: this plan has no strings table to name one
-    // (LLP 1115.000 D4.6).
+    // plan's `manifest_lang()` (`"en"` when omitted), since this plan has
+    // no strings table (LLP 1069.000 D2, LLP 1115.000 D4.6).
     assert!(
         page.starts_with("<!doctype html>\n<html lang=\"en\" dir=\"ltr\">"),
         "{page}"

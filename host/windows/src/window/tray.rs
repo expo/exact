@@ -101,8 +101,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         if heard.is_empty() && inputs.is_empty() {
             return;
         }
-        p.advance(self.started.elapsed().as_secs_f64() * 1000.);
-        let now = p.host().now();
+        let now = Self::input_time(p, self.started, self.config.agent);
         for heard in heard {
             match heard {
                 Heard::TaskbarCreated => {
@@ -123,7 +122,9 @@ impl<D: DataSource + Default + 'static> App<D> {
                         continue;
                     };
                     match tray::does(heard.event, item.press, item.menu, item.disabled) {
-                        Does::Press => p.status_press(item.node, now),
+                        Does::Press { keyboard } => {
+                            p.person(now, |p| p.status_press(item.node, now, !keyboard))
+                        }
                         Does::Menu { keyboard } => {
                             let icon = tray.shell.as_ref().and_then(|shell| shell.rect(heard.icon));
                             let (anchor, scale) = Flyout::anchor(icon, heard.at);
@@ -131,7 +132,9 @@ impl<D: DataSource + Default + 'static> App<D> {
                             let room = (width as f32 / scale, height as f32 / scale);
                             // The menu ends with Exit whenever an icon is
                             // placed, as this one is (D7).
-                            if p.open_status_menu(item.node, room, true, keyboard, now) {
+                            if p.person(now, |p| {
+                                p.open_status_menu(item.node, room, true, keyboard, now)
+                            }) {
                                 tray.anchor = (anchor, scale);
                             }
                         }
@@ -143,31 +146,31 @@ impl<D: DataSource + Default + 'static> App<D> {
         let scale = tray.anchor.1;
         for input in inputs {
             match input {
-                Input::Pointer(phase, x, y) => {
+                Input::Pointer(phase, x, y) => p.person(now, |p| {
                     p.status_menu_pointer(phase, x / scale, y / scale, now)
-                }
+                }),
                 Input::Left => p.status_menu_left(),
                 Input::Wheel(delta) => p.status_menu_wheel(delta),
-                Input::Key(name) => p.status_menu_key(&name, now),
-                Input::Dismissed => p.dismiss_status_menu(now),
+                Input::Key(name) => p.person(now, |p| p.status_menu_key(&name, now)),
+                Input::Dismissed => p.person(now, |p| p.dismiss_status_menu(now)),
             }
         }
         self.tray_exit(events);
     }
 
-    pub(super) fn tray_access(
+    pub(super) fn tray_access<const DEVELOPMENT: bool>(
         &mut self,
         events: &ActiveEventLoop,
         request: accesskit::ActionRequest,
     ) {
         if let (Some(tray), Some(p)) = (&mut self.tray, &mut self.presenter) {
-            p.advance(self.started.elapsed().as_secs_f64() * 1000.);
+            let now = Self::input_time(p, self.started, self.config.agent);
             if let Some(flyout) = &mut tray.flyout {
-                flyout.access_action(p, request);
+                p.person(now, |p| flyout.access_action(p, request));
             }
         }
         self.tray_exit(events);
-        self.about_to_wait(events);
+        self.about_to_wait::<DEVELOPMENT>(events);
     }
 
     /// The icons and the menu's window as the tree now stands.
@@ -309,11 +312,11 @@ impl<D: DataSource + Default + 'static> App<D> {
     /// The status menu's Exit: `beforeunload` is asked, as for a window's
     /// close, and its question shows in the window; otherwise the app ends.
     fn tray_exit(&mut self, events: &ActiveEventLoop) {
+        let now = self.now();
         let Some(p) = &mut self.presenter else {
             return;
         };
         let flyout = self.tray.as_mut().and_then(|tray| tray.flyout.as_mut());
-        let now = self.started.elapsed().as_secs_f64() * 1000.;
         match tray::exit_status_menu(p, now, || {
             if let Some(flyout) = flyout {
                 flyout.hide();

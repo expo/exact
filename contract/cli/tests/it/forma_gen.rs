@@ -124,7 +124,9 @@ fn a_collision_after_mapping_is_refused() {
         "nothing written"
     );
     let path = dir.join("app.contract");
-    let (_, _, names) = contract::forma_gen::compile_path_swift(&path, true).unwrap();
+    let (_, _, names) = contract::forma_gen::compile_path_swift(&path, true)
+        .0
+        .unwrap();
     assert!(
         names.is_none(),
         "a collision must fall back to the CLI diagnostic"
@@ -325,7 +327,9 @@ fn swift_names_each_token_as_a_member() {
     let swift = std::fs::read_to_string(dir.join(".exact/forma/forma.swift")).unwrap();
     let path = dir.join("app.contract");
     for mapped in [true, false] {
-        let (plan, map, names) = contract::forma_gen::compile_path_swift(&path, mapped).unwrap();
+        let (plan, map, names) = contract::forma_gen::compile_path_swift(&path, mapped)
+            .0
+            .unwrap();
         let (ordinary, _) = contract::compile_path_all(&path, mapped).unwrap();
         assert_eq!(ordinary.encode(), plan.encode());
         assert_eq!(mapped, map.is_some());
@@ -351,13 +355,19 @@ fn swift_names_each_token_as_a_member() {
     assert!(ok && said.is_empty(), "unchanged, not written: {said}");
     let design = dir.join("app.forma");
     std::fs::write(&design, "forma t\n\ntheme\n  changed = #ffffff\n").unwrap();
-    let (_, _, names) = contract::forma_gen::compile_path_swift(&path, true).unwrap();
+    let (_, _, names) = contract::forma_gen::compile_path_swift(&path, true)
+        .0
+        .unwrap();
     assert!(names.unwrap().contains("changed"));
     std::fs::remove_file(&design).unwrap();
-    let (_, _, names) = contract::forma_gen::compile_path_swift(&path, true).unwrap();
+    let (_, _, names) = contract::forma_gen::compile_path_swift(&path, true)
+        .0
+        .unwrap();
     assert!(names.is_none());
     std::fs::write(&path, "invalid contract").unwrap();
-    assert!(contract::forma_gen::compile_path_swift(&path, true).is_err());
+    assert!(contract::forma_gen::compile_path_swift(&path, true)
+        .0
+        .is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -365,7 +375,7 @@ fn swift_names_each_token_as_a_member() {
 /// a text style is px at the default root size, which the stylesheet says.
 #[test]
 fn every_kind_with_a_binding_is_generated() {
-    let design = "forma kinds\n\ntheme\n  ink = #111111\n  space.row = 12px\n  size.title = -exact-title1\n  opacity.faded: number = 0.5\n  type.body = -exact-body/1.35 Inter\n  shadow.card: box-shadow = 0 1px 2px #000\n";
+    let design = "forma kinds\n\ntheme\n  ink = #111111\n  space.row = 12px\n  size.title = -exact-title1\n  opacity.faded: number = 0.5\n  type.body = -exact-body/1.35 Inter\n  type.section: type = max(23px, 1.3529rem)/1.2174 \"Some Family\"\n  type.capped: type = min(-exact-subheadline, 31px)/1.2 Inter\n  shadow.card: box-shadow = 0 1px 2px #000\n";
     let dir = app("kinds", design, "component App\n  view\n    column\n");
     assert!(gen("rust", &dir).0);
     let rust = std::fs::read_to_string(dir.join(".exact/forma/forma.rs")).unwrap();
@@ -392,5 +402,13 @@ fn every_kind_with_a_binding_is_generated() {
     assert!(css.contains("px at the default root size"), "{css}");
     assert!(css.contains("--sizeTitle:27px;"), "{css}");
     assert!(css.contains("--typeBody:16px/1.35 Inter;"), "{css}");
+    assert!(
+        css.contains("--typeSection:max(23px, 1.3529rem)/1.2174 \"Some Family\";"),
+        "{css}"
+    );
+    assert!(
+        css.contains("--typeCapped:min(0.875rem, 31px)/1.2 Inter;"),
+        "{css}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

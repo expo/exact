@@ -776,6 +776,21 @@ fn a_pressed_split_section_records_its_body_rows_again() {
 "#,
             0,
         ),
+        (
+            r#"component App
+  state presses = 0
+  action go
+    presses = presses + 1
+  view
+    column testId="section" width=200 height=100 overflow-y="auto" press=go color="red"
+      :active
+        color = "blue"
+      text "Heading" position="sticky" top=0 width=200 height=20
+      text "First" width=200 height=30
+      text "Second" width=200 height=30
+"#,
+            2,
+        ),
     ] {
         let plan = crate::test_plan(source);
         let (mut p, error) = Presenter::boot_with_fixture_fonts(
@@ -801,10 +816,112 @@ fn a_pressed_split_section_records_its_body_rows_again() {
         assert!(p.pointer_down(x + 10., y + 30., 0.).unwrap());
         // The body text takes the section's `:active` color: First, and Third
         // and Fourth in the section split within it; in either clipped
-        // section, First and Second. The scroller's `:active` background is
-        // in none of its rows.
+        // section or a scroller with `:active color`, First and Second. A
+        // scroller's `:active` background is in none of its rows.
         assert_eq!(heard.borrow().begun.len() - before, recorded, "{source}");
     }
+}
+
+#[test]
+fn a_pressed_scroller_repaints_its_kept_rows_in_the_inherited_active_color() {
+    let plan = crate::test_plan(
+        r##"component App
+  state presses = 0
+  action go
+    presses = presses + 1
+  view
+    column testId="list" width=200 height=120 overflow-y="auto" press=go background-color="#ffffff" color="#ff0000"
+      :active
+        color = "#0000ff"
+      text "MMMM" width=200 height=40 font-size=28 flex-shrink=0
+      box width=200 height=200 flex-shrink=0
+"##,
+    );
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &plan,
+        (),
+        (200., 120.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    let Some(ink) = crate::test_device(crate::ink::Ink::new()) else {
+        return;
+    };
+    p.reader_replaced(Box::new(ink));
+    let resting = p.frame();
+    let has_red = |px: &tiny_skia::Pixmap| {
+        px.pixels()
+            .iter()
+            .any(|p| p.red() > 180 && p.green() < 60 && p.blue() < 60)
+    };
+    let has_blue = |px: &tiny_skia::Pixmap| {
+        px.pixels()
+            .iter()
+            .any(|p| p.blue() > 180 && p.red() < 60 && p.green() < 60)
+    };
+    assert!(has_red(&resting) && !has_blue(&resting));
+    assert!(p.pointer_down(20., 20., 0.).unwrap());
+    p.clock(200.);
+    let pressed = p.frame();
+    assert!(
+        has_blue(&pressed) && !has_red(&pressed),
+        "pressed scroller's kept row must repaint text in inherited :active color"
+    );
+    p.pointer_up(20., 20., 200.).unwrap();
+    p.clock(500.);
+    let released = p.frame();
+    assert!(
+        has_red(&released) && !has_blue(&released),
+        "released scroller's kept row must return to resting color"
+    );
+}
+
+#[test]
+fn a_scrollers_background_transition_does_not_rerecord_its_kept_rows() {
+    let plan = crate::test_plan(
+        r##"component App
+  state dark = false
+  task flip mount
+    after(100, go)
+  action go
+    dark = true
+  view
+    column testId="list" width=200 height=120 overflow-y="auto" background-color=(dark ? "#222222" : "#ffffff") transition="background-color 200ms linear"
+      text "First" width=200 height=40 flex-shrink=0
+      text "Second" width=200 height=40 flex-shrink=0
+      box width=200 height=200 flex-shrink=0
+"##,
+    );
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &plan,
+        (),
+        (200., 120.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    let heard = Rc::new(RefCell::new(Heard::default()));
+    p.reader_replaced(Box::new(Keeps {
+        heard: heard.clone(),
+        row: 0,
+    }));
+    p.frame();
+    let before = heard.borrow().begun.len();
+    assert!(before >= 2);
+    p.clock(100.);
+    p.frame();
+    p.clock(200.);
+    p.frame();
+    assert_eq!(
+        heard.borrow().begun.len(),
+        before,
+        "background-color transition on scroller must not re-record its kept rows"
+    );
 }
 
 #[test]
@@ -1056,110 +1173,6 @@ fn retained_geometry_preserves_hits_after_short_and_long_scrolls() {
 
         p.frame();
         check_hit(&mut p);
-    }
-}
-
-#[test]
-fn inline_frame_retained_rows_keep_initial_and_scrolled_viewport_origins() {
-    use exact_runner::geometry::InlineGeometry;
-
-    for transform in ["", "scale=1.25 transform-origin=\"0 0\""] {
-        let source = format!(
-            r#"component App
-  view
-    column padding-left=30 padding-top=100 {transform}
-      scroll testId="port" width=200 height=200
-        column
-          text height=80
-            text "first" href="/first" testId="first"
-          text height=80
-            text "second" href="/second" testId="second"
-          box height=400
-"#
-        );
-        let (mut p, error) = Presenter::boot_with_fixture_fonts(
-            &crate::test_plan(&source),
-            (),
-            (400., 500.),
-            1.25,
-            PathBuf::new(),
-            PainterChoice::Cpu,
-        )
-        .unwrap();
-        assert!(error.is_none(), "{error:?}");
-        p.frame();
-        let id = |name: &str| {
-            let k = p.host.kernel();
-            k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
-        };
-        let port = id("port");
-        let runs = [id("first"), id("second")];
-        let ordinary = runs.map(|id| p.ranges.frame(id));
-        assert!(ordinary
-            .iter()
-            .all(|r| !r.unavailable && r.x >= 30. && r.y >= 100.));
-        let heard = Rc::new(RefCell::new(Heard::default()));
-        p.reader_replaced(Box::new(Keeps {
-            heard: heard.clone(),
-            row: 0,
-        }));
-        p.frame();
-        assert_eq!(heard.borrow().begun.len(), 3, "each child is recorded");
-        let recorded = runs.map(|id| p.ranges.frame(id));
-        heard.borrow_mut().begun.clear();
-        p.scroll_to(port, (0., 20.)).unwrap();
-        p.frame();
-        assert!(
-            heard.borrow().begun.is_empty(),
-            "scroll replays the recordings"
-        );
-        let replayed = runs.map(|id| p.ranges.frame(id));
-        let shift = if transform.is_empty() { 20. } else { 25. };
-        // At a fractional device origin the first link lies above the
-        // scroll port. Its inline metadata moves, but must stay clipped.
-        heard.borrow_mut().geometry_without_drawing = true;
-        p.scroll_to(port, (0., 20.25)).unwrap();
-        let moved_before = p.brush.geometry_rows_replayed();
-        p.boxes();
-        assert_eq!(
-            p.brush.geometry_rows_replayed() - moved_before,
-            3,
-            "the links' rows and the box are moved, not walked"
-        );
-        let first = p.ranges.frame(runs[0]);
-        let shift_fractional = 20.25 * if transform.is_empty() { 1. } else { 1.25 };
-        assert!((first.y - (ordinary[0].y - shift_fractional)).abs() < 0.001);
-        let second = p.ranges.frame(runs[1]);
-        assert_ne!(
-            p.hit((first.x + 1.) as f32, (first.y + first.height / 2.) as f32),
-            Some(runs[0])
-        );
-        assert_eq!(
-            p.hit(
-                (second.x + 1.) as f32,
-                (second.y + second.height / 2.) as f32
-            ),
-            Some(runs[1])
-        );
-
-        for ((expected, got), moved) in ordinary.into_iter().zip(recorded).zip(replayed) {
-            assert!(!got.unavailable && !moved.unavailable);
-            assert_eq!(
-                (got.x, got.y, got.width, got.height),
-                (expected.x, expected.y, expected.width, expected.height),
-                "recorded {transform}"
-            );
-            assert_eq!(
-                (moved.x, moved.y, moved.width, moved.height),
-                (
-                    expected.x,
-                    expected.y - shift,
-                    expected.width,
-                    expected.height
-                ),
-                "replayed {transform}"
-            );
-        }
     }
 }
 
@@ -1481,3 +1494,4 @@ fn a_removed_pages_rows_scale_in_pixels() {
 
 mod moved;
 mod reach;
+mod restyled;

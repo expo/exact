@@ -1,4 +1,5 @@
 import CoreGraphics
+import ExactKit
 import Foundation
 #if os(macOS)
 import AppKit
@@ -134,9 +135,9 @@ final class RasterScrollTracker {
     /// Sample `scroller` against `root` and return its active travel direction in `root` coordinates.
     /// First sight records the baseline offset with zero travel; subsequent offset changes record
     /// `travel = -contentDelta` (pointing toward content moving into the viewport).
-    func travel(for scroller: Scroller, in root: PlatformView, now: CFTimeInterval = CFAbsoluteTimeGetCurrent()) -> CGVector {
+    func travel(for scroller: Scroller, in root: PlatformView, now: CFTimeInterval = CFAbsoluteTimeGetCurrent(), untransformed: Bool = false) -> CGVector {
         let id = ObjectIdentifier(scroller)
-        let current = Self.relativeOrigin(of: scroller, in: root)
+        let current = untransformed ? CGPoint(x: -scroller.bounds.origin.x, y: -scroller.bounds.origin.y) : Self.relativeOrigin(of: scroller, in: root)
         if var existing = samples[id], existing.scroller === scroller {
             let dx = current.x - existing.relative.x
             let dy = current.y - existing.relative.y
@@ -166,5 +167,118 @@ final class RasterScrollTracker {
 
     func reset() {
         samples.removeAll()
+    }
+
+    struct AncestorOrder {
+        let root: PlatformView
+        let hidden: Bool
+        let port: CGRect
+        let travel: CGVector
+        #if !os(macOS)
+        /// Local-to-root translation when no ancestor has a non-identity transform; nil falls back to `convert`.
+        let shift: CGPoint?
+        #endif
+    }
+
+    #if !os(macOS)
+    @inline(__always)
+    private static func childShift(_ view: PlatformView, above: CGPoint?) -> CGPoint? {
+        guard let s = above, CATransform3DIsIdentity(view.layer.transform) else { return nil }
+        let f = view.frame, b = view.bounds
+        return CGPoint(x: s.x + f.minX - b.minX, y: s.y + f.minY - b.minY)
+    }
+    #endif
+
+    private func ancestorOrder(of view: PlatformView, cache: inout [ObjectIdentifier: AncestorOrder], now: CFTimeInterval) -> AncestorOrder {
+        let key = ObjectIdentifier(view)
+        if let cached = cache[key] { return cached }
+        guard let parent = view.superview else {
+            #if os(macOS)
+            let entry = AncestorOrder(root: view, hidden: view.isHidden, port: view.bounds, travel: .zero)
+            #else
+            let entry = AncestorOrder(root: view, hidden: view.isHidden, port: view.bounds, travel: .zero, shift: .zero)
+            #endif
+            cache[key] = entry
+            return entry
+        }
+        let above = ancestorOrder(of: parent, cache: &cache, now: now)
+        if above.hidden || view.isHidden {
+            #if os(macOS)
+            let entry = AncestorOrder(root: above.root, hidden: true, port: .null, travel: above.travel)
+            #else
+            let entry = AncestorOrder(root: above.root, hidden: true, port: .null, travel: above.travel, shift: nil)
+            #endif
+            cache[key] = entry
+            return entry
+        }
+        var port = above.port
+        var travel = above.travel
+        #if os(macOS)
+        let clips = view is NSClipView || view.clipsToBounds || view.layer?.masksToBounds == true
+        if let clipView = view as? NSClipView {
+            let sample = self.travel(for: clipView, in: above.root, now: now)
+            if sample != .zero { travel = sample }
+        }
+        if clips, !port.isEmpty { port = port.intersection(view.convert(view.bounds, to: above.root)) }
+        let entry = AncestorOrder(root: above.root, hidden: false, port: port, travel: travel)
+        #else
+        let ownShift = Self.childShift(view, above: above.shift)
+        let clips = view.clipsToBounds
+        if let scroller = view as? UIScrollView {
+            let sample = self.travel(for: scroller, in: above.root, now: now, untransformed: ownShift != nil)
+            if sample != .zero { travel = sample }
+        }
+        if clips, !port.isEmpty {
+            let box = ownShift.map { view.bounds.offsetBy(dx: $0.x, dy: $0.y) } ?? view.convert(view.bounds, to: above.root)
+            port = port.intersection(box)
+        }
+        let entry = AncestorOrder(root: above.root, hidden: false, port: port, travel: travel, shift: ownShift)
+        #endif
+        cache[key] = entry
+        return entry
+    }
+
+    func viewOrder(_ view: NodeView, cache: inout [ObjectIdentifier: AncestorOrder], now: CFTimeInterval) -> RasterOrder {
+        guard view.window != nil else { return .unplaced }
+        #if !os(macOS)
+        if view.drawnByBar { return RasterOrder(priority: 0, rank: 1, urgent: false) }
+        #endif
+        if view.isHidden { return .unplaced }
+        let anc: AncestorOrder
+        if let parent = view.superview {
+            anc = ancestorOrder(of: parent, cache: &cache, now: now)
+            if anc.hidden { return .unplaced }
+        } else {
+            #if os(macOS)
+            anc = AncestorOrder(root: view, hidden: false, port: view.bounds, travel: .zero)
+            #else
+            anc = AncestorOrder(root: view, hidden: false, port: view.bounds, travel: .zero, shift: .zero)
+            #endif
+        }
+        let root = anc.root
+        let b = view.bounds
+        let probe = CGRect(origin: b.origin, size: CGSize(width: max(1, b.width), height: max(1, b.height)))
+        #if os(macOS)
+        let box = view.convert(probe, to: root)
+        let fills: Bool
+        if let content = view.window?.contentView {
+            let rect = (content === root && b.width >= 1 && b.height >= 1) ? box : view.convert(b, to: content)
+            fills = RasterRetry.fills(rect, window: content.bounds)
+        } else { fills = false }
+        #else
+        let ownShift = Self.childShift(view, above: anc.shift)
+        let box = ownShift.map { probe.offsetBy(dx: $0.x, dy: $0.y) } ?? view.convert(probe, to: root)
+        let fills: Bool
+        if let win = view.window {
+            let rect: CGRect
+            if win === root {
+                rect = (b.width >= 1 && b.height >= 1) ? box : (ownShift.map { b.offsetBy(dx: $0.x, dy: $0.y) } ?? view.convert(b, to: win))
+            } else {
+                rect = view.convert(b, to: win)
+            }
+            fills = RasterRetry.fills(rect, window: win.bounds)
+        } else { fills = false }
+        #endif
+        return RasterOrder.score(box: box, port: anc.port, windowBounds: root.bounds, travel: anc.travel, fillsScreen: fills)
     }
 }

@@ -2,6 +2,7 @@
 //! the band its host clears (LLP 1123 D3), and the edges its root takes
 //! (D4).
 use super::*;
+use crate::{PropId, PropValue};
 
 /// The owner 2, whose root clears its band and has the rows `root`,
 /// holding 3, which pads its top by its own observation.
@@ -58,6 +59,34 @@ fn an_owners_root_is_laid_out_in_its_allocation_less_its_band() {
     k.set_host_block(2, None).unwrap();
     lay_out(&mut k);
     assert_eq!((frame(&k, 2).0, frame(&k, 2).1), (0.0, 0.0));
+}
+
+#[test]
+fn an_absolute_child_can_overlap_a_band_its_route_clears() {
+    let mut k = clearing(&[
+        (StyleId::PositionType, "relative"),
+        (StyleId::Height, "100%"),
+    ]);
+    k.set_owner_band(2, Some([0.0, 0.0, 34.0, 0.0]), &[])
+        .unwrap();
+    k.apply(
+        0,
+        2,
+        &[style(
+            3,
+            vec![(StyleId::PaddingBottom, observed(Edge::Bottom, None))],
+            &[
+                (StyleId::PositionType, "absolute"),
+                (StyleId::Bottom, "-12"),
+            ],
+        )],
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(frame(&k, 2).3, 810.0);
+    let (_, y, _, height) = frame(&k, 3);
+    assert_eq!(y + height, 822.0);
+    assert_eq!(k.observation(3).unwrap()[2], Some(12.0));
 }
 
 #[test]
@@ -295,7 +324,6 @@ fn a_root_set_in_keeps_its_subtree_out_of_the_band_it_clears() {
     ops.push(style(3, vec![], &fills));
     ops.extend([children(1, &[2]), children(2, &[3])]);
     let mut k = owner(390.0, 844.0, ops);
-    k.set_owner_layout(true);
     let reach = |k: &mut Kernel, left: f32| {
         k.set_owner_band(2, Some([0.0, 0.0, 0.0, left]), &[])
             .unwrap();
@@ -387,7 +415,6 @@ fn in_flow_fixed_size_without_margin_counts_its_far_offset_and_cached_offset_tra
     ));
     ops.extend([children(1, &[2]), children(2, &[3])]);
     let mut moved = owner(390.0, 844.0, ops);
-    moved.set_owner_layout(true);
     moved
         .set_owner_band(2, Some([0.0, 0.0, 0.0, 0.0]), &[])
         .unwrap();
@@ -448,7 +475,6 @@ fn an_offset_root_places_bars_region_bars_and_stacked_reservations_from_its_bord
     ));
     ops.extend([children(1, &[2]), children(2, &[3, 4])]);
     let mut k = owner(390.0, 844.0, ops);
-    k.set_owner_layout(true);
     k.set_owner_band(2, Some([47.0, 0.0, 0.0, 0.0]), &[])
         .unwrap();
     lay_out(&mut k);
@@ -485,7 +511,6 @@ fn an_offset_root_places_bars_region_bars_and_stacked_reservations_from_its_bord
     ));
     ops.extend([children(1, &[2]), children(2, &[4, 3])]);
     let mut k = owner(951.0, 669.0, ops);
-    k.set_owner_layout(true);
     k.set_owner_band(2, Some([0.0, 0.0, 34.0, 80.0]), &[])
         .unwrap();
     k.set_owner_bar_regions(
@@ -546,7 +571,6 @@ fn an_offset_root_places_bars_region_bars_and_stacked_reservations_from_its_bord
     ));
     ops.extend([children(1, &[2]), children(2, &[3])]);
     let mut k = owner(390.0, 844.0, ops);
-    k.set_owner_layout(true);
     k.set_owner_band(2, Some([0.0, 0.0, 0.0, 100.0]), &[])
         .unwrap();
     lay_out(&mut k);
@@ -604,7 +628,6 @@ fn an_offset_root_places_bars_region_bars_and_stacked_reservations_from_its_bord
     ));
     ops.extend([children(1, &[2]), children(2, &[3])]);
     let mut k = owner(390.0, 844.0, ops);
-    k.set_owner_layout(true);
     k.set_owner_band(2, Some([60.0, 0.0, 0.0, 0.0]), &[])
         .unwrap();
     lay_out(&mut k);
@@ -632,7 +655,6 @@ fn fixed_size_offset_roots_place_region_bars_and_keep_pre_layout_offsets_coheren
         ));
         ops.extend([children(1, &[2]), children(2, &[3])]);
         let mut k = owner(390.0, 844.0, ops);
-        k.set_owner_layout(true);
         k.set_owner_band(2, Some(band), &[]).unwrap();
         k.set_owner_bar_regions(2, [None, None, Some(region), None])
             .unwrap();
@@ -740,7 +762,6 @@ fn fixed_size_offset_roots_place_region_bars_and_keep_pre_layout_offsets_coheren
     ));
     ops.extend([children(1, &[2]), children(2, &[3])]);
     let mut k = owner(390.0, 844.0, ops);
-    k.set_owner_layout(true);
     k.set_owner_band(2, Some([0.0, 100.0, 0.0, 0.0]), &[])
         .unwrap();
     lay_out(&mut k);
@@ -768,5 +789,641 @@ fn fixed_size_offset_roots_place_region_bars_and_keep_pre_layout_offsets_coheren
     assert_eq!(
         k.scroll_terms(k.arena.key(slot(&k, 3))).unwrap().reach[1],
         0.0
+    );
+}
+
+#[test]
+fn owner_cleared_reports_allocation_clearance_for_ignore_reservations_and_transparent_bar() {
+    let mut ops = create(3..=3);
+    ops.push(style(
+        2,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "none"),
+            (StyleId::MarginLeft, "80"),
+            (StyleId::Width, "310"),
+            (StyleId::Height, "100%"),
+        ],
+    ));
+    ops.push(style(3, vec![], &[(StyleId::Height, "10")]));
+    ops.extend([children(1, &[2]), children(2, &[3])]);
+    let mut k = owner(390.0, 844.0, ops);
+    let band = [98.0, 20.0, 34.0, 16.0];
+    k.set_owner_band(2, Some(band), &[]).unwrap();
+    lay_out(&mut k);
+
+    // Content-root clearance from allocation edges ignores root's own margin-left offset,
+    // unlike the root's frame which already clears the 16pt left band via its 80pt margin.
+    assert_eq!(k.owner_cleared(), vec![(2, band)]);
+    assert_eq!(frame(&k, 2).0, 80.0);
+    assert_eq!(frame(&k, 2).1, 98.0);
+
+    // Ignoring container top clears top to 0 while keeping the other edges intact.
+    k.apply(
+        0,
+        2,
+        &[style(
+            2,
+            vec![],
+            &[(StyleId::SafeAreaIgnore, "container top")],
+        )],
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(k.owner_cleared(), vec![(2, [0.0, 20.0, 34.0, 16.0])]);
+
+    // A root safe-area padding reservation applies after ignore.
+    k.apply(
+        0,
+        3,
+        &[style(
+            2,
+            vec![],
+            &[
+                (StyleId::SafeAreaIgnore, "container top"),
+                (StyleId::SafeAreaPaddingTop, "12"),
+            ],
+        )],
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(k.owner_cleared(), vec![(2, [12.0, 20.0, 34.0, 16.0])]);
+
+    // `navigationBar="transparent"` clears 0 on top without an explicit ignore prop while
+    // preserving right, bottom, and left clearance.
+    k.apply(
+        0,
+        4,
+        &[
+            style(
+                2,
+                vec![],
+                &[
+                    (StyleId::SafeAreaIgnore, "none"),
+                    (StyleId::SafeAreaPaddingTop, "0"),
+                ],
+            ),
+            Op::SetProp {
+                id: 2,
+                prop: PropId::NavigationBar,
+                value: PropValue::Str("transparent".into()),
+            },
+        ],
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(k.owner_cleared(), vec![(2, [0.0, 20.0, 34.0, 16.0])]);
+}
+
+#[test]
+fn transparent_bar_owner_clears_nothing_on_top_and_passes_band_through_scroller_and_toggles() {
+    // Owner 2 (`navigationBar="transparent"`) holds top-touching vertical scroller 3 with child 4
+    // reading `--exact-safe-area-inset-top` and `--exact-safe-area-inset-bottom`.
+    let mut ops = create(3..=4);
+    ops.push(style(
+        2,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "none"),
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+            (StyleId::Width, "100%"),
+            (StyleId::Height, "100%"),
+        ],
+    ));
+    ops.push(Op::SetProp {
+        id: 2,
+        prop: PropId::NavigationBar,
+        value: PropValue::Str("transparent".into()),
+    });
+    ops.push(style(
+        3,
+        vec![],
+        &[
+            (StyleId::OverflowY, "scroll"),
+            (StyleId::FlexGrow, "1"),
+            (StyleId::Width, "100%"),
+            (
+                StyleId::SafeAreaProperties,
+                "--foot: var(--exact-safe-area-inset-bottom)",
+            ),
+        ],
+    ));
+    ops.push(style(
+        4,
+        vec![
+            (StyleId::PaddingTop, observed(Edge::Top, None)),
+            (StyleId::PaddingBottom, observed(Edge::Bottom, None)),
+        ],
+        &[(StyleId::Height, "1200")],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
+    let mut k = owner(390.0, 844.0, ops);
+    k.set_owner_band(2, Some([98.0, 0.0, 34.0, 0.0]), &[])
+        .unwrap();
+    lay_out(&mut k);
+
+    // Owner top is uncleared (y = 0) while bottom is cleared (height = 844 - 34 = 810),
+    // scroller cancels top container adjustment while keeping bottom/sides, and descendant
+    // inside the top-touching scroller observes 98pt on top and 0pt on bottom.
+    assert_eq!(frame(&k, 2), (0.0, 0.0, 390.0, 810.0));
+    let terms = k.scroll_terms(k.arena.key(slot(&k, 3))).unwrap();
+    assert_eq!(terms.container, [false, true, true, true]);
+    assert_eq!(terms.reach[0], 0.0);
+    assert_eq!(frame(&k, 3), (0.0, 0.0, 390.0, 810.0));
+    assert_eq!(terms.reach[2], 34.0);
+    assert!(terms.band_reaches[2]);
+    assert_eq!(k.observation(3).unwrap()[2], Some(0.0));
+    assert_eq!(top(&k, 4), 98.0);
+    assert_eq!(k.resolved_padding(k.arena.key(slot(&k, 4))).unwrap().3, 0.0);
+
+    // Toggling `navigationBar` to `"auto"` restores top clearance, scroller top container
+    // adjustment, and hides top observation inside the scroller.
+    k.apply(
+        0,
+        2,
+        &[Op::SetProp {
+            id: 2,
+            prop: PropId::NavigationBar,
+            value: PropValue::Str("auto".into()),
+        }],
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(frame(&k, 2), (0.0, 98.0, 390.0, 712.0));
+    let terms = k.scroll_terms(k.arena.key(slot(&k, 3))).unwrap();
+    assert_eq!(terms.container, [true, true, true, true]);
+    assert_eq!(top(&k, 4), 0.0);
+
+    // Toggling back to `"transparent"` re-invalidates band observations cleanly.
+    k.apply(
+        0,
+        3,
+        &[Op::SetProp {
+            id: 2,
+            prop: PropId::NavigationBar,
+            value: PropValue::Str("transparent".into()),
+        }],
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(frame(&k, 2), (0.0, 0.0, 390.0, 810.0));
+    assert_eq!(
+        k.scroll_terms(k.arena.key(slot(&k, 3))).unwrap().container,
+        [false, true, true, true]
+    );
+    assert_eq!(top(&k, 4), 98.0);
+
+    // Clearing `navigationBar` restores normal top clearance and stops passing top band.
+    k.apply(
+        0,
+        4,
+        &[Op::ClearProp {
+            id: 2,
+            prop: PropId::NavigationBar,
+        }],
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(frame(&k, 2), (0.0, 98.0, 390.0, 712.0));
+    assert_eq!(
+        k.scroll_terms(k.arena.key(slot(&k, 3))).unwrap().container,
+        [true, true, true, true]
+    );
+    assert_eq!(top(&k, 4), 0.0);
+}
+
+#[test]
+fn transparent_bar_owner_preserves_ancestor_bars_and_reservations_on_scrollers() {
+    // Case A: Owner 2 (`navigationBar="transparent"`, band [98, 0, 34, 0]) holds an owner-level
+    // `-exact-safe-area-bar: top` (5, height 40 at y = 98..138) beside scroller 3. Because an
+    // ancestor bar reserves top, scroller 3 must keep `container[0] == true`, clear 138pt (so its
+    // content is not buried 40pt behind bar 5), and pass 0pt top to descendant 4.
+    let mut ops = create(3..=5);
+    ops.push(style(
+        2,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "none"),
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+            (StyleId::Width, "100%"),
+            (StyleId::Height, "100%"),
+        ],
+    ));
+    ops.push(Op::SetProp {
+        id: 2,
+        prop: PropId::NavigationBar,
+        value: PropValue::Str("transparent".into()),
+    });
+    ops.push(style(
+        3,
+        vec![],
+        &[
+            (StyleId::OverflowY, "scroll"),
+            (StyleId::FlexGrow, "1"),
+            (StyleId::Width, "100%"),
+        ],
+    ));
+    ops.push(style(
+        4,
+        vec![(StyleId::PaddingTop, observed(Edge::Top, None))],
+        &[(StyleId::Height, "1200")],
+    ));
+    ops.push(style(
+        5,
+        vec![],
+        &[
+            (StyleId::SafeAreaBar, "top"),
+            (StyleId::Height, "40"),
+            (StyleId::Width, "100%"),
+        ],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3, 5]), children(3, &[4])]);
+    let mut k = owner(390.0, 844.0, ops);
+    k.set_owner_band(2, Some([98.0, 0.0, 34.0, 0.0]), &[])
+        .unwrap();
+    lay_out(&mut k);
+
+    assert_eq!(frame(&k, 5).1, 98.0);
+    let terms = k.scroll_terms(k.arena.key(slot(&k, 3))).unwrap();
+    assert_eq!(terms.container, [true, true, true, true]);
+    assert_eq!(terms.reserved[0], Some(138.0));
+    assert_eq!(top(&k, 4), 0.0);
+
+    // Case B: Nested card 4 at y = 200 (clear of the transparent nav bar) with its own
+    // `-exact-safe-area-bar: top` (6, height 40) holding inner scroller 5 with reader 7:
+    // the transparent owner must not cancel card 4's top bar on scroller 5 or leak it to 7.
+    let mut ops = create(3..=7);
+    ops.push(style(
+        2,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "none"),
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+            (StyleId::Width, "100%"),
+            (StyleId::Height, "100%"),
+        ],
+    ));
+    ops.push(Op::SetProp {
+        id: 2,
+        prop: PropId::NavigationBar,
+        value: PropValue::Str("transparent".into()),
+    });
+    ops.push(style(3, vec![], &[(StyleId::Height, "200")]));
+    ops.push(style(
+        4,
+        vec![],
+        &[
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+            (StyleId::Height, "400"),
+            (StyleId::Width, "100%"),
+        ],
+    ));
+    ops.push(style(
+        5,
+        vec![],
+        &[
+            (StyleId::OverflowY, "scroll"),
+            (StyleId::FlexGrow, "1"),
+            (StyleId::Width, "100%"),
+        ],
+    ));
+    ops.push(style(
+        6,
+        vec![],
+        &[
+            (StyleId::SafeAreaBar, "top"),
+            (StyleId::Height, "40"),
+            (StyleId::Width, "100%"),
+        ],
+    ));
+    ops.push(style(
+        7,
+        vec![(StyleId::PaddingTop, observed(Edge::Top, None))],
+        &[(StyleId::Height, "800")],
+    ));
+    ops.extend([
+        children(1, &[2]),
+        children(2, &[3, 4]),
+        children(4, &[5, 6]),
+        children(5, &[7]),
+    ]);
+    let mut k2 = owner(390.0, 844.0, ops);
+    k2.set_owner_band(2, Some([98.0, 0.0, 34.0, 0.0]), &[])
+        .unwrap();
+    lay_out(&mut k2);
+
+    let inner = k2.scroll_terms(k2.arena.key(slot(&k2, 5))).unwrap();
+    assert!(inner.container[0]);
+    assert_eq!(inner.reserved[0], Some(40.0));
+    assert_eq!(top(&k2, 7), 0.0);
+
+    // Case C: Quiet early-return clears `observations.passing` when the last transparent owner
+    // turns off with no readers or ignoring boxes in the tree.
+    let mut ops = create(3..=4);
+    ops.push(style(
+        2,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "none"),
+            (StyleId::Width, "100%"),
+            (StyleId::Height, "100%"),
+        ],
+    ));
+    ops.push(Op::SetProp {
+        id: 2,
+        prop: PropId::NavigationBar,
+        value: PropValue::Str("transparent".into()),
+    });
+    ops.push(style(
+        3,
+        vec![],
+        &[
+            (StyleId::OverflowY, "scroll"),
+            (StyleId::Width, "100%"),
+            (StyleId::Height, "100%"),
+        ],
+    ));
+    ops.push(style(4, vec![], &[(StyleId::Height, "1200")]));
+    ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
+    let mut k3 = owner(390.0, 844.0, ops);
+    k3.set_owner_band(2, Some([98.0, 0.0, 34.0, 0.0]), &[])
+        .unwrap();
+    lay_out(&mut k3);
+    assert!(!k3.arena.observations.passing.is_empty());
+    k3.apply(
+        0,
+        2,
+        &[Op::ClearProp {
+            id: 2,
+            prop: PropId::NavigationBar,
+        }],
+    )
+    .unwrap();
+    lay_out(&mut k3);
+    assert!(
+        k3.arena.observations.passing.is_empty(),
+        "quiet solve clears stale passing entries when last transparent owner turns off"
+    );
+}
+
+#[test]
+fn a_bar_above_a_routes_bottom_band_reads_its_height_by_take_capture_or_owner_target() {
+    use crate::style::targets::{ChainEntry, NativeTarget, NativeTargets};
+
+    let build = |main_props: &str,
+                 route_rows: &[(StyleId, &str)],
+                 bar_rows: &[(StyleId, &str)]|
+     -> Kernel {
+        let mut ops = create(3..=5);
+        if !main_props.is_empty() {
+            ops.push(style(
+                1,
+                vec![],
+                &[(StyleId::SafeAreaProperties, main_props)],
+            ));
+        }
+        ops.push(style(2, vec![], route_rows));
+        ops.push(style(
+            3,
+            vec![],
+            &[(StyleId::FlexGrow, "1"), (StyleId::MinHeight, "0")],
+        ));
+        ops.push(style(4, vec![], bar_rows));
+        ops.push(style(5, vec![], &[(StyleId::Height, "44")]));
+        ops.extend([children(1, &[2]), children(2, &[3, 4]), children(4, &[5])]);
+        let mut k = owner(390.0, 844.0, ops);
+        k.set_session_band([62.0, 0.0, 34.0, 0.0]).unwrap();
+        k.set_owner_band(2, Some([62.0, 0.0, 34.0, 0.0]), &[])
+            .unwrap();
+        k
+    };
+    let field_bottom = |k: &Kernel| {
+        let f = frame(k, 5);
+        f.1 + f.3
+    };
+    let bar_bottom = |k: &Kernel| {
+        let f = frame(k, 4);
+        f.1 + f.3
+    };
+    let scroll_bottom = |k: &Kernel| {
+        let f = frame(k, 3);
+        f.1 + f.3
+    };
+    let owner_target = |bottom: f32| NativeTargets {
+        chain: vec![ChainEntry {
+            target: NativeTarget {
+                id: 1,
+                generation: 1,
+                insets: Some([62.0, 0.0, bottom, 0.0]),
+                frame: None,
+            },
+            kinds: 0,
+        }],
+        relations: Vec::new(),
+    };
+
+    // 0. Reproduction (#3721): a route keeping its bottom safe area clears the 34-point band, so
+    //    both the bar and a capture on the route read 0 and the bar pads 40 instead of 6.
+    let mut k = build(
+        "",
+        &[
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+            (StyleId::Width, "100%"),
+            (StyleId::Height, "100%"),
+            (StyleId::SafeAreaIgnore, "container top"),
+            (
+                StyleId::SafeAreaProperties,
+                "--foot: var(--exact-safe-area-inset-bottom)",
+            ),
+        ],
+        &[
+            (StyleId::PaddingTop, "8px"),
+            (
+                StyleId::PaddingBottom,
+                "max(6px, calc(40px - var(--exact-safe-area-inset-bottom)))",
+            ),
+        ],
+    );
+    lay_out(&mut k);
+    assert_eq!(bar_bottom(&k), 810.0);
+    assert_eq!(field_bottom(&k), 770.0, "pads 40 above the 34-point band");
+    k.apply(
+        0,
+        2,
+        &[style(
+            4,
+            vec![],
+            &[(StyleId::PaddingBottom, "max(6px, calc(40px - var(--foot)))")],
+        )],
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(
+        field_bottom(&k),
+        770.0,
+        "a capture on a route that keeps bottom also reads 0"
+    );
+
+    // A band deeper than 34 points must increase the extended bar's padding past 40.
+    let mut k = build(
+        "",
+        &[
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+            (StyleId::Width, "100%"),
+            (StyleId::Height, "100%"),
+            (StyleId::SafeAreaIgnore, "container top"),
+        ],
+        &[
+            (StyleId::SafeAreaIgnore, "container bottom"),
+            (StyleId::PaddingTop, "8px"),
+            (
+                StyleId::PaddingBottom,
+                "max(40px, calc(6px + var(--exact-safe-area-inset-bottom)))",
+            ),
+        ],
+    );
+    lay_out(&mut k);
+    assert_eq!(bar_bottom(&k), 844.0, "bar extends through the band");
+    assert_eq!(field_bottom(&k), 804.0, "field ends 40 from bottom");
+    assert_eq!(
+        scroll_bottom(&k),
+        frame(&k, 4).1,
+        "scroll ends flush above the bar"
+    );
+    for (band, padding) in [(24.0, 40.0), (0.0, 40.0), (50.0, 56.0)] {
+        k.set_owner_band(2, Some([62.0, 0.0, band, 0.0]), &[])
+            .unwrap();
+        lay_out(&mut k);
+        assert_eq!(
+            (bar_bottom(&k), bar_bottom(&k) - field_bottom(&k)),
+            (844.0, padding),
+            "extended bar at band {band}"
+        );
+    }
+
+    // 2. Keeping the bar above the band on every host by ignoring and padding bottom on the route
+    //    and capturing `--foot` there: covers iOS (34), Android (24), a tab bar (83) and 0.
+    let mut k = build(
+        "",
+        &[
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+            (StyleId::BoxSizing, "border-box"),
+            (StyleId::Width, "100%"),
+            (StyleId::Height, "100%"),
+            (StyleId::SafeAreaIgnore, "container top bottom"),
+            (
+                StyleId::PaddingBottom,
+                "var(--exact-safe-area-inset-bottom)",
+            ),
+            (
+                StyleId::SafeAreaProperties,
+                "--foot: var(--exact-safe-area-inset-bottom)",
+            ),
+        ],
+        &[
+            (StyleId::PaddingTop, "8px"),
+            (StyleId::PaddingBottom, "max(6px, calc(40px - var(--foot)))"),
+        ],
+    );
+    for (bottom, want_bar, want_field) in [
+        (34.0, 810.0, 804.0),
+        (24.0, 820.0, 804.0),
+        (83.0, 761.0, 755.0),
+        (0.0, 844.0, 804.0),
+    ] {
+        k.set_owner_band(2, Some([62.0, 0.0, bottom, 0.0]), &[])
+            .unwrap();
+        lay_out(&mut k);
+        assert_eq!(frame(&k, 2).1, 0.0, "route still takes the top band");
+        assert_eq!(
+            (bar_bottom(&k), field_bottom(&k)),
+            (want_bar, want_field),
+            "route capture at band {bottom}"
+        );
+    }
+
+    // 3. Capturing `--foot` outside every owner (on `main`) reads the session's band (34 / 24),
+    //    not a sheet's own 0; pairing it as the fallback of `--exact-owner-safe-area-inset-bottom`
+    //    reads the owner's raw inset on Apple (34, 83, 0 in a sheet) and `--foot` on painted hosts
+    //    where native targets are unavailable.
+    let mut k = build(
+        "--foot: var(--exact-safe-area-inset-bottom)",
+        &[
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+            (StyleId::Width, "100%"),
+            (StyleId::Height, "100%"),
+            (StyleId::SafeAreaIgnore, "container top"),
+        ],
+        &[
+            (StyleId::PaddingTop, "8px"),
+            (
+                StyleId::PaddingBottom,
+                "max(6px, calc(40px - var(--exact-owner-safe-area-inset-bottom, var(--foot, 0px))))",
+            ),
+        ],
+    );
+    // Painted host (no native targets): falls back to `main`'s session band (34, then Android's 24).
+    lay_out(&mut k);
+    assert_eq!((bar_bottom(&k), field_bottom(&k)), (810.0, 804.0));
+    k.set_session_band([52.0, 0.0, 24.0, 0.0]).unwrap();
+    k.set_owner_band(2, Some([52.0, 0.0, 24.0, 0.0]), &[])
+        .unwrap();
+    lay_out(&mut k);
+    assert_eq!((bar_bottom(&k), field_bottom(&k)), (820.0, 804.0));
+    // Apple host (owner target reported): reads the owner's raw inset, including 0 on a sheet
+    // while the session's bottom band stays 34.
+    k.set_session_band([62.0, 0.0, 34.0, 0.0]).unwrap();
+    k.set_owner_band(2, Some([0.0; 4]), &[]).unwrap();
+    k.set_owner_targets(2, owner_target(0.0)).unwrap();
+    lay_out(&mut k);
+    assert_eq!(
+        (bar_bottom(&k), field_bottom(&k)),
+        (844.0, 804.0),
+        "sheet reads its own raw 0, not the session's 34"
+    );
+    k.set_owner_band(2, Some([62.0, 0.0, 83.0, 0.0]), &[])
+        .unwrap();
+    k.set_owner_targets(2, owner_target(83.0)).unwrap();
+    lay_out(&mut k);
+    assert_eq!(
+        (bar_bottom(&k), field_bottom(&k)),
+        (761.0, 755.0),
+        "tab route reads its raw 83 and pads 6 above the tab bar"
+    );
+    // By contrast, falling back to `var(--exact-safe-area-inset-bottom)` with no native targets
+    // reads 0 inside the route.
+    let mut k_android = build(
+        "",
+        &[
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+            (StyleId::Width, "100%"),
+            (StyleId::Height, "100%"),
+            (StyleId::SafeAreaIgnore, "container top"),
+        ],
+        &[
+            (StyleId::PaddingTop, "8px"),
+            (
+                StyleId::PaddingBottom,
+                "max(6px, calc(40px - var(--exact-owner-safe-area-inset-bottom, var(--exact-safe-area-inset-bottom))))",
+            ),
+        ],
+    );
+    k_android
+        .set_owner_band(2, Some([52.0, 0.0, 24.0, 0.0]), &[])
+        .unwrap();
+    lay_out(&mut k_android);
+    assert_eq!(
+        (bar_bottom(&k_android), field_bottom(&k_android)),
+        (820.0, 780.0),
+        "with no native targets, falling back to the cleared local inset reads 0"
     );
 }

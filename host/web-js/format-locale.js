@@ -1,7 +1,7 @@
 // The formatters in a locale other than en-US on the JS target (LLP 1054.000.003 D6): runner/src/format/locale.rs's
 // rules over the same record (contract/lower/src/formats.rs has its fields), byte for byte. Imported only by a plan
 // whose tables carry format data (emit.rs), which hands it the records with `formats`.
-import { localized, wall, dateWall, civil, rounded, shortest, x_formatDate, x_formatTime, CODES, sameYear } from "./format.js";
+import { localized, wall, dateWall, civil, rounded, shortest, x_formatDate, x_formatTime, CODES, sameYear, validDigits } from "./format.js";
 import { memo } from "./rt.js";
 import { reportPlace } from "./navigation.js";
 
@@ -10,7 +10,8 @@ const F = { digits: 0, decimal: 1, group: 2, grouping: 3, decimalStyle: 4, perce
   plurals: 9, medium: 10, mediumNames: 11, monthYear: 12, monthYearNames: 13, short: 14, shortNames: 15, weekdays: 16, time: 17,
   timePeriods: 18, time12: 19, time12Periods: 20, time23: 21, time23Periods: 22, dateTime: 23, days: 24, weekdayDate: 25,
   weekdayDateNames: 26, weekdayYear: 27, weekdayYearNames: 28, weekdayLabels: 29, monthDay: 30, monthDayNames: 31, time2Digit: 32,
-  time2DigitPeriods: 33, time2Digit12: 34, time2Digit12Periods: 35, time2Digit23: 36, time2Digit23Periods: 37 };
+  time2DigitPeriods: 33, time2Digit12: 34, time2Digit12Periods: 35, time2Digit23: 36, time2Digit23Periods: 37,
+  weekdaysShort: 38, weekdaysNarrow: 39, months: 40, monthsShort: 41 };
 let Records = new Map();
 
 /** The plan's tables' records, [name, record], and the hook format.js calls with a format locale other than "". */
@@ -61,11 +62,11 @@ function body(r, int, frac, least, symbols = [r[F.decimal], r[F.group], r[F.grou
 /** A percentage and an amount of money take their own symbols and grouping (locale.rs `styled`). */
 function styled(r, n, style, code) {
   let pair, symbol = "", min = 0, max = 3, shift = 0, money;
-  if (style === "decimal") { pair = r[F.decimalStyle]; if (typeof code === "number") min = max = code; }
+  if (style === "decimal") { pair = r[F.decimalStyle]; if (typeof code === "number") { if (!validDigits(code)) return ""; min = max = code + 0; } }
   else if (style === "percent") { pair = r[F.percent]; max = 0; shift = 2; money = pair.split(US).slice(2); }
   else if (style === "currency") {
     const i = Object.keys(CODES).indexOf(code);
-    if (i < 0) return null;
+    if (i < 0) return "";
     min = max = CODES[code];
     const [t, s, ...symbols] = item(r, F.currencies, i).split(GS);
     symbol = s; pair = item(r, F.currencyTemplates, +t); money = symbols;
@@ -101,12 +102,17 @@ function compact(r, n) {
   else if (int.length === 1) kept = frac.slice(0, 1);
   kept = kept.replace(/0+$/, "");
   if (!int) int = "0";
-  let template = "{#}";
+  let template = "{#}", own;
   if (shown !== null) {
     const c = category(r, int, kept);
-    template = parts.slice(2).find((p) => p[0] === c)?.slice(1) ?? parts[1];
+    const form = parts.slice(2).find((p) => p[0] === c);
+    template = form?.slice(1) ?? parts[1];
+    // `other`'s negative of its own (`sw`'s `elfu -{#}`), after `-`.
+    if (!form && n < 0) own = parts.slice(2).find((p) => p[0] === "-")?.slice(1);
   }
-  const positive = template.replace("{#}", body(r, int, kept, 2));
+  const digits = body(r, int, kept, 2);
+  if (own !== undefined) return own.replace("{#}", digits);
+  const positive = template.replace("{#}", digits);
   return n < 0 ? signed(r[F.decimalStyle], true).replace("{#}", positive) : positive;
 }
 
@@ -182,6 +188,11 @@ function format(name, args, loc) {
       if (args[2] === "iso") return x_formatDate(args[0], args[1], "iso", "");
       const w = dateWall(args[0], args[1]);
       if (w === null) return "";
+      const days = Math.floor(w / 864e5);
+      const wField = { weekday: F.weekdays, "weekday-short": F.weekdaysShort, "weekday-narrow": F.weekdaysNarrow }[args[2]];
+      if (wField !== undefined) return item(r, wField, (((days + 4) % 7) + 7) % 7);
+      const mField = { month: F.months, "month-short": F.monthsShort }[args[2]];
+      if (mField !== undefined) return item(r, mField, civil(days)[1] - 1);
       const [t, names] = { "month-year": [F.monthYear, F.monthYearNames], "month-day": [F.monthDay, F.monthDayNames] }[args[2]] ?? [F.medium, F.mediumNames];
       return date(r, w, t, names);
     }

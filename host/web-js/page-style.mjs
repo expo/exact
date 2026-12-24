@@ -17,7 +17,7 @@ const ALWAYS = new Set(['t:html', 't:head', 't:body', 't:tbody', 'a:lang', 'a:di
 // dialog an invoker opens), so it needs nothing.
 const NATIVE = new Set(['open']);
 
-// The selector list `s` split at top-level commas.
+// The selector list `s` split at top-level commas (or declarations at semicolons).
 function split(s, by = ',') {
   const out = []; let depth = 0, at = 0, quote = null;
   for (let i = 0; i < s.length; i++) {
@@ -25,6 +25,7 @@ function split(s, by = ',') {
     if (quote) { if (ch === '\\') i++; else if (ch === quote) quote = null; continue; }
     if (ch === '"' || ch === "'") quote = ch;
     else if (ch === '\\') i++;
+    else if (ch === '/' && s[i + 1] === '*') { const end = s.indexOf('*/', i + 2); i = end < 0 ? s.length : end + 1; }
     else if (ch === '(' || ch === '[' || ch === '{') depth++;
     else if (ch === ')' || ch === ']' || ch === '}') depth--;
     else if (ch === by && depth === 0) { out.push(s.slice(at, i)); at = i + 1; }
@@ -148,7 +149,8 @@ function closing(s, at, open, close) {
   return s.length;
 }
 
-// The sheet's top-level blocks, each `prelude{body}`.
+// The sheet's top-level blocks, each `prelude{body}`. A string or a comment opens and closes none: a value kept as
+// its author wrote it can hold a comment.
 function blocks(css) {
   const out = []; let depth = 0, at = 0, quote = null, open = -1;
   for (let i = 0; i < css.length; i++) {
@@ -156,6 +158,7 @@ function blocks(css) {
     if (quote) { if (ch === '\\') i++; else if (ch === quote) quote = null; continue; }
     if (ch === '"' || ch === "'") quote = ch;
     else if (ch === '\\') i++;
+    else if (ch === '/' && css[i + 1] === '*') i = (css.indexOf('*/', i + 2) + 1 || css.length);
     else if (ch === '{') { if (depth++ === 0) open = i; }
     else if (ch === '}' && --depth === 0) { out.push([css.slice(at, open).trim(), css.slice(open + 1, i)]); at = i + 1; }
     else if (ch === ';' && depth === 0) { out.push([css.slice(at, i + 1).trim(), null]); at = i + 1; }
@@ -231,7 +234,7 @@ export function tokens(html) {
   return out;
 }
 
-const VAR = /var\(\s*(--[-\w]+)/g;
+const VAR = /var\(\s*(--[-\w]+)/gi;
 const ROOT = ':root{';
 
 /** The rules of `rules` (`analyze`'s) a document offering `have` can need, as one sheet. A `:root` rule keeps only

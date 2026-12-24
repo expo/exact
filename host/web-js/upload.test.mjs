@@ -1,6 +1,6 @@
 import { hostFixtureFile } from '../web/tests/glue-fixture.mjs';
 import { test, expect } from 'bun:test';
-import { cpSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,6 +8,7 @@ import { open } from '../../scripts/agent.mjs';
 import { webCompiler } from './module.mjs';
 import { localImports } from './glue.mjs';
 import { runtimeSource, stageHostHelpers } from '../web/tests/stand-ins.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 // LLP 1016.000 D10, end to end on the web JS target: an app downloads a file
 // into its store (`exactBodyTo`), then uploads it as a resource's stream with
@@ -16,9 +17,10 @@ import { runtimeSource, stageHostHelpers } from '../web/tests/stand-ins.mjs';
 // `state.pending`) while they do, and `clock settle` waits for the reply,
 // which ends it as `load`. A second upload sends a `Uint8Array` as its body,
 // whose bytes the stand-in sums. A third, with no body and so no progress,
-// fails: the stand-in answers 503, on which its mapper throws. An upload is
-// asked once for its arguments: a refresh sends neither the finished one nor
-// the failed one again.
+// fails: the stand-in answers 503, on which its mapper throws. A fourth sends
+// part of the file, its `exactUploadProgress` inherited. An upload is asked
+// once for its arguments: a refresh sends neither a finished one nor the
+// failed one again.
 const SIZE = 8 << 20;
 test('an upload shows its bytes sent as they rise, and every clock waits for its reply', async () => {
   if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
@@ -45,12 +47,14 @@ test('an upload shows its bytes sent as they rise, and every clock waits for its
   resource sent = upload(go) as shape string else empty()
   resource small = bytes(go) as shape string else empty()
   resource broken = broken(go) as shape string else empty()
+  resource piece = piece(go) as shape string else empty()
   action start
     go = true
   action retry
     refresh sent
     refresh small
     refresh broken
+    refresh piece
   view
     column
       text ready testId="ready"
@@ -68,16 +72,20 @@ export function answer(name: string, args: any[]): any {
   if (name === 'upload' && args[0]) return fetch(${JSON.stringify(origin)} + '/upload', {
     method: 'POST', exactBodyFrom: 'app:/data/big.bin', exactUploadProgress: true,
     exactStream: (e: any) => e.type === 'progress' ? 'progress ' + e.loaded + '/' + e.total + ' ' + e.lengthComputable : e.type === 'load' ? 'load ' + e.status + ' ' + e.data : e.type + ' ' + e.kind + ' ' + e.message,
-  } as RequestInit);
+  });
   if (name === 'bytes' && args[0]) return fetch(${JSON.stringify(origin)} + '/upload', {
     method: 'POST', body: new Uint8Array(65536).fill(7), exactUploadProgress: true,
     exactStream: (e: any) => e.type === 'load' ? 'load ' + e.status + ' ' + e.data : e.type,
-  } as RequestInit);
+  });
   if (name === 'broken' && args[0]) return fetch(${JSON.stringify(origin)} + '/fail', {
     method: 'POST', exactUploadProgress: true,
     exactStream: (e: any) => { if (e.type === 'load' && e.status >= 500) throw new Error('the upload failed'); return e.type; },
-  } as RequestInit);
-  return name === 'upload' || name === 'bytes' || name === 'broken' ? 'idle' : '';
+  });
+  if (name === 'piece' && args[0]) return fetch(${JSON.stringify(origin)} + '/upload', Object.assign(Object.create({ exactUploadProgress: true }), {
+    method: 'POST', exactBodyFrom: { path: 'app:/data/big.bin', start: 1, end: 65537 },
+    exactStream: (e: any) => e.type === 'load' ? 'load ' + e.status + ' ' + e.data : e.type,
+  }));
+  return name === 'upload' || name === 'bytes' || name === 'broken' || name === 'piece' ? 'idle' : '';
 }
 `);
   let browser, server;
@@ -115,15 +123,15 @@ export function answer(name: string, args: any[]): any {
     expect(settled.settled).not.toBe(false);
     const after = await browser.state();
     expect(after.resources.sent).toBe(`load 201 {"took":${SIZE},"sum":${SIZE * 7}}`);
-    expect(after.resources.small).toBe(`load 201 {"took":65536,"sum":${65536 * 7}}`);
+    for (const name of ['small', 'piece']) expect(after.resources[name]).toBe(`load 201 {"took":65536,"sum":${65536 * 7}}`);
     expect(after.pending.filter(p => p.name === 'sent')).toEqual([]);
     expect(after.resources.broken).toBe('idle');
     expect(after.failed?.broken).toContain('the upload failed');
-    expect(asked).toEqual({ upload: 2, fail: 1 });
+    expect(asked).toEqual({ upload: 3, fail: 1 });
     // Asked once for its arguments: a refresh sends none of them again, finished or failed.
     await browser.tap('retry');
     expect((await browser.clock('settle')).settled).not.toBe(false);
-    expect(asked).toEqual({ upload: 2, fail: 1 });
+    expect(asked).toEqual({ upload: 3, fail: 1 });
     const retried = await browser.state();
     expect(retried.resources.sent).toBe(after.resources.sent);
     expect(retried.failed?.broken).toContain('the upload failed');

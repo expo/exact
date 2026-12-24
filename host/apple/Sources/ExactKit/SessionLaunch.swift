@@ -9,12 +9,14 @@ import ExactCore
 /// layout overlap UIKit's construction of its window.
 final class LaunchPreboot: @unchecked Sendable {
     let size: CGSize
+    let insets: (top: CGFloat, right: CGFloat, bottom: CGFloat, left: CGFloat)
     let started: Double
     let checkpoint: TextEngine.Checkpoint
     /// Written once on `exact.owner` before main synchronizes via `Owner.shared.sync`.
     var result: (batch: Batch, svg: UInt8, early: Bool)?
-    init(size: CGSize, started: Double, checkpoint: TextEngine.Checkpoint) {
+    init(size: CGSize, insets: (top: CGFloat, right: CGFloat, bottom: CGFloat, left: CGFloat), started: Double, checkpoint: TextEngine.Checkpoint) {
         self.size = size
+        self.insets = insets
         self.started = started
         self.checkpoint = checkpoint
     }
@@ -47,21 +49,24 @@ extension ExactSession {
     /// link, activity, notification, shortcut, restoration state or external
     /// plan: the boot commits (its host, persistence and requests), so it
     /// cannot be undone for one that arrives later.
-    package func startPreboot(size: CGSize, displayScale: Double, marksInputs: Bool) {
+    package func startPreboot(size: CGSize, insets: (top: CGFloat, right: CGFloat, bottom: CGFloat, left: CGFloat) = (0, 0, 0, 0),
+                              displayScale: Double, systemDark: Bool? = nil, marksInputs: Bool) {
         guard !booted, state != .destroyed, app.lastPlan == nil, launchPlan == nil, launchPreboot == nil,
               size.width > 0, size.height > 0 else { return }
         let started = CACurrentMediaTime()
         ApplyProfile.begin(); ExactLaunch.shared.bootEntered(self)
         openStartLocation()
+        if let systemDark { self.systemDark = systemDark }
         primePreferences()
         primeTime(); shareHost.claimCold(self)
-        let geometry = Runtime.ViewChange(screen: .some(size), insets: (0, 0, 0, 0), regions: .some(nil))
+        let geometry = Runtime.ViewChange(screen: .some(size), insets: insets, regions: .some(nil))
         _ = primeView(geometry, fold: .flat, displayScale: displayScale)
         runtime.setMarksInputs(marksInputs)
         let cp = text.checkpoint()
         runtime.setProfileResolver(app.resolver)
-        let box = LaunchPreboot(size: size, started: started, checkpoint: cp)
+        let box = LaunchPreboot(size: size, insets: insets, started: started, checkpoint: cp)
         launchPreboot = box
+        bootInFlight = true
         runtime.startBoot(width: size.width, height: size.height) { batch, svg, early in
             box.result = (batch, svg, early)
         }
@@ -82,6 +87,7 @@ extension ExactSession {
         Owner.shared.sync {}
         guard let (batch, svg, early) = box.result else {
             _ = ApplyProfile.end()
+            if bootInFlight { bootInFlight = false; app.sessionBootSettled() }
             return nil
         }
         runtime.finishIslands(svg: svg, evaluatesFromDraw: early)
@@ -107,15 +113,31 @@ extension ExactSession {
         return runtime.locationBeneath(key)
     }
 
+    #if DEBUG
+    nonisolated(unsafe) static var onWorkEndedForTests: ((ExactSession, Bool) -> Void)?
+    #endif
+
+    func beginApply() -> (apply: UInt64, saved: UInt64?) {
+        let saved = activeApply
+        nextApply &+= 1
+        activeApply = nextApply
+        return (nextApply, saved)
+    }
+
     /// Releases completed background actions and tells launch and navigation TTI to read outstanding work
     /// again. Work that shows nothing new can end the last of it (a skipped
     /// batch, owner work landing, a canvas replay or an SVG picture done), so
-    /// this follows every end of work, not only an apply.
-    func workEnded() {
+    /// this follows every end of work, not only an apply. `changedScreen` is
+    /// true when a completion installed pixels without a batch (`SvgFilterLive`,
+    /// `Canvas2DHost`), clearing any pending startup candidate vsync.
+    func workEnded(changedScreen: Bool = false, apply: UInt64? = nil) {
         workEndedAt = CACurrentMediaTime()
         notificationHost.backgroundActionsApplied(self)
-        ExactLaunch.shared.workEnded(self)
-        NavigationMarks.shared.workEnded(self)
+        ExactLaunch.shared.workEnded(self, changedScreen: changedScreen)
+        NavigationMarks.shared.workEnded(self, apply: apply)
+        #if DEBUG
+        Self.onWorkEndedForTests?(self, changedScreen)
+        #endif
     }
 }
 
@@ -136,7 +158,9 @@ struct LaunchPlace: Equatable {
             timeZone = environment["EXACT_AGENT_TIME_ZONE"] ?? "UTC"
             seed = UInt32(environment["EXACT_AGENT_SEED"] ?? "1").map(UInt64.init) ?? 1 // below 2^32 (LLP 1116.005 D5); else 1, as exact_data::crypto takes it
             formatLocale = environment["EXACT_AGENT_FORMAT_LOCALE"] ?? ""
-            epoch = Double(environment["EXACT_AGENT_EPOCH"] ?? "1767225600000") ?? 1_767_225_600_000
+            epoch = environment["EXACT_AGENT_EPOCH"]
+                .flatMap(Double.init)
+                .flatMap { $0.isFinite && $0 >= 0 && $0.rounded() == $0 ? $0 : nil } ?? 1_767_225_600_000
         } else {
             epoch = nil
             locale = SessionFacts.viewerLocale()

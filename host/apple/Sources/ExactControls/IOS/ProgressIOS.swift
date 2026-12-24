@@ -71,10 +71,12 @@ extension ControlHost {
             let above = written || owner.style["accent_color"]?.namesTint != true ? nil : authoredAbove(owner)
             // The spinner's own tint is the accent at or above that one (`ownAccent`), whose view its own need
             // not be beneath (a sheet's or a menu's logical parent), and its colour UIKit's tint at that
-            // accent's share, which UIKit draws and dims
-            spinner.ownTint = above?.ownAccent
+            // accent's share, which UIKit draws and dims. A theme's `AccentColor` is already on the root's
+            // tint (`Presenter.applyThemeTint`), so it draws through UIKit's tint too and greys behind an alert.
             let kept = above.map { SystemColor.tint($0.style["accent_color"]?.tintAlpha ?? 1) }
-            let accent = (written ? owner.accentUIColor() : nil) ?? kept ?? ThemeRoles.color("AccentColor", in: spinner)
+            let theme = written || kept != nil ? nil : ThemeRoles.color("AccentColor", in: spinner)
+            spinner.ownTint = above?.ownAccent ?? (theme != nil && owner.ownAccent != nil ? theme : nil)
+            let accent = (written ? owner.accentUIColor() : nil) ?? kept ?? (theme != nil ? SystemColor.tint(1) : nil)
             assign(spinner, \.color, own ?? accent ?? Self.platformInk)
             place(spinner, of: owner, held: held, box: box)
         }
@@ -177,9 +179,9 @@ final class ProgressBarIOS: UIProgressView {
         get { super.accessibilityDragSourceDescriptors ?? owner?.presenter?.dragOut?.descriptors(of: self, isElement: true) }
         set { super.accessibilityDragSourceDescriptors = newValue }
     }
-    // Its node's drop point (DragInLink.swift)
+    // Its node's drop point ahead of UIKit's own (DragInLink.swift, LLP 1094.002 D3)
     override var accessibilityDropPointDescriptors: [UIAccessibilityLocationDescriptor]? {
-        get { super.accessibilityDropPointDescriptors ?? owner.flatMap { $0.presenter?.dragIn?.dropPoints(of: $0) } }
+        get { owner.flatMap { $0.presenter?.dragIn?.dropPoints(of: $0) } ?? super.accessibilityDropPointDescriptors }
         set { super.accessibilityDropPointDescriptors = newValue }
     }
     #endif
@@ -196,9 +198,9 @@ final class SpinnerIOS: UIActivityIndicatorView {
         get { super.accessibilityDragSourceDescriptors ?? owner?.presenter?.dragOut?.descriptors(of: self, isElement: true) }
         set { super.accessibilityDragSourceDescriptors = newValue }
     }
-    // Its node's drop point (DragInLink.swift)
+    // Its node's drop point ahead of UIKit's own (DragInLink.swift, LLP 1094.002 D3)
     override var accessibilityDropPointDescriptors: [UIAccessibilityLocationDescriptor]? {
-        get { super.accessibilityDropPointDescriptors ?? owner.flatMap { $0.presenter?.dragIn?.dropPoints(of: $0) } }
+        get { owner.flatMap { $0.presenter?.dragIn?.dropPoints(of: $0) } ?? super.accessibilityDropPointDescriptors }
         set { super.accessibilityDropPointDescriptors = newValue }
     }
     #endif

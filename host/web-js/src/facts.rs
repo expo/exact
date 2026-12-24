@@ -93,21 +93,14 @@ pub fn reserved(plan: &Plan, body: &mut String, viewport_ahead: bool) -> Result<
                     if !fields.contains(&field) {
                         return Err(format!("resource {resource}: `{source}` has no `{field}`"));
                     }
-                    if source == "exactViewport" && field == "segments" {
-                        let list = plan.type_(plan.field(f).ty);
-                        let record = list.elem.map(|t| plan.type_(t)).filter(|t| list.kind == exact_plan::TypeKind::List && t.kind == exact_plan::TypeKind::Record)
-                            .ok_or_else(|| format!("resource {resource}: exactViewport.segments needs a list of rectangle records"))?;
-                        for nested in record.fields.iter() {
-                            let nested = plan.field(nested);
-                            let name = plan.str(nested.name);
-                            if !["x", "y", "width", "height"].contains(&name)
-                                || plan.type_(nested.ty).kind != exact_plan::TypeKind::Number
-                            {
-                                return Err(format!("resource {resource}: exactViewport.segments has no numeric field `{name}`"));
-                            }
-                        }
-                    }
                     names.push(serde_json::to_string(field).unwrap());
+                }
+                if source == "exactViewport" {
+                    viewport::validate_resource(plan, r)
+                        .map_err(|e| format!("resource {resource}: {e:?}"))?;
+                } else if source == "exactPage" {
+                    page::validate_resource(plan, r)
+                        .map_err(|e| format!("resource {resource}: {e:?}"))?;
                 }
                 let baked = plan.bytes(r.initial);
                 if source == "exactDelivery" && !baked.is_empty() {
@@ -125,8 +118,19 @@ pub fn reserved(plan: &Plan, body: &mut String, viewport_ahead: bool) -> Result<
             ));
         }
         if !readers.is_empty() {
-            let _ = write!(body, "${name}({{{}}});", readers.join(","));
-            imports.push(format!("{name} as ${name}"));
+            let full = source == "exactViewport" && viewport::plan_reads_fullscreen(plan);
+            let helper = if full { "viewportFullscreen" } else { name };
+            if source == "exactPage" {
+                let _ = write!(
+                    body,
+                    "${helper}({{{}}},{});",
+                    readers.join(","),
+                    serde_json::to_string(plan.manifest_lang()).unwrap()
+                );
+            } else {
+                let _ = write!(body, "${helper}({{{}}});", readers.join(","));
+            }
+            imports.push(format!("{helper} as ${helper}"));
         }
     }
     if viewport_ahead {
@@ -332,9 +336,12 @@ pub(super) fn module_rows(plan: &Plan) -> String {
 /// or that reads it in a way no media query tells (`activation`'s `kept`).
 pub fn viewport_media(plan: &Plan) -> String {
     use exact_plan::Opcode;
-    use exact_runner::viewport_reads::Constant;
-    let Some(media) = exact_runner::activation::wake_code(plan) else {
-        return "[]".into();
+    use exact_runner::viewport_reads::{Constant, Media, Reads};
+    let reads = Reads::of_code(plan);
+    let media = match reads.media() {
+        Some(media) => media,
+        None if reads.reads("fullscreen") => vec![Media::fullscreen()],
+        None => return "[]".into(),
     };
     let rows: Vec<String> = media
         .iter()
@@ -375,7 +382,10 @@ pub fn activation(plan: &Plan) -> String {
         serde_json::to_string(&waits).unwrap(),
         runtime_kept(plan) || exact_runner::activation::wake_code(plan).is_none(),
         exact_runner::viewport_reads::Reads::of_code(plan).any(),
-        reads.reads("pointer") || reads.reads("hover"),
+        reads.reads("pointer")
+            || reads.reads("hover")
+            || reads.reads("anyPointer")
+            || reads.reads("anyHover"),
         exact_runner::activation::offers_tools(plan)
     )
 }
@@ -416,17 +426,33 @@ fn event_only_extensions_have_web_loaders() {
 
 #[test]
 fn frozen_is_a_valid_page_field_and_unknown_names_refuse() {
-    let source = "shape Page\n  frozen: bool\ncomponent App\n  resource page = exactPage() as shape Page\n  view\n    text `${page.frozen}`\n";
-    let plan = contract::compile(source).unwrap();
+    let source = "shape Page\n  frozen: bool\n  lang: string\n  dir: enum<\"ltr\", \"rtl\">\ncomponent App\n  resource page = exactPage() as shape Page\n  view\n    text `${page.frozen}|${page.lang}|${page.dir}`\n";
+    let mut plan = contract::compile(source).unwrap();
     let mut body = String::new();
     assert!(reserved(&plan, &mut body, false)
         .unwrap()
         .contains("page as $page"));
-    assert!(body.contains("frozen"));
+    assert!(body.contains("\"frozen\",\"lang\",\"dir\""));
+    assert!(body.contains("},\"en\");"), "{body}");
+    plan.set_lang("en");
+    let mut explicit_en = String::new();
+    reserved(&plan, &mut explicit_en, false).unwrap();
+    assert_eq!(explicit_en, body);
+    plan.set_lang("pt-BR");
+    let mut with_lang = String::new();
+    reserved(&plan, &mut with_lang, false).unwrap();
+    assert!(with_lang.contains("},\"pt-BR\");"), "{with_lang}");
     let plan = contract::compile(&source.replace("frozen", "freezing")).unwrap();
     assert!(reserved(&plan, &mut String::new(), false)
         .unwrap_err()
         .contains("has no `freezing`"));
+    let bad_dir = contract::compile(
+        "shape Page\n  direction: string\ncomponent App\n  resource page = exactPage() as shape Page\n  view\n    text page.direction\n",
+    )
+    .unwrap();
+    assert!(reserved(&bad_dir, &mut String::new(), false)
+        .unwrap_err()
+        .contains("has no `direction`"));
 }
 
 #[test]
@@ -473,4 +499,94 @@ component App
     )
     .unwrap();
     assert!(activation(&with_pointer).contains("input:true"));
+
+    let with_fullscreen = contract::compile(
+        "shape Viewport\n  fullscreen: bool\ncomponent App\n  resource viewport = exactViewport() as shape Viewport\n  view\n    text (viewport.fullscreen ? \"full\" : \"window\")\n",
+    )
+    .unwrap();
+    assert_eq!(
+        viewport_media(&with_fullscreen),
+        r#"[["fullscreen",v=>v.fullscreen===true]]"#
+    );
+    assert!(activation(&with_fullscreen).contains("kept:false"));
+    let mut plain_body = String::new();
+    let plain_imports = reserved(&with_code, &mut plain_body, false).unwrap();
+    assert!(
+        plain_imports.contains("viewport as $viewport"),
+        "{plain_imports}"
+    );
+    assert!(
+        !plain_imports.contains("viewportFullscreen"),
+        "{plain_imports}"
+    );
+    let mut full_body = String::new();
+    let full_imports = reserved(&with_fullscreen, &mut full_body, false).unwrap();
+    assert!(
+        full_imports.contains("viewportFullscreen as $viewportFullscreen"),
+        "{full_imports}"
+    );
+    assert!(full_body.contains("$viewportFullscreen("), "{full_body}");
+
+    // Whole width beside fullscreen keeps `kept:true` for inferred routes while still
+    // emitting the fullscreen wake entry for explicit `activate=interaction` routes.
+    let width_and_fullscreen = contract::compile(
+        "shape Viewport\n  width: number\n  fullscreen: bool\ncomponent App\n  resource viewport = exactViewport() as shape Viewport\n  view\n    text `${viewport.width}:${viewport.fullscreen}`\n",
+    )
+    .unwrap();
+    assert_eq!(
+        viewport_media(&width_and_fullscreen),
+        r#"[["fullscreen",v=>v.fullscreen===true]]"#
+    );
+    assert!(activation(&width_and_fullscreen).contains("kept:true"));
+
+    // `gpuTier: enum<"low", "mid", "high">` validates against `Page::default().gpu_tier()`.
+    let gpu_enum = contract::compile(
+        "shape Viewport\n  gpuTier: enum<\"low\", \"mid\", \"high\">\ncomponent App\n  resource viewport = exactViewport() as shape Viewport\n  view\n    text viewport.gpuTier\n",
+    )
+    .unwrap();
+    assert!(reserved(&gpu_enum, &mut String::new(), false)
+        .unwrap()
+        .contains("viewport as $viewport"));
+
+    // Gated (`when active` starting false) wrong-typed viewport fields and
+    // narrow viewport/page enums are refused before emit.
+    for wrong in [
+        "shape Viewport\n  fullscreen: string\ncomponent App\n  state active = false\n  resource viewport = exactViewport() when active as shape Viewport\n  view\n    text \"wait\"\n",
+        "shape Viewport\n  width: string\ncomponent App\n  state active = false\n  resource viewport = exactViewport() when active as shape Viewport\n  view\n    text \"wait\"\n",
+        "shape Viewport\n  pointer: enum<\"fine\">\ncomponent App\n  resource viewport = exactViewport() as shape Viewport\n  view\n    text viewport.pointer\n",
+        "shape Page\n  visibilityState: enum<\"visible\">\ncomponent App\n  resource page = exactPage() as shape Page\n  view\n    text page.visibilityState\n",
+    ] {
+        let plan = contract::compile(wrong).unwrap();
+        let err = reserved(&plan, &mut String::new(), false).unwrap_err();
+        assert!(err.contains("Shape"), "{wrong}: {err}");
+    }
+}
+
+#[test]
+fn kept_surface_emits_order_independent_enum_signature() {
+    let emit = |fields: &str| {
+        let source = format!(
+            "shape PushPermissionStatus\n{fields}component App\n  resource hud = exactSurface(\"world\") as shape PushPermissionStatus keep\n  view\n    column\n      canvas surface=world() width=10 height=10\n      text `${{hud.available}}`\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut body = String::new();
+        reserved(&plan, &mut body, false).unwrap();
+        // Extract the third element (hex signature string) of `"hud":["world",..., "<hex>"]`.
+        let end = body.rfind("\"]});").expect("keep hex signature");
+        let start = body[..end].rfind('"').expect("hex start") + 1;
+        body[start..end].to_owned()
+    };
+    let old_order = emit(
+        "  available: bool\n  state: enum<\"granted\", \"prompt\", \"denied\", \"unknown\">\n",
+    );
+    let new_order = emit(
+        "  available: bool\n  state: enum<\"unknown\", \"granted\", \"prompt\", \"denied\">\n",
+    );
+    let widened = emit("  available: bool\n  state: enum<\"unknown\", \"granted\", \"prompt\", \"denied\", \"other\">\n");
+    let swapped = emit(
+        "  state: enum<\"unknown\", \"granted\", \"prompt\", \"denied\">\n  available: bool\n",
+    );
+    assert_eq!(old_order, new_order);
+    assert_ne!(new_order, widened);
+    assert_ne!(new_order, swapped);
 }
