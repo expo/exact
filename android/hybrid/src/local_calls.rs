@@ -234,13 +234,10 @@ impl Session {
     ) -> bool {
         self.engine.sync_auth_fence();
         let calls = &mut self.local_calls;
-        let (Some(cap), Some(previous)) = (calls.active.get(&id), calls.sequences.get_mut(&id))
-        else {
-            return false;
+        let (cap, previous) = match (calls.active.get(&id), calls.sequences.get_mut(&id)) {
+            (Some(cap), Some(last)) if last.checked_add(1) == Some(sequence) => (cap, last),
+            _ => return false,
         };
-        if previous.checked_add(1) != Some(sequence) {
-            return false;
-        }
         let Ok(value) = exact_plan::Value::from_bytes(bytes) else {
             return false;
         };
