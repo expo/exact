@@ -1295,12 +1295,19 @@ fn only_a_changing_list_pays_to_keep_focus_in_place() {
     assert_eq!(publish(&format!("      {input}\n{rows}")), [false; 2]);
     let nested = format!("      column:\n        {input}\n");
     assert_eq!(publish(&format!("{nested}{rows}")), [false; 2]);
-    // The style sheet of an embed stands before the root.
-    let embed = publish_in(Some("embed"), &format!("{nested}{rows}"));
-    assert_eq!(embed, [true; 2]);
+    // The style sheet of a fragment stands before the root.
+    let fragment = publish_in(Some("part"), &format!("{nested}{rows}"));
+    assert_eq!(fragment, [true; 2]);
     assert_eq!(publish(&format!("{rows}{nested}")), [true; 2]);
-    let row = format!("      for row in rows key=row:\n        {input}\n");
-    assert_eq!(publish(&row), [true; 2]);
+    let row = |element: &str| {
+        publish(&format!(
+            "      for row in rows key=row:\n        {element}\n"
+        ))
+    };
+    assert_eq!(row(input), [true; 2]);
+    // The page gives a box that takes presses a tab stop.
+    let pressed = "box role=\"button\" press=press(\"c\"):\n          text \"Add\"";
+    assert_eq!(row(pressed), [true; 2]);
 }
 
 #[test]

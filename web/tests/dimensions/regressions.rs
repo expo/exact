@@ -23,11 +23,22 @@ impl Written<'_> {
                 }
             };
             // Development always sends the script.
-            let copies = 1 + usize::from(development || self.raw.is_none());
-            check(document.contains("<script") == (copies == 2), "script");
+            let scripted = development || self.raw.is_none();
+            let (markup, script) =
+                document.split_at(document.find("<script").unwrap_or(document.len()));
+            check(script.is_empty() != scripted, "script");
             for length in self.lengths {
-                let found = document.matches(&format!("{length};")).count();
-                check(found == copies, &format!("{length}: {found} of {copies}"));
+                // A property name starts after a quote or a semicolon, so `min-width` is another.
+                let found = [markup, script].map(|part| {
+                    let declared = part.match_indices(&format!("{length};"));
+                    declared
+                        .filter(|(at, _)| part[..*at].ends_with(['"', ';']))
+                        .count()
+                });
+                check(
+                    found == [1, usize::from(scripted)],
+                    &format!("{length}: {found:?}"),
+                );
             }
             check(!document.contains(self.unreached), self.unreached);
             if let (Some(raw), false) = (self.raw, development) {
@@ -83,6 +94,7 @@ fn seeded_lengths_that_nothing_changes_are_written_out() {
         failures
     };
     seed(&plain, "\"8px\"", "\"9px\"");
+    seed(&number, "box width=size", "box min-width=size");
     let grown = seed(&plain, "authored env(", "authored  env(");
     assert_eq!(grown, ["420 of 419 B, development=false"]);
     // Without the button nothing changes, and release omits the script.
