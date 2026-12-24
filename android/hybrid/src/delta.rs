@@ -1434,16 +1434,17 @@ fn encode_motion(
         }
         push_floats(buf, t.map_or([0., 0., 1.], |t| [t.tx, t.ty, t.scale]));
         let timed = |bit| t.filter(|t| t.transitions & bit != 0);
+        let style = |bit| timed(bit).filter(|_| !cfg!(exact_no_gestures));
         // A bound transition keeps its property bits when the selected arm is none.
-        let scale = timed(1)
+        let scale = style(1)
             .map(|t| t.scale_timing)
             .filter(|t| t.curve != u32::MAX);
         #[cfg(exact_layout_motion)]
         let layout = timed(16).map(|t| t.layout_timing);
         #[cfg(not(exact_layout_motion))]
         let layout: Option<exact_scene::TransitionTiming> = None;
-        let opacity = timed(2).filter(|_| !cfg!(exact_no_gestures));
-        let translate = timed(4).filter(|_| !cfg!(exact_no_gestures));
+        let opacity = style(2);
+        let translate = style(4);
         // Untimed observations keep the starting values for the next timed change.
         let flag = |curve, bit| if curve == u32::MAX { bit << 2 } else { bit };
         let flags = u32::from(scale.is_some())
