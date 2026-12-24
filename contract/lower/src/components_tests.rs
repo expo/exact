@@ -764,3 +764,58 @@ component GoodCard
     assert_eq!(d0.stage, crate::FramingStage::Fallback);
     assert_eq!(d0.rejection_reason.as_deref(), Some("nested-dag-pruned"));
 }
+
+#[test]
+fn local_id_belongs_to_one_component() {
+    let source = r#"component App:
+  view:
+    column:
+      Entry(title="Front")
+      Entry(title="Back")
+
+component Entry(title: string):
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  view:
+    column:
+      input id=fieldID aria-label=title
+      button "Edit" press=edit
+"#;
+    let (plan, _) = lower_with_census(source, None, crate::ComponentTier::Frames, false);
+    assert_eq!(plan.component_uses.len(), 2);
+    lower_with_census(source, None, crate::ComponentTier::Inline, false);
+    for (from, to, hint) in [
+        ("localId(\"field\")", "localId(title)", "literal"),
+        ("localId(\"field\")", "localId(\"\")", "nonempty"),
+        (
+            "  action edit:",
+            "  derive other = localId(\"field\")\n  action edit:",
+            "once",
+        ),
+        ("id=fieldID ", "", "id=fieldID"),
+        (
+            "input id=fieldID",
+            "for key in [1, 2] key=key:\n        input id=fieldID",
+            "loop",
+        ),
+        ("button \"Edit\"", "button \"Edit\" id=fieldID", "once"),
+        (
+            "button \"Edit\" press=edit",
+            "Other(target=fieldID)\n\ncomponent Other(target: string):\n  view:\n    text target",
+            "private",
+        ),
+        (
+            "  action edit:",
+            "  derive copy = fieldID\n  action edit:",
+            "private",
+        ),
+    ] {
+        let changed = source.replace(from, to);
+        let error = contract_syntax::parse(&changed).unwrap_err();
+        assert!(
+            error.message.contains("localId") && error.message.contains(hint),
+            "{error:?}"
+        );
+    }
+}

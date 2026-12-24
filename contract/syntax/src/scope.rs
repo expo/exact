@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 mod calls;
+pub(crate) mod local_ids;
 mod motion;
 mod summary;
 pub(crate) use calls::fill_shape_field_defaults;
@@ -452,6 +453,7 @@ struct Rewriter<'a> {
     seen: Option<&'a mut Seen>,
     defaults: Option<&'a calls::Defaults>,
     command: Option<&'a mut dyn FnMut(&str)>,
+    targets: Option<local_ids::Targets>,
 }
 
 /// The written types no declaration can be (`types` reads them first).
@@ -469,6 +471,7 @@ impl<'a> Rewriter<'a> {
             seen,
             defaults: None,
             command: None,
+            targets: None,
         }
     }
 
@@ -916,6 +919,13 @@ impl<'a> Rewriter<'a> {
                     }
                     self.source(name, *span);
                     self.scope.rename_source(name);
+                    if self.targets.is_some()
+                        && name == "focus"
+                        && args.len() == 1
+                        && self.private_target(&args[0], false)?
+                    {
+                        continue;
+                    }
                     for arg in args {
                         if let Expr::Call(name, fields, at) = arg {
                             self.call(name, fields, *at, Some(*span))?;
@@ -1045,7 +1055,14 @@ impl<'a> Rewriter<'a> {
                     self.expr(list)?;
                     let mark = self.bind(std::iter::once(var.clone()).chain(index.clone()));
                     self.expr(key)?;
+                    let outer = self
+                        .targets
+                        .as_mut()
+                        .map(|t| std::mem::replace(&mut t.in_row, true));
                     self.nodes(body)?;
+                    if let (Some(t), Some(row)) = (&mut self.targets, outer) {
+                        t.in_row = row;
+                    }
                     self.unbind(mark);
                 }
                 Node::Match {
@@ -1127,6 +1144,7 @@ impl<'a> Rewriter<'a> {
                 .strip_prefix(crate::normalize_vnext::WIDTH_PREFIX)
                 .unwrap_or(&a.name);
             match name {
+                "id" if self.targets.is_some() && self.private_target(&a.value, true)? => continue,
                 "class" => self.class(&mut a.value)?,
                 STYLE_LIST_ATTR => {
                     self.style_list(&mut a.value)?;
@@ -1387,6 +1405,9 @@ impl<'a> Rewriter<'a> {
     }
 
     fn expr(&mut self, e: &mut Expr) -> R {
+        if self.targets.is_some() && self.private_target(e, false)? {
+            return Err(local_ids::escape(e.span()));
+        }
         match e {
             Expr::Ident(name, span) => {
                 if !self.local(name) {

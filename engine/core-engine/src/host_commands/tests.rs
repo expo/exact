@@ -261,3 +261,35 @@ component App:
         }
     }
 }
+
+#[test]
+fn local_id_focuses_back_from_the_second_entry() {
+    use crate::failure_tests::{Host, Op};
+    let source = r#"component App:
+  view:
+    column:
+      Entry(title="Front")
+      Entry(title="Back")
+
+component Entry(title: string):
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  view:
+    column:
+      input id=fieldID aria-label=title testId=title
+      button "Edit" press=edit testId=`edit${title}`
+"#;
+    for (id, target) in [("\"field\"", "Front"), ("localId(\"field\")", "Back")] {
+        let plan = contract::compile(&source.replace("localId(\"field\")", id)).unwrap();
+        let mut host = Host::new(&plan);
+        host.apply(&Op::Open("/"));
+        host.apply(&Op::Present);
+        let field = host.node(target);
+        host.apply(&Op::Press("editBack"));
+        assert_eq!(
+            host.engine.take_host_commands(),
+            [HostCommand::Focus(field)]
+        );
+    }
+}

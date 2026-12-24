@@ -71,6 +71,13 @@ pub(super) fn infer_call(
         }
         return Ok(Ty::String);
     }
+    if name == "localId" && !shapes.fns.contains_key(name) {
+        return err(
+            "type-argument",
+            r#"Declare a private target with `derive fieldID = localId("field")`, then use `id=fieldID` and `focus(fieldID)` in that component."#,
+            span,
+        );
+    }
     if name == "formatId" && !shapes.fns.contains_key(name) {
         return ids::infer_format_id(args, span, scope, shapes);
     }
