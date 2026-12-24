@@ -229,15 +229,13 @@ fn literal_pair(colour: ColorValue) -> Option<[u32; 2]> {
 }
 
 pub(super) fn theme_colour_value<'p>(plan: &'p Plan, name: &str) -> Option<&'p str> {
-    plan.theme
-        .iter()
-        .find(|r| {
-            r.kind == 0
-                && plan.str(r.role).is_empty()
-                && plan.str(r.name) == name
-        })
-        .map(|r| plan.str(r.value))
-        .filter(|v| !v.is_empty())
+    exact_core_plan::theme_colour_with(plan, name, |css| {
+        exact_kernel_style::Color::parse(css).is_some()
+            || matches!(
+                ColorValue::parse_light_dark(css),
+                Some(ColorValue::LightDark(..) | ColorValue::Wide(_))
+            )
+    })
 }
 
 fn fixed_or_pair<T>(colour: ColorValue, fixed: fn(u32) -> T, pair: fn([u32; 2]) -> T) -> Option<T> {
@@ -489,9 +487,7 @@ fn set(
     let ink = value
         .as_str()
         .filter(|_| matches!(id, K::TextColor | K::PlaceholderColor))
-        .and_then(|name| {
-            (super::THEME.colour)(plan, name).or_else(|| theme_colour_value(plan, name))
-        })
+        .and_then(|name| (super::THEME.colour)(plan, name))
         .map(Value::str);
     let value = ink.as_ref().unwrap_or(value);
     if let Some(text) = value.as_str() {
@@ -565,13 +561,11 @@ fn set(
         K::TextColor => match patch.text_color {
             ColorValue::Role(id) if allow_roles => StyleValue::ColorRole(id + 1),
             ColorValue::Role(id) => StyleValue::ColorPair(resolve_role_pair(plan, id)?),
-            c => {
-                let literal = match c {
-                    ColorValue::Wide(_) => c.fallback(),
-                    _ => platform_fallback(c)?,
-                };
-                fixed_or_pair(literal, StyleValue::Color, StyleValue::ColorPair)?
-            }
+            c => fixed_or_pair(
+                platform_fallback(c)?,
+                StyleValue::Color,
+                StyleValue::ColorPair,
+            )?,
         },
         K::PointerEvents => match patch.get(id) {
             RowValue::Enum(word @ ("auto" | "none")) => {

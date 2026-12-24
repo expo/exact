@@ -52,53 +52,51 @@ pub(super) fn gradient(
     if g.stops.len() > max_stops {
         return None;
     }
-    let has_wide = g.stops.iter().any(|s| matches!(s.color, ColorValue::Wide(_)));
-    let ramps = [false, true].map(|dark| {
-        let mut ramp = premultiplied_ramp(&g.resolved(dark));
-        if has_wide && ramp.len() > max_stops {
-            let last = ramp.len() - 1;
-            let mut keep = vec![0, last];
-            for i in 1..ramp.len() {
-                if ramp[i].0 == ramp[i - 1].0 && ramp[i].1 != ramp[i - 1].1 {
-                    keep.push(i - 1);
-                    keep.push(i);
-                }
-            }
-            keep.sort_unstable();
-            keep.dedup();
-            if keep.len() >= max_stops {
-                let klast = keep.len() - 1;
-                ramp = (0..max_stops)
-                    .map(|i| ramp[keep[i * klast / (max_stops - 1)]])
-                    .collect();
-            } else {
-                let need = max_stops - keep.len();
-                let mut extras = Vec::with_capacity(need);
-                for j in 1..=need {
-                    let idx = j * last / (need + 1);
-                    extras.push(idx);
-                }
-                keep.extend(extras);
-                keep.sort_unstable();
-                keep.dedup();
-                for idx in 1..last {
-                    if keep.len() >= max_stops {
-                        break;
-                    }
-                    if let Err(pos) = keep.binary_search(&idx) {
-                        keep.insert(pos, idx);
-                    }
-                }
-                ramp = keep.into_iter().map(|i| ramp[i]).collect();
-            }
+    let has_wide = g
+        .stops
+        .iter()
+        .any(|s| matches!(s.color, ColorValue::Wide(_)));
+    let bake = |dark| {
+        let ramp = premultiplied_ramp(&g.resolved(dark));
+        let encode = |(pos, c): (f32, exact_kernel_style::Color)| [pos.to_bits(), c.0];
+        if (2..=max_stops).contains(&ramp.len()) {
+            return Some(ramp.into_iter().map(encode).collect::<Box<[_]>>());
         }
-        ramp.into_iter()
-            .map(|(pos, c)| [pos.to_bits(), c.0])
-            .collect::<Box<[_]>>()
-    });
-    if ramps.iter().any(|r| !(2..=max_stops).contains(&r.len())) {
-        return None;
-    }
+        if !has_wide || ramp.len() < 2 {
+            return None;
+        }
+        // Keep the end colours and both sides of each authored stop. Samples
+        // between coincident stops have no width on the painted line.
+        let mut keep = vec![0, ramp.len() - 1];
+        for stop in &g.stops {
+            let at = stop.at / 100.;
+            let first = ramp.partition_point(|s| s.0 < at);
+            let end = ramp.partition_point(|s| s.0 <= at);
+            if first == end {
+                return None;
+            }
+            keep.extend([first, end - 1]);
+        }
+        keep.sort_unstable();
+        keep.dedup();
+        if keep.len() > max_stops {
+            return None;
+        }
+        // Split the stretches with the most remaining interpolation samples.
+        while keep.len() < max_stops {
+            let Some((i, pair)) = keep
+                .windows(2)
+                .enumerate()
+                .filter(|(_, w)| w[1] > w[0] + 1 && ramp[w[0]].0 < ramp[w[1]].0)
+                .max_by_key(|(_, w)| w[1] - w[0])
+            else {
+                break;
+            };
+            keep.insert(i + 1, (pair[0] + pair[1]) / 2);
+        }
+        Some(keep.into_iter().map(|i| encode(ramp[i])).collect())
+    };
+    let ramps = [bake(false)?, bake(true)?];
     Some(Some(
         super::super::paint::LinearFill {
             axis: axis.map(f32::to_bits),
@@ -436,10 +434,7 @@ pub(super) fn parse(
     let mut patch = StyleProps::default();
     let resolved = v
         .as_str()
-        .and_then(|s| {
-            exact_core_plan::theme_paint_value(p, k, s)
-                .or_else(|| super::theme_colour_value(p, s).map(Value::str))
-        });
+        .and_then(|s| exact_core_plan::theme_paint_value(p, k, s));
     let v = resolved.as_ref().unwrap_or(v);
     if v.as_str().is_some_and(|s| {
         let s = s.trim().to_ascii_lowercase();
@@ -591,7 +586,6 @@ fn parse_row(
                 ColorValue::Platform(pid) if !allow_roles || !supports_roles => {
                     roles::platform(pid)?.fallback
                 }
-                ColorValue::Wide(_) => colour.fallback(),
                 other => other,
             };
             let pair = match colour {

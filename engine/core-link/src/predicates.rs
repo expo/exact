@@ -442,10 +442,15 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
             let role = p.str(row.role);
             let matches_row = p.str(row.name).eq_ignore_ascii_case(trimmed)
                 || (!role.is_empty() && role.eq_ignore_ascii_case(trimmed));
-            matches_row
-                && (row.slices.len != 0
-                    || !role.is_empty()
-                    || exact_core_plan::theme_fixed_literal(p, trimmed).is_none())
+            if !matches_row {
+                return false;
+            }
+            let fixed = if row.kind == 0 {
+                crate::style::theme_colour_value(p, trimmed)
+            } else {
+                exact_core_plan::theme_fixed_literal(p, trimmed)
+            };
+            row.slices.len != 0 || !role.is_empty() || fixed.is_none()
         })
     };
     let parse_checked = |b: &BindingsRow, v: &Value| {

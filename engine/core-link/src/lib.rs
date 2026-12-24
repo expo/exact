@@ -184,6 +184,26 @@ fn selected(enabled: bool, link: &str) -> &str {
     }
 }
 
+// Keep the CSS parser in the generator. A replacement plan must match
+// the fixed colours that supplied the generated paint operands.
+fn linked_theme(p: &Plan) -> String {
+    if p.theme.is_empty() {
+        return "None".into();
+    }
+    let mut colours = Vec::new();
+    for row in p.theme.iter().filter(|r| r.kind == 0) {
+        let name = p.str(row.name);
+        if (THEME.colour)(p, name).is_none() {
+            colours.push(format!("({name:?}, {:?})", p.str(row.value)));
+        }
+    }
+    if colours.is_empty() {
+        return "Some(exact_core_plan::THEME)".into();
+    }
+    let pairs = colours.join(" | ");
+    format!("Some(exact_core_plan::ThemeLink {{ colour: |p, name| exact_core_plan::theme_colour_with(p, name, |css| matches!((name, css), {pairs})), ..exact_core_plan::THEME }})")
+}
+
 fn link_product<const EMIT: bool>(
     p: &Plan,
     terminal_surface: bool,
@@ -418,7 +438,7 @@ fn link_product<const EMIT: bool>(
             )
         }
     };
-    let theme = selected(!p.theme.is_empty(), "Some(exact_core_plan::THEME)");
+    let theme = linked_theme(p);
     use exact_core_plan as plan;
     let (native_mask, property_words) = match native_target.and_then(|t| t.scene_admission) {
         Some(admission) => (

@@ -619,3 +619,42 @@ fn grouped_header_records_its_named_font_reader() {
     .unwrap();
     assert!(named);
 }
+
+#[test]
+fn non_hex_forma_tokens_reach_native_products() {
+    let src = r#"theme:
+  divider="light-dark(oklch(1 0 0 / 50%), oklch(0 0 0))"
+component App:
+  view:
+    view background-color="divider":
+      text "Label" color="divider"
+"#;
+    let mut plan = contract::compile(src).unwrap();
+    let update = |plan: &mut Plan, css: &str| {
+        plan.theme[0].value = exact_plan::StrId(plan.strings.len() as u32);
+        plan.strings.push(css);
+    };
+    let check = |plan: &Plan, pair: [u32; 2]| {
+        let css = plan.str(plan.theme[0].value);
+        for emit in [emit_uikit, emit_appkit] {
+            let links = emit(plan, false, false, true, false).unwrap();
+            assert!(links.contains(&format!("PaintOp::background({pair:?})")));
+            assert!(links.contains(&format!(r#"("divider", {css:?})"#)));
+            assert!(!links.contains("parse_scalar_open"));
+        }
+        let report = crate::dynamic(StyleColumn::Web)
+            .admit_on(AdmissionHost::AndroidCanvas, plan, |_, _| {})
+            .unwrap();
+        assert!(report.missing.is_empty(), "{:?}", report.missing);
+        assert!(!crate::plan_uses_colour_roles(plan));
+    };
+    check(&plan, [0xffffff80, 0x000000ff]);
+    update(&mut plan, "rgba(1, 2, 3, .5)");
+    check(&plan, [0x01020380; 2]);
+    for bad in ["oklch(bad)", "-exact-label", "currentcolor", ""] {
+        update(&mut plan, bad);
+        assert!(emit_uikit(&plan, false, false, true, false)
+            .unwrap_err()
+            .contains("theme.contextual"));
+    }
+}

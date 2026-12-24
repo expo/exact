@@ -123,6 +123,10 @@ An open border, background, pressed background, text or caret colour links the s
 
 For wide-gamut backgrounds, pressed backgrounds and borders, the product generator clips each literal to 8-bit sRGB at build time. It preserves alpha and clips each half of `light-dark()` separately. `wide_gamut_paint_bakes_both_appearances_on_apple_hosts` checks both appearances, the pressed colour and all four border sides in the UIKit and AppKit links.
 
+A fixed Forma colour can reach the native linker as CSS before palette conversion (LLP 1172.020 E6). The generator checks the literal and emits both appearances. For a non-hex entry it also checks the name and value on a replacement plan. Slices and contextual colours still require a theme reader. A fixed paint uses the token name even when there is no hex alias (`non_hex_forma_tokens_reach_native_products`).
+
+A linear gradient with wide colours uses the kernel’s interpolation in each appearance. Both ends and both sides of each authored stop must fit the scene’s 16 stops. The linker spends the remaining slots on intermediate samples, splitting the intervals with the most samples first (`wide_gradient_keeps_interior_colours_and_hard_stops`).
+
 On each border side, an `includes()` condition can choose between two literal colours. Whether the condition appears inline or in a `derive`, UIKit and AppKit links carry both colours without the runtime parser. Android needs no dynamic palette for that choice. If either branch uses `currentcolor`, a visible solid border needs a literal text colour or a host that supports colour roles (`includes_keeps_border_colour_choices_closed_on_every_side`).
 
 Android products resolve `currentcolor` and `unset` on open border colours before trying sRGB. Both can follow the text colour, even when identical conditional branches leave only one value or a shorthand omits the colour. With no text colour, the scene supplies the `CanvasText` role. With a fixed text colour, the border needs no palette (`android_list_borders`).

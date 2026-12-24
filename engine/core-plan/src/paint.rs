@@ -1109,17 +1109,17 @@ fn may_read_body(p: &Plan, b: BindingsRow) -> bool {
 }
 
 fn parse_literal_op(rows: &PaintRows, p: &Plan, b: &BindingsRow, v: &Value) -> Option<Op> {
-    // Keep a number token’s name so the parser can distinguish it from numeric text.
+    // Generated links match colour names even when the token has no hex alias.
+    // Number tokens keep their names to distinguish them from numeric text.
     let token = v
         .as_str()
         .and_then(|s| crate::theme::entry(p, s))
-        .filter(|row| row.kind != 2)
+        .filter(|row| !matches!(row.kind, 0 | 2))
         .map(|row| Value::str(p.str(row.value)));
     let value = token.as_ref().unwrap_or(v);
     rows.metric
         .and_then(|(m, col)| m(p, b, value, col))
         .or_else(|| (rows.parse)(p, b, value))
-        .or_else(|| token.is_some().then(|| (rows.parse)(p, b, v)).flatten())
         .and_then(Op::from)
 }
 

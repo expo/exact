@@ -130,93 +130,77 @@ fn lower_rem_and_em_match_property_sign_and_acceptance_rules() {
 }
 
 #[test]
-fn oklch_forma_tokens_resolve_across_paint_text_placeholder_fill_and_shadow() {
-    use exact_kernel_style::StyleId;
+fn oklch_forma_tokens_keep_both_inks_and_alpha() {
+    use super::super::paint::{PaintOp, ShadowColour, Tint, VectorColor};
     use exact_plan::{builder::PlanBuilder, BindingKind, Code};
 
     let mut builder = PlanBuilder::new(0, 0);
-    builder.theme_token(
-        "divider",
-        "",
-        "light-dark(oklch(0.8 0.015 295), oklch(0.45 0.01 295))",
-        0,
-        &[],
-    );
+    let css = "light-dark(oklch(0.7 0.1 200 / 50%), oklch(0 0 0))";
+    builder.theme_token("divider", "", css, 0, &[]);
     let plan = builder.finish().unwrap();
-    let bind = |id: StyleId| BindingsRow {
-        kind: BindingKind::Style,
-        id: id as u16,
-        expr: Code { offset: 0, len: 0 },
-        written: true,
+    let parse = |id: StyleId, text: &str| {
+        let b = BindingsRow {
+            kind: BindingKind::Style,
+            id: id as u16,
+            expr: Code { offset: 0, len: 0 },
+            written: true,
+        };
+        ios_literal(&plan, &b, &Value::str(text)).unwrap_or_else(|| panic!("{id:?}: {text}"))
     };
-    let token = Value::str("divider");
-
-    assert!(
-        matches!(
-            ios_literal(&plan, &bind(StyleId::BackgroundColor), &token),
-            Some(Declaration::Paint(_))
-        ),
-        "oklch Forma token must resolve for background-color"
-    );
-    assert!(
-        matches!(
-            ios_literal(&plan, &bind(StyleId::TextColor), &token),
-            Some(Declaration::Set(StyleValue::ColorPair(_)))
-        ),
-        "oklch Forma token must resolve for color"
-    );
-    assert!(
-        matches!(
-            ios_literal(&plan, &bind(StyleId::PlaceholderColor), &token),
-            Some(Declaration::PlaceholderColour(_))
-        ),
-        "oklch Forma token must resolve for placeholder-color"
-    );
-    assert!(
-        matches!(
-            ios_literal(&plan, &bind(StyleId::Fill), &token),
-            Some(Declaration::Paint(_))
-        ),
-        "oklch Forma token must resolve for SVG fill"
-    );
-    assert!(
-        matches!(
-            ios_literal(&plan, &bind(StyleId::TintColor), &token),
-            Some(Declaration::Paint(_))
-        ),
-        "oklch Forma token must resolve for tint-color"
-    );
-    assert!(
-        matches!(
-            ios_literal(&plan, &bind(StyleId::BoxShadow), &Value::str("0 0 0 1px divider")),
-            Some(Declaration::Shadows(_))
-        ),
-        "oklch Forma token must resolve in box-shadow"
-    );
-    assert!(
-        matches!(
-            ios_literal(
-                &plan,
-                &bind(StyleId::BackgroundImage),
-                &Value::str("linear-gradient(transparent, divider)")
-            ),
-            Some(Declaration::Gradient(Some(_)))
-        ),
-        "oklch Forma token must resolve in linear-gradient"
-    );
-    let hard_stop = ios_literal(
-        &plan,
-        &bind(StyleId::BackgroundImage),
-        &Value::str("linear-gradient(oklch(0.9 0.05 295) 0% 50%, oklch(0.3 0.05 295) 50% 100%)"),
-    );
-    match hard_stop {
-        Some(Declaration::Gradient(Some(grad))) => {
-            let ramp = &grad.ramps[0];
-            assert!(
-                ramp.windows(2).any(|w| w[0][0] == w[1][0] && w[0][1] != w[1][1]),
-                "downsampled oklch gradient must preserve same-position hard-stop transitions"
-            );
-        }
-        other => panic!("expected downsampled hard-stop gradient, got {other:?}"),
+    let pair = [0x40b1_b780, 0x0000_00ff];
+    for (id, expected) in [
+        (StyleId::BackgroundColor, PaintOp::background(pair)),
+        (StyleId::Fill, PaintOp::fill(VectorColor::Pair(pair))),
+        (StyleId::Stroke, PaintOp::stroke(VectorColor::Pair(pair))),
+        (StyleId::TintColor, PaintOp::tint(Tint::Pair(pair))),
+    ] {
+        assert_eq!(parse(id, "divider"), Declaration::Paint(expected));
     }
+    assert_eq!(
+        parse(StyleId::TextColor, "divider"),
+        Declaration::Set(StyleValue::ColorPair(pair))
+    );
+    assert_eq!(
+        parse(StyleId::PlaceholderColor, "divider"),
+        Declaration::PlaceholderColour(pair)
+    );
+    assert_eq!(
+        parse(StyleId::SymbolPalette, "divider"),
+        Declaration::Palette(vec![[pair[0], pair[1], 0]].into())
+    );
+    let Declaration::Shadows(list) = parse(StyleId::BoxShadow, "0 0 0 1px divider") else {
+        panic!("missing shadow")
+    };
+    assert_eq!(list.layers()[0].colour, ShadowColour::Pair(pair));
+    let Declaration::Gradient(Some(gradient)) = parse(
+        StyleId::BackgroundImage,
+        "linear-gradient(transparent, divider)",
+    ) else {
+        panic!("missing gradient")
+    };
+    for (ramp, ink) in gradient.ramps.iter().zip(pair) {
+        assert_eq!(ramp.last(), Some(&[1f32.to_bits(), ink]));
+        assert_eq!(ramp[0][1] & 255, 0);
+    }
+}
+
+#[test]
+fn wide_gradient_keeps_interior_colours_and_hard_stops() {
+    let parse =
+        |css| paint_values::gradient(&exact_kernel_style::gradient::BackgroundImage::parse(css)?);
+    let css = "linear-gradient(oklch(0 0 0), white 19%, red 50%, blue 50%, black)";
+    let g = parse(css).unwrap().unwrap();
+    let max = exact_scene::GradientRamp::default().stops.len();
+    for ramp in &g.ramps {
+        assert!(ramp.len() <= max);
+        assert_eq!(ramp.first(), Some(&[0, 0xff]));
+        assert_eq!(ramp.last(), Some(&[1f32.to_bits(), 0xff]));
+        assert!(ramp.contains(&[0.19f32.to_bits(), 0xffffffff]), "{ramp:?}");
+        let mid = 0.5f32.to_bits();
+        assert!(ramp
+            .windows(2)
+            .any(|w| w == [[mid, 0xff0000ff], [mid, 0x0000ffff]]));
+    }
+    let overflow = format!("linear-gradient({}oklch(1 0 0))", "red, ".repeat(max));
+    assert!(parse(&overflow).is_none());
 }
