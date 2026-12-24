@@ -22,7 +22,9 @@ On **iOS, Android, macOS and Linux**, Contract can call
   can also record video with sound through [`@exact/media`](#exactmedia)
   and call `scheduleLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
-- Standalone macOS apps without collections can also call `scheduleLocal`.
+- Standalone macOS and Linux apps without collections can call
+  `scheduleLocal`. On Linux, omit the app worker, `host.linux.updates`
+  and `host.linux.drawing`.
 
 Standalone macOS apps and standalone iOS apps without collections, Canvas drawers or `worlds` can display a [map](#exactmaps) with MapKit or [translate text](#exacttranslation) on the device.
 
@@ -462,10 +464,12 @@ component App:
 
 ### `@exact/notifications`
 
-The web supports local reminders and Web Push. Standalone macOS apps
-without collections support `scheduleLocal`. Standalone iOS apps without collections, Canvas drawers or
-`worlds` support both `scheduleLocal` and registration with Apple Push
-Notification service (APNs).
+The web supports local reminders and Web Push. Standalone macOS and Linux
+apps without collections support `scheduleLocal`. On Linux, keep the app
+logic in Contract. Omit `app.ts`, `app.ibc`, the Rust worker,
+`host.linux.updates` and `host.linux.drawing`. Standalone iOS apps without
+collections, Canvas drawers or `worlds` support both `scheduleLocal` and
+registration with Apple Push Notification service (APNs).
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -495,6 +499,19 @@ with support for page notifications. Apple uses the app's
 [notification authorization](https://developer.apple.com/documentation/usernotifications/unusernotificationcenter/requestauthorization%28options%3Acompletionhandler%3A%29).
 The notification belongs to the current session. Closing it removes
 the notifications it posted.
+
+On Linux, the [XDG notification portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Notification.html)
+takes the title and optional body. The desktop controls whether to
+display the reminder. `requestPermission` opens no prompt. A missing
+portal fails the call with `Unavailable` and an explicit denial with
+`PermissionDenied`.
+
+Use an id with at least one non-whitespace character. The id, title and
+body must be free of null characters. Reuse the exact id to replace a
+reminder. If an action posts the same id several times, only the last
+valid post goes to the portal. Each session can post up to 128 distinct
+ids and requests their removal on exit. Linux does not deliver clicks or
+support push registration.
 
 In `exact test`, put `prefer permission.notifications granted` or
 `prefer permission.notifications denied` before the step that calls
