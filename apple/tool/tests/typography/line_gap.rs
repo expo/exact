@@ -22,7 +22,9 @@ fn a_font_line_gap_reaches_every_line_but_an_editor_s() {
         .find("@inline(__always) private func workerLabelText")
         .unwrap();
     let sources = [
-        read("swift/TextMeasurement.swift"),
+        ["swift/TextMeasurement", "fonts/FittingWidth"]
+            .map(|name| read(&format!("{name}.swift")))
+            .join("\n"),
         read("swift/TextMeasureTypography.swift"),
         [
             "swift/Typography",
@@ -43,6 +45,7 @@ fn a_font_line_gap_reaches_every_line_but_an_editor_s() {
             ),
             include_str!("NaturalLines.swift"),
             include_str!("LineGap.swift"),
+            include_str!("../../../tests/swift/NarrowestWidths.swift"),
         ]
         .concat(),
     ];
@@ -88,6 +91,13 @@ fn a_font_line_gap_reaches_every_line_but_an_editor_s() {
             "FAIL: worker line gap over",
         ),
         (HOOK, "func workerNormalLine", "func unusedLine", "FAIL: worker line gap over"),
+        (WORKER, "offer == 0 && offer.sign == .plus", "offer == 0", "FAIL: off-main: latin"),
+        (
+            LABELS,
+            "minimum ? width : Float(ceil(measured.width))",
+            "Float(ceil(measured.width))",
+            "FAIL: main thread: a clamp that hides it",
+        ),
     ] {
         let seed = sources[at].replace(find, replace);
         assert_ne!(seed, sources[at], "{find}");

@@ -515,7 +515,9 @@ struct TextMeasureMain {
 
 #[test]
 fn text_measurement_resolves_family_stretch_optical_variations_and_features() {
-    let tm_src = fs::read_to_string(repo_root().join("apple/swift/TextMeasurement.swift")).unwrap();
+    let tm_src = ["swift/TextMeasurement", "fonts/FittingWidth"]
+        .map(|name| fs::read_to_string(repo_root().join(format!("apple/{name}.swift"))).unwrap())
+        .join("\n");
     let tmt_src =
         fs::read_to_string(repo_root().join("apple/swift/TextMeasureTypography.swift")).unwrap();
     let typo_src = fs::read_to_string(repo_root().join("apple/swift/Typography.swift")).unwrap();

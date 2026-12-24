@@ -140,6 +140,7 @@ pub(super) fn text_sources(
     if text_styles {
         let sizing = swift(typography, "TextMeasureTypography", "TextMeasureLabel");
         sources.group("swift", &["TextStyle", "TextMeasurement", sizing]);
+        sources.push(root().join("apple/fonts/FittingWidth.swift"));
     }
     if typography {
         let markdown = reloadable || selection::markdown_labels(plan);
