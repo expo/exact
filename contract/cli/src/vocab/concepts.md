@@ -566,8 +566,8 @@ More: docs/recipes/list-rows.md (search, filter, the long-press menu)
 names: every, after, timer, interval, setInterval, setTimeout, debounce
 
 `every(ms, action)` repeats, `after(ms, action)` fires once and `every(frame, action)`
-ticks each display frame. The action takes no parameters. Use literal milliseconds
-except for a gated or keyed `after`. `mount` starts at launch, `when cond` runs while
+ticks each frame. The action takes no parameters. Use literal milliseconds except
+for a gated or keyed `after`. `mount` starts at launch, `when cond` runs while
 `cond` holds and `key=x` restarts the task when `x` changes.
 
 ```contract
@@ -581,12 +581,12 @@ component App
     text `${seconds}s` testId="n"
 ```
 
-- Store `performanceNow()` in state. Time alone never updates a derive.
-  Missed ticks fire once on resume. Advance tests with `clock +N`.
-- Each child has its own timer. A new key in `Card(id=selected) key=selected` resets
-  state and timers. An `if` or view `match` pauses a hidden unkeyed child's timer and
-  keeps its state. For a `for` row, optional `match` arm, tab panel or route screen,
-  keep the task in the root.
+- Store `performanceNow()` in state. A derive does not update as time passes.
+  Missed ticks fire once on resume. In tests, advance time with `clock +N`.
+- Each child use gets its own timer. A new key in `Card() key=x` restarts the child's
+  state and timers. An `if` or view `match` arm stops an unkeyed child's timer while
+  hidden and keeps its state. In a `for` row, an optional `match` arm, a tab panel or
+  a route screen, keep the task in the root.
 
 More: docs/recipes/timers.md, docs/recipes/timer-in-a-component.md
 
@@ -831,11 +831,16 @@ component App
 - A settled record has every field. Use `T?` for a field whose value can be absent.
 
 ## props: a component's inputs, and its children
-names: prop, children, slot, inject, provide, component
+names: prop, children, slot, component
 
-The first component is the root. Pass named, read-only props to children, including
-handlers and results of root tasks, resources and mutations. A `slot` accepts indented
-nodes. Place them with `children`.
+A child `component` declares `props` as indented `name: type` lines (a type `action` takes a
+handler) and is used with named arguments, as `Tag` is. The root is the file's first component.
+A `slot` line after a child's `props`, with `children` in its view, places the nodes the caller
+indents under the use. Props are read-only.
+
+`inject` shares values with those nodes. In `Card(id=x) key=x`, the suffix is the child's key,
+a string, finite number or Boolean. A new key starts the child and its descendants with fresh
+state; a new prop does not.
 
 ```contract
 component App
@@ -844,27 +849,68 @@ component App
     chosen = t
   view
     column
-      Card(pick=choose("Tea"))
-        text "Tea"
+      Card(title="Drinks")
+        Tag(label="Tea", pick=choose("Tea"))
       text chosen
 
 component Card
   props
-    pick: action
+    title: string
   slot
   view
-    button press=pick
+    column
+      text title
       children
+
+component Tag
+  props
+    label: string
+    pick: action
+  view
+    button press=pick
+      text label
 ```
 
-A plain slot keeps the caller's providers. A `slot:` block adds bindings like
-`groupValue = current` for `inject:` in the fill. Declare action parameter types
-in the group. The closest nested group wins. A slot cannot replace a provider or
-another component's binding.
+- Pass results of root tasks, mutations and resources as props.
 
-In `Card(pick=choose("Tea")) key=selected`, changing the string, finite number or
-Boolean key resets the child and its descendants. A prop change preserves state.
-A `key` inside the parentheses is a prop.
+## inject: values and actions a component shares with the components inside it
+names: provide
+
+A component's `provide:` answers the `inject:` of every component its own view uses. To reach
+the items its caller writes in the default slot, it lists the bindings in a `slot:` block. Give
+an action its parameter types in the group and in the `inject:`.
+
+```contract
+component App
+  view
+    Group()
+      Item(label="Tea")
+      Item(label="Milk")
+
+component Group
+  state current = "Tea"
+  action select(t: string)
+    current = t
+  slot
+    groupValue = current
+    groupSelect = select
+  view
+    row
+      children
+
+component Item
+  props
+    label: string
+  inject
+    groupValue: string
+    groupSelect: action(string)
+  view
+    button aria-pressed=(groupValue == label) press=groupSelect(label)
+      text label
+```
+
+- A plain `slot` keeps only the caller's providers. A slot cannot replace a provider or a
+  different component's slot binding. Nested uses of the same group read the nearest group.
 
 ## derive: a value computed from state
 names: computed, memo, useMemo, selector, getter

@@ -92,7 +92,7 @@ pub(crate) fn live(plan: &Plan, snapshot: bool) -> bool {
         && (independent_live(plan)
             || crate::window_mode::enabled(plan)
             || extended_events(plan) && !active::form(plan)
-            || active::refuses_action(plan))
+            || active::needs_turns(plan))
 }
 fn extended_events(plan: &Plan) -> bool {
     crate::active::events::extended_events(
@@ -112,11 +112,6 @@ fn independent_turns(plan: &Plan) -> bool {
         || crate::app_data::esm::enabled(plan)
         || plan.facts.modules.file_picker
         || crate::derive::needs_transaction(plan)
-        // The small script cannot branch on an optional offset.
-        || plan.view_bindings().any(|b| {
-            crate::derive::effects(plan, b.expr).zone_offset
-                && active::reads_changing_state(plan, b.expr)
-        })
         || crate::mode::changing(plan)
         || props::live(plan)
         || !crate::wall_time::elements(plan).is_empty()
@@ -189,7 +184,7 @@ fn transactional_fact(plan: &Plan) -> bool {
             use exact_plan::EventKind::{Navigate, Reachend};
             matches!(h.event, Reachend | Navigate)
         })
-        || active::refuses_action(plan)
+        || active::needs_turns(plan)
 }
 pub(crate) use crate::mutation::guarded;
 #[path = "sources.rs"]
@@ -1431,6 +1426,11 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         template.patch("let cursor=parent.firstElementChild;", FOCUSED_CURSOR)?;
         template.after("let node=old.get(row.key);", "const fresh=!node;")?;
         template.patch(ROW_PLACEMENT, FOCUSED_PLACEMENT)?;
+    }
+    if census.fragment.is_some() && crate::tint::enabled(plan) {
+        js.push_str(crate::bindings::MODE_SHEET);
+        crate::bindings::skip_sheet(&mut template)?;
+        template.before("node.remove();", "if(node!==modeSheet)")?;
     }
     let template = request_mount(&template, plan)?;
     let runtime = crate::bindings::data_resource_patch(plan, &template)?;

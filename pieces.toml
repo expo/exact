@@ -436,6 +436,8 @@ grow = [
   [1, "A standalone web app can remember a reader’s language and update labels, the clock and the document language together across navigation and retries, while Windows explains how to let the host choose the language."],
   [49, "If the TypeScript tools cannot be installed or started, a web check or build says so and exits with the code for the environment, whether app data, a module or an account page needed them."],
   [225, "The web publisher follows the results of arithmetic through a page, so that an action refuses a record, a list or an option with a number that is not finite and pages without such a value carry no check."],
+  [26, "Web pages update button, text field and progress attributes from state and select the full script for other changing properties on standalone pages and build routes."],
+  [56, "Web controls, fills and the page canvas follow local accents across scheme and mode changes, and a resource reply preserves the accent of a live fragment."],
 ]
 
 [[piece]]
@@ -3849,6 +3851,7 @@ grow = [
   [45, "Android apps can receive custom links in the current session and open independent document windows with matching display and input settings."],
   [95, "Voice note apps can show the live peak from the active microphone and stop sampling when the view unsubscribes."],
   [1, "Android text fields use their local colour scheme for the cursor and selection while apps without scoped fields omit the editor tint code."],
+  [21, "Apps that speak text can discover Android speech engines without granting visibility to unrelated services."],
 ]
 
 [[piece]]
