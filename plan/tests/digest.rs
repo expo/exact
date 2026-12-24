@@ -137,6 +137,16 @@ fn paginated_opcodes_negotiate_with_their_table() {
 }
 
 #[test]
+fn origin_archives_select_the_date_reader_by_use() {
+    let plan = exact_plan::Plan::default();
+    let linked = plan.section_counts().contains(&("table.date_styles", 0));
+    assert_eq!(linked, cfg!(exact_date_styles));
+    if let Some(code) = option_env!("EXACT_ORIGIN_CODE") {
+        assert_eq!(linked, code.ends_with("+dates"));
+    }
+}
+
+#[test]
 fn page_target_decoder_and_counts_follow_the_page_provider() {
     let linked = option_env!("EXACT_ORIGIN_CODE").is_some()
         || option_env!("EXACT_CORE_LINKS").is_none_or(|file| {
@@ -318,11 +328,56 @@ fn field_defaults_refuse_duplicate_mistyped_and_nonfinite_rows() {
 }
 
 #[test]
-fn origin_archives_select_the_date_reader_by_use() {
-    let plan = exact_plan::Plan::default();
-    let linked = plan.section_counts().contains(&("table.date_styles", 0));
-    assert_eq!(linked, cfg!(exact_date_styles));
-    if let Some(code) = option_env!("EXACT_ORIGIN_CODE") {
-        assert_eq!(linked, code.ends_with("+dates"));
+#[cfg(exact_field_defaults)]
+fn field_defaults_validate_enum_members_and_optional_empty_lists() {
+    use exact_plan::{builder::PlanBuilder, FieldsId, Plan, TypeKind, Value};
+    let mut b = PlanBuilder::new(0, 0);
+    let status = b.string_enum(&["open".into(), "closed".into()]);
+    let str_ty = b.primitive(TypeKind::String);
+    let list_ty = b.list(str_ty);
+    let opt_list_ty = b.option(list_ty);
+    let opt_str_ty = b.option(str_ty);
+    let row_ty = b.record(
+        "Row",
+        &[
+            ("status", status),
+            ("tags", opt_list_ty),
+            ("note", opt_str_ty),
+        ],
+    );
+    let row_fields = b.plan().type_(row_ty).fields;
+    let status_field = FieldsId(row_fields.start);
+    let tags_field = FieldsId(row_fields.start + 1);
+    b.field_default(status_field, TypeKind::String, "open");
+    let note_field = FieldsId(row_fields.start + 2);
+    b.field_default(tags_field, TypeKind::List, "");
+    b.field_default(note_field, TypeKind::Option, "");
+    let bogus = b.str("bogus");
+    let plan = b.finish().unwrap();
+    let decoded = Plan::decode(&plan.encode()).unwrap();
+    assert_eq!(
+        decoded.default_value(decoded.default_for(status_field).unwrap()),
+        Some(Value::str("open")),
+    );
+    assert_eq!(
+        decoded.default_value(decoded.default_for(tags_field).unwrap()),
+        Some(Value::some(Value::list(Vec::new()))),
+    );
+    assert_eq!(
+        decoded.default_value(decoded.default_for(note_field).unwrap()),
+        Some(Value::Option(None)),
+    );
+    // A name that is no member, and text in a `[]` or a `none`.
+    for row in 0..3 {
+        let mut bad = plan.clone();
+        bad.field_defaults[row].literal = bogus;
+        assert!(Plan::decode(&bad.encode()).is_err(), "{row}");
     }
+    let mut bad = plan.clone();
+    bad.types[list_ty.0 as usize].elem = None;
+    assert!(Plan::decode(&bad.encode()).is_err());
+    let mut bad = plan;
+    bad.field_defaults[0].kind = TypeKind::Option;
+    bad.field_defaults[0].literal = bad.field_defaults[1].literal;
+    assert!(Plan::decode(&bad.encode()).is_err());
 }
