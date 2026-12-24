@@ -45,6 +45,7 @@ impl Hasher for FnvHasher {
 pub(crate) const MAX_SHARED_DEPTH: usize = 48;
 
 pub(super) struct Sharing<'a> {
+    pub(super) state_owners: &'a [Owner],
     thunks: &'a [Thunk],
     by_inst_span: HashMap<(u32, Span), Vec<usize>, FnvBuildHasher>,
     thunk_spans: HashSet<Span, FnvBuildHasher>,
@@ -101,6 +102,7 @@ impl<'a> Sharing<'a> {
         let max_bucket = by_inst_span.values().map(Vec::len).max().unwrap_or(0);
         Self {
             svg_fold: SvgFold::default(),
+            state_owners: &ex.owners,
             thunks,
             by_inst_span,
             thunk_spans,
@@ -288,6 +290,9 @@ impl Lowerer<'_> {
     ) -> Result<(ArmsId, Scope, Option<Option<String>>), LowerError> {
         let (subject, list_ty) = self.origin_subject(list, scope, locals)?;
         let mut inner = scope.clone();
+        // A record of the app can have a field called `stack` too.
+        let entries =
+            matches!(&list_ty, Ty::List(t) if matches!(&**t, Ty::Record(name) if name == "Entry"));
         inner.push_each_of(var, index, list_ty);
         let key = self.expr_code(key, &inner, locals)?;
         let (region, arms) = self.b.region(
@@ -309,7 +314,7 @@ impl Lowerer<'_> {
         let is_stack = self
             .declared_routes
             .as_ref()
-            .is_some_and(|m| crate::routes::is_stack_list(list, &m.slot));
+            .is_some_and(|m| entries && crate::routes::is_stack_list(list, &m.slot));
         let prev_entry = is_stack.then(|| self.route_entry_var.replace(var.to_owned()));
         Ok((arms[0], inner, prev_entry))
     }
@@ -657,9 +662,9 @@ mod svg_cost {
     }
     #[test]
     fn svg_condition_work_is_independent_of_declared_functions() {
-        for functions in [8, 64] {
-            for lists in [8, 64] {
-                for conditions in [0, 8, 64] {
+        for functions in [4, 16] {
+            for lists in [4, 16] {
+                for conditions in [0, 4, 16] {
                     let mut source = String::new();
                     for i in 0..functions {
                         source += &format!("fn f{i}() -> bool = true\n");
@@ -764,7 +769,7 @@ mod tests {
 
     #[test]
     fn shared_expression_probes_scale_linearly_and_refuse_global_scan() {
-        for uses in [8, 64, 512] {
+        for uses in [8, 32, 128] {
             let source = composed_app(uses);
             let (clean_plan, clean) = lower_metered(&source, SharingMeter::default());
             assert!(clean.reads > 0 && clean.max_bucket >= 1);

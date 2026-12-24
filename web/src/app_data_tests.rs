@@ -1,4 +1,5 @@
 use super::*;
+use crate::diagnostic::Refused;
 use exact_engine_api::{Calls as _, Engine as _, Reply};
 use std::{cell::Cell, rc::Rc, time::Instant};
 
@@ -317,8 +318,10 @@ fn rust_bake_keeps_the_event_reader_off_the_adjacent_page_chain() {
     plan.facts.replies = replies;
     assert_eq!(plan.str(plan.resources[0].name), "event");
     assert!(plan.pagination(exact_plan::ResourcesId(1)).is_some());
+    let callbacks =
+        crate::live_replies::stream_callbacks(&plan, &mut crate::census::Census::default());
     let mut js = String::new();
-    crate::live_replies::emit(&plan, &mut crate::census::Census::default(), &mut js);
+    crate::live_replies::emit(&plan, &callbacks, &mut js);
     assert!(
         js.starts_with("const eventStreams={0:"),
         "{}",
@@ -494,7 +497,9 @@ fn an_import_without_ts_resolves_a_file_or_a_directory_index_inside_the_app() {
         ("./absent.js", "expected a .ts module"),
         ("./lib.ts", "missing TypeScript module"),
     ] {
-        let error = prepare(name).unwrap_err();
+        let Err(Refused::App(error)) = prepare(name) else {
+            panic!("expected {name} to be refused")
+        };
         assert!(error.contains(reason), "{name}: {error}");
     }
     fs::write(app.join("lib.ts"), "export const v = 4").unwrap();

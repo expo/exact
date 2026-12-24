@@ -170,7 +170,7 @@ struct MacProjectedMenuItem: Equatable {
 /// The delegate owns one menu bar. Only the key session can dispatch its commands.
 @MainActor
 final class MacMainMenuController: NSObject {
-  private weak var activeHost: MacMenuHost?
+  private(set) weak var activeHost: MacMenuHost?
   private weak var bar: NSMenu?
   private let standard = MacStandardMenus()
   private var deactivating = false
@@ -362,7 +362,12 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     guard let mainMenu = NSApp?.mainMenu else { return }
     removeProjectedMenusFromMainMenu()
     guard !projectedItems.isEmpty else { return }
-    let edit = mainMenu.items.first { $0.submenu?.title == "Edit" }?.submenu?.items ?? []
+    // Only a command with a shortcut can take one from a standard item.
+    var standard: [NSMenuItem] = []
+    if projectedItems.contains(where: { $0.chord != nil }) {
+      let edit = mainMenu.items.first { $0.identifier?.rawValue == "Edit" }
+      standard = [mainMenu.items.first, edit].flatMap { $0?.submenu?.items ?? [] }
+    }
     let sections = Dictionary(grouping: projectedItems, by: \.menuTitle)
     var seen = Set<String>()
     for entry in projectedItems {
@@ -372,8 +377,11 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       let shared =
         title.isEmpty
         ? mainMenu.items.first?.submenu
-        : mainMenu.items.dropFirst().first { $0.submenu?.title == title }?.submenu
-      let submenu = shared ?? NSMenu(title: title)
+        : mainMenu.items.dropFirst().first { $0.identifier?.rawValue == title }?.submenu
+      let position = Self.menuPositions[title]
+      let label = position == nil ? title : macMenuTitle(title)
+      let topItem = shared == nil ? macMenuSection(title, title: label) : nil
+      guard let submenu = shared ?? topItem?.submenu else { continue }
       var index = 0
       func insert(_ item: NSMenuItem) {
         submenu.insertItem(item, at: index)
@@ -414,21 +422,19 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         insert(item)
       }
       if title.isEmpty && index < submenu.numberOfItems { insert(.separator()) }
-      if shared != nil { continue }
-      let topItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-      topItem.submenu = submenu
+      guard let topItem else { continue }
       let slot = mainMenu.items.dropFirst().firstIndex {
-        (Self.menuPositions[$0.submenu?.title ?? ""] ?? 5) > (Self.menuPositions[title] ?? 5)
+        (Self.menuPositions[$0.identifier?.rawValue ?? ""] ?? 5) > (position ?? 5)
       }
       mainMenu.insertItem(topItem, at: slot ?? mainMenu.numberOfItems)
       inserted.append(topItem)
     }
     for entry in projectedItems {
       guard let chord = entry.chord, let item = mounted[entry.nodeId] else { continue }
-      if keyItems[chord] == nil, chord.belongsToEditor || chord.formatsMarkdown {
-        editorKeys.append(chord)
+      if keyItems[chord] == nil {
+        if chord.belongsToEditor || chord.formatsMarkdown { editorKeys.append(chord) }
         keyItems[chord] = KeyItems(
-          standard: edit.first {
+          standard: standard.first {
             $0.keyEquivalent == chord.key && $0.keyEquivalentModifierMask == chord.modifiers
           })
       }
@@ -462,10 +468,10 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   // AppKit also tries the menu after the window declines a keystroke.
   // Remove the equivalent while editing, keeping the action clickable.
   @MainActor
-  func syncEditorKeys(restoring: Bool = false, refresh: Bool = false) {
+  func syncEditorKeys(refresh: Bool = false) {
     let editor = host.flatMap(macInputWindow)?.firstResponder as? NSTextView
-    let native = restoring || editor != nil
-    let markdown = restoring || macEditsMarkdown(editor)
+    let native = editor != nil
+    let markdown = macEditsMarkdown(editor)
     guard refresh || native != editorOwnsKeys || markdown != markdownOwnsKeys else { return }
     editorOwnsKeys = native
     markdownOwnsKeys = markdown
@@ -476,7 +482,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   @MainActor
   func removeProjectedMenusFromMainMenu() {
     mountedBeforeChanges = []
-    syncEditorKeys(restoring: true)
+    for (chord, items) in keyItems { items.standard?.keyEquivalent = chord.key }
     editorKeys.removeAll(keepingCapacity: true)
     keyItems.removeAll(keepingCapacity: true)
     mounted.removeAll(keepingCapacity: true)
@@ -530,6 +536,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     guard let host, host.isWindowKey, event.window == nil || event.window === host.window,
       let chord = MacKeyChord.from(event)
     else { return false }
+    if macFocusEvents && holdFocusEquivalent(host, event) { return true }
     return dispatchShortcut(chord)
   }
 
@@ -549,7 +556,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     }
   }
 
-  func requestMenu(for id: UInt32, at point: NSPoint) -> Bool {
+  var hasMenuRequest: Bool { context != nil }
+
+  func requestMenu(for id: UInt32, at point: NSPoint, _ event: NSEvent?) -> Bool {
     guard let host, let session = host.session, let snapshot = host.snapshot else { return false }
     menuRequest += 1
     let request = menuRequest
@@ -573,13 +582,25 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       }
       at = snapshot.parent(owner)
     }
-    guard let target = context?.owner ?? listener, let node = snapshot.node(target) else {
+    guard let target = appContextHandler(snapshot, context?.owner, listener),
+      let node = snapshot.node(target)
+    else {
       return false
     }
     let shown = ExactSceneTarget(
       revision: snapshot.header.revision, node: target, generation: node.generation)
     let ticket = macCoreOffMain && context != nil ? request : 0
-    guard postAppNativeEventWithRequest(session, shown, 18, ticket, "", snapshot) else {
+    var value = ""
+    if macContextEvents {
+      let location = event?.locationInWindow ?? host.convert(point, to: nil)
+      let client = host.pointerRoot.convert(location, from: nil)
+      let offset = host.views[target]?.convert(location, from: nil) ?? client
+      // As in a browser, a Control-click presses the first button. Neither click has a pressure.
+      let buttons = event?.type == .leftMouseDown ? 1 : 2
+      value =
+        "\(offset.x),\(offset.y),\(client.x),\(client.y),0,\(buttons),\(event.map(macMouseModifiers) ?? 0)"
+    }
+    guard postAppNativeEventWithRequest(session, shown, 18, ticket, value, snapshot) else {
       context = nil
       return false
     }
@@ -643,6 +664,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     guard let host, host.isWindowKey, let snapshot = host.snapshot,
       let id = UInt32(exactly: item.tag), let node = snapshot.node(id)
     else { return false }
+    if macFocusEvents, let session = host.session, host.shortcutInput.waitingForFocus(session) {
+      return false
+    }
     if item.action == #selector(handleProjectedMenuItem(_:)) {
       guard let main = NSApp.mainMenu, item.menu?.supermenu === main,
         host.hasCommandLayout(node, in: snapshot)
@@ -650,6 +674,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       if macBarShortcut(snapshot, node) { return true }
     }
     return (node.flags & SceneFlag.disabled) == 0 && !snapshot.inert(id)
+      && snapshotEffectRow(snapshot, id)?.interactive != 0
   }
 
   @objc private func handleContextMenuItem(_ sender: NSMenuItem) {
@@ -666,13 +691,27 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   }
 }
 
+// AppKit chains a popover's window to the one it was shown from, which for a status item
+// belongs to the menu bar. Take the keys that this popover's own chain declined.
+private final class MacPopoverKeys: NSResponder {
+  weak var host: SessionView?
+
+  // A game behind the popover does not have the focus.
+  override func keyDown(with event: NSEvent) {
+    guard let host, !host.retired, host.dispatchMacKeyEvent(event, toWorld: false) else {
+      return super.keyDown(with: event)
+    }
+  }
+}
+
 /// Only the current native popover may report a transient dismissal.
 final class MacPopoverHost: NSObject, NSPopoverDelegate {
   private var active: [UInt32: (popover: NSPopover, onClose: (UInt32) -> Void)] = [:]
 
   typealias Anchor = (view: NSView, rect: NSRect)
   func show(
-    _ id: UInt32, content: NSView, anchor: Anchor, transient: Bool,
+    _ id: UInt32, host: SessionView, content: NSView, anchor: Anchor, edge: NSRectEdge,
+    transient: Bool,
     onClose: @escaping (UInt32) -> Void
   )
     -> Bool
@@ -685,8 +724,14 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
     pop.behavior = transient ? .transient : .applicationDefined
     pop.delegate = self
     pop.contentViewController = vc
-    pop.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: .maxY)
+    pop.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: edge)
     guard pop.isShown else { return false }
+    let keys = MacPopoverKeys()
+    keys.host = host
+    keys.nextResponder = content.window?.nextResponder
+    content.window?.nextResponder = keys
+    // The window does not retain its next responder.
+    vc.representedObject = keys
     active[id] = (pop, onClose)
     return true
   }
