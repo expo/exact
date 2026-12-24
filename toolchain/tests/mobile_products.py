@@ -1225,6 +1225,19 @@ class Products(ActivityRepack, unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "signin.apple"):
                 grants()
 
+            health = "com.apple.developer.healthkit"
+            for name in ("device.health-read", "device.health-write"):
+                config["grants"] = [name]
+                record.write_bytes(release.encode({"grants": [{"kind": "capability", "name": name}]}))
+                for allowed in (None, False, 1):
+                    with patch.dict(profile["Entitlements"], {health: allowed}), self.assertRaisesRegex(ValueError, "HealthKit"):
+                        grants()
+                with patch.dict(profile["Entitlements"], {health: True}):
+                    self.assertIs(grants()[health], True)
+                    del config["grants"]
+                    with self.assertRaisesRegex(ValueError, name):
+                        grants()
+
     def test_store_checks_declared_apple_purposes_without_a_provider(self):
         root, meta, app, info = self.unsigned_archive()
         key = "NSMicrophoneUsageDescription"
@@ -1339,6 +1352,8 @@ class Products(ActivityRepack, unittest.TestCase):
     def test_device_archive_project_uses_product_executable_and_app_scheme(self):
         info = {"CFBundleExecutable": "Plant Life", "MinimumOSVersion": "17.0"}
         meta = {"id": "org.example.plant-life"}
+        for name in ("Alt", "AppIcon"):
+            (self.root / "Assets.xcassets" / f"{name}.appiconset").mkdir(parents=True)
         project = worker.archive_project(self.root, info, meta)
         pbx = release.plistlib.loads((project / "project.pbxproj").read_bytes())
         objects = pbx["objects"].values()
@@ -1350,6 +1365,7 @@ class Products(ActivityRepack, unittest.TestCase):
         self.assertEqual(target["name"], "App")
         self.assertEqual(target["productName"], "Plant Life")
         self.assertEqual(config["buildSettings"]["PRODUCT_NAME"], "Plant Life")
+        self.assertEqual(config["buildSettings"]["ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES"], ["Alt"])
 
         copied = self.root / "Plant Life.app"
         copied.mkdir()

@@ -245,6 +245,17 @@ component App:
         ("media.camera", "NSCameraUsageDescription", true),
         ("media.microphone", "NSMicrophoneUsageDescription", true),
         ("geolocation", "NSLocationWhenInUseUsageDescription", false),
+        ("device.health-read", "NSHealthShareUsageDescription", false),
+        (
+            "device.health-write",
+            "NSHealthUpdateUsageDescription",
+            false,
+        ),
+        (
+            "device.photos-add",
+            "NSPhotoLibraryAddUsageDescription",
+            false,
+        ),
     ] {
         fs::write(
             dir.join("module.contract"),
@@ -269,6 +280,15 @@ component App:
         assert_eq!(package.purposes.len(), 1);
         assert_eq!(package.purposes[key], "Find an item.");
         assert_eq!(package.needs_capture_permission(), capture);
+        let app = package.ios_entitlements(
+            &Default::default(),
+            "test.scan",
+            SdkTarget::Device,
+            false,
+            false,
+        );
+        assert_eq!(app.healthkit, grant.starts_with("device.health-"));
+        assert!(!app.share_extension().healthkit);
     }
     fs::write(
         dir.join("module.contract"),

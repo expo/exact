@@ -2,7 +2,10 @@
 use crate::build::swift_link::{self, SimulatorJobs};
 use crate::{root, run_swift, strings};
 pub use exact_apple_stamp::plist::APPLE_SIGN_IN;
-use exact_apple_stamp::{plist::Entitlements, SdkTarget};
+use exact_apple_stamp::{
+    plist::{requires_healthkit, Entitlements},
+    SdkTarget,
+};
 use exact_module_schema::{codegen, local, Target};
 use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,6 +19,7 @@ pub struct Packages {
     temporary_files: bool,
     safari_services: bool,
     pub apple_sign_in: bool,
+    healthkit: bool,
     pub(in crate::build) receipt: Option<Vec<u8>>,
     graph: super::sdk::Graph,
     lock: PathBuf,
@@ -273,6 +277,8 @@ fn resolve_packages(
         }
         let access = provider.access;
         result.apple_sign_in |= access.names.iter().any(|name| name == APPLE_SIGN_IN);
+        result.healthkit |=
+            target == Target::Ios && access.names.iter().any(|name| requires_healthkit(name));
         result.temporary_files |= provider.temporary_files;
         result.safari_services |=
             target == Target::Ios && schema.package_id == local::browser::PACKAGE_ID;
@@ -529,6 +535,7 @@ impl Packages {
             self.views || self.calls,
             account,
         );
+        entitlements.healthkit = self.healthkit;
         if self.apple_sign_in {
             entitlements.enable_apple_sign_in();
         }

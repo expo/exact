@@ -84,6 +84,7 @@ component App:
                     }
                     Ok(())
                 }),
+                icons: None,
                 prepare_signer: None,
                 archive: Some(&|bundle, dest| {
                     assert_eq!(
@@ -148,6 +149,43 @@ component App:
     .unwrap();
     let plain = run().unwrap();
     assert!(!plain.classification.entitlements.contains("applesignin"));
+    let key = "com.apple.developer.healthkit";
+    manifest["grants"] = serde_json::json!([
+        "device.health-read",
+        "device.health-write",
+        "device.photos-add"
+    ]);
+    manifest["apple"] = serde_json::json!({"permissions":{
+        "NSHealthShareUsageDescription":"Read workouts.",
+        "NSHealthUpdateUsageDescription":"Save workouts.",
+        "NSPhotoLibraryAddUsageDescription":"Save a photo."
+    }});
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    for (required, health) in [
+        ("device.health-read", true),
+        ("device.health-write", true),
+        ("device.health-read\n  requires device.health-write", true),
+        ("device.photos-add", false),
+    ] {
+        fs::write(
+            module.join("module.contract"),
+            format!("module:\n  requires {required}\n  async read() -> string\n"),
+        )
+        .unwrap();
+        let result = run().unwrap();
+        let xml = fs::read_to_string(result.entitlements_path).unwrap();
+        let product: serde_json::Value =
+            serde_json::from_slice(&fs::read(result.product_path).unwrap()).unwrap();
+        assert_eq!(
+            xml.contains(&format!("<key>{key}</key><true/>")),
+            health,
+            "{required}"
+        );
+        assert_eq!(
+            product["signing_inputs"]["entitlements"].get(key),
+            health.then_some(&serde_json::Value::Bool(true))
+        );
+    }
     fs::create_dir(app.path().join("worlds")).unwrap();
     assert!(run().is_err());
     assert_eq!(fs::read(&path).unwrap(), b"receipt");
