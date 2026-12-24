@@ -1079,6 +1079,21 @@ The compiler has 102 tags, including the headings `h1` to `h6`. Other tags with 
 | `strong`, `em` | Bold and italic text, alone or inside a `text`. | All five |
 | `time` | A date or time, with `datetime` and `format`. | All five |
 
+#### Vertical text on the web
+
+Use `writing-mode="vertical-rl"` on a `text` block to read down each column, starting at the right. Japanese characters stand upright, punctuation takes its vertical form and Latin words and half-width digits run sideways. Inline text follows the block. The controls around it stay horizontal.
+
+```contract
+column:
+  text "「今日は、ABCを読む。」" lang="ja" height=130 writing-mode="vertical-rl"
+  text "「今日は、ABCを読む。」" lang="ja" height=130 writing-mode="vertical-rl" align-self="flex-start"
+  text "Font size"
+```
+
+Each column of text is 130 px tall. The first block stretches to the width of its parent. With `align-self="flex-start"`, the second takes only the width of its columns. Without `height`, the available height can limit the line length. Use `max-height` to set a limit even when the parent grows with its contents.
+
+Switch with `writing-mode=(vertical ? "vertical-rl" : "horizontal-tb")`. The default is `horizontal-tb`. Omit the attribute on native hosts and in terminal entries. Keep Markdown, inline images, `text-overflow`, `line-clamp`, `text-box-trim`, `hyphens="auto"` and `text-wrap="balance"` off the block.
+
 ### Controls
 
 | Tags | Meaning | Hosts |
