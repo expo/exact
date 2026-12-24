@@ -25,6 +25,7 @@ macro_rules! admission {
         lists { $(($list:literal, $list_rule:expr),)* }
         mutation_work { $($mutation:literal,)* }
         native { $($native:literal,)* }
+        localized { $($locale:literal,)* }
         appkit_selection { $($selection:literal,)* }
         field_events { $($field:literal,)* }
     ) => {
@@ -137,6 +138,7 @@ macro_rules! admission {
                 writeln!(out, "({id}, {kind}),").unwrap();
             }
             out.push_str("];\n");
+            writeln!(out, "pub(crate) const LOCALIZED: &[&str] = &{:?};", &[$($locale),*]).unwrap();
             writeln!(out, "pub(crate) const APPKIT_SELECTION: &[&str] = &{:?};", &[$($selection),*]).unwrap();
             unread(&mut out, &[$(StyleId::$unread),*], &[$(StyleId::$none),*]);
             out.push_str("pub(crate) fn uikit_none(node: u8, style: u16) -> bool { match style {\n");
@@ -168,6 +170,10 @@ fn binding_index(out: &mut String, keys: &[String], kind: &str, rows: &[(u16, &s
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_localized)");
+    if env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none() {
+        println!("cargo:rustc-cfg=exact_localized");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
     if env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()

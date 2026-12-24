@@ -478,6 +478,10 @@ admission! {
     }
     native {
     }
+    localized {
+        "header.format",
+        "command.setLocale",
+    }
     appkit_selection {
         "command.setSelectionRange",
         "command.removeAllRanges",
