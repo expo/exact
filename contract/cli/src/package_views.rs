@@ -435,10 +435,67 @@ pub(crate) fn local(
     Ok(exported)
 }
 
+/// Check every component, but link layers only for placements reachable
+/// from the entry or a route. Both arms of a live condition can appear.
+pub(crate) fn map_layers(file: &contract_syntax::File, tag: &str) -> bool {
+    use contract_syntax::Node;
+    let mut views: BTreeMap<_, _> = file
+        .components
+        .iter()
+        .map(|c| (c.name.as_str(), &c.view))
+        .collect();
+    let mut nodes = Vec::new();
+    if let Some(root) = file.components.first() {
+        nodes.extend(&root.view);
+    }
+    if let Some(routes) = &file.routes {
+        for (name, _) in routes.components() {
+            nodes.extend(views.remove(name).into_iter().flatten());
+        }
+    }
+    while let Some(node) = nodes.pop() {
+        match node {
+            Node::Use { name, .. } => {
+                nodes.extend(views.remove(name.as_str()).into_iter().flatten())
+            }
+            Node::When {
+                cond: Expr::Bool(test, _),
+                then,
+                otherwise,
+                ..
+            } => {
+                nodes.extend(if *test { then } else { otherwise });
+                continue;
+            }
+            Node::Element {
+                tag: name,
+                attrs,
+                children,
+                ..
+            } if name == tag => {
+                let live = |n: &Node| match n {
+                    Node::When { cond, .. } => !matches!(cond, Expr::Bool(false, _)),
+                    _ => true,
+                };
+                if children.iter().any(live)
+                    || attrs
+                        .iter()
+                        .any(|a| matches!(a.name.as_str(), "markers" | "polygons" | "polylines"))
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        nodes.extend(node.children());
+    }
+    false
+}
+
 /// A map is one native leaf. Bind its children to the provider's scoped record
 /// names before type checking, so no child owns a layout box or a native view.
 pub(crate) fn map_children(
-    view: &mut PackageView,
+    view: &PackageView,
     nodes: &mut [contract_syntax::Node],
 ) -> Result<(), crate::CompileError> {
     use contract_syntax::Node;
@@ -457,16 +514,8 @@ pub(crate) fn map_children(
                 continue;
             }
         };
-        use exact_module_schema::local::maps;
-        if children.is_empty()
-            && !parent
-                .iter()
-                .any(|a| matches!(a.name.as_str(), "markers" | "polygons" | "polylines"))
-        {
+        if children.is_empty() {
             continue;
-        }
-        if let Some(digest) = view.extension.strip_prefix(maps::CAMERA) {
-            view.extension = format!("{}{digest}", maps::OVERLAYS);
         }
         let mut lists = BTreeMap::<&str, Vec<Expr>>::new();
         for child in std::mem::take(children) {

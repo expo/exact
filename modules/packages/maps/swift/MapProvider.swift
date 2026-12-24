@@ -21,11 +21,10 @@ final class MapInstance: ExactMaps_Map {
   override func update(_ props: Props) throws {
     let center = props.center
     guard (-90...90).contains(center.latitude), (-180...180).contains(center.longitude) else {
-      throw ModuleCallError.invalidArgument(
-        field: "center", detail: "Use degrees within latitude ±90 and longitude ±180.")
+      return try surface.reject("center", "Use degrees within latitude ±90 and longitude ±180.")
     }
     guard props.zoom.isFinite else {
-      throw ModuleCallError.invalidArgument(field: "zoom", detail: "Use a finite zoom.")
+      return try surface.reject("zoom", "Use a finite zoom.")
     }
     surface.owner = self
     try surface.apply(props)
@@ -44,6 +43,13 @@ class MapCamera: ExactNativeView, MKMapViewDelegate {
   private var last: MapRegion?
   private var left: [(region: MapRegion, at: TimeInterval)] = []
   private var pending = false
+
+  func reject(_ field: String, _ detail: String) throws {
+    guard requested != nil else {
+      throw ModuleCallError.invalidArgument(field: field, detail: detail)
+    }
+    try owner?.emitUnavailable(detail)
+  }
 
   func apply(_ props: MapInstance.Props) throws {
     request(props.center, zoom: clampedZoom(props.zoom))

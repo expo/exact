@@ -23,6 +23,11 @@ import MapKit
       events: ExactNativeEvents(emit: { _, text in events.append(text) }, onIntrinsicSize: { _ in })
     )
     defer { map.destroy() }
+    let outside = MapCenter(latitude: 91, longitude: 20)
+    let badPin = MapMarker(id: "flat", coordinate: outside, label: "$249")
+    let initial: Void? = try? map.update(
+      .init(center: phone.center, zoom: 4, polylines: nil, polygons: nil, markers: [badPin]))
+    precondition(initial == nil && events.isEmpty)
     try map.update(
       .init(center: phone.center, zoom: phone.zoom, polylines: nil, polygons: nil, markers: nil))
     precondition(phone.zoom == 0 && phone.bounds == full.bounds)
@@ -100,7 +105,18 @@ import MapKit
     let badge = camera.view(for: price)!
     precondition((camera.renderer(for: line) as? MKPolylineRenderer)?.lineWidth == 6)
     precondition((camera.renderer(for: polygon) as? MKPolygonRenderer)?.fillColor != nil)
+    let renderer = camera.renderer(for: line)!
+    try edit([center, east], z: -1)
+    precondition(camera.overlays[0] === line && camera.overlays[1] === polygon)
+    wait { camera.renderer(for: line) === renderer }
     let panned = move(61)
+    let count = events.count
+    try map.update(
+      .init(center: outside, zoom: 0, polylines: nil, polygons: nil, markers: nil))
+    precondition(events.count == count + 1 && events.last!.contains("unavailable"))
+    precondition(
+      camera.centerCoordinate.longitude == panned.center.longitude && camera.overlays[0] === line)
+
     try edit([center, north, east], z: -1)
     precondition(
       camera.overlays[1] === polygon && (camera.overlays[0] as? MKPolyline)?.pointCount == 3)

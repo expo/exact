@@ -17,7 +17,6 @@ private struct Path: Equatable {
   let stroke: String
   let fill: String?
   let width: Double
-  let z: Double
 
   func renderer() -> MKOverlayPathRenderer? {
     func color(_ hex: String) -> Paint? {
@@ -72,32 +71,36 @@ final class MapSurface: MapCamera {
 
   override func apply(_ props: MapInstance.Props) throws {
     let areas = (props.polygons ?? []).map {
-      Path(
-        id: $0.id, coordinates: $0.coordinates, stroke: $0.color, fill: $0.fillColor,
-        width: $0.width, z: $0.zIndex)
+      (
+        $0.zIndex,
+        Path(
+          id: $0.id, coordinates: $0.coordinates, stroke: $0.color, fill: $0.fillColor,
+          width: $0.width)
+      )
     }
     let lines = (props.polylines ?? []).map {
-      Path(
-        id: $0.id, coordinates: $0.coordinates, stroke: $0.color, fill: nil,
-        width: $0.width, z: $0.zIndex)
+      (
+        $0.zIndex,
+        Path(
+          id: $0.id, coordinates: $0.coordinates, stroke: $0.color, fill: nil,
+          width: $0.width)
+      )
     }
-    let ordered = (areas + lines).sorted { $0.z < $1.z }
+    let ordered = (areas + lines).sorted { $0.0 < $1.0 }.map(\.1)
     var next: [String: (Path, MKOverlayPathRenderer)] = [:]
     var markers: [String: Pin] = [:]
     for item in ordered {
       guard !item.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
         next[item.key] == nil
       else {
-        try owner?.emitUnavailable("Use unique, nonempty overlay IDs.")
-        return
+        return try reject("id", "Use unique, nonempty overlay IDs.")
       }
       if let old = paths[item.key], old.0 == item {
         next[item.key] = old
       } else if let renderer = item.renderer() {
         next[item.key] = (item, renderer)
       } else {
-        try owner?.emitUnavailable("Check \(item.id) coordinates, hex colors and positive width.")
-        return
+        return try reject(item.id, "Check \(item.id) coordinates, hex colors and positive width.")
       }
     }
     for item in props.markers ?? [] {
@@ -105,8 +108,7 @@ final class MapSurface: MapCamera {
         markers[item.id] == nil,
         CLLocationCoordinate2DIsValid(item.coordinate.point)
       else {
-        try owner?.emitUnavailable("Give each marker a unique ID and valid coordinates.")
-        return
+        return try reject("markers", "Give each marker a unique ID and valid coordinates.")
       }
       markers[item.id] = pins[item.id] ?? Pin(item)
     }

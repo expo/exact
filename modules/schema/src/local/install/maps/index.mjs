@@ -12,7 +12,7 @@ function same(a, b) {
   return a?.[0] === b[0] && a[1] === b[1];
 }
 
-/*layers{*/
+/*layers*/
 function keyed(items) {
   const result = new Map();
   for (const item of items) {
@@ -52,14 +52,14 @@ function overlay(item) {
   return { id, layers, points, data: { type: 'Feature', properties: {}, geometry } };
 }
 
-/*}else{*//*}layers*/
+/*layers*/
 class MapView {
   constructor({ element, props, events, implementation }) {
     this.style = props.styleUrl === undefined && implementation?.styleUrl;
     this.events = events;
-    /*layers{*/
+    /*layers*/
     this.markers = new Map();
-    /*}else{*//*}layers*/
+    /*layers*/
     this.host = element.ownerDocument.createElement('div');
     this.host.style.height = '100%';
     element.append(this.host);
@@ -71,10 +71,14 @@ class MapView {
     root.append(style, container);
     try {
       this.map = new maplibre.Map({ container, ...(this.style && { minZoom: 0, maxZoom: 22 }) });
+      this.moves = [];
       if (this.style) this.map.on('moveend', () => {
         const { lng, lat } = this.map.getCenter().wrap();
         const zoom = this.map.getZoom();
-        this.settled = { center: [lng, lat], zoom };
+        const now = performance.now();
+        this.moves = this.moves.filter(move => now - move.at < 1000);
+        this.settled = { center: [lng, lat], zoom, at: now };
+        this.moves.push(this.settled);
         const bounds = this.map.getBounds();
         const west = bounds.getWest(), east = bounds.getEast();
         const wrap = x => x - 360 * Math.floor((x + 180) / 360);
@@ -108,12 +112,12 @@ class MapView {
       if (!styleUrl.trim()) throw Error('Set styleUrl to a MapLibre style URL');
       if (zoomLevel < -2 || zoomLevel > 22) throw Error('Set zoomLevel between -2 and 22');
       next = position(center);
-      /*layers{*/
+      /*layers*/
       const { polygons = [], polylines = [], markers = [] } = props;
       pins = keyed(markers.map(item => ({ ...item, point: position(item.coordinate) })));
       const ordered = [...polygons, ...polylines].sort((a, b) => a.zIndex - b.zIndex);
       overlays = keyed(ordered.map(overlay));
-      /*}else{*//*}layers*/
+      /*layers*/
     } catch (error) {
       // Throwing retires the view. Only the first mount has no valid map to keep.
       if (!this.styleUrl) throw error;
@@ -124,24 +128,31 @@ class MapView {
       this.map.setStyle(styleUrl, { diff: false });
       this.styleUrl = styleUrl;
       this.styleState = 'loading';
-      /*layers{*/
+      /*layers*/
       this.drawn = new Map();
-      /*}else{*//*}layers*/
+      /*layers*/
     }
     const camera = {};
-    if (!same(this.center, next) && !same(this.settled?.center, next)) camera.center = next;
-    if (this.zoom !== zoomLevel && this.settled?.zoom !== zoomLevel) camera.zoom = zoomLevel;
+    // State can echo one move after the next has settled. Consume each echo
+    // once so an explicit recenter can still return to a previous position.
+    const echo = this.moves.findIndex(move => same(move.center, next) && move.zoom === zoomLevel
+      && performance.now() - move.at < 1000);
+    if (echo >= 0) this.moves.splice(0, echo + 1);
+    else {
+      if (!same(this.center, next) && !same(this.settled?.center, next)) camera.center = next;
+      if (this.zoom !== zoomLevel && this.settled?.zoom !== zoomLevel) camera.zoom = zoomLevel;
+    }
     if (Object.keys(camera).length) this.map.jumpTo(camera);
     this.center = next;
     this.zoom = zoomLevel;
-    /*layers{*/
+    /*layers*/
     this.overlays = overlays;
     if (this.styleState === 'ready') this.draw();
     this.setMarkers(pins);
-    /*}else{*//*}layers*/
+    /*layers*/
   }
 
-  /*layers{*/
+  /*layers*/
   setMarkers(pins) {
     for (const [id, pin] of this.markers) {
       if (!pins.has(id)) {
@@ -201,11 +212,11 @@ class MapView {
     this.drawn = this.overlays;
   }
 
-  /*}else{*//*}layers*/
+  /*layers*/
   destroy() {
-    /*layers{*/
+    /*layers*/
     this.setMarkers(new Map());
-    /*}else{*//*}layers*/
+    /*layers*/
     this.map?.remove();
     this.host.remove();
   }

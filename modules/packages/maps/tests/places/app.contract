@@ -14,6 +14,8 @@ component App:
     selected = id
   action filter:
     filtered = !filtered
+  action invalid:
+    center = MapCenter(latitude=91, longitude=0)
   action recenter:
     center = MapCenter(latitude=37.78, longitude=-122.42)
     zoom = 12
@@ -45,5 +47,6 @@ component App:
       text status
       text selected
       button (filtered ? "Filtered" : "Filter") press=filter
+      button "Invalid center" press=invalid
       button "Recenter" press=recenter
       button "Cross" press=cross

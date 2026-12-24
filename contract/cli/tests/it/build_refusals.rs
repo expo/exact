@@ -623,6 +623,20 @@ component App:
     assert_eq!(full.surface.entries.first().unwrap().provider, "mapkit");
     assert!(camera.check(&full).is_err());
     full.check(&camera).unwrap();
+    let bare_web = inspect(&plan, Target::Web);
+    let preview = layers.replace("component App:", "component Preview:");
+    let with_preview = |body| {
+        app.write("app.contract", &format!("{source}{body}\n{preview}"));
+        diagnostics(&build("web"), 0);
+        exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap()
+    };
+    let unused = with_preview("      if false:\n        Preview()\n");
+    assert_eq!(inspect(&unused, Target::Ios), camera);
+    assert_eq!(inspect(&unused, Target::Web), bare_web);
+    assert_ne!(bare_web.surface, web.surface);
+    assert_ne!(bare_web.implementations, web.implementations);
+    let used = with_preview("      Preview()\n");
+    assert_eq!(inspect(&used, Target::Web), web);
     plan.views[0].extension = plan.views[0].tag;
     let stale = contract::check_plan_target(&plan, "ios", None, &file).unwrap_err();
     assert_eq!(stale[0].id, "contract-use-standard-unavailable");

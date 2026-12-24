@@ -34,8 +34,7 @@ pub(super) fn bundle(
     let file = if standard_map {
         // Resolve the SDK inside the app without writing a provider into its source tree.
         let input = dir.path().join("maps.mjs");
-        fs::write(&input, select_template(local::maps::WEB, "layers", layers))
-            .map_err(|e| e.to_string())?;
+        fs::write(&input, local::maps::web(layers)).map_err(|e| e.to_string())?;
         command.stdin(fs::File::open(input).map_err(|e| e.to_string())?);
         format!("{} (run npm install maplibre-gl in the app)", local::MAPS)
     } else {

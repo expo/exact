@@ -16,6 +16,9 @@ final class Observe: XCTestCase {
     app.buttons["Filtered"].tap()
     XCTAssertTrue(app.buttons["Filter"].waitForExistence(timeout: 10))
     XCTAssertTrue(app.staticTexts["Panned"].exists)
+    app.buttons["Invalid center"].tap()
+    let refusal = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'latitude'"))
+    XCTAssertTrue(refusal.firstMatch.waitForExistence(timeout: 10))
     let price = app.descendants(matching: .any)["$249"]
     XCTAssertTrue(price.waitForExistence(timeout: 10))
     price.tap()

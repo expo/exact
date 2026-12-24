@@ -1,7 +1,14 @@
 use crate::*;
 
 pub const PACKAGE_ID: &str = "@exact/maps";
-pub const WEB: &str = include_str!("../../../schema/src/local/install/maps/index.mjs");
+pub fn web(layers: bool) -> String {
+    // The installed view uses every block. Camera builds skip each marked pair.
+    include_str!("../../../schema/src/local/install/maps/index.mjs")
+        .split("/*layers*/")
+        .step_by(if layers { 1 } else { 2 })
+        .collect()
+}
+
 pub const CAMERA: &str = "local/@exact/maps:camera:";
 pub const OVERLAYS: &str = "local/@exact/maps:layers:";
 

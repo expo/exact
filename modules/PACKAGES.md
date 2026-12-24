@@ -373,8 +373,9 @@ Use two distinct points for a line and three for a polygon. The map closes
 the polygon. Use positive widths in logical pixels and `#rrggbb` or
 `#rrggbbaa` colors. Higher `zIndex` draws later. Ties follow list order,
 polygons first. Markers sit above both and send their ID to `markerpress`.
-An invalid edit sends a message to `unavailable` and leaves the last valid
-map in place.
+Invalid data on first use prevents the map from opening. Once the map is
+open, an invalid center or child sends a message to `unavailable` and
+leaves the last valid map in place.
 
 ### `@exact/media`
 

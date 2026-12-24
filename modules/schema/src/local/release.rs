@@ -241,7 +241,7 @@ pub(super) fn release_for(
     artifact: &str,
     packages: &[&str],
 ) -> Result<Release, String> {
-    selected_release(app, target, artifact, packages, vec![])
+    selected_release(app, target, artifact, packages, vec![], false)
 }
 
 type LinkedCalls = Vec<(ModuleSchema, BTreeMap<String, String>)>;
@@ -252,6 +252,7 @@ fn selected_release(
     artifact: &str,
     packages: &[&str],
     providers: LinkedCalls,
+    layers: bool,
 ) -> Result<Release, String> {
     let app = app.canonicalize().map_err(|e| e.to_string())?;
     let mut schemas = Vec::new();
@@ -278,8 +279,9 @@ fn selected_release(
     let mut speech = None;
     for id in packages {
         if *id == MAPS_PROVIDER {
-            let schema = maps::schema();
-            let source = if target == Target::Web {
+            // Apple updates can drop the separately recorded overlay implementation.
+            let schema = maps::projected(target != Target::Web || layers);
+            let digest = if target == Target::Web {
                 let url = manifest["config"][MAPS]["styleUrl"]
                     .as_str()
                     .unwrap_or_default();
@@ -287,11 +289,11 @@ fn selected_release(
                     MAPS.into(),
                     BTreeMap::from([("styleUrl".into(), url.into())]),
                 );
-                maps::WEB.as_bytes()
+                crate::digest::sha256_hex(maps::web(layers).as_bytes())
             } else {
-                maps::SWIFT
+                crate::digest::sha256_hex(maps::SWIFT)
             };
-            implementations.insert(MAPS.into(), crate::digest::sha256_hex(source));
+            implementations.insert(MAPS.into(), digest);
             slices.push((MAPS.into(), schema.slices[0].name.clone()));
             schemas.push(schema);
             continue;
@@ -452,7 +454,7 @@ pub fn check_ios_calls(app: &Path, plan: &exact_plan::Plan) -> Result<(), String
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
-    selected_release(app, Target::Ios, "calls", &packages, vec![]).map(drop)
+    selected_release(app, Target::Ios, "calls", &packages, vec![], false).map(drop)
 }
 
 fn inspect_selected(
@@ -473,8 +475,9 @@ fn inspect_selected(
     if target == Target::Ios {
         ios_background_audio(&manifest, packages.iter().copied(), plays_media(plan))?;
     }
-    let mut release = selected_release(app, target, id, &packages, providers)?;
-    if target.is_apple() && maps::has_layers(plan) {
+    let layers = maps::has_layers(plan);
+    let mut release = selected_release(app, target, id, &packages, providers, layers)?;
+    if target.is_apple() && layers {
         release.implementations.insert(
             format!("{MAPS}/layers"),
             crate::digest::sha256_hex(maps::LAYERS),
