@@ -19,6 +19,23 @@ func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -
   var views: [UInt32: UIView] = [:]
 }
 
+/// Hold seek completions while the player still reports its old time.
+private final class DelayedPlayer: AVQueuePlayer {
+  var completions: [@Sendable (Bool) -> Void] = []
+  var rewound = false
+
+  override func seek(
+    to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime,
+    completionHandler: @escaping @Sendable (Bool) -> Void
+  ) {
+    completions.append(completionHandler)
+  }
+
+  override func seek(to time: CMTime) {
+    rewound = time == .zero
+  }
+}
+
 extension SceneVideoView {
   private func waitFor(_ message: String, _ ready: () -> Bool) {
     let deadline = Date(timeIntervalSinceNow: 10)
@@ -30,13 +47,42 @@ extension SceneVideoView {
     }
   }
 
-  private func checkStopped() {
+  private func drain() {
     var drained = false
     DispatchQueue.main.async { drained = true }
     waitFor("main queue did not drain") { drained }
+  }
+
+  private func checkStopped() {
+    drain()
     precondition(
       foregroundObserver == nil && currentItemObserver == nil && presentationSizeObserver == nil
         && statusObserver == nil, "outgoing video still observes changes")
+  }
+
+  fileprivate func checkRepeatedSeek(_ url: URL) {
+    let item = AVPlayerItem(url: url)
+    let queue = DelayedPlayer(items: [item])
+    player = queue
+    defer { resetRecycledVideo() }
+    waitFor("missing clip for repeated seek") { item.status == .readyToPlay }
+    item.seek(
+      to: item.duration, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
+    waitFor("no seek to the end") { isAtEnd() }
+    func show(_ flags: UInt32, _ position: Float) {
+      configure(source: "", flags: flags | 4, fit: 0, label: "", position: position)
+    }
+    show(1, 2)
+    show(1, -1)
+    show(1, 2)
+    precondition(queue.completions.count == 2)
+    queue.completions[0](false)
+    drain()
+    show(0, 2)
+    precondition(!queue.rewound, "Play lost the second seek to the same time")
+    queue.completions[1](true)
+    drain()
+    precondition(resumeAt == nil, "the completed seek still holds the playhead")
   }
 
   fileprivate func checkPlayback(_ url: URL) {
@@ -106,16 +152,6 @@ extension SceneVideoView {
     precondition(player.rate == 1, "the foreground did not resume playback")
     author(4, 1, 1, 7.9)
     waitFor("the video did not end again") { player.rate == 0 }
-    // Play arrives during a slow seek from the end. The player still reports the end.
-    author(1 | 4, 1, 1, 8)
-    waitFor("no seek to the end") { isAtEnd() && resumeAt == nil }
-    requested = CMTime(seconds: 2, preferredTimescale: 600)
-    (position, resumeAt) = (2, requested)
-    author(4, 1, 1, 2)
-    let later = Date(timeIntervalSinceNow: 0.2)
-    waitFor("the main loop did not run again") { Date() > later }
-    precondition(isAtEnd(), "Play lost the seek before it")
-    resumeAt = nil
     // From the end, the app goes back a little. The system transport plays to the end again
     // before the next update.
     author(1 | 4, 1, 1, 8)
@@ -247,6 +283,7 @@ struct VideoRetirement {
       }
       view.checkKeptFile(clip)
       retired = view
+      view.checkRepeatedSeek(clip)
       view.checkPlayback(clip)
       return view.checkRetirement(clip)
     }

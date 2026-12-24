@@ -34,6 +34,7 @@ final class SceneVideoView: UIView {
   /// The playhead that the player has yet to reach. A looper fills its queue later, and a ready
   /// player reports the old time until its seek finishes.
   private var resumeAt: CMTime?
+  private var seekID: UInt64 = 0
   private var fit: UInt32 = 0
   private var hasCornerClip = false
   private var audioSessionActivated = false
@@ -377,6 +378,7 @@ final class SceneVideoView: UIView {
   }
 
   private func seek(_ player: AVQueuePlayer, to time: CMTime) {
+    seekID &+= 1
     resumeAt = time
     guard let item = player.currentItem else { return }
     guard item.status == .readyToPlay else {
@@ -386,10 +388,10 @@ final class SceneVideoView: UIView {
       return
     }
     player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) {
-      [weak self, weak player] _ in
+      [weak self, seekID] _ in
       DispatchQueue.main.async {
-        // A newer seek ends this one early.
-        guard let self, self.player === player, self.resumeAt == time else { return }
+        // Clearing currentTime lets the app ask for the same time again.
+        guard let self, self.seekID == seekID else { return }
         self.resumeAt = nil
       }
     }
