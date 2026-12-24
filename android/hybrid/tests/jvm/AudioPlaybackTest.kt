@@ -247,6 +247,17 @@ internal object AudioPlaybackTest {
         room.send(Row(1, PAUSED))
         room.send(Row(1))
         song.told("start", "Play after a refused focus")
+
+        // The same for the system's Play, which a call refuses while the app is off screen.
+        room.connect()
+        room.onStop()
+        room.press("Pause")
+        room.manager.granted = false
+        room.press("Play")
+        room.manager.granted = true
+        song.told("pause", "a refused system Play")
+        room.onStart()
+        song.told("", "return after a refused system Play")
         room.onDestroy()
     }
 

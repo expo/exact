@@ -65,7 +65,8 @@ internal open class StoryHost {
                 private fun press(play: Boolean) {
                     if (session !== media) return
                     transport(play)
-                    system?.invoke(play)
+                    // Play ends the session if Android refuses the focus, as it does during a call.
+                    if (!play || session === media) system?.invoke(play)
                 }
             })
             if (pauses) pauseOwner = { transport(false) }
