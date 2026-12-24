@@ -115,9 +115,13 @@ import WebKit
     precondition(floating.window is NSPanel && !press("w"))
     let partial = Receipt()
     let request = URLRequest(url: URL(string: base + "/partial")!)
-    let transfer = await floating.startDownload(using: request)
-    transfer.delegate = partial
-    try await wait("first download bytes") { transfer.progress.completedUnitCount > 0 }
+    var started: WKDownload?
+    floating.startDownload(using: request) { download in
+      download.delegate = partial
+      started = download
+    }
+    try await wait("first download bytes") { (started?.progress.completedUnitCount ?? 0) > 0 }
+    let transfer = started!
     precondition(!partial.finished)
     acceptTransfer(transfer)
     let files = transfer.delegate!
