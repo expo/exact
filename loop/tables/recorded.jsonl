@@ -1637,3 +1637,4 @@
 {"command":"cargo test -p exact-static-web --lib -- regressions_tests:: expr_tests::math:: expr_tests::helper_tests::","seconds":2.843,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"prepare: bun install --frozen-lockfile\ncheck: bun test web/tests/typed-fields-browser.test.mjs web/tests/disabled-buttons-browser.test.mjs","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-apple-tool --lib -- build::account_origin::tests::associated_domains build::catalogue::tests:: live_video_reads_fragmented_jpegs","seconds":2.195,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-apple-tool --lib -- build::account_origin::tests::associated_domains build::catalogue::tests:: build::swift_link::tests::macos_release_passes live_video_reads_fragmented_jpegs","seconds":2.195,"build_seconds":0.0,"evidence":"apportioned"}
