@@ -678,6 +678,12 @@ impl Display {
                 self.dirty = true;
                 return Ok(());
             }
+            #[cfg(feature = "notifications")]
+            Action::Reminder(url) => {
+                use exact_engine_api::Engine;
+                engine.open(&url).map_err(|e| format!("{e:?}"))?;
+                return Ok(());
+            }
             Action::Back(_) => {
                 let core = engine.engine();
                 let modal = self.companion.open_modals.last();

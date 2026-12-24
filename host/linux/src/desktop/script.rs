@@ -121,9 +121,10 @@ impl<C> CollectionCalls<C> {
             }
         }
         #[cfg(feature = "notifications")]
-        if let Destination::Linked(services) = &mut self.worker {
-            use crate::Calls;
-            services.flush_reminders();
+        match &mut self.worker {
+            Destination::Linked(services) => crate::Calls::flush_reminders(&mut **services),
+            #[cfg(feature = "script")]
+            Destination::Script(_) => {}
         }
     }
 

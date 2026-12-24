@@ -240,7 +240,7 @@ export const heading: TypeScriptSources["heading"] = preview;"#,
             .replace(
                 "  action add:",
                 r#"  action remind:
-    post(id="one", title=summary)
+    post(id="one", title=summary, tapUrl="/")
   action add:"#,
             )
             .replace(
@@ -254,6 +254,8 @@ export const heading: TypeScriptSources["heading"] = preview;"#,
         .unwrap();
         let (linked, plan, _) = build().unwrap();
         assert_eq!(linked.provider(&plan), super::api::Provider::Providers);
+        assert!(super::debian_dependencies(&linked, &plan, false)
+            .contains("xdg-desktop-portal (>= 1.20)"));
         let bytes = super::api::encode(&linked, &plan).unwrap();
         use sha2::{Digest, Sha256};
         let decode = super::api::providers::decode;
@@ -267,4 +269,43 @@ export const heading: TypeScriptSources["heading"] = preview;"#,
     )
     .unwrap();
     assert!(build().err().unwrap().contains("app.ts"));
+}
+
+#[test]
+fn seeded_collection_reminder_can_handle_external_navigation() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("app.json"),r#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#).unwrap();
+    let source = r#"use scheduleLocal as post from "@exact/notifications"
+routes nav:
+  home "/":
+    note "/notes/:id"
+type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+component Notes:
+  action remind:
+    post(id="one", title="Review", tapUrl=path("note", "42"))
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=`${top(nav).id}` navigate=follow:
+      button "Remind" press=remind
+      list virtualized=true height=200 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.title
+"#;
+    let entry = root.join("app.contract");
+    fs::write(&entry, source).unwrap();
+    let (app, plan, _) = super::compile(root, false, None).unwrap();
+    assert_eq!(app.provider(&plan), super::api::Provider::Providers);
+    fs::write(
+        &entry,
+        source.replace(", tapUrl=path(\"note\", \"42\")", ""),
+    )
+    .unwrap();
+    let reason = super::compile(root, false, None).err().unwrap();
+    assert!(reason.contains("Navigate"), "{reason}");
 }

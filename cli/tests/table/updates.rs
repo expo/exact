@@ -513,3 +513,32 @@ component App:
         assert!(linked::open(&bytes, "test.app", &wrong).is_err());
     }
 }
+
+#[test]
+fn seeded_linux_reminder_destination_needs_a_host_that_delivers_it() {
+    let source = br#"use scheduleLocal as post from "@exact/notifications"
+component Notes:
+  action remind:
+    post(id="one", title="Review", tapUrl="/")
+  view:
+    button "Remind" press=remind
+"#;
+    let manifest = json!({
+        "app":{"id":"org.example.notes","name":"Notes"},
+        "packages":["@exact/notifications"], "grants":["notifications.deliver"],
+        "permissions":{"android.permission.POST_NOTIFICATIONS":"Show reminders"}
+    })
+    .to_string();
+    for host in ["ios", "macos", "android", "web"] {
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[("app.contract", source), ("app.json", manifest.as_bytes())],
+        );
+        assert_ne!(out.exit_code, 0, "{host}");
+        assert!(
+            out.findings.iter().any(|e| e.message.contains("tapUrl")),
+            "{host} {:?}",
+            out.findings
+        );
+    }
+}

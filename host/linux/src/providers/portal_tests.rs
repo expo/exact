@@ -34,6 +34,7 @@ fn seeded_linux_portal_replaces_and_withdraws_only_its_session() {
             .arg(std::env::current_exe().unwrap())
             .args(["--exact", std::thread::current().name().unwrap()])
             .env("EXACT_PRIVATE_REMINDER_BUS", "1")
+            .env("XDG_RUNTIME_DIR", dir.path())
             .status()
             .unwrap();
         assert!(status.success());
@@ -88,6 +89,17 @@ fn queue(
     title: &str,
     body: Option<&str>,
 ) -> impl FnOnce() -> Result<(), String> {
+    submit(services, key, id, title, body, None)
+}
+
+fn submit(
+    services: &mut Services,
+    key: u64,
+    id: &str,
+    title: &str,
+    body: Option<&str>,
+    url: Option<&str>,
+) -> impl FnOnce() -> Result<(), String> {
     let mail = Arc::new(Mailbox::default());
     let (wake, ready) = mpsc::channel();
     mail.wake_with(Box::new(move || wake.send(()).unwrap()));
@@ -96,6 +108,7 @@ fn queue(
         body.map_or(Value::Option(None), |text| Value::some(Value::str(text))),
         Value::str(id),
         Value::Option(None),
+        url.map_or(Value::Option(None), |text| Value::some(Value::str(text))),
         Value::str(title),
     ]);
     services.call(&source, &[args], Answer::to(key, mail.clone()));
@@ -123,7 +136,12 @@ fn exercise(bus: gio::DBusConnection, calls: mpsc::Receiver<(String, Variant)>) 
         &entry,
         format!(
             r#"use scheduleLocal as post from "{package}"
+routes nav:
+  home "/":
+    note "/notes/:id"
 component App:
+  action route:
+    post(id="one", title="Review", tapUrl=path("note", "42"))
   action remind:
     post(id="one", title="Stale")
     post(id="one", title="First")
@@ -132,6 +150,7 @@ component App:
   view:
     column:
       button "Remind" press=remind testId="post"
+      button "Open" press=route testId="route"
       button "Replace" press=replace testId="replace"
 "#
         ),
@@ -163,7 +182,7 @@ component App:
             capabilities: capabilities.clone(),
             ..Default::default()
         };
-        Services::start(&plan, vec![package], grants, None).unwrap()
+        Services::start(&plan, vec![package], grants, Some(root)).unwrap()
     };
     let failure = || {
         Package::with_reminders(&bytes, |package| {
@@ -223,6 +242,41 @@ component App:
     };
     let removed = || next("RemoveNotification").get::<(String,)>().unwrap().0;
     Package::with_reminders(&bytes, |_| Ok(())).unwrap();
+    Package::with_reminders(&bytes, |package| {
+        let mut session = services(package);
+        let mut routed = |key| {
+            let result = submit(&mut session, key, "one", "Review", None, Some("/notes/42"));
+            session.flush_reminders();
+            result().unwrap();
+            let (posted, fields) = next("AddNotification")
+                .get::<(String, BTreeMap<String, Variant>)>()
+                .unwrap();
+            assert_eq!(fields["default-action"].str(), Some("open-reminder"));
+            (
+                posted,
+                fields["default-action-target"].str().unwrap().to_owned(),
+            )
+        };
+        let (original, old) = routed(1);
+        let (id, token) = routed(2);
+        assert_eq!(original, id);
+        let take = |token: &str, session: &str| notifications::consume(root, token, Some(session));
+        assert_eq!(take(&old, &id), None);
+        assert_eq!(take(&token, "other"), None);
+        assert_eq!(take(&token, &id).as_deref(), Some("/notes/42"));
+        assert_eq!(take(&token, &id), None);
+        assert_eq!(take("../other", &id), None);
+        for bad in ["https://example.org", "//example.org", "/missing"] {
+            let args = Fields::from([("id".into(), "one".into()), ("tapUrl".into(), bad.into())]);
+            assert!(
+                notifications::validate(&args, Some(&plan)).is_err(),
+                "{bad}"
+            );
+        }
+        Ok(())
+    })
+    .unwrap();
+    removed();
     let mut first = String::new();
     Package::with_reminders(&bytes, |package| {
         let (_host, id) = post(package);

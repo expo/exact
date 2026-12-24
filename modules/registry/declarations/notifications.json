@@ -36,6 +36,14 @@
             "kind": "bool"
           }
         },
+        "tapUrl": {
+          "optional": true,
+          "type": "option<string>",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 2048
+          }
+        },
         "title": {
           "optional": false,
           "type": "string",

@@ -522,8 +522,15 @@ Use an id with at least one non-whitespace character. The id, title and
 body must be free of null characters. Reuse the exact id to replace a
 reminder. If an action posts the same id several times, only the last
 valid post goes to the portal. Each session can post up to 128 distinct
-ids and requests their removal on exit. Linux does not deliver clicks or
-support push registration.
+ids. Linux does not support push registration.
+
+On Linux, pass `tapUrl=path("note", note.id)` to open a declared route
+when the user clicks the reminder. A running app presents its window
+and handles the path as an external navigation. Install the Debian
+package for launch after exit. Its desktop entry and D-Bus service
+open the app directly at the path. This requires xdg-desktop-portal
+1.20 or later. Each click target works once. On exit, the app withdraws
+reminders without a destination and all reminders from uninstalled builds.
 
 In `exact test`, put `prefer permission.notifications granted` or
 `prefer permission.notifications denied` before the step that calls

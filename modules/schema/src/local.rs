@@ -680,6 +680,14 @@ pub fn vapid_encoding(key: &str) -> bool {
 }
 
 pub const NOTIFICATIONS: &str = "@exact/notifications";
+pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
+    plan.modules.iter().any(|m| {
+        provider_interface(plan.str(m.package)) == NOTIFICATIONS
+            && serde_json::from_str::<serde_json::Value>(plan.str(m.substitute))
+                .is_ok_and(|v| v["declared"]["tapUrl"][0] == true)
+    })
+}
+
 const SCHEDULE: &str = "scheduleLocal";
 const SUBSCRIBE: &str = "subscribePush";
 const UNSUBSCRIBE: &str = "unsubscribePush";

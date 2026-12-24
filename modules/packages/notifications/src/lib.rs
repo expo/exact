@@ -549,6 +549,12 @@ pub fn schema() -> ModuleSchema {
                         doc: "Text below the title.".into(),
                     },
                     FieldDecl {
+                        name: "tapUrl".into(),
+                        ty: TypeRef::String { max_bytes: Some(2048) },
+                        optional: true,
+                        doc: "Local application path opened by a Linux reminder.".into(),
+                    },
+                    FieldDecl {
                         name: "requestPermission".into(),
                         ty: TypeRef::Bool,
                         optional: true,

@@ -237,6 +237,24 @@ component App:
 }
 
 #[test]
+fn routed_reminders_require_a_host_that_delivers_clicks() {
+    let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
+    let source = r#"use scheduleLocal as post from "@exact/notifications"
+component App:
+  action remind(url: string):
+    post(id="one", title="Review", tapUrl=url)
+  view:
+    button "Remind" press=remind("/notes/1")
+"#;
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    contract::check_plan_target(&plan, "linux", Some(&map), path).unwrap();
+    for host in ["ios", "macos", "android", "web"] {
+        let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
+        assert!(errors[0].message.contains("tapUrl"), "{errors:?}");
+    }
+}
+
+#[test]
 fn the_scene_runner_needs_a_presenter_for_computed_outlines() {
     let plan = contract::compile(
         r#"component App:

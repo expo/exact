@@ -92,6 +92,8 @@ pub(super) fn presentation(envelope: &CollectionPlan) -> Result<(), String> {
         for event in node.handlers.iter().map(|i| p.handler(i).event) {
             match event {
                 Press | Input | Change | Scroll | Focusin | Focusout => {}
+                #[cfg(feature = "providers")]
+                Navigate if exact_module_schema::local::routed_reminders(p) => {}
                 Hover if cfg!(feature = "commands") => {}
                 Cancel | Close if cfg!(feature = "commands") && tag("dialog") => {}
                 Focus | Blur if field => {}

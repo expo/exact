@@ -32,6 +32,8 @@ pub mod editor;
 mod facts;
 #[cfg(feature = "commands")]
 mod forms;
+#[cfg(feature = "notifications")]
+mod reminders;
 #[cfg(feature = "facts")]
 pub use facts::run_facts;
 mod gesture;
@@ -691,6 +693,23 @@ pub fn run_providers(
         return Ok(());
     }
     #[cfg(feature = "notifications")]
+    let (receiver, entry) = {
+        let mut entry = entry;
+        let service = std::env::args_os().nth(1).is_some_and(|s| s == "--dbus");
+        let receiver = if exact_module_schema::local::routed_reminders(&plan) {
+            let Some(receiver) = reminders::Receiver::register(&app, &plan, &mut entry, service)?
+            else {
+                return Ok(());
+            };
+            Some(receiver)
+        } else if service {
+            return Err("D-Bus activation requires a reminder with tapUrl.".into());
+        } else {
+            None
+        };
+        (receiver, entry)
+    };
+    #[cfg(all(feature = "notifications", any(feature = "origin", feature = "script")))]
     if let Some(api::Payload::Providers(data)) = &app.payload {
         #[cfg(feature = "script")]
         if let Some(code) = &data.module {
@@ -701,6 +720,7 @@ pub fn run_providers(
             let mut options = Options::collection(true, &plan, dev);
             options.entry = entry;
             options.editors = editors;
+            options.reminders = receiver;
             return window(app.name.clone(), options, move |font, channels| {
                 origin::run(
                     data_dir(&app)?,
@@ -717,6 +737,8 @@ pub fn run_providers(
     }
     use api::providers::Transport;
     let options = Options {
+        #[cfg(feature = "notifications")]
+        reminders: receiver,
         views,
         editors,
         entry,
@@ -797,6 +819,8 @@ fn show<const MOTION: bool, H: Http + 'static>(
 
 #[derive(Default)]
 struct Options {
+    #[cfg(feature = "notifications")]
+    reminders: Option<reminders::Receiver>,
     #[cfg(feature = "wayland-desktop")]
     first: Option<direct::First>,
     #[cfg(feature = "wayland-desktop")]
@@ -1217,6 +1241,8 @@ async fn session(
     });
     #[cfg(feature = "origin")]
     let mut dismissed = None;
+    #[cfg(feature = "notifications")]
+    let (mut reminders, mut listener) = (options.reminders, None);
     let mut result = loop {
         let next = select(closed.next(), frames.next());
         #[cfg(feature = "providers")]
@@ -1245,6 +1271,10 @@ async fn session(
         }
         // The worker needs its viewport before it can accept preference changes.
         if matches!(&event, Either::Right((Some(Ok(_)), _))) {
+            #[cfg(feature = "notifications")]
+            if let Some(receiver) = reminders.take() {
+                listener = Some(receiver.listen(&window, state.input.clone()));
+            }
             observer.get_or_init(|| appearance::Watch::start(&window, &state.input, system));
         }
         match event {
@@ -1281,6 +1311,10 @@ async fn session(
             Either::Right((None, _)) => break Err("desktop worker closed".to_string()),
         }
     };
+    #[cfg(feature = "notifications")]
+    if let Some(task) = listener {
+        task.abort();
+    }
     if let Some(parent) = parent {
         parent.destroy();
     }

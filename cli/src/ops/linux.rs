@@ -374,7 +374,15 @@ fn stamp(
         }
     }
     let package = release
-        .map(|(version, depends)| debian(dir.path(), app, version, depends))
+        .map(|(version, depends)| {
+            debian(
+                dir.path(),
+                app,
+                version,
+                depends,
+                exact_module_schema::local::routed_reminders(plan),
+            )
+        })
         .transpose()
         .map_err(|e| format!("Debian package: {e}"))?;
     Ok(Product {
@@ -387,7 +395,9 @@ fn stamp(
 fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) -> String {
     use exact_plan::{BindingKind, Opcode, StrId};
     let mut packages = vec!["libgtk-4-1 (>= 4.14)", "libc6 (>= 2.39)"];
-    if camera || api::providers::reminders(plan) {
+    if exact_module_schema::local::routed_reminders(plan) {
+        packages.push("xdg-desktop-portal (>= 1.20)");
+    } else if camera || api::providers::reminders(plan) {
         packages.push("xdg-desktop-portal");
     }
     if camera {
@@ -431,6 +441,7 @@ fn debian(
     app: &api::App,
     version: &str,
     dependencies: &str,
+    routed: bool,
 ) -> std::io::Result<PathBuf> {
     let temp = tempfile::tempdir_in(dir)?;
     let root = temp.path();
@@ -464,7 +475,21 @@ fn debian(
         Default::default()
     };
     fs::write(control.join("control"),format!("Package: {id}\nVersion: {version}\nArchitecture: amd64\nMaintainer: Exact Linux\nDepends: {dependencies}\nDescription: {name}{details}\n"))?;
-    let handler = if matches!(app.payload, Some(api::Payload::Account(_))) {
+    let handler = if routed {
+        let services = root.join("usr/share/dbus-1/services");
+        fs::create_dir_all(&services)?;
+        let service = services.join(format!("{id}.service"));
+        fs::write(
+            &service,
+            format!("[D-BUS Service]\nName={id}\nExec=/usr/lib/{id}/app --dbus\n"),
+        )?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(service, fs::Permissions::from_mode(0o644))?;
+        }
+        "\nDBusActivatable=true".into()
+    } else if matches!(app.payload, Some(api::Payload::Account(_))) {
         format!(" %u\nMimeType=x-scheme-handler/{id};")
     } else {
         String::new()

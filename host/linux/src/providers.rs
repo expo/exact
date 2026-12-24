@@ -71,7 +71,7 @@ impl Package {
 }
 
 #[cfg(feature = "notifications")]
-mod notifications;
+pub(crate) mod notifications;
 #[cfg(all(test, feature = "notifications"))]
 mod portal_tests;
 #[cfg(test)]
@@ -479,6 +479,8 @@ pub struct Services {
     workers: BTreeMap<String, Worker>,
     #[cfg(feature = "notifications")]
     reminders: Vec<Job>,
+    #[cfg(feature = "notifications")]
+    destinations: Option<Box<Plan>>,
 }
 
 impl Services {
@@ -510,6 +512,9 @@ impl Services {
             let data_dir = if schema.kind == exact_module_schema::ModuleKind::AppLocal {
                 let slug = exact_module_schema::local::slug(package)?;
                 app_dir.map(|dir| Arc::<Path>::from(dir.join("modules").join(slug)))
+            } else if package == NOTIFICATIONS && exact_module_schema::local::routed_reminders(plan)
+            {
+                app_dir.map(Arc::from)
             } else {
                 None
             };
@@ -618,6 +623,9 @@ impl Services {
             workers,
             #[cfg(feature = "notifications")]
             reminders: Vec::new(),
+            #[cfg(feature = "notifications")]
+            destinations: exact_module_schema::local::routed_reminders(plan)
+                .then(|| Box::new(plan.clone())),
         })
     }
 }
@@ -674,7 +682,7 @@ impl Calls for Services {
             let fields = export.arguments(args)?;
             #[cfg(feature = "notifications")]
             if export.package == NOTIFICATIONS {
-                notifications::validate(&fields)?;
+                notifications::validate(&fields, self.destinations.as_deref())?;
             }
             self.shared
                 .lock()

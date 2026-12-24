@@ -93,6 +93,7 @@ impl SourceMap {
     ) -> Result<(), Vec<CompileError>> {
         let sites = self.unpruned().map_or(&self.sites, |(_, map)| &map.sites);
         let mut errors = Vec::new();
+        errors.extend(crate::module_targets::reminder_refusal(plan, target));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };

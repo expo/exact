@@ -245,6 +245,12 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 }
                 self.settle()
             }
+            #[cfg(feature = "notifications")]
+            Action::Reminder(url) => {
+                use exact_engine_api::Engine;
+                self.engine.open(&url).map_err(|e| format!("{e:?}"))?;
+                self.settle()
+            }
             #[cfg(feature = "commands")]
             Action::Open(_, url) => {
                 use exact_engine_api::Engine;
