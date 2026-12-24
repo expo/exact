@@ -67,8 +67,8 @@ fn an_answer_that_can_come_again_keeps_the_records_it_repeats() {
         "{declared}source one(kind: string) -> Row:\n  url \"https://rows.example/row/{{kind}}\"\n"
     );
     let beside_one = format!("{list}\n  resource first = one(\"all\") as shape Row");
-    let page = "type Page = { title: string, rows: Row[] }\nsource load(kind: string) -> Page:\n  url \"https://rows.example/page/{kind}\"\n";
-    let of_page = "resource page = load(\"all\") as shape Page\n  derive rows = page.rows";
+    let page = "type Body = { rows: Row[] }\ntype Page = { title: string, body: Body }\nsource load(kind: string) -> Page:\n  url \"https://rows.example/page/{kind}\"\n";
+    let of_page = "resource page = load(\"all\") as shape Page\n  derive rows = page.body.rows";
     let missing = declared.replace("Row[]:", "Row[]?:");
     let optional = "resource reply = load(\"all\") as shape Row[]?\n  derive rows = reply ?? []";
     // None of these repeats the records of a list: the input cannot change, each item has a text

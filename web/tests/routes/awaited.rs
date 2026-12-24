@@ -124,6 +124,21 @@ fn seeded_routes_awaited_stale_missing_and_wrong_reason() {
     }
 }
 #[test]
+fn seeded_routes_growth_shows_without_the_digest() {
+    let site = tempfile::tempdir().unwrap();
+    std::fs::create_dir(site.path().join("regions")).unwrap();
+    let measure = |module: &str, digest: &str, more: &str| {
+        let file = format!("regions/{module}.js");
+        let script = format!("const KEPT_PRE='exact:kept:v1:{digest}:';{more}");
+        std::fs::write(site.path().join(&file), script).unwrap();
+        std::fs::write(site.path().join("index.html"), &file).unwrap();
+        without_digest(site.path(), &json!([{"file":file},{"file":"index.html"}]))
+    };
+    let limits = measure("Qx7", "0123456789ab", "");
+    assert_eq!(measure("fJ2", "ba9876543210", ""), limits);
+    assert!(!byte_failures(&measure("fJ2", "ba9876543210", ";"), &limits).is_empty());
+}
+#[test]
 fn seeded_routes_document_byte_growth_is_refused() {
     for name in ["routes-bytes", "notes-bytes"] {
         let limits: Vec<Value> = serde_json::from_value(recorded::json(name)).unwrap();
