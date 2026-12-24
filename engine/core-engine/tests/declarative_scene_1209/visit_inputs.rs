@@ -71,9 +71,9 @@ fn arguments_and_gates_resolve_to_the_owning_slots() {
         .contains(".with_visit_inputs()"));
     assert!(exact_core_link::emit(&plan)
         .unwrap()
-        .contains(".with_members().with_visit_inputs()"));
+        .contains(".with_http_members().with_visit_inputs()"));
     let mut links = exact_core_link::DYNAMIC;
-    links.data = Some(const { &exact_core_plan::READS.with_members() });
+    links.data = Some(const { &exact_core_plan::READS.with_http_members() });
     assert!(links
         .admit(&plan)
         .unwrap()
