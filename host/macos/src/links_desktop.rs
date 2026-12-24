@@ -32,6 +32,17 @@ pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
 "#] else "struct MacDocumentSelection {\n  @inline(__always) func bind(_ host: SessionView, _ id: UInt32, _ view: NSView, _ editor: NSTextView) {}\n}\n@inline(__always) func clearMacDocumentSelection(_ host: SessionView) {}\n");
 }
 
+pub(crate) fn emit_live_regions(selected: &SelectedPlan, swift: &mut String) {
+    if selected.live_regions {
+        use exact_scene::state::{LIVEASSERTIVE, LIVEOFF, LIVEPOLITE};
+        writeln!(swift, "let macLivePoliteMask: UInt32 = {LIVEPOLITE}").unwrap();
+        writeln!(swift, "let macLiveAssertiveMask: UInt32 = {LIVEASSERTIVE}").unwrap();
+        writeln!(swift, "let macLiveOffMask: UInt32 = {LIVEOFF}").unwrap();
+    }
+    swift_sources!(swift; selected.live_regions => [include_str!("../swift/LiveRegions.swift")]
+        else "struct MacLiveRegions { @inline(__always) func applied(_: SessionView, _: Revision? = nil) {} }\n");
+}
+
 pub(crate) fn emit_route_owners(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
     swift_sources!(swift; selected.native_chain => [include_str!("../swift/SheetChain.swift")]
         else include_str!("../swift/PlainSheet.swift"));

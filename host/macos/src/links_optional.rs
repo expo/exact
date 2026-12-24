@@ -239,14 +239,7 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
         );
     }
     emit_host_init_and_window_links(selected, swift);
-    if selected.live_regions {
-        use exact_scene::state::{LIVEASSERTIVE, LIVEOFF, LIVEPOLITE};
-        writeln!(swift, "let macLivePoliteMask: UInt32 = {LIVEPOLITE}").unwrap();
-        writeln!(swift, "let macLiveAssertiveMask: UInt32 = {LIVEASSERTIVE}").unwrap();
-        writeln!(swift, "let macLiveOffMask: UInt32 = {LIVEOFF}").unwrap();
-    }
-    swift_sources!(swift; selected.live_regions => [include_str!("../swift/LiveRegions.swift")]
-        else "struct MacLiveRegions { @inline(__always) func applied(_: SessionView, _: Revision? = nil) {} }\n");
+    crate::links_desktop::emit_live_regions(selected, swift);
     if selected.choice_states || selected.collects_menu_rows() {
         use exact_scene::state::{CHECKED, PRESSED, SELECTED};
         let mask = CHECKED | PRESSED | SELECTED;
