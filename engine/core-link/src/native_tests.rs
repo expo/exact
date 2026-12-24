@@ -795,6 +795,26 @@ fn linked_colours_reject_replacements_and_contextual_rows() {
 }
 
 #[test]
+fn inline_sides_link_only_for_logical_edges_or_replacement_plans() {
+    use exact_plan::code_links::INLINE_SIDES;
+    for (attrs, linked) in [
+        ("padding-left=3", false),
+        ("padding-inline-start=3", true),
+        ("margin-inline=4", true),
+        ("position=\"relative\" inset-inline-end=8", true),
+    ] {
+        let plan =
+            contract::compile(&format!("component App:\n  view:\n    column {attrs}\n")).unwrap();
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(INLINE_SIDES), linked, "{attrs}");
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(INLINE_SIDES).count(), 1);
+        }
+    }
+}
+
+#[test]
 fn only_http_reads_with_context_link_follow_up_reads() {
     for (call, expected) in [("load() with seq", true), ("load(seq)", false)] {
         let source = format!(
