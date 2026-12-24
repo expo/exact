@@ -222,6 +222,29 @@ pub(crate) fn form(plan: &Plan) -> bool {
     })
 }
 
+/// Whether a page that nothing else makes live has an action beyond the small script, such as one
+/// that takes several values or those of an event, writes in a branch or changes a list. The page
+/// then runs each action as a turn, like the pages with regions.
+pub(crate) fn refuses_action(plan: &Plan) -> bool {
+    use TypeKind::{Bool, Number, String};
+    *plan.facts.refused_action.get_or_init(|| {
+        if plan.router.is_some()
+            || crate::resource::independent_live(plan)
+            || crate::height_drag::releases(plan)
+        {
+            return false;
+        }
+        let mut probe = Active::default();
+        // A scalar that does not start from a constant is refused for itself, not for its actions.
+        for (id, slot) in plan.slots.iter().enumerate() {
+            if matches!(plan.type_(slot.ty).kind, Number | String | Bool) {
+                probe.slots.insert(id as u32, Expr::Unit);
+            }
+        }
+        crate::regions::emitted_handlers(plan).any(|id| probe.handler(plan, id).is_err())
+    })
+}
+
 fn record_binding(plan: &Plan, node: u32, prop: PropId, census: &mut crate::census::Census) {
     for id in plan.node(NodesId(node)).bindings.iter() {
         let binding = plan.binding(id);
@@ -1272,12 +1295,7 @@ pub(crate) fn extend_async_inputs(plan: &Plan, codes: &mut Vec<Code>) {
     for r in &plan.resources {
         codes.extend(resource_inputs(plan, r));
     }
-    codes.extend(
-        plan.mutations
-            .iter()
-            .filter_map(|m| m.then)
-            .map(|id| plan.action(id).body),
-    );
+    codes.extend(plan.mutation_actions().map(|id| plan.action(id).body));
     codes.extend(plan.all_timer_codes());
 }
 
@@ -1314,6 +1332,9 @@ pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
     plan.facts.writable.get_or_init(|| {
         let mut bodies = handler_roots(plan, |_| true);
         bodies.extend(plan.facts.replies.actions().map(|id| plan.action(id).body));
+        if !plan.mutation_failures.is_empty() {
+            bodies.extend(plan.mutation_actions().map(|id| plan.action(id).body));
+        }
         stores(plan, bodies, false)
     })
 }
@@ -1327,7 +1348,10 @@ pub(crate) fn stores(plan: &Plan, bodies: Vec<Code>, mutations: bool) -> BTreeSe
             } else if mutations && i.op == Opcode::Send {
                 let row = &plan.mutations[i.args[0] as usize];
                 slots.insert(row.slot.0);
-                pending.extend(row.then.map(|id| plan.action(id).body));
+                pending.extend(
+                    plan.mutation_arms(i.args[0] as usize)
+                        .map(|id| plan.action(id).body),
+                );
             }
         }
     });

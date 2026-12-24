@@ -60,6 +60,22 @@ impl swift_hooks::SwiftHooks {
         }
     }
 
+    pub(super) fn select_appearance(
+        &self,
+        plan: &Plan,
+        required: bool,
+        sources: &mut Vec<PathBuf>,
+    ) -> bool {
+        let enabled = required
+            || self.colour_scopes
+            || self.hover
+            || self.material
+            || self.transform
+            || selection::appearance(plan);
+        sources.swift(enabled, "swift/Style");
+        enabled
+    }
+
     pub(super) fn select_foreground_blur(
         &self,
         plan: &Plan,
@@ -213,6 +229,7 @@ pub(super) fn select_opt_in_hosts(
     let app_accent = link::app_accent(plan);
     let button = reloadable || selection::native(plan, "Button");
     let mut hooks = swift_hooks::SwiftHooks {
+        tier2_text: own.is_tier2(),
         video,
         button,
         app_accent,
@@ -441,6 +458,9 @@ pub(super) fn compile_and_link(
         reference,
     } = ctx.options;
     let mut bridge = String::new();
+    if ctx.own.links.is_some() && !ctx.own.config.field_length {
+        bridge += "#define EXACT_NO_FIELD_LENGTH\n";
+    }
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
     }
@@ -940,7 +960,7 @@ fn link_and_finalize(
         development,
         reference,
     } = ctx.options;
-    let mut bodies = None;
+    let mut delivery_links = None;
     if let Some(canvas) = ctx.canvas_product {
         args.push(canvas.archive.display().to_string());
     } else if ctx.resident.is_some() {
@@ -974,7 +994,7 @@ fn link_and_finalize(
             origin_product::link(&mut args, ctx.bundle, origin)?;
             archive
         } else {
-            bodies = ctx.own.bodies.as_deref();
+            delivery_links = ctx.own.delivery.as_ref();
             ctx.own.archive(
                 ctx.out,
                 ctx.options,
@@ -1201,7 +1221,7 @@ fn link_and_finalize(
         (!simulator).then_some(entitlements),
         exported_hooks,
     )?;
-    delivery::record_expressions(&product, ctx.delivery_json, bodies)?;
+    delivery::record_links(&product, ctx.delivery_json, delivery_links)?;
     Ok(Some(product))
 }
 

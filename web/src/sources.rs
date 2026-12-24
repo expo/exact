@@ -178,6 +178,10 @@ fn decode_reply(
                         format!("record({value},[])")
                     });
                 }
+                let input = value;
+                let has_defaults = row.fields.iter().any(|id| plan.default_for(id).is_some());
+                let value = if has_defaults { "v" } else { input };
+                let mut defaults = String::new();
                 let fields = row
                     .fields
                     .iter()
@@ -186,18 +190,25 @@ fn decode_reply(
                         let field = path.map(|path| format!("{path}.{}", plan.str(f.name)));
                         let name = quote(plan.str(f.name));
                         let decode = child(f.ty, "v", field.as_deref())?;
+                        let param = if let Some(row) = plan.default_for(id) {
+                            let literal = plan.default_value(row).ok_or("invalid field default")?;
+                            defaults.push_str(&format!("[{name}]:undefined,"));
+                            format!("(v={})", self::value(&literal)?)
+                        } else {
+                            "v".into()
+                        };
                         Ok(if strict {
                             let optional = plan.type_(f.ty).kind == TypeKind::Option;
-                            format!("[{name},v=>{decode},{optional}]")
+                            format!("[{name},{param}=>{decode},{optional}]")
                         } else if structured {
-                            format!("field({value},{name},v=>{decode})")
+                            format!("field({value},{name},{param}=>{decode})")
                         } else {
-                            format!("[{name},v=>{decode}]")
+                            format!("[{name},{param}=>{decode}]")
                         })
                     })
                     .collect::<Checked<Vec<_>>>()?
                     .join(",");
-                if page {
+                let record = if page {
                     format!("(charge({}),$record({value},[{fields}]))", row.fields.len)
                 } else if strict {
                     format!("$record({value},[{fields}])")
@@ -205,6 +216,18 @@ fn decode_reply(
                     format!("[{fields}]")
                 } else {
                     format!("record({value},[{fields}])")
+                };
+                if !has_defaults {
+                    record
+                } else {
+                    // Forward reads to the reply as each field is decoded. An omitted
+                    // field passes undefined to the default parameter above.
+                    let names = crate::resource::comma(
+                        row.fields
+                            .iter()
+                            .map(|id| quote(plan.str(plan.field(id).name))),
+                    );
+                    format!("((o,v)=>{{if(o&&typeof o==='object'&&!Array.isArray(o)){{for(const n of [{names}])if(Object.hasOwn(o,n))Object.defineProperty(v,n,{{get:()=>o[n]}})}}else v=o;return {record}}})({input},{{{defaults}}})")
                 }
             }
             Form::Refused(why) => return Err(why.into()),
@@ -447,7 +470,7 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
 fn reads_failure(plan: &Plan) -> bool {
     use exact_plan::Opcode::{FailureMoreResource, FailureMutation, FailureResource};
     let readers = [FailureResource, FailureMutation, FailureMoreResource];
-    let mut reads = false;
+    let mut reads = !plan.mutation_failures.is_empty();
     plan.each_code(&mut |body| {
         reads = reads
             || exact_plan::bytecode::instructions(&plan.code_at(body))
@@ -500,7 +523,8 @@ pub(crate) fn read_only(plan: &Plan) -> bool {
 }
 
 fn retry_turn(plan: &Plan) -> bool {
-    !plan.resource_pages.is_empty()
+    !plan.mutation_failures.is_empty()
+        || !plan.resource_pages.is_empty()
         || (plan.facts.covered_regions.get() && !plan.fetches.is_empty())
 }
 
@@ -594,7 +618,7 @@ pub(crate) fn wire(
     let operations = graphql(plan).map(quote).collect::<Vec<_>>();
     if !operations.is_empty() {
         // GraphQL can report errors with status 200. The runner uses the first one.
-        let decode = "try{return {value:row.decode(";
+        let decode = "try{return {value:";
         let codes = exact_data_seam::fetch_template::GRAPHQL_REASON_KEYS
             .map(|key| format!("own(ext,{})", quote(key)))
             .join(",");
@@ -614,7 +638,8 @@ pub(crate) fn wire(
     let extended = extended(plan);
     // A recovery turn can close a dependent read. Reconcile its request
     // even when the decoder needs the extended type checks.
-    let reuse = !extended
+    let reuse = !plan.mutation_failures.is_empty()
+        || !extended
         || request_helpers(plan)
         || keyed(plan)
         || !plan.resource_pages.is_empty()
@@ -948,7 +973,10 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
     let mut url = template(plan.str(f.url), &names, true)?;
     if plan.str(f.origin) == exact_plan::Plan::SERVING_ORIGIN {
         // Resolve against the document origin even when markup supplies a different base URL.
-        url = format!("((path)=>{{const origin=globalThis.origin;if(!origin?.startsWith('https://')&&!origin?.startsWith('http://'))throw Error({});return new URL(origin+path).href}})({url})",quote(exact_plan::Plan::MISSING_SERVING_ORIGIN));
+        let message = quote(exact_plan::Plan::MISSING_SERVING_ORIGIN);
+        // A routed send can share the formatter defined in the early request script.
+        let cause = pick(!plan.mutation_failures.is_empty(), ",{cause:'refused'}");
+        url = format!("((path)=>{{const origin=globalThis.origin;if(!origin?.startsWith('https://')&&!origin?.startsWith('http://'))throw Error({message}{cause});return new URL(origin+path).href}})({url})");
     }
     Ok(format!(
         "args=>({{method:{},url:{url},body:{body},headers:$headers([{headers}])}})",
