@@ -51,10 +51,13 @@ fn a_text_app_with_a_translation_uses_the_standard_program() {
     assert_eq!(runner(), Runner::Plain);
     write("strings/de.json", r#"{"greeting":"Hallo, {name}"}"#);
     assert_eq!(runner(), Runner::Standard);
+    let page = |text: &str| format!("component App:\n  view:\n    text({text})\n");
     write(
         "app.contract",
-        "component App:\n  view:\n    text \"Hello\"\n",
+        &page("formatNumber(1234.5, \"decimal\", 1)"),
     );
+    assert_eq!(runner(), Runner::Standard);
+    write("app.contract", &page("\"Hello\""));
     assert_eq!(runner(), Runner::Plain);
 }
 
