@@ -3,13 +3,14 @@
 
 mod keyed;
 mod mutations;
-mod task_schedule;
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{
     Answer, DataError, DataSource, Event, Outcome, Request, Response, Runner, Store, Value,
 };
 use exact_kernel_style::PropId;
+
+mod repeated_fills;
 
 /// `items()` answers on the first delivery. `wait()` defers its reply.
 struct Items;
@@ -1323,103 +1324,18 @@ component Clock(active: bool, step: number):
     assert!(err.message.contains("reads `step`"), "{err}");
 }
 
-#[test]
-fn a_childs_task_and_resource_share_its_root_state() {
-    let src = r#"type P = {
-  n: number,
-}
-component App:
-  view:
-    column:
-      if true:
-        Clock()
-component Clock:
-  state n = 0
-  resource rows = items() when n > 0 as shape P[]
-  action tick:
-    n = n + 1
-  task refresh mount:
-    every(1000, tick)
-  view:
-    text(rows.length.toString(), testId="size")
-"#;
-    let mut r = boot(src);
-    assert_eq!(text(&r, "size"), "0");
-    r.advance_timed(1_000.0);
-    assert_eq!(text(&r, "size"), "2");
-
-    let ordinary = src.replace("  task refresh mount:\n    every(1000, tick)\n", "");
-    let err = contract::compile(&ordinary).unwrap_err();
-    assert_eq!(err.id, "syntax-child-request-state", "{err}");
-}
+mod tasks;
 
 #[test]
-fn a_childs_task_cannot_use_an_enclosing_arms_state() {
-    let src = r#"component App:
-  view:
-    column:
-      if true:
-        Outer()
-component Outer:
-  state s = 10
-  view:
-    Clock(step=s)
-component Clock(step: number):
-  state n = 0
-  action tick:
-    n = n + 1
-  task refresh mount:
-    every(1000, tick)
-  view:
-    text(n.toString())
-"#;
-    for (from, to) in [
-        ("n + 1", "n + step"),
-        ("mount", "when step > 0"),
-        ("mount", "key=step"),
-        ("mount:\n    every(1000", "when true:\n    after(step"),
-        ("state n = 0", "state n = step"),
+fn a_childs_task_cannot_run_outside_its_owner() {
+    for site in [
+        "component App\n  view\n    for row in [1, 2] key=row\n      Clock()",
+        "component App\n  view\n    match some(1)\n      case some(n)\n        Clock()\n      case none\n        text \"none\"",
+        "component App\n  view\n    main navigationKey=\"tabs\"\n      column role=\"tabpanel\"\n        Clock()",
+        "routes nav\n  home \"/\" Clock\ncomponent App\n  view\n    main\n      outlet",
     ] {
-        let err = contract::compile(&src.replace(from, to)).err().expect(to);
-        assert_eq!(err.id, "syntax-child-request-state", "{to}: {err}");
-        assert!(err.message.contains("`s`"), "{to}: {err}");
+        let src = format!("{site}\ncomponent Clock\n  state n = 0\n  action tick\n    n = n + 1\n  task refresh mount\n    every(1000, tick)\n  view\n    text n.toString()\n");
+        let err = contract::compile(&src).unwrap_err();
+        assert_eq!(err.id, "syntax-child-request-place", "{site}: {err}");
     }
-}
-
-#[test]
-fn a_childs_task_checks_reads_and_writes_through_action_props() {
-    let src = r#"component App:
-  view:
-    column:
-      if true:
-        Outer()
-component Outer:
-  state count = 0
-  action bump:
-    count = 1
-  view:
-    column:
-      text(count.toString(), testId="count")
-      Clock(onTick=bump)
-component Clock(onTick: action):
-  action tick:
-    onTick()
-  task refresh mount:
-    every(1000, tick)
-  view:
-    text("clock")
-"#;
-    for body in ["count = 1", "let old = count"] {
-        let err = contract::compile(&src.replace("count = 1", body))
-            .err()
-            .expect("the timer cannot reach count in the outer arm");
-        assert_eq!(err.id, "syntax-child-request-state", "{err}");
-        assert!(err.message.contains("`count`"), "{err}");
-    }
-    let valid = src
-        .replace("if true:\n        Outer()", "Outer()")
-        .replace("Clock(onTick=bump)", "if true:\n        Clock(onTick=bump)");
-    let mut r = boot(&valid);
-    r.advance_timed(1_000.0);
-    assert_eq!(text(&r, "count"), "1");
 }
