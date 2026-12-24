@@ -1158,7 +1158,7 @@ fn style_entries(
             open_edge = true;
         }
         let edge = border_style || operand.is_some_and(|p| p.border_width_side().is_some());
-        let Some(forms) = style::product_forms(p, &b, base_links) else {
+        let Some(forms) = native::product_forms(p, &b, base_links) else {
             if literal.is_none() {
                 open_numbers |= exact_core_plan::theme_takes_number(b.id);
                 if id == StyleId::TextColor
