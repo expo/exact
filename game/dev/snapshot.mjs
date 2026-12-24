@@ -9,9 +9,14 @@ import { assertLock, checkCargo, readGame, sourced } from './line.mjs';
 
 export const engineHead = engineRoot => execFileSync('git', ['-C', engineRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 
-export function ignoredPreview(path) {
+export function ignoredPreview(path, root, snapshotDir) {
   const rel = path.replace(/^tests\/(target|engine|dist|dist-kept)(\/|$)/, '');
-  return /(?:^|\/)(?:(?:target|dist|dist-kept|node_modules|\.git|engine)\/|\.DS_Store(?:\/|$))/.test(rel);
+  const output = /(?:^|\/)(target|dist|dist-kept|node_modules|\.git|engine|\.DS_Store)(\/|$)/.exec(rel);
+  if (!output) return false;
+  if (!root || output[2] || output[1] === '.DS_Store') return true;
+  // Watchers omit the trailing slash. A file named like an output can also be deleted.
+  const source = dir => fs.lstatSync(join(dir, path), { throwIfNoEntry: false })?.isFile();
+  return !source(root) && !(snapshotDir && source(snapshotDir));
 }
 
 /** A delivery may compile data from dist even when the web page writes elsewhere. */
@@ -28,7 +33,7 @@ function collectTree(root, mode, output, dir = root, out = new Map()) {
     if ((reserved === 'engine' || reserved === 'target') &&
         (rel === reserved || fs.lstatSync(join(root, reserved), { throwIfNoEntry: false })?.ino === fs.lstatSync(full).ino)) continue;
     if (entry.isDirectory()) {
-      if (mode === 'preview' && ignoredPreview(rel + '/')) continue;
+      if (mode === 'preview' && ignoredPreview(rel)) continue;
       if (mode === 'delivery') out.set(rel + '/', Buffer.alloc(0));
       collectTree(root, mode, output, full, out);
       if (mode === 'existing') out.set(rel, 'directory');

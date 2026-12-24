@@ -26,7 +26,7 @@ import {
   snapshotCargoEnv,
 } from '../build-cache.mjs';
 import { loadPageShellOptions } from '../loop.mjs';
-import { readGame, resolvedPackages } from '../line.mjs';
+import { readGame, Refusal, resolvedPackages } from '../line.mjs';
 import { captureSnapshot, copyGenerationArtifacts, ignoredPreview } from '../snapshot.mjs';
 
 const ENGINE = resolve(import.meta.dir, '../../..');
@@ -76,7 +76,9 @@ describe('Slice 2 fixed-path frozen snapshots and build cache (LLP 1229 D4)', ()
     symlinkSync('settings.mjs', file);
     expect(captureSnapshot(game, snap).page).toBeUndefined();
     expect(freeze).toThrow(/page.mjs.*ordinary file/);
-    await expect(loadPageShellOptions(dir)).rejects.toThrow(/page.mjs.*ordinary file/);
+    const error = await loadPageShellOptions(dir).catch(error => error);
+    expect(error).toBeInstanceOf(Refusal);
+    expect(error.message).toMatch(/page.mjs.*fix: .*ordinary file/);
   });
 
   test('workspace-member snapshot synthesizes standalone Cargo.toml with engine symlink and preserves mtimes', async () => {
@@ -176,20 +178,31 @@ describe('Slice 2 fixed-path frozen snapshots and build cache (LLP 1229 D4)', ()
     const dir = makeTemp('exact-files-');
     const game = { dir, own: true, engine: ENGINE };
     mkdirSync(join(dir, 'web'));
-    mkdirSync(join(dir, 'dist-kept'));
+    mkdirSync(join(dir, 'target'));
+    expect(ignoredPreview('target', dir)).toBe(true);
+    renameSync(join(dir, 'target'), join(dir, 'dist-kept'));
+    expect(ignoredPreview('target', dir)).toBe(true);
+    expect(ignoredPreview('dist-kept', dir)).toBe(true);
+    expect(ignoredPreview('tests/target', dir)).toBe(false);
     writeFileSync(join(dir, 'target'), 'data');
     expect(() => captureSnapshot(game, makeTemp('exact-output-'))).toThrow(/target.*directory/);
     rmSync(join(dir, 'target'));
     writeFileSync(join(dir, 'dist'), 'pub const RADIUS: u32 = 5;');
     writeFileSync(join(dir, 'web', 'dist'), 'level one');
+    expect(ignoredPreview('dist', dir)).toBe(false);
+    expect(ignoredPreview('web/dist', dir)).toBe(false);
     writeFileSync(join(dir, 'dist-kept', 'output'), 'stale');
+    const preview = makeTemp('exact-preview-');
     for (const delivery of [false, true]) {
-      const out = makeTemp('exact-snapshot-');
+      const out = delivery ? makeTemp('exact-delivery-') : preview;
       captureSnapshot(game, out, { delivery });
       expect(readFileSync(join(out, 'dist'), 'utf8')).toContain('RADIUS');
       expect(readFileSync(join(out, 'web', 'dist'), 'utf8')).toBe('level one');
       expect(existsSync(join(out, 'dist-kept'))).toBe(delivery);
     }
+    rmSync(join(dir, 'dist'));
+    expect(ignoredPreview('dist', dir, preview)).toBe(false);
+    expect(ignoredPreview('target', dir, preview)).toBe(true);
   });
 
   test('level data in dist reaches both Mac builds even when the page writes elsewhere', () => {

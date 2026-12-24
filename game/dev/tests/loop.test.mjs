@@ -1122,20 +1122,40 @@ for await (const chunk of Bun.stdin.stream()) {
     const env = { EXACT_GAME_DEV_CACHE: makeTemp('exact-web-commands-') };
     const cache = devCacheRoot(game.dir, env);
     const source = join(game.dir, 'src/lib.rs');
-    const builds = [], warnings = [];
+    const builds = [], warnings = [], replies = [];
     let pipe;
     const input = new ReadableStream({ start(controller) { pipe = controller; } });
     const send = text => pipe.enqueue(Buffer.from(text));
     writeFileSync(source, 'broken');
+    const timeout = setTimeout(() => pipe.error(new Error('missing reload reply')), 10_000);
     await dev(game, ['--stdin', '--port', '0'], {
-      env, input, warn: message => warnings.push(message),
+      env, input,
+      output: {
+        error: message => warnings.push(message),
+        log(message) {
+          if (!message.startsWith('game dev: gen ')) return;
+          replies.push(message.split(' (')[0]);
+          if (replies.length === 1) {
+            writeFileSync(source, 'partial');
+            send('re');
+            writeFileSync(source, 'second');
+            send('load\n');
+          } else if (replies.length === 2) {
+            send('reload\n');
+          } else {
+            writeFileSync(source, 'next edit');
+            send('reload');
+            pipe.close();
+          }
+        },
+      },
       compileWasm: async ({ snapshotDir }) => {
         const artifactPath = join(snapshotDir, 'src/lib.rs');
         const text = readFileSync(artifactPath, 'utf8');
         builds.push(text);
         if (text === 'broken') {
           writeFileSync(source, 'partial');
-          send('unknown\nre');
+          send('\nunknown\n \r\nre');
           setImmediate(() => {
             writeFileSync(source, 'fixed');
             send('load\r\nreload\n');
@@ -1144,19 +1164,21 @@ for await (const chunk of Bun.stdin.stream()) {
         }
         return { ok: true, artifactPath };
       },
-      generateSchema: async () => {
-        writeFileSync(source, 'next edit');
-        send('reload');
-        pipe.close();
-        return { ok: true, schemaSource: 'export {};' };
-      },
-    });
-    expect(builds).toEqual(['broken', 'fixed']);
-    expect(warnings).toEqual(['game dev: send reload on its own line']);
+      generateSchema: async () => ({ ok: true, schemaSource: 'export {};' }),
+    }).finally(() => clearTimeout(timeout));
+    expect(builds).toEqual(['broken', 'fixed', 'second']);
+    expect(replies).toEqual(['game dev: gen 1 ready', 'game dev: gen 2 ready', 'game dev: gen 2 unchanged']);
+    expect(warnings).toEqual(expect.arrayContaining([
+      'game dev: send reload on its own line',
+      expect.stringMatching(/bad first build\nfix: .*send reload to retry/),
+    ]));
+    expect(warnings).toHaveLength(2);
     expect(readFileSync(join(cache, 'gen/1/fixture.wasm'), 'utf8')).toBe('fixed');
+    expect(readFileSync(join(cache, 'gen/2/fixture.wasm'), 'utf8')).toBe('second');
+    expect(existsSync(join(cache, 'gen/3'))).toBe(false);
     expect(existsSync(join(cache, 'active-0'))).toBe(false);
     expect(input.locked).toBe(false);
-  });
+  }, 15_000);
 
   test('a broken input pipe drains the current build and releases the preview slot', async () => {
     const game = makeFakeGame();
