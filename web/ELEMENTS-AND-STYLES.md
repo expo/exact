@@ -73,7 +73,9 @@ Use `:hover::slider-thumb` and `:active::slider-thumb` to change the shadow on h
 
 ## Themes and animation
 
-Leave `color-scheme` unset to inherit the scheme. Use `light` or `dark` to fix a subtree’s scheme, or call `setScheme("system" | "light" | "dark")` inside an action to build a theme toggle. Form controls use browser defaults unless you set `background-color` or `color`. Set `opacity` on `disabled` buttons with an explicit `background-color`.
+Leave `color-scheme` unset to inherit the scheme. Use `light` or `dark` to fix a subtree’s scheme, or call `setScheme("system" | "light" | "dark")` inside an action to build a theme toggle. Form controls use browser defaults unless you set `background-color` or `color`. Checkboxes, switches, sliders and progress bars also take an accent color. Set `opacity` on `disabled` buttons with an explicit `background-color`.
+
+To set the accent for the whole page, declare `AccentColor` in [`app.forma`](../docs/site/pages/forma.md). It colors those controls, links in the default link color and anything drawn in `AccentColor`. To use another color in part of the page, set `accent-color` on the element that contains it, for example `accent-color="#224466"`. It colors the controls inside; when `app.forma` declares `AccentColor`, it also colors anything drawn in `AccentColor` inside, while links keep the design’s color.
 
 To dim the page behind an open dialog, set `background-color="light-dark(#00000066, #00000099)"` in a `::backdrop` block on the dialog or in its style. A hex color or a Forma color token works too. The backdrop follows the dialog’s scheme without closing the dialog or resetting its fields.
 

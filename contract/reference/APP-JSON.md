@@ -233,7 +233,7 @@ The manifest cannot scope a standard package grant to a URL origin or path prefi
 
 [`dataActor`](#data-build-and-run) is available only in development builds until verification on a physical iPhone and approval of the beta waiver. Use the CLI built from source on a Mac with Xcode. Run `exact build ios --sdk simulator` or `exact build macos`. For a device, `exact build ios --sdk device --unsigned` produces a bundle for separate signing. Shared hosts and `exact test` refuse the declaration.
 
-By default, each native `app.ts` call starts with fresh module state. Grant `clock` for `Date` and `crypto.random` for `crypto.getRandomValues`, `crypto.randomUUID` and `crypto.subtle.digest`. Put the lines in one string literal or a template without interpolation.
+By default, each native `app.ts` call starts with fresh module state. Grant `clock` for `Date` and `crypto.random` for `crypto.getRandomValues`, `crypto.randomUUID` and `crypto.subtle.digest`. The digest accepts `SHA-1`, `SHA-256`, `SHA-384` and `SHA-512`. Put the lines in one string literal or a template without interpolation.
 
 ```ts
 export const grants = `clock
@@ -444,6 +444,8 @@ All four dimensions in `host.macos.window` measure the content area in points. A
 - `minWidth` and `minHeight` set the minimum size for the main window and windows opened by name, including Settings. They default to 320 by 240.
 
 Each dimension must be positive. The minimum width and height cannot exceed the corresponding opening dimensions.
+
+A window opened by name, including Settings, reopens with the position and size it had when it last closed or the app quit. This also applies when you open the window again after a relaunch. Exact does not save the frame of a window that is in full screen, and it ignores a saved frame that no connected display shows. Windows without a name do not save their frame. The main window saves its frame only in an app that sets `host.macos.workspace`.
 
 ## Static web build
 
