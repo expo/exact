@@ -214,3 +214,54 @@ fn fixed_and_inert_offsets_keep_the_direct_counter_script() {
     );
     assert!(!build(&inert).unwrap().contains("function turn("));
 }
+
+pub(super) fn offset_pages() -> serde_json::Value {
+    let branches = [
+        r#"utcOffsetAt(0, "UTC") ?? (flag ? 1 : 2)"#,
+        r#"flag ? (utcOffsetAt(0, "UTC") ?? 0) : 1"#,
+        r#"flag ? 1 : (utcOffsetAt(0, "Mars/Olympus") ?? 0)"#,
+    ]
+    .map(offset_page);
+    let names = [
+        "Z",
+        "z",
+        "GMT+5",
+        "UTC+05:00",
+        "+05:00",
+        "SystemV/EST5",
+        "CST",
+        "US/Pacific-New",
+        "Canada/East-Saskatchewan",
+        "Mars/Olympus",
+        "America/New_York ",
+        "america/new_york",
+        "US/Eastern",
+        "Etc/GMT+5",
+        "utc",
+    ];
+    let calls = names
+        .map(|name| format!(r#"utcOffsetAt(flag ? 1772955000000 : 1772944200000, "{name}") ?? 1"#));
+    let changing =
+        names.map(|name| format!(r#"utcOffsetAt(1772944200000, flag ? "{name}" : "UTC") ?? 1"#));
+    let literal = offset_page(&calls.join("} ${"));
+    assert!(!literal["html"].as_str().unwrap().contains("$zones"));
+    serde_json::json!({"branches": branches, "names": [literal, offset_page(&changing.join("} ${"))]})
+}
+
+fn offset_page(expression: &str) -> serde_json::Value {
+    let source = r#"component App:
+  state flag = false
+  action flip:
+    flag = !flag
+  view:
+    column:
+      text `${flag} ${EXPR}` testId="value"
+      button "Flip" press=flip
+"#
+    .replace("EXPR", expression);
+    let label = |s| engine(s, &["value".into()])["value"].clone();
+    serde_json::json!({
+        "html": build(&source).unwrap(),
+        "labels": [label(&source), label(&source.replace("= false", "= true"))],
+    })
+}

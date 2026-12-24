@@ -901,7 +901,7 @@ fn seeded_wrong_lowerings_and_an_unused_helper_are_refused() {
     );
 }
 
-fn helper_rows() -> [(&'static str, &'static str); 14] {
+fn helper_rows() -> [(&'static str, &'static str); 15] {
     use super::expr::Helper::*;
     [
         ("equal", Equal),
@@ -915,6 +915,7 @@ fn helper_rows() -> [(&'static str, &'static str); 14] {
         ("$time", Time),
         ("$date", Date),
         ("$utcOffsetAt", UtcOffsetAt),
+        ("$namedOffset", ZoneNames),
         ("$day", Day),
         ("$sort", Sort),
         ("$escapeHtml", EscapeHtml),
@@ -983,6 +984,7 @@ fn expr_cases_for_the_browser() {
     let out = json!({
         "html": html, "script": script_hash(&html), "rows": serde_json::to_string(&rows()).unwrap(),
         "ids": ids, "engine": engine(&source, &ids), "seeds": seeds,
+        "offsets": days::offset_pages(),
         "days": {"html": build(&days).unwrap(), "ids": day_ids, "engine": engine(&days, &day_ids)},
     });
     std::fs::write(std::env::var("EXACT_EXPR_CASES").unwrap(), out.to_string()).unwrap();

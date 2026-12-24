@@ -1,7 +1,7 @@
 let $lastZone,$zoneFormat;
 function $utcOffsetAt(ms,zone){
   ms=Math.trunc(ms);
-  if(!(ms>=-62135596800000&&ms<=253402300799999)||!/^\w/.test(zone))return null;
+  if(!(ms>=-62135596800000&&ms<=253402300799999))return null;
   if(zone!==$lastZone){
     try{
       $zoneFormat=new Intl.DateTimeFormat('en-US',{timeZone:zone,timeZoneName:'longOffset'});

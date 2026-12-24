@@ -862,6 +862,9 @@ fn compile_call(
             }
         }
     }
+    if f == Stdlib::UtcOffsetAt {
+        crate::formats::time_zones(&mut l.b, &args[1]);
+    }
     if f.localized() {
         l.push_format_locale(asm)?;
     }

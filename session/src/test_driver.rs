@@ -425,8 +425,11 @@ fn launch_time(launch: &[Step]) -> Result<Option<(WallTime, String)>, String> {
 fn wall_time(epoch_at_zero: f64, name: &str) -> Result<(WallTime, String), String> {
     let instant = chrono::DateTime::from_timestamp_millis(epoch_at_zero as i64)
         .ok_or("the test clock is outside the supported date range")?;
-    let utc_offset = exact_core_eval::calls::zone_minutes(instant.timestamp_millis(), name)
-        .ok_or_else(|| format!("unknown time zone {name:?}"))?;
+    let zone = tzdb::tz_by_name(name).ok_or_else(|| format!("unknown time zone {name:?}"))?;
+    let local = zone
+        .find_local_time_type(instant.timestamp())
+        .map_err(|_| "the test clock is outside the supported date range")?;
+    let utc_offset = f64::from(local.ut_offset()) / 60.0;
     let time = WallTime {
         epoch_at_zero,
         utc_offset,

@@ -826,6 +826,7 @@ fn lower_at(
         }
         frame.stack.push(Rc::new(value));
     }
+    reject_if(!skip_none.is_empty(), "unclosed fixed option")?;
     let value = match (&frame.stack[..], &choices[..], &joins[..]) {
         ([v], [], []) => (**v).clone(),
         ([], [], []) if !writes.is_empty() => Expr::Unit,

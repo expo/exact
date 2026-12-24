@@ -864,6 +864,7 @@ dependencies = [
  "icu_locale",
  "serde_json",
  "sha2 0.10.9",
+ "tzdb",
 ]
 
 [[package]]
@@ -2217,7 +2218,7 @@ dependencies = [
  "exact-stdlib",
  "libm",
  "serde_json",
- "tzdb",
+ "tz-rs",
 ]
 
 [[package]]
@@ -3835,6 +3836,7 @@ dependencies = [
  "rustix",
  "serde_json",
  "tempfile",
+ "tzdb",
  "ureq",
 ]
 

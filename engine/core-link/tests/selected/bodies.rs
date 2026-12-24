@@ -163,6 +163,24 @@ fn only_a_named_zone_lookup_links_time_zone_rules() {
     let lookup = r#"utcOffsetAt(at, "America/New_York") ?? 0"#;
     let plan = contract::compile(source).unwrap();
     let fixed = contract::compile(&source.replace(lookup, "-300")).unwrap();
+    assert!(fixed.time_zones.is_empty());
+    assert_eq!(plan.time_zones.len(), 1);
+    assert!(plan.bytes(plan.time_zones[0].rules).starts_with(b"TZif"));
+    let dynamic = source
+        .replace("\"America/New_York\"", "time.timeZone")
+        .replace("  view:", "  resource time = exactTime()\n  view:");
+    let encoded = contract::compile(&dynamic).unwrap().encode();
+    let decoded = Plan::decode(&encoded).unwrap();
+    let rules = |name: &str| {
+        decoded
+            .time_zones
+            .iter()
+            .find(|row| decoded.str(row.name) == name)
+            .unwrap()
+            .rules
+    };
+    assert_eq!(rules("america/new_york"), rules("us/eastern"));
+    assert_ne!(rules("america/new_york"), rules("utc"));
     for (p, needed) in [(&plan, true), (&fixed, false)] {
         for links in [
             exact_core_link::emit_android(p),

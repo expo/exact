@@ -308,7 +308,10 @@ fn main() {
         StyleId::ALL.map(|v| (v as u16, v.name())),
     );
     let tables = format["tables"].as_array_mut().unwrap();
-    let (_, _, _, _, field_defaults, functions) = product::selected("../../plan");
+    let (_, _, _, _, field_defaults, functions, zones) = product::selected("../../plan");
+    if !zones {
+        tables.retain(|t| t["name"] != "time_zones");
+    }
     if !functions {
         tables.retain(|t| t["function_extension"] != true);
     }
