@@ -225,7 +225,7 @@ impl SymbolControl {
 pub(crate) struct Symbol {
     view_box: String,
     pub content: String,
-    mask: Option<String>,
+    pub mask: Option<String>,
 }
 
 pub(crate) fn hide_when_empty(plan: &Plan, site: usize) -> bool {
@@ -296,6 +296,21 @@ pub(super) fn live(
         quote(&art.view_box),
         quote(&art.content)
     ))
+}
+
+pub(crate) fn publish_mask_retry(plan: &Plan, page: &mut crate::projection::Page, embed: bool) {
+    // A split page can first mount a symbol in a deferred region.
+    page.file_symbol |= (page.boot.rows.has_artwork() || plan.facts.tx_split)
+        && crate::assets::icon_files(plan).next().is_some();
+    if page.file_symbol && !embed && !page.activation.is_empty() {
+        // The image can fail before the first input starts the session.
+        page.html.push_str(concat!(
+            "<script>(()=>{const r=document.currentScript.parentElement;document.currentScript.remove();",
+            include_str!("retry-masks.js"),
+            "})();</script>"
+        ));
+        page.has_inline_script = true;
+    }
 }
 
 /// WebKit paints the whole rectangle if the mask is on the rectangle itself.

@@ -228,8 +228,11 @@ pub(crate) fn bundle_module(
     let light_css_json = serde_json::to_string(&light_sheet).unwrap_or_else(|_| "\"\"".into());
     let app_hash_json = serde_json::to_string(&app_hash).unwrap_or_else(|_| "\"app\"".into());
 
-    let raw_body = unwrap_script(&page.activation);
-    let sanitized_body = sanitize_embed_body(raw_body, &page.shape_data, embed.history)?;
+    let mut raw_body = std::borrow::Cow::Borrowed(unwrap_script(&page.activation));
+    if page.file_symbol {
+        raw_body.to_mut().push_str(include_str!("retry-masks.js"));
+    }
+    let sanitized_body = sanitize_embed_body(&raw_body, &page.shape_data, embed.history)?;
 
     let mut adapter = match embed.history {
         HistoryMode::Document => {

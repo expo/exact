@@ -65,6 +65,7 @@ pub(crate) struct Page {
     pub viewport_activation: bool,
     pub(crate) has_inline_script: bool,
     pub(crate) press_haptic: bool,
+    pub(crate) file_symbol: bool,
     pub(crate) window_baked: bool,
     pub viewport_reads: Option<Reads>,
     pub autofocus: bool,
@@ -491,6 +492,7 @@ pub(crate) fn project_plan<'p>(
     }) {
         plan.facts.tooltips.publish(plan, &mut page);
     }
+    props::artwork::publish_mask_retry(plan, &mut page, context.census.embed.is_some());
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {
         crate::press_haptic::publish(&mut page);
@@ -1027,6 +1029,7 @@ fn open(
                     let art =
                         props::symbol(plan, value.as_str().unwrap_or_default()).map_err(needs)?;
                     attrs.push_str(&art.attributes(plan, site.0 as usize, decorative, node));
+                    page.file_symbol |= art.mask.is_some();
                     symbol = Some(art);
                 }
                 PropId::Min if stepped_range => {}

@@ -94,7 +94,54 @@ export async function imageAlternatives(publish, visit) {
   });
 }
 
-export function symbolTests(publish, visit) {
+export function symbolTests(publish, visit, build) {
+  const literal = 'image "symbol:icon.mark" alt="Mark" width=24 height=24 color="#123456"';
+  const counter = `component App:
+  state n = 0
+  action count:
+    n = n + 1
+  view:
+    column:
+      ${literal}
+      button n.toString() press=count
+`;
+  // A large route defers activation until the first input.
+  const routed = `routes nav:
+  home "/" render=build
+  catalog "/catalog" render=build
+  notfound render=build
+component App:
+  state on = false
+  action follow(url: string):
+    nav = go(nav, url)
+  action toggle:
+    on = !on
+  view:
+    column navigationKey="main" navigate=follow:
+      link "Catalog" href="/catalog"
+      if top(nav).name == "home":
+        column:
+          ${literal}
+          button "Toggle" press=toggle
+          text (on ? "Yes" : "${'x'.repeat(16000)}")
+      elif top(nav).name == "catalog":
+        button "Toggle" press=toggle
+      else:
+        text "Missing"
+`;
+  for (const [name, source] of Object.entries({counter, routed})) {
+    test(`a literal symbol retries until the page retires (${name})`, () =>
+      visitMark(build, visit, `literal-icon-${name}`, source, async (page, mark) => {
+        expect(await mark.evaluate(icon => {
+          document.body.dispatchEvent(new Event('exact-retire'));
+          const observer = new MutationObserver(() => {});
+          observer.observe(icon, {attributeFilter:['mask']});
+          dispatchEvent(new Event('online'));
+          return observer.takeRecords().length;
+        })).toBe(0);
+      }));
+  }
+
   test('symbols follow the current widget role', () => symbolRoles(publish, visit));
 
   test('a focusable symbol stays exposed', async () => {
@@ -173,8 +220,55 @@ async function symbolRoles(publish, visit) {
   });
 }
 
+async function visitMark(build, visit, name, source, check) {
+  const {result, out} = build(name, source, false, {
+    "app.forma": `forma chart
+icons
+  icon.mark = icon(svg "icons/mark.svg")
+  icon.sunrise = icon(sf "sunrise.fill", svg "icons/sun-horizon.svg")
+  icon.moon = icon(sf "moon.stars.fill", svg "icons/moon.svg")
+`,
+    "assets/icons/mark.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -24 24 24"><path fill="none" stroke="#333333" stroke-width="2" d="M2 -22L22 -2H2Z"/></svg>',
+    "assets/icons/sun-horizon.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><path d=\"M2 2H22V22H2Z\"/></svg>\n",
+    "assets/icons/moon.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><path d=\"M12 2L22 22H2Z\"/></svg>\n"
+  });
+  expect(result.exitCode, result.stdout.toString()).toBe(0);
+  const icon = /\/assets\/icons\/mark\.[a-f0-9]{12}\.svg$/;
+  await visit(readFileSync(join(out, 'index.html'), 'utf8'), async (page, url) => {
+    let failed;
+    await page.route(icon, route => {
+      failed = route.request().url();
+      return route.abort('internetdisconnected');
+    }, {times:1});
+    await page.goto(url.href);
+    const mark = page.getByRole('img', {name:'Mark'});
+    const stroke = async () => {
+      const {data, width} = decodePng(await mark.screenshot());
+      const pixel = x => {
+        const offset = 4 * (12 * width + x);
+        return Array.from(data.subarray(offset, offset + 3));
+      };
+      return [pixel(2), pixel(6)];
+    };
+    const white = [255, 255, 255];
+    expect(await stroke()).toEqual([white, white]);
+    await page.context().setOffline(true);
+    const retry = page.waitForEvent('requestfinished', {
+      predicate: request => request.url() === failed, timeout:3000
+    });
+    await page.context().setOffline(false);
+    await retry;
+    expect(await stroke()).toEqual([[18, 52, 86], white]);
+    await check(page, mark);
+  }, path => {
+    if (icon.test(path)) {
+      return new Response(readFileSync(join(out, path)), {headers:{'content-type':'image/svg+xml'}});
+    }
+  });
+}
+
 export async function functionIcons(build, visit) {
-  const {result, out} = build('function-icons', `fn choose(n: number) -> string = n == 25 ? "symbol:icon.sunrise" : "symbol:icon.moon"
+  await visitMark(build, visit, 'function-icons', `fn choose(n: number) -> string = n == 25 ? "symbol:icon.sunrise" : "symbol:icon.moon"
 type Viewport = { width: number, prefersReducedMotion: bool }
 component App:
   resource viewport = exactViewport() as shape Viewport
@@ -204,40 +298,8 @@ component App:
       if n == 75:
         button aria-label="Add" press=grow:
           image "symbol:add"
-`, false, {
-  "app.forma": `forma chart
-icons
-  icon.mark = icon(svg "icons/mark.svg")
-  icon.sunrise = icon(sf "sunrise.fill", svg "icons/sun-horizon.svg")
-  icon.moon = icon(sf "moon.stars.fill", svg "icons/moon.svg")
-`,
-  "assets/icons/mark.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -24 24 24"><path fill="none" stroke="#333333" stroke-width="2" d="M2 -22L22 -2H2Z"/></svg>',
-  "assets/icons/sun-horizon.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><path d=\"M2 2H22V22H2Z\"/></svg>\n",
-  "assets/icons/moon.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><path d=\"M12 2L22 22H2Z\"/></svg>\n"
-  });
-  expect(result.exitCode, result.stdout.toString()).toBe(0);
-  const icon = /\/assets\/icons\/mark\.[a-f0-9]{12}\.svg$/;
-  await visit(readFileSync(join(out, 'index.html'), 'utf8'), async (page, url) => {
-    await page.route(icon, route => route.abort('internetdisconnected'));
-    await page.goto(url.href);
+`, async (page, mark) => {
     expect(await page.getByRole('img', {name:'Sunrise'}).count()).toBe(1);
-    const mark = page.getByRole('img', {name:'Mark'});
-    const stroke = async () => {
-      const {data, width} = decodePng(await mark.screenshot());
-      const pixel = x => {
-        const offset = 4 * (12 * width + x);
-        return Array.from(data.subarray(offset, offset + 3));
-      };
-      return [pixel(2), pixel(6)];
-    };
-    const white = [255, 255, 255];
-    expect(await stroke()).toEqual([white, white]);
-    await page.unroute(icon);
-    await page.context().setOffline(true);
-    const retry = page.waitForResponse(icon, {timeout:3000});
-    await page.context().setOffline(false);
-    await retry;
-    expect(await stroke()).toEqual([[18, 52, 86], white]);
     const path = page.getByTestId('bar').locator('path');
     expect(await path.getAttribute('d')).toBe('M2 2H22V22H2Z');
     const alias = page.getByTestId('alias').locator('path');
@@ -268,9 +330,5 @@ icons
     expect(await color()).toBe('rgb(171, 205, 239)');
     await page.getByRole('textbox').fill('#000000;display:none');
     expect(await color()).toBe('rgb(171, 205, 239)');
-  }, path => {
-    if (icon.test(path)) {
-      return new Response(readFileSync(join(out, path)), {headers:{'content-type':'image/svg+xml'}});
-    }
   });
 }
