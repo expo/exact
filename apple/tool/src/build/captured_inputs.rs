@@ -277,6 +277,7 @@ pub(super) struct FieldEntries {
     pub selected: Option<CapturedInputs>,
     pub companion: bool,
     pub submit: bool,
+    pub prompt_return: bool,
     pub completion: bool,
     pub commands: bool,
     pub autofocus: bool,
@@ -327,25 +328,25 @@ impl super::swift_hooks::SwiftHooks {
             header && self.field && self.window_host && !self.worker_engine && !self.canvas;
         let detail = self.header_search && self.owner.search_detail;
         let search_insets = self.search_field && self.padded_fields;
-        sources.swift(self.owner.inspector && self.window_host, "swift/Inspector");
-        sources.swift(self.header_search, "swift/HeaderSearch");
-        sources.swift(self.header_search, "swift/SearchFont");
+        sources.swift(self.owner.inspector && self.window_host, "panes/Inspector");
+        sources.swift(self.header_search, "search/HeaderSearch");
+        sources.swift(self.header_search, "search/SearchFont");
         let controls = self.owner.search_controls || self.owner.reloadable;
         let scopes = controls && self.select_control;
         sources.swift(controls && self.header_search, "controls/SearchControls");
         sources.swift(scopes, "scene/SearchOptions");
         sources.swift(scopes && self.header_search, "controls/HeaderScopes");
         sources.swift(scopes, "controls/SearchSegments");
-        sources.swift(detail, "swift/SearchResults");
-        sources.swift(keyboard, "swift/KeyboardHost");
+        sources.swift(detail, "search/SearchResults");
+        sources.swift(keyboard, "keyboard/KeyboardHost");
         sources.swift(self.textarea, "swift/TextArea");
         sources.swift(self.decoration_checks, "tool/tests/fields/DecorationChecks");
         sources.swift(self.field_decorations, "controls/DecoratedTextArea");
         sources.swift(self.growing_textarea, "swift/GrowingTextArea");
         sources.swift(self.field_selection, "swift/TextAreaSelection");
         sources.swift(self.padded_fields, "swift/InsetTextField");
-        sources.swift(self.search_field, "swift/SearchField");
-        sources.swift(search_insets, "swift/InsetSearchTextField");
+        sources.swift(self.search_field, "search/SearchField");
+        sources.swift(search_insets, "search/InsetSearchTextField");
     }
 }
 
@@ -401,10 +402,15 @@ pub(super) fn emit_field_entries(
     };
     let capture = (fields.secure && fields.shown).then(|| format!("{post}text_with_capture"));
     emit_field_capture(header, swift, fields.shown, capture, fields.submit);
-    if fields.completion && !fields.canvas && !fields.companion {
+    let completion = fields.completion && !fields.canvas && !fields.companion;
+    sources.swift(fields.prompt_return, "controls/PromptReturn");
+    sources.swift(
+        !fields.submit && (completion || fields.prompt_return),
+        "controls/FieldCompletionReturn",
+    );
+    if completion {
         assert!(fields.shown);
         sources.push(root.join("apple/swift/FieldCompletion.swift"));
-        sources.swift(!fields.submit, "swift/FieldCompletionReturn");
         let clock = fields.selected.is_some_and(|inputs| inputs.clock);
         emit_field_completion_entries(header, swift, clock);
     }

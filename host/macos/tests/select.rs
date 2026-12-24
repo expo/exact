@@ -385,6 +385,8 @@ fn transform_and_hover_reads_follow_the_selected_scene() {
     let config = MacosAppConfig::defaults_for("hello");
     let common = [
         include_str!("../swift/Applier.swift"),
+        include_str!("../swift/Placement.swift"),
+        include_str!("../swift/ViewRecycling.swift"),
         include_str!("../swift/Input.swift"),
     ];
     for (attrs, transform, hover) in [
@@ -705,7 +707,7 @@ fn selectable_paragraph_only_links_the_native_reader_when_needed() {
             let features = select_for_plan(&plan, &config, release);
             let (_, links) = emit_links(&features);
             assert_eq!(
-                links.contains("class MacParagraph: NSTextView"),
+                links.contains("class MacParagraph: MacParagraphBase"),
                 on,
                 "{view}"
             );

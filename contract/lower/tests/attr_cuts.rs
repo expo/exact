@@ -1,3 +1,5 @@
+#[path = "../../../plan/tests/support/digests.rs"]
+mod digests;
 #[path = "attr_cuts/legacy.rs"]
 mod legacy;
 #[path = "attr_cuts/press.rs"]
@@ -85,7 +87,10 @@ fn digest(view: &str, mapped: bool) -> String {
 }
 
 fn sha(plan: &Plan) -> String {
-    format!("{:x}", Sha256::digest(plan.encode()))
+    format!(
+        "{:x}",
+        Sha256::digest(digests::without_digests(plan.encode()))
+    )
 }
 
 fn refused(view: &str, hint: &str, mapped: bool) {
@@ -100,18 +105,18 @@ fn refused(view: &str, hint: &str, mapped: bool) {
 
 // Plans emitted by the legacy spellings in their matching SVG contexts.
 const SVG_DIGESTS: &[&str] = &[
-    "e2e69d48208c3f09a06f933f8351bc50ffbc40b90a4dfccf3e839cad57ec6fec",
-    "a30bd294113eb02bb98bd6235daf91dfc085ffb62210f43e0f4c6db3b2c6a7b5",
-    "bc8255259cbcf179d30be74cf857cca596322587625e53d2201cfbf4232eb7a1",
-    "8a2982cad75fb83e9365fd8fac0ed92424b842619acf5802e92a1560057def07",
-    "1c5c00e5305d4eda284195a0875768a43d32d902ccaa3b6d570349ae0689842c",
-    "e336e289f4998c085f78faa1c2f4c1457afb675c59b0f98690a19cca25b97526",
-    "1c709cfd985a9a73ce46607530d2b422b810c6c307d5854e633245b2ceac2b4e",
-    "87cbe70117914d6f855712aaaaa1a37d5f215efb242c6eab80674ae6c84ddc51",
-    "f5b7ed38e151d468eaa7bdce91efc8bc87d020de70f2ea26ac441e36fa76c106",
-    "5b1df0a179ec10ac4310d11b7c07de4239654df090735c76d39612795c4623e3",
-    "ded086a586ec5eb59d92610643b4a193c7c355b2f332f433539d5751e56a5da0",
-    "f690b7ac075fbb4c05ca8757c01f2ce4780de70b4ff16fb2767899550709c6f9",
+    "277fac6382a6bdb200046e77064cfef8d7116f68553bd284acd0a47de0704fac",
+    "7a3534cac544f7ca35df1c8705c42d7fa7d7ad3f7c1861d01f3f68ed2d6fe7bb",
+    "441c79700ac5aaf4cadf22cba259fcf02bfc9e50dc78edc20a8fd356e826b14d",
+    "0c916724d7c11184b0e42b35b11ca0d1fe8a85a99bb9423f95221c4b0dab6172",
+    "c3d3b6a13f811d4fde84c6e43b99e335f935d4b6a9621d96af9993b1769a82e8",
+    "9edefc50e4c57b118f43aa90fe108c3704702d069769ccb879cacf34dcd4edb7",
+    "90a11cb468e1915f77bf3292393c0a35422865bed5af922f851748d6fe85fdb0",
+    "b8c43b8006ffe476afe4a0a6afa3e3637505dad1b2125efd51cf7d408787f7a6",
+    "fa7517e9e9a6d42f996d270a0adfe86aa800dad18e78c81cbbfa4ab11947fc03",
+    "5e4fe1c9322db88d16a57ae6c4309b23df3f747c1e6dc8824e5c9cb7e2bc4334",
+    "ecb370fe3c617ae588b54abcbc981db126d15ea655b0a889497ae5abb5258365",
+    "39f4b0ba9122f15e98134e2cd1e45061a7577fe991163bc7f5ec33ff5223b252",
 ];
 
 #[test]
@@ -144,7 +149,7 @@ component App
         let (plan, sites) = compile_with_sites(source, mapped).unwrap();
         assert_eq!(
             sha(&plan),
-            "3ac33e6aa1c6eb6406f2991da9d68f404f5e654e00b32cc73f510b02398c8b10",
+            "6a0b7adec9089a097eaf77bdf75f77d57199c753b08815664034ae7dd66395c5",
         );
         if mapped {
             let sites = sites.unwrap();
@@ -378,7 +383,7 @@ fn authatt2_retired_spellings_are_refused_with_replacements() {
 
 /// The plan `list appearance="none"` lowered to before `listStyle` held the
 /// projection choice (the base control's build of the same view).
-const OWN_ROWS_DIGEST: &str = "dd14106e5c5af244cbc2acea365007deb405c124afeb26a2d8d82507ca1ec867";
+const OWN_ROWS_DIGEST: &str = "c6307f0f12992dff2a104b59554b34d89f52dbd33c459236043804c13d9226ba";
 
 #[test]
 fn a_lists_projection_is_its_list_style() {
@@ -511,22 +516,22 @@ const PRESS_FIXTURES: &[(&str, &str, &str)] = &[
     (
         "press",
         include_str!("fixtures/press.contract"),
-        "85eadb42cbf42ec32603f4a6edd976c0d2d510d95dd726522cbafe41f5b505aa",
+        "87482ca6484e2e75818d09783da767367e8ffa717b784b2c42d59314922f4340",
     ),
     (
         "press-paint",
         include_str!("fixtures/press-paint.contract"),
-        "fdaff6f72c159e25b2cac728df9376613374adb39ab9b919eaaba9c58f0c1440",
+        "0fb5c31cdf1201a0f7cddc88299c4d16e26b511d23c292ec33fca9fb331ecd5c",
     ),
     (
         "rowsmore",
         include_str!("fixtures/rowsmore.contract"),
-        "4e7f0bfef958ec430981f8fcdccba5cb77cb84f3f211468508db086826421e3e",
+        "cf02e3c41b94fc0a26cac635068755cccdcfcef123bd535d14e3a20cc9bd6270",
     ),
     (
         "motion-feel",
         include_str!("../../corpus/motion-feel.contract"),
-        "60c082742fb76076ebeefb8fa10922c0a517c3402bd972fc5e476e40c44ccf38",
+        "9fe6a0dbcae919c9f0831cee400c936be0a29ad90883671803e2ee4d784f1999",
     ),
 ];
 

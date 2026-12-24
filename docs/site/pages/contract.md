@@ -241,7 +241,7 @@ component App:
       text(changed ? "Closing changes it" : "Already closed")
 ```
 
-Here `ticket.done` is `false`. A field can declare a matching `bool`, finite `number` or `string` literal as its default. The same rule applies to optional fields. For example, `points: number? = 3` gives an omitted field the value `some(3)`.
+Here `ticket.done` is `false`. A field can declare a matching `bool`, finite `number` or `string` literal as its default. A string for an enum field must name one of its members. A list can default to `[]`. The same rules apply to optional fields, which can also default to `none`. For example, `points: number? = 3` gives an omitted field the value `some(3)`.
 
 Constructors, JSON data files, source answers and bound collections use the default only when the field is missing. An explicit JSON `null` means `none` for `T?` and fails for `T`. The generated TypeScript answer type and JSON Schema allow omission. The resulting record always has the field. Adding a default leaves stored rows subject to the usual migration checks.
 
@@ -840,6 +840,52 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
 
 `Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. `refresh items` in an action asks again.
 
+### Keep a resource up to date
+
+Add `live` to a source, and a resource that reads it shows other people's changes without a timer or a `refresh`. A change usually appears within about a second, plus the time your server takes to answer.
+
+```contract
+type Message = {
+  id: string,
+  text: string,
+}
+
+source messages(room: string, token: string) -> Message[]:
+  url "https://api.example.com/rooms/{room}/messages"
+  header "Authorization" "Bearer {token}"
+  live
+
+source post(room: string, token: string, text: string) -> Message:
+  url "https://api.example.com/rooms/{room}/messages"
+  method "POST"
+  header "Authorization" "Bearer {token}"
+  body json
+
+component App:
+  state token = "example"
+  resource feed = messages("lobby") with token
+  mutation sent as shape Message refreshes feed
+  action hello:
+    send sent = post("lobby", token, "Hello")
+  view:
+    column:
+      for m in feed key=m.id:
+        text(m.text)
+      if sent is Pending || pending(feed):
+        text("Hello")
+      button("Say hello", press=hello, disabled=sent is Pending)
+```
+
+- Exact asks again one second after an answer that changed nothing, and 250 ms after one that did. Only a different answer redraws the screen. These asks never set `pending(feed)`.
+- An answer that may be older than the user's own write is dropped, and Exact asks again when the write settles. To show a write before its answer, keep its row on screen while the mutation or a read in its `refreshes` is pending, as above.
+- After a lost connection, a timeout or a 408, 429 or 5xx status, the last answer stays. Exact asks again after 1, 2, 4 and up to 30 seconds. `failed(feed)` becomes true at the second failure in a row and false at the next answer.
+- Any other 4xx status sets `failed(feed)` and stops the asks until an argument or token changes or something refreshes the resource.
+- Exact stops asking when the resource leaves the screen, its `when` turns false or the page is hidden. It asks at once when the page returns. On iOS, the wait that was left runs out first.
+
+Every screen that shows a live resource sends about one request a second, so give each one an answer that is cheap to compute. Writes sent more often than the server can answer delay other people's changes until a pause.
+
+`live` works on a source that only reads: a `GET`, a `POST` or a GraphQL query. Its resource holds one answer. For a `send`, a resource with `for` or `pages`, a collection or a placeholder, declare a second source without `live`. [Test a live read](testing.md#test-a-live-read) shows how a test moves the clock.
+
 ### Keep a preview while the selected day loads
 
 When selecting a date removes it from a keyed resource, the resource
@@ -1027,7 +1073,11 @@ Declare a timer with `task`. Each use of a child component gets its own timer. I
 
 A keyed child owns its state and timers until its key changes or it leaves the view. A child with local state can use `after`, `every` or `every(frame)` without scheduling options. If the compiler refuses the component frame, keep the task in the parent with `key=selected` and put the display inside `for id in [selected] key=id:`.
 
-For a child in a `for` row, an optional `match` arm, a tab panel or a route screen, declare the task in the root and pass values and actions as props.
+A keyed `for` row can call a timed child directly in a `column` or a virtualized list. For a non-virtualized list, set `listStyle="none"` and wrap the call in a `column`, `row` or `view` so the child can keep its own frame. Windows refuses that list style. Use a `column` or a virtualized list when targeting all six hosts.
+
+Moving a row or editing a prop preserves a `mount` deadline. Removing the row cancels its timer. In a virtualized list, native hosts discard the timer with the row's state when it leaves the mounted window. Scrolling back starts a fresh timer. On the web, stateful rows keep their state and timers offscreen.
+
+For an optional `match` arm, a tab panel or a route screen, declare the task in the root and pass values and actions as props.
 
 `every(ms, action)` calls the action again and again, and `after(ms, action)` calls it once. A `mount` task starts at launch or when its arm appears. `when cond` runs the task only while the condition is true, so you start and stop it with a state.
 
@@ -1109,7 +1159,7 @@ component App:
     text(t("greeting", name="Exact"))
 ```
 
-When the host reports `de-AT`, Exact tries `de-AT` and then `de`, so the app shows “Hallo, Exact”. For `en-US` it shows “Hello, Exact”. On macOS, Exact reads the first preferred language separately from the regional settings.
+If the first language is `de-AT`, Exact tries `de-AT` and then `de`, so the app shows “Hallo, Exact”. For `en-US` it shows “Hello, Exact”. If no table matches a language, Exact goes on to the next one in the person’s list of preferred languages. On macOS, this list is separate from the regional settings.
 
 In a macOS action, call `setLocale("de")` to choose German for this session. Call `setLocale("")` to follow the current system language again. Live labels, localized dates, times, numbers and `exactTime().resolvedLocale` change together. An explicit 24-hour clock setting still applies when you switch to English. Text saved in a state initializer keeps its original language.
 

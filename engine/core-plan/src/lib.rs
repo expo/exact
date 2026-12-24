@@ -42,7 +42,7 @@ pub use code::{
     active_press_cue, binding_closed_values, binding_closed_values_with, binding_literal_value,
     closed_string_words, closed_values, closed_words, display_toggles, fixed_template,
     has_press_action, literal_numbers, literal_values, optional_displays, plain_list_border,
-    result_literals,
+    result_has, result_literals,
 };
 mod computed;
 pub mod paint;
@@ -61,6 +61,8 @@ pub use exact_core_data::{
     Issued as IssuedCall, IssuedHttp, Target as WorkTarget, TicketState,
 };
 pub use exact_core_eval::{untyped, ReadSite, Trap};
+#[cfg(not(exact_core_no_std))]
+pub use paint::parse_keyframe_animation;
 mod field;
 pub mod icons;
 pub use field::style_refusal;
@@ -106,6 +108,7 @@ pub fn appkit_command(name: &str) -> bool {
 #[cfg(not(exact_core_no_std))]
 mod queries;
 
+const AUDIO_REPORTS: bool = cfg!(any(not(exact_core_product), exact_audio_reports));
 const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
 
 /// The hybrid builder selects the same bridge for the emitter and the Android library.
@@ -124,6 +127,7 @@ mod state;
 pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use mounts::{ancestor_nodes, ComponentCache, Mounts};
+pub use sites::literal_text;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, enclosing_row,
     file_inputs, handles, mount_parents, needs_clips, needs_date_picker, needs_slider_text,
@@ -216,6 +220,8 @@ pub struct ListRows {
 mod columns;
 mod links;
 pub use columns::{carried_kind, needs_columns, ColumnLink, COLUMNS};
+#[cfg(exact_live_reads)]
+pub use exact_core_data::feeds::{Heard, Hearing};
 pub use exact_core_data::host_facts;
 pub use exact_core_data::kept;
 pub use exact_core_data::terminal_surface;
@@ -281,6 +287,8 @@ impl Decoder {
             failures,
             timer_delays: timer_delays && !cfg!(exact_literal_timers),
             refusals: false,
+            #[cfg(exact_live_reads)]
+            lives: false,
             #[cfg(exact_field_defaults)]
             field_defaults: false,
             #[cfg(exact_functions)]
@@ -321,6 +329,16 @@ impl Decoder {
             reader
         }
         #[cfg(not(exact_functions))]
+        self
+    }
+
+    #[cfg_attr(not(exact_live_reads), allow(unused_mut))]
+    pub const fn with_live_reads(mut self) -> Self {
+        #[cfg(exact_live_reads)]
+        {
+            self.tables.lives = true;
+            self.validate = self.tables.validator();
+        }
         self
     }
 
@@ -637,12 +655,18 @@ impl Links {
                         | "field_defaults.kind.bool"
                         | "field_defaults.kind.number"
                         | "field_defaults.kind.string"
+                        | "field_defaults.kind.option"
+                        | "field_defaults.kind.list"
                 )
             {
                 return Some(Lower::Metadata);
             }
             #[cfg(exact_functions)]
             if self.decoder.tables.functions && key == "table.functions" {
+                return Some(Lower::Metadata);
+            }
+            #[cfg(exact_live_reads)]
+            if self.decoder.tables.lives && key == "table.lives" {
                 return Some(Lower::Metadata);
             }
             let terminal = self.style_column == Some(StyleColumn::Terminal);
@@ -668,6 +692,8 @@ impl Links {
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.compositionend"))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
+                .or_else(|| metadata(uikit && AUDIO_REPORTS
+                    && native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| metadata((appkit || authored) && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup")))
@@ -675,6 +701,7 @@ impl Links {
                     || (support::WHEEL_ROWS && support::APPKIT_WHEEL_EVENTS.contains(&key)))))
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
+                    "command.fastSeek" => uikit && AUDIO_REPORTS,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit),
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
@@ -803,8 +830,10 @@ mod tags;
 mod terminal;
 mod translate;
 use rows::Sources;
-pub use tags::needs_conditional_descriptions;
-pub use translate::{href, mount_order, valid_href_scheme};
+#[cfg(not(exact_core_no_std))]
+pub use tags::{fixed_boundary, fixed_transition};
+pub use tags::{needs_conditional_descriptions, FIXED_EFFECTS};
+pub use translate::{fixed_position, href, mount_order, valid_href_scheme};
 
 use exact_core::layout_seam::Constraints;
 use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};
@@ -815,10 +844,11 @@ pub use exact_core::vm::{Admission, Counts};
 pub use style_selection::{
     binds_focus_or_link, grid_column_count, grid_guard_in_scope, grid_style_links,
     grid_template_id, grid_templates, measures_typography, needs_offset_bases, needs_paint_order,
-    position_choices, selectable_group, selectable_text, selection_binding, style_operand,
-    suppress_focus_ring, typography_style, unread_rows, unread_style, unsupported_blocks,
-    uses_focus_ring_override, uses_selectable_paragraph, uses_selection_group, uses_text_selection,
-    OffsetLink, StyleOptOuts, OFFSET_BASES, POSITIONED_VIEWPORT_GEOMETRY,
+    paragraph_context_menu, paragraph_menu_veto, position_choices, selectable_group,
+    selectable_text, selection_binding, style_operand, suppress_focus_ring, typography_style,
+    unread_rows, unread_style, unsupported_blocks, uses_focus_ring_override,
+    uses_selectable_paragraph, uses_selection_group, uses_text_selection, OffsetLink, StyleOptOuts,
+    OFFSET_BASES, PARAGRAPH_MENUS, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{
     linked_declaration, linked_literal, names_text_style, plan_uses_hrefs, plan_uses_link_role,
