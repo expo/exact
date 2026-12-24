@@ -335,7 +335,7 @@ fn an_edit_for_a_field_that_became_read_only_is_dropped() {
 }
 
 #[cfg(exact_native)]
-fn found<const SELECT: u32>(field: &str) -> usize {
+fn found<const SELECT: u32>(field: &str) -> bool {
     let source = format!(
         r#"component App:
   state draft = ""
@@ -348,7 +348,7 @@ fn found<const SELECT: u32>(field: &str) -> usize {
     );
     let plan = contract::compile(&source).unwrap();
     assert!(exact_core_plan::needs_property_words(&plan));
-    super::declared::<SELECT>(&plan).map_or(0, |p| p.fields.len())
+    super::declared::<SELECT>(&plan).is_some()
 }
 
 /// A release product selects the bits that its plan needs. One with a fixed
@@ -356,7 +356,7 @@ fn found<const SELECT: u32>(field: &str) -> usize {
 #[cfg(exact_native)]
 #[test]
 fn a_product_with_only_a_fixed_password_field_finds_it() {
-    assert_eq!(found::<PROPERTY_WORDS>(r#"input type="password""#), 1);
+    assert!(found::<PROPERTY_WORDS>(r#"input type="password""#));
 }
 
 #[cfg(exact_native)]
@@ -368,10 +368,10 @@ fn fields_that_can_never_hide_their_text_are_no_password_fields() {
         r#"textarea type="password""#,
         r#"input type=(draft == "password" ? "search" : "text")"#,
     ] {
-        assert_eq!(found::<CARRIED>(field), 0, "{field}");
+        assert!(!found::<CARRIED>(field), "{field}");
     }
     let toggled = r#"input type=(open ? "text" : "password")"#;
-    assert_eq!(found::<CARRIED>(toggled), 1);
+    assert!(found::<CARRIED>(toggled));
 }
 
 #[cfg(exact_engine_development)]
@@ -472,4 +472,23 @@ fn a_password_trimmed_and_sent_in_one_turn_stays_out_of_the_record() {
     assert_eq!(sent.value, "\"•••\"", "{turn:?}");
     #[cfg(exact_engine_development)]
     assert!(!format!("{:?}", fields.engine.detail(turn.index)).contains("secret"));
+}
+
+#[cfg(exact_native)]
+#[test]
+fn an_unmounted_email_or_text_field_keeps_its_value_readable() {
+    let fields = Fields::open(
+        r#"component App:
+  state draft = "plain text"
+  state mounted = false
+  view:
+    column:
+      if mounted:
+        input type=(draft.includes("@") ? "email" : "text") value=draft aria-label="Draft"
+"#,
+    );
+    let turn = fields.engine.latest_turn().unwrap();
+    let draft = turn.writes.iter().find(|w| w.slot == "draft").unwrap();
+    assert_eq!(draft.value, "\"plain text\"");
+    assert!(fields.engine.view.sites.passwords.is_none());
 }

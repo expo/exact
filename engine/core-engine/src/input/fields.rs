@@ -32,7 +32,7 @@ mod passwords {
     use exact_plan::{bytecode, BindingsRow, NodesId, Opcode};
 
     /// A field that can be a password field, and the root state that it shows.
-    pub(crate) struct Password {
+    struct Password {
         declaration: u32,
         /// The app cannot turn it into a plain field.
         fixed: bool,
@@ -74,7 +74,7 @@ mod passwords {
                 let ty = ty.as_str();
                 ty.is_some_and(|ty| ty.eq_ignore_ascii_case("password"))
             };
-            let types = exact_core_plan::literal_values(plan, &prop(PropId::Type)?);
+            let types = exact_core_plan::result_literals(plan, prop(PropId::Type)?.expr);
             let types = types.as_deref();
             if types.is_some_and(|types| !types.iter().any(secure)) {
                 return None;
@@ -106,7 +106,7 @@ mod passwords {
     }
 
     pub(crate) struct Passwords {
-        pub(crate) fields: Vec<Password>,
+        fields: Vec<Password>,
         /// Whole strings in the record's spelling, including values a handler replaced.
         pub(crate) texts: Vec<String>,
         recording: bool,
