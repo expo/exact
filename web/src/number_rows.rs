@@ -32,23 +32,25 @@ pub(crate) fn repeats(plan: &Plan, reads: impl Fn(&ResourcesRow) -> bool) -> boo
     })
 }
 
-/// Whether one answer holds a list. A record without a list has a fixed number of fields, so a
-/// comparison by content stays short. A resource with `each` gets an answer per item.
+/// Whether equal records are worth keeping. A cache over a list compares every row by content, and
+/// `each` joins its answers into one. The fields that `$parsed` holds hang on a record's identity.
+/// Any other record has a fixed number of fields, so its comparison stays short.
 fn has_rows(plan: &Plan, resource: &ResourcesRow) -> bool {
-    fn holds_list(plan: &Plan, ty: TypesId) -> bool {
+    fn holds(plan: &Plan, ty: TypesId, records: bool) -> bool {
         let row = plan.type_(ty);
         match row.kind {
             TypeKind::List => true,
-            TypeKind::Option => row.elem.is_some_and(|some| holds_list(plan, some)),
+            TypeKind::Option => row.elem.is_some_and(|some| holds(plan, some, records)),
             TypeKind::Record => {
                 let mut fields = row.fields.iter();
-                fields.any(|field| holds_list(plan, plan.field(field).ty))
+                records || fields.any(|field| holds(plan, plan.field(field).ty, records))
             }
             _ => false,
         }
     }
+    let records = !resource.each.is_empty() || crate::expr::Helper::Parsed.needed(plan);
     crate::resource::sources::family_member(plan, resource)
-        .is_ok_and(|member| holds_list(plan, member.ty))
+        .is_ok_and(|member| holds(plan, member.ty, records))
 }
 
 pub(crate) fn wire(plan: &Plan, source: String, transaction: bool) -> Result<String, String> {
