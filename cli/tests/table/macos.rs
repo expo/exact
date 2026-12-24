@@ -155,7 +155,7 @@ fn frame_sizing_is_specific_to_web_previews() {
             .any(|e| e.message.contains("::backdrop")));
         assert_eq!(
             finding(&out, "[mouse-detail-target]").is_some(),
-            host != "macos"
+            host == "linux"
         );
     }
 }
