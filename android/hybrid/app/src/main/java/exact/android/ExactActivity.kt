@@ -26,7 +26,7 @@ internal fun presentationHandler(looper: Looper): Handler = Handler.createAsync(
  * Android Activity hosting the hybrid HWUI canvas and native platform primitives (LLP 1207 Q2).
  * All native library loading, plan decoding, layout, and network work run off the UI thread (P2).
  */
-class ExactActivity : HapticActivity() {
+open class ExactActivity : HapticActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
@@ -517,8 +517,8 @@ class ExactActivity : HapticActivity() {
         container: FrameLayout,
         targetCanvas: ExactCanvasView?,
         isSurfaceActive: () -> Boolean,
-    ): ExactFieldHost =
-        ExactFieldHost(
+    ): ExactFieldHost {
+        val host = ExactFieldHost(
             context = this,
             packageName = packageName,
             rootLayout = container,
@@ -563,6 +563,9 @@ class ExactActivity : HapticActivity() {
                 targetCanvas == canvasView && ::dialogHost.isInitialized && dialogHost.hasDesiredOpenDialog()
             },
         )
+        if (FIELD_SCHEME) host.fieldTheme = themeState
+        return host
+    }
 
     private fun dispatchPressOnOwner(rev: Long, node: Int, gen: Int) {
         checkInputFrame()
