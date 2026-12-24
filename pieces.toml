@@ -1606,6 +1606,7 @@ grow = [
   [162, "Apple: these lines run an app on the simulator's own clock from its first frame, so its timers and time readings are real while a tool drives it. session: these lines keep each iOS host on the clock it was opened with, check waits while the app runs by itself, and refuse the commands that need a replay."],
   [158, "Hostless tests catch a lost key when focus moves before a reply arrives."],
   [1, "Let `exact why` explain test ids that look like another session's ticket. Look up the whole subject as a mounted test id before refusing a ticket from another session."],
+  [24, "Authored tests for apps with origin collections share one compilation across cases and reloads while each case opens its own store."],
 ]
 
 [[piece]]
