@@ -155,6 +155,9 @@ fn seeded_ambiguous_identity_invalid_member_and_cycles_fail_at_the_source() {
         "async read(value: Unknown) -> string",
         "async read() -> string\n  async read() -> string",
         "stream scans: string lossless(0)",
+        "stream scans(): string latest-value",
+        "stream scans(key: string, key: number): string lossless(2)",
+        "stream scans(key: string)more: string latest-value",
         "view wrong:\n    command focus() twice",
         "unknown read()",
     ] {
@@ -611,14 +614,19 @@ fn seeded_linux_provider_camera_needs_a_press_and_its_own_grant() {
 fn seeded_linux_provider_result_must_be_a_closed_scalar_record() {
     let app = App::new();
     app.file("modules/barcode/linux/lib.rs", "");
-    let generate = |field: &str| {
+    let generate = |kind: &str, field: &str| {
         app.file("modules/barcode/module.contract", &format!(
-            "type Code = {{\n  value: string,\n  index: {field},\n}}\nmodule:\n  async read() -> Code\n"
+            "type Code = {{\n  value: string,\n  index: {field},\n}}\nmodule:\n  {kind} findCode(query: string) -> Code\n"
         ));
         crate::codegen::generate_linux(&load(&app.0, "local/barcode", Target::Linux)?)
     };
-    generate("number").unwrap();
-    assert!(generate("bytes").is_err());
+    let binding = generate("read", "number").unwrap();
+    assert!(binding.contains("fn find_code("));
+    assert_eq!(binding, generate("async", "number").unwrap());
+    let error = generate("read", "bytes").unwrap_err();
+    assert!(
+        error.contains("Code.index") && error.contains("findCode") && error.contains("required")
+    );
     app.file(
         "modules/barcode/module.contract",
         "module:\n  present pick() -> string\n",
@@ -1021,6 +1029,11 @@ fn bindings_preserve_wire_names_and_refuse_ambiguous_fields() {
             "foo_bar",
         ),
         (
+            "stream scans(fooBar: string, foo_bar: string): string lossless(2)",
+            "fooBar",
+            "foo_bar",
+        ),
+        (
             "async read(self: string, __self: string) -> string",
             "self",
             "__self",
@@ -1217,6 +1230,11 @@ fn emitted_type_references_reserve_their_host_names() {
         ("Swift", "Double", "stream values: number lossless(2)"),
         (
             "Swift",
+            "Double",
+            "stream values(n: number): string latest-value",
+        ),
+        (
+            "Swift",
             "CancellationError",
             "stream values: string latest-value",
         ),
@@ -1378,13 +1396,104 @@ fn seeded_ios_speech_capture_cannot_take_over_call_audio() {
 }
 
 #[test]
-fn web_speech_ranges_follow_the_active_utterance() {
+fn installed_web_players_follow_the_active_take_or_utterance() {
     let output = std::process::Command::new("bun")
         .args([
             "test",
             "./src/local/install/speech-synthesis/range.test.mjs",
+            "./src/local/install/audio/transport.test.mjs",
         ])
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn switching_to_a_read_changes_both_digests_but_keeps_the_provider_signature() {
+    let app = App::new();
+    let projection = |kind: &str| {
+        app.file(
+            "modules/barcode/module.contract",
+            &format!(
+                "type Code = {{ text: string }}\nmodule:\n  {kind} decode(image: string) -> Code\n"
+            ),
+        );
+        let schema = load(&app.0, "local/barcode", Target::Web).unwrap();
+        (
+            declaration(&app.0, "local/barcode").unwrap(),
+            crate::digest::target_schema_digest(&schema, "default", "core", Target::Web).unwrap(),
+            codegen::generate_swift6(&schema, "core", "ExactModules").unwrap(),
+        )
+    };
+    let send = projection("async");
+    let read = projection("read");
+    assert_ne!(send.0, read.0);
+    assert_ne!(send.1, read.1);
+    assert_eq!(send.2, read.2);
+    let schema = interface(&app.0, "local/barcode").unwrap();
+    assert_eq!(codegen::generate_vocab_and_docs(&schema).0[0].kind, "read");
+    assert!(!codegen::generate_typescript_dts(&schema)
+        .content
+        .contains("function decode"));
+    app.file(
+        "modules/barcode/module.contract",
+        "module:\n  read erase() -> unit\n",
+    );
+    let error = interface(&app.0, "local/barcode").unwrap_err();
+    assert!(error.contains("erase") && error.contains("unit"), "{error}");
+}
+
+#[test]
+fn stream_keys_reach_their_types_and_change_the_provider_digest() {
+    let source = "type Filter = { text: string }
+module:
+  stream samples(query: option<Filter>): number latest-value";
+    let schema = meter_schema(source);
+    schema.validate().unwrap();
+    let reached = codegen::reachable_types(&schema, &["core"]);
+    assert_eq!(reached.shapes[0].name, "Filter");
+    let digest = |s: &ModuleSchema| {
+        crate::digest::target_schema_digest(s, "default", "core", Target::Ios).unwrap()
+    };
+    for change in [
+        source.replace("text: string", "text: number"),
+        source.replace("query:", "search:"),
+        source.replace("option<Filter>", "Filter"),
+    ] {
+        assert_ne!(digest(&schema), digest(&meter_schema(&change)));
+    }
+    let invalid = meter_schema(&source.replace("option<Filter>", "Missing"));
+    assert!(invalid
+        .validate()
+        .unwrap_err()
+        .iter()
+        .any(|e| e.path == "streams.samples.args.query"));
+}
+
+#[test]
+fn parameterless_streams_keep_their_wire_format() {
+    for (mode, policy) in [
+        ("latest-value", r#"{"kind":"latest-value","window_ms":16}"#),
+        ("lossless(2)", r#"{"kind":"lossless","capacity":2}"#),
+        (
+            "loss-tolerant(3)",
+            r#"{"kind":"loss-tolerant","capacity":3}"#,
+        ),
+    ] {
+        let schema = meter_schema(&format!("module:\n  stream samples: string {mode}"));
+        let old = format!(
+            r#"{{"name":"samples","slice":"core","item":{{"kind":"string","max_bytes":null}},"contract":{policy},"grants":[],"doc":""}}"#
+        );
+        assert_eq!(serde_json::to_string(&schema.streams[0]).unwrap(), old);
+        let export = export::export_declaration_json(&schema).unwrap();
+        let doc: Value = serde_json::from_str(&export).unwrap();
+        assert_eq!(
+            doc["streams"]["samples"],
+            serde_json::from_str::<Value>(&old).unwrap()
+        );
+        assert_eq!(
+            serde_json::from_str::<StreamDecl>(&old).unwrap(),
+            schema.streams[0]
+        );
+    }
 }

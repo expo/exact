@@ -1089,6 +1089,13 @@ session_jni!(Java_exact_android_Native_setDark(
     u8::from(session.set_dark(dark != 0))
 });
 
+#[cfg(exact_app_scheme)]
+session_jni!(Java_exact_android_SchemeNative_take(
+    _env, session: &mut Session
+) -> JInt, fallback(-1) {
+    session.take_scheme().map_or(-1, JInt::from)
+});
+
 #[cfg(all(target_os = "android", not(exact_core_product)))]
 #[no_mangle]
 pub static EXACT_RELOADABLE: u8 = 1;
@@ -1263,11 +1270,15 @@ session_jni!(Java_exact_android_LocalCalls_sample(
     sequence: JLong,
     bytes: JByteArray,
     now: JLong,
-) -> JBoolean, fallback(0) {
+) -> JInt, fallback(0) {
     let Some(bytes) = read_byte_array(env, bytes) else {
         return 0;
     };
-    session.publish_local_sample(ticket as u64, sequence as u64, &bytes, now as u64) as JBoolean
+    match session.publish_local_sample(ticket as u64, sequence as u64, &bytes, now as u64) {
+        Some(exact_engine_api::Verdict::Accepted) => 1,
+        Some(_) => -1,
+        None => 0,
+    }
 });
 
 #[cfg(exact_android_open_url)]
