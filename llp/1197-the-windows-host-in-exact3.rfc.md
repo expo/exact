@@ -27,7 +27,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 - **Display stills.** The optional `screen-capture` link exposes
   [the Windows provider](../modules/packages/screen-capture/src/capture.rs)
   to Rust hosts under LLP 1172.008.000. Before arming a capture action,
-  call `Consent::request` with the session's grants. Require `native.module`
+  call `Consent::request` with the session's grants and the window that
+  asks, which then owns the question. Require `native.module`
   for `screen-capture` with `captureScreens` and ask for one capture of all
   displays. Drop unused consent on session teardown. The action consumes
   consent and checks the current grants. The worker samples the physical
