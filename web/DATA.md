@@ -31,7 +31,7 @@ All routes in a live, whole document share the session. A routed account page ke
 
 Until the session check commits, Exact holds declared HTTP and app source reads and refuses sends. A login change clears their answers and discards late replies. A confirmed signed-out visitor can still run public sources.
 
-On an account page, install the TypeScript tools even for default-mode `app.ts` sources. Use literal import paths. Exact bundles the source entry and its helpers, including lazy imports, into one factory. Calls share an instance until the login ends. The first call after the next confirmation creates a fresh instance, even if the same person signs in again.
+An account page with app sources needs the TypeScript tools, even for a default-mode `app.ts`. Exact fetches them if the installed toolchain pins them. Otherwise, [install the tools locally](../docs/site/pages/start.md#typescript-tools). Use literal import paths. Exact bundles the source entry and its helpers, including lazy imports, into one factory. Calls share an instance until the login ends. The first call after the next confirmation creates a fresh instance, even if the same person signs in again.
 
 The web publisher refuses app-owned views, game surfaces and package providers alongside account operations. Their instances can outlive a login. This includes local package imports in `app.ts`, standard package operations and the clipboard adapter for `copyText`. Use built-in elements and declared HTTP or app sources on these pages.
 
@@ -200,6 +200,25 @@ The publisher includes the shared Rust reader only for a changing binding. The b
 ## Edit a Markdown document
 
 Use `textarea markup="markdown"` for source edits. The field's `selectionchange` handler receives an `InputEvent` with UTF-16 offsets. Its `select` handler receives a `MarkdownSelection`. To apply a toolbar command, use `format("draft", "bold")` with the field's ID. The editor needs WebAssembly and accepts up to 128 KiB of source and command text per edit. Without WebAssembly, the field still accepts plain text. An editor can share a publication with routed pages and static page enumeration; snapshots and fragments exclude it.
+
+To move one block in a focused, writable field on the web, call `format("draft", "moveBlockUp")` or `format("draft", "moveBlockDown")`. Write the command as a string literal so the publisher includes block moves only when needed. Your app chooses the keys. This example uses Control+Shift+Up and Control+Shift+Down.
+
+```contract
+component App:
+  state body = "# Weekly review\n\nTwo runs failed on Tuesday.\n\nOnboarding plan"
+  action reorder(key: string, e: KeyboardEvent):
+    if !e.isComposing && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey:
+      if key == "ArrowUp":
+        preventDefault()
+        format("draft", "moveBlockUp")
+      elif key == "ArrowDown":
+        preventDefault()
+        format("draft", "moveBlockDown")
+  view:
+    textarea id="draft" aria-label="Draft" bind=body markup="markdown" keydown=reorder
+```
+
+The block containing the caret or selection trades places with one neighbor. Lists, quotes and fenced code move whole. The selection follows the block, and one Undo restores the previous text. Nothing moves during composition, across multiple selected blocks, on a blank separator or past either end of the document.
 
 Set `"web_styled_markdown": true` to hide Markdown syntax in fields mounted on the client. Each field uses the reader's styles, keeps Markdown in its value and reports source offsets. Undo and redo stay with that field and reset when a new value replaces the draft. Server-rendered fields and browsers without plaintext editing support retain a native textarea.
 
