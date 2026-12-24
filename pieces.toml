@@ -479,6 +479,7 @@ grow = [
   [29, "A route file brings the style rules of the slider and swatch parts in its view, and the code that keeps a slider's fill at its value."],
   [92, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
   [159, "Apps keep first-legend controls and links usable in disabled fieldsets during click replay, route slides, keyboard navigation and gestures, including in shared components and slots."],
+  [5, "The web publisher gives each row of a repeated slot its own state and declares the kept state of every embed that reads it."],
 ]
 
 [[piece]]
