@@ -462,6 +462,7 @@ grow = [
   [25, "Each built page keeps values written only on other pages in its HTML and chooses a script that can update its own labels after a press."],
   [102, "A shared library screen can switch between its list and sidebar shortcuts as the web outlet changes size while keeping the selected detail."],
   [15, "Web pages keep the components of a column current and draw those of a pointer condition in their place."],
+  [25, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
 ]
 
 [[piece]]
@@ -1652,6 +1653,7 @@ grow = [
   [14, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
   [136, "Keyed iOS stacks can return to the selected Back menu visit with its scroll position intact while respecting shared Back controls and leaving the UIKit handler out of Mac apps."],
   [3, "Check that an iOS app selects one approved call transport and keeps the recorder and video player from taking over its audio session."],
+  [89, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
 ]
 
 [[piece]]
@@ -2573,6 +2575,7 @@ grow = [
   [5, "A shared library screen can switch between its list and sidebar shortcuts as the web outlet changes size while keeping the selected detail."],
   [9, "Modal routes with declared heights open as Material bottom sheets on Android."],
   [78, "Keyed iOS stacks can return to the selected Back menu visit with its scroll position intact while respecting shared Back controls and leaving the UIKit handler out of Mac apps."],
+  [60, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
 ]
 
 [[piece]]
@@ -3921,6 +3924,7 @@ grow = [
   [39, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
   [28, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
   [227, "Modal routes with declared heights open as Material bottom sheets on Android."],
+  [30, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
 ]
 
 [[piece]]
@@ -4265,7 +4269,7 @@ path = "host/windows/app"
 check = "cargo test -p exact-windows-app --features script"
 seeded = "cargo test -p exact-windows-app --features script seeded_"
 interface = "host/windows/app/src/lib.rs"
-ceiling = 441
+ceiling = 445
 
 [[piece]]
 path = "host/windows/raster"
@@ -4437,6 +4441,7 @@ grow = [
   [49, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
   [4, "A Windows app opens each window from the plan it inspected when it loaded, and text drawn by the system still finds every pixel of a frame that was one colour."],
   [17, "The plan runner checks a plan, and a field's label, length limit and first value, without opening a window. A web picture that finishes loading wakes the window of an app without data requests."],
+  [7, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
 ]
 
 [[piece]]
@@ -4736,6 +4741,7 @@ grow = [
   [210, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
   [65, "Scroll bars, keys and the wheel move the scroller on top and rest on the next snap position when the scroller holds all of them, and a button's symbol stands where the page puts it."],
   [3, "A hidden run inside a paragraph is neither measured, drawn nor spoken on any native host."],
+  [9, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
 ]
 
 [[piece]]
@@ -5325,7 +5331,7 @@ path = "engine/origin-state"
 check = "cargo test -p exact-origin-state"
 seeded = "cargo test -p exact-origin-state seeded_"
 interface = "engine/origin-state/src/lib.rs"
-ceiling = 3200
+ceiling = 3253
 
 [[piece]]
 path = "game/fixtures/vector-swarm"
