@@ -133,7 +133,7 @@ pub(crate) fn compile_in(
             contract_lower::LoweredPlan::Ordinary(plan) => plan,
             contract_lower::LoweredPlan::Collection(plan, _) => plan.plan(),
         };
-        map.check_host_support(plan, target)?;
+        map.check_host_support(target, plan)?;
     }
     Ok(match lowered {
         contract_lower::LoweredPlan::Ordinary(plan) => PortCompiled::Ordinary(plan, map),

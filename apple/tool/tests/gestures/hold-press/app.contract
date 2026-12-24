@@ -11,6 +11,8 @@ component App:
       opens = opens + 1
   action readTotals:
     result = `Taps ${taps}, holds ${holds}, swipes ${swipes}`
+  action locate(e: TapEvent):
+    result = `${round(e.offsetX)},${round(e.offsetY)}`
   action tap:
     taps = taps + 1
   action hold:
@@ -30,3 +32,5 @@ component App:
       button "Read totals" press=readTotals
       button "Talk" press=talk aria-keyshortcuts="Meta+Shift+S"
       text `Counts ${clicks} opens ${opens}` testId="counts"
+      column width=200 height=80 scale=1.5 translate="40px 20px" align-items="center" justify-content="center" gesture="tap(taps=2)" dblclick=locate:
+        text "Photo" testId="center"

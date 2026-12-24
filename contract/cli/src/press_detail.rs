@@ -63,7 +63,8 @@ pub(super) fn unsupported(
     };
     for (id, node) in exact_core_plan::native_tables::listeners(plan, EventKind::Press) {
         let handlers = node.handlers.iter().map(|h| plan.handler(h));
-        if !plan.takes_event_record_in(handlers, EventKind::Press, 0, |id| readers.contains(&id)) {
+        let presses = handlers.filter(|h| h.event == EventKind::Press);
+        if !plan.takes_record(presses, 0, |id| readers.contains(&id)) {
             continue;
         }
         if target == "ios"

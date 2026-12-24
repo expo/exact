@@ -157,17 +157,28 @@ impl Plan {
         self.takes_event_record(super::EventKind::Press, 0)
     }
 
+    /// Whether the host needs to project recognized taps into local coordinates.
+    pub fn uses_tap_positions(&self) -> bool {
+        self.takes_event_record(super::EventKind::Dblclick, 0)
+    }
+
+    /// Whether this handler needs the position after its callers bind their arguments.
+    pub fn takes_tap_position(&self, handler: &super::HandlersRow) -> bool {
+        handler.event == super::EventKind::Dblclick
+            && self.takes_record(core::iter::once(handler), 0, |_| true)
+    }
+
     /// Follow action props through component uses, counting the event's scalar arguments.
     /// Only the shortest bound prefix for each action can expose a trailing parameter.
     pub fn takes_event_record(&self, event: super::EventKind, scalars: u32) -> bool {
-        self.takes_event_record_in(self.handlers.iter(), event, scalars, |_| true)
+        let handlers = self.handlers.iter().filter(|h| h.event == event);
+        self.takes_record(handlers, scalars, |_| true)
     }
 
-    /// Whether a handler supplies a trailing record to a selected action.
-    pub fn takes_event_record_in<'a>(
+    /// Whether one of these handlers supplies a trailing record to a selected action.
+    pub fn takes_record<'a>(
         &self,
         mut handlers: impl Iterator<Item = &'a super::HandlersRow>,
-        event: super::EventKind,
         scalars: u32,
         selected: impl Fn(super::ActionsId) -> bool,
     ) -> bool {
@@ -181,8 +192,7 @@ impl Plan {
             }
         }
         if min_prop >= max_prop {
-            return handlers
-                .any(|h| h.event == event && takes(h.action, h.args.len.saturating_add(scalars)));
+            return handlers.any(|h| takes(h.action, h.args.len.saturating_add(scalars)));
         }
         const INLINE: usize = 32;
         let mut pending: SmallStack<(u32, u32, u32, u32), INLINE> = SmallStack::default();
@@ -192,9 +202,6 @@ impl Plan {
                 .flatten()
         };
         for h in handlers {
-            if h.event != event {
-                continue;
-            }
             let bound = h.args.len.saturating_add(scalars);
             if let Some((def, slot)) = prop_of(h.action) {
                 pending.push((h.action.0, def.0, slot, bound));
