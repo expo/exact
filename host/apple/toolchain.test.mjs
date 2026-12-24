@@ -1,8 +1,8 @@
 import { test, expect, spyOn } from 'bun:test';
 import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, utimesSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { relative, resolve } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { basename, relative, resolve } from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
 import * as appleToolchain from './toolchain.mjs';
 import { appleCommand, crossSdk, ipaZip, experimental, spawn as appleSpawn, spawnSync as appleSpawnSync, swiftDebugInfo, swiftOptimization, swiftOptimizationKey } from './toolchain.mjs';
 import { widgetReload } from './widgets.mjs';
@@ -376,7 +376,7 @@ test('native tool invocations and host builds are unchanged', () => {
 test('Linux ad-hoc signing seals each bundle without re-signing its already signed children', () => {
   const options = { env: { EXACT_APPLE_CODESIGN: '/tools/rcodesign' } };
   const args = ['--force', '--sign', '-', '--timestamp=none', '--identifier', 'com.exact.test', '--entitlements', '/a:folder/entitlements.plist', '/path with spaces/App.app'];
-  expect(appleCommand('codesign', args, options, 'linux')).toEqual(['/tools/rcodesign', ['sign', '--config-file', '/dev/null', '--timestamp-url', 'none', '--shallow', '--binary-identifier', 'com.exact.test', '--entitlements-xml-file', 'main:/a:folder/entitlements.plist', '/path with spaces/App.app'], options]);
+  expect(appleCommand('codesign', args, options, 'linux')).toEqual(['/tools/rcodesign', ['sign', '--config-file', '/dev/null', '--timestamp-url', 'none', '--shallow', '--binary-identifier', 'com.exact.test', '--entitlements-xml-file', '@main:/a:folder/entitlements.plist', '/path with spaces/App.app'], options]);
   expect(appleCommand('codesign', args, options, 'darwin')).toEqual(['codesign', args, options]);
   expect(() => appleCommand('codesign', ['--sign', 'keychain-only-identity', '/App.app'], options, 'linux')).toThrow('macOS Keychain');
   expect(() => appleCommand('codesign', ['--sign', '-', '--unknown', '/App.app'], options, 'linux')).toThrow('unsupported portable codesign');
@@ -481,29 +481,28 @@ test('Linux archives record the actual SDK build without inventing an Xcode or m
 }));
 
 
-test.skipIf(!process.env.EXACT_APPLE_CODESIGN || (process.platform !== 'darwin' && !process.env.EXACT_SIGNING_FIXTURE))('portable certificate signing and CMS profile decoding use file credentials and verify their cryptographic signatures', () => {
+test.skipIf(!process.env.EXACT_APPLE_CODESIGN || (process.platform !== 'darwin' && !process.env.EXACT_SIGNING_FIXTURE))('portable certificate signing keeps the requested entitlements and verifies the binary and CMS profile', () => {
   const root = mkdtempSync(resolve(tmpdir(), 'exact-p12-signing-'));
-  const run = (command, args) => {
-    const r = spawnSync(command, args, { encoding: 'utf8' });
-    expect(r.status, r.stderr).toBe(0); return r;
-  };
   try {
     const cert = resolve(root, 'certificate.pem'), key = resolve(root, 'key.pem'), p12 = resolve(root, 'identity.p12'), password = resolve(root, 'password');
     writeFileSync(password, 'qualification-only-password', { mode: 0o600 });
     const config = resolve(root, 'openssl.cnf'); writeFileSync(config, '[req]\ndistinguished_name=dn\n[dn]\nCN=Exact Signing Qualification\n[signing]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=critical,codeSigning\n');
-    run('openssl', ['req', '-x509', '-config', config, '-extensions', 'signing', '-newkey', 'rsa:2048', '-nodes', '-sha256', '-days', '1', '-subj', '/CN=Exact Signing Qualification/OU=EXACTTEST1', '-keyout', key, '-out', cert]);
-    run('openssl', ['pkcs12', '-export', '-inkey', key, '-in', cert, '-out', p12, '-passout', `file:${password}`, '-keypbe', 'PBE-SHA1-3DES', '-certpbe', 'PBE-SHA1-3DES', '-macalg', 'sha1']);
+    execFileSync('openssl', ['req', '-x509', '-config', config, '-extensions', 'signing', '-newkey', 'rsa:2048', '-nodes', '-sha256', '-days', '1', '-subj', '/CN=Exact Signing Qualification/OU=EXACTTEST1', '-keyout', key, '-out', cert], { stdio: 'pipe' });
+    execFileSync('openssl', ['pkcs12', '-export', '-inkey', key, '-in', cert, '-out', p12, '-passout', `file:${password}`, '-keypbe', 'PBE-SHA1-3DES', '-certpbe', 'PBE-SHA1-3DES', '-macalg', 'sha1']);
     const binary = resolve(root, 'Signed'); copyFileSync(process.env.EXACT_SIGNING_FIXTURE ?? '/usr/bin/true', binary);
+    const requested = resolve(root, 'requested:rights.plist');
+    writeFileSync(requested, `<plist version="1.0"><dict><key>dev.exact.proof</key><string>${basename(root)}</string></dict></plist>`);
     const options = { env: { ...process.env, EXACT_APPLE_SIGN_PASSWORD_FILE: password }, encoding: 'utf8' };
-    const command = appleCommand('codesign', ['--force', '--sign', p12, '--timestamp=none', binary], options, 'linux');
+    const command = appleCommand('codesign', ['--force', '--sign', p12, '--timestamp=none', '--entitlements', requested, binary], options, 'linux');
     expect(command[1]).not.toContain('qualification-only-password');
-    const signed = spawnSync(...command); expect(signed.status, signed.stderr).toBe(0);
-    run(process.env.EXACT_APPLE_CODESIGN, ['verify', '--config-file', '/dev/null', binary]);
+    execFileSync(...command);
+    expect(execFileSync(process.env.EXACT_APPLE_CODESIGN, ['print-signature-info', '--config-file', '/dev/null', binary]).includes(`<string>${basename(root)}</string>`), 'The signed executable lost dev.exact.proof').toBe(true);
+    execFileSync(process.env.EXACT_APPLE_CODESIGN, ['verify', '--config-file', '/dev/null', binary], { stdio: 'pipe' });
     if (process.env.EXACT_SIGNING_EVIDENCE) copyFileSync(binary, process.env.EXACT_SIGNING_EVIDENCE);
-    if (process.platform === 'darwin') run('codesign', ['--verify', '--strict', binary]);
+    if (process.platform === 'darwin') execFileSync('codesign', ['--verify', '--strict', binary]);
     const profile = resolve(root, 'profile.plist'), cms = resolve(root, 'profile.mobileprovision');
     writeFileSync(profile, '<?xml version="1.0"?><plist version="1.0"><dict><key>Name</key><string>Portable qualification</string><key>TeamIdentifier</key><array><string>EXACTTEST1</string></array><key>Platform</key><array><string>iOS</string></array><key>ExpirationDate</key><date>2099-01-01T00:00:00Z</date><key>Entitlements</key><dict><key>application-identifier</key><string>EXACTTEST1.dev.exact.fixture</string><key>get-task-allow</key><true/></dict></dict></plist>');
-    run('openssl', ['smime', '-sign', '-binary', '-nodetach', '-in', profile, '-signer', cert, '-inkey', key, '-outform', 'DER', '-out', cms]);
+    execFileSync('openssl', ['smime', '-sign', '-binary', '-nodetach', '-in', profile, '-signer', cert, '-inkey', key, '-outform', 'DER', '-out', cms]);
     expect(decodeProfile(cms, 'linux')).toMatchObject({ name: 'Portable qualification', team: 'EXACTTEST1', appId: 'EXACTTEST1.dev.exact.fixture', dev: true, platforms: ['iOS'], method: 'development' });
     const bytes = readFileSync(cms); const at = bytes.indexOf(Buffer.from('Portable qualification')); expect(at).toBeGreaterThan(0); bytes[at] ^= 1; writeFileSync(cms, bytes);
     expect(() => decodeProfile(cms, 'linux')).toThrow('cannot decode provisioning profile');

@@ -203,7 +203,7 @@ function portableSigning(args, env) {
   return [env.EXACT_APPLE_CODESIGN ?? 'rcodesign', ['sign', '--config-file', '/dev/null', '--timestamp-url', 'none', ...signing,
     ...(flags.has('--deep') ? [] : ['--shallow']),
     ...(values['--identifier'] ? ['--binary-identifier', values['--identifier']] : []),
-    ...(values['--entitlements'] ? ['--entitlements-xml-file', `main:${values['--entitlements']}`] : []),
+    ...(values['--entitlements'] ? ['--entitlements-xml-file', `@main:${values['--entitlements']}`] : []),
     ...(values['--options'] ?? '').split(',').filter(Boolean).flatMap(flag => ['--code-signature-flags', flag]), path]];
 }
 
