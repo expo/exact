@@ -25,7 +25,8 @@ mod release;
 use release::release_for;
 pub use release::{inspect, protocol_routes, release, release_record, Release};
 
-fn valid_scheme(scheme: &str) -> bool {
+/// URI scheme syntax (RFC 3986 §3.1). Each host checks which schemes it can handle.
+pub fn valid_scheme(scheme: &str) -> bool {
     scheme
         .as_bytes()
         .first()
