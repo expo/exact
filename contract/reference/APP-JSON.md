@@ -48,6 +48,10 @@ The current host packs require iOS 17.0 on a device and iOS 16.0 in the Simulato
 
 Set `host.android.minSdkVersion` to the oldest Android API level the app supports. Use an integer from 29 through 36 supported by the installed NDK. Write `30` without a decimal point. The default is 29. Embedded worlds require exactly 33. Without NDK metadata, `exact check` enforces the declared bounds alone. The target stays at 36. Every selected AAR must support the app's minimum.
 
+For a direct Android APK, set `app.version` to the display version, such as `"1.2.3"`. Set `host.android.buildNumber` to the Android version code, such as `"23"`. The code must be a decimal string from `"1"` through `"2100000000"` without leading zeros. If you omit it, the builder uses `app.buildNumber` under the same rules.
+
+In CI, `EXACT_VERSION` overrides the name and `EXACT_BUILD_NUMBER` overrides the code independently. A name alone selects code 1. A code alone leaves the name unset. If you supply neither, the APK omits both attributes. `exact check android` and `exact build android --plan` check the resolved values, including CI overrides. Play uses the version and code approved for the release.
+
 To publish a web app manifest with a static site, set `start_url` to a path such as `/` and list at least one icon in `icons`. The build includes `id`, `name`, `short_name`, `display`, `start_url`, `theme_color`, `background_color`, `launch_handler.client_mode`, `share_target` and `icons` when supplied.
 
 Use the optional `host.web.head` array for extra tags. Omitting it has the same effect as supplying an empty array.
@@ -55,7 +59,7 @@ Use the optional `host.web.head` array for extra tags. Omitting it has the same 
 | Key | Value | What it does |
 |---|---|---|
 | `$schema` | path or URL | An editor uses this for completions and checks. An app under `apps/` can use `../../tools/browser/app.schema.json`. |
-| `app` | object, required | Set `id` to a reverse-DNS identifier you own, such as `com.example.myapp`. Each part must start with a letter. Set `name` to the native display name. The defaults for `version` and `buildNumber` are `"1.0.0"` and `"1"`. `origin` names the web sign-in origin. `command` names an Exact 2 CLI shim. |
+| `app` | object, required | Set `id` to a reverse-DNS identifier you own, such as `com.example.myapp`. Each part must start with a letter. Set `name` to the native display name. Apple builds default to `"1.0.0"` for `version` and `"1"` for `buildNumber`. See [Android APK defaults](#identity-and-install). `origin` names the web sign-in origin. `command` names an Exact 2 CLI shim. |
 | `name` | string | The full name in the web manifest and the default web page title. |
 | `short_name` | string | The name where space is short, such as a home screen or a dock tile. |
 | `id` | string | The web manifest's `id`; usually the same as `app.id`. |
@@ -88,7 +92,7 @@ How the app appears outside its own window: the system's menus, share sheets, li
 | `intents` | `{ entities, tools }` | Describes Contract tools for Apple App Intents, Android AppFunctions and WebMCP. The prebuilt iOS host cannot run these tools through Siri or Shortcuts. |
 | `widgets` | list of widget entries | Home Screen and Lock Screen widgets: each a `kind`, the `component` that draws it, its `props`, `refresh`, `families` and `preview`. |
 | `live_activities` | list of Live Activity entries | Live Activities: each a `kind`, the `component` that draws it, its `state` and `preview`, with `push` for updates by push. |
-| `watch` | `{ source, component }` | A separate Contract entry for the [watchOS simulator trial](#watchos-simulator-trial). |
+| `watch` | `{ source, component, sync? }` | A separate Contract entry for the [watchOS simulator trial](#watchos-simulator-trial). |
 | `purchases` | `{ catalog }` | In-app purchases: `catalog` is a JSON file of products, relative to `app.json`, whose ids are the products set up in App Store Connect and Play Console. |
 | `audio_session` | `ambient`, `playback` or `playback-mix` | The audio session the app's sounds share. `ambient` (default) mixes with other apps and obeys the silent switch, `playback` ignores the switch and interrupts other audio, and `playback-mix` ignores the switch and mixes with other audio. |
 | `background_tasks` | list of `{ id, kind, handler, constraints }` | Background sync tasks. `kind` is `refresh` or `processing`. `handler` names an app source that takes no arguments. `constraints` sets network requirements (`any`, `connected`, `unmetered`) and power flags (`ios.requiresExternalPower`, `android.charging`). iOS derives `UIBackgroundModes` and `BGTaskSchedulerPermittedIdentifiers` from this list and registers the tasks before the first scene connects. See [`@exact/background`](../../modules/PACKAGES.md#exactbackground). |
@@ -123,10 +127,17 @@ JSON text is over 256 KiB is not saved.
 watchOS draws a button up to 56 points high, centred in its box. Leave at least 16 points between
 buttons with `height=44`.
 
+To send phone state to the watch, name it in `"watch": {…, "sync": {"state": ["routine"]}}`.
+Declare each name as a root `persist` state of one type in both entries. The phone writes it and
+the watch reads it. watchOS delivers the latest value, also after the watch app was closed. Until
+the first save on the phone, the watch shows its own initial value. The states together hold at
+most 60,000 bytes. An update can arrive at any time, so copy a value that must stay the same.
+
 The [workout example](../../host/trials/watchos/workout/) reads the same `routine.json` at
-build time in both entries. The phone computes the total in TypeScript. The watch advances
-through the rep targets on each Done press. A watch call to an app source in a TypeScript
-project fails the build with the source name. The trial has no runtime sync, timers or haptics.
+build time in both entries. The phone computes the total in TypeScript and can add reps, which
+it sends. The watch advances through the rep targets on each Done press and keeps the targets that
+a workout started with. A watch call to an app source in a TypeScript project fails the build with
+the source name. The trial has no timers or haptics.
 
 From the checkout root on an Apple silicon Mac with Xcode, Python 3 and the
 [TypeScript tools](../../docs/site/pages/start.md#typescript-tools), build the simulator pair with
@@ -181,7 +192,7 @@ Which packages and native modules the app links, and how each is configured.
 
 ## Module capabilities
 
-List the capabilities your operations require in `grants`. For `app.contract`, `exact check` reports missing grants (`manifest-grant-missing`) for each of `web`, `ios`, `macos`, `android` and `linux` configured under `host` in `app.json`. Even an empty object such as `"ios": {}` selects that host.
+List the capabilities your operations require in `grants`. For `app.contract`, `exact check` reports missing grants (`manifest-grant-missing`) for each of `web`, `ios`, `macos`, `android`, `linux` and `windows` configured under `host` in `app.json`. Even an empty object such as `"ios": {}` selects that host.
 
 If the entry file has another name or none of those hosts is configured, a check without a target can pass with a missing grant. Name a target to check it alone, as in `exact check ios`. With no target, `exact check --strict` also checks the preview used by `exact open` and `exact test`. The [security philosophy](../../security-philosophy.md) describes what grants enforce today.
 
@@ -233,12 +244,14 @@ The manifest cannot scope a standard package grant to a URL origin or path prefi
 
 [`dataActor`](#data-build-and-run) is available only in development builds until verification on a physical iPhone and approval of the beta waiver. Use the CLI built from source on a Mac with Xcode. Run `exact build ios --sdk simulator` or `exact build macos`. For a device, `exact build ios --sdk device --unsigned` produces a bundle for separate signing. Shared hosts and `exact test` refuse the declaration.
 
-By default, each native `app.ts` call starts with fresh module state. Grant `clock` for `Date` and `crypto.random` for `crypto.getRandomValues`, `crypto.randomUUID` and `crypto.subtle.digest`. Put the lines in one string literal or a template without interpolation.
+By default, each native `app.ts` call starts with fresh module state. Grant `clock` for `Date` and `crypto.random` for `crypto.getRandomValues`, `crypto.randomUUID` and `crypto.subtle.digest`. Put the grant lines in one string literal or a template without interpolation.
 
 ```ts
 export const grants = `clock
 crypto.random`;
 ```
+
+On native hosts, `crypto.subtle.digest` accepts `SHA-1`, `SHA-256`, `SHA-384` and `SHA-512`. Pass the algorithm as a string or in an object's `name` property. The name is case-insensitive.
 
 For an app that calls a named TypeScript source, `exact check ios`, `exact check android` and `exact check --strict` flag a computed grant string, `timers` or `sqlite.open` with `contract-ts-grants`. Use `after(ms, action)` in a Contract task for a delay. For SQLite on iOS, expose the operations through an [app-owned module](../../modules/AUTHORING.md).
 
@@ -422,7 +435,7 @@ Per-platform host settings, how people install the app and where its updates com
 
 | Key | Value | What it does |
 |---|---|---|
-| `host` | object | Each platform's host settings under `web`, `ios`, `macos`, `android`, `linux`, `windows`, `tvos` and `watchos`. The schema accepts `head`, `csp` and `cspReportOnly` in `host.web`. Static builds accept local stylesheet links and deferred scripts in `head`. `host.android.applicationId` and `host.ios.bundleId` select [store identifiers](#identity-and-install). `host.ios` also takes `buildNumber`, `deviceFamily`, `minimumOS`, `icon` (an Icon Composer project), `launchImage`, `appClip`, `associatedDomains`, `backgroundModes` and `urlSchemes`; raw `host.ios.infoPlist` and `host.ios.entitlements` dictionaries are refused (use typed fields and grants). `host.macos` takes `resources`, `minimumOS`, `activationPolicy`, `window`, `urlSchemes`, `store`, `storeSources`, `mcpRelay`, `workspace`, `prewarmReader` and `workerEngine`. Set `mcpRelay` to `true` alongside `store` to bundle `Contents/Helpers/exact-mcp`, which connects a local stdio MCP client to the app while it is open. The setting adds nothing else to the app. For the helper to connect, `store.rs` must open `LocalMcp` and decide whether to accept each client. `store.rs` reaches `LocalMcp` through the library named in `rust.module.package`, which must depend on `exact-agent-mcp` and export `LocalMcp` or a wrapper for it. An app with such a library builds only without a host pack. `host.windows` takes `window`, and `windows`, `linux` and `android` accept `painter`. |
+| `host` | object | Each platform's host settings under `web`, `ios`, `macos`, `android`, `linux`, `windows`, `tvos` and `watchos`. The schema accepts `head`, `csp` and `cspReportOnly` in `host.web`. Static builds accept local stylesheet links and deferred scripts in `head`. `host.android.applicationId` and `host.ios.bundleId` select [store identifiers](#identity-and-install). `host.android` also takes `minSdkVersion` and `buildNumber`. `host.ios` also takes `buildNumber`, `deviceFamily`, `minimumOS`, `icon` (an Icon Composer project), `launchImage`, `appClip`, `associatedDomains`, `backgroundModes`, `urlSchemes`, `localNetworking` (the local network usage text; setting it also defaults `appTransportSecurity.allowsLocalNetworking` to `true`) and `appTransportSecurity` (`allowsLocalNetworking` lifts the iOS block on plain HTTP to local hosts and `allowsArbitraryLoads` to any host; `exact:http` still requires HTTPS outside loopback); raw `host.ios.infoPlist` and `host.ios.entitlements` dictionaries are refused (use typed fields and grants). `host.macos` takes `resources`, `minimumOS`, `activationPolicy`, `window`, `urlSchemes`, `store`, `storeSources`, `mcpRelay`, `workspace`, `prewarmReader` and `workerEngine`. Set `mcpRelay` to `true` alongside `store` to bundle `Contents/Helpers/exact-mcp`, which connects a local stdio MCP client to the app while it is open. The setting adds nothing else to the app. For the helper to connect, `store.rs` must open `LocalMcp` and decide whether to accept each client. `store.rs` reaches `LocalMcp` through the library named in `rust.module.package`, which must depend on `exact-agent-mcp` and export `LocalMcp` or a wrapper for it. An app with such a library builds only without a host pack. `host.windows` takes `window` and `local` ([sample rows](../../docs/site/pages/platforms/windows.md#data)), and `windows`, `linux` and `android` accept `painter`. |
 | `install` | object | How people install the app, under `web`, `ios` and `macos`: `methods` (each a `kind`, such as `browser`, `testflight`, `app-store`, `download` or `terminal`, and a `url`), an optional `recommended` method and further `urls`. |
 | `deploy` | object | Where the app's updates come from and how they apply: `channel`, `channels`, `signing` (`keys`, `key`), `activate` (`next-launch`, `app-decides` or `immediate`) and per-platform `store`. It is policy, never identity. |
 | `toolchain` | content hash | Written by the toolchain: the web toolchain archive the app is pinned to. |
@@ -445,6 +458,10 @@ All four dimensions in `host.macos.window` measure the content area in points. A
 
 Each dimension must be positive. The minimum width and height cannot exceed the corresponding opening dimensions.
 
+When you reopen a [named window](../../docs/site/pages/windows.md#window-size-and-relaunch), including Settings, Exact restores its position and size from when the window closed or the app quit. The minimum dimensions still apply. Exact skips saving a window in full screen or one that closes before its first page appears. It ignores a saved frame that lies entirely outside the visible area of every connected display.
+
+Unnamed windows do not save their frames. The main window saves its frame only if you set `host.macos.workspace`.
+
 ## Static web build
 
 Switches for `exact --static-web build`. See the [web reference](../../web/REFERENCE.md) for the build itself.
@@ -464,7 +481,7 @@ Switches for `exact --static-web build`. See the [web reference](../../web/REFER
 | `web_shortcuts` | `{ in_editors, repeat, when_hidden }` | Run visible buttons' `aria-keyshortcuts` in the current document or modal: `in_editors` chords also act in text fields, `repeat` chords on a held key, and `when_hidden` names buttons whose shortcuts work while hidden. |
 | `web_source_worker` | worker name | A worker in `modules/web` that a live Markdown reader with app sources runs in. |
 | `web_styled_markdown` | boolean | Draw inserted Markdown fields as styled text with source offsets and local undo. |
-| `web_tooltips` | object | How manual tooltips show: `placement` (`above` or `below`), delays, `viewport_inset` and dismissal. |
+| `web_tooltips` | object | How manual tooltips and [`interestfor` hints](../../web/INTERACTIONS.md#show-a-tooltip) show on the web: `placement` (`above` or `below`), delays, `viewport_inset` and dismissal. macOS uses only `hover_delay_ms` and `focus_delay_ms`, and only for `interestfor` hints. |
 | `web_worlds` | object | Built game directories inside the app, by Contract canvas surface name. |
 
 ### Paths another site serves

@@ -284,6 +284,7 @@ fn build_at(
     let shared_host = resident.is_some() || options.reference || own.is_shared_host();
     let frame_health = swift_link::frame_health(&manifest, shared_host)?;
     let manifest_id = publication::manifest_id(&action, &manifest, options)?;
+    own.select_watch_state(&action, &manifest)?;
     let versions = manifest_id
         .as_ref()
         .map(|_| exact_apple_stamp::plist::BundleOverrides::default().versions(&manifest))
@@ -753,7 +754,7 @@ fn build_at(
         let shortcuts = selection::shortcuts(&plan);
         let buttons = shortcuts || own.config.button_hints;
         native_hints |= main_thread_host
-            || selection::native_hints(&plan)
+            || selection::uikit_native_hints(&plan, origin.is_none() || account)
             || markdown
             || reloadable
             || exact_core_link::plan_uses_button_face(&plan)
@@ -914,7 +915,7 @@ fn build_at(
         );
         let worker_engine = hooks.worker_engine_enabled(
             app_dir,
-            own.is_core(),
+            own.is_core() && own.watch_state.is_none(),
             own.config.button_metrics,
             simulator,
         ) && !is_resident
@@ -1290,6 +1291,7 @@ fn build_at(
             sources.push(root().join("modules/packages/notifications/swift/PushDelegate.swift"));
         }
         hooks.emit(&mut registry);
+        own.link_watch_state(&mut registry, &mut sources);
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
         let prefix = haptics::action_prefix(origin.as_ref(), selected_inputs, worker_engine);
         if own.config.delivery_check {
