@@ -31,9 +31,14 @@ final class SceneVideoView: UIView {
   private var requested = CMTime.invalid
   /// A video that had ended was moved. As in HTML, it waits there for the next Play.
   private var waitsForPlay = false
-  /// The playhead that the player has yet to reach. A looper fills its queue later, and a ready
-  /// player reports the old time until its seek finishes.
-  private var resumeAt: CMTime?
+  /// A looper can supply its first item later. Once issued, a seek belongs to that pass alone.
+  private var pendingSeek: (time: CMTime, item: AVPlayerItem?)?
+  private var seekID: UInt64 = 0
+  private var resumeAt: CMTime? {
+    guard let pendingSeek, pendingSeek.item == nil || pendingSeek.item === player?.currentItem
+    else { return nil }
+    return pendingSeek.time
+  }
   private var fit: UInt32 = 0
   private var hasCornerClip = false
   private var audioSessionActivated = false
@@ -126,7 +131,6 @@ final class SceneVideoView: UIView {
     let loopChanged = self.isLooping != loop
     let pausedChanged = self.isPaused != paused
     let mutedChanged = self.isMuted != muted
-    let explicitResume = self.isPaused && !paused
     let volumeChanged = self.volume != volume
     let rateChanged = self.rate != rate
     let seeks = position >= 0 && self.position != position
@@ -145,11 +149,8 @@ final class SceneVideoView: UIView {
       self.isBundled = bundled
       rebuildPlayer(seekTo: position > 0 ? requested : nil)
     } else if loopChanged && !source.isEmpty {
-      let current = player?.currentTime()
-      let validTime =
-        (current != nil && current!.isValid && current!.isNumeric) ? current : nil
-      // A position that still waits for an item has not reached the playhead.
-      rebuildPlayer(seekTo: seeks ? requested : resumeAt ?? validTime)
+      let current = player?.currentTime() ?? .invalid
+      rebuildPlayer(seekTo: seeks ? requested : resumeAt ?? (current.isNumeric ? current : nil))
     } else if let player {
       if mutedChanged {
         player.isMuted = muted
@@ -172,7 +173,7 @@ final class SceneVideoView: UIView {
           player.pause()
         } else {
           // A requested frame just before the end is where Play starts.
-          if explicitResume && !loop && !seeks && isAtEnd(within: 0.05),
+          if !loop && !seeks && isAtEnd(within: 0.05),
             let item = player.currentItem,
             requested >= item.duration || (resumeAt == nil && item.currentTime() != requested)
           {
@@ -280,7 +281,7 @@ final class SceneVideoView: UIView {
     }
     looper?.disableLooping()
     looper = nil
-    resumeAt = nil
+    pendingSeek = nil
     waitsForPlay = false
     player?.removeAllItems()
     player = nil
@@ -302,7 +303,7 @@ final class SceneVideoView: UIView {
       updateVideoLayout()
       return
     }
-    if let resumeAt, let player { seek(player, to: resumeAt) }
+    if let pendingSeek, pendingSeek.item == nil, let player { seek(player, to: pendingSeek.time) }
     presentationSizeObserver = item.observe(\.presentationSize, options: [.initial, .new]) {
       [weak self] observed, _ in
       DispatchQueue.main.async {
@@ -429,20 +430,22 @@ final class SceneVideoView: UIView {
   }
 
   private func seek(_ player: AVQueuePlayer, to time: CMTime) {
-    resumeAt = time
-    guard let item = player.currentItem else { return }
+    seekID &+= 1
+    let item = player.currentItem
+    pendingSeek = (time, item)
+    guard let item else { return }
     guard item.status == .readyToPlay else {
       // It reports the new time at once, and AVFoundation takes no completion handler yet.
-      resumeAt = nil
+      pendingSeek = nil
       player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
       return
     }
     player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) {
-      [weak self, weak player] _ in
+      [weak self, seekID] _ in
       DispatchQueue.main.async {
-        // A newer seek ends this one early.
-        guard let self, self.player === player, self.resumeAt == time else { return }
-        self.resumeAt = nil
+        // Clearing currentTime lets the app ask for the same time again.
+        guard let self, self.seekID == seekID else { return }
+        self.pendingSeek = nil
       }
     }
   }
@@ -472,11 +475,7 @@ final class SceneVideoView: UIView {
     }
     installForegroundObserverIfNeeded()
     if let seekTo { seek(queuePlayer, to: seekTo) }
-    if isPaused {
-      queuePlayer.pause()
-    } else {
-      queuePlayer.play()
-    }
+    if !isPaused { queuePlayer.play() }
   }
 
   func ensurePlaybackAudioSessionIfAudible() {

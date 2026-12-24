@@ -1279,14 +1279,13 @@ mod material_tests;
 #[cfg(exact_advisory)]
 pub(super) fn control_hint(
     kind: exact_scene::Kind,
-    role: Option<u32>,
+    role: u32,
     set: Option<&dyn Set>,
 ) -> Result<Option<String>, exact_core::CoreFault> {
     use exact_scene::{Kind, Role};
     let Some(hint) = set.and_then(|s| column_text(s, PropId::AccessibilityHint)) else {
         return Ok(None);
     };
-    let role = role.unwrap_or(kind.role() as u32);
     match kind {
         Kind::Button | Kind::Pressable | Kind::Field | Kind::Switch => {}
         Kind::NativeView => return Ok(None),
@@ -1310,6 +1309,15 @@ pub(super) fn display_fields(
                 any(not(exact_core_product), exact_date_input)
             )) && matches!(kind, Kind::Date | Kind::Time)),
     )?;
+    // An empty bound value can match an option. Only an unbound select defaults
+    // to its first enabled option.
+    #[cfg(any(
+        not(exact_core_product),
+        all(exact_select_control, not(exact_host_appkit))
+    ))]
+    if kind == Kind::Select && fields.text.is_none() {
+        fields.text = row.properties.owned(StringProperty::Value)?;
+    }
     // The heading row carries the weight of a system face. Hosts resolve any other family
     // from the text style row.
     #[cfg(all(exact_typography, exact_family_headings))]
