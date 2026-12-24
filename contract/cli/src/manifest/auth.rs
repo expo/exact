@@ -22,29 +22,31 @@ pub struct AuthManifest {
 }
 
 impl Manifest {
+    /// Advice shared by the compiler and web publisher. Pass the declaration
+    /// or call as it should appear in the message, with its quotes.
+    pub fn missing_web_sign_in(construct: &str) -> (String, &'static str) {
+        (
+            format!("{construct} needs a sign-in method in `auth.web`"),
+            WEB_FIX,
+        )
+    }
+
     /// The common web-target refusal for a manifest selecting native PKCE
     /// without a valid web sign-in configuration (`auth.web`, LLP 1172.009 E5).
     pub fn web_account_refusal(json: &serde_json::Value) -> Option<(String, &'static str)> {
-        if json
-            .pointer("/auth/kind")
-            .and_then(serde_json::Value::as_str)
-            != Some("oauth2-pkce")
-        {
+        if json["auth"]["kind"] != "oauth2-pkce" {
             return None;
         }
         match web_auth(json) {
             Ok(Some(_)) => None,
-            Ok(None) => Some((
-                "`auth`: account sign-in is not yet supported on the web target".into(),
-                WEB_FIX,
-            )),
+            Ok(None) => Some(Self::missing_web_sign_in("`auth`")),
             Err(why) => Some((why, WEB_PATHS)),
         }
     }
 
     /// The web target's refusal of `plan`, built from `input`: the manifest
     /// beside it selecting native PKCE, or an account source the plan
-    /// reaches. The web target does not answer account sign-in.
+    /// reaches. Both need a web sign-in method.
     pub(crate) fn web_account(plan: &exact_plan::Plan, input: &Path) -> Option<CompileError> {
         let manifest = input.parent().map(|dir| dir.join("app.json"));
         let json: Option<serde_json::Value> = manifest
@@ -64,16 +66,10 @@ impl Manifest {
         if json.is_some_and(|json| matches!(web_auth(json), Ok(Some(_)))) {
             return None;
         }
-        let (message, fix) = match json.and_then(Self::web_account_refusal) {
-            Some(refusal) => refusal,
-            None => (
-                format!(
-                    "`{}`: account sign-in is not yet supported on the web target",
-                    plan.account_call()?
-                ),
-                WEB_FIX,
-            ),
-        };
+        let (message, fix) = json.and_then(Self::web_account_refusal).or_else(|| {
+            let name = plan.account_call()?;
+            Some(Self::missing_web_sign_in(&format!("`{name}`")))
+        })?;
         Some(CompileError {
             pass: "target",
             id: "target-account-unsupported".into(),
@@ -335,8 +331,10 @@ pub struct WebAuth {
     pub sign_out: String,
 }
 
+/// What to do when a Contract source asks the web host to fill a secret header.
+pub const WEB_SECRET_FIX: &str = "Remove the header that reads this secret. If the API accepts the reader's OAuth token, set `auth.web.kind` to `oauth2-pkce`. For a private app key, use `cookie-session` and have the account server add the header.";
 /// The fix for a web build of an account app without `auth.web`.
-pub const WEB_FIX: &str = "Add `auth.web` with kind `cookie-session` and same-origin `session`, `signIn` and `signOut` paths, remove the account declaration, or build for a native host";
+pub const WEB_FIX: &str = "In the `app.json` OAuth provider, set `auth.web.kind` to `oauth2-pkce` for a public browser client or `cookie-session` for an account server. See both setups at https://exact.expo.dev/docs/learn/sign-in#sign-in-on-the-web. For a native-only app, build for a native host";
 /// The fix for an `auth.web` path the web target refuses.
 pub const WEB_PATHS: &str = "Give `auth.web` paths on the account origin, such as `/auth/session`";
 
@@ -641,19 +639,21 @@ pub(crate) fn check_unsealed_headers(
     file: &File,
     sources: &crate::sources::Sources,
 ) -> Result<(), Vec<CompileError>> {
+    let fix = if host == "web" {
+        WEB_SECRET_FIX
+    } else {
+        "Remove the header or use an account-capable host with `partition account keep-sealed` and `auth` in app.json."
+    };
     check_headers(
         file,
         |_| false,
         |name, span| {
-            let message = if host == "web" {
-                format!("The web host cannot fill this app's source secret header with the kept secret `{name}`. Remove the header and use an `auth.web` cookie session with a same-origin backend that adds it.")
-            } else {
-                format!("The `{host}` host cannot fill the kept secret `{name}` for this app. Remove the header or use an account-capable host with `partition account keep-sealed` and `auth` in app.json.")
-            };
             sources.resolve(CompileError {
                 pass: "target",
                 id: "target-secret-header".into(),
-                message,
+                message: format!(
+                    "The `{host}` host cannot fill the kept secret `{name}` for this app. {fix}"
+                ),
                 span,
                 file: None,
                 related: Box::new([]),

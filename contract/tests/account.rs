@@ -428,11 +428,8 @@ fn web_cookie_session_admits_only_same_origin_paths() {
 fn web_cookie_session_needs_its_kind_and_paths() {
     let manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
     let (message, fix) = Manifest::web_account_refusal(&manifest).unwrap();
-    assert!(message.contains("account sign-in is not yet supported on the web target"));
-    assert!(
-        fix.contains("auth.web") && fix.contains("native host"),
-        "{fix}"
-    );
+    assert_eq!(message, "`auth` needs a sign-in method in `auth.web`");
+    assert!(fix.contains("native host"), "{fix}");
     let web = serde_json::json!({
         "kind": "cookie-session",
         "session": "/auth/session",

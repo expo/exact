@@ -104,7 +104,8 @@ fn explicit_web_target_refuses_an_account_without_a_collection() {
         }
         assert!(
             !result.status.success()
-                && stderr.contains("account sign-in is not yet supported on the web target")
+                && stderr.contains("needs a sign-in method")
+                && stderr.contains("auth.web.kind")
                 && stderr.contains("native host"),
             "{stderr}"
         );

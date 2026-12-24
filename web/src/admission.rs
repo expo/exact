@@ -489,11 +489,8 @@ pub(crate) fn account_sources(
 }
 
 pub(crate) fn account_refusal(name: &str, range: Option<exact_diag::Range>) -> Diagnostic {
-    let mut diagnostic = refusal(
-        STATIC,
-        format!("{name}: account sign-in is not yet supported on the web target"),
-        contract::WEB_FIX,
-    );
+    let (message, fix) = contract::Manifest::missing_web_sign_in(name);
+    let mut diagnostic = refusal(STATIC, message, fix);
     diagnostic.range = range;
     diagnostic
 }

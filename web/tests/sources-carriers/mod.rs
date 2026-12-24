@@ -159,7 +159,10 @@ fn requests_carriers_follow_engine_admission() {
         assert_eq!(lowered.is_ok(), body != "unknown", "{body}");
     }
     for (text, why) in [
-        ("Bearer {secret:token}", "source secret header"),
+        (
+            "Bearer {secret:token}",
+            "Remove the header that reads this secret",
+        ),
         ("{zeta} {alpha}", ""),
     ] {
         let source = original.replace(

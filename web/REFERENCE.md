@@ -186,6 +186,7 @@ no entries. If no modules qualify, the table is empty.
 
 | Id | What must change |
 |---|---|
+| `web.static-required` for a secret header | Remove the header. [Sign in from a static site](../docs/site/pages/sign-in.md#sign-in-from-a-static-site) if the API accepts the reader's OAuth token. For a private app key, [have your account server add the header](../docs/site/pages/sign-in.md#use-an-account-server). |
 | `web.static-required`: active lowering | Use a supported operation for the expression named in the diagnostic. |
 | `web.static-required`: effects | For a build-time resource snapshot, declare its answers in app.json and keep its inputs independent of handler-written state. Use a supported live resource or deadline when the inputs can change. For an unsupported effect, use the alternative named in the diagnostic. |
 | `web.static-required`: URL inputs | Declare finite `web.url_states` for build-time query snapshots. Live URL bindings can read queries and fragments at activation. |
