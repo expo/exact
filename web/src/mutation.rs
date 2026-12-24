@@ -99,6 +99,7 @@ pub(crate) fn script(
     crate::bindings::share_graph(cap_plan, plan);
     let instances = selection::instances(plan, cap_plan, authored);
     let instance_slots = crate::routes::InstanceSlots::select(plan, development, instances)?;
+    let paths = instances.then(|| instance_slots.paths(plan, development));
     let flat = selection::flat(plan, census, cold);
     plan.facts.flat_view.set(flat);
     let reached = slots(plan);
@@ -490,7 +491,7 @@ pub(crate) fn script(
         include_str!("region-turn.js").to_owned()
     } else {
         let mut template = host::page_request_template(plan, writes, development || routed);
-        if instance_slots.cache_paths {
+        if paths.as_ref().is_some_and(|paths| paths.cache) {
             // Reentry suspends the outer table until the nested turn accepts or refuses.
             template.after("function turn(body){", "const p=paths;try{paths={};")?;
             template.after("return verdict;/*}delivery*/", "}finally{paths=p}")?;
@@ -1180,7 +1181,7 @@ pub(crate) fn script(
         window_pins,
     ));
     stages::development(plan, &mut js, development, local, read_only, routed);
-    if census.refusals.is_empty() && instances {
+    if let Some(paths) = paths.filter(|_| census.refusals.is_empty()) {
         view = crate::routes::instances(
             plan,
             (&mut head, &mut js),
@@ -1188,7 +1189,7 @@ pub(crate) fn script(
             development,
             startup,
             routed,
-            &instance_slots,
+            (&instance_slots, paths),
         )?;
     }
     js = crate::tx_opt::prune_runtime(plan, development, delivery, cold_patch, js);
