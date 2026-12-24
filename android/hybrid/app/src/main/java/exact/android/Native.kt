@@ -34,6 +34,7 @@ object Native {
         insetRight: Float,
         insetBottom: Float,
         insetLeft: Float,
+        dark: Boolean,
         measurer: TextMeasurer,
     ): Long
     @JvmStatic external fun takeKept(handle: Long): ByteArray?
@@ -83,7 +84,7 @@ object Native {
         keyboard: Float,
         nowMs: Long,
     ): Float
-    @JvmStatic external fun setDark(handle: Long, dark: Boolean): Boolean
+    @JvmStatic external fun setDark(handle: Long, dark: Boolean, nowMs: Long): Boolean
     @JvmStatic external fun invalidateTier2Env(handle: Long): Long
     @JvmStatic external fun setSurfaceRecord(handle: Long, name: String, json: String): Boolean
     @JvmStatic external fun takeSurfaceMessage(handle: Long): Array<String>?
@@ -159,6 +160,7 @@ object Native {
         insetRight: Float,
         insetBottom: Float,
         insetLeft: Float,
+        dark: Boolean,
         measurer: TextMeasurer,
         waker: AuthFenceWaker,
     ): Long

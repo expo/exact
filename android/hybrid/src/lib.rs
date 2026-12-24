@@ -254,6 +254,7 @@ pub struct Session {
 /// Optional inputs owned or borrowed by one attempt to open a session.
 #[derive(Default)]
 pub struct BootInputs<'a> {
+    pub dark: bool,
     #[cfg(exact_material_type)]
     pub material: Option<exact_core::style_ir::BodyFont>,
     pub kept: Option<&'a [u8]>,
@@ -263,6 +264,9 @@ pub struct BootInputs<'a> {
     #[cfg(any(exact_wall_clock, not(exact_core_product)))]
     pub wall_clock: Option<WallClockSample>,
 }
+
+const VIEWPORT_SCHEME: bool = cfg!(any(exact_viewport_scheme, not(exact_core_product)));
+const DARK: u32 = 1 << 4;
 
 impl Session {
     #[inline]
@@ -366,18 +370,40 @@ impl Session {
     }
 
     pub(crate) fn finish_boot(
-        mut engine: core_engine::CoreEngine,
+        engine: ActiveEngine,
         viewport: Viewport,
         insets: SafeAreaInsets,
         inputs: BootInputs<'_>,
     ) -> Result<Self, String> {
-        let BootInputs { kept, ibc, .. } = inputs;
+        Self::open_window(engine, viewport, insets, inputs, "/", None)
+    }
+
+    fn open_window(
+        mut engine: ActiveEngine,
+        viewport: Viewport,
+        insets: SafeAreaInsets,
+        inputs: BootInputs<'_>,
+        url: &str,
+        saved_nav: Option<&[u8]>,
+    ) -> Result<Self, String> {
+        let BootInputs {
+            kept, ibc, dark, ..
+        } = inputs;
         #[cfg(any(exact_wall_clock, not(exact_core_product)))]
         let wall_clock = wall_clock::launch_facts(&mut engine, inputs.wall_clock);
         #[cfg(exact_material_type)]
         engine.stage_window_font(inputs.material);
+        let preferences = if VIEWPORT_SCHEME && dark { DARK } else { 0 };
         #[cfg(any(test, exact_reduced_motion))]
-        engine.resize_preferences(inputs.reduced_motion.into());
+        let preferences = preferences | u32::from(inputs.reduced_motion);
+        if preferences != 0
+            && !matches!(
+                engine.resize_preferences(preferences),
+                Verdict::Accepted | Verdict::Idle
+            )
+        {
+            return Err("the window refused its initial preferences".into());
+        }
         #[cfg(feature = "ibex-carrier")]
         let carrier = core_engine::open_ibc_carrier(&engine, ibc)?;
         #[cfg(not(feature = "ibex-carrier"))]
@@ -389,31 +415,22 @@ impl Session {
         #[cfg(not(exact_native))]
         let _ = (viewport, insets);
         match kept.filter(|b| !b.is_empty()) {
-            Some(bytes) => engine
-                .open_kept("/", bytes)
-                .map_err(|error| format!("open_kept /: {error:?}"))?,
-            None => engine
-                .open("/")
-                .map_err(|error| format!("open /: {error:?}"))?,
-        };
-        let mut out = Self::from_engine(
-            engine,
-            #[cfg(any(exact_wall_clock, not(exact_core_product)))]
-            wall_clock,
-        );
-        #[cfg(feature = "ibex-carrier")]
-        {
-            out.ibex = carrier;
+            Some(bytes) => engine.open_kept(url, bytes),
+            None => engine.open(url),
         }
-        out.pump_loader(0);
-        Ok(out)
-    }
-
-    pub(crate) fn from_engine(
-        #[allow(unused_mut)] mut engine: core_engine::CoreEngine,
-        #[cfg(any(exact_wall_clock, not(exact_core_product)))]
-        wall_clock: exact_core_plan::host_facts::HostFacts,
-    ) -> Self {
+        .map_err(|r| {
+            #[cfg(exact_android_diagnostics)]
+            log_warning(style_warning("launch", &r.detail));
+            format!(
+                "the window refused to open {}: {:?} ({})",
+                window::url_named(url),
+                r.reason,
+                r.fix
+            )
+        })?;
+        if let Some(bytes) = saved_nav.filter(|b| !b.is_empty()) {
+            let _ = engine.restore_nav_snapshot(bytes);
+        }
         #[cfg(exact_native)]
         let shown_identity = exact_engine_api::ShownInputs::shown_identity(&mut engine);
         #[cfg(all(exact_native, exact_dialogs))]
@@ -439,7 +456,7 @@ impl Session {
                 && b.id == exact_core_plan::vocab::PropId::TestId as u16
                 && exact_core_plan::direct(&plan.code_at(b.expr), exact_plan::Opcode::Str).is_none()
         });
-        Self {
+        let mut session = Self {
             engine,
             #[cfg(exact_native)]
             shown_identity,
@@ -471,7 +488,7 @@ impl Session {
             dynamic_test_ids,
             test_ids: HashMap::new(),
             delta_buf: Vec::with_capacity(16 * 1024),
-            dark: false,
+            dark,
             pending_theme_refresh: false,
             flight: FlightState::Idle,
             next_flight_seq: 0,
@@ -501,7 +518,7 @@ impl Session {
             #[cfg(exact_vectors)]
             live_vectors: BTreeSet::new(),
             #[cfg(feature = "ibex-carrier")]
-            ibex: None,
+            ibex: carrier,
             #[cfg(exact_local_calls)]
             local_calls: Default::default(),
             #[cfg(all(exact_native, exact_transforms))]
@@ -533,7 +550,9 @@ impl Session {
             seed_force_full_delta: false,
             seed_eager_ack: false,
             seed_skip_encoder_reset_on_refuse: false,
-        }
+        };
+        session.pump_loader(0);
+        Ok(session)
     }
 
     pub fn last_error(&self) -> &str {
@@ -551,6 +570,10 @@ impl Session {
     /// Update the active colour scheme (`true` = dark, `false` = light).
     /// Returns `true` when the colour scheme changed.
     pub fn set_dark(&mut self, dark: bool) -> bool {
+        self.set_dark_at(dark, 0)
+    }
+
+    fn set_dark_at(&mut self, dark: bool, now_ms: u64) -> bool {
         #[cfg(test)]
         if self.seed_ignore_dark {
             return false;
@@ -558,11 +581,37 @@ impl Session {
         if self.dark == dark {
             return false;
         }
+        if VIEWPORT_SCHEME {
+            let current = self.engine.viewport_sample().preferences;
+            let next = (current & !DARK) | if dark { DARK } else { 0 };
+            if !self.update_preferences(next, "colour scheme", now_ms) {
+                return false;
+            }
+        }
         self.dark = dark;
         if !self.roots.is_empty() {
             self.pending_theme_refresh = true;
         }
         true
+    }
+
+    fn update_preferences(&mut self, next: u32, name: &str, now_ms: u64) -> bool {
+        match self.engine.resize_preferences(next) {
+            Verdict::Accepted | Verdict::Idle => {
+                // A preference can change requests or timers without changing the scene.
+                self.pump_loader(now_ms);
+                true
+            }
+            verdict => {
+                let why = self
+                    .engine
+                    .resize_refusal()
+                    .map(|r| r.detail)
+                    .unwrap_or_default();
+                self.error = format!("{name} refused: {verdict:?} {why}");
+                false
+            }
+        }
     }
 
     pub(crate) fn pump_loader(&mut self, now_ms: u64) {

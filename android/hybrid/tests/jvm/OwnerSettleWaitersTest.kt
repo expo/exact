@@ -25,3 +25,29 @@ internal fun testOwnerSettleWaiters() {
     check(waiters.takeReadyOnNoDelta(0, pending = false, inFlight = false) == listOf(withheld.action))
     check(waiters.isEmpty())
 }
+
+internal fun testWindowScheme() {
+    val theme = ExactThemeState()
+    theme.startScheme(true)
+    check(!theme.requestScheme(true, false))
+    check(theme.requestScheme(false, false))
+    theme.commitScheme { false }
+    check(theme.pending && theme.takeScheme(true) == null)
+
+    // A palette can change while layout still refuses the requested scheme.
+    check(theme.requestScheme(false, true))
+    theme.commitScheme { false }
+    check(theme.takeScheme(true) == true)
+    check(theme.pending)
+    theme.commitScheme { !it }
+    check(!theme.pending)
+    check(theme.takeScheme(false) == null)
+    check(theme.takeScheme(true) == false)
+    check(theme.takeScheme(true) == null)
+
+    // Withdrawing a refused change leaves nothing to retry.
+    check(theme.requestScheme(true, false))
+    theme.commitScheme { false }
+    check(!theme.requestScheme(false, false))
+    theme.commitScheme { error("replayed a withdrawn request") }
+}

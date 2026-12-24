@@ -559,6 +559,7 @@ macro_rules! create_jni {
             inset_right: JFloat,
             inset_bottom: JFloat,
             inset_left: JFloat,
+            dark: JBoolean,
             measurer: JObject,
             $($wake: JObject,)?
         ) -> JLong {
@@ -573,6 +574,7 @@ macro_rules! create_jni {
                 height,
                 font,
                 safe_area(inset_top, inset_right, inset_bottom, inset_left),
+                dark,
                 measurer,
                 $($wake,)?
             )
@@ -605,6 +607,7 @@ unsafe fn boot_inputs(
     kept: &[u8],
     ibc: Option<JByteArray>,
     font: JWindowFont,
+    dark: JBoolean,
     measurer: JObject,
 ) -> Option<(crate::BootInputs<'_>, JFloat, JniMeasure)> {
     let code = read_byte_array(env, ibc.unwrap_or(ptr::null_mut()))?;
@@ -617,6 +620,7 @@ unsafe fn boot_inputs(
     #[cfg(exact_material_type)]
     let font = material.points();
     let inputs = crate::BootInputs {
+        dark: dark != 0,
         kept: (!kept.is_empty()).then_some(kept),
         ibc: ibc.map(|_| code),
         #[cfg(exact_material_type)]
@@ -639,6 +643,7 @@ unsafe fn create_with_kept_and_ibc_inner(
     height: JFloat,
     font: JWindowFont,
     insets: SafeAreaInsets,
+    dark: JBoolean,
     measurer: JObject,
 ) -> JLong {
     let Some(plan) = read_byte_array(env, plan_bytes) else {
@@ -647,7 +652,8 @@ unsafe fn create_with_kept_and_ibc_inner(
     let Some(kept) = read_byte_array(env, kept_bytes) else {
         return 0;
     };
-    let Some((inputs, font, measure)) = boot_inputs(env, &kept, ibc_bytes, font, measurer) else {
+    let Some((inputs, font, measure)) = boot_inputs(env, &kept, ibc_bytes, font, dark, measurer)
+    else {
         return 0;
     };
     #[cfg(exact_wall_clock)]
@@ -1035,8 +1041,9 @@ session_jni!(Java_exact_android_MotionNative_set(
 session_jni!(Java_exact_android_Native_setDark(
     _env, session: &mut Session,
     dark: JBoolean,
+    now_ms: JLong,
 ) -> JBoolean, fallback(0) {
-    u8::from(session.set_dark(dark != 0))
+    u8::from(session.set_dark_at(dark != 0, now_ms.max(0) as u64))
 });
 
 session_jni!(Java_exact_android_Native_lastError(

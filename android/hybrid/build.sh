@@ -348,6 +348,7 @@ child_order=$(provider_flag child_order)
 material_backdrop=$(provider_flag material_backdrop)
 text_root=$(provider_flag text_root)
 gestures=$(provider_flag gestures)
+viewport_scheme=$(provider_flag viewport_scheme)
 api_level=$(sed -n 's/^min_sdk=//p' "$stage/providers.meta")
 : "${api_level:?Update exact-android-tool to report the app minimum API}"
 clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/aarch64-linux-android${api_level}-clang"
@@ -448,27 +449,20 @@ fi
 if [ "$has_clock" = "1" ]; then
     rustflags="--cfg exact_clock $rustflags"
 fi
-if [ "$has_wall_clock" = "1" ]; then
-    rustflags="--cfg exact_wall_clock $rustflags"
-fi
-if [ "$has_page" = "1" ]; then
-    rustflags="--cfg exact_page $rustflags"
-fi
-if [ "$has_reduced_motion" = "1" ]; then
-    rustflags="--cfg exact_reduced_motion $rustflags"
-fi
-if [ "$has_video" = "1" ]; then
-    rustflags="--cfg exact_video $rustflags"
-fi
-if [ "$has_field_commands" = "1" ]; then
-    rustflags="--cfg exact_field_commands $rustflags"
-fi
-if [ "$has_list_reveals" = "1" ]; then
-    rustflags="--cfg exact_list_reveals $rustflags"
-fi
-if [ "$has_invokers" = "1" ]; then
-    rustflags="--cfg exact_invokers $rustflags"
-fi
+for option in \
+    "$has_wall_clock:--cfg exact_wall_clock" \
+    "$has_page:--cfg exact_page" \
+    "$viewport_scheme:--cfg exact_viewport_scheme" \
+    "$has_reduced_motion:--cfg exact_reduced_motion" \
+    "$has_video:--cfg exact_video" \
+    "$has_field_commands:--cfg exact_field_commands" \
+    "$has_list_reveals:--cfg exact_list_reveals" \
+    "$has_invokers:--cfg exact_invokers"
+do
+    if [ "${option%:*}" = 1 ]; then
+        rustflags="${option#*:} $rustflags"
+    fi
+done
 if [ "$has_dialogs" = "1" ]; then
     rustflags="--cfg exact_dialogs $rustflags"
 fi
@@ -727,8 +721,9 @@ if [ "$use_core" = 1 ] && {
         rustflags="--cfg exact_canvas_pans $rustflags"
     fi
 else
-    # A reloaded plan can introduce a layout pan.
+    # A reloaded plan can introduce a layout pan or a viewport reader.
     has_pan=1
+    viewport_scheme=1
 fi
 # A development host can receive another plan. Typography publishes TextStyle
 # even for a literal label, while the fixed publisher carries only Text and Font.
@@ -823,6 +818,7 @@ for f in "$host_dir"/*.kt; do
         f="$root/android/hybrid/app/src/main/java/exact/android/url/OpenUrl.kt"
     fi
     case "$base" in
+        WindowSchemeStub.kt) [ "$viewport_scheme" = 0 ] || f="$host_dir/scheme/WindowScheme.kt" ;;
         StatusBarStub.kt) [ "$has_status_bar" = 0 ] || f="$host_dir/window/StatusBar.kt" ;;
         BoxShadowStub.kt) [ "$has_shadows" = 0 ] || f="$host_dir/paint/BoxShadow.kt" ;;
         TextBoxStub.kt) [ "$has_text_box" = 0 ] || f="$host_dir/text/TextBox.kt" ;;
@@ -1226,6 +1222,7 @@ compile_host() {
         "$stage/classes/exact/android/OffsetWakeStubKt.class" \
         "$stage/classes/exact/android/ExactWallClockStubKt.class" \
         "$stage/classes/exact/android/ExactPageStubKt.class" \
+        "$stage/classes/exact/android/WindowSchemeStubKt.class" \
         "$stage/classes/exact/android/MotionPreferenceStubKt.class" \
         "$stage/classes/exact/android/KeyboardMotionStubKt.class" \
         "$stage/classes/exact/android/MaterialBackdropStubKt.class" \

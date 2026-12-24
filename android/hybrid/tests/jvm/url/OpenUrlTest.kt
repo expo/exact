@@ -38,7 +38,7 @@ object Native {
     @JvmStatic external fun appAuthEpoch(app: Long): Long
     @JvmStatic external fun createInApp(app: Long, session: Long, primary: Boolean, rooted: Boolean, url: String,
         nav: ByteArray?, kept: ByteArray?, width: Float, height: Float, font: Float,
-        top: Float, right: Float, bottom: Float, left: Float, measurer: Any, waker: AuthFenceWaker): Long
+        top: Float, right: Float, bottom: Float, left: Float, dark: Boolean, measurer: Any, waker: AuthFenceWaker): Long
 }
 
 object OpenUrlTest {
@@ -81,7 +81,7 @@ object OpenUrlTest {
             val plan = File(args[1], if (mode == "command") "command.plan" else "update.plan").readBytes()
             val app = urlApp(plan, null)
             check(app != 0L && urlApp(plan, app) == app && Native.appAuthEpoch(app) == 0L)
-            val h = Native.createInApp(app, 1, true, false, "/", null, null, 390f, 844f, 16f, 0f, 0f, 0f, 0f, this, waker)
+            val h = Native.createInApp(app, 1, true, false, "/", null, null, 390f, 844f, 16f, 0f, 0f, 0f, 0f, true, this, waker)
             try {
                 check(h != 0L)
                 val activity = ExactActivity()

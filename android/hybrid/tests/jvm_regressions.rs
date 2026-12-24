@@ -601,6 +601,7 @@ object PlainStubParityTest {
             "PageNative.class",
             "MotionNative.class",
             "MotionActivity.class",
+            "WindowScheme.class",
         ] {
             assert_eq!(host.join(name).exists(), selected, "{name} in {classes:?}");
         }
@@ -629,6 +630,7 @@ object PlainStubParityTest {
         assert_eq!(activity.contains("Method bindPage"), selected);
         assert!(!activity.contains("ExactPageStubKt."));
         assert!(!activity.contains("MotionPreferenceStubKt."));
+        assert!(!activity.contains("WindowSchemeStubKt."));
         assert!(!activity.contains("java.lang.Object page;"));
         // Both hosts select the stub. No instruction may read or write its field.
         assert!(!activity.contains("Field controls:"));
@@ -645,6 +647,7 @@ object PlainStubParityTest {
         "exact/android/ExactWallClockStubKt.class",
         "exact/android/ExactPageStubKt.class",
         "exact/android/MotionPreferenceStubKt.class",
+        "exact/android/WindowSchemeStubKt.class",
         "exact/android/GrowingFieldStubKt.class",
     ] {
         let path = stub_classes.join(facade);

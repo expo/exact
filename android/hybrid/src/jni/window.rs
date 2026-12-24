@@ -252,6 +252,7 @@ pub(super) unsafe fn create_in_app_with_kept_and_ibc_inner(
     height: JFloat,
     font: JWindowFont,
     insets: SafeAreaInsets,
+    dark: JBoolean,
     measurer: JObject,
     wake_obj: JObject,
 ) -> JLong {
@@ -276,7 +277,8 @@ pub(super) unsafe fn create_in_app_with_kept_and_ibc_inner(
     let Some(kept) = read_byte_array(env, kept_bytes) else {
         return 0;
     };
-    let Some((inputs, font, measure)) = super::boot_inputs(env, &kept, ibc_bytes, font, measurer)
+    let Some((inputs, font, measure)) =
+        super::boot_inputs(env, &kept, ibc_bytes, font, dark, measurer)
     else {
         return 0;
     };
