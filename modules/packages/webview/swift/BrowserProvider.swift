@@ -49,8 +49,10 @@ final class BrowserTab: ExactWebview_Browser {
 
   func report() {
     guard !closed else { return }
+    // WebKit can expose the destination URL while the old document is still visible.
     let state = BrowserState(
-      url: page.url?.absoluteString ?? "", title: page.title ?? "", icon: page.icon,
+      url: page.url?.absoluteString ?? "", title: page.title ?? "",
+      icon: page.isLoading ? "" : page.icon,
       loading: page.isLoading, canGoBack: page.canGoBack, canGoForward: page.canGoForward)
     guard last != state else { return }
     do {
@@ -111,10 +113,7 @@ private final class BrowserPage: WKWebView, WKNavigationDelegate {
   weak var owner: BrowserTab?
   var origins: Set<String> = []
   private(set) var document = 0
-  // WebKit can publish the destination URL before the next document commits.
-  private var iconSource: URL?
-  private var iconAddress = ""
-  var icon: String { url == iconSource ? iconAddress : "" }
+  private(set) var icon = ""
 
   private func allows(_ url: URL?) -> Bool {
     guard owner != nil, let url, url.absoluteString.utf8.count <= 8192,
@@ -144,21 +143,19 @@ private final class BrowserPage: WKWebView, WKNavigationDelegate {
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     document &+= 1
-    iconAddress = ""
+    icon = ""
     owner?.report()
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     let token = document
-    let source = url
     evaluateJavaScript(
       "document.querySelector('link[rel~=icon i]')?.href ?? ''", in: nil, in: .defaultClient
     ) { [weak self] result in
       guard let self, document == token, case .success(let value) = result,
         let address = value as? String, allows(URL(string: address))
       else { return }
-      iconSource = source
-      iconAddress = address
+      icon = address
       owner?.report()
     }
   }

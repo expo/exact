@@ -8,6 +8,14 @@ import enum ExactModules.ModuleCallError
   @MainActor static func main() async throws {
     _ = NSApplication.shared
     let base = CommandLine.arguments[1]
+    for (source, origin) in [
+      ("http://127.0.0.1:80/path", "http://127.0.0.1"),
+      ("https://example.org:443/path", "https://example.org"),
+      ("https://example.org:8443/path", "https://example.org:8443"),
+    ] {
+      precondition(
+        ExactWebViewPolicy.origin(URL(string: source)!, httpsOnly: false) == origin, source)
+    }
     var reports: [BrowserState] = []
     var matches: [Bool] = []
     var popups: [String] = []
@@ -58,6 +66,9 @@ import enum ExactModules.ModuleCallError
     _ = try await web.evaluateJavaScript("localStorage.setItem('name','first')")
     let isolated = try await other.evaluateJavaScript("localStorage.getItem('name')===null")
     precondition(isolated as? Bool == true)
+    _ = try await web.evaluateJavaScript("history.pushState({}, '', '#section')")
+    try await wait("same document") { reports.last?.url == base + "/first#section" }
+    precondition(reports.last?.icon == base + "/icon", "A history entry lost the document icon")
     web.isHidden = true
     try a.setProps(["src": base + "/next"])
     try await wait("hidden tab") {
@@ -68,7 +79,10 @@ import enum ExactModules.ModuleCallError
       "The new address carried a stale or disallowed icon")
     web.isHidden = false
     try a.command("back", args: [:])
-    try await wait("back") { reports.last?.canGoForward == true && reports.last?.title == "/first" }
+    try await wait("back") {
+      reports.last?.canGoForward == true && reports.last?.title == "/first"
+        && reports.last?.icon == base + "/icon" && reports.last?.url == base + "/first#section"
+    }
     try a.setProps(["src": base + "/next"])
     precondition(web.canGoForward)
     try a.command("forward", args: [:])
