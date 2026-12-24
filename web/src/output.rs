@@ -200,7 +200,7 @@ pub(crate) fn open_document(
         .collect();
     // Preserve comparison operators in the media prelude. Only raw-text
     // terminators need escaping in the generated size sheet.
-    let sizes = if sizes.is_empty() {
+    let sizes = if sizes.is_empty() || !page.media_styles {
         String::new()
     } else {
         format!(
@@ -310,10 +310,20 @@ fn check_path(kind: &str, url: &str) -> Result<(), Box<Diagnostic>> {
         .contains('%')
         .then(|| exact_location::decode_url(root, false));
     let root = decoded.as_deref().unwrap_or(root);
+    // A script at the root has a digest between its name and its extension.
+    let parts: Vec<_> = root.split('.').collect();
+    let plain = match parts[..] {
+        [name, digest, extension]
+            if digest.len() == 12 && digest.bytes().all(|b| b.is_ascii_hexdigit()) =>
+        {
+            format!("{name}.{extension}")
+        }
+        _ => root.to_owned(),
+    };
     let suffix = if contract::WEB_OUTPUT_DIRECTORIES.contains(&root) {
         "/"
     } else if matches!(
-        root,
+        &*plain,
         "404.html"
             | "delivery.js"
             | "delivery.json"

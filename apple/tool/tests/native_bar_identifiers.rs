@@ -300,7 +300,7 @@ fn search_font_survives_editor_changes_and_style_removal() {
 fn search_fonts() -> Probe {
     let root = repo_root();
     let probe = root.join("apple/tool/tests/navigation/SearchFontProbe.swift");
-    let source = root.join("apple/swift/SearchFont.swift");
+    let source = root.join("apple/search/SearchFont.swift");
     let mutations = [
         ("return true\n}", "return !$active\n}", "native default"),
         (
@@ -366,7 +366,7 @@ fn bar_identifiers() -> (Probe, Probe) {
     let root = repo_root();
     let sources: &[&Path] = &[
         &root.join("apple/swift/Chrome.swift"),
-        &root.join("apple/swift/TestIdentifiers.swift"),
+        &root.join("apple/accessibility/TestIdentifiers.swift"),
         &root.join("apple/tabs/TabBarHost.swift"),
         &root.join("apple/tool/tests/navigation/BarIdentifiers.swift"),
     ];

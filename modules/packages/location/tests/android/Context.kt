@@ -3,7 +3,7 @@ package android.content
 import android.content.pm.PackageManager
 import android.location.LocationManager
 
-class Context {
+open class Context {
     var granted = false
     val location = LocationManager()
     fun checkSelfPermission(name: String): Int {

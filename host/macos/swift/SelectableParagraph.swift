@@ -1,6 +1,6 @@
 import AppKit
 
-@MainActor final class MacParagraph: NSTextView {
+@MainActor final class MacParagraph: MacParagraphBase {
   // Switching off editing after creation can start text input services on the main thread.
   override var isEditable: Bool {
     get { false }
@@ -25,6 +25,10 @@ import AppKit
     } else if let range = replaceParagraph(text, in: storage, keeping: reader.selectedRange()) {
       reader.setSelectedRange(range)
     }
+  }
+  // Only a paragraph with runs has other subviews.
+  @inline(__always) static func isReader(_ view: NSView) -> Bool {
+    MacInlineRuns.enabled && view is MacParagraph
   }
   static func reader(_ view: SceneTextView) -> MacParagraph? {
     view.subviews.first as? MacParagraph
@@ -51,7 +55,8 @@ import AppKit
       text.autoresizingMask = [.width, .height]
       text.textContainer?.lineFragmentPadding = 0
       text.textContainer?.heightTracksTextView = true
-      view.addSubview(text)
+      // The links among the runs are views too. The reader stays behind them.
+      view.addSubview(text, positioned: .below, relativeTo: nil)
       view.needsDisplay = true
     }
     text.acceptsPointer = !pointerNone
@@ -71,6 +76,7 @@ import AppKit
     if text.isSelectable != enabled { text.isSelectable = enabled }
     text.setAccessibilityHidden(view.axHidden)
     text.setAccessibilityIdentifier(view.axIdentifier)
+    text.bindMenu(host, id)
     text.selectionWatch.bind(host, id, view, text)
   }
 }

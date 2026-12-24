@@ -134,6 +134,9 @@ extension SessionView: UIScrollViewDelegate {
     guard let scroll = view as? UIScrollView else { return }
     let delegate = scroll.delegate
     scroll.delegate = nil
+    #if SCROLL && VIEWPORT
+      retireScrollInset(id, scroll, keepingDisplay: false)
+    #endif
     scroll.panGestureRecognizer.isEnabled = false
     if #available(iOS 17.4, *) { scroll.stopScrollingAndZooming() }
     resetAuthoredSwipe(self, scroll)
@@ -162,6 +165,8 @@ extension SessionView: UIScrollViewDelegate {
   }
   func scrollViewDidScroll(_ scroll: UIScrollView) {
     let id = UInt32(clamping: scroll.tag)
+    scrollTimelineMotionHook(self, id, scroll)
+    moveIntersections(self, id)
     // A resting touch has no drag-end callback.
     let active = scroll.isDragging || scroll.isDecelerating
     if active { setRowRasterScrollerActive(self, id, true) }
@@ -377,6 +382,8 @@ extension SessionView: UIScrollViewDelegate {
       let accepted = postScroll(
         session, report.session, report.publicationGeneration, &target, offset, maximum,
         report.completed)
+      // The interval moves with the reported offset, also when the scene stays the same.
+      reports.quiet.removeValue(forKey: id)
       if !accepted { refuse(sessionError()) }
     }
     exact_session_scroll_interactive(session, false)
@@ -424,6 +431,7 @@ private func setRowRasterScrollerActive(_: some UIView, _: UInt32, _: Bool) {}
 private func checkRowRasterPendingScroll(_: some UIView, _: UIScrollView) {}
 private func startNearbyImagesHook(_: some UIView, _: UIScrollView, _: Double) {}
 private func rebalanceImagePriorities(_: some UIView) {}
+private func scrollTimelineMotionHook(_: some UIView, _: UInt32, _: UIScrollView) {}
 private func scrollDragStartHook(_: some UIView, _: UInt32) {}
 private func listGestureHook(_: some UIView, _: UInt32, _: UInt32) -> Bool { false }
 private func listCoastHook(_: some UIView, _: UInt32, _: UInt32, _: Double, _: Double) -> Bool {
@@ -434,5 +442,6 @@ private func resumeListPlacementsHook(_: some UIView, _: UIScrollView) {}
 private func resetAuthoredSwipe(_: some UIView, _: UIScrollView) {}
 private func beginSnapDrag(_: some UIView, _: UIScrollView) {}
 
+private func moveIntersections(_: some UIView, _: UInt32?) {}
 private func endRevealActive(_: some UIScrollView) -> Bool { false }
 private func interruptEndReveal(_: some UIScrollView) {}

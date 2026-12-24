@@ -23,8 +23,8 @@ mod selection_sites;
 #[path = "style_sites.rs"]
 mod style_sites;
 
-pub use admission_sites::binding_declarations;
-pub(crate) use admission_sites::{check_saved_host_support, section_reorder_error};
+pub(crate) use admission_sites::check_saved_host_support;
+pub use admission_sites::{binding_declarations, cache_only_image};
 pub use component_locations::ComponentLocations;
 
 /// Whether an attribute writes paint rows alone (LLP 1122 D14): `set-row`
@@ -691,7 +691,7 @@ impl SourceMap {
 
     /// Resolve one admission site, falling back to the declaring node when
     /// the attribute span is absent. Callers expand shared bindings and calls.
-    fn admission_source(
+    pub fn admission_source(
         &self,
         plan: &exact_plan::Plan,
         site: exact_core_plan::AdmissionSite,

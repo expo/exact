@@ -69,14 +69,17 @@ pub fn export_declaration_json(schema: &ModuleSchema) -> Result<String, String> 
             TypeRef::Unit => Value::Null,
             other => Value::String(type_string(other, &enums)?),
         };
-        let mut row = json!({
+        let mut entry = json!({
             "name": op.name, "slice": op.slice, "options": fields(&op.args)?,
             "answers": answers, "result": op.result, "grants": op.grants,
         });
         if op.requires_user_activation {
-            row["activation"] = true.into();
+            entry["activation"] = true.into();
         }
-        operations.push(row);
+        if op.read_only {
+            entry["readOnly"] = true.into();
+        }
+        operations.push(entry);
     }
     let mut refusals = BTreeMap::new();
     let support = schema.providers.iter().flat_map(|p| &p.targets);
@@ -114,6 +117,9 @@ pub fn export_declaration_json(schema: &ModuleSchema) -> Result<String, String> 
         "shapes": shapes, "enums": enums, "operations": operations, "streams": streams,
         "views": views, "publishedValues": published, "targetRefusals": refusals,
     });
+    for stream in schema.streams.iter().filter(|s| !s.args.is_empty()) {
+        doc["streams"][&stream.name]["options"] = json!(fields(&stream.args)?);
+    }
     for target in Target::ALL {
         let Some(provider) = schema.default_provider(target) else {
             continue;
@@ -276,6 +282,7 @@ mod tests {
                     callbacks: vec![],
                     durable: None,
                     grants: vec![],
+                    read_only: false,
                     requires_user_activation: false,
                     requires_foreground: false,
                     doc: String::new(),
@@ -300,6 +307,7 @@ mod tests {
                     callbacks: vec![],
                     durable: None,
                     grants: vec![],
+                    read_only: false,
                     requires_user_activation: false,
                     requires_foreground: false,
                     doc: String::new(),

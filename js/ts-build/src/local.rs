@@ -13,6 +13,8 @@ mod standard;
 pub(super) use standard::generated;
 
 const BRIDGE: &str = "node_modules/local/_bridge.ts";
+/// The bundle exports it only if a call to a module is left in the code.
+pub(super) const PUMP: &str = "__exactLocalPump";
 pub(super) const REEXPORT: &str = "\nexport { __exactLocalPump } from 'local/_bridge';\n";
 
 pub(super) fn binding(path: &str) -> bool {
@@ -67,8 +69,8 @@ fn module(schema: &ModuleSchema, runtime: bool, encode: bool) -> String {
         writeln!(text, "export type {} = {members};", e.name).unwrap();
     }
     if runtime {
-        let mut codec = bytes::Conversions::new(schema);
-        for op in &schema.operations {
+        let mut codec = bytes::Conversions::new(schema, encode);
+        for op in schema.operations.iter().filter(|op| !op.read_only) {
             let args = if op.args.is_empty() {
                 String::new()
             } else {
@@ -81,10 +83,7 @@ fn module(schema: &ModuleSchema, runtime: bool, encode: bool) -> String {
                 _ => codec.args(&op.args),
             };
             let call = format!("$invoke('{id}#{name}',{options})");
-            let body = match encode {
-                true => codec.reply(&op.result, call),
-                false => call,
-            };
+            let body = codec.reply(&op.result, call);
             writeln!(
                 text,
                 "function _{name}({args}): Promise<{reply}> {{ return {body}; }}"
@@ -104,7 +103,7 @@ fn fields(args: &[FieldDecl]) -> String {
                 "{}{}: {}",
                 f.name,
                 if f.optional { "?" } else { "" },
-                ty(&f.ty)
+                ty(bytes::present(f))
             )
         })
         .collect::<Vec<_>>()
@@ -183,9 +182,15 @@ pub fn bundle_local_esm(
         stage.join(BRIDGE),
         r##"
 export function invoke(op:string,args:unknown) {
-    const i=op.indexOf("#");
+    const i=op.indexOf("#"), id=op.slice(0,i);
     // The page names a standard package without its scope.
-    return __exactNativeCall(op.slice(0,i).replace("@exact/",""),op.slice(i+1),args);
+    const reply=__exactNativeCall(id.replace("@exact/",""),op.slice(i+1),args);
+    if(!id.startsWith("@exact/")) return reply;
+    // A standard adapter can report a refusal as an error record.
+    return reply.then((value:any) => {
+        if(typeof value?.error==="string") throw Object.assign(new Error(value.error),{code:value.error});
+        return value;
+    });
 }
 "##,
     )?;

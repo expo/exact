@@ -2,6 +2,8 @@ package exact.modules.exact_location
 
 import android.Manifest.permission.ACCESS_COARSE_LOCATION
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.Application
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
@@ -58,8 +60,9 @@ private class FirstFix(
     private val context: ExactModuleContext,
     private val manager: LocationManager,
     private var reply: ((GeolocationResult) -> Unit)?,
-) : LocationListener {
+) : LocationListener, Application.ActivityLifecycleCallbacks {
     private val main = Handler(Looper.getMainLooper())
+    private val activity = context.androidContext as Activity
 
     @SuppressLint("MissingPermission")
     fun start(providers: List<String>) {
@@ -67,6 +70,7 @@ private class FirstFix(
             context.onStop { finish(GeolocationResult(coords = null, status = "unavailable")) }
             // A call retired before this ran has its reply already.
             if (reply == null) return@post
+            activity.registerActivityLifecycleCallbacks(this)
             main.postDelayed({ finish(GeolocationResult(coords = null, status = "timeout")) }, TIMEOUT_MS)
             for (name in providers) manager.requestLocationUpdates(name, 0L, 0f, this, Looper.getMainLooper())
         }
@@ -76,11 +80,22 @@ private class FirstFix(
         val answer = reply ?: return
         reply = null
         manager.removeUpdates(this)
+        activity.unregisterActivityLifecycleCallbacks(this)
         main.removeCallbacksAndMessages(null)
         answer(result)
     }
 
     override fun onLocationChanged(location: Location) = finish(located(location))
+
+    // The person left the screen that asked.
+    override fun onActivityStopped(activity: Activity) =
+        finish(GeolocationResult(coords = null, status = "unavailable"))
+    override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+    override fun onActivityStarted(activity: Activity) = Unit
+    override fun onActivityResumed(activity: Activity) = Unit
+    override fun onActivityPaused(activity: Activity) = Unit
+    override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+    override fun onActivityDestroyed(activity: Activity) = Unit
 
     // Android 10 has no default implementation of these.
     override fun onProviderEnabled(provider: String) = Unit

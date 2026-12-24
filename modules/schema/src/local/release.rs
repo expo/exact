@@ -241,13 +241,21 @@ pub(super) fn release_for(
     artifact: &str,
     packages: &[&str],
 ) -> Result<Release, String> {
-    selected_release(app, target, artifact, packages, vec![])
+    selected_release(
+        app,
+        &exact_plan::Plan::default(),
+        target,
+        artifact,
+        packages,
+        vec![],
+    )
 }
 
 type LinkedCalls = Vec<(ModuleSchema, BTreeMap<String, String>)>;
 
 fn selected_release(
     app: &Path,
+    plan: &exact_plan::Plan,
     target: Target,
     artifact: &str,
     packages: &[&str],
@@ -257,16 +265,21 @@ fn selected_release(
     let mut schemas = Vec::new();
     let mut implementations = BTreeMap::new();
     let mut slices = vec![];
+    let manifest = read_manifest(&app)?;
     for (schema, digests) in providers {
         let id = &schema.package_id;
         for slice in &schema.slices {
+            if target == Target::Linux {
+                for grant in &slice.grants {
+                    approved_capability(&manifest, id, grant)?;
+                }
+            }
             slices.push((id.clone(), slice.name.clone()));
         }
         implementations.extend(digests);
         schemas.push(schema);
     }
     let mut uses_swift_sdk = false;
-    let manifest = read_manifest(&app)?;
     let mut protocol_routes = routes(&manifest)?;
     let approvals = if target == Target::Android && !packages.is_empty() {
         android_manifest(&app)?
@@ -293,6 +306,7 @@ fn selected_release(
             continue;
         }
         let (unit, files) = Workspace::read_inputs(&app, id, &[target])?;
+        check_operation_modes(plan, &unit.schema)?;
         if target.is_apple() {
             let sdk = app
                 .join("modules")
@@ -307,8 +321,10 @@ fn selected_release(
             implementation = crate::digest::sha256_hex(&[implementation.as_bytes(), xml].concat());
         }
         let grants = &unit.schema.slices[0].grants;
-        if target == Target::Linux && !grants.is_empty() {
+        if target == Target::Linux {
             linux_access(&unit.schema)?;
+        }
+        if matches!(target, Target::Linux | Target::Windows) {
             for grant in grants {
                 approved_capability(&manifest, id, grant)?;
             }
@@ -439,7 +455,7 @@ pub fn check_ios_calls(app: &Path, plan: &exact_plan::Plan) -> Result<(), String
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
-    selected_release(app, Target::Ios, "calls", &packages, vec![]).map(drop)
+    selected_release(app, plan, Target::Ios, "calls", &packages, vec![]).map(drop)
 }
 
 fn inspect_selected(
@@ -460,5 +476,50 @@ fn inspect_selected(
     if target == Target::Ios {
         ios_background_audio(&manifest, packages.iter().copied(), plays_media(plan))?;
     }
-    selected_release(app, target, id, &packages, providers)
+    selected_release(app, plan, target, id, &packages, providers)
+}
+
+/// Keep the provider's schema, grants and reachable symbols bound to the same executable.
+pub fn linux_providers(
+    app: &Path,
+    plan: &exact_plan::Plan,
+    notifications: impl FnOnce() -> ModuleSchema,
+    source: &[u8],
+) -> Result<(Release, Option<ModuleSchema>), String> {
+    let standard = provider_ids(plan)
+        .find(|id| provider_interface(id) == NOTIFICATIONS)
+        .map(|id| {
+            let mut schema = linked_slice(
+                plan,
+                id,
+                notifications(),
+                &[("local", &[SCHEDULE])],
+                include_bytes!("../../../registry/declarations/notifications.json"),
+            )?;
+            // Another target's rule can name a slice that this executable leaves out.
+            let slices: BTreeSet<_> = schema.slices.iter().map(|s| &s.name).collect();
+            for target in schema.providers.iter_mut().flat_map(|p| &mut p.targets) {
+                for rule in &mut target.predicates {
+                    if rule.field == crate::SLICE_PREDICATE {
+                        rule.allowed_values.retain(|name| slices.contains(name));
+                    }
+                }
+            }
+            // The app checks the schema again when it starts. Refuse a bad one in the build.
+            schema
+                .validate()
+                .map_err(|errors| format!("{id}: {}", errors[0]))?;
+            Ok::<_, String>(schema)
+        })
+        .transpose()?;
+    let mut providers = vec![];
+    if let Some(schema) = &standard {
+        let digest = crate::digest::sha256_hex(source);
+        providers.push((
+            schema.clone(),
+            BTreeMap::from([(schema.package_id.clone(), digest)]),
+        ));
+    }
+    let release = inspect_selected(app, plan, Target::Linux, providers)?;
+    Ok((release, standard))
 }

@@ -1,6 +1,7 @@
 package exact.android
 
-import android.content.Context
+import android.app.Activity
+import android.content.pm.PackageManager
 import android.location.Location
 import android.os.Build
 import android.os.Handler
@@ -17,7 +18,7 @@ internal interface OwnerGate {
 
 private const val ID = "local/@exact/location"
 
-private class Reading(permission: (suspend (String) -> Boolean)? = null, val android: Context = Context()) {
+private class Reading(permission: (suspend (String) -> Boolean)? = null, val android: Activity = Activity()) {
     val context = ExactModuleContext(androidContext = android).also { it.permission = permission }
     var answer: ByteArray? = null
 
@@ -40,16 +41,40 @@ private class Reading(permission: (suspend (String) -> Boolean)? = null, val and
     fun finished(expected: String) {
         val (status, place) = result()
         check(status == expected && place == null) { "expected $expected, got $status $place" }
-        check(android.location.updates.isEmpty() && Handler.timers.isEmpty()) { "work left behind" }
+        check(android.location.updates.isEmpty() && android.watchers.isEmpty() && Handler.timers.isEmpty()) { "work left behind" }
     }
 }
 
-private fun granted() = Context().also { it.granted = true }
+private fun granted() = Activity().also { it.granted = true }
+
+/** Waiting for a position must not refuse a button that opens another screen. */
+private fun answeredPromptFreesTheScreen() {
+    val android = Activity()
+    val calls = LocalCalls(android)
+    calls.resumeCalls()
+    fun host(name: String) = LocalCalls::class.java.declaredMethods.single { it.name == name }.apply { isAccessible = true }
+    val leases = LocalCalls::class.java.getDeclaredField("leases").apply { isAccessible = true }
+    fun lease(id: Long) = ExactModuleContext(androidContext = android, postMainHook = { it() }).also {
+        @Suppress("UNCHECKED_CAST") (leases.get(calls) as MutableMap<Long, ExactModuleContext>)[id] = it
+    }
+    val names = setOf("android.permission.ACCESS_COARSE_LOCATION")
+
+    val first = lease(1)
+    host("permit").invoke(calls, 1L, 1L, 0L, first, names)
+    val waiting = Reading(first.permission, android).call("getCurrentPosition")
+    val busy = runCatching { host("authorize").invoke(calls, 2L, 2L, 0L, lease(2), emptySet<String>()) }
+    check(busy.isFailure) { "two dialogs shared the screen" }
+    check(calls.permissionResult(android.asked.single(), names.toTypedArray(), intArrayOf(PackageManager.PERMISSION_GRANTED)))
+    check(waiting.answer == null && android.location.updates.isNotEmpty())
+    host("authorize").invoke(calls, 3L, 3L, 0L, lease(3), emptySet<String>())
+    waiting.context.close()
+    waiting.finished("unavailable")
+}
 
 fun main() {
-    fun permission(context: Context) = Arguments(Reading(android = context).call("geolocationPermission").answer!!)
+    fun permission(context: Activity) = Arguments(Reading(android = context).call("geolocationPermission").answer!!)
         .run { record(1) { text() } }
-    check(permission(Context()) == "prompt" && permission(granted()) == "granted")
+    check(permission(Activity()) == "prompt" && permission(granted()) == "granted")
 
     // The host refuses a prompt that no press started.
     Reading({ error("Cannot present without a foreground activation") }).call("getCurrentPosition").finished("prompt")
@@ -79,6 +104,14 @@ fun main() {
     stopped.finished("unavailable")
     Reading(android = granted().also { it.location.enabled = listOf("gps", "passive") })
         .call("getCurrentPosition").finished("unavailable")
+
+    val hidden = Reading(android = granted()).call("getCurrentPosition")
+    hidden.android.watchers.single().onActivityPaused(hidden.android)
+    check(hidden.answer == null) { "a dialog over the app ended the request" }
+    hidden.android.watchers.single().onActivityStopped(hidden.android)
+    hidden.finished("unavailable")
+
+    answeredPromptFreesTheScreen()
 
     Build.VERSION.SDK_INT = 31
     val satellites = Reading(android = granted()).call("getCurrentPosition").android.location.updates

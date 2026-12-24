@@ -153,7 +153,9 @@ pub use lint::{lint, lint_unused, lint_unused_with_views, lint_with_views};
 pub use native::{is_module_tag, module_tags, names_tokens_outside_views};
 pub use native_typed::{DeclaredView, EVENT_MARKER};
 pub use selection::{AttributeArms, Selection};
-pub use sites::{ButtonSite, CaptureSites, Declared, NodeSite, Origin, Sites, Written};
+pub use sites::{
+    ButtonSite, CaptureSites, Declared, EventFields, NodeSite, Origin, Sites, Written,
+};
 pub use states::PRESS_OPACITY_TO;
 pub use stmts::merge_updates;
 pub use swipe_rows::expand_row_deletes;
@@ -248,6 +250,7 @@ pub(crate) fn prop_row(id: exact_kernel_style::PropId, expr: Code, written: bool
 }
 
 pub(crate) struct Lowerer<'a> {
+    file: &'a File,
     authored_choices: Option<selection::Authored<'a>>,
     pub b: PlanBuilder,
     window_margin_themes: std::cell::OnceCell<Vec<exact_kernel_style::style::theme::Table>>,
@@ -331,6 +334,7 @@ pub(crate) struct Lowerer<'a> {
     /// decided it: `Some(None)` when no table formats otherwise than `en`
     /// (LLP 1054.000.003 D6).
     format: Option<Option<exact_plan::SlotsId>>,
+    narrow_weekdays: bool,
     /// Only keys read by runtime `t` calls enter the locale tables.
     texts_used: std::collections::BTreeSet<String>,
     /// The surface the plan is for: a terminal entry's block link is not tinted.
@@ -373,6 +377,8 @@ pub(crate) struct Lowerer<'a> {
     parent_horizontal_flex: Option<bool>,
     /// Where a native button may not be, from the nearest ancestor that says.
     pub(crate) button_context: Option<&'static str>,
+    /// The other titles of the native button around the caption being lowered.
+    pub(crate) sizing_titles: Option<(Attr, bool)>,
     /// Which menu container, if any, supplies the element being lowered as a row.
     pub(crate) menu_parent: Option<menu_rows::Parent>,
     /// Where the element being lowered sits relative to a navigation root.
@@ -432,6 +438,19 @@ fn lower_with_sites(
     #[cfg(test)] sharing_meter: Option<&mut sharing::SharingMeter>,
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
     let ex = selective.map_or(full_ex, |p| &p.expanded);
+    if !ex.task_frames.is_empty() {
+        return Err(file.components.iter().filter_map(|c| {
+            let &span = ex.task_frames.get(&c.name)?;
+            Some(LowerError {
+                id: "syntax-child-request-place",
+                message: format!(
+                    "`{}` owns task `{}`. This use cannot keep a component frame. Move the task to the parent and pass the value as a prop.",
+                    c.declared_name(), c.tasks[0].name
+                ),
+                span,
+            })
+        }).take(MAX_REFUSALS).collect());
+    }
     let root = &ex.root;
     let types = selective.and_then(|p| p.types.as_ref()).unwrap_or(types);
     let is_fn = |name: &str| file.fns.iter().any(|f| f.name == name);
@@ -442,6 +461,7 @@ fn lower_with_sites(
         .collect();
     cx.native_scene = profile != Profile::Terminal && !matches!(capture, CaptureSites::Publication { .. });
     let mut l = Lowerer {
+        file,
         authored_choices: (capture == CaptureSites::Selection).then(|| selection::Authored::new(file)),
         b: PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, compiler_identity()),
         window_margin_themes: std::cell::OnceCell::new(),
@@ -501,6 +521,7 @@ fn lower_with_sites(
         parent_stacks: true,
         parent_horizontal_flex: Some(false),
         button_context: None,
+        sizing_titles: None,
         menu_parent: None,
         nav_place: Default::default(),
         declared_routes: routes::DeclaredRoutesMeta::from_file(file),
@@ -520,6 +541,7 @@ fn lower_with_sites(
         locale: None,
         sets_locale: false,
         format: None,
+        narrow_weekdays: false,
         texts_used: Default::default(),
         profile,
         control_parts: Vec::new(),
@@ -952,7 +974,10 @@ impl<'a> Lowerer<'a> {
                 if let Some(id) = self.ty_ids.get(name) {
                     return Ok(*id);
                 }
-                let fields = self.types.shapes.map.get(name).cloned().unwrap_or_default();
+                let mut fields = self.types.shapes.map.get(name).cloned().unwrap_or_default();
+                if name == "ClipboardEvent" && !expr::reads_paste_html(self.file, self.types) {
+                    fields.retain(|(field, _)| field != "html");
+                }
                 let mut resolved = Vec::new();
                 for (field, ty) in &fields {
                     resolved.push((field.as_str(), self.ty_id(ty)?));
@@ -969,6 +994,8 @@ impl<'a> Lowerer<'a> {
                                 FieldLiteral::Bool(false) => (TypeKind::Bool, "false"),
                                 FieldLiteral::Number(_, text) => (TypeKind::Number, text.as_str()),
                                 FieldLiteral::String(text) => (TypeKind::String, text.as_str()),
+                                FieldLiteral::None => (TypeKind::Option, ""),
+                                FieldLiteral::EmptyList => (TypeKind::List, ""),
                             };
                             self.b.field_default(field, kind, text);
                         }
@@ -1202,11 +1229,17 @@ impl<'a> Lowerer<'a> {
                 );
             }
         }
+        let sizing_titles = self.sizing_titles.clone();
         let step = self
             .prepare_element(n, parent, arm, order, scope, locals, parent_tag)
             .map_err(|e| native::name_the_fix(n, e))?;
         self.svg_depth += step.enters as u32;
         let parent_positioned = std::mem::replace(&mut self.parent_positioned, step.positioned);
+        if let (Some((_, known)), "button", Node::Element { attrs, .. }) =
+            (&mut self.sizing_titles, step.tag, n)
+        {
+            *known = buttons::known_face(attrs, &step.children);
+        }
         let new_button_context = step.button_context.or(self.button_context);
         let button_context = std::mem::replace(&mut self.button_context, new_button_context);
         let menu_parent = std::mem::replace(&mut self.menu_parent, step.menu_parent);
@@ -1250,6 +1283,7 @@ impl<'a> Lowerer<'a> {
         self.parent_bounded_column = bounded;
         self.parent_stacks = stacks;
         self.button_context = button_context;
+        self.sizing_titles = sizing_titles;
         self.menu_parent = menu_parent;
         self.parent_positioned = parent_positioned;
         self.svg_depth -= step.enters as u32;

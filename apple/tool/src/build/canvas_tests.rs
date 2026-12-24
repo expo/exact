@@ -29,11 +29,13 @@ fn canvas_button_hints_follow_the_plan_or_reload_capability() {
             };
             let flags = config.rust_flags(fixed, false);
             assert_eq!(flags.contains("exact_advisory"), hints);
+            assert!(!flags.contains("exact_popover_side"));
             assert_eq!(flags.contains("exact_app_http"), app_http);
         }
         let flags = Configuration::for_plan(&plan, true)
             .rust_flags(Host::Resident(ResidentKind::Canvas), true);
         assert!(flags.contains("exact_advisory"));
+        assert!(flags.contains("exact_popover_side"));
         assert!(!flags.contains("exact_app_http"));
     }
 }
@@ -76,6 +78,30 @@ fn canvas_shim_selects_the_call_provider_for_each_host() {
                 toml::Value::try_from(expected).unwrap(),
                 "{name}"
             );
+        }
+    }
+}
+
+#[test]
+fn canvas_catalogs_select_the_reader_and_device_languages() {
+    let source = include_str!("../../tests/canvas/resident/app.contract");
+    let file = root().join("semantics/corpus/localized/texts.contract");
+    let plain = contract::compile(source).unwrap();
+    let translated = source.replace("text \"Change\"", "text t(\"plain\")");
+    let translated = contract::compile_path_source(&file, &translated).unwrap();
+    for (plan, localized) in [(plain, false), (translated, true)] {
+        assert_eq!(plan.locale.is_some(), localized);
+        for host in [
+            Host::Standalone {
+                ibex_carrier: false,
+                app_http: false,
+            },
+            Host::Resident(ResidentKind::Canvas),
+        ] {
+            let resident = matches!(host, Host::Resident(_));
+            let flags = Configuration::for_plan(&plan, resident).rust_flags(host, false);
+            assert_eq!(flags.contains("exact_localized"), localized, "{flags}");
+            assert_eq!(flags.contains("exact_wall_clock"), localized, "{flags}");
         }
     }
 }
@@ -136,6 +162,7 @@ fn canvas_input_only_registry_matches_the_product_capture_entries() {
             completion: true,
             commands: true,
             autofocus: true,
+            prompt_return: false,
             image_queue_probe: false,
             secure: selected.secure_field,
             shown: selected.field_events,
@@ -393,4 +420,15 @@ fn canvas_composition_uses_the_shown_native_entry() {
             )
             .contains("exact_canvas_field_events"));
     }
+}
+
+#[test]
+fn popover_side_matches_the_resident_and_canvas_archive() {
+    let plan = crate::build::scene_headers::panel(r#"position-area="right""#);
+    let fixed = Host::Standalone {
+        ibex_carrier: false,
+        app_http: false,
+    };
+    let flags = Configuration::for_plan(&plan, false).rust_flags(fixed, false);
+    assert!(flags.contains("exact_popover_side"), "{flags}");
 }

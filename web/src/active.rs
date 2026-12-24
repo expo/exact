@@ -1,6 +1,8 @@
 //! Only live bindings and admitted action bodies enter the activation closure.
 #[path = "events.rs"]
 pub(crate) mod events;
+mod fields;
+mod operations;
 use crate::control_emission::choose;
 use crate::diagnostic::reject_if;
 use crate::events::Template;
@@ -9,8 +11,14 @@ use crate::plan::Plan;
 use crate::projection::props::{disposition, Disposition, Printer};
 use exact_kernel_style::{NodeType, PropId, PropList};
 use exact_plan::{
-    bytecode::Instruction, BindingKind, Code, EventKind, HandlersId, NodesId, Opcode, Operand,
-    Stdlib, TypeKind, TypesId,
+    bytecode::Instruction, ArmsId, BindingKind, Code, EventKind, HandlersId, NodesId, Opcode,
+    RegionKind, RegionsId, Stdlib, TypeKind, TypesId,
+};
+pub(crate) use fields::{departing_field, focused_field, form};
+use operations::live_operations;
+pub(crate) use operations::{
+    reads_host, reads_host_or_url, reads_mutation, reads_request_state, reads_resource,
+    uses_resource,
 };
 use std::{
     collections::{btree_map::Entry, BTreeMap, BTreeSet},
@@ -93,100 +101,6 @@ pub(crate) fn numeric(plan: &Plan, ty: TypesId) -> bool {
                 .is_some_and(|elem| plan.type_(elem).kind == TypeKind::Number)
 }
 
-fn handles_blur(plan: &Plan) -> bool {
-    plan.handlers.iter().any(|h| h.event == EventKind::Blur)
-}
-
-fn change_without_blur(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|node| {
-        let listens = |event| plan.events(&node).any(|kind| kind == event);
-        node.node_type == NodeType::TextInput as u8
-            && listens(EventKind::Change)
-            && !listens(EventKind::Blur)
-            // An admitted editor that stays mounted already stored the value
-            // at input. Its change reader can only repeat that store.
-            && (!crate::control::unconditional(plan, &node)
-                || crate::control::admission::outside(plan))
-    })
-}
-
-/// Both the document and deferred navigation select the same field delivery code.
-pub(crate) fn departing_field(plan: &Plan) -> bool {
-    handles_blur(plan) || change_without_blur(plan)
-}
-
-/// A query edit keeps its editor. An intercepted link has already moved the
-/// browser, so deliver the edit before a handler replaces that address, even
-/// when the handler reuses the current visit.
-pub(crate) fn focused_field(plan: &Plan, replace_arrival: bool) -> String {
-    let mut listeners = Vec::new();
-    if handles_blur(plan) {
-        listeners.push(if plan.multiple_handlers() {
-            let row = events::admit_for(EventKind::Blur, true).expect("blur is admitted");
-            format!(
-                "document.activeElement._events?.['{}:{:?}']",
-                row.dom, row.attachment
-            )
-        } else {
-            "document.activeElement._retireBlur".into()
-        });
-    }
-    if change_without_blur(plan) {
-        listeners.push("document.activeElement._control===2&&document.activeElement._offer".into());
-    }
-    if listeners.is_empty() {
-        return String::new();
-    }
-    let changed = "published.stack.at(-1)[0]!==routeTop()[0]";
-    let departure = if replace_arrival {
-        format!("(traversing==='link'&&routeTop()[2]!==routeAddress()||{changed})")
-    } else {
-        changed.to_owned()
-    };
-    format!("||{departure}&&({})", listeners.join("||"))
-}
-
-/// A form may stay independent when its turns use only the scalar emitter.
-pub(crate) fn form(plan: &Plan) -> bool {
-    *plan.facts.direct_form.get_or_init(|| {
-        if plan.router.is_some()
-            || !plan.handlers.iter().any(|h| {
-                h.event == EventKind::Submit
-                    && crate::lowering::extended(plan, plan.action(h.action).body)
-            })
-            || plan
-                .regions
-                .iter()
-                .any(|r| [r.subject, r.key].into_iter().any(|c| reads_state(plan, c)))
-            || crate::derive::needs_transaction(plan)
-        {
-            return false;
-        }
-        let mut active = Active::default();
-        let mut census = crate::census::Census::default();
-        for (id, node) in plan.nodes.iter().enumerate() {
-            let events = || plan.events(&node);
-            if !events().all(|event| match event {
-                EventKind::Press => crate::projection::nodes::plan_element(plan, &node)
-                    .is_ok_and(|(tag, _)| tag == "button"),
-                EventKind::Input | EventKind::Submit => node.node_type == NodeType::TextInput as u8,
-                _ => false,
-            }) || node.handlers.len > 1
-                && !(node.handlers.len == 2
-                    && events().any(|event| event == EventKind::Input)
-                    && events().any(|event| event == EventKind::Submit))
-            {
-                return false;
-            }
-            let marked = active.node(plan, NodesId(id as u32), "", None, true, &mut census);
-            if !census.refusals.is_empty() || marked && node.arm.is_some() {
-                return false;
-            }
-        }
-        true
-    })
-}
-
 /// A page that would otherwise use direct assignments needs a turn when
 /// a binding has no direct writer or an action exceeds the scalar emitter.
 pub(crate) fn needs_turns(plan: &Plan) -> bool {
@@ -218,6 +132,18 @@ pub(crate) fn needs_turns(plan: &Plan) -> bool {
                 probe.node(plan, NodesId(site as u32), "", None, false, &mut census);
                 !census.refusals.is_empty()
             })
+    })
+}
+
+/// Whether an action writes a slot after another write. The resource script takes both only
+/// in a turn.
+pub(crate) fn writes_again(plan: &Plan) -> bool {
+    crate::regions::emitted_handlers(plan).any(|id| {
+        let code = plan.code(plan.action(plan.handler(id).action).body);
+        let writes = exact_plan::bytecode::instructions(code)
+            .flatten()
+            .filter(|op| op.op == Opcode::StoreSlot);
+        (writes.skip(1)).any(|op| plan.router.is_none_or(|r| op.args[0] != u64::from(r.0)))
     })
 }
 
@@ -587,6 +513,8 @@ impl Active {
                 plan.multiple_handlers(),
                 false,
                 cold.sent(),
+                crate::press_keys::selected(plan),
+                !plan.disabled_fieldsets().is_empty(),
             ));
         }
         let mut attribute_writer = "";
@@ -906,48 +834,6 @@ impl Active {
     }
 }
 
-pub(crate) fn reads_request_state(op: Opcode) -> bool {
-    reads_resource(op) || reads_mutation(op)
-}
-
-pub(crate) fn reads_mutation(op: Opcode) -> bool {
-    matches!(
-        op,
-        Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation
-    )
-}
-
-// A resource index is the instruction's sole operand, including on the three requests.
-pub(crate) fn uses_resource(op: Opcode) -> bool {
-    op.operands() == [Operand::Idx("resources")]
-}
-
-pub(crate) fn reads_resource(op: Opcode) -> bool {
-    uses_resource(op)
-        && !matches!(
-            op,
-            Opcode::Refresh | Opcode::MoreResource | Opcode::RetryResource
-        )
-}
-
-pub(crate) fn reads_host(f: Stdlib) -> bool {
-    matches!(
-        f,
-        Stdlib::PerformanceNow
-            | Stdlib::SharedFiles
-            | Stdlib::Frame
-            | Stdlib::Measure
-            | Stdlib::RangeFrame
-            | Stdlib::ElementFromPoint
-            | Stdlib::ElementsFromPoint
-            | Stdlib::QuerySelectorAll
-    )
-}
-
-pub(crate) fn reads_host_or_url(f: Stdlib) -> bool {
-    reads_host(f) || matches!(f, Stdlib::SearchParam | Stdlib::Fragment)
-}
-
 pub(crate) fn walk(plan: &Plan, pending: Vec<Code>) -> Vec<Instruction> {
     let mut result = vec![];
     visit(plan, pending, |ops, _| result.extend_from_slice(ops));
@@ -1025,6 +911,80 @@ pub(crate) fn access(plan: &Plan, code: Code, wanted: Opcode) -> BTreeSet<u32> {
     }
     ids
 }
+
+fn list_source(plan: &Plan, id: RegionsId) -> Option<(Code, Option<ArmsId>)> {
+    let row = plan.region(id);
+    (row.kind == RegionKind::Each).then_some(())?;
+    let (mut code, mut arm) = (row.subject, row.arm);
+    for _ in 0..=plan.derives.len() {
+        match crate::plan::direct(plan, code) {
+            Some(op) if op.op == Opcode::LoadDerive => {
+                let d = &plan.derives[op.args[0] as usize];
+                (code, arm) = (d.body, d.owner);
+            }
+            _ => return Some((code, arm)),
+        }
+    }
+    None
+}
+
+// Covering follows the source of the visits. A loop can give the stack a
+// name or stringify its row key without changing which visit it draws.
+fn visit_stack(plan: &Plan, id: RegionsId) -> bool {
+    use crate::route_scroll::{router_projection, tab_source};
+    let Some((subject, arm)) = list_source(plan, id) else {
+        return false;
+    };
+    router_projection(plan, subject, Opcode::Call, Stdlib::Stack as u64)
+        || tab_source(plan, subject, arm)
+            .and_then(|(tabs, _)| list_source(plan, tabs))
+            .is_some_and(|(code, _)| router_projection(plan, code, Opcode::Field, 1))
+}
+
+// A prop can name a visit from outside a route-name guard. Resolve each
+// item in the arm that declares its expression, including in a derive.
+pub(crate) fn visit_row(plan: &Plan, node: &exact_plan::NodesRow) -> Option<RegionsId> {
+    let key = crate::plan::first_prop(plan, node, PropId::NavigationKey)?;
+    let mut pending = vec![(key.expr, node.arm)];
+    let mut seen = BTreeSet::new();
+    while let Some((code, arm)) = pending.pop() {
+        for op in exact_plan::bytecode::instructions(plan.code(code)).flatten() {
+            let id = op.args[0] as usize;
+            match op.op {
+                Opcode::LoadDerive if seen.insert(id) => {
+                    let derive = &plan.derives[id];
+                    pending.push((derive.body, derive.owner));
+                }
+                Opcode::LoadItem => {
+                    let &(_, row) = plan.lexical_arms(arm).get(id)?;
+                    if visit_stack(plan, row) {
+                        return Some(row);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+// A loop over `[top(nav)]` draws one visit, which no other visit can cover. Its row key still
+// has the visit's number, and Back can give the visit another one, so its state needs the frame.
+pub(crate) fn single_visit(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    let row = plan.repeat_regions(node.arm).next();
+    let Some((subject, _)) = row.and_then(|row| list_source(plan, row)) else {
+        return false;
+    };
+    let arms = plan.lexical_arms(node.arm);
+    let item = |op: &Instruction| {
+        op.op == Opcode::LoadItem && arms.get(op.args[0] as usize).map(|arm| arm.1) == row
+    };
+    let top = |op: &Instruction| op.op == Opcode::Call && op.args[0] == Stdlib::Top as u64;
+    crate::plan::first_prop(plan, node, PropId::NavigationKey)
+        .is_some_and(|key| plan.any_instruction(vec![key.expr], item))
+        && plan.any_instruction(vec![subject], top)
+}
+
 pub(crate) fn handler_codes<'a>(
     plan: &'a Plan,
     handler: &exact_plan::HandlersRow,
@@ -1046,7 +1006,9 @@ pub(crate) struct Reached {
     pub(crate) stack: bool,
     pub(crate) depth: bool,
     pub(crate) moves: bool,
+    pub(crate) can_stack: bool,
     pub(crate) tab: bool,
+    pub(crate) tabs: bool,
     pub(crate) record: bool,
 }
 
@@ -1062,6 +1024,12 @@ impl Reached {
             let id = op.args[0] as usize;
             let movement = crate::regions::changes_router(plan, op);
             self.moves |= movement;
+            // Neither a bare store nor a move to the only literal URL adds a visit.
+            self.can_stack |= movement
+                && op.op == O::Call
+                && (plan.routes.len() > 1
+                    || !plan.route_params.is_empty()
+                    || !plan.query_params.is_empty());
             // An inlined local can print as nav, so both forms need routeTop.
             // A derive, parameter or saved router reads its own stack.
             if op.op == O::Call {
@@ -1072,7 +1040,7 @@ impl Reached {
                             prev.op == O::LoadSlot && prev.args[0] == u64::from(router.0)
                         });
                     }
-                    Some(Stdlib::Stack) => self.stack = true,
+                    Some(Stdlib::Stack | Stdlib::Params) => self.stack = true,
                     Some(Stdlib::Depth) => self.depth = true,
                     _ => {}
                 }
@@ -1088,6 +1056,7 @@ impl Reached {
                 continue;
             }
             if let Some(next) = ops.get(at + 1) {
+                self.tabs |= next.op == O::Field && next.args[0] == 1;
                 match next.op {
                     O::Field if next.args[0] == 0 => self.tab = true,
                     O::Field | O::BindLocal | O::Jump | O::Some | O::List | O::Record => {
@@ -1098,59 +1067,6 @@ impl Reached {
             }
         }
     }
-}
-
-// A literal selects one arm. A straight-line initializer that the emitter
-// drops has no consumer. Keep both arms at a join with an unknown input.
-fn live_operations<'a>(plan: &Plan, ops: &'a [Instruction]) -> std::borrow::Cow<'a, [Instruction]> {
-    use Opcode as O;
-    let mut ops = std::borrow::Cow::Borrowed(ops);
-    let mut at = 0;
-    while at < ops.len() {
-        let op = &ops[at];
-        match op.op {
-            O::JumpIfFalse
-                if at > 0
-                    && ops[at - 1].op == O::Bool
-                    && !ops[..at]
-                        .iter()
-                        .any(|i| i.op == O::Jump && i.args[0] as usize == op.pc) =>
-            {
-                let start = ops.partition_point(|i| i.pc < op.args[0] as usize);
-                if start > at && ops[start - 1].op == O::Jump {
-                    let end = ops.partition_point(|i| i.pc < ops[start - 1].args[0] as usize);
-                    if ops[at - 1].args[0] == 0 {
-                        ops.to_mut().drain(at - 1..start);
-                    } else {
-                        ops.to_mut().drain(start - 1..end);
-                        ops.to_mut().drain(at - 1..=at);
-                    }
-                    at -= 1;
-                    continue;
-                }
-            }
-            O::BindLocal if !ops[at + 1..].iter().any(|i| i.op == O::LoadLocal) => {
-                let mut need = 1;
-                for first in (0..at).rev() {
-                    let Some((arity, true)) = plan.stack_effect(&ops[first]) else {
-                        break;
-                    };
-                    need = need - 1 + arity;
-                    if need == 0 {
-                        ops.to_mut().drain(first..=at);
-                        at = first;
-                        break;
-                    }
-                }
-                if need == 0 {
-                    continue;
-                }
-            }
-            _ => {}
-        }
-        at += 1;
-    }
-    ops
 }
 
 fn reach(plan: &Plan) -> Reached {
@@ -1404,7 +1320,7 @@ fn can_hold_focus(plan: &Plan) -> bool {
                         )
                 }) || crate::projection::props::dialog(plan, &node)
             })
-        || !crate::route_scroll::scroll_kinds(plan).is_empty()
+        || crate::route_scroll::scrolls(plan)
 }
 
 /// A new key can replace a row even when the list itself is constant.

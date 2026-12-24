@@ -175,7 +175,10 @@ fn a_standard_package_import_calls_the_module_the_page_loads() {
         r#"{"app":{"id":"example.near","name":"Near"},"packages":["@exact/location"],"grants":["geolocation"]}"#,
     );
     let source = r#"import {getCurrentPosition} from '@exact/location'
-export async function near():Promise<string> { return (await getCurrentPosition()).status }
+export async function near():Promise<string> {
+  const place = await getCurrentPosition()
+  return place.coords === undefined ? place.status : "coords"
+}
 "#;
     write("app.ts", source);
     write(
@@ -199,8 +202,10 @@ export async function near():Promise<string> { return (await getCurrentPosition(
     .unwrap();
     let text = std::str::from_utf8(&m.assets[&m.asset_path]).unwrap();
     let check = r#"
-const app = bind((pkg, op) => Promise.resolve({status: pkg + "." + op}));
+const app = bind((pkg, op) => Promise.resolve({status: pkg + "." + op, coords: null}));
 if (await app.near() !== "location.getCurrentPosition") throw Error(await app.near());
+const refused = await bind(async () => ({error: "GRANT_DENIED"})).near().catch(e => e.code);
+if (refused !== "GRANT_DENIED") throw Error("a refusal arrived as a result: " + refused);
 "#;
     let out = std::process::Command::new("bun")
         .args(["-e", &format!("{text}\n{check}")])

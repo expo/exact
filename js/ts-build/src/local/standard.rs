@@ -80,6 +80,7 @@ fn read(text: &str) -> Result<ModuleSchema, serde_json::Error> {
             json!({
                 "name": op["name"], "slice": op["slice"], "affinity": "pool",
                 "args": fields(&op["options"]), "result": op["result"],
+                "read_only": op["readOnly"] == true,
             })
         })
         .collect();

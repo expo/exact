@@ -123,6 +123,50 @@ test "answered floating call":
 }
 
 #[test]
+fn typescript_can_leave_out_an_option_of_a_standard_package() {
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| fs::write(tmp.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.tea","name":"Tea"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#,
+    );
+    write(
+        "app.ts",
+        r#"import { scheduleLocal } from "@exact/notifications"
+export async function remind(): Promise<string> {
+  await scheduleLocal({ id: "a", title: "Tea" })
+  return "set"
+}
+"#,
+    );
+    write(
+        "app.contract",
+        r#"component App:
+  mutation reminder as shape string
+  action note:
+    send reminder = remind()
+  view:
+    column:
+      button "Remind me" press=note testId="note"
+      text (match reminder { case some(r) => r, case none => "none" }) testId="reminder"
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "reminded":
+  answer call "scheduleLocal" with null
+  tap "note"
+  expect text "reminder" == "set"
+"#,
+    );
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let result = exact_cli::run(&["test".into()], tmp.path());
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+}
+
+#[test]
 fn typescript_calls_a_standard_package_with_a_test_answer() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
@@ -138,7 +182,7 @@ fn typescript_calls_a_standard_package_with_a_test_answer() {
         r#"import { getCurrentPosition, type GeolocationResult } from "@exact/location"
 export async function near(label: string): Promise<{ text: string }> {
   const place: GeolocationResult = await getCurrentPosition()
-  return { text: place.coords ? `${label} ${place.coords.latitude}` : place.status }
+  return { text: place.coords !== undefined ? `${label} ${place.coords.latitude}` : place.status }
 }
 "#,
     );
@@ -866,4 +910,38 @@ component App:";
     )
     .unwrap();
     refused("ios");
+}
+
+#[test]
+fn installed_audio_checks_one_take_on_each_playback_host() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.practice","name":"Practice"}}"#,
+    )
+    .unwrap();
+    let out = exact_cli::run(&["module".into(), "install".into(), "audio".into()], app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    fs::write(app.join("samples.json"), r#"["AAA="]"#).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        include_str!("../../modules/schema/src/local/install/audio/practice.contract"),
+    )
+    .unwrap();
+    for host in ["ios", "android", "web", "macos", "windows", "linux"] {
+        let out = exact_cli::run(&["check".into(), host.into()], app);
+        if matches!(host, "ios" | "android" | "web") {
+            assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
+        } else {
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|d| d.message.contains("contract-module-target-unsupported")
+                        && d.message.contains(&format!("modules/audio/{host}/"))),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
 }

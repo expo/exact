@@ -8,7 +8,7 @@ final class ExactLocationModule: ExactModule {
   func getCurrentPosition(
     context call: CallContext, args: ExactLocation_GetCurrentPositionArgs
   ) async throws -> GeolocationResult {
-    await locator.locate()
+    try await locator.locate(call.requestId)
   }
 
   func geolocationPermission(
@@ -23,12 +23,16 @@ final class ExactLocationModule: ExactModule {
 /// Answers every waiting call with one Core Location request.
 @MainActor
 private final class Locator: NSObject, @MainActor CLLocationManagerDelegate {
-  private let manager = CLLocationManager()
-  private var waiting: [CheckedContinuation<GeolocationResult, Never>] = []
+  private var manager = CLLocationManager()
+  private var waiting: [UInt64: CheckedContinuation<GeolocationResult, any Error>] = [:]
   private var deadline: Task<Void, Never>?
 
   override init() {
     super.init()
+    prepare()
+  }
+
+  private func prepare() {
     manager.delegate = self
     manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
   }
@@ -41,18 +45,38 @@ private final class Locator: NSObject, @MainActor CLLocationManagerDelegate {
     }
   }
 
-  func locate() async -> GeolocationResult {
-    await withCheckedContinuation { reply in
-      waiting.append(reply)
-      if waiting.count == 1 { begin() }
+  func locate(_ id: UInt64) async throws -> GeolocationResult {
+    try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { reply in
+        if Task.isCancelled { return reply.resume(throwing: CancellationError()) }
+        waiting[id] = reply
+        if waiting.count == 1 { begin() }
+      }
+    } onCancel: {
+      Task { @MainActor [weak self] in self?.abandon(id) }
     }
   }
 
-  func finish(_ status: GeolocationStatus, _ coords: GeolocationCoordinates? = nil) {
+  private func abandon(_ id: UInt64) {
+    guard let reply = waiting.removeValue(forKey: id) else { return }
+    reply.resume(throwing: CancellationError())
+    if waiting.isEmpty { retire() }
+  }
+
+  /// A new manager keeps a late answer from settling the next request.
+  private func retire() {
     deadline?.cancel()
     deadline = nil
-    let replies = waiting
-    waiting = []
+    manager.delegate = nil
+    manager.stopUpdatingLocation()
+    manager = CLLocationManager()
+    prepare()
+  }
+
+  func finish(_ status: GeolocationStatus, _ coords: GeolocationCoordinates? = nil) {
+    let replies = waiting.values
+    waiting = [:]
+    retire()
     let result = GeolocationResult(status: status, coords: coords)
     for reply in replies { reply.resume(returning: result) }
   }
