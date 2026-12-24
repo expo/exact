@@ -1,49 +1,17 @@
 //! Literal role results checked against the schema (LLP 1166.002 D3).
 use crate::{err, spelling, LowerError};
-use contract_syntax::{Attr, Expr};
+use contract_syntax::{Attr, Expr, Span};
 use contract_types::Ty;
 use exact_kernel_style::{PropId, ARIA_ROLES};
 
-pub(crate) fn check(value: &Expr) -> Result<(), LowerError> {
+/// Visit each result of a role or ID reference. A value unknown here is `None`.
+pub(crate) fn literals<'a, E>(
+    value: &'a Expr,
+    visit: &mut impl FnMut(Option<&'a str>, Span) -> Result<(), E>,
+) -> Result<(), E> {
     results(value).try_for_each(|arm| match arm {
-        Expr::Str(text, span) => {
-            // An empty role is no role, as in HTML: one arm of a computed role.
-            if text.trim().is_empty() || applied(text).is_some() {
-                return Ok(());
-            }
-            const ABSTRACT: &[&str] = &[
-                "command",
-                "composite",
-                "input",
-                "landmark",
-                "range",
-                "roletype",
-                "section",
-                "sectionhead",
-                "select",
-                "structure",
-                "widget",
-                "window",
-            ];
-            if let Some(role) = text
-                .split_ascii_whitespace()
-                .find(|word| ABSTRACT.iter().any(|role| role.eq_ignore_ascii_case(word)))
-            {
-                return err("lower-unknown-role", format!("`role=\"{text}\"`: `{role}` is an abstract role; ARIA forbids authors to write an abstract role"), *span);
-            }
-            let lower = text.to_ascii_lowercase();
-            let hint = spelling::similar_in(lower.split_ascii_whitespace(), |word| {
-                ARIA_ROLES.contains(&word)
-            })
-            .map(|role| format!("; did you mean `{role}`?"))
-            .unwrap_or_default();
-            err(
-                "lower-unknown-role",
-                format!("`role=\"{text}\"` has no concrete ARIA role{hint}"),
-                *span,
-            )
-        }
-        _ => Ok(()),
+        Expr::Str(text, span) => visit(Some(text), *span),
+        _ => visit(None, arm.span()),
     })
 }
 
@@ -199,5 +167,46 @@ pub(crate) fn widget_value<'a>(
     Ok(match ty {
         Ty::Option(inner) => inner,
         _ => ty,
+    })
+}
+
+pub(crate) fn check(value: &Expr) -> Result<(), LowerError> {
+    literals(value, &mut |text, span| {
+        let Some(text) = text else { return Ok(()) };
+        // An empty role is no role, as in HTML: one arm of a computed role.
+        if text.trim().is_empty() || applied(text).is_some() {
+            return Ok(());
+        }
+        const ABSTRACT: &[&str] = &[
+            "command",
+            "composite",
+            "input",
+            "landmark",
+            "range",
+            "roletype",
+            "section",
+            "sectionhead",
+            "select",
+            "structure",
+            "widget",
+            "window",
+        ];
+        if let Some(role) = text
+            .split_ascii_whitespace()
+            .find(|word| ABSTRACT.iter().any(|role| role.eq_ignore_ascii_case(word)))
+        {
+            return err("lower-unknown-role", format!("`role=\"{text}\"`: `{role}` is an abstract role; ARIA forbids authors to write an abstract role"), span);
+        }
+        let lower = text.to_ascii_lowercase();
+        let hint = spelling::similar_in(lower.split_ascii_whitespace(), |word| {
+            ARIA_ROLES.contains(&word)
+        })
+        .map(|role| format!("; did you mean `{role}`?"))
+        .unwrap_or_default();
+        err(
+            "lower-unknown-role",
+            format!("`role=\"{text}\"` has no concrete ARIA role{hint}"),
+            span,
+        )
     })
 }
