@@ -518,6 +518,7 @@ grow = [
   [19, "Someone who publishes the folder around a web build no longer publishes the app's source text or the path of the author's folder."],
   [15, "`current(name)` works on the web for an ordinary resource."],
   [186, "Every guarded web page asks its guard and draws the page that the guard names, a refused start is retried beside a blur action, and translated pages that only link load the reader's language."],
+  [71, "Send a web command to the page on top. An action can open a page and then focus, scroll or select something on it."],
 ]
 
 [[piece]]
