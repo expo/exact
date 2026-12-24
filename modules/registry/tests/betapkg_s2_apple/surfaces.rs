@@ -190,8 +190,8 @@ pub const SEEDS: &[Seed] = &[
         dir: "clipboard",
         file: "ExactClipboard.swift",
         edits: &[(
-            "      clean = String(decoding: bytes, as: UTF8.self)\n",
-            "      clean = String(decoding: bytes.isEmpty ? raw : raw, as: UTF8.self)\n",
+            "        clean = String(decoding: bytes, as: UTF8.self)\n",
+            "        clean = String(decoding: raw, as: UTF8.self)\n",
         )],
         message: "the HTML written kept its script",
     },
@@ -201,8 +201,8 @@ pub const SEEDS: &[Seed] = &[
         dir: "clipboard",
         file: "ExactClipboard.swift",
         edits: &[(
-            "        try Self.board(name).setItems([\n          [UTType.html.identifier: data, UTType.utf8PlainText.identifier: plain]\n        ])\n",
-            "        _ = plain\n        try Self.board(name).setData(data, forPasteboardType: UTType.html.identifier)\n",
+            "          try Self.board(name).setItems([\n            [UTType.html.identifier: data, UTType.utf8PlainText.identifier: plain]\n          ])\n",
+            "          _ = plain\n          try Self.board(name).setData(data, forPasteboardType: UTType.html.identifier)\n",
         )],
         message: "the HTML was written without its plain-text alternative in one item",
     },

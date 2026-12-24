@@ -132,15 +132,15 @@ async function touchesWithoutContext(mod) {
 async function htmlUsesClipboardItem(mod) {
   const fake = makeClipboard();
   const session = mod.createClipboardSession(fake);
-  const pending = session.writeHtml('<p onclick="x()">Safe<script>evil()</script></p>', GRANTED);
+  const pending = session.writeHtml('<p onclick="x()"><ruby>日<rt>ひ</rt></ruby><script>evil()</script></p>', GRANTED);
   const [item] = fake.items;
   const clean = await pending;
   if (fake.touches.join() !== "write" || fake.items.length !== 1 || !item?.promisedAtConstruction) return false;
   const html = await item.entries["text/html"];
   const plain = await item.entries["text/plain"];
   if (!html || !plain || Object.keys(item.entries).length !== 2) return false;
-  return clean === "<p>Safe</p>" && mediaType(html) === "text/html" && (await html.text()) === clean
-    && mediaType(plain) === "text/plain" && (await plain.text()) === "Safe";
+  return clean === "<p><ruby>日<rt>ひ</rt></ruby></p>" && mediaType(html) === "text/html" && (await html.text()) === clean
+    && mediaType(plain) === "text/plain" && (await plain.text()) === "日";
 }
 
 describe("@exact/clipboard web sanitizers", () => {
@@ -218,6 +218,11 @@ describe("@exact/clipboard web session", () => {
       'await writeItem(clipboard, "writeHtml",',
       'if (typeof clipboard?.writeHtml === "function") await clipboard.writeHtml(clean); else await writeItem(clipboard, "writeHtml",',
     ]]);
+    expect(await htmlUsesClipboardItem(seeded)).toBe(false);
+  });
+
+  test("seeded: keeping the reading in plain text fails the clipboard item check", async () => {
+    const seeded = await mutated("ruby-reading", [["if (annotationDepth) continue;", ""]]);
     expect(await htmlUsesClipboardItem(seeded)).toBe(false);
   });
 

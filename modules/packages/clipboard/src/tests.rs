@@ -101,18 +101,21 @@ fn rust_sanitizers_answer_every_shared_vector() {
     assert!(mismatches.is_empty(), "{mismatches:#?}");
 }
 
-/// Seed: an expectation changed to the unsanitized input is refused by the comparison.
+/// The comparison must catch raw HTML, a reading pasted as text and extra PNG chunks.
 #[test]
 fn seeded_wrong_vector_expectations_are_refused() {
     let mut vectors = vectors();
-    let html = &mut vectors["html"][1];
-    html["output"] = html["input"].clone();
+    let html = vectors["html"].as_array_mut().unwrap();
+    html[1]["output"] = html[1]["input"].clone();
+    let ruby = html.iter_mut().find(|v| v["plain"] == "日本語").unwrap();
+    ruby["plain"] = "日本にほん語".into();
     let png = &mut vectors["png"][0];
     png["kept"] = serde_json::json!([0, 1, 2, 3, 4, 5, 6, 7]);
     let mismatches = vector_mismatches(&vectors);
-    assert_eq!(mismatches.len(), 2, "{mismatches:#?}");
+    assert_eq!(mismatches.len(), 3, "{mismatches:#?}");
     assert!(mismatches[0].contains("single-quoted javascript href"));
-    assert!(mismatches[1].contains("keeps image and APNG chunks"));
+    assert!(mismatches[1].contains("ruby"));
+    assert!(mismatches[2].contains("keeps image and APNG chunks"));
 }
 
 /// An instrument simpler than the sanitizer: every `<` opens an allowed tag, the only

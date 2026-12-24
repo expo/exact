@@ -156,44 +156,43 @@ public final class ExactClipboardSession: ExactClipboardCoreSlice {
     if raw.count > Self.maxClipboardBytes {
       throw Self.tooLarge("clipboard HTML")
     }
-    let clean: String
-    let plain: String
-    switch exactClipboardSanitize(Array(raw), with: exact_clipboard_sanitize_html) {
-    case .success(let bytes):
-      clean = String(decoding: bytes, as: UTF8.self)
-      plain = try exactClipboardPlainText(sanitizedHtml: bytes)
-    case .failure(let refusal) where refusal.code == "PAYLOAD_TOO_LARGE":
-      throw Self.tooLarge("clipboard HTML")
-    case .failure(let refusal):
-      throw ModuleCallError.custom(code: "SANITIZE_FAILED", message: refusal.code)
-    }
     #if os(tvOS)
       throw Self.noPasteboard
-    #elseif canImport(UIKit)
-      let name = pasteboardName
-      let data = Data(clean.utf8)
-      try await MainActor.run {
-        try Self.board(name).setItems([
-          [UTType.html.identifier: data, UTType.utf8PlainText.identifier: plain]
-        ])
+    #else
+      let clean: String
+      let plain: String
+      switch exactClipboardSanitize(Array(raw), with: exact_clipboard_sanitize_html) {
+      case .success(let bytes):
+        clean = String(decoding: bytes, as: UTF8.self)
+        plain = try exactClipboardPlainText(sanitizedHtml: bytes)
+      case .failure(let refusal) where refusal.code == "PAYLOAD_TOO_LARGE":
+        throw Self.tooLarge("clipboard HTML")
+      case .failure(let refusal):
+        throw ModuleCallError.custom(code: "SANITIZE_FAILED", message: refusal.code)
       }
-    #elseif canImport(AppKit)
       let name = pasteboardName
-      try await MainActor.run {
-        // The board is cleared only once the item holds both forms.
-        let item = NSPasteboardItem()
-        guard item.setString(clean, forType: .html), item.setString(plain, forType: .string)
-        else {
-          throw Self.writeFailed("the HTML pasteboard item could not take its HTML and text")
+      #if canImport(UIKit)
+        let data = Data(clean.utf8)
+        try await MainActor.run {
+          try Self.board(name).setItems([
+            [UTType.html.identifier: data, UTType.utf8PlainText.identifier: plain]
+          ])
         }
-        let pasteboard = Self.board(name)
-        pasteboard.clearContents()
-        guard pasteboard.writeObjects([item]) else {
-          throw Self.writeFailed("the pasteboard refused the HTML item")
+      #elseif canImport(AppKit)
+        try await MainActor.run {
+          // The board is cleared only once the item holds both forms.
+          let item = NSPasteboardItem()
+          guard item.setString(clean, forType: .html), item.setString(plain, forType: .string)
+          else {
+            throw Self.writeFailed("the HTML pasteboard item could not take its HTML and text")
+          }
+          let pasteboard = Self.board(name)
+          pasteboard.clearContents()
+          guard pasteboard.writeObjects([item]) else {
+            throw Self.writeFailed("the pasteboard refused the HTML item")
+          }
         }
-      }
-    #endif
-    #if !os(tvOS)
+      #endif
       return clean
     #endif
   }
