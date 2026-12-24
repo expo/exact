@@ -46,6 +46,7 @@ pub const COLUMNS: ColumnLink = ColumnLink {
     #[cfg(exact_field_decorations)]
     decoration: |_, _| None,
     kind: if support::FIELD_PAINT
+        || support::VIDEO_POLICY
         || support::WAKE_ROWS
         || support::ORIENTATION_ROWS
         || (support::WHEEL_ROWS && cfg!(exact_host_appkit))
