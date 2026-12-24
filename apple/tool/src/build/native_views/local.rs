@@ -386,12 +386,12 @@ fn resolve_packages(
     result
         .routes
         .retain(|scheme, _| !result.callbacks.contains(scheme));
-    result.receipt = if calls.is_empty() {
-        local::release(app, plan, target)?
-    } else {
-        let record = local::inspect_selected(app, plan, target, calls)?;
-        Some(serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?)
-    };
+    if let Some(record) = local::release_record(app, plan, target, calls)? {
+        if record.background_audio {
+            result.background_modes.insert("audio".into());
+        }
+        result.receipt = Some(serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?);
+    }
     Ok(result)
 }
 
