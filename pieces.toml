@@ -433,6 +433,7 @@ grow = [
   [17, "Publish toFixed, case mapping, replaceAll and encodeURIComponent over changing web state. A small release page refused these five calls when their value could change, although pages with a route or a text field already publish them."],
   [27, "Move three stages of the web mutation script to a file of their own. web/src/mutation.rs is near the 1,500-line limit, and several waiting changes add to it."],
   [95, "The web did not honour the AccentColor of a design; its controls, links and fills now take it, in each colour scheme and in a live fragment."],
+  [73, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
 ]
 
 [[piece]]
@@ -1572,6 +1573,7 @@ grow = [
   [264, "Apple providers and the Mac release host can import Swift packages that depend on C libraries by using the selected destination’s module maps, header paths and system links."],
   [246, "iOS apps can keep a live heading beside Back and show accessible menu sections with symbols and subtitles while macOS omits the UIKit presenter."],
   [1, "Link UIKit glass and blur in the stampable iOS device host. Both development templates can load a plan that uses materials even when the placeholder does not."],
+  [19, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
 ]
 
 [[piece]]
@@ -2466,6 +2468,7 @@ grow = [
   [32, "Keyed rows keep their own line heights, widths and borders through list and theme edits, and a refused edit preserves the last committed style choices."],
   [20, "Check queued image presses and plain text edits against the live route so a push cannot send input to a covered page before the next frame."],
   [197, "Existing labels and newly shown rows resolve helper-selected line heights in the active platform scale and keep their layout and saved setting when a write fails."],
+  [6, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
 ]
 
 [[piece]]
@@ -4597,6 +4600,7 @@ grow = [
   [93, "Read the date, zone, locale and platform for an app (LLP 1271.004 D2)."],
   [206, "A server can compile a Contract once and export stills or video frames with matching pixels and accessibility trees without opening a display."],
   [37, "Moving boxes retain only their displacements, and Linux windows fit scroll layers to the document, attach buttons with their names and requested state, and reuse virtual list captions in collection sessions."],
+  [11, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
 ]
 
 [[piece]]
@@ -5091,6 +5095,7 @@ grow = [
   [32, "Stores where a window opened with a target name was closed, and keeps a window's top edge when its page covers the title bar or attaches a toolbar, so that the window reopens in the same place."],
   [1, "iOS apps can keep a live heading beside Back and show accessible menu sections with symbols and subtitles while macOS omits the UIKit presenter."],
   [155, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
+  [11, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
 ]
 
 [[piece]]
