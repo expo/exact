@@ -68,6 +68,30 @@ pub fn compile(
         env,
         Publication::Shared,
     )
+    .map(|(bytes, _)| bytes)
+}
+
+/// As [`compile`]. The window has nothing that answers a module call from the interpreter.
+pub fn compile_windows(
+    dir: &Path,
+    declarations: &str,
+    sources: &[String],
+    release: bool,
+    env: &PublicEnv,
+) -> Result<Vec<u8>, String> {
+    let (bytes, manifest) = app_bytecode_with_env(
+        dir,
+        declarations,
+        sources,
+        build_mode(release),
+        env,
+        Publication::Shared,
+    )?;
+    let manifest: BundleManifest = serde_json::from_str(&manifest).map_err(|e| e.to_string())?;
+    if manifest.exports.iter().any(|name| name == local::PUMP) {
+        return Err("Windows cannot call a native module from app.ts yet. Call it from an action in app.contract.".into());
+    }
+    Ok(bytes)
 }
 
 /// The iOS and macOS carriers can enforce stateless confinement.
@@ -95,4 +119,5 @@ pub fn compile_app(
         env,
         publication,
     )
+    .map(|(bytes, _)| bytes)
 }

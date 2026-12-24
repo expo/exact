@@ -1381,6 +1381,13 @@ fn seeded_only_stateless_bytecode_admits_computed_keys() {
         ),
         compile(true),
         compile(false),
+        exact_js_ts_build::calls::compile_windows(
+            req.app_dir,
+            req.contract_dts,
+            req.expected_sources,
+            true,
+            &env,
+        ),
     ];
     for result in shared {
         let refusal = result.unwrap_err();

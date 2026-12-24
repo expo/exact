@@ -298,8 +298,10 @@ pub fn app_bytecode(
         &PublicEnv::default(),
         native::Publication::Shared,
     )
+    .map(|(bytes, _)| bytes)
 }
 
+/// Return the manifest alongside the bytecode for hosts that check its exports.
 fn app_bytecode_with_env(
     app: &Path,
     contract_dts: &str,
@@ -307,7 +309,7 @@ fn app_bytecode_with_env(
     mode: BuildMode,
     env: &PublicEnv,
     publication: native::Publication,
-) -> Result<Vec<u8>, String> {
+) -> Result<(Vec<u8>, String), String> {
     let app = app.canonicalize().map_err(|e| e.to_string())?;
     let request = BuildRequest {
         app_dir: &app,
@@ -319,7 +321,7 @@ fn app_bytecode_with_env(
         mode,
     };
     native::product(&request, env, publication, None)
-        .map(|(_, _, bytes)| bytes)
+        .map(|(_, manifest, bytes)| (bytes, manifest))
         .map_err(|e| format!("app.ts [{}]: {e}", e.code()))
 }
 
@@ -626,7 +628,7 @@ fn bundle(
         local = false;
     }
     let mut expected: BTreeSet<_> = req.expected_sources.iter().collect();
-    let pump = "__exactLocalPump".to_owned();
+    let pump = local::PUMP.to_owned();
     if local {
         expected.insert(&pump);
     }

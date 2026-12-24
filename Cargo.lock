@@ -4540,6 +4540,7 @@ dependencies = [
  "exact-core-plan",
  "exact-js-ibex-compile",
  "exact-linux",
+ "exact-module-schema",
  "exact-plan",
  "exact-windows",
  "exact-windows-api",
@@ -4549,6 +4550,7 @@ dependencies = [
  "tempfile",
  "windows",
  "windows-core",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
