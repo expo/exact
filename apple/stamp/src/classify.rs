@@ -326,7 +326,6 @@ pub(crate) fn classify_and_compile(
         );
     }
     let custom_scheme = development
-        && manifest.json.get("protocol_handlers").is_some()
         && check_protocols(req.app_dir, &manifest, &plan)
             .map_err(|e| StampError::new("stamp.manifest-invalid", e))?;
     let needs_link = local || writer == Ok(true) || domains || custom_scheme;
@@ -393,7 +392,15 @@ pub(crate) fn classify_and_compile(
     })
 }
 
-fn check_protocols(app: &Path, manifest: &contract::Manifest, plan: &Plan) -> Result<bool, String> {
+/// Return whether any navigation schemes need registration after reserving authentication callbacks.
+pub fn check_protocols(
+    app: &Path,
+    manifest: &contract::Manifest,
+    plan: &Plan,
+) -> Result<bool, String> {
+    if manifest.json.get("protocol_handlers").is_none() {
+        return Ok(false);
+    }
     let mut routes = local::protocol_routes(app)?;
     if !routes.is_empty() && strings(&manifest.json["grants"]).any(|g| g == "auth.redirect") {
         let grant = GrantSpec::Capability {
