@@ -303,12 +303,20 @@ Exact 3 runtimes do not yet execute all of them:
 
 ### Formatting by locale
 
-`exactTime().resolvedLocale` names the strings table that `t` reads. On macOS
-and live standalone web pages, `setLocale("de-AT")` chooses the first available
-table among `de-AT`, `de` and the base table. On macOS the switch takes effect
-when the action commits and lasts for the session. A web page saves the tag
-when local storage is available and switches when the table is ready.
-Use `setLocale("")` to follow the system or browser language again.
+`exactTime().resolvedLocale` names the strings table that `t` reads. By
+default, iOS, macOS, Android, Linux, Windows and live web pages try the
+device's or browser's preferred languages in order. Android tries its display
+locale first. For each language, Exact tries the full tag and then shorter
+prefixes, stopping at the first matching table (including the base table), so
+`de-AT` can match a `de` table before Exact considers the next language. If
+none match, it uses the base table. The terminal and apps using the plain
+Windows program (`exact-windows-plain`) always use the base table.
+
+On macOS and live standalone web pages, `setLocale("de-AT")` chooses the first
+available table among `de-AT`, `de` and the base table. On macOS the switch
+takes effect when the action commits and lasts for the session. A web page
+saves the tag when local storage is available and switches when the table is
+ready. Use `setLocale("")` to follow the system or browser language again.
 Other targets reject `setLocale`.
 
 The compiler prepares locale data for `formatTime`, `formatDate`, `formatDay` and
