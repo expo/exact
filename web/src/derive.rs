@@ -300,6 +300,12 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
                         && plan.slots[i].ty == d.ty
                         && !candidate(plan, id) =>
                 {
+                    // An initializer can divide by a restored zero before any checked write.
+                    if crate::visit_writes::finite_writes::derive_checked(plan, d)
+                        && !crate::resource::sources::constant(plan, &plan.slots[i])
+                    {
+                        break;
+                    }
                     let index = slots(plan)
                         .binary_search(&source)
                         .map_err(|_| "derive slot")?;
