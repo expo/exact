@@ -940,17 +940,11 @@ where
                     }
                 }
                 if session.handler(id, event_kind).is_none() {
-                    #[cfg(all(exact_native, exact_list_selection))]
-                    if let (NativeEvent::ControlChange, Ok(selected)) =
-                        (kind, value.parse::<bool>())
-                    {
+                    #[cfg(exact_list_selection)]
+                    if let (NativeEvent::ControlChange, Ok(selected)) = (kind, value.parse()) {
                         let sample = self.prepare_input();
-                        if let Some(result) = self
-                            .session
-                            .as_mut()
-                            .unwrap()
-                            .set_row_selected(id, selected, sample)
-                        {
+                        let session = self.session.as_mut().expect("mounted target");
+                        if let Some(result) = session.set_row_selected(id, selected, sample) {
                             return self.finish_input(id, event_kind, result, writes);
                         }
                     }
