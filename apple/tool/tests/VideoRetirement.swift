@@ -85,6 +85,24 @@ extension SceneVideoView {
     precondition(resumeAt == nil, "the completed seek still holds the playhead")
   }
 
+  fileprivate func checkLoopSeek(_ url: URL) {
+    let next = AVPlayerItem(url: url)
+    let queue = DelayedPlayer(items: [AVPlayerItem(url: url), next])
+    player = queue
+    defer { resetRecycledVideo() }
+    waitFor("missing first loop item") { queue.currentItem?.status == .readyToPlay }
+    configure(source: "", flags: 1 | 2 | 4, fit: 0, label: "", position: 7.998)
+    precondition(queue.completions.count == 1)
+    // Deliver the item change before the seek completion from the previous pass.
+    queue.advanceToNextItem()
+    waitFor("missing next loop item") { queue.currentItem === next && next.status == .readyToPlay }
+    observeItem(next)
+    precondition(queue.completions.count == 1, "the next loop repeated the previous seek")
+    precondition(resumeAt == nil, "a change to loop would restore the previous pass")
+    queue.completions[0](true)
+    drain()
+  }
+
   fileprivate func checkPlayback(_ url: URL) {
     installPlayer(url, seekTo: nil)
     guard let player else { fatalError("missing player") }
@@ -291,6 +309,7 @@ struct VideoRetirement {
       view.checkKeptFile(clip)
       retired = view
       view.checkRepeatedSeek(clip)
+      view.checkLoopSeek(clip)
       view.checkPlayback(clip)
       return view.checkRetirement(clip)
     }
