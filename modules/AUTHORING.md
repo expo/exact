@@ -412,9 +412,14 @@ in each `No double for` message. An unanswered call fails the test, even
 when the `app.ts` function catches the rejection, wins a race without it
 or does not await it.
 
-On iOS, store the client in an instance property of the Swift module to
-share it across calls in one session. See the
-[counter example](https://exact.expo.dev/docs/learn/typescript#keep-a-client-for-one-ios-session).
+On iOS and macOS, store the client in an instance property of the Swift
+module to share it across calls in one session. See the
+[iOS counter example](https://exact.expo.dev/docs/learn/typescript#keep-a-client-for-one-ios-session).
+
+On Android, get the client in your operation or stream function with
+`context.service(Reader::class.java) { Reader() }`, where `Reader` is your
+class and implements `AutoCloseable`. Calls and streams in one session share
+one instance per class. Exact calls its `close()` when the session closes.
 
 ### Keep different kinds of IDs distinct
 

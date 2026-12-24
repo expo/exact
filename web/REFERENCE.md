@@ -734,10 +734,16 @@ named by a `resource` is sent as written.
 
 Arithmetic is not itself a refusal. The engine validates numeric state writes,
 numeric derives, keys and request arguments; those consumers refuse NaN and
-both infinities. A raw arithmetic value converted to text can print `Infinity`,
-`-Infinity` or `NaN`; equality in a condition uses IEEE numeric equality.
-A refused resource reply keeps its old rows, finishes pending and reports
-failure. A refused continuation is spent, and its delivery returns `CommitRefused`.
+both infinities. An action also refuses a record, list or option that contains
+such a number, whether it receives or stores the value. For example, if `count`
+is 0, `stats = Stats(average=total / count, label="")` undoes the whole turn.
+A web page can skip these finite checks when its only arithmetic is in props
+or actions passed to a component used more than once, or when `sum` overflows
+and the page uses no arithmetic operator. A raw arithmetic value converted to
+text can print `Infinity`, `-Infinity` or `NaN`; equality in a condition uses
+IEEE numeric equality. A refused resource reply keeps its old rows, finishes
+pending and reports failure. A refused continuation is spent, and its delivery
+returns `CommitRefused`.
 
 If a press appears to do nothing, check the browser console in a development
 build. When a turn rolls back, Exact prints `exact: refused turn, changes undone.`
