@@ -512,8 +512,9 @@ describe('web inactive-route paint-through refusal', () => {
     });
   }, 60000);
 
-  // Where the page on top stands, before and after the covered pages leave the document, and
-  // whether the covered page keeps its size and its scroll position.
+  // Where the page on top stands, before and after the covered pages leave the document, whether
+  // the covered page keeps its size and its scroll position, and whether it has a free size again
+  // when it returns.
   const frame = {viewport: {width: 390, height: 500}, readySignal: "!!get('home')"};
   const place = "[get('far').getBoundingClientRect().top + scrollY, get('far').offsetHeight, document.documentElement.scrollHeight]";
   const removeCovered = `for (const page of document.querySelectorAll('[data-route-pane][inert]')) {
@@ -532,21 +533,26 @@ describe('web inactive-route paint-through refusal', () => {
       const top = await evaluate(place), under = await home();
       await press(close);
       const kept = [under, await home()].every(now => Bun.deepEquals(now, before)) && await evaluate('scrollY') === y;
+      await evaluate("get('home').parentElement.style.width = '300px'");
+      const follows = (await home())[0] < before[0];
+      await evaluate("get('home').parentElement.style.width = ''");
       await press(open);
       await evaluate(removeCovered);
-      return {alone: Bun.deepEquals(top, await evaluate(place)), kept};
+      return {alone: Bun.deepEquals(top, await evaluate(place)), kept, follows};
     }, {...frame, mutate});
   }
 
   for (const [name, flow] of Object.entries(flows))
     test(`a covered page takes no room and keeps its size and scroll position (${name})`, async () => {
       for (const mode of modes)
-        expect(await covered(await publish(name, mode, flow.source), flow), mode).toEqual({alone: true, kept: true});
+        expect(await covered(await publish(name, mode, flow.source), flow), mode).toEqual({alone: true, kept: true, follows: true});
       const product = await publish(name, 'release', flow.source);
       const inFlow = html => html.replaceAll('position:fixed!important', '');
-      const unmeasured = html => once(html, '--exact-page-w:${s.width};--exact-page-h:${s.height}', '');
+      const unmeasured = html => once(html, 'width:${s.width}!important;height:${s.height}!important', '');
+      const stuck = html => html.replaceAll('if(row.inert&&node._box)', 'if(node._box)');
       expect((await covered(product, flow, inFlow)).alone).toBe(false);
       expect((await covered(product, flow, unmeasured)).kept).toBe(false);
+      expect((await covered(product, flow, stuck)).follows).toBe(false);
     }, 60000);
 
   test('a page opened by its address stands where it would stand alone', async () => {
@@ -577,7 +583,7 @@ describe('web inactive-route paint-through refusal', () => {
         return Bun.deepEquals(await home(), [300, true]);
       }, {...frame, mutate});
       expect(await latest(), mode).toBe(true);
-      expect(await latest(html => once(html, 'n._held=`', 'n._held??=`')), `${mode} seed`).toBe(false);
+      expect(await latest(html => once(html, 'n._box=`', 'n._box??=`')), `${mode} seed`).toBe(false);
     }
   }, 60000);
 });
