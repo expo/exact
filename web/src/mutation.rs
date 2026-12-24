@@ -426,6 +426,11 @@ pub(crate) fn script(
     }
     page.view_helpers = f.expr_helpers.get();
     f.expr_helpers.set(head_helpers.union(page.view_helpers));
+    // The opening document also patches rows from sibling route modules.
+    if (f.tx_split || census.split_regions) && crate::expr::dataset::has_custom_properties(cap_plan)
+    {
+        crate::expr::Helper::Custom.require(plan);
+    }
     let component_keys = !census.emitted_component_defs.is_empty();
     census.emitted_component_defs.clear();
     let view_functions = census.view_functions.take();
@@ -980,7 +985,9 @@ pub(crate) fn script(
         .insert_str(0, crate::bindings::custom_step(plan));
     row_hooks.attrs.insert_str(0, guard);
     if census.sdui_document {
-        row_hooks.attrs.push_str(crate::sdui::publish::STYLE_WRITE);
+        row_hooks
+            .attrs
+            .push_str(&crate::sdui::publish::style_write(plan));
     }
     row_hooks.settle_cancelled_input = !routed;
     row_hooks.artwork = crate::projection::nodes::split_artwork(plan);

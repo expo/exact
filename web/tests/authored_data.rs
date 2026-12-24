@@ -532,6 +532,58 @@ fn publish_browser_fixtures() {
 }
 
 fn publish_fixtures(root: &Path, origin: &str) {
+    let routes = r#"routes nav:
+  home "/" render=build
+  order "/order" render=build
+  notfound render=build
+component App:
+  state qty = 1
+  action follow(url: string):
+    nav = go(nav, url)
+  action add:
+    qty = qty + 1
+  view:
+    column navigationKey=`${top(nav).id}` navigate=follow:
+      link "Order" href="/order"
+      if top(nav).name == "home":
+        button "Add one" press=add
+      if top(nav).name == "order":
+        column testId="pane" --qty=qty:
+          text "Order items"
+          button "Add" press=add
+"#;
+    // A large sibling gets a route module instead of sharing the opening script.
+    let split = routes.replace("Order items", &"Order items ".repeat(130));
+    let surface = r#"component App:
+  state wide = false
+  action toggle:
+    wide = !wide
+  view:
+    main:
+      column testId="pane" width=(wide ? 200 : 100) --ink=(wide ? none : some("green"))
+      button "Toggle" press=toggle
+      remote-surface testId="slot":
+        text "Slot"
+"#;
+    let rows = r#"component App:
+  view:
+    list virtualized=true estimated-item-height=40 listStyle="none" height=120 display="block" overflow-y="auto" testId="list":
+      for i in range(120) key=i:
+        row height=40 --idx=i:
+          if i < 60:
+            text `item ${i}` --a=1 --b=i
+          else:
+            text `item ${i}` --b=i
+"#;
+    for (name, source) in [
+        ("split", split.as_str()),
+        ("surface", surface),
+        ("recycle", rows),
+    ] {
+        let request = prepare(&root.join(name), &data_manifest(&[], false), source, false);
+        let result = build(&request);
+        assert_eq!(result.exit_code, 0, "{result:?}");
+    }
     for development in [false, true] {
         let mut manifest = data_manifest(&["tone"], false);
         manifest["host"]["web"]["head"] = serde_json::json!([
@@ -630,7 +682,7 @@ component App
   resource tone = toneReply() when pause == none || resume != none as shape option<string> else empty()
   view
     main
-      section data-tone=tone testId="pane"
+      section data-tone=tone --ink=tone testId="pane"
         text "Resource"
       text (failed(tone) ? "refused" : "ready") testId="status"
       text (tone == none ? "empty" : "present") testId="state"
@@ -690,8 +742,11 @@ for (const file of readdirSync(root, { recursive: true }).sort()) {
   const path = join(root, file);
   const scripts = /\.html$/.test(file)
     ? [...readFileSync(path, 'utf8').matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)]
-        .filter(([, attrs]) => !/\btype="application\/json"/.test(attrs))
-        .map(([, , script]) => script)
+        .flatMap(([, attrs, script]) => {
+          if (!/\btype="(?:application\/json|importmap)"/.test(attrs)) return [script];
+          JSON.parse(script);
+          return [];
+        })
     : /\.m?js$/.test(file) ? [readFileSync(path, 'utf8')] : [];
   for (const script of scripts) {
     count++;
@@ -904,7 +959,7 @@ fn publish_data_browser_fixtures(root: &Path, development: bool) {
             "aggregate-many",
             vec!["empty", "fixed", "mode", "value", "missing"],
             false,
-            AGGREGATE_BOUNDARY.replace("data-value=draft", r#"data-empty="" data-fixed="quote \"\" slash \\ line\n" data-mode=false data-missing=none data-value=draft"#),
+            AGGREGATE_BOUNDARY.replace("data-value=draft", r#"--n=42 data-empty="" data-fixed="quote \"\" slash \\ line\n" data-mode=false data-missing=none data-value=draft"#),
         ),
         ("projected-record", vec!["name"], false, CONSTRUCTED_RECORD.into()),
         ("projected-record-cold", vec!["name"], false, CONSTRUCTED_RECORD.replace(
@@ -973,6 +1028,8 @@ fn publish_data_browser_fixtures(root: &Path, development: bool) {
 
     let one = [Value::str("value"), Value::str("")];
     let many = [
+        Value::str("--n"),
+        Value::Number(42.0),
         Value::str("empty"),
         Value::str(""),
         Value::str("fixed"),

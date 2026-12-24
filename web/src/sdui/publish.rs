@@ -183,8 +183,17 @@ fn hoist_inline_styles(html: &str) -> String {
     out
 }
 
-/// Precedes the ordinary attribute guard in both DOM writers (LLP 1210.000 D5).
-pub(crate) const STYLE_WRITE: &str = "if(name==='style'){const sv=String(value);const bad=/[\\\\;{}<>]|[\\x00-\\x1f\\x7f]|url\\(|image-set\\(|@import|expression\\(|javascript:|data:|\\/\\*/i;if(node._x3st!==sv){node._x3st=sv;for(let p=node.style.length-1;p>=0;p--)node.style.removeProperty(node.style[p]);for(const d of sv.split(';')){const c=d.indexOf(':');if(c>0){const k=d.slice(0,c).trim(),val=d.slice(c+1).trim();if(k&&val.length<=256&&!bad.test(k)&&!bad.test(val))node.style.setProperty(k,val);}}}}else ";
+pub(crate) const STYLE_BODY: &str = "const sv=String(value);const bad=/[\\\\;{}<>]|[\\x00-\\x1f\\x7f]|url\\(|image-set\\(|@import|expression\\(|javascript:|data:|\\/\\*/i;if(node._x3st!==sv){node._x3st=sv;for(let p=node.style.length-1;p>=0;p--)node.style.removeProperty(node.style[p]);for(const d of sv.split(';')){const c=d.indexOf(':');if(c>0){const k=d.slice(0,c).trim(),val=d.slice(c+1).trim();if(k&&val.length<=256&&!bad.test(k)&&!bad.test(val))node.style.setProperty(k,val);}}}";
+
+/// The base style and a row with custom properties share one CSSOM writer.
+pub(crate) fn style_write(plan: &crate::plan::Plan) -> String {
+    let body = if crate::expr::Helper::Custom.needed(plan) {
+        "$sduiStyle(node,value);"
+    } else {
+        STYLE_BODY
+    };
+    format!("if(name==='style'){{{body}}}else ")
+}
 
 /// Hash inline blocks in document order, filtering on the opening tag's attributes.
 fn inline_hashes<'a>(

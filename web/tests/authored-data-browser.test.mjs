@@ -208,6 +208,7 @@ async function resourcePage(development, pending, seed = '', fixture = 'resource
     `[...document.querySelectorAll('*')].some(node => node.exact?.${field}.length >= ${count})`);
   await settled('work', 3);
   return {
+    ink: () => evaluate("getComputedStyle(document.querySelector('[data-testid=pane]')).getPropertyValue('--ink')"),
     delivered: count => settled('deliveries', count),
     verdict: () => evaluate("[...document.querySelectorAll('*')].find(node=>node.exact?.deliveries).exact.deliveries.at(-1).verdict"),
     pending: () => evaluate('document.querySelector(\'[data-testid="pending"]\').textContent'),
@@ -533,6 +534,7 @@ for (const development of modes) {
     accepted.resolve('warmer');
     await delivered(4);
     expect(await reading()).toEqual(['ready', 'present', 'warmer']);
+    expect(await page.ink()).toBe('warmer');
   });
 
   test(`a refused resource recovery records the refusal (development=${development})`, async () => {
@@ -617,4 +619,66 @@ for (const development of modes) test(`custom properties reach a linked styleshe
   await evaluate("document.querySelectorAll('button')[1].click()");
   expect(await read(evaluate)).toEqual(['', 20, '', '', '2', '0']);
   expect(await evaluate("document.querySelector('[data-testid=slider]').style.getPropertyValue('--external')")).toBe('keep');
+  if (development) {
+    await evaluate("document.querySelector('button').click()");
+    expect(await evaluate(`(() => {
+      const node = document.querySelector('[data-testid=slider]');
+      document.body.sessionHost.setTokens({[node.dataset.site]:'width:160px;'}, document.body.exactInspector?.sites ?? []);
+      return [node.offsetWidth, getComputedStyle(node).getPropertyValue('--slider-progress')];
+    })()`)).toEqual([160, '75%']);
+  }
+});
+
+async function propertyPage(name, selector) {
+  const site = join(root, name, 'site');
+  const headers = name === 'surface' ? {
+    'Content-Security-Policy': (await Bun.file(join(site, 'sdui-csp.json')).json()).policies['index.html'],
+  } : {};
+  const server = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    fetch(request) {
+      const {pathname} = new URL(request.url);
+      const file = pathname === '/' ? 'index.html' : pathname === '/order' ? 'order/index.html' : pathname;
+      return new Response(Bun.file(join(site, file)), {headers: pathname === '/' ? headers : {}});
+    },
+  });
+  routeServers.push(server);
+  const page = await tab();
+  await page.send('Page.navigate', {url: server.url.href});
+  await fixtureReady(page, name, `document.readyState==='complete' && !!document.querySelector('${selector}')`);
+  return page;
+}
+
+test('a sibling route can introduce a live custom property', async () => {
+  const page = await propertyPage('split', 'a');
+  await page.evaluate("window.start=document;document.querySelector('a').click()");
+  await fixtureReady(page, 'order', "!!document.querySelector('[data-testid=pane]')");
+  expect(await page.evaluate(`(() => {
+    const pane=document.querySelector('[data-testid=pane]'), read=()=>getComputedStyle(pane).getPropertyValue('--qty');
+    const initial=read();
+    pane.querySelector('button').click();
+    return [window.start===document,initial,read()];
+  })()`)).toEqual([true, '1', '2']);
+});
+
+test('custom properties share the document style policy and clear their published value', async () => {
+  const page = await propertyPage('surface', 'button');
+  expect(await page.evaluate(`(() => {
+    const pane=document.querySelector('[data-testid=pane]'), read=()=>[pane.offsetWidth,getComputedStyle(pane).getPropertyValue('--ink')];
+    const initial=read();
+    document.querySelector('button').click();
+    return [initial,read()];
+  })()`)).toEqual([[100, 'green'], [200, '']]);
+});
+
+test('recycled list items drop properties owned by the previous row', async () => {
+  const page = await propertyPage('recycle', '[data-testid=list]');
+  await page.evaluate(`{
+    const list=document.querySelector('[data-testid=list]');
+    window.firstRows=new Set([...list.querySelectorAll('*')].filter(n=>n.style.getPropertyValue('--a')));
+    list.scrollTop=4300;
+  }`);
+  await fixtureReady(page, 'recycled rows', "[...firstRows].some(n=>n.isConnected && Number(n.textContent.slice(5)) >= 60)");
+  expect(await page.evaluate(`[...firstRows].filter(n=>n.isConnected).every(n=>
+    !n.style.getPropertyValue('--a') && n.style.getPropertyValue('--b')===n.textContent.slice(5))`)).toBe(true);
 });

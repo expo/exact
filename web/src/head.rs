@@ -209,7 +209,7 @@ pub(crate) fn simple_patch(plan: &Plan, template: &str, census: &Census) -> Resu
     let mut patch = replace_once(template, "/*head.patch-end*/", patch_end(plan, census))?;
     if census.sdui_document {
         let guard = "if(node.getAttribute(name)!==String(value))";
-        patch.before(guard, crate::sdui::publish::STYLE_WRITE)?;
+        patch.before(guard, &crate::sdui::publish::style_write(plan))?;
     }
     Ok(patch)
 }

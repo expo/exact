@@ -223,17 +223,6 @@ impl Helpers {
                     }
                     definitions.push_str(&data);
                 }
-                Custom => {
-                    let writer = if development {
-                        "hostBindStyle(node,attrs['data-site'],base);"
-                    } else {
-                        "node.setAttribute('style',base);"
-                    };
-                    definitions.push_str(&crate::control_emission::parts(
-                        Custom.source(),
-                        &[("style", writer)],
-                    )?);
-                }
                 Range => {
                     let limited = self.has(RangeLimit);
                     if limited {
