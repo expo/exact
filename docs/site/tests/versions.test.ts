@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -11,6 +11,7 @@ import {
 } from '../constants/navigation.ts';
 import { site as siteConfig } from '../constants/site.ts';
 import {
+  CURRENT_DOCS_VERSION,
   LATEST_VERSION,
   resolveArchivedIndexAlias,
   resolveLatestAlias,
@@ -807,6 +808,7 @@ export const sections = [
       '![Diagram](../../../web/flow.svg?size=1#overview)',
       'Read [the package](https://github.com/expo/exact/blob/main/package.json) and [the example](https://github.com/expo/exact/tree/main/apps/hello).',
       'Next: [learn Contract](contract.md) or [author a site](../../@main/web/AUTHORING.md).',
+      '{{START_PROMPT}}',
     ].join('\n\n'));
     write('docs/site/pages/hero.svg', svg);
     write('docs/site/pages/contract.md', '# Your first Contract component\n\nExact 3 frozen contract guide.\n\n## Overview\n\nSection details.\n');
@@ -946,6 +948,13 @@ export const sections = [
     expect(exact3Cli).not.toContain('build-id');
     expect(exact3CliMd).not.toContain('build-id');
 
+    expect(exact3StartMd).toContain('Read https://exact.expo.dev/docs/exact3/start.md before building an app with Exact.');
+    const withoutOrigin = Bun.spawnSync([process.execPath, 'tools/gen.ts'], { cwd: dir, env: { ...process.env, SITE_ORIGIN: '' } });
+    expect(withoutOrigin.stderr.toString()).toBe('');
+    expect(withoutOrigin.exitCode).toBe(0);
+    expect(readFileSync(join(dir, 'assets/markdown/exact3StartHere.md'), 'utf8'))
+      .toContain(`Read ${BLOB}/${lastExact3Sha}/docs/site/pages/start.md before building an app with Exact.`);
+
     rmSync(join(root, 'docs/versions/exact3/site/pages/hero.svg'));
     write('docs/site/pages/hero.svg', svg);
     const missingImage = Bun.spawnSync([process.execPath, 'tools/gen.ts'], { cwd: dir });
@@ -970,7 +979,7 @@ export const sections = [
   }
 });
 
-test('current Exact 3 navigation snapshots cleanly with /docs/start and all @main/ and site/pages/ docs preserved', async () => {
+test('the current guides archive with every link between them on the site', async () => {
   const repoDir = resolve(SITE, '../..');
   const stripped = stripArchivedNavigation(latestSections, latestHeadTitles, latestTabs);
   const keptPages = stripped.sections.flatMap(s => s.pages);
@@ -982,20 +991,30 @@ test('current Exact 3 navigation snapshots cleanly with /docs/start and all @mai
   expect(keptPages.filter(p => p.source.startsWith('@main/')).length).toBeGreaterThan(0);
   expect(keptPages.filter(p => p.source.startsWith('site/pages/')).length).toBeGreaterThan(0);
 
-  const root = mkdtempSync(join(tmpdir(), 'exact3-live-nav-snapshot-'));
+  const root = mkdtempSync(join(SITE, 'node_modules/.version-live-archive-'));
   try {
     const docsDir = join(root, 'docs');
     const siteDir = join(docsDir, 'site');
-    mkdirSync(join(siteDir, 'constants'), { recursive: true });
-    writeFileSync(join(siteDir, 'constants/versions.ts'), readFileSync(join(SITE, 'constants/versions.ts'), 'utf8'));
+    const copied = ['constants', 'tools', 'app.contract'];
+    const link = (from: string, to: string, except: string[]) => {
+      mkdirSync(to, { recursive: true });
+      for (const name of readdirSync(from)) if (!except.includes(name)) symlinkSync(join(from, name), join(to, name));
+    };
+    link(repoDir, root, ['.git', 'docs', 'package.json']);
+    link(join(repoDir, 'docs'), docsDir, ['site', 'versions']);
+    link(join(repoDir, 'docs/versions'), join(docsDir, 'versions'), []);
+    link(SITE, siteDir, [...copied, 'assets', 'content', 'node_modules']);
+    link(join(SITE, 'assets'), join(siteDir, 'assets'), ['content', 'images', 'markdown']);
+    for (const name of copied) cpSync(join(SITE, name), join(siteDir, name), { recursive: true });
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'exact-next', private: true }));
 
     const result = await snapshotVersion({
-      id: 'exact3',
+      id: CURRENT_DOCS_VERSION,
       fromRef: 'HEAD',
+      nextVersion: 'exact-next',
       repoDir,
       docsDir,
       siteDir,
-      existingVersions: [EXACT2],
     });
 
     expect(result.copiedRepoDocs.length).toBeGreaterThan(0);
@@ -1014,7 +1033,23 @@ test('current Exact 3 navigation snapshots cleanly with /docs/start and all @mai
     expect(frozenNav).not.toContain('site/pages/agents.md');
     expect(frozenNav).not.toContain('site/pages/home.md');
     expect(frozenNav).not.toContain('site/fixtures/components.md');
+
+    const gen = Bun.spawnSync([process.execPath, 'tools/gen.ts'], { cwd: siteDir });
+    expect(gen.stderr.toString()).toBe('');
+    expect(gen.exitCode).toBe(0);
+
+    const linkedSitePages = result.copiedRepoDocs.flatMap(repoPath =>
+      [...readFileSync(join(result.targetDir, '@main', repoPath), 'utf8').matchAll(/\]\((?:\.\.\/)+docs\/site\/(pages\/[^)#]+)/g)].map(([, page]) => page));
+    expect(linkedSitePages.length).toBeGreaterThan(0);
+    const generatedPages = JSON.parse(readFileSync(join(siteDir, 'content/pages.json'), 'utf8')) as { version: string; path: string; route: string }[];
+    const offSite = generatedPages.filter(page => page.version === CURRENT_DOCS_VERSION).flatMap(page => {
+      const markdown = readFileSync(join(siteDir, 'assets/markdown', `${page.route}.md`), 'utf8');
+      return result.copiedSitePages
+        .filter(siteRel => markdown.includes(`${BLOB}/${result.commit}/docs/site/${siteRel}`))
+        .map(siteRel => `${page.path} -> ${siteRel}`);
+    });
+    expect(offSite).toEqual([]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
+}, 30_000);

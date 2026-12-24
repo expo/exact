@@ -287,8 +287,10 @@ for (const declared of versionInputs) {
     if (!docsUrlOf.has(key)) docsUrlOf.set(key, ORIGIN ? `${ORIGIN}${p.path === '/' ? '/index' : p.path}.md` : key);
   }
 
+  const startPath = `${versionPrefix(input.id)}/start`;
+  const startSource = input.sections.flatMap(s => s.pages).find(p => p.path === startPath)?.source ?? '';
   const versionStartUrl = input.archived
-    ? (ORIGIN ? `${ORIGIN}${versionPrefix(input.id)}/start.md` : `${repoUrl}/docs/start-here.md`)
+    ? (ORIGIN ? `${ORIGIN}${startPath}.md` : `${repoUrl}/${repoPath(startSource)}`)
     : START_URL;
   const versionStartPrompt = `Read ${versionStartUrl} before building an app with Exact. Use the commands for that version.`;
   const rewriteGithubDocsUrls = (raw: string) =>
@@ -447,9 +449,8 @@ for (const declared of versionInputs) {
   }
 
   const versionPaths = new Set(pages.map(p => p.path));
-  const expectedStart = `${versionPrefix(input.id)}/start`;
-  if ((input.archived || pages.some(p => p.path.startsWith('/docs/'))) && !versionPaths.has(expectedStart)) {
-    throw new Error(`Version "${input.id}" has no fallback page at ${expectedStart}`);
+  if ((input.archived || pages.some(p => p.path.startsWith('/docs/'))) && !versionPaths.has(startPath)) {
+    throw new Error(`Version "${input.id}" has no fallback page at ${startPath}`);
   }
   for (const path of Object.keys(input.headTitles)) {
     if (!versionPaths.has(path)) throw new Error(`headTitles in ${input.archived ? `docs/versions/${input.id}/navigation.ts` : 'constants/navigation.ts'} names ${path}, which is no page`);
