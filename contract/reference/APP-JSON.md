@@ -92,7 +92,7 @@ How the app appears outside its own window: the system's menus, share sheets, li
 | `intents` | `{ entities, tools }` | Describes Contract tools for Apple App Intents, Android AppFunctions and WebMCP. The prebuilt iOS host cannot run these tools through Siri or Shortcuts. |
 | `widgets` | list of widget entries | Home Screen and Lock Screen widgets: each a `kind`, the `component` that draws it, its `props`, `refresh`, `families` and `preview`. |
 | `live_activities` | list of Live Activity entries | Live Activities: each a `kind`, the `component` that draws it, its `state` and `preview`, with `push` for updates by push. |
-| `watch` | `{ source, component }` | A separate Contract entry for the [watchOS simulator trial](#watchos-simulator-trial). |
+| `watch` | `{ source, component, sync? }` | A separate Contract entry for the [watchOS simulator trial](#watchos-simulator-trial). |
 | `purchases` | `{ catalog }` | In-app purchases: `catalog` is a JSON file of products, relative to `app.json`, whose ids are the products set up in App Store Connect and Play Console. |
 | `audio_session` | `ambient`, `playback` or `playback-mix` | The audio session the app's sounds share. `ambient` (default) mixes with other apps and obeys the silent switch, `playback` ignores the switch and interrupts other audio, and `playback-mix` ignores the switch and mixes with other audio. |
 | `background_tasks` | list of `{ id, kind, handler, constraints }` | Background sync tasks. `kind` is `refresh` or `processing`. `handler` names an app source that takes no arguments. `constraints` sets network requirements (`any`, `connected`, `unmetered`) and power flags (`ios.requiresExternalPower`, `android.charging`). iOS derives `UIBackgroundModes` and `BGTaskSchedulerPermittedIdentifiers` from this list and registers the tasks before the first scene connects. See [`@exact/background`](../../modules/PACKAGES.md#exactbackground). |
@@ -127,10 +127,17 @@ JSON text is over 256 KiB is not saved.
 watchOS draws a button up to 56 points high, centred in its box. Leave at least 16 points between
 buttons with `height=44`.
 
+To send phone state to the watch, name it in `"watch": {…, "sync": {"state": ["routine"]}}`.
+Declare each name as a root `persist` state of one type in both entries. The phone writes it and
+the watch reads it. watchOS delivers the latest value, also after the watch app was closed. Until
+the first save on the phone, the watch shows its own initial value. The states together hold at
+most 60,000 bytes. An update can arrive at any time, so copy a value that must stay the same.
+
 The [workout example](../../host/trials/watchos/workout/) reads the same `routine.json` at
-build time in both entries. The phone computes the total in TypeScript. The watch advances
-through the rep targets on each Done press. A watch call to an app source in a TypeScript
-project fails the build with the source name. The trial has no runtime sync, timers or haptics.
+build time in both entries. The phone computes the total in TypeScript and can add reps, which
+it sends. The watch advances through the rep targets on each Done press and keeps the targets that
+a workout started with. A watch call to an app source in a TypeScript project fails the build with
+the source name. The trial has no timers or haptics.
 
 From the checkout root on an Apple silicon Mac with Xcode, Python 3 and the
 [TypeScript tools](../../docs/site/pages/start.md#typescript-tools), build the simulator pair with
