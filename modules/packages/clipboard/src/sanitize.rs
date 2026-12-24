@@ -54,6 +54,9 @@ pub const ALLOWED_TAGS: &[&str] = &[
     "ol",
     "p",
     "pre",
+    "rp",
+    "rt",
+    "ruby",
     "span",
     "strong",
     "table",
@@ -410,16 +413,30 @@ fn skip_body(input: &str, from: usize, name: &str) -> Option<usize> {
 
 /// Projects the sanitizer's markup to its plain-text alternative. Encoded brackets
 /// stay text. A block separates adjacent runs, while an explicit break is always kept.
+const PLAIN_SKIP_TAGS: &[&str] = &["rp", "rt"];
+
 pub(crate) fn plain_text(clean: &str) -> String {
     let mut plain = String::new();
     let mut separate = false;
+    let mut skip_depth: usize = 0;
     for part in clean.split('<') {
         let (tag, run) = part.split_once('>').unwrap_or(("", part));
+        let is_end = tag.starts_with('/');
         let name = tag
             .trim_start_matches('/')
             .split_ascii_whitespace()
             .next()
             .unwrap_or("");
+        if PLAIN_SKIP_TAGS.contains(&name) {
+            if is_end {
+                skip_depth = skip_depth.saturating_sub(1);
+            } else {
+                skip_depth += 1;
+            }
+        }
+        if skip_depth > 0 {
+            continue;
+        }
         let line_break = VOID_TAGS.contains(&name);
         if BLOCK_TAGS.contains(&name) {
             separate = !plain.is_empty() && !plain.ends_with('\n');
