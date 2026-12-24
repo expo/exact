@@ -196,7 +196,7 @@ fn only_a_read_can_be_a_one_shot_module_resource() {
     );
     app.write(
         "modules/item-code/module.contract",
-        include_str!("../../../../apps/shop/modules/item-code/module.contract"),
+        "module:\n  async normalize(value: string) -> string\n",
     );
     app.write(
         "modules/cards/module.contract",
