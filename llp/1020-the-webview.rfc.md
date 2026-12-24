@@ -74,9 +74,11 @@ The app owns the destination, redirect policy, user confirmation and
 cancellation. Ordinary tabs cancel downloads. Apps declare the capabilities
 of their own providers and approve them in the manifest (LLP 1172.008.003).
 
-Run `cargo test -p exact-apple-tool --test native_views reading_desk -- --include-ignored`
-for provider composition, grant refusals, focus, shortcuts, floating the
-page, snapshots, inspection and both download paths.
+Run `cargo test -p exact-module-schema --lib reading_desk_requires`
+for grant refusals. Run
+`cargo test -p exact-apple-tool --test native_views reading_desk -- --ignored`
+for provider composition, focus, shortcuts, floating the page, snapshots,
+inspection and both download paths.
 
 ### An app-owned form check
 
@@ -104,6 +106,7 @@ Teardown removes the provider's handler from its own world. This example
 covers three form actions. It provides no cross-tab lookup, remote endpoint
 or general BiDi session.
 
-Run `cargo test -p exact-apple-tool --test native_views form_check -- --include-ignored`
-to check the grant, field actions, message size and rate, tab isolation
-and teardown.
+Run `cargo test -p exact-module-schema --lib form_check_requires`
+to check the grant. Run
+`cargo test -p exact-apple-tool --test native_views form_check -- --ignored`
+for field actions, message size and rate, tab isolation and teardown.
