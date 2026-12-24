@@ -367,8 +367,8 @@ pub(crate) fn project(
                         })
                 };
                 let own_selection = arms.is_some();
+                control::admission::hand(plan, &projection_plan);
                 if own_selection {
-                    control::admission::hand(plan, &projection_plan);
                     projection_plan.facts.route_arms = arms;
                     projection_plan.facts.name_guards = plan.facts.name_guards.clone();
                 }
@@ -406,6 +406,10 @@ pub(crate) fn project(
                             file: file.clone(),
                             route_name: plan.str(plan.routes[index].name).to_owned(),
                             has_inline_tabs: out.tabs_by_document.contains_key(file),
+                            moves_focus: out
+                                .tabs_by_document
+                                .get(file)
+                                .is_some_and(|script| script.keys.is_some() || script.menu),
                             has_reactive_each,
                             has_cold_handlers,
                         });
@@ -584,6 +588,7 @@ pub(crate) fn project(
             if page.boot.split.is_some() || page.boot.cold {
                 page.boot.cold &= viewport.is_empty();
                 page.boot.launch = page.request_head.external;
+                page.boot.pattern = pattern_shell;
                 census.boots.insert(file.clone(), page.boot);
             }
             output::open_document(

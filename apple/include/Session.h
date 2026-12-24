@@ -34,6 +34,7 @@ void *exact_session_create_in_app(void *, uint64_t, bool, bool, float, float, fl
 void exact_session_set_webpage_origin(void *, const uint8_t *, size_t);
 void exact_session_set_dual_screen(void *, bool);
 void exact_session_set_fold_geometry(void *, bool, uint32_t, uint32_t);
+int32_t exact_session_set_split_width(void *, uint32_t, uint32_t);
 int32_t exact_session_set_modal_bounds(void *, uint32_t, float, float);
 const uint8_t *exact_session_target_id(void *, size_t *);
 bool exact_session_sync_auth_fence(void *);
@@ -61,6 +62,7 @@ const uint8_t *exact_snapshot_text(const void *, uint32_t, size_t *);
 const uint8_t *exact_snapshot_name(void *, uint32_t, size_t *);
 uint32_t exact_snapshot_role(const void *, uint32_t);
 bool exact_snapshot_inert(const void *, uint32_t);
+bool exact_snapshot_navigation_covered(const void *, uint32_t);
 const uint32_t *exact_snapshot_order(const void *, size_t *);
 bool exact_snapshot_has_modal(const void *);
 void exact_snapshot_scroll_extent(const void *, uint32_t, float *, float *);
