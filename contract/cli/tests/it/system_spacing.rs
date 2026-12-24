@@ -89,8 +89,10 @@ fn only_apple_hosts_have_the_systems_distances() {
     ] {
         let path = files.write(&format!("{name}.contract"), &app(boxes));
         for target in ["ios", "macos"] {
-            let plan =
-                compile_path_ported_for_target(&path, target).unwrap_or_else(|e| panic!("{e:?}"));
+            let compiled = compile_path_ported_for_target(&path, target);
+            let Ok(contract::PortCompiled::Ordinary(plan, _)) = compiled else {
+                panic!("{name} for {target}");
+            };
             // The machine that checks the app need not be a Mac.
             let (links, host) = contract::target_links(target, &plan);
             let admission = links.admit_on(host, &plan, |_, _| {}).unwrap();
