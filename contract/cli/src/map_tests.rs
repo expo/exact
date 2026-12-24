@@ -1,3 +1,4 @@
+use super::development_table::CONTRACT_REVISION;
 use super::*;
 use std::path::Path;
 

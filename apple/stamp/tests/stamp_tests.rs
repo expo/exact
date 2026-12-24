@@ -1152,6 +1152,7 @@ fn checkout_free_unsigned_stamp_emits_bundle_receipts_and_live_step_events() {
                     "minimumOS": "17.0",
                     "deviceFamily": ["iphone"],
                     "statusBarHidden": true,
+                    "localNetworking": "Sync with a server at home.",
                     "appTransportSecurity": { "allowsLocalNetworking": true }
                 }
             },
@@ -1224,6 +1225,11 @@ fn checkout_free_unsigned_stamp_emits_bundle_receipts_and_live_step_events() {
     assert!(plist.contains("<key>CFBundleShortVersionString</key><string>2.5.0</string>"));
     assert!(plist.contains("<key>CFBundleVersion</key><string>42</string>"));
     assert!(plist.contains("<key>CFBundleDisplayName</key><string>Alder &amp; Spindle</string>"));
+    assert!(plist.contains("<key>UIDeviceFamily</key><array><integer>1</integer></array>"));
+    assert!(plist.contains(
+        "<key>NSLocalNetworkUsageDescription</key><string>Sync with a server at home.</string>"
+    ));
+    assert!(plist.contains("<key>NSAllowsLocalNetworking</key><true/>"));
     assert!(plist.contains(concat!(
         "<key>UISupportedInterfaceOrientations</key><array>",
         "<string>UIInterfaceOrientationPortrait</string>",
