@@ -8,6 +8,7 @@ const PLAN: &[u8] = b"plan";
 
 /// An APK with all that signed updates add, which each test changes in one place.
 struct Built {
+    app: tempfile::TempDir,
     entries: BTreeMap<String, Vec<u8>>,
     dex: HashSet<String>,
     tools: MockTools,
@@ -26,13 +27,15 @@ impl Built {
         let plan = format!("{ANDROID_PLAN}{}", encode_hex(blob(PLAN).sha256));
         bootstrap["linked_capabilities"] = serde_json::json!([ANDROID_HOST, plan]);
         let embedded = BTreeMap::from([("app.plan", blob(PLAN)), ("app.ibc", blob(b"code"))]);
-        let entries = [
+        let mut entries = BTreeMap::from([
             ("assets/app.plan", PLAN.to_vec()),
             ("assets/app.ibc", b"code".to_vec()),
-            (BOOTSTRAP, bootstrap.to_string().into_bytes()),
             (EMBEDDED, serde_json::to_vec(&embedded).unwrap()),
             (LIB, b"library".to_vec()),
-        ];
+        ]);
+        let files = entries.iter().map(|(name, bytes)| (*name, &**bytes));
+        bootstrap["embedded_bundle_id"] = apk_id(files).into();
+        entries.insert(BOOTSTRAP, bootstrap.to_string().into_bytes());
         let exports = METHODS.map(|m| format!("Java_exact_android_DeliveryNative_{m} T 0 1\n"));
         let mut tools = MockTools::plain("com.example", false);
         tools = tools.with_android_exports(&exports.concat());
@@ -42,8 +45,10 @@ impl Built {
                 "E: application (line=2)\n        A: http://schemas.android.com/apk/res/android:name(0x01010003)=\"{APPLICATION}\"\n"
             ),
         );
+        let entries = entries.into_iter().map(|(n, bytes)| (n.to_owned(), bytes));
         Self {
-            entries: entries.map(|(n, bytes)| (n.to_owned(), bytes)).into(),
+            app,
+            entries: entries.collect(),
             dex: [NATIVE, APPLICATION].map(str::to_owned).into(),
             tools,
             cleartext: false,
@@ -51,10 +56,12 @@ impl Built {
     }
 
     fn check(&self, expected: bool) -> Result<()> {
+        let entries = self.entries.iter().map(|(n, bytes)| (&**n, &**bytes));
         let apk = Apk {
             expected,
             allow_cleartext: self.cleartext,
-            entry: &|name| self.entries.get(name).map(Vec::as_slice),
+            entries: &entries.collect(),
+            app_dir: Some(self.app.path()),
             dex: &self.dex,
             tree: &self.tools.tree,
         };
@@ -116,6 +123,27 @@ fn the_packaged_lists_describe_the_packaged_plan() {
     built.change(BOOTSTRAP, "host.android.v1.plan:", "host.android.v1.plan:0");
     let error = built.check(true).unwrap_err();
     assert!(error.contains("host features of the packaged plan"), "{error}");
+    let mut built = Built::new();
+    built.entries.insert(LIB.into(), b"another library".to_vec());
+    let error = built.check(true).unwrap_err();
+    assert!(error.contains("does not identify the packaged files"), "{error}");
+}
+
+#[test]
+fn the_packaged_bootstrap_is_the_apps_own() {
+    let mut built = Built::new();
+    built.change(BOOTSTRAP, "updates.example/app", "updates.example/other");
+    let error = built.check(true).unwrap_err();
+    assert!(error.contains("is not the app's delivery.json"), "{error}");
+
+    let built = Built::new();
+    let path = built.app.path().join("delivery.json");
+    let source = std::fs::read(&path).unwrap();
+    let mut source: serde_json::Value = serde_json::from_slice(&source).unwrap();
+    source["linked_capabilities"] = serde_json::json!(["scanner"]);
+    std::fs::write(&path, source.to_string()).unwrap();
+    let error = built.check(true).unwrap_err();
+    assert!(error.contains("lacks a capability"), "{error}");
 }
 
 #[test]
@@ -125,6 +153,10 @@ fn a_release_takes_updates_over_https_from_a_signed_root() {
     let error = built.check(true).unwrap_err();
     assert!(error.contains("use https"), "{error}");
     built.cleartext = true;
+    let app = built.app.path().join("delivery.json");
+    let source = std::fs::read_to_string(&app).unwrap();
+    let source = source.replace("https://updates.example", "http://127.0.0.1:8787");
+    std::fs::write(app, source).unwrap();
     built.check(true).unwrap();
 
     let mut built = Built::new();

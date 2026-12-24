@@ -18,7 +18,8 @@ fi
 
 # Checks the signed root, refuses by name what an update cannot serve yet, and writes the
 # bootstrap with the host features this build links and the digests of the files an update
-# replaces. A second call adds the images, fonts and videos the build bundled since the first.
+# replaces. The first call stops a build that cannot have updates. The second, before packaging,
+# identifies the APK by its files and adds the images, fonts and videos bundled since the first.
 delivery_assets() {
     [ "$has_delivery" = 1 ] || return 0
     {
@@ -33,7 +34,7 @@ delivery_assets() {
         # The least API and the module count follow from the module sources.
         grep -v -e '^min_sdk=' -e '^staged_native_views=' -e '^text_root=' "$stage/providers.meta"
     } > "$stage/delivery.facts"
-    host_tool exact-android-tool stage-delivery "$app_dir" "$stage/assets" \
+    host_tool exact-android-tool stage-delivery "$app_dir" "$stage" \
         "$stage/delivery.facts" "$nv_stage/src"
 }
 

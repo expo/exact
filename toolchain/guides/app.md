@@ -194,8 +194,11 @@ app how it ended, so memory pressure, a swipe from recents and a reinstall
 do not count. On Android 10, a launch that ends before its first frame
 counts whatever ended it.
 
-A new APK keeps running an update it already has if the update still fits.
-Publish the content of a new APK as an update too, with a higher sequence.
+A new APK starts with the release inside it and drops the updates that the
+device took for the APK before. It then takes the published update like a new
+install. Before you build an APK that is newer than the published update, set
+`targets_seq_floor` in `delivery.json` to that update's sequence. The APK then
+refuses it and every earlier one, and waits for a higher sequence.
 
 ## Check one pair of updates
 

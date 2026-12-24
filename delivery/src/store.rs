@@ -693,11 +693,22 @@ impl Delivery {
         if before.binary == self.binary {
             return Ok((lock, before, BinarySelection::Current));
         }
-        if before.active.is_none() && before.healthy.is_none() {
-            let boot = BootRecord {
+        let selected = before.active.is_some() || before.healthy.is_some();
+        let host = crate::feature_host(&self.envelope);
+        if !selected || host.is_some_and(|host| host.starts_embedded) {
+            let mut boot = BootRecord {
                 binary: self.binary,
                 ..before
             };
+            if selected {
+                if schema.is_some_and(|schema| !self.embedded.reads(schema)) {
+                    return Err(Error::Schema("embedded bundle cannot read on-disk state"));
+                }
+                boot.active = None;
+                boot.healthy = None;
+                boot.stable = false;
+                boot.next_activation()?;
+            }
             return Ok((
                 lock,
                 boot,
@@ -808,8 +819,18 @@ impl Delivery {
             trust.root_version = self.bootstrap.root_version;
             trust.root_bytes.clone_from(&self.bootstrap.root_bytes);
         }
+        // A new binary can refuse the updates its embedded release replaces. Without a digest,
+        // the floor refuses its own sequence too.
+        let floor = self.bootstrap.targets_seq_floor;
+        let upgrade_targets = floor > 0
+            && trust.targets_seq_floor <= floor
+            && (trust.targets_seq_floor, trust.targets_sha256) != (floor, [0; 32]);
+        if upgrade_targets {
+            trust.targets_seq_floor = floor;
+            trust.targets_sha256 = [0; 32];
+        }
         let time_floor = boot.bootstrap_time_floor.max(self.bootstrap.time_floor);
-        if upgrade_root || trust.time_floor < time_floor {
+        if upgrade_root || upgrade_targets || trust.time_floor < time_floor {
             trust.time_floor = trust.time_floor.max(time_floor);
             self.write_trust(&trust)?;
         }

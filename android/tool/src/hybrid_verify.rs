@@ -1134,7 +1134,8 @@ pub(crate) fn verify_hybrid_with(
     let apk = delivery::Apk {
         expected: options.expect_delivery,
         allow_cleartext: expected.allow_cleartext,
-        entry: &payload,
+        entries: &entries,
+        app_dir: options.app_dir.as_deref(),
         dex: &dex_classes,
         tree: &tree,
     };

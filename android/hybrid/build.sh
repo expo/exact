@@ -1384,8 +1384,8 @@ for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         shutil.copyfile(full, dest)
 PYEOF
-    delivery_assets
 fi
+delivery_assets
 
 # A Play worker needs the original module inputs. Stop before APK linking and signing.
 if [ -n "$play_input" ]; then

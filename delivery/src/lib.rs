@@ -447,9 +447,13 @@ pub fn verify_head(
     ))
 }
 
-fn check_envelope(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<()> {
+fn feature_host(envelope: &BinaryEnvelope) -> Option<&'static FeatureHost> {
     let mut hosts = FEATURE_HOSTS.iter();
-    let host = hosts.find(|host| envelope.linked_capabilities.contains(host.name));
+    hosts.find(|host| envelope.linked_capabilities.contains(host.name))
+}
+
+fn check_envelope(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<()> {
+    let host = feature_host(envelope);
     if manifest.target != envelope.target {
         return Err(Error::Envelope(format!(
             "manifest target {:?}",
@@ -591,6 +595,9 @@ pub struct FeatureHost {
     pub plan: &'static str,
     /// The asset with that plan.
     pub asset: &'static str,
+    /// Whether a new binary starts with the release it embeds, and not with an update that the
+    /// binary before it selected.
+    pub starts_embedded: bool,
 }
 
 pub const MAC_HOST: &str = "host.macos.v1";
@@ -602,10 +609,12 @@ pub const FEATURE_HOSTS: [FeatureHost; 2] = [
         name: MAC_HOST,
         plan: MAC_PLAN,
         asset: "plan.bin",
+        starts_embedded: false,
     },
     FeatureHost {
         name: ANDROID_HOST,
         plan: ANDROID_PLAN,
         asset: "app.plan",
+        starts_embedded: true,
     },
 ];

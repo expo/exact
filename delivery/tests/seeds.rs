@@ -383,6 +383,16 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "repair::a_recorded_crash_counts_only_for_its_boot_and_inside_the_stability_window",
         "a recorded crash at 29000 ms",
     ),
+    (
+        "seeded_keeps_an_update_across_a_new_apk",
+        "repair::a_new_apk_starts_with_its_own_release_and_refuses_what_that_replaces",
+        "a new APK must start with the release it embeds",
+    ),
+    (
+        "seeded_ignores_a_raised_targets_floor",
+        "repair::a_new_apk_starts_with_its_own_release_and_refuses_what_that_replaces",
+        "an APK must refuse an update that its own release replaces",
+    ),
     #[cfg(target_os = "linux")]
     (
         "seeded_reads_blob_checkpoints_twice",

@@ -282,6 +282,47 @@ fn symlinked_fallback_receipt_does_not_block_active_launch() {
 }
 
 #[test]
+fn a_new_apk_starts_with_its_own_release_and_refuses_what_that_replaces() {
+    let mut fixture = Fixture::new();
+    let host = ANDROID_HOST.to_owned();
+    fixture.envelope.linked_capabilities.insert(host);
+    let mut store = fixture.open();
+    let update = fixture.install(&mut store, 4, &[("app.plan", b"plan")]);
+    healthy(&mut store, update);
+    drop(store);
+
+    fixture.envelope.embedded_bundle_id = "a new APK".into();
+    let mut store = fixture.open();
+    assert_eq!(
+        store.begin_launch(SCHEMA).unwrap().active,
+        ActiveRelease::Embedded,
+        "a new APK must start with the release it embeds"
+    );
+    assert!(store.quarantined().unwrap().is_empty());
+    // An APK that names no replaced update takes the published one again, like a new install.
+    assert_eq!(
+        fixture.install(&mut store, 4, &[("app.plan", b"plan")]),
+        update
+    );
+    drop(store);
+
+    fixture.envelope.embedded_bundle_id = "an APK with the content of update 4".into();
+    fixture.targets_floor = 4;
+    let mut store = fixture.open();
+    store.begin_launch(SCHEMA).unwrap();
+    let replaced = fixture.signed(4, &fixture.manifest(&[("app.plan", b"plan")]));
+    assert!(
+        matches!(
+            store.stage_update(replaced.input(), SCHEMA),
+            Err(Error::Trust(_))
+        ),
+        "an APK must refuse an update that its own release replaces"
+    );
+    let next = fixture.install(&mut store, 5, &[("app.plan", b"next")]);
+    boot(&mut store, next);
+}
+
+#[test]
 fn busy_backgrounding_preserves_the_live_launch_lease() {
     let fixture = Fixture::new();
     let mut store = fixture.open();

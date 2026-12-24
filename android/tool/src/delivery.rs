@@ -7,7 +7,8 @@
 
 use crate::build::io;
 use crate::{Product, Result};
-use exact_delivery::{DeliveryBootstrap, ANDROID_HOST, ANDROID_PLAN};
+use exact_delivery::{encode_hex, DeliveryBootstrap, ANDROID_HOST, ANDROID_PLAN};
+use exact_module_schema::local::Release;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -49,7 +50,7 @@ pub(crate) fn inputs(
     }))
 }
 
-fn read(path: &Path) -> Result<DeliveryBootstrap> {
+pub(crate) fn read(path: &Path) -> Result<DeliveryBootstrap> {
     let raw = fs::read(path).map_err(|error| {
         format!(
             "read {}: {error}; supply a readable delivery.json",
@@ -65,17 +66,41 @@ fn read(path: &Path) -> Result<DeliveryBootstrap> {
     Ok(bootstrap)
 }
 
+/// The version of what a plan and its bytecode call in the installed library.
+const RUNTIME_ABI: u32 = 1;
+
 /// The files of a hybrid APK that one plan determines. An update replaces them together.
 pub(crate) const PLAN_FILES: [&str; 3] = ["app.plan", "app.ibc", "vectors.bin"];
 
+/// Digests of the embedded files that an update can replace.
+pub(crate) const EMBEDDED: &str = "assets/delivery-assets.json";
+
+/// Identifies an APK by its code, libraries and assets, each with its path in the APK. A device
+/// that finds another identity drops the updates it took for the APK before.
+pub(crate) fn apk_id<'a>(files: impl Iterator<Item = (&'a str, &'a [u8])>) -> String {
+    let files: BTreeMap<_, _> = files
+        .filter(|(name, _)| {
+            let content = ["assets/", "lib/", "classes"].map(|start| name.starts_with(start));
+            content.contains(&true) && ![ASSET, EMBEDDED].contains(name)
+        })
+        .collect();
+    let mut id = Sha256::new();
+    for (name, bytes) in files {
+        id.update(format!("{name}\0"));
+        id.update(Sha256::digest(bytes));
+    }
+    encode_hex(id.finalize().into())
+}
+
 /// Writes what a hybrid APK holds for signed updates (LLP 1030.006): `delivery.json`, checked
-/// against the wall clock, with the host features this build links; and `delivery-assets.json`
-/// with the digest of each embedded file an update can replace.
+/// against the wall clock, with the identity of the APK and the host features it links; and
+/// `delivery-assets.json` with the digest of each embedded file an update can replace.
 ///
-/// `facts` has the build's `name=value` answers, one per line, and `modules` the sources it
-/// generated for the app's modules.
-pub fn stage_delivery(app: &Path, assets: &Path, facts: &Path, modules: &Path) -> Result<()> {
+/// `stage` holds the APK's `assets`, `lib` and `dex`. `facts` has the build's `name=value`
+/// answers, one per line, and `modules` the sources it generated for the app's modules.
+pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) -> Result<()> {
     let source = app.join("delivery.json");
+    let assets = &stage.join("assets");
     let facts = io(fs::read_to_string(facts), "read the build's facts")?;
     let mut facts: BTreeMap<&str, &str> =
         facts.lines().filter_map(|l| l.split_once('=')).collect();
@@ -105,6 +130,17 @@ pub fn stage_delivery(app: &Path, assets: &Path, facts: &Path, modules: &Path) -
             bootstrap.target
         ));
     }
+    let built = (exact_plan::FORMAT_VERSION, RUNTIME_ABI);
+    if (bootstrap.plan_format, bootstrap.runtime_abi) != built {
+        return Err(format!(
+            "{} is for plan format {} and runtime ABI {}. Sign one for plan format {} and runtime ABI {}, which this build has.",
+            source.display(),
+            bootstrap.plan_format,
+            bootstrap.runtime_abi,
+            built.0,
+            built.1
+        ));
+    }
     if !bootstrap.origin.starts_with("https:") && !cleartext {
         return Err(format!(
             "{} has the local origin {}, which Android refuses in a release. Use https, or pass --allow-cleartext for local testing.",
@@ -113,7 +149,8 @@ pub fn stage_delivery(app: &Path, assets: &Path, facts: &Path, modules: &Path) -
         ));
     }
     let linked = &mut bootstrap.linked_capabilities;
-    if linked.iter().any(|name| name.starts_with("host.")) {
+    let reserved = ["host.", Release::CAPABILITY_PREFIX];
+    if linked.iter().any(|name| reserved.iter().any(|start| name.starts_with(start))) {
         return Err(format!(
             "{} cannot declare host capabilities. The build records the ones it links.",
             source.display()
@@ -132,10 +169,19 @@ pub fn stage_delivery(app: &Path, assets: &Path, facts: &Path, modules: &Path) -
         }
     }
     let plan = embedded.get("app.plan").ok_or("the APK has no app.plan")?;
-    let plan = exact_delivery::encode_hex(plan.sha256);
+    let plan = encode_hex(plan.sha256);
     linked.insert(ANDROID_HOST.into());
     linked.insert(format!("{ANDROID_PLAN}{plan}"));
     linked.extend(features(assets, &facts, modules)?);
+    let mut packaged = BTreeMap::new();
+    for (folder, prefix) in [("assets", "assets/"), ("lib", "lib/"), ("dex", "")] {
+        for (name, path) in files(&stage.join(folder))? {
+            let bytes = io(fs::read(path), "read a packaged file")?;
+            packaged.insert(format!("{prefix}{name}"), bytes);
+        }
+    }
+    let packaged = packaged.iter().map(|(name, bytes)| (&**name, &**bytes));
+    bootstrap.embedded_bundle_id = Some(apk_id(packaged));
     let store = |name: &str, body: serde_json::Result<Vec<u8>>| {
         let body = body.map_err(|error| format!("serialize {name}: {error}"))?;
         io(fs::write(assets.join(name), body), "store delivery files")
@@ -145,8 +191,8 @@ pub fn stage_delivery(app: &Path, assets: &Path, facts: &Path, modules: &Path) -
 }
 
 /// What this APK links and an update cannot bring (LLP 1172.014 E7): each host feature, with
-/// the value the build compiled in if it has one, the manifest, the code of the app's modules,
-/// and each bundled image, font and video.
+/// the value the build compiled in if it has one, the manifest, the app's modules by the names
+/// every host uses, and each bundled image, font and video.
 fn features(
     assets: &Path,
     facts: &BTreeMap<&str, &str>,
@@ -161,24 +207,20 @@ fn features(
             value => linked.insert(format!("{ANDROID_HOST}.{name}:{value}")),
         };
     }
-    let short = |bytes: &[u8]| {
-        let digest = exact_delivery::encode_hex(Sha256::digest(bytes).into());
-        digest[..16].to_owned()
-    };
     let digest = |path: &PathBuf| -> Result<String> {
-        io(fs::read(path), "read a packaged file").map(|bytes| short(&bytes))
+        let bytes = io(fs::read(path), "read a packaged file")?;
+        Ok(encode_hex(Sha256::digest(bytes).into())[..16].to_owned())
     };
-    let mut sources = files(modules)?;
-    if let Some(manifest) = sources.remove("AndroidManifest.xml") {
+    let manifest = modules.join("AndroidManifest.xml");
+    if manifest.is_file() {
         linked.insert(format!("{ANDROID_HOST}.manifest:{}", digest(&manifest)?));
     }
-    sources.retain(|name, _| name.ends_with(".kt") || name.ends_with(".json"));
-    let code: Result<String> = sources
-        .iter()
-        .map(|(name, path)| Ok(format!("{name} {}\n", digest(path)?)))
-        .collect();
-    if !sources.is_empty() {
-        linked.insert(format!("{ANDROID_HOST}.modules:{}", short(code?.as_bytes())));
+    let release = assets.join("ExactModules.json");
+    if release.is_file() {
+        let release = io(fs::read(release), "read the app's modules")?;
+        let release: Release = serde_json::from_slice(&release)
+            .map_err(|error| format!("read the app's modules: {error}"))?;
+        linked.extend(release.delivery_capabilities());
     }
     let mut bundled = files(&assets.join("app_assets"))?;
     // Font stacks name the bundled fonts, so they stay with them.

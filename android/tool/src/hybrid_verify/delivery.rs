@@ -1,13 +1,12 @@
 //! What signed updates add to a hybrid APK, and that no other APK has any of it (LLP 1030.006).
 
-use super::{check_platform_needed, verify, HashSet, HybridTools, Result};
-use crate::delivery::PLAN_FILES;
+use super::{check_platform_needed, verify, HashMap, HashSet, HybridTools, Path, Result};
+use crate::delivery::{apk_id, read, PLAN_FILES};
+pub(super) use crate::delivery::{ASSET as BOOTSTRAP, EMBEDDED};
 use exact_delivery::{encode_hex, Blob, DeliveryBootstrap, ANDROID_HOST, ANDROID_PLAN};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-pub(super) const BOOTSTRAP: &str = "assets/delivery.json";
-pub(super) const EMBEDDED: &str = "assets/delivery-assets.json";
 pub(super) const LIB: &str = "lib/arm64-v8a/libexact_delivery.so";
 const APPLICATION: &str = "exact.android.ExactDeliveryApplication";
 const NATIVE: &str = "exact.android.DeliveryNative";
@@ -18,7 +17,8 @@ const METHODS: [&str; 11] = [
 pub(super) struct Apk<'a> {
     pub expected: bool,
     pub allow_cleartext: bool,
-    pub entry: &'a dyn Fn(&str) -> Option<&'a [u8]>,
+    pub entries: &'a HashMap<&'a str, &'a [u8]>,
+    pub app_dir: Option<&'a Path>,
     pub dex: &'a HashSet<String>,
     pub tree: &'a str,
 }
@@ -42,7 +42,8 @@ pub(super) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
         reject_if!(!apk.dex.contains(class) => "signed updates need DEX class {class}");
     }
     let entry = |name: &str| {
-        (apk.entry)(name).ok_or_else(|| format!("signed updates need {name}; rebuild the APK"))
+        let entry = apk.entries.get(name).copied();
+        entry.ok_or_else(|| format!("signed updates need {name}; rebuild the APK"))
     };
     let library = entry(LIB)?;
     check_platform_needed(LIB, &tools.needed(LIB, library)?)?;
@@ -60,7 +61,7 @@ pub(super) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
         serde_json::from_slice(entry(EMBEDDED)?).map_err(|error| format!("{EMBEDDED}: {error}"))?;
     let mut packaged = BTreeMap::new();
     for name in PLAN_FILES {
-        if let Some(bytes) = (apk.entry)(&format!("assets/{name}")) {
+        if let Some(bytes) = apk.entries.get(&*format!("assets/{name}")) {
             let blob = Blob {
                 sha256: Sha256::digest(bytes).into(),
                 bytes: bytes.len() as u64,
@@ -75,6 +76,18 @@ pub(super) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
     let linked = &bootstrap.linked_capabilities;
     reject_if!(!linked.contains(ANDROID_HOST) || !linked.contains(&plan) =>
         "{BOOTSTRAP} does not list the host features of the packaged plan; rebuild the APK");
+    let id = apk_id(apk.entries.iter().map(|(name, bytes)| (*name, *bytes)));
+    reject_if!(bootstrap.embedded_bundle_id != Some(id) =>
+        "{BOOTSTRAP} does not identify the packaged files; rebuild the APK");
+    if let Some(app) = apk.app_dir {
+        let mut source = read(&app.join("delivery.json"))?;
+        reject_if!(!source.linked_capabilities.is_subset(linked) =>
+            "{BOOTSTRAP} lacks a capability that the app's delivery.json declares; rebuild the APK");
+        source.linked_capabilities.clone_from(linked);
+        source.embedded_bundle_id.clone_from(&bootstrap.embedded_bundle_id);
+        reject_if!(source != bootstrap =>
+            "{BOOTSTRAP} is not the app's delivery.json; rebuild the APK");
+    }
     Ok(())
 }
 
