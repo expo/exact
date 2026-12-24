@@ -1,0 +1,56 @@
+extension ExactMacAppDelegate {
+  @MainActor func exerciseWindow() {
+    applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    guard let window, let host = sessionView, macCoreOffMain == expectsWorker else {
+      fatalError("wrong session")
+    }
+    func find(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
+    func text(_ name: String) -> String? { find(name).flatMap { host.snapshot?.text($0) } }
+    func until(_ label: String, _ ready: () -> Bool) {
+      let limit = Date().addingTimeInterval(5)
+      while !ready() {
+        if Date() > limit { fatalError("waiting for \(label)") }
+        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+      }
+    }
+    until("editor") { find("edit") != nil }
+    let scroll = host.views[find("edit")!] as! SceneTextAreaScroll
+    let area = scroll.textArea
+    precondition(window.makeFirstResponder(area))
+    func route(_ value: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> Bool {
+      let event = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: flags,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: value, charactersIgnoringModifiers: value, isARepeat: false,
+        keyCode: code)!
+      let owned = routeAppEditorKey(host, window, event)
+      until("delivery") { !host.shortcutInput.hasPendingKey }
+      return owned
+    }
+    func check(_ ok: Bool, _ name: String) {
+      if !ok { fatalError("editor key: \(name)") }
+    }
+    check(!route("\t", 48), "collapsed Tab")
+    until("Tab") { text("keys") == "Tab" }
+    check(route("\r", 36), "send inserted a newline")
+    until("expanded") { text("keys") == "TabEnter" }
+    check(route("\t", 48), "suggestion Tab")
+    check(route("\u{f701}", 125, [.numericPad, .function]), "suggestion Down")
+    check(route("\u{f700}", 126), "suggestion Up")
+    check(!route("\u{f700}", 126, .shift), "selection")
+    check(!route("\r", 36, .option), "native newline")
+    check(route("\u{1b}", 53), "Escape")
+    until("dismissed") { text("keys")?.hasSuffix("Escape") == true }
+    area.setMarkedText(
+      "한", selectedRange: NSRange(location: 1, length: 0),
+      replacementRange: NSRange(location: 0, length: 0))
+    check(!route("\r", 36) && area.hasMarkedText(), "composition")
+    area.insertText("ㅎ", replacementRange: area.markedRange())
+    until("first caret") { text("last") == "1:1:ㅎ" }
+    // An input method can replace the previous character without moving the caret.
+    for letter in ["하", "한"] {
+      area.insertText(letter, replacementRange: NSRange(location: 0, length: 1))
+      until("caret after \(letter)") { text("last") == "1:1:\(letter)" }
+    }
+  }
+}

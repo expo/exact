@@ -42,3 +42,36 @@ fn selectable_paragraph_menus_on_appkit() {
         );
     }
 }
+
+#[test]
+#[ignore = "checks native editor keys and selection delivery on the worker"]
+fn editor_events_on_appkit() {
+    super::exercise_list_fixture(
+        true,
+        "EditorEvents",
+        r#"component App:
+  state rows = range(40)
+  state draft = ""
+  state last = ""
+  state keys = ""
+  state expanded = false
+  action select(e: InputEvent):
+    last = `${e.selectionStart}:${e.selectionEnd}:${e.value}`
+  action key(k: string):
+    keys = keys + k
+    if k == "Enter":
+      expanded = true
+    if k == "Escape":
+      expanded = false
+  view:
+    column:
+      textarea testId="edit" aria-label="Draft" bind=draft keydown=key selectionchange=select enterkeyhint="send" aria-expanded=expanded width=220 height=60
+      text last testId="last"
+      text keys testId="keys"
+      list id="messages" virtualized=true listStyle="none" width=320 height=180 estimated-item-height=40:
+        for i in rows key=i:
+          text `Row ${i}` height=40
+"#,
+        include_str!("EditorEvents.swift"),
+    );
+}

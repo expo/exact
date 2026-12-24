@@ -571,6 +571,7 @@ class SceneTextAreaView: NSTextView {
     syncPlaceholderVisibility()
     guard !writingValue, !hasMarkedText() else { return }
     publishEdit()
+    selectionWatch.edited()
   }
 
   private func publishEdit() {
