@@ -16,16 +16,11 @@ fn a_covered_box_leaves_no_distance() {
             .unwrap();
     };
     let space = Constraints::new(300 * 64, 400 * 64);
-    let spaced = ComputedStyle {
-        display: exact_core::style_ir::Display::Flex,
-        flex_direction: FlexDirection::Column,
-        gap: [StyleValue::SYSTEM_GAP; 2],
-        ..Default::default()
-    };
-    let fixed = ComputedStyle {
-        height: StyleValue::Length(20 * 64),
-        ..Default::default()
-    };
+    let [mut spaced, mut fixed] = [ComputedStyle::default(), ComputedStyle::default()];
+    spaced.display = exact_core::style_ir::Display::Flex;
+    spaced.flex_direction = FlexDirection::Column;
+    spaced.gap = [StyleValue::SYSTEM_GAP; 2];
+    fixed.height = StyleValue::Length(20 * 64);
     let mut tops = BTreeMap::new();
     driver.begin();
     for (id, parent, kind, style, space) in [
