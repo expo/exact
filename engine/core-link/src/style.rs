@@ -24,18 +24,25 @@ pub(crate) mod paint_values;
 #[path = "theme_batch.rs"]
 pub(crate) mod theme_batch;
 
-pub(crate) fn line_height_reader(p: &Plan, linked: bool) -> &'static str {
-    let themed = exact_core_plan::LineHeights::needs_theme(p);
-    if linked {
-        if themed {
-            "Some(exact_core_plan::LineHeights::linked::<true>())"
-        } else {
-            "Some(exact_core_plan::LineHeights::linked::<false>())"
+// A saved string can stay behind a guard. Mark it for rejection on publication
+// so admission can distinguish it from a missing reader in an older product.
+pub(super) fn height_case(d: Option<Declaration>, closed: bool) -> Option<Declaration> {
+    match d {
+        None | Some(Declaration::Invalid(_)) if !closed => {
+            Some(Declaration::Invalid(String::new()))
         }
-    } else if themed {
-        "Some(exact_core_plan::LineHeights::with_theme(exact_core_plan::themed_line_height))"
-    } else {
-        "Some(exact_core_plan::LineHeights::PLAIN)"
+        _ => d,
+    }
+}
+
+pub(super) fn line_height_reader(p: &Plan, linked: bool) -> &'static str {
+    match (linked, exact_core_plan::LineHeights::needs_theme(p)) {
+        (true, true) => "Some(exact_core_plan::LineHeights::linked::<true>())",
+        (true, false) => "Some(exact_core_plan::LineHeights::linked::<false>())",
+        (false, true) => {
+            "Some(exact_core_plan::LineHeights::with_theme(exact_core_plan::themed_line_height))"
+        }
+        (false, false) => "Some(exact_core_plan::LineHeights::PLAIN)",
     }
 }
 

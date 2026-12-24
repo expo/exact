@@ -82,9 +82,8 @@ pub struct StyleUnit {
     pub bind: Option<Bind>,
 }
 
-/// The function pointer keeps template evaluation and dynamic binding out of
-/// products without non-enumerated line heights. Only products with special
-/// height readers need to check their authored alternatives at admission.
+/// Only products that link individual open alternatives need the writer scan
+/// to validate those readers. Plain lengths and factors share a live reader.
 #[derive(Clone, Copy)]
 pub struct LineHeights {
     pub(crate) open: Option<StyleLink>,

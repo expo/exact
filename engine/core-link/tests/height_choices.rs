@@ -111,10 +111,17 @@ fn optional_prefixes_join_each_suffix_only_when_present() {
             continue;
         }
         let linked = exact_core_link::emit(&plan).unwrap();
+        let mut recorded = Vec::new();
+        exact_core_link::each_uikit_style(&plan, &mut |_, key| recorded.push(key.to_owned()))
+            .unwrap();
         for rem in [2, 3] {
             for px in [4, 6] {
                 let word = format!("calc({rem}rem + {px}px)");
                 assert!(linked.contains(&word), "missing {word}");
+                assert!(
+                    recorded.iter().any(|key| key.contains(&word)),
+                    "unrecorded {word}"
+                );
             }
         }
     }
