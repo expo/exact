@@ -685,6 +685,16 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
   var edges = NSEdgeInsets()
   var pendingAlignment: NSTextAlignment?
   var placeholderCache: MacPlaceholderCache?
+  private var savedPadding: CGFloat?
+
+  override func endEditing(_ textObj: NSText) {
+    if let savedPadding {
+      (textObj as? NSTextView)?.textContainer?.lineFragmentPadding = savedPadding
+      self.savedPadding = nil
+    }
+    super.endEditing(textObj)
+    finishAlignment()
+  }
 
   override func drawingRect(forBounds rect: NSRect) -> NSRect {
     let box = contentRect(rect)
@@ -696,6 +706,7 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
   ) {
     super.edit(
       withFrame: editorFrame(rect), in: view, editor: editor, delegate: delegate, event: event)
+    alignMacBareEditor(view)
   }
 
   override func select(
@@ -704,14 +715,9 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
     super.select(
       withFrame: editorFrame(rect), in: view, editor: editor, delegate: delegate, start: start,
       length: length)
+    alignMacBareEditor(view)
   }
 }
-"#;
-    const END_EDITING: &str = r#"
-  override func endEditing(_ textObj: NSText) {
-    super.endEditing(textObj)
-    finishAlignment()
-  }
 "#;
     const ACCESSIBILITY: &str = r#"
   override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
@@ -727,33 +733,41 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
         selected.field => [
             optional(!selected.archive_plan.mac_paste, "final "),
             r#"class SceneTextFieldCell: NSTextFieldCell, MacInsetCell {
-  private var previousPadding: CGFloat?
-
-  override func endEditing(_ textObj: NSText) {
-    if let previousPadding, let editor = textObj as? NSTextView {
-      editor.textContainer?.lineFragmentPadding = previousPadding
-      self.previousPadding = nil
-    }
-    super.endEditing(textObj)
-    finishAlignment()
-  }
-
   // The first keystroke can precede controlTextDidBeginEditing.
   override func setUpFieldEditorAttributes(_ textObj: NSText) -> NSText {
     let editor = super.setUpFieldEditorAttributes(textObj)
     if let field = controlView as? SceneTextField, let view = editor as? NSTextView {
       MacWritingSettings(field.fieldHints).apply(to: view)
-      if !field.isBezeled, !field.isBordered, let container = view.textContainer {
-        if previousPadding == nil { previousPadding = container.lineFragmentPadding }
+      if !isBezeled, !isBordered, let container = view.textContainer {
+        savedPadding = savedPadding ?? container.lineFragmentPadding
         container.lineFragmentPadding = 0
       }
     }
     return editor
   }
 "#, ACCESSIBILITY, GEOMETRY,
-            "final class SceneSecureTextFieldCell: NSSecureTextFieldCell, MacInsetCell {", ACCESSIBILITY, END_EDITING, GEOMETRY
+            "final class SceneSecureTextFieldCell: NSSecureTextFieldCell, MacInsetCell {", ACCESSIBILITY, GEOMETRY
         ];
-        selected.recipient_fields => ["final class SceneRecipientCell: NSTokenFieldCell, MacInsetCell {", END_EDITING, GEOMETRY];
+    }
+    if selected.field {
+        // AppKit insets the clip of a bare field's editor when the field has no focus ring, and
+        // scrolls the text by that inset after an edit.
+        hooks! { swift, selected.bare_field;
+            @MainActor "alignMacBareEditor(_ view: NSView)" => "(view as? NSTextField)?.alignMacEditor()";
+            @MainActor "clearMacEditorInset(_ clip: NSClipView)" => [r#"{
+  if !NSEdgeInsetsEqual(clip.contentInsets, NSEdgeInsets()) { clip.contentInsets = NSEdgeInsets() }
+}"#];
+        }
+        // A secure cell wraps even in single line mode, which hides the caret below a short field.
+        hooks! { swift, selected.password_field;
+            @MainActor "keepMacSecureLine(_ field: NSTextField)" => [r#"{
+  field.cell?.wraps = false
+  field.cell?.isScrollable = true
+}"#];
+        }
+    }
+    swift_sources! { swift;
+        selected.recipient_fields => ["final class SceneRecipientCell: NSTokenFieldCell, MacInsetCell {", GEOMETRY];
     }
 }
 
