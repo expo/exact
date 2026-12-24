@@ -707,6 +707,54 @@ pub(crate) fn portable_literal(value: &Expr, name: &str) -> Result<(), LowerErro
     }
 }
 
+pub(crate) fn check_writing_mode(attrs: &[Attr], block_text: bool) -> Result<(), LowerError> {
+    let Some(mode) = attrs.iter().find(|a| a.name == "writing-mode") else {
+        return Ok(());
+    };
+    if !block_text {
+        return err(
+            "lower-attr-tag",
+            "Write `writing-mode` on the `text` block. Surrounding boxes flow horizontally and inline runs follow the paragraph.",
+            mode.span,
+        );
+    }
+    let valid = literals(&mode.value).is_some_and(|values| {
+        values
+            .iter()
+            .all(|(word, _)| exact_kernel_style::WritingMode::from_name(word.trim()).is_some())
+    });
+    if !valid {
+        return err(
+            "lower-attr-value",
+            "Choose `horizontal-tb` or `vertical-rl` for `writing-mode`, including in each branch of a computed value.",
+            mode.span,
+        );
+    }
+    for a in attrs {
+        let may = |word| literals(&a.value).is_none_or(|v| v.iter().any(|(s, _)| s.trim() == word));
+        let conflict = match a.name.as_str() {
+            "markup" => may("markdown"),
+            "hyphens" => may("auto"),
+            "text-wrap" | "text-wrap-style" => may("balance"),
+            "text-overflow" | "line-clamp" | "text-box-trim" | "text-box" => true,
+            "display" => literals(&a.value)
+                .is_none_or(|v| v.iter().any(|(s, _)| !matches!(s.trim(), "block" | "none"))),
+            _ => false,
+        };
+        if conflict {
+            return err(
+                "lower-attr-value",
+                format!(
+                    "Remove `{}` or `writing-mode` from this `text`. They cannot be combined.",
+                    a.name
+                ),
+                a.span,
+            );
+        }
+    }
+    Ok(())
+}
+
 /// CSS `text-box-trim` on a block cuts its first and last formatted lines,
 /// which the native hosts measure on the `text` itself: the trim (and the
 /// `text-box` shorthand) is a `text`'s, and its edge, inherited, may sit

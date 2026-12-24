@@ -453,3 +453,66 @@ fn writing_mode_accepts_a_closed_choice_on_a_paragraph_with_runs() {
     )
     .unwrap();
 }
+
+#[test]
+fn writing_mode_names_the_block_and_incompatible_declaration() {
+    let source = |body: &str| format!("component App:\n  state yes = true\n  view:\n    {body}\n");
+    let refused = |body: &str, reason: &str| {
+        let e = contract::compile(&source(body)).unwrap_err();
+        assert!(
+            e.message.contains("writing-mode") && e.message.contains(reason),
+            "{body}: {e}"
+        );
+    };
+    for element in [
+        "column",
+        "button \"Go\"",
+        "input",
+        "textarea",
+        "text:\n      text \"A\"",
+        "text:\n      strong \"A\"",
+    ] {
+        refused(
+            &format!(r#"{element} writing-mode="vertical-rl""#),
+            "boxes flow horizontally",
+        );
+    }
+    for value in ["vertical-lr", "sideways-lr", "sideways-rl"] {
+        let e = contract::compile(&source(&format!(
+            r#"text "A" writing-mode=(yes ? "vertical-rl" : "{value}")"#
+        )))
+        .unwrap_err();
+        for word in ["writing-mode", "horizontal-tb", "vertical-rl"] {
+            assert!(e.message.contains(word), "{e}");
+        }
+    }
+    for attr in [
+        r#"markup="markdown""#,
+        r#"text-overflow="ellipsis""#,
+        "line-clamp=2",
+        r#"text-box-trim="trim-end""#,
+        r#"hyphens="auto""#,
+        r#"text-wrap="balance""#,
+        r#"text-wrap-style=(yes ? "auto" : "balance")"#,
+        r#"display="inline""#,
+    ] {
+        refused(
+            &format!(r#"text "A" {attr} writing-mode="vertical-rl""#),
+            attr.split('=').next().unwrap(),
+        );
+    }
+    refused(
+        "text writing-mode=\"vertical-rl\":\n      image \"a.png\" width=10 height=10 alt=\"\"",
+        "image",
+    );
+    for attr in ["height", "min-height", "max-height"] {
+        let e = contract::compile(&source(&format!(
+            r#"text "A" writing-mode="vertical-rl" {attr}="stretch""#
+        )))
+        .unwrap_err();
+        assert!(
+            e.message.contains(attr) && e.message.contains("stretch"),
+            "{e}"
+        );
+    }
+}
