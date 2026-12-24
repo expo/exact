@@ -61,14 +61,18 @@ impl SourceMap {
             .alert_default
             .filter(|_| !matches!(target, "ios" | "macos"))
         {
-            let error = Self::alert_default_error(target, span);
-            if target == "web" {
-                return Err(vec![self.sources.resolve(error)]);
-            }
-            errors.push(error);
+            errors.push(Self::alert_default_error(target, span));
+        }
+        let split = sites.split_read;
+        if let Some(span) = split.filter(|_| !crate::module_targets::can_read_split(target)) {
+            errors.push(refusal(
+                "route-split-target",
+                span,
+                Plan::SPLIT_REMEDY.into(),
+            ));
         }
         if target == "web" {
-            return Ok(());
+            return self.resolve_host_errors(errors);
         }
         if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
             let message = format!(
@@ -119,6 +123,10 @@ impl SourceMap {
                 format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."),
             ));
         }
+        self.resolve_host_errors(errors)
+    }
+
+    fn resolve_host_errors(&self, errors: Vec<CompileError>) -> Result<(), Vec<CompileError>> {
         if errors.is_empty() {
             Ok(())
         } else {
