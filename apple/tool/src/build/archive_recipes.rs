@@ -69,6 +69,7 @@ fn session_readers(
     field_defaults: bool,
     functions: bool,
     live_reads: bool,
+    rereads: bool,
     date_styles: bool,
 ) -> Vec<&'static str> {
     cfgs([
@@ -76,6 +77,7 @@ fn session_readers(
         (!field_defaults, "exact_no_field_defaults"),
         (!functions, "exact_no_functions"),
         (!live_reads, "exact_no_live_reads"),
+        (!rereads, "exact_no_rereads"),
         (!date_styles, "exact_no_date_styles"),
     ])
     .collect()

@@ -529,6 +529,7 @@ fn main() {
         live,
         zones,
         dates,
+        ..
     } = product::selected(".");
     if flat {
         println!("cargo:rustc-cfg=exact_flat_code");

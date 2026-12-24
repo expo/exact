@@ -27,7 +27,12 @@ pub const LIVE_READS: &str = ".with_live_reads()";
 /// Archive marker for `live` sources, after the marker for functions.
 pub const LIVE_SUFFIX: &str = "+live";
 
-/// Archive marker for standalone date styles, after any live sources.
+/// Select coalesced HTTP reads for a fixed product or a session archive.
+pub const REREADS: &str = "// HTTP rereads\n";
+/// Marker after the optional live source marker in an archive.
+pub const REREAD_SUFFIX: &str = "+rereads";
+
+/// Archive marker for standalone date styles, after any rereads.
 pub const DATE_SUFFIX: &str = "+dates";
 
 /// Archives select their reader before the product links are available.
