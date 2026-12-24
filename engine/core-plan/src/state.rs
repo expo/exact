@@ -134,7 +134,7 @@ struct State {
     validate_dialog_commands: bool,
     #[cfg(not(exact_core_product))]
     sent: Option<Box<BTreeMap<u32, (u64, Vec<Value>)>>>,
-    pending_reset: bool,
+    last_turn_reset: bool,
     #[cfg(any(exact_host_appkit, exact_key_routes))]
     stopped_key: bool,
     timers: Vec<timers::TimerSlot>,
@@ -409,12 +409,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             state.validate_dialog_commands = enabled;
         }
     }
-    /// A reply can commit a continuation and the next queue head before the engine
-    /// observes either. Report any reset since the last projection (LLP 1212.000 D4).
+    /// Whether the last turn or its mutation continuations reset the router (LLP 1212.000 D4).
     pub fn take_did_reset(&mut self) -> bool {
         self.state
             .as_mut()
-            .is_some_and(|s| core::mem::take(&mut s.pending_reset))
+            .is_some_and(|s| core::mem::take(&mut s.last_turn_reset))
     }
     /// Evaluate `route_guards` against `router` across ALL visits on ALL retained tabs
     /// (`LLP 1212.000` D4, `LLP 1212.001` D1/D2).

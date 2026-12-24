@@ -527,28 +527,106 @@ component NotFound:
     text url
 "#;
 
-#[test]
-fn a_queued_mutation_cannot_hide_a_sign_out_in_its_continuation() {
-    use exact_engine_api::Calls;
-    use exact_plan::Value;
-
-    let launches = if exact_core_plan::host_facts::NATIVE_SHARE {
+fn launch_actions() -> &'static str {
+    if exact_core_plan::host_facts::NATIVE_SHARE {
         "    openURL(\"https://example.com\")\n    share(text=\"Private\")\n"
     } else if exact_core_plan::ANDROID_URL_BRIDGE {
         "    openURL(\"https://example.com\")\n"
     } else {
         ""
+    }
+}
+
+fn check_next_press(engine: &mut CoreEngine) {
+    let epoch = engine.navigation_epoch();
+    let node = find_node(engine, "again");
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.navigation_epoch(), epoch);
+    assert!(matches!(
+        engine.take_window_intents().as_slice(),
+        [WindowIntent::Open { .. }]
+    ));
+    if !launch_actions().is_empty() {
+        check_launches(&engine.take_host_commands());
+    }
+}
+
+fn check_launches(commands: &[exact_core_engine::HostCommand]) {
+    use exact_core_engine::HostCommand::{OpenUrl, Share};
+    let [OpenUrl(url), rest @ ..] = commands else {
+        panic!("missing link: {commands:?}");
     };
-    let source = GUARDED_MULTI_WINDOW_APP.replace(
-        "  action signOut:\n",
-        &format!(
-            "  mutation result as shape number queue then finish
+    assert_eq!(url, "https://example.com");
+    if exact_core_plan::host_facts::NATIVE_SHARE {
+        assert!(matches!(rest, [Share(Some(request))] if request.text == "Private"));
+    } else {
+        assert!(rest.is_empty());
+    }
+}
+
+#[test]
+fn a_background_tab_reset_does_not_fence_the_next_press() {
+    let launches = launch_actions();
+    let source = format!(
+        r#"type Page = {{ hasFocus: bool }}
+routes nav:
+  tab home "/"
+  tab other "/other":
+    when page.hasFocus else redirect home
+
+component App:
+  resource page = exactPage() as shape Page
+  action again:
+{launches}    openWindow("/")
+  view:
+    button top(nav).name press=again testId="again"
+"#
+    );
+    let app = ExactApp::new(contract::compile(&source).unwrap());
+    let mut engine = CoreEngine::new(app.plan(), 1, host(390.)).unwrap();
+    engine.attach_app(app.clone(), true, || {});
+    engine.open("/").unwrap();
+    take_and_ack(&mut engine);
+    let original = engine.slot_by_name("nav").unwrap().clone();
+    for focused in [false, true] {
+        assert_eq!(engine.set_window_focus(focused), Verdict::Accepted);
+    }
+    assert_ne!(engine.slot_by_name("nav"), Some(&original));
+    check_next_press(&mut engine);
+}
+
+#[test]
+fn a_queued_mutation_cannot_hide_a_sign_out_in_its_continuation() {
+    use exact_engine_api::Calls;
+    use exact_plan::Value;
+
+    let launches = launch_actions();
+    let source = format!(
+        r#"routes nav:
+  home "/":
+    secret "/secret":
+      when signedIn else redirect login
+  login "/login"
+
+component App:
+  state signedIn = true
+  mutation result as shape number queue then finish
   action signOut:
     send result = save(1)
     send result = save(2)
   action finish:
-{launches}"
-        ),
+{launches}    signedIn = false
+    nav = reset(nav, "/login")
+  action again:
+{launches}    openWindow("/")
+  view:
+    column:
+      if top(nav).name == "login":
+        button "Open" press=again testId="again"
+      else:
+        button "Sign Out" press=signOut testId="sign-out"
+"#
     );
     let unguarded = source.replace("      when signedIn else redirect login\n", "");
     for (attached, guarded) in [(false, false), (false, true), (true, true)] {
@@ -570,15 +648,18 @@ fn a_queued_mutation_cannot_hide_a_sign_out_in_its_continuation() {
         assert_eq!(engine.take_calls().len(), 1, "next queue head");
         assert_eq!(engine.url(), "/login");
         let h = take_and_ack(&mut engine).header;
-        let ack = Acknowledgement::new(h.session, h.revision, h.generation);
-        let commands = engine.take_acknowledged_host_commands(ack);
-        let expected = if guarded { 0 } else { launches.lines().count() };
-        assert_eq!(
-            commands.len(),
-            expected,
-            "attached={attached}: {commands:?}"
-        );
+        assert_eq!(engine.navigation_epoch(), 1);
         assert_eq!(app.auth_epoch(), u64::from(attached));
+        if !launches.is_empty() {
+            let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+            let commands = engine.take_acknowledged_host_commands(ack);
+            if guarded {
+                assert!(commands.is_empty(), "attached={attached}: {commands:?}");
+            } else {
+                check_launches(&commands);
+            }
+        }
+        check_next_press(&mut engine);
     }
 }
 
