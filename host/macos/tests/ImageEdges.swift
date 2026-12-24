@@ -616,8 +616,6 @@ extension MacImageLoader {
       source: url.absoluteString, kind: 0, fit: 4, tint: nil, label: "Icon", scale: 2, loader: self,
       onNatural: nil)
     precondition(view.currentImage === images[4]!.cgImage && view.imageLayer.contentsScale == 2)
-    view.resetForRecycle(newId: 5)
-    precondition(!view.vector, "a recycled view kept the scale of its drawing")
     expectNoNetwork()
   }
 

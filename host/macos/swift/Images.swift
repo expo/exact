@@ -780,7 +780,6 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     if let (url, ticket) = interest { loader?.cancel(url, ticket, kind: kind) }
     (interest, rasterTarget, symbolDrawing, currentImage) = (nil, nil, nil, nil)
     (loadingRaster, needsMeasurement, natural, imageLayer.contents) = (false, false, .zero, nil)
-    vector = false
   }
 
   func resetForRecycle(newId: UInt32, bundledSource: @autoclosure () -> String? = nil) {
