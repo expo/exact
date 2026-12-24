@@ -705,21 +705,15 @@ impl Loader<'_, '_> {
                 crate::package_views::local(provider, &declaration, names).map_err(error)?
             {
                 // A view-only package has no operation row to carry its pinned schema.
+                let digest = &self.sources.digests[index];
                 if provider == MAPS_PROVIDER {
-                    view.extension = format!(
-                        "{}{}",
-                        exact_module_schema::local::maps::CAMERA,
-                        self.sources.digests[index]
-                    );
+                    view.extension =
+                        format!("{}{digest}", exact_module_schema::local::maps::CAMERA);
                 } else if provider == BROWSER_PROVIDER {
                     if declared != webview::VIEW {
                         continue;
                     }
-                    view.extension = format!(
-                        "schema:{}:{}",
-                        webview::BROWSER,
-                        self.sources.digests[index]
-                    );
+                    view.extension = format!("schema:{}:{digest}", webview::BROWSER);
                 }
                 for ((kind, name), to) in names.iter_mut() {
                     if *kind == Kind::Call

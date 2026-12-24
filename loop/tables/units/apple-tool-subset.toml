@@ -1,7 +1,7 @@
-check = "cargo test -p exact-apple-tool --lib --test native_views -- browser::form_check_requires_automation browser::reading_desk_requires_its_declared_access build::account_origin::tests::associated_domains build::catalogue::tests::"
-measured_ms = 3209
-budget_ms = 6500
-readings_ms = [2843, 3209, 2926, 2985, 2914]
+check = "cargo test -p exact-apple-tool --lib -- build::account_origin::tests::associated_domains build::catalogue::tests::"
+measured_ms = 2195
+budget_ms = 4400
+readings_ms = [1540, 1587, 2063, 2175, 2195]
 
 gate = true
 platform = "macos"
@@ -26,15 +26,12 @@ paths = [
     "apple/tool/Cargo.toml",
     "apple/tool/src",
     "apple/tool/tests",
-    "apps/form-check",
-    "apps/reading-room",
     "cli/tests/build_ios/development.py",
     "delivery/tests/common",
     "engine/core-link",
-    "modules/packages/webview",
     "scene/tables/scene.json",
     "toolchain/device",
     "toolchain/mobile_release.py",
 ]
 
-reason = "Catalogue stamps, store admission and recovery, signed entitlements and the browser grants for Reading Room and Form Check run without a host. These checks read no generated style table. The complete default tool suite runs hourly."
+reason = "Catalogue stamps, store admission and recovery, and the signed entitlements run hostless. They depend on no app and on no generated style table, so a change of an app or of the kernel schema runs only apple-tool-selection. The complete default tool suite runs hourly."

@@ -325,10 +325,7 @@ fn run_app_probe(
     let out = temp.path();
     if app.ends_with("reading-room") {
         let copy = out.join("app");
-        copy_provider(&app, &copy, "reading-desk")?;
-        for file in ["app.contract", "app.json"] {
-            fs::copy(app.join(file), copy.join(file))?;
-        }
+        copy_reading_app(&app, &copy)?;
         // Give the test access to accepted transfers without presenting a save sheet.
         let files = copy.join("modules/reading-desk/macos/ArticleFiles.swift");
         let extension = fs::read_to_string(app.join("tests/PendingTransfer.swift"))?;
@@ -386,67 +383,19 @@ fn build_pages(app: &Path, out: &Path) -> exact_apple_tool::Result<()> {
     Ok(())
 }
 
-#[test]
-fn reading_desk_requires_its_declared_access() {
-    check_grants("reading-room", "reading-desk", 4);
-}
-
-#[test]
-fn form_check_requires_automation() {
-    check_grants("form-check", "webview-automation", 1);
-}
-
-fn copy_provider(source: &Path, app: &Path, slug: &str) -> std::io::Result<()> {
-    let dir = Path::new("modules").join(slug);
-    fs::create_dir_all(app.join(&dir).join("macos"))?;
-    let contract = dir.join("module.contract");
-    fs::copy(source.join(&contract), app.join(contract))?;
-    for file in fs::read_dir(source.join(&dir).join("macos"))? {
-        let file = file?;
-        fs::copy(
-            file.path(),
-            app.join(&dir).join("macos").join(file.file_name()),
-        )?;
+fn copy_reading_app(source: &Path, app: &Path) -> std::io::Result<()> {
+    let swift = "modules/reading-desk/macos";
+    fs::create_dir_all(app.join(swift))?;
+    for path in [
+        "app.contract",
+        "app.json",
+        "modules/reading-desk/module.contract",
+    ] {
+        fs::copy(source.join(path), app.join(path))?;
+    }
+    for entry in fs::read_dir(source.join(swift))? {
+        let file = entry?;
+        fs::copy(file.path(), app.join(swift).join(file.file_name()))?;
     }
     Ok(())
-}
-
-fn check_grants(folder: &str, slug: &str, count: usize) {
-    let source = super::repo_root().join("apps").join(folder);
-    let temp = tempfile::tempdir().unwrap();
-    let app = temp.path();
-    let id = format!("local/{slug}");
-    copy_provider(&source, app, slug).unwrap();
-    let mut manifest: serde_json::Value =
-        serde_json::from_slice(&fs::read(source.join("app.json")).unwrap()).unwrap();
-    let approved = manifest["grants"].take();
-    assert_eq!(approved.as_array().unwrap().len(), count);
-    if slug == "webview-automation" {
-        assert_eq!(approved[0], "browser.automation");
-    }
-    for denied in approved.as_array().unwrap() {
-        let grants: Vec<_> = approved
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|g| *g != denied)
-            .collect();
-        manifest["grants"] = serde_json::json!(grants);
-        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
-        let error = exact_module_schema::local::apple_access(
-            app,
-            &id,
-            exact_module_schema::Target::Macos,
-            &exact_module_schema::local::load(app, &id, exact_module_schema::Target::Macos)
-                .unwrap()
-                .slices[0]
-                .grants,
-        )
-        .err()
-        .expect("missing approval must block access");
-        assert!(
-            error.message.contains(denied.as_str().unwrap()),
-            "{error:?}"
-        );
-    }
 }

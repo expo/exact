@@ -15,7 +15,8 @@ It requires `browser.automation` and accepts the loopback form at the root
 of one origin. The app's reference page selects the browser provider.
 The check imports its native factory and owns the page it creates.
 
-The example accepts IDs, plain button clicks, ordinary text fields with
-autocomplete off and bounded text reads. A click invokes the DOM method.
-It grants no system permission or browser user activation. The page can
-send short strings with `window.postMessage` after the first action.
+The example targets enabled buttons and writable text inputs with
+autocomplete off by ID. It reads up to 4,096 UTF-16 code units of rendered
+text. Input and click handlers run without transient user activation.
+The page can send short strings with `window.postMessage` after the first
+action.
