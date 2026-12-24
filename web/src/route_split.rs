@@ -357,16 +357,16 @@ pub(crate) fn sheet_notes(
 }
 
 fn sheet_template(plan: &Plan, source: &str) -> String {
-    let resize = plan
-        .routes
-        .iter()
-        .any(|r| plan.sheet_stops(r).nth(1).is_some());
+    let resize = plan.routes.iter().any(|r| {
+        plan.facts.route_options.sheets.contains(plan.str(r.name))
+            && plan.sheet_stops(r).nth(1).is_some()
+    });
     super::select_template(source, "resize", resize)
 }
 
 pub(crate) fn sheet_runtime(plan: &Plan) -> String {
     let mut sizes = plan.route_form_widths.iter().peekable();
-    let sheets: Vec<_> = plan
+    let sheets: serde_json::Map<_, _> = plan
         .routes
         .iter()
         .enumerate()
@@ -379,13 +379,14 @@ pub(crate) fn sheet_runtime(plan: &Plan) -> String {
                 return None;
             }
             let stops: Vec<_> = plan.sheet_stops(route).collect();
-            Some(serde_json::json!([name, [stops, width]]))
+            // Prefix names so a route cannot match an inherited property.
+            Some((format!("${name}"), serde_json::json!([stops, width])))
         })
         .collect();
     let specs =
-        crate::sanitize::escape_inline_script(&serde_json::Value::Array(sheets).to_string());
+        crate::sanitize::escape_inline_script(&serde_json::Value::Object(sheets).to_string());
     let runtime = sheet_template(plan, include_str!("route-sheet.js"));
-    format!("const routeSheets=new Map({specs});{runtime}")
+    format!("const routeSheets={specs};{runtime}")
 }
 
 const MODAL: &str = "[navigationpresentation=modal]";
@@ -434,6 +435,19 @@ pub(crate) fn sheet_style(plan: &Plan, selector: &str) -> String {
     out
 }
 
+pub(crate) fn visit_by_key(plan: &Plan, key: &str, name_only: bool) -> String {
+    if super::expanded(plan) {
+        let field = pick(name_only, "[1]");
+        format!(
+            "(id=>{{for(const [,s] of nav[1])for(const v of s)\
+             if(String(v[0])===id)return v{field}}})({key})"
+        )
+    } else {
+        let field = pick(name_only, "?.[1]");
+        format!("(id=>nav.stack.find(v=>String(v[0])===id){field})({key})")
+    }
+}
+
 pub(crate) fn form_attrs(
     plan: &Plan,
     site: usize,
@@ -465,11 +479,7 @@ pub(crate) fn form_attrs(
         None if top_only(plan) => {
             format!("(id=>String(routeTop()[0])===id?routeTop()[1]:null)({key})")
         }
-        None if super::expanded(plan) => format!(
-            "(id=>{{for(const [,s] of nav[1])for(const v of s)\
-             if(String(v[0])===id)return v[1]}})({key})"
-        ),
-        None => format!("(id=>nav.stack.find(v=>String(v[0])===id)?.[1])({key})"),
+        None => visit_by_key(plan, key, true),
     };
     let clear = pick(
         !props::has_prop(plan, site, PropId::NavigationDetent),

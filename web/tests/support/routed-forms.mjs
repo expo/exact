@@ -1,9 +1,9 @@
 import { test, expect } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { suiteBrowser } from '../../../tools/browser/launch.mjs';
 
-const sheetSource = `routes nav:
+const sheetApp = `routes nav:
   home "/" Home:
     settings "/settings" modal detents="medium,large" Settings
 component App:
@@ -18,7 +18,8 @@ component Home:
       text "End" height=400 flex-shrink=0
 component Settings:
   view:
-    column position="absolute" inset=0 testId="sheet":
+`;
+const sheetSource = sheetApp + `    column position="absolute" inset=0 testId="sheet":
       header:
         text "Settings" role="heading" aria-level=1
       link "Back" href=path("home")
@@ -96,8 +97,86 @@ export function registerRoutedForms(build, visit) {
     });
   }
 
+  for (const key of ['e.id', 'e.id.toString()']) {
+    test(`a retained sheet closes and reopens with its tab (key=${key})`, async () => {
+      const source = `routes nav:
+  tab home "/":
+    settings "/settings" modal detents="medium,large"
+  tab other "/other"
+component App:
+  action show:
+    nav = push(nav, "/settings")
+  action follow(url: string):
+    nav = go(nav, url)
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=top(nav).id.toString() navigationBack="back" navigate=follow:
+      button "Open settings" press=show
+      button "Return" press=pick("home")
+      for tab in nav.tabs key=tab.name:
+        for e in tab.stack key=${key}:
+          if e.name == "settings":
+            SettingsSheet(routeKey=e.id.toString(), onOther=pick)
+component SettingsSheet(routeKey: string, onOther: action(string)):
+  view:
+    column navigationKey=routeKey testId="sheet":
+      button "Other" press=onOther("other")
+`;
+      await open('retained-' + key, source, false, shell, async (page,url) => {
+        await page.setViewportSize({width:412,height:823});
+        await page.goto(url.href);
+        await page.getByText('Open settings').click();
+        const dialog = page.getByRole('dialog',{name:'settings'});
+        await dialog.getByRole('button',{name:'Resize'}).click();
+        await dialog.getByText('Other').click();
+        await page.waitForURL('**/other');
+        const pane = page.getByTestId('sheet');
+        expect(await pane.locator('[data-sheet-resize]').count()).toBe(1);
+        expect(await pane.evaluate(n => n.open)).toBe(false);
+        expect(await pane.isVisible()).toBe(false);
+        await page.getByText('Return').click();
+        await page.waitForSelector('dialog:modal');
+        expect((await dialog.boundingBox()).height).toBe(811);
+        await dialog.getByRole('button',{name:'Resize'}).click();
+        expect((await dialog.boundingBox()).height).toBe(411.5);
+      });
+    });
+  }
+
+  test('a text-only sheet keeps its contents when resized', async () => {
+    await open('sheet-text',sheetApp + '    text "Details"\n',false,shell,async (page,url) => {
+      await page.setViewportSize({width:412,height:823});
+      await page.goto(url.href);
+      await page.getByText('Open settings').click();
+      await page.waitForURL('**/settings');
+      const dialog = page.getByRole('dialog',{name:'settings'});
+      await dialog.getByRole('button',{name:'Resize'}).click();
+      expect(await dialog.textContent()).toBe('Details');
+      expect((await dialog.boundingBox()).height).toBe(811);
+    });
+  });
+
+  test('split routes share sheet stops and omit unused resizing', () => {
+    const others = Array.from({length:5}, (_,i) => `    more${i} "/more${i}" Home`).join('\n');
+    const source = sheetSource.replace('medium,large" Settings', `medium" Settings
+    compact "/compact" modal-on-compact detents="medium,large" Home
+${others}`);
+    const {result,out} = build('sheet-modules',source,false);
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    const dir = join(out,'regions');
+    const modules = readdirSync(dir).map(name => readFileSync(join(dir,name),'utf8'));
+    const html = readFileSync(join(out,'index.html'),'utf8');
+    expect({
+      tables:modules.filter(js => js.includes('const routeSheets=')).length,
+      script:modules.some(js => js.includes('routeResize')),
+      style:html.includes('[data-sheet-resize]'),
+    }).toEqual({tables:1,script:false,style:false});
+  });
+
   test('Escape and backdrop presses ask the fitted sheet to leave', async () => {
     const source = sheetSource.replace('medium,large','fit-content')
+      .replace('header:', 'if attempts == 0:')
       .replace('main navigationKey', 'main navigationBack="back" navigationKey')
       .replace('component Settings:', `component Settings:
   state attempts = 0
@@ -116,7 +195,9 @@ export function registerRoutedForms(build, visit) {
       expect(await sheet.getByRole('button',{name:'Resize'}).count()).toBe(0);
       await page.keyboard.press('Escape');
       await page.mouse.click(10,10);
-      expect(await sheet.getByTestId('attempts').textContent()).toBe('2');
+      const renamed = page.getByRole('dialog',{name:'settings',exact:true});
+      expect(await renamed.getByTestId('attempts').textContent()).toBe('2');
+      expect(await renamed.getAttribute('aria-labelledby')).toBeNull();
     });
   });
 

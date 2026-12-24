@@ -703,9 +703,8 @@ impl<'a> NodeContext<'a> {
                             .as_ref()
                             .map_or_else(|| value.clone(), |id| format!("String({id})"));
                         if declared {
-                            sheet_visit = entry.or_else(|| {
-                                Some(format!("nav.stack.find(v=>String(v[0])==={identity})"))
-                            });
+                            let lookup = || split::visit_by_key(plan, &identity, false);
+                            sheet_visit = Some(entry.unwrap_or_else(lookup));
                         }
                         sizing = split::form_attrs(plan, node_site, b.expr, scope, &identity);
                         let (key, top) = match visit.as_deref() {

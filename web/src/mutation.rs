@@ -979,18 +979,16 @@ pub(crate) fn script(
     } else {
         &mut js
     };
+    let (guard, mut inert) = panes
+        .then(|| crate::output::inert_patch(plan, controls.change, split))
+        .unwrap_or_default();
     if routed {
         routes.push_str(&crate::route_window::runtime(plan, census, data_module));
         if crate::routes::split::declared_sheets(plan) {
             routes.push_str(&crate::routes::split::sheet_runtime(plan));
-            row_hooks
-                .record
-                .push_str("if(row.sheet)routeSheetMount(node,row.sheet);");
+            inert.push_str("if(row.sheet)routeSheetMount(node,row);");
         }
     }
-    let (guard, mut inert) = panes
-        .then(|| crate::output::inert_patch(plan, controls.change, split))
-        .unwrap_or_default();
     if split {
         row_hooks.record.push_str("routeSplitRemember(node,row);");
         let runtime = crate::routes::split::runtime_for(

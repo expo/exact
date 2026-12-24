@@ -2,7 +2,7 @@ let sheetPage;
 function routeSheet(visit,row){
   // The initial stack may include the parent of a deep link or a restored visit.
   if(!published)sheetPage=routeTop()[0];
-  const spec=visit&&visit[0]!==sheetPage&&routeSheets.get(visit[1]);
+  const spec=visit&&visit[0]!==sheetPage&&routeSheets['$'+visit[1]];
   if(!spec)return row;
   const [stops,width]=spec;
   const attrs=row.attrs;
@@ -11,15 +11,22 @@ function routeSheet(visit,row){
   attrs.navigationpresentation='modal';
   attrs.role='dialog';
   attrs['aria-modal']='true';
+  attrs['aria-label']??=visit[1];
   if(width)attrs['data-sheet-width']=width;
-  /*resize{*/if(stops.length>1)row.children=[{
-    tag:'button',key:'resize',attrs:{type:'button','aria-label':'Resize','data-sheet-resize':''},children:[]
-  },...row.children];
+  /*resize{*/if(stops.length>1){
+    if(row.text!==undefined){
+      row.children=[{tag:'span',key:'text',attrs:{},text:row.text}];
+      delete row.text;
+    }
+    row.children=[{
+      tag:'button',key:'resize',attrs:{type:'button','aria-label':'Resize','data-sheet-resize':''},children:[]
+    },...row.children];
+  }
   /*}else{*//*}resize*/row.tag='dialog';
-  row.sheet=spec;
+  row.sheet=stops;
   return row;
 }
-function routeSheetMount(node,[stops]){
+function routeSheetMount(node,{sheet:stops,attrs}){
   if(node.inert){
     if(node.open)node.close();
     return;
@@ -28,7 +35,7 @@ function routeSheetMount(node,[stops]){
   if(heading){
     heading.id||='exact-sheet-'+node.dataset.routeSheet;
     node.setAttribute('aria-labelledby',heading.id);
-  }else if(!node.hasAttribute('aria-label'))node.setAttribute('aria-label',routeTop()[1]);
+  }else if(!attrs['aria-labelledby'])node.removeAttribute('aria-labelledby');
   if(node.open)return;
   queueMicrotask(()=>{
     if(node.isConnected&&!node.inert&&!node.open)node.showModal();
@@ -63,9 +70,9 @@ function routeSheetMount(node,[stops]){
   const button=node.querySelector('[data-sheet-resize]');
   let selected=0,drag,dragged;
   const set=i=>node.setAttribute('navigationdetent',stops[i]);
-  button.onclick=e=>{
+  button.addEventListener('click',e=>{
     if(!dragged||!e.detail)set(selected=(selected+1)%stops.length);
-  };
+  });
   button.onpointerdown=e=>{
     if(!e.isPrimary||e.button!==0)return;
     dragged=false;
