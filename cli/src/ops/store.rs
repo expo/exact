@@ -107,9 +107,24 @@ pub(super) fn export(
     };
     let refuse = |message: String| Outcome::refused(vec![unpublished(message)]);
     if let (true, "ios", Some(input), false) = (cfg!(windows), host, worker, inspect || plan) {
-        let mut argv = vec!["exact", "build", "ios", "--release", "--plan"];
-        argv.extend(["--profile", profile.as_str(), "--store-input", input]);
-        argv.extend(["--expect", &approval]);
+        // Only release can check the EAS destination. Omitting --out makes it read-only.
+        let mut argv = vec!["exact"];
+        if let Some(policy) = eas {
+            argv.extend(["release", "ios", "--eas", policy]);
+        } else {
+            argv.extend(["build", "ios", "--release", "--plan", "--out", out]);
+            argv.extend(["--profile", profile.as_str()]);
+        }
+        if let Some(version) = request.string("version") {
+            argv.extend(["--version", version]);
+        }
+        if let Some(number) = request.string("build-number") {
+            argv.extend(["--build-number", number]);
+        }
+        if request.flag("strict") {
+            argv.push("--strict");
+        }
+        argv.extend(["--store-input", input, "--expect", &approval]);
         let title = "Check the approved archive on Windows without exporting it";
         let needs_mac = unpublished("Export the iOS archive on macOS with Xcode.".into());
         let check = Fix::command(title, Applicability::None, argv);

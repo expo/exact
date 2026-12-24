@@ -717,7 +717,7 @@ print(release.seal(root, meta))
     // The source inventory covers this directory, so the publisher must leave no file in it.
     let scratch = app.join("tmp");
     fs::create_dir(&scratch).unwrap();
-    let run = |mode: &[&str], approval: &str| {
+    let run = |args: &[&str]| {
         let output = Command::new(exact_bin())
             .current_dir(&app)
             .env_remove("EXACT_TOOLCHAIN_ROOT")
@@ -725,16 +725,22 @@ print(release.seal(root, meta))
             .env_remove("EXACT_WORKER_SIGNATURE")
             .env("EXACT_REMOTE_IOS_HOST", "unprobed.invalid")
             .envs(["TMPDIR", "TEMP", "TMP"].map(|name| (name, &scratch)))
-            .args(["build", "ios", "--release", "--profile", "app-store"])
-            .args(mode)
-            .args(["--json", "--store-input", "../ios", "--expect", approval])
+            .args(args)
+            .arg("--json")
             .output()
             .unwrap();
         let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(report["artifacts"], serde_json::json!([]));
         report
     };
-    let plan = |approval: &str| run(&["--plan"], approval);
+    let build = &["build", "ios", "--release", "--profile", "app-store"][..];
+    let plan = |approval: &str| {
+        run(&[
+            build,
+            &["--plan", "--store-input", "../ios", "--expect", approval],
+        ]
+        .concat())
+    };
     let approved = plan(digest.trim());
     assert_eq!(approved["result"]["state"], "prepared", "{approved}");
     assert_eq!(approved["result"]["signed"], false);
@@ -754,18 +760,46 @@ print(release.seal(root, meta))
     if cfg!(windows) {
         // An app that no longer compiles shows that the refusal comes first.
         let source = fs::read(app.join("app.contract")).unwrap();
-        fs::write(app.join("app.contract"), "component").unwrap();
-        let export = run(&["--out", "../export"], digest.trim());
-        fs::write(app.join("app.contract"), source).unwrap();
-        let reason = export["findings"][0]["message"].as_str().unwrap();
-        assert!(reason.contains("macOS with Xcode"), "{export}");
-        // The suggested command is the offline check of this archive.
-        let next = export["findings"][0]["fixes"][0]["action"]["argv"]
-            .as_array()
-            .unwrap();
-        let next: Vec<_> = next.iter().map(|arg| arg.as_str().unwrap()).collect();
-        assert!(next.contains(&"--plan"), "{export}");
-        assert!(next.ends_with(&["--store-input", "../ios", "--expect", digest.trim()]));
+        let input = &["--store-input", "../ios", "--expect", digest.trim()][..];
+        let output = &["--out", "../export", "--strict"][..];
+        let export = |command: &[&str], constraints: &[&str]| {
+            fs::write(app.join("app.contract"), "component").unwrap();
+            let result = run(&[command, constraints, output, input].concat());
+            fs::write(app.join("app.contract"), &source).unwrap();
+            let finding = &result["findings"][0];
+            let reason = finding["message"].as_str().unwrap();
+            assert!(reason.contains("macOS with Xcode"), "{result}");
+            finding["fixes"][0]["action"]["argv"].clone()
+        };
+        // A different version or build alone rules out this approved archive.
+        let release = &["release", "ios"][..];
+        for (command, version, number) in [(build, "2.0", "1"), (release, "1.0", "2")] {
+            let constraints = ["--version", version, "--build-number", number];
+            let next = export(command, &constraints);
+            let args: Vec<_> = next
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|arg| arg.as_str().unwrap())
+                .collect();
+            assert!(
+                args.contains(&"--plan") && args.contains(&"--strict"),
+                "{next}"
+            );
+            assert!(
+                args.windows(2).any(|w| w == ["--out", "../export"]),
+                "{next}"
+            );
+            assert!(args.ends_with(input), "{next}");
+            let checked = run(&args[1..]);
+            let why = checked["findings"][0]["message"]
+                .as_str()
+                .unwrap_or_default();
+            assert!(why.contains("version or build number differs"), "{checked}");
+        }
+        let policy = ["--eas", "policy.json", "--version", "1.0"];
+        let inspect = [&["exact"][..], release, &policy, &["--strict"], input].concat();
+        assert_eq!(export(release, &policy), serde_json::json!(inspect));
         assert!(!dir.path().join("export").exists());
     }
     fs::write(
