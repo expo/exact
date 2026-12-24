@@ -87,6 +87,8 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "value.style.control_size" => exact_apple_tool::admit::CONTROL_SIZE_HINT,
         "style.control_size" => "Omit `-exact-control-size` to use the default size for this control.",
         "handlers.event.paste" => "Use `input` or `change` to read the updated field value, including pasted text.",
+        "prop.decorations" => "Omit `decorations` to keep the plain editable text on this host.",
+        "value.SwipeActions" => "Use explicit action buttons on this host. SwipeActions requires iOS or macOS.",
         "node.Audio" => "Omit audio from this entry. Use audio on the web or in a standalone iOS app.",
         "prop.audiovisualBackgroundPlaybackPolicy" => "Remove audiovisualBackgroundPlaybackPolicy from this entry. Background video playback requires a standalone iOS app.",
         "prop.wakelock" => "Omit `wakelock`. This target cannot keep the screen awake on request.",
