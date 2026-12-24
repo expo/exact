@@ -374,7 +374,9 @@ fn ascribe_use_args(nodes: &mut [Node], file: &File, declarations: &BTreeMap<&st
                     };
                     if !is_action(ty)
                         && !matches!(arg.value, Expr::Typed(..))
-                        && (untyped_leaf(&arg.value) || ty.contains_enum())
+                        && (untyped_leaf(&arg.value)
+                            || ty.contains_enum()
+                            || file.prop_default(name, &arg.name).is_some())
                     {
                         let span = arg.value.span();
                         let v = std::mem::replace(&mut arg.value, Expr::None(span));

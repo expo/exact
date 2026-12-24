@@ -498,7 +498,7 @@ fn family_clear(s: &str) -> bool {
 }
 
 fn fold_constant_families(value: &mut Expr) {
-    if let Some(input) = values::enum_argument(value) {
+    if let Some(input) = value.style_argument() {
         *value = input.clone();
     }
     match value {

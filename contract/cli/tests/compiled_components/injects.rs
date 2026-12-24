@@ -395,8 +395,41 @@ fn a_root_default_is_compared_as_its_declared_type() {
     .unwrap();
 }
 
+/// Read the input at the root and in children, with and without a caller's value.
+fn default_inputs(name: &str, ty: &str, value: &str, body: &str) -> [String; 5] {
+    let parent = |provide: &str, arg: &str| {
+        format!("component App:\n{provide}  view:\n    column:\n      Child({arg})\n      Child({arg})\n")
+    };
+    let input = format!("{name}: {ty} = {value}");
+    let inject = format!("component Child:\n  inject:\n    {input}\n{body}");
+    let prop = format!("component Child({input}):\n{body}");
+    let provide = format!("  provide:\n    {name} = {value}\n");
+    let arg = format!("{name}={value}");
+    [
+        format!("{}{inject}", parent("", "")),
+        format!("{}{inject}", parent(&provide, "")),
+        format!("{}{prop}", parent("", "")),
+        format!("{}{prop}", parent("", &arg)),
+        inject,
+    ]
+}
+
 #[test]
-fn an_inject_default_reads_as_a_prop_default() {
+fn a_string_input_widens_an_enum_returned_by_its_default() {
+    let body = r#"  state draft = initial
+  action edit:
+    draft = "custom"
+  view:
+    button draft press=edit
+"#;
+    let first = r#"fn first() -> enum<"open", "done"> = "open""#;
+    for src in default_inputs("initial", "string", "first()", body) {
+        accepted(&format!("{first}\n{src}"));
+    }
+}
+
+#[test]
+fn an_input_list_limit_applies_to_the_state_only_if_redeclared() {
     let body = r#"  state ids = initial
   action grow:
     ids = [1, 2]
@@ -406,17 +439,59 @@ fn an_inject_default_reads_as_a_prop_default() {
       for n in ids key=n:
         text n.toString()
 "#;
-    let app = "component App:\n  view:\n    column:\n      Child()\n";
-    let inject = "  inject:\n    initial: number[1] = []\n";
-    let refusals = [
-        format!("{app}component Child(initial: number[1] = []):\n{body}"),
-        format!("{app}component Child:\n{inject}{body}"),
-        format!("component App:\n{inject}{body}"),
-    ]
-    .map(|src| contract::compile(&src).unwrap_err());
-    for refusal in &refusals {
+    for src in default_inputs("initial", "number[1]", "[]", body) {
+        accepted(&src);
+        let bounded = src.replace("state ids", "state ids: number[1]");
+        let refusal = contract::compile(&bounded).unwrap_err();
         assert_eq!(refusal.id, "type-assign", "{refusal}");
     }
+}
+
+#[test]
+fn a_string_input_with_a_literal_default_cannot_fill_an_enum() {
+    let body = r#"  state status: enum<"open", "done"> = "done"
+  action reset:
+    status = initial
+  view:
+    button status press=reset
+"#;
+    for src in default_inputs("initial", "string", r#""open""#, body) {
+        let refusal = contract::compile(&src).unwrap_err();
+        assert_eq!(refusal.id, "type-assign", "{refusal}");
+    }
+}
+
+#[test]
+fn a_map_default_gets_its_empty_lists_element_type_from_the_input() {
+    let body = r#"  derive rows = groups
+  view:
+    text rows.length.toString()
+"#;
+    for src in default_inputs("groups", "number[][]", "[1, 2].map(n => [])", body) {
+        accepted(&src);
+    }
+}
+
+#[test]
+fn literal_defaults_keep_style_checks_without_adding_derives() {
+    let src = r#"component App:
+  view:
+    column:
+      Label()
+component Label:
+  inject:
+    caption: string = "hello"
+    padding: string = "4px 8px"
+    flex: string = "2 0 10px"
+    enabled: bool = false
+  view:
+    button caption padding=padding flex=flex disabled=enabled
+"#;
+    let bad = src.replace("4px 8px", "nonsense");
+    let err = contract::compile_inline(&bad).unwrap_err();
+    assert_eq!(err.id, "lower-attr-value", "{err}");
+    let plan = contract::compile_inline(src).unwrap();
+    assert!(plan.derives.is_empty());
 }
 
 #[test]

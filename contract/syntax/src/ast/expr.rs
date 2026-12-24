@@ -194,6 +194,24 @@ impl Expr {
         }
     }
 
+    /// The argument beneath scalar input annotations. A style shorthand
+    /// checks its literal and splits it into longhands with their own types.
+    pub fn style_argument(&self) -> Option<&Expr> {
+        let mut value = self;
+        let mut argument = None;
+        while let Self::Typed(inner, ty, _) = value {
+            match ty {
+                TypeExpr::Enum(..) => {}
+                TypeExpr::Named(name, _)
+                    if matches!(name.as_str(), "string" | "number" | "bool") => {}
+                _ => break,
+            }
+            value = inner;
+            argument = Some(value);
+        }
+        argument
+    }
+
     /// The existing token range used by diagnostics and source identities.
     pub fn span(&self) -> Span {
         self.site().token()

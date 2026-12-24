@@ -221,6 +221,8 @@ pub struct Shapes {
     /// Calls that name no component's action wherever expansion copies them: those in prop
     /// defaults, and those another component writes to a standard function the root shadows.
     unbound_calls: std::collections::BTreeSet<Span>,
+    /// Substitution copies the input's type annotation, including its source span.
+    defaulted_inputs: BTreeMap<Span, Ty>,
     /// Which attribute names set style rows (lowering's table): their
     /// branches may mix a number and a string, one CSS value space.
     pub style_attr: Option<fn(&str) -> bool>,
@@ -674,6 +676,11 @@ pub fn ascribe(
     span: Span,
     scope: &Scope,
 ) -> Result<Ty, TypeError> {
+    // Defaults, providers and arguments are checked at their own sites.
+    // Rechecking a read here would report a bad provider as a bad prop too.
+    if let Some(input) = shapes.defaulted_inputs.get(&declared.span()) {
+        return Ok(input.clone());
+    }
     let declared = shapes.resolve(declared)?;
     match fits(&declared, t, expr, scope, shapes) {
         Some(t) => Ok(t),

@@ -84,18 +84,11 @@ pub(super) fn bind_injects<'a>(
             .iter()
             .rev()
             .find(|b| b.name == p.name && (action || b.origin != Origin::Fallback));
-        let value = match provided {
-            // Outside the type check, a type would make a name a computed argument.
-            Some(b) if action || !typed => b.value.clone(),
-            Some(b) => ascribe_input(p, b.value.clone(), typed),
-            None => match ctx.file.filled_default(&c.name, &p.name) {
-                Some(default) => ascribe_input(p, default, typed),
-                None => {
-                    missing.push(index);
-                    absent(span)
-                }
-            },
-        };
+        let supplied = provided.map(|b| b.value.clone());
+        let value = input_value(ctx.file, c, p, supplied, typed).unwrap_or_else(|| {
+            missing.push(index);
+            absent(span)
+        });
         bind(p.name.clone(), value);
     }
     if !missing.is_empty() {
@@ -103,16 +96,24 @@ pub(super) fn bind_injects<'a>(
     }
 }
 
-/// Give `none`, empty lists and enum literals their declared type even when
-/// substitution erases the component boundary.
-fn ascribe_input(p: &Param, value: Expr, typed: bool) -> Expr {
-    match &p.ty {
-        Some(ty) if untyped_leaf(&value) || ty.contains_enum() || typed && !is_action(ty) => {
+/// A default and its override both stand for a read of the declared input.
+/// Resolve a default in file scope and a supplied value in the caller's scope.
+fn input_value(
+    file: &File,
+    c: &Component,
+    p: &Param,
+    supplied: Option<Expr>,
+    typed: bool,
+) -> Option<Expr> {
+    let typed = typed || supplied.is_none() || file.prop_default(&c.name, &p.name).is_some();
+    let value = supplied.or_else(|| file.filled_default(&c.name, &p.name))?;
+    Some(match &p.ty {
+        Some(ty) if typed && !is_action(ty) => {
             let span = value.span();
             Expr::Typed(Box::new(value), ty.clone(), span)
         }
         _ => value,
-    }
+    })
 }
 
 #[cold]
@@ -476,16 +477,15 @@ fn prepare_use<'a>(
     }
     let typed_props = matches!(ctx.mode, Expansion::Typed);
     for p in &c.props {
-        let value = if let Some(a) = args.iter().find(|a| a.name == p.name) {
-            // The argument is an expression in the parent's scope: substitute the parent's own substitutions first.
-            subst_expr(&a.value, subst)
-        } else if let Some(def) = ctx.file.filled_default(&c.name, &p.name) {
-            def
-        } else {
-            child_subst.insert(p.name.clone(), absent(*span));
-            continue;
-        };
-        child_subst.insert(p.name.clone(), ascribe_input(p, value, typed_props));
+        let supplied = args
+            .iter()
+            .find(|a| a.name == p.name)
+            .map(|a| subst_expr(&a.value, subst));
+        let typed = typed_props
+            || supplied.as_ref().is_some_and(untyped_leaf)
+            || p.ty.as_ref().is_some_and(TypeExpr::contains_enum);
+        let value = input_value(ctx.file, c, p, supplied, typed).unwrap_or_else(|| absent(*span));
+        child_subst.insert(p.name.clone(), value);
     }
     bind_injects(c, *span, ctx, typed_props, |name, value| {
         child_subst.insert(name, value);
@@ -509,10 +509,13 @@ fn prepare_use<'a>(
         .filter(|p| !p.ty.as_ref().is_some_and(is_action))
     {
         let expr = &child_subst[&prop.name];
-        if !matches!(
-            expr,
-            Expr::Ident(..) | Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(..)
-        ) {
+        // A default adds an annotation even to a literal or name.
+        // Keep those reads direct and share computed arguments as usual.
+        let share = match expr {
+            Expr::Typed(..) if ctx.file.prop_default(&c.name, &prop.name).is_none() => true,
+            _ => computed(expr),
+        };
+        if share {
             ctx.thunks.push(Thunk {
                 name: format!("@argument:{}#{n}", prop.name),
                 expr: expr.clone(),

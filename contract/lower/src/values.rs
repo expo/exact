@@ -14,8 +14,8 @@ mod style_syntax;
 pub(crate) use prop_syntax::{prop_syntax, PropSyntax};
 use style_syntax::row_syntax;
 pub(crate) use style_syntax::{
-    additional, enum_argument, grid_tokens, safe_area_padding, style_binding, style_input,
-    style_syntax, StyleSyntax,
+    additional, grid_tokens, safe_area_padding, style_binding, style_input, style_syntax,
+    StyleSyntax,
 };
 
 /// A literal, as an author wrote it, for a message.
@@ -483,7 +483,10 @@ fn style_value(
     let mut pending: Vec<(&Expr, Span)> = Vec::new();
     let mut current = (&a.value, a.span);
     loop {
-        let (value, span) = enum_argument(current.0).map_or(current, |arg| (arg, arg.span()));
+        let (value, span) = current
+            .0
+            .style_argument()
+            .map_or(current, |arg| (arg, arg.span()));
         match value {
             Expr::Ternary(_, yes, no, _) => {
                 pending.push((no, no.span()));
