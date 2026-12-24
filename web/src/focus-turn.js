@@ -6,7 +6,7 @@ turn=(...args)=>{
 /*}module*/  const previous=browserCommands, commands=[];
   /*covered{*/const visit=routeTop()[0];
   commandVisit=null;
-  /*}else{*//*}covered*/  browserCommands=commands;
+  /*}else{*//*}covered*/browserCommands=commands;
   let result;
   try{result=commitBrowserTurn(...args);}
   finally{browserCommands=previous;}
