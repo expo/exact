@@ -1795,6 +1795,7 @@ grow = [
   [41, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
   [14, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
   [1, "Send a picked date with the displayed scene revision. The date picker kept the revision of the moment when its calendar opened."],
+  [128, "Open the system menu from bare buttons on iOS. The iOS build refused a role=\"menu\" popover whose button has its own face: a background, border, radius, glass or appearance=\"none\"."],
 ]
 
 [[piece]]
@@ -2773,6 +2774,7 @@ grow = [
   [132, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
   [48, "Open a published page without \"loading\" for reads that state holds back. A published page treated every resource without an answer as pending."],
   [20, "A forest settles once, when it is built, which loops and conditions can pass on their children, so that a loop of plain rows does not look for a reuse it cannot have at every render."],
+  [8, "Open the system menu from bare buttons on iOS. The iOS build refused a role=\"menu\" popover whose button has its own face: a background, border, radius, glass or appearance=\"none\"."],
 ]
 
 [[piece]]
