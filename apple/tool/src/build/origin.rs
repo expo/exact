@@ -171,27 +171,38 @@ pub(super) fn select_collection(
         .map_err(|why| refusal(source, collection_declaration_range(&compiled.map), why))?;
     let (plan, mut origin) =
         Origin::select(source, target, compiled, collection_declaration_range)?;
-    origin.account = account.map(|account| account.record);
-    if qualify || origin.account.is_some() {
-        if origin.account.is_some() {
-            if super::native_views::local::has_calls(&plan.0) {
-                check_files(&plan.0, plan.1.compiled_app_root())
-                    .map_err(|why| refusal(source, origin.range.clone(), why))?;
-                origin.account_files = true;
-            }
-            origin.account_gestures = super::swift_hooks::needs_gesture_bridge(&plan.0);
-            origin.account_clipboard = exact_core_plan::clipboard_writer_required(&plan.0);
-            origin.account_images = crate::selection::native(&plan.0, "Image");
-            origin.account_sources = !exact_core_plan::app_sources(&plan.0).is_empty()
-                && plan.1.compiled_app_root().join("app.ts").is_file();
+    if let Some(account) = account {
+        origin.account = Some(account.record);
+        if super::native_views::local::has_calls(&plan.0) {
+            check_files(&plan.0, plan.1.compiled_app_root())
+                .map_err(|why| refusal(source, origin.range.clone(), why))?;
+            origin.account_files = true;
         }
-        if !origin.account_sources {
-            super::app_bytecode::admit_origin(&plan.0, &plan.1)?;
-        }
-        Ok((plan, origin))
-    } else {
-        Err(origin.account_required(source))
+        origin.account_gestures = super::swift_hooks::needs_gesture_bridge(&plan.0);
+        origin.account_clipboard = exact_core_plan::clipboard_writer_required(&plan.0);
+        origin.account_images = crate::selection::native(&plan.0, "Image");
+        origin.account_sources = !exact_core_plan::app_sources(&plan.0).is_empty()
+            && plan.1.compiled_app_root().join("app.ts").is_file();
+    } else if !qualify {
+        return Err(origin.account_required(source));
+    } else if needs_dialog_host(&plan.0) {
+        return Err(refusal(
+            source,
+            origin.range,
+            "The iOS origin qualification archive does not support alerts, dialogs or Back guards. \
+             Remove them from the qualification app.".into(),
+        ));
     }
+    if !origin.account_sources {
+        super::app_bytecode::admit_origin(&plan.0, &plan.1)?;
+    }
+    Ok((plan, origin))
+}
+
+pub(super) fn needs_dialog_host(plan: &Plan) -> bool {
+    crate::selection::alerts(plan)
+        || exact_core_plan::dialog_commands_required(plan)
+        || exact_core_plan::back_guards_required(plan)
 }
 
 impl Origin {

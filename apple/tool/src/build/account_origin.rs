@@ -72,9 +72,11 @@ fn unsupported(plan: &exact_plan::Plan, ios: bool) -> Vec<&'static str> {
     use exact_plan::EventKind;
     let gestures =
         swift_hooks::needs_gesture_bridge(plan) || swift_hooks::plan_uses_gesture_commits(plan);
-    let dialogs = (!ios
-        && (selection::alerts(plan) || exact_core_plan::dialog_commands_required(plan)))
-        || exact_core_plan::back_guards_required(plan);
+    let dialogs = if ios {
+        exact_core_plan::back_guards_required(plan)
+    } else {
+        origin::needs_dialog_host(plan)
+    };
     let hover = plan.handlers.iter().any(|h| h.event == EventKind::Hover);
     [
         (!ios && gestures, "gestures, drag handles or reorder lists"),
