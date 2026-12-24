@@ -541,7 +541,11 @@ pub(crate) fn node_styles(
         };
         let mut declaration = match declaration {
             Ok(css) if id == StyleId::Display => census.frame_sizing.display(site as usize, css),
-            Ok(css) => element_spacing(plan, site as usize, tag, id, css),
+            Ok(css) => {
+                let gutter =
+                    gutter_side(id) && plan.facts.replies.handle_sites.contains(&(site as usize));
+                element_spacing(tag, id, css, gutter)
+            }
             Err(reason) => {
                 let owner =
                     crate::mode::style_binding(plan, &plan.node(exact_plan::NodesId(site)), id)
@@ -602,22 +606,27 @@ impl super::Page {
 pub(crate) const CSS_WIDE_KEYWORDS: [&str; 5] =
     ["inherit", "initial", "unset", "revert", "revert-layer"];
 
-pub(crate) fn element_spacing(
-    plan: &crate::plan::Plan,
-    site: usize,
-    tag: &str,
-    id: StyleId,
-    css: String,
-) -> String {
-    // The browser knows which side needs the gutter and whether the field is editable.
-    if matches!(
+pub(crate) fn gutter_side(id: StyleId) -> bool {
+    matches!(
         id,
         StyleId::PaddingLeft | StyleId::PaddingRight | StyleId::PaddingInlineStart
-    ) && plan.facts.replies.handle_sites.contains(&site)
-    {
+    )
+}
+
+// Only an editable field with a hovering pointer sets the minimum on its leading side.
+pub(crate) fn gutter_parts(name: &str) -> (String, String) {
+    (
+        format!("{name}:max("),
+        format!(",var(--exact-{name},0px));"),
+    )
+}
+
+pub(crate) fn element_spacing(tag: &str, id: StyleId, css: String, gutter: bool) -> String {
+    if gutter {
         if let Some((name, value)) = css.strip_suffix(';').and_then(|s| s.split_once(':')) {
             let value = if value == "unset" { "0px" } else { value };
-            return format!("{name}:max({value},var(--exact-{name},0px));");
+            let (start, end) = gutter_parts(name);
+            return format!("{start}{value}{end}");
         }
     }
     // Clearing a margin restores the list's spacing or the description's indentation.

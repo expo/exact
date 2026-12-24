@@ -130,12 +130,8 @@ impl Replies {
             let area = nodes::textarea(plan, &node);
             let markdown = props::has_prop(plan, i, PropId::Markup);
             result.markdown_editor |= area && markdown;
-            if area && markdown {
-                if let Some(b) = props::binding(plan, i, PropId::Dataset) {
-                    if crate::expr::dataset::block_handles(plan, b.expr)? {
-                        result.handle_sites.insert(i);
-                    }
-                }
+            if area && markdown && crate::expr::dataset::block_handles(plan, i)? {
+                result.handle_sites.insert(i);
             }
             let Some(kinds) = props::direct(plan, i, PropId::Atoms) else {
                 continue;

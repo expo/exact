@@ -154,8 +154,9 @@ if(matchMedia('(any-hover:hover)').matches){
   }
   handle.onpointerdown=e=>{
     if(e.pointerType==='touch')return hide();
-    if(e.button||!e.isPrimary||!menu.hidden||!valid())return;
+    if(e.button||!e.isPrimary)return;
     skipClick=false;
+    if(!menu.hidden||!valid())return;
     drag={id:e.pointerId,x:e.clientX,y:e.clientY};
     handle.setPointerCapture(e.pointerId);
     window.addEventListener('keydown',escape,true);

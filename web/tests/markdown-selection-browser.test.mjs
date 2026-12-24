@@ -386,6 +386,10 @@ test('Markdown block handle moves whole source ranges with one Undo',async()=>{
     await field.evaluate(n=>n.dir='ltr');
     await button.click();
     expect(await selected()).toBe(note);
+    for(const [key,item] of [['ArrowDown',down],['ArrowUp',up],['End',down],['Home',up]]){
+      await page.keyboard.press(key);
+      expect(await item.evaluate(n=>n===document.activeElement),key).toBe(true);
+    }
     await page.keyboard.press('Enter');
     expect(await model()).toBe([note,title,plan].join('\n\n'));
     expect(await page.getByRole('status').textContent()).toBe('Moved above Weekly review');
@@ -421,6 +425,12 @@ test('Markdown block handle moves whole source ranges with one Undo',async()=>{
     expect(await model()).toBe([title,plan,note].join('\n\n'));
     expect(await field.evaluate(n=>n.edits)).toBe(1);
     expect(await selected()).toBe(plan);
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    expect(await up.isVisible()).toBe(true);
+    await button.click();
+    expect(await button.getAttribute('aria-expanded')).toBe('false');
+    await field.focus();
     await page.keyboard.press('ControlOrMeta+z');
     expect(await model()).toBe(source);
     await hover(3);
@@ -502,14 +512,19 @@ test('Markdown block handle moves whole source ranges with one Undo',async()=>{
   }
 },30000);
 
-test('a release page adopts Markdown handles with room for authored padding',async()=>{
+test('a release page adopts Markdown handles with static, responsive and live padding',async()=>{
   const app=mkdtempSync(join(tmpdir(),'exact-gutter-')),out=join(app,'site');
   let browser,server;
   try{
     writeFileSync(join(app,'app.json'),JSON.stringify({name:'Notes',app:{name:'Notes',id:'dev.exact.notes'}}));
     const draft='markup="markdown" bind=body -exact-block-handles=true';
-    writeFileSync(join(app,'app.contract'),`component App:
-  state body = "# Weekly review\\n\\nOnboarding plan"
+    writeFileSync(join(app,'app.contract'),`type VP = { width: number, pointer: string }
+component App:
+  resource vp = exactViewport() as shape VP
+  state body = "# Weekly review\\nOnboarding plan"
+  state inset = 7
+  action widen:
+    inset = 37
   view:
     column:
       textarea aria-label="Draft" ${draft} padding=36
@@ -517,6 +532,10 @@ test('a release page adopts Markdown handles with room for authored padding',asy
       textarea aria-label="Plan" ${draft} padding-inline-start=6
       textarea aria-label="Locked" ${draft} readonly=true
       textarea aria-label="Disabled" ${draft} disabled=true
+      textarea aria-label="Limited" ${draft} padding-left=(vp.width >= 600 ? 16 : 42) maxlength=31
+      textarea aria-label="Pointer" ${draft} padding-inline-start=(vp.pointer == "coarse" ? 48 : 12)
+      textarea aria-label="Live" ${draft} padding-right=(inset + 1)
+      button "Widen" press=widen
       for i in range(48) key=i:
         text i.toString()
 `);
@@ -524,15 +543,27 @@ test('a release page adopts Markdown handles with room for authored padding',asy
     expect(built.exitCode,built.stdout.toString().slice(0,1200)).toBe(0);
     server=site(out);
     browser=await suiteBrowser();
-    const page=await browser.newPage();
+    const page=await browser.newPage({viewport:{width:800,height:640}});
     page.setDefaultTimeout(4000);
     await page.goto(server.url);
     const field=page.getByLabel('Draft');
     await field.getByText('Weekly review',{exact:true}).waitFor();
     const padding=()=>page.getByRole('textbox').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).paddingInlineStart));
-    expect(await padding()).toEqual(['36px','28px','28px','0px','0px']);
+    expect(await padding()).toEqual(['36px','28px','28px','0px','0px','28px','28px','28px']);
+    const limited=page.getByLabel('Limited');
+    await limited.focus();
+    await limited.evaluate(n=>n.setSelectionRange(3,3));
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('ArrowDown');
+    // Swapping the heading and paragraph needs one more newline.
+    expect(await page.getByRole('menuitem',{name:'Move block down'}).isDisabled()).toBe(true);
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({width:540,height:640});
+    expect(await limited.evaluate(n=>getComputedStyle(n).paddingLeft)).toBe('42px');
     await page.evaluate(()=>document.documentElement.dir='rtl');
-    expect(await padding()).toEqual(['36px','40px','28px','0px','0px']);
+    expect(await padding()).toEqual(['36px','40px','28px','0px','0px','28px','28px','28px']);
+    await page.getByRole('button',{name:'Widen'}).click();
+    expect(await page.getByLabel('Live').evaluate(n=>getComputedStyle(n).paddingRight)).toBe('38px');
     await field.focus();
     await field.evaluate(n=>n.setSelectionRange(3,3));
     await page.keyboard.press('Tab');
