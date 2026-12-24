@@ -68,7 +68,7 @@ Use the optional `host.web.head` array for extra tags. Omitting it has the same 
 | `display` | `fullscreen`, `standalone`, `minimal-ui` or `browser` | How an installed web app is framed. `standalone` gives it its own window without browser chrome. |
 | `display_override` | list of display modes | Preferred display modes in order, such as `window-controls-overlay` for content beside the window controls. |
 | `orientation` | Screen Orientation value, such as `portrait` | The default orientation. iPhone and Android lock to it; iPad keeps every orientation, as its multitasking requires. |
-| `lang` | BCP 47 tag | The page's `<html lang>` and the macOS bundle's development region. Exact titles its standard macOS menus in Japanese for `ja` and tags such as `ja-JP`, and in English for other languages. Default: `en`. |
+| `lang` | BCP 47 tag | Sets the page's initial `<html lang>` and the macOS bundle's development region. On the web it defaults to the base `strings` table's language, or `en` without tables. A live page with a `setLocale` picker starts in the base table’s language even when `lang` is set. While another table is active, the page uses its language. The active table determines `dir`, even when `lang` overrides the base tag. On macOS the default is `en`. Exact titles its standard macOS menus in Japanese for `ja` and tags such as `ja-JP`, and in English for other languages. |
 | `icons` | list of `{ src, sizes, type, purpose }` | Put icons under `assets/`. Static web accepts PNG, SVG, ICO and WebP and uses the first icon as the favicon. For an iOS distribution build, supply an Icon Composer project in `host.ios.icon` or a square `maskable` or `any` icon of at least 1024 px. |
 | `background_color` | `#RGB`, `#RRGGBB` or `#RRGGBBAA` | The first frame's background: the web page, the iOS launch screen and the Android launch window. Unset, each platform uses its own. |
 | `theme_color` | color | The web manifest's theme color, which a browser uses for its toolbar and an installed app's title bar. |
@@ -210,7 +210,7 @@ For example, a web app that takes photos and copies text includes these entries 
 }
 ```
 
-On iOS and macOS, import the [`Map` view](../../modules/PACKAGES.md#exactmaps) from `@exact/maps`. Contract accepts the `audioLevel` stream from `@exact/media`. It refuses imports of other standard package streams (`contract-module-stream-unsupported`), other views (`contract-module-view-unsupported`) and operations that require bytes, such as `writePng` (`contract-module-bytes`).
+On iOS and macOS, import the [`Map` view](../../modules/PACKAGES.md#exactmaps) from `@exact/maps`. Contract accepts the `audioLevel` stream from `@exact/media` and, on the web, the [`pushEvents` stream](../../modules/PACKAGES.md#web-push) from `@exact/notifications`. It refuses imports of other standard package streams (`contract-module-stream-unsupported`), other views (`contract-module-view-unsupported`) and operations that require bytes, such as `writePng` (`contract-module-bytes`).
 
 | Capability | Package | Needed by |
 |---|---|---|
@@ -225,7 +225,7 @@ On iOS and macOS, import the [`Map` view](../../modules/PACKAGES.md#exactmaps) f
 | `media.microphone` | `@exact/media` | `startAudioRecording`, `stopAudioRecording` and the latest-value stream `audioLevel`. The schema also lists `pcmTap`, but Contract cannot import that live PCM stream on any beta target (`contract-module-stream-unsupported`). |
 | `net.listen.loopback` | `@exact/local-server` | `bindLoopback`, `closeListener` and the `requests` stream |
 | `notifications.deliver` | `@exact/notifications` | `scheduleLocal` and the `actions` stream |
-| `notifications.push` | `@exact/notifications` | `subscribePush`, `unsubscribePush` and the `silentPush` stream |
+| `notifications.push` | `@exact/notifications` | `subscribePush` and `unsubscribePush` (on the web, set `config["@exact/notifications"]["web.vapidPublicKey"]`), the web `pushEvents` stream and the `silentPush` stream |
 | `photos.library` | `@exact/photos` | `queryLibrary`; picking photos (`pickMedia`) needs no grant |
 | `signin.apple` | `@exact/sign-in` | `signInWithApple` and `getAppleCredentialState` (also needs `config["@exact/sign-in"]["apple.clientId"]`) |
 | `signin.google` | `@exact/sign-in` | `signInWithGoogle` (also needs `config["@exact/sign-in"]["google.serverClientId"]`) |

@@ -112,6 +112,8 @@ pub struct Sites {
     pub mouse_detail: Option<Span>,
     /// First read on each axis of the point in the pressed element.
     pub mouse_offsets: [Option<Span>; 2],
+    /// First button receiving an ordered snapshot of row keys.
+    pub list_action: Option<Span>,
     /// First keyed list selection binding.
     pub list_selection: Option<Span>,
     /// First query of a split decision.
@@ -446,6 +448,7 @@ impl Sites {
             grid_reorder: Default::default(),
             mouse_detail: None,
             mouse_offsets: [None; 2],
+            list_action: None,
             list_selection: None,
             split_read: None,
             share_paths: Default::default(),
