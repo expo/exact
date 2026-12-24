@@ -276,7 +276,8 @@ pub(super) fn split_drafts(
                 (script, false) => Ok(script),
             }
         };
-        let cold = if dynamic_url {
+        // Scrolling changes which rows are mounted even when the list data is constant.
+        let cold = if dynamic_url || document.window_baked {
             None
         } else {
             scalar::script(

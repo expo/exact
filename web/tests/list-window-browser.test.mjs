@@ -365,7 +365,7 @@ registerFirstMeasuredPaint(withPage, seed, engine);
 registerMeasuredCases({ withPage, seed, frames, changeDocument, engine, replyUrl });
 registerMountedControls({ cli, engine });
 registerListImages({ cli, engine });
-registerSplitLists({ cli, root, browser: () => browser });
+registerSplitLists({ cli, root, frames, browser: () => browser });
 async function layoutsDuringCrossing(page, port) {
   const cdp = await page.context().newCDPSession(page);
   const framesAndLayouts = [];

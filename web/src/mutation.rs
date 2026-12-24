@@ -1130,7 +1130,10 @@ pub(crate) fn script(
                     crate::routes::input(plan) && plan.facts.cold_region.is_none()
                 }),
             census.list_windows,
-            (window_baked.then_some(adoption_inputs), census.split_regions),
+            (
+                window_baked.then_some(adoption_inputs),
+                census.split_regions,
+            ),
             viewport_lists,
             kinds.contains(&E::Intersect),
             (

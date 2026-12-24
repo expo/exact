@@ -5,11 +5,12 @@ import { join } from 'node:path';
 import { once, rejectionMessage } from './differential.mjs';
 
 const names = (first, count) => JSON.stringify(Array.from({ length: count }, (_, i) => `${first}${i}`));
-// A site with a route rendered for each request splits its scripts: the first script fills the
-// lists, and another script takes them over when a link opens a route.
-const source = `routes nav:
+// A request route splits the release scripts. Navigation hands the lists to the shared script.
+const routes = `routes nav:
   home "/" render=build
   item "/item/:id" render=request
+`;
+const source = `${routes}
 component App:
   state changed = false
   state open = false
@@ -42,8 +43,20 @@ component App:
               input aria-label=name testId=\`late-\${name}\`
 `;
 
-export function registerSplitLists({ cli, root, browser }) {
-  const visit = async (html, files, path, act) => {
+const fixed = `${routes}
+component App:
+  view:
+    column:
+      link "Other" href="/item/other" testId="other"
+      list virtualized=true height=200 testId="long":
+        for name in ${names('r', 40)} key=name:
+          text name height=40 testId="long-row"
+      if top(nav).name == "item":
+        text top(nav).params.id testId="id"
+`;
+
+export function registerSplitLists({ cli, root, frames, browser }) {
+  const visit = async (files, path, act, html = files) => {
     const page = await browser().newPage({ viewport: { width: 420, height: 800 } }), errors = [];
     page.on('pageerror', error => errors.push(error.message));
     try {
@@ -53,10 +66,8 @@ export function registerSplitLists({ cli, root, browser }) {
         return route.fulfill({ contentType: 'text/html', body: html(pathname === '/' ? 'index.html' : 'routes/1.html') });
       });
       await page.goto('https://window.example' + path);
-      const frames = () => page.evaluate(() => new Promise(done =>
-        requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
       const rows = async list => {
-        await frames();
+        await frames(page);
         return page.getByTestId(list + '-row').allTextContents();
       };
       const scroll = top => page.getByTestId('long').evaluate((list, top) => { list.scrollTop = top; }, top);
@@ -90,6 +101,8 @@ export function registerSplitLists({ cli, root, browser }) {
     await page.getByTestId('other').click();
     await page.getByTestId('id').filter({ hasText: 'other' }).waitFor();
     expect(await rows('shared'), 'the next script adopts the rows of the first').toEqual(['b0']);
+    await page.getByTestId('shared-row').click();
+    expect(await page.getByTestId('got').textContent()).toBe('a0;b0;');
     if (item) {
       expect(await rows('late'), 'the next script adopts a list published empty').toEqual(['c', 'd']);
       expect(await page.getByTestId('late-d').inputValue(), 'an adopted row keeps its text').toBe('typed');
@@ -100,20 +113,32 @@ export function registerSplitLists({ cli, root, browser }) {
     expect(await rows('shared')).toEqual(['b0']);
   };
 
-  for (const mode of ['release', 'development']) test(`${mode} scripts of a split site share each virtualized list`, async () => {
+  const publish = async (contract, mode, check) => {
     const app = mkdtempSync(join(tmpdir(), 'list-window-split-')), out = join(app, 'site');
     try {
       writeFileSync(join(app, 'app.json'), JSON.stringify({ app: { id: 'com.example.lists', name: 'Lists' } }));
-      writeFileSync(join(app, 'app.contract'), source);
+      writeFileSync(join(app, 'app.contract'), contract);
       const built = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json', ...(mode === 'development' ? ['--dev'] : [])], { cwd: root });
       expect(built.exitCode, built.stdout.toString() + built.stderr.toString()).toBe(0);
-      const read = file => readFileSync(join(out, file), 'utf8');
-      await visit(read, read, '/item/first', journey(true));
-      await visit(read, read, '/', journey(false));
+      if (mode === 'release') expect(JSON.parse(built.stdout.toString()).result.regions.continuation).toBeString();
+      await check(file => readFileSync(join(out, file), 'utf8'));
+    } finally { rmSync(app, { recursive: true, force: true }); }
+  };
+
+  test('release scripts of a split site scroll a list with fixed data', () =>
+    publish(fixed, 'release', read => visit(read, '/', async ({ rows, scroll }) => {
+      expect(await rows('long')).not.toContain('r39');
+      await scroll(1e6);
+      expect((await rows('long')).at(-1)).toBe('r39');
+    })), 60000);
+
+  for (const mode of ['release', 'development']) test(`${mode} scripts of a split site share each virtualized list`, () =>
+    publish(source, mode, async read => {
+      await visit(read, '/item/first', journey(true));
+      await visit(read, '/', journey(false));
       if (mode === 'development') return;
       const listening = file => once(read(file), 'hidden=true;windowDropTree(r);', 'hidden=true;');
-      expect(await rejectionMessage(visit(listening, read, '/item/first', journey(true))))
+      expect(await rejectionMessage(visit(read, '/item/first', journey(true), listening)))
         .toMatch('next script: each row is mounted once');
-    } finally { rmSync(app, { recursive: true, force: true }); }
-  }, 60000);
+    }), 60000);
 }
