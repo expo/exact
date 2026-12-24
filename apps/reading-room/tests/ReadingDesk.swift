@@ -63,17 +63,27 @@ import WebKit
       linked.title == "/new" && !linked.isLoading && reports.last == "/new"
     }
     precondition(page.isHidden && !linked.isHidden && page.canGoForward)
-    let isolated = try await linked.evaluateJavaScript("localStorage.getItem('note') === null")
+    let isolated = try await linked.evaluateJavaScript(
+      "localStorage.getItem('note') === null && window.opener === null")
     precondition(isolated as? Bool == true)
-    _ = try await page.evaluateJavaScript("document.title = 'Background'")
-    try await wait("background title") { page.title == "Background" }
-    precondition(reports.last == "/new" && press("1"))
+    let controls = root.subviews.flatMap(\.subviews)
+    let strip = controls.compactMap { $0 as? NSSegmentedControl }.first!
+    let address = controls.compactMap { $0 as? NSTextField }.first { !($0 is NSSearchField) }!
+    func click(_ name: String) {
+      let button = controls.compactMap { $0 as? NSButton }.first { $0.toolTip == name }!
+      precondition(button.isEnabled && button.sendAction(button.action, to: button.target), name)
+    }
+    precondition(address.stringValue == base + "/new")
+    _ = try await page.evaluateJavaScript(
+      "document.querySelector('a').click(); document.title = 'Background'")
+    try await wait("background title") { strip.label(forSegment: 0) == "Background" }
+    precondition(reports.last == "/new" && strip.selectedSegment == 1 && pages().count == 2)
+    _ = try await linked.evaluateJavaScript("document.title = ''")
+    try await wait("untitled article") { strip.label(forSegment: 1) == "127.0.0.1" }
+    precondition(press("1") && strip.selectedSegment == 0 && address.stringValue == base + "/first")
     precondition(!page.isHidden && linked.isHidden && reports.last == "Background")
     precondition(press("=") && page.pageZoom > 1 && linked.pageZoom == 1)
     precondition(press("0") && page.pageZoom == 1)
-    let controls = root.subviews.flatMap(\.subviews)
-    let strip = controls.compactMap { $0 as? NSSegmentedControl }.first!
-    precondition(strip.label(forSegment: 0) == "Background" && strip.selectedSegment == 0)
     precondition(press("f"))
     let search = controls.compactMap { $0 as? NSSearchField }.first!
     precondition(search.currentEditor() != nil)
@@ -82,11 +92,24 @@ import WebKit
     try await wait("toolbar search") { reports.last == "Match found" }
     strip.selectedSegment = 1
     precondition(strip.sendAction(strip.action, to: strip.target))
+    precondition(reports.last == "127.0.0.1", "Untitled tab kept the previous status: \(reports)")
+    _ = try await linked.evaluateJavaScript("location.href = '/stall'")
+    try await wait("loading article") { linked.title == "/stall" && linked.isLoading }
+    click("Stop")
+    try await wait("stop") { !linked.isLoading }
+    click("Reload")
+    try await wait("reload") { linked.isLoading }
     precondition(press("w"))
     precondition(pages().count == 1 && linked.navigationDelegate == nil && linked.uiDelegate == nil)
     precondition(!page.isHidden && page.canGoForward)
+    click("Forward")
+    try await wait("forward") { page.title == "/second" && !page.isLoading }
+    click("Back")
+    try await wait("back") { page.url?.path == "/first" && page.canGoForward && !page.isLoading }
+    try pane.command("capture", args: [:])
     precondition(press("t"))
     try await wait("new article") { pages().count == 2 && pages().last?.title == "/second" }
+    precondition(pages().last?.isHidden == false)
     precondition(press("t") && press("t") && press("t"))
     precondition(pages().count == 4 && reports.last == "Close a tab before opening another article")
     precondition(press("w") && press("w") && press("w") && !page.isHidden)

@@ -79,9 +79,8 @@ private final class Article: LocalReadingDesk_ArticlePane {
   }
 
   private func refresh() {
-    let page = tabs[selected].page
-    pane.bar.update(pages: tabs.map(\.page), selected: selected)
-    if let title = page.title, !title.isEmpty { report(title) }
+    let title = pane.bar.update(pages: tabs.map(\.page), selected: selected)
+    report(title)
   }
 
   private func handle(_ action: ReadingBar.Action) {
@@ -117,11 +116,12 @@ private final class Article: LocalReadingDesk_ArticlePane {
       let event = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
       let args = event["args"] as? [Any]
     else { return }
-    if index != selected {
-      pane.bar.update(pages: tabs.map(\.page), selected: selected)
+    let name = event["exact:event"] as? String
+    guard index == selected else {
+      if name == "onstate" { pane.bar.updateTitle(tabs[index].page, at: index) }
       return
     }
-    switch event["exact:event"] as? String {
+    switch name {
     case "onstate": refresh()
     case "onfailure": report(args.first as? String ?? "Load failed")
     case "onfind": report(args.first as? Bool == true ? "Match found" : "No match")

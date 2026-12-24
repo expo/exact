@@ -65,14 +65,16 @@ final class ReadingBar: NSView {
     address.frame = NSRect(x: 96, y: 10, width: max(0, width - 220), height: 18)
   }
 
-  func update(pages: [WKWebView], selected: Int) {
+  func updateTitle(_ page: WKWebView, at index: Int) {
+    let title = page.title ?? ""
+    let fallback = page.isLoading ? "Loading…" : (page.url?.host ?? "Article")
+    tabs.setLabel(title.isEmpty ? fallback : title, forSegment: index)
+  }
+
+  func update(pages: [WKWebView], selected: Int) -> String {
     let page = pages[selected]
     tabs.segmentCount = pages.count
-    for (i, item) in pages.enumerated() {
-      let title = item.title ?? ""
-      let fallback = item.isLoading ? "Loading…" : (item.url?.host ?? "Article")
-      tabs.setLabel(title.isEmpty ? fallback : title, forSegment: i)
-    }
+    for (i, item) in pages.enumerated() { updateTitle(item, at: i) }
     tabs.selectedSegment = selected
     add.isEnabled = pages.count < Self.limit
     close.isEnabled = pages.count > 1
@@ -85,6 +87,7 @@ final class ReadingBar: NSView {
     reload.image = NSImage(
       systemSymbolName: loading ? "xmark" : "arrow.clockwise",
       accessibilityDescription: reload.toolTip)
+    return tabs.label(forSegment: selected) ?? "Article"
   }
 
   @objc private func selectTab() { send?(.select(tabs.selectedSegment)) }
