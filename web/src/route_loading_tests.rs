@@ -428,11 +428,17 @@ fn every_form_of_an_unsettled_test_is_seen() {
             "      Fold(show=n > 0 && top(nav).name == \"admin\"):\n        text \"ADMIN-VIEW late\"\n".repeat(2) + fold,
         ),
         (
-            "match in a match",
-            "      Flag(show=n > 99)\n      match stack(nav).at(-1):\n        some(e):\n".to_owned()
-                + "          match e.url.split(\"/\").at(1):\n            some(section):\n"
-                + "              Flag(show=section == \"admin\")\n            none:\n              text \"None\"\n"
-                + "        none:\n          text \"None\"\n"
+            "match in a loop over names",
+            "      Flag(show=false)\n      for name in stack(nav).map(e => e.name) key=name:\n".to_owned()
+                + "        match name.split(\"-\").at(0):\n          some(part):\n"
+                + "            Flag(show=n > 0 && part == \"admin\")\n          none:\n            text \"None\"\n"
+                + flag,
+        ),
+        (
+            "loop in a loop over names",
+            "      Flag(show=false)\n      for name in stack(nav).map(e => e.name) key=name:\n".to_owned()
+                + "        for part in name.split(\"-\") key=part:\n"
+                + "          Flag(show=n > 0 && part == \"admin\")\n"
                 + flag,
         ),
         (
