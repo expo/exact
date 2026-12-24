@@ -291,7 +291,9 @@ impl Loader<'_, '_> {
             for part in parts {
                 let block = self.units[part.unit].file.members.take();
                 let block = block.expect("prepare_members checked every block");
+                let name = self.units[part.unit].file.names.name(block.span);
                 let c = &mut self.units[host].file.components[component];
+                self.sources.member_owners.push((name, c.name.clone()));
                 let at = c.members.lines[part.line].at;
                 splice(c, at, block);
             }

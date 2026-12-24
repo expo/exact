@@ -173,17 +173,27 @@ impl Server {
             }
             edits.entry(&s.file).or_default().push(s);
         }
+        // A rejected edit must leave the editor's compiler session untouched.
+        let mut draft = contract::CompileSession::new();
+        draft.set_contract_overlays(self.docs.iter().map(|(path, d)| (path, d.text.clone())));
         let mut changes = BTreeMap::<_, Vec<_>>::new();
         for (path, sites) in edits {
             let mut text = self.text(path)?.to_string();
-            let spans = sites
-                .iter()
-                .map(|s| s.offsets(&text))
-                .collect::<Option<BTreeSet<_>>>()?;
-            for (start, end) in spans.into_iter().rev() {
-                if text.get(start..end)? != def.name {
+            // Keep local aliases when the exported name changes. Decline a
+            // rename at the alias itself, whose declaration has no symbol.
+            let mut spans = BTreeSet::new();
+            for s in sites {
+                let (start, end) = s.offsets(&text)?;
+                if text.get(start..end)? == def.name {
+                    spans.insert((start, end));
+                } else if s.to.is_none()
+                    || hit(s)
+                    || !matches!(def.kind.as_str(), "component" | "shape")
+                {
                     return None;
                 }
+            }
+            for (start, end) in spans.into_iter().rev() {
                 let range = self.range(&text, start, end);
                 changes
                     .entry(self.uri(path)?)
@@ -191,11 +201,10 @@ impl Server {
                     .push(json!({"range":range,"newText":new}));
                 text.replace_range(start..end, new);
             }
-            self.compiler.set_contract_overlay(path, text);
+            draft.set_contract_overlay(path, text);
         }
         // A valid spelling can still capture a reference or collide with another declaration.
-        let after: Symbols =
-            serde_json::from_str(&self.compiler.symbols_json(root, None).ok()?).ok()?;
+        let after: Symbols = serde_json::from_str(&draft.symbols_json(root, None).ok()?).ok()?;
         if after.definitions.get(index)?.name != new
             || after
                 .references

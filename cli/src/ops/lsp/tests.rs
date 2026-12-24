@@ -65,6 +65,24 @@ fn an_unsaved_app_overtakes_a_standalone_check() {
         .is_none());
 }
 
+#[test]
+fn a_refused_rename_preserves_the_compiler_overlays() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().canonicalize().unwrap();
+    let app = cwd.join("app.contract");
+    let text = "component App:\n  state count = 1\n  derive doubled = count * 2\n  view:\n    text `${doubled}`\n";
+    let mut server = Server::default();
+    let msg = message("didOpen", &app, 1, text);
+    server.edit(&msg).unwrap();
+    let mut params = msg["params"].clone();
+    params["position"] = json!({"line":1,"character":9});
+    params["newName"] = json!("doubled");
+    assert!(server
+        .feature("textDocument/rename", &params, &app, &cwd)
+        .is_none());
+    assert_eq!(server.compiler.contract_overlay(&app), Some(text));
+}
+
 #[cfg(unix)]
 #[test]
 fn findings_and_fixes_reach_the_buffer_when_the_directory_has_another_name() {

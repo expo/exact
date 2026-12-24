@@ -207,6 +207,67 @@ fn a_quick_fix_can_be_requested_in_the_same_write_as_the_edit() {
     editor.finish();
 }
 
+#[test]
+fn component_rename_includes_the_import_and_members_header_after_a_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app.contract");
+    let row = dir.path().join("row.contract");
+    let part = dir.path().join("more.contract");
+    let root = "use Row from \"./row.contract\"\ncomponent App:\n  view:\n    Row()\n";
+    let source = "component Row:\n  members \"./more.contract\"\n  view:\n    text label\n";
+    let member = "members Row:\n  state label = \"Hello\"\n";
+    std::fs::write(&row, source).unwrap();
+    std::fs::write(&part, member).unwrap();
+    let mut editor = Editor::start(json!({}), json!([]));
+    editor.edit(&uri(&app), 1, root);
+    assert_eq!(editor.diagnostics(&uri(&app))["diagnostics"], json!([]));
+    let mut rename = |name: &str| {
+        let position = json!({"line":3, "character":5});
+        editor.request(
+            "textDocument/rename",
+            json!({"textDocument":{"uri":uri(&app)}, "position":position,"newName":name}),
+        )
+    };
+    assert_eq!(rename("App"), Value::Null);
+    let edits = rename("Item");
+    assert_eq!(edits["changes"][uri(&app)].as_array().unwrap().len(), 2);
+    let alias = root
+        .replace("Row from", "Row as Card from")
+        .replace("Row()", "Card()");
+    editor.edit(&uri(&app), 2, &alias);
+    assert_eq!(editor.diagnostics(&uri(&app))["diagnostics"], json!([]));
+    let edits = editor.request(
+        "textDocument/rename",
+        json!({"textDocument":{"uri":uri(&app)},"position":{"line":0,"character":5},"newName":"Item"}),
+    );
+    for (file, src) in [(&app, alias.as_str()), (&row, source), (&part, member)] {
+        apply_rename(&edits, file, src, "Row", "Item");
+    }
+    contract::compile_path(&app).unwrap();
+    editor.finish();
+}
+
+fn apply_rename(edits: &Value, file: &Path, src: &str, old: &str, new: &str) {
+    let changes = edits["changes"][uri(file)]
+        .as_array()
+        .unwrap_or_else(|| panic!("{} missing from {edits}", file.display()));
+    let mut text = src.to_owned();
+    let mut spans = Vec::new();
+    for change in changes {
+        spans.push((
+            byte_offset(src, &change["range"]["start"]),
+            byte_offset(src, &change["range"]["end"]),
+            change["newText"].as_str().unwrap(),
+        ));
+    }
+    spans.sort();
+    for (start, end, new) in spans.into_iter().rev() {
+        text.replace_range(start..end, new);
+    }
+    assert_eq!(text, src.replace(old, new));
+    std::fs::write(file, text).unwrap();
+}
+
 fn byte_offset(src: &str, pos: &Value) -> usize {
     src.split_inclusive('\n')
         .take(pos["line"].as_u64().unwrap() as usize)
@@ -336,22 +397,7 @@ fn symbols_survive_a_broken_member_and_rename_edits_compile() {
     rename["newName"] = json!("doubled");
     assert_eq!(editor.request("textDocument/rename", rename), Value::Null);
     for (file, src) in [(&app, root), (&member, part)] {
-        let changes = edits["changes"][uri(file)].as_array().unwrap();
-        let mut text = src.to_owned();
-        let mut spans = Vec::new();
-        for change in changes {
-            spans.push((
-                byte_offset(src, &change["range"]["start"]),
-                byte_offset(src, &change["range"]["end"]),
-                change["newText"].as_str().unwrap(),
-            ));
-        }
-        spans.sort();
-        for (start, end, new) in spans.into_iter().rev() {
-            text.replace_range(start..end, new);
-        }
-        assert_eq!(text, src.replace("count", "amount"));
-        std::fs::write(file, text).unwrap();
+        apply_rename(&edits, file, src, "count", "amount");
     }
     contract::compile_path(&app).unwrap();
     std::fs::write(&app, root).unwrap();
