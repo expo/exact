@@ -163,12 +163,24 @@ pub fn emit_apple_with_sites(
         .map(|(src, _, mask)| (src, mask))
 }
 
+pub const ANDROID_STYLES: super::Links = {
+    use super::{dynamic, style, Links, StyleUnit};
+    const BASE: Links = dynamic(StyleColumn::Web);
+    Links {
+        styles: Some(&StyleUnit {
+            parse: style::android,
+            ..*BASE.styles.unwrap()
+        }),
+        ..BASE
+    }
+};
+
 pub(super) fn product_styles(
     terminal_surface: bool,
     literal_colours: bool,
     host: AdmissionHost,
 ) -> super::Links {
-    use super::{column_links, terminal, ANDROID_STYLES, APPKIT_LITERAL_COLOURS, BOUND_ROWS};
+    use super::{column_links, terminal, APPKIT_LITERAL_COLOURS, BOUND_ROWS};
     match (terminal_surface, literal_colours, host) {
         (true, _, _) => terminal(),
         // Computed choices use the parser directly. Give it the same column as the Android session.
@@ -296,7 +308,7 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
     ));
     let mut bodies = BTreeSet::new();
     if session {
-        p.each_code(&mut |row| {
+        p.each_step_body(&mut |row| {
             if row.len > 0 {
                 bodies.insert(p.code_at(row));
             }
@@ -398,6 +410,26 @@ fn capped_bodies(
     }
     out.push_str("                _ => None,\n            });\n        }\n");
     Ok(())
+}
+
+pub(super) fn decoder_link(p: &Plan, property_mask: u32) -> String {
+    let failures = !p.mutation_failures.is_empty();
+    let mut decoder = if !p.has_timer_delays() {
+        let name = if failures { "with_failures" } else { "new" };
+        format!("{name}({property_mask}, PAGED_CODE)")
+    } else {
+        format!("with_timer_delays({property_mask}, PAGED_CODE, {failures})")
+    };
+    if !p.declared_defaults().is_empty() {
+        decoder.push_str(exact_plan::code_links::FIELD_DEFAULTS);
+    }
+    if p.populated_tables_mask() & exact_plan::table_id::FUNCTION_MASK != 0 {
+        decoder.push_str(exact_plan::code_links::FUNCTIONS);
+    }
+    if !p.refusals.is_empty() {
+        decoder.push_str(".with_refusals()");
+    }
+    decoder
 }
 
 pub(super) fn clipboard_admission_link(plan: &Plan) -> &'static str {
@@ -567,6 +599,20 @@ pub(super) fn emit_for(
     let mut sites = ProductGaps::default();
     link_product::<true>(p, term, images, tier2, target, colours, dev, &mut sites)
         .map(|(src, data, _)| (src, data))
+}
+
+pub(super) fn uses_open_srgb(
+    host: AdmissionHost,
+    id: StyleId,
+    field: Option<exact_core_plan::paint::PaintField>,
+) -> bool {
+    use exact_core_plan::paint::PaintField as F;
+    id == StyleId::TextColor
+        || matches!(
+            field,
+            Some(F::Background | F::PressBackgroundColor | F::CaretColor | F::Border(_))
+        )
+        || host == AdmissionHost::AndroidCanvas && matches!(field, Some(F::Fill | F::Stroke))
 }
 
 pub(super) fn supports_open_paint(
@@ -1061,7 +1107,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         OpenTransition,
         OpenAnimation,
         BorderPattern,
-        CaretRole,
+        InitialColour,
         Range,
         PullToRefresh,
         FrameNavigation,
@@ -1110,7 +1156,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         let site = AdmissionSite::Binding(id);
         if b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation) {
             if super::literal_value(p, &b).is_none()
-                && product_forms(p, &b, super::ANDROID_STYLES).is_none()
+                && product_forms(p, &b, ANDROID_STYLES).is_none()
             {
                 record(Gap::OpenAnimation, site);
             }
@@ -1135,9 +1181,8 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
         } else if border_pattern(b) {
             record(Gap::BorderPattern, site);
-        } else if b.is_style(StyleId::CaretColor) && super::style::caret_follows_host(p, &b, index)
-        {
-            record(Gap::CaretRole, site);
+        } else if super::style::invalid_initial_colour(p, &b) {
+            record(Gap::InitialColour, site);
         }
     }
     gaps.into_iter().map(|(gap, sites)| {
@@ -1165,10 +1210,10 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "Android draws dashed and dotted borders as solid lines.".into(),
                 "Use `solid` for the border style or `none` to hide the border.".into(),
             ),
-            Gap::CaretRole => (
-                "host.android.caret-role".into(),
-                "Android cannot follow a system colour in `caret-color`.".into(),
-                "Use a fixed colour, such as `light-dark(#0b57d0, #a8c7fa)`, or omit `caret-color` to keep the device's cursor.".into(),
+            Gap::InitialColour => (
+                "host.android.initial-colour".into(),
+                "Android cannot read this record field as a colour.".into(),
+                "Initialize the field with a colour such as `#123456` or `AccentColor`.".into(),
             ),
             Gap::Range => (
                 "input.range".into(),
