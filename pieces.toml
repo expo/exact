@@ -1807,6 +1807,7 @@ grow = [
   [164, "An app with a self-contained Swift library can reuse its simulator executable after a Contract edit, relink when the library changes and report errors at the original source paths."],
   [39, "Scroll a form so what follows the focused field shows above the UIKit keyboard (LLP 1172.015 E10)."],
   [184, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
+  [7, "An iOS app builds with an SDK before 27.1: the reader of the vertical bar has a file of its own that joins only newer builds of apps that use it."],
 ]
 
 [[piece]]
