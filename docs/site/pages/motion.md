@@ -142,7 +142,7 @@ component App:
 - A name that nothing declares passes the check, and the animation never moves.
 - Keyframes on a timeline can change `opacity`, `translate`, `scale`, `rotate`, colours and `box-shadow`, but not a size (`lower-timeline-row`). That is why the bar slides into view rather than growing wider.
 - An `infinite` animation cannot follow a timeline (`lower-timeline-endless`).
-- The browser does not stop the motion for a person who asks for less. Turn it off as `Progress` does. With Reduce Motion on, iOS skips to the end of the animation.
+- The browser does not stop the motion for a person who asks for less. Turn it off as `Progress` does. With Reduce Motion on, iOS finishes the animation at once: the element keeps the last keyframe with `forwards` or `both`, and its own style otherwise.
 
 On the other hosts, store the offset from a [`scroll` event](interactions.md#scrolling) in state and style from it, or keep a header in view with `position="sticky"`. Both work on every host. The web needs a choice between fixed values there, such as `opacity=(stuck ? 1 : 0)`.
 
@@ -406,7 +406,8 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `lower-gesture-spec` | All | A `gesture` string does not parse. |
 | `lower-gesture-handler` | All | A gesture handler has no matching clause, such as `swiperight` on `swipe(left)`, or `pan=` sits beside `detents(...)`. |
 | `web.static-required` | Web | An `:active` scale, or `animation-timeline` with a custom clock. |
-| `style.animation_timeline` | iOS, macOS, Android, Linux | `animation-timeline` with any value. |
+| `style.animation_timeline` | macOS, Android, Linux | `animation-timeline` with any value. |
+| `value.style.animation_timeline` | iOS | `animation-timeline` with `scroll()` or `view()`. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
 | `value.style.layout_transition` | Android | A layout transition on an element with children. |
 | `host.android.animation` | Android | An animation needs a literal or a choice between complete literal strings. |
