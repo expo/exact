@@ -612,6 +612,36 @@ assert.deepEqual(walk(root),expected);
 }
 
 #[test]
+fn literal_arguments_do_not_capture_route_frames() {
+    let source = r#"routes nav:
+  tab home "/"
+  tab away "/away"
+  notfound
+component App:
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button `${n}` press=add
+      column:
+        Badge(label="items indices", count=n)
+        Badge(label="Second", count=n)
+      for name, i in ["one", "two"] key=name:
+        text `${name} ${i}`
+component Badge(label: string, count: number):
+  view:
+    text `${label} ${count}`
+"#;
+    let js = extract_scripts(&crate::expr_tests::build(source).unwrap());
+    let row = js
+        .split("function ")
+        .find(|f| f.contains("items indices"))
+        .unwrap();
+    assert!(row.contains("(_,k){") && !row.contains("env.at("), "{row}");
+}
+
+#[test]
 fn a_loop_in_a_slot_keeps_the_callers_row_key() {
     let source = r#"component App:
   state names = ["A", "B"]

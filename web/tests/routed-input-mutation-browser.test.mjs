@@ -764,6 +764,40 @@ component App:
   });
 }, 30000);
 
+test('a split route reads the fields kept for each folded derive', async () => {
+  const source = `type Pair = { a: string, b: string }
+type Book = { pair: Pair, content: string }
+routes nav:
+  home "/" render=build
+  other "/other" render=build
+  notfound render=build
+component App:
+  state n = 0
+  derive book = Book(pair=Pair(a="First", b="Second"), content="${'x'.repeat(1250)}")
+  derive d0 = book.pair
+  derive d1 = d0
+  action add:
+    n = n + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      button \`\${d0.a} \${n}\` press=add
+      if top(nav).name == "home":
+        link d0.a href=path("other")
+      elif top(nav).name == "other":
+        text \`\${d1.b} \${n}\` testId="other"
+`;
+  await exerciseSource(source, [[]], async (page, {click, show}) => {
+    await page.goto('https://app.test/');
+    await page.getByRole('link', {name: 'First'}).click();
+    await page.getByTestId('other').waitFor();
+    await click('First 0');
+    await show('First 1');
+    expect(await page.getByTestId('other').innerText()).toBe('Second 1');
+  });
+}, 30000);
+
 test('a split route refuses non-finite arithmetic in a failure handler', async () => {
   // The second handler marks the end of the first attempt and makes the retry finite.
   const source = `routes nav:

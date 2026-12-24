@@ -157,8 +157,12 @@ impl ViewFunctions {
         let mut used: Vec<_> = env.iter().filter(|n| body.contains(*n)).cloned().collect();
         if !used.is_empty() && scope.uses_route_frames(plan) {
             let names: Vec<_> = used.iter().map(String::as_str).collect();
-            used = crate::chunk_api::missing_session_helpers(&format!("()=>{{{body}}}"), &names)
-                .unwrap_or(used);
+            // Parse plain JavaScript. Keep the marks in the body we intern for literal sharing.
+            let mut js = format!("()=>{{{body}}}");
+            if self.literals {
+                js.retain(|c| c != '\0');
+            }
+            used = crate::chunk_api::missing_session_helpers(&js, &names).unwrap_or(used);
         }
         let locals = env
             .iter()

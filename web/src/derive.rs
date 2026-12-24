@@ -281,7 +281,9 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     // ownership boundary or an operation with a check of its own.
     if !plan.facts.development && !plan.facts.test_hooks {
         for _ in 0..plan.derives.len() {
-            if !settled_root(plan, id as usize) {
+            // Folded records keep different fields for each derive on this route.
+            if plan.facts.tx_constant_derives.contains_key(&id) || !settled_root(plan, id as usize)
+            {
                 break;
             }
             let d = &plan.derives[id as usize];
