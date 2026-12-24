@@ -364,14 +364,15 @@ fn opening_at_the_end_requires_a_placement_consumer() {
     }
 }
 
-/// A short drag whose live reports the host suppressed breaks the pin: its
-/// epoch notice marks the settled report as the reader's.
+/// The last movement can be the first to leave a quiet interval.
 #[test]
 fn a_short_drag_without_live_reports_breaks_the_pin() {
     let mut lab = Lab::long("scrollFollowEnd=true");
     lab.drag_to(7800., 7800.);
     lab.notice(1, 7800.);
+    lab.engine.set_scroll_interactive(!cfg!(exact_host_appkit));
     lab.scroll(7780., 7800.);
+    lab.engine.set_scroll_interactive(false);
     lab.notice(1, 7780.);
     lab.press("add");
     assert_eq!(
@@ -622,7 +623,7 @@ fn a_reversal_counts_from_the_edit_even_when_publication_is_late() {
 }
 
 #[test]
-fn an_adjusted_report_leaves_the_edit_window_only_beyond_a_viewport() {
+fn only_an_untranslated_host_leaves_the_edit_window_beyond_a_viewport() {
     let narrow = source("", 200).replace("height=200 ", "height=100 ");
     for step in [90., 100., 110., -90., -100., -110.] {
         let mut lab = Lab::from_source(&narrow, Some(0.));
@@ -636,12 +637,13 @@ fn an_adjusted_report_leaves_the_edit_window_only_beyond_a_viewport() {
         lab.notice(1, 300. + step);
         assert_eq!(
             lab.row(),
-            (step.abs() <= 100.).then_some(row),
+            (!cfg!(exact_host_appkit) || step.abs() <= 100.).then_some(row),
             "step {step}"
         );
     }
 }
 
+#[cfg(exact_host_appkit)]
 #[test]
 fn a_deferred_displacement_lapses_when_the_reader_leaves_its_window() {
     let mut lab = Lab::long("scrollFollowEnd=true");
@@ -686,9 +688,33 @@ fn a_rest_notice_before_the_settled_report_still_breaks_the_pin() {
     lab.drag_to(7800., 7800.);
     lab.notice(1, 7800.);
     lab.notice(1, 7800.);
+    lab.engine.set_scroll_interactive(!cfg!(exact_host_appkit));
     lab.scroll(7780., 7800.);
+    lab.engine.set_scroll_interactive(false);
     lab.press("add");
     assert_eq!(lab.row(), None, "an append after the drag placed the end");
+}
+
+#[cfg(not(exact_host_appkit))]
+#[test]
+fn the_visible_majority_outvotes_a_single_reordered_row() {
+    for (keys, shift) in [
+        ("i == 10 ? 110 : i == 110 ? 10 : i", 0.),
+        ("i == 10 ? 110 : i > 10 && i <= 110 ? i - 1 : i", 40.),
+        ("i >= 10 && i < 15 ? 24 - i : i", 160.),
+        ("i >= 10 && i < 15 ? 200 + i : i", 0.),
+    ] {
+        let app = source("", 200)
+            .replace("before = before + 2", "before = 1")
+            .replace(
+                "range(before + count) key=i - before",
+                &format!("range(count) key=(before == 0 ? i : ({keys}))"),
+            );
+        let mut lab = Lab::from_source(&app, Some(0.5));
+        lab.drag_to(400., 7800.);
+        lab.press("prepend");
+        assert_eq!(lab.row().map_or(0., |row| row.total), shift, "{keys}");
+    }
 }
 
 /// A reader who drags from an end the host applied without an echo leaves it.
@@ -975,6 +1001,7 @@ fn a_pending_correction_cannot_hide_departure_in_a_quiet_interval() {
     );
 }
 
+#[cfg(exact_host_appkit)]
 #[test]
 fn retiring_a_large_prepend_keeps_the_normal_swipe_reserve() {
     let mut lab = Lab::long("");
@@ -1016,6 +1043,7 @@ fn a_live_reader_at_the_end_stays_covered_while_waiting_for_a_new_page() {
     assert!(!lab.mounted("item-195"));
 }
 
+#[cfg(exact_host_appkit)]
 #[test]
 fn departure_after_a_quiet_return_keeps_the_reader_in_place() {
     let mut lab = Lab::long("");
@@ -1087,10 +1115,22 @@ fn a_measured_host_band_does_not_skip_measurement_of_a_short_landing() {
     lab.scroll(1000., 7800.);
     lab.press("page");
     let row = lab.row().unwrap();
-    assert_eq!(row.total, 600.);
     assert!(lab.mounted("item-10"), "physical clip");
-    assert!(lab.mounted("item-25"), "preserved reading row");
-    assert!(lab.mounted("item-439"), "bottom of the landing");
+    if cfg!(exact_host_appkit) {
+        assert_eq!(row.total, 600.);
+        assert!(lab.mounted("item-25"), "preserved reading row");
+        assert!(lab.mounted("item-439"), "bottom of the landing");
+    } else {
+        // Four of the five visible rows follow the insertion. Row 26
+        // stays 40 points below the clip even while some estimates remain.
+        let key = lab.find("item-26");
+        let wrapper = lab.snapshot.parent(key).unwrap();
+        assert_eq!(
+            lab.snapshot.item(wrapper).unwrap().node.y,
+            1040. + row.total
+        );
+        assert!(lab.mounted("item-30"), "bottom of the landing");
+    }
 }
 
 #[test]
@@ -1170,6 +1210,7 @@ fn a_short_step_before_publication_preserves_the_anchor() {
     assert!(lab.mounted("item-88"));
 }
 
+#[cfg(exact_host_appkit)]
 #[test]
 fn a_departure_before_publication_retires_the_anchor() {
     let mut lab = Lab::long("");
@@ -1363,4 +1404,35 @@ fn uikit_keeps_the_cached_interval_until_rows_can_change() {
     lab.scroll(890., 15600.);
     assert_eq!(lab.snapshot.header.revision, rev);
     assert!(hi >= 990., "cached limit {hi}");
+}
+
+#[cfg(all(target_os = "macos", not(any(exact_host_appkit, exact_android_canvas))))]
+mod shown;
+
+#[cfg(all(target_os = "macos", not(any(exact_host_appkit, exact_android_canvas))))]
+#[test]
+fn shown_rows_on_uikit() {
+    use std::process::Command;
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("main.swift");
+    let harness = include_str!("../../../apple/tool/tests/list/Placement.swift");
+    let hooks = include_str!("../../../apple/tool/src/build/list_placement.rs")
+        .lines()
+        .filter(|line| line.starts_with("@MainActor") && line.contains("Hook("))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let progress = include_str!("../../../apple/list-placement/AppliedPlacement.swift");
+    let host = include_str!("../../../apple/list-placement/ListPlacement.swift")
+        .replace("import UIKit", "");
+    let replay = include_str!("../../../apple/tool/tests/list/Shown.swift");
+    std::fs::write(
+        &script,
+        format!("{harness}\n{hooks}\n{progress}\n{host}\n{replay}"),
+    )
+    .unwrap();
+    shown::exercise(
+        Command::new("xcrun")
+            .args(["swift", "-swift-version", "6"])
+            .arg(script),
+    );
 }

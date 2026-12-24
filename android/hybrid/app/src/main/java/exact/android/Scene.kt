@@ -620,6 +620,9 @@ class SceneState : ProgressOwner() {
                 node.y = buf.float
                 node.width = buf.float
                 node.height = buf.float
+                if (LIST_PLACEMENT && !isNew && oldGen == nextGeneration && (oldY != node.y || oldH != node.height)) {
+                    placements.remember(node, oldY, oldH)
+                }
                 node.scrollFlags = buf.get()
                 val geometry = node.scrollFlags.toInt()
                 node.inert = geometry and 1 != 0

@@ -385,6 +385,11 @@ impl SizeIndex {
         Some(&self.members.get(index)?.key)
     }
 
+    /// Retain a displayed identity while an edit replaces the membership.
+    pub fn held_key(&self, index: usize) -> Option<Rc<str>> {
+        Some(self.members.get(index)?.key.clone())
+    }
+
     /// The current logical position of a surviving key.
     pub fn position(&self, key: &str) -> Option<usize> {
         #[cfg(test)]

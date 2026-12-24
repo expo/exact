@@ -824,8 +824,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let anchor = index.capture_anchor(
                 offset - previous_leading,
                 old.port.map_or(height, |s| s.0),
-                old.options.follow_end,
+                old.follow_anchor(),
             )?;
+            if !report && old.remeasure && !anchor.follows_end {
+                next.remember_rows(&index, offset - previous_leading);
+            }
             index.set_padding(leading, trailing);
             // Two invalidations. At another width the mounted rows were laid out for the
             // old one, and their heights are discarded with the rest. At another body
@@ -856,7 +859,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if !anchor.follows_end && offset <= previous_leading {
                 next.offset = (offset.max(0.0) - leading).min(index.max_offset(height));
             } else {
-                let restored = index.restore_anchor(&anchor, height, Some)?;
+                let restored =
+                    next.restore_edit(&index, offset - previous_leading, height, &anchor, Some)?;
                 if matches!(target, WindowTarget::NativeEnd { .. }) {
                     // Use the restored row to select the next window. Sending its
                     // displacement to AppKit would override the end on release.

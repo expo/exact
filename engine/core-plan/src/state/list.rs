@@ -810,7 +810,7 @@ impl List {
         let mut index = geometry.borrow_mut();
         let mut anchor = self
             .port
-            .map(|(port, ..)| index.capture_anchor(self.offset, port, self.options.follow_end))
+            .map(|(port, ..)| index.capture_anchor(self.offset, port, self.follow_anchor()))
             .transpose()
             .map_err(corrupt)?;
         let old_len = self.len();
@@ -829,6 +829,9 @@ impl List {
                     || (old_start == removed
                         && removed <= self.prefix.len() - self.staged_pop_front));
             if grows || trims {
+                if trims || body_changed {
+                    self.remember_rows(&index, self.offset);
+                }
                 if let Some(anchor) = &mut anchor {
                     index.retarget_anchor(anchor, |old| {
                         (count > 0).then(|| old.clamp(old_start, old_start + count - 1))
@@ -880,11 +883,8 @@ impl List {
                 }
                 if let (Some(anchor), Some((port, ..))) = (anchor, self.port) {
                     let resolve = |i: usize| (count > 0).then(|| new_start + (i - old_start));
-                    self.apply_anchor(
-                        index
-                            .restore_anchor(&anchor, port, resolve)
-                            .map_err(corrupt)?,
-                    );
+                    let restored = self.restore_edit(&index, self.offset, port, &anchor, resolve);
+                    self.apply_anchor(restored.map_err(corrupt)?);
                 }
                 return Ok((ran, visits));
             }
@@ -895,6 +895,9 @@ impl List {
             && found.runs.is_none()
             && (found.keyed.iter()).all(|(i, row)| row.identity == self.row(*i).identity);
         if stands {
+            if body_changed || !found.keyed.is_empty() {
+                self.remember_rows(&index, self.offset);
+            }
             if found.len == 0 {
                 self.start_armed = true;
                 self.edge_armed = true;
@@ -911,7 +914,8 @@ impl List {
                 }
             }
             if let (Some(anchor), Some((port, ..))) = (anchor, self.port) {
-                self.apply_anchor(index.restore_anchor(&anchor, port, Some).map_err(corrupt)?);
+                let restored = self.restore_edit(&index, self.offset, port, &anchor, Some);
+                self.apply_anchor(restored.map_err(corrupt)?);
             }
             let ran = found.keyed.len() as u64;
             self.fresh = found.keyed;
@@ -941,6 +945,7 @@ impl List {
             visits += kept.len() as u64;
             items.extend(kept.map(|i| self.row(i).clone()));
         }
+        self.remember_rows(&index, self.offset);
         let summary = index
             .replace_key_strs(items.iter().map(|r| r.identity.as_str()), anchor.as_mut())
             .map_err(corrupt)?;
@@ -976,8 +981,9 @@ impl List {
             if moved {
                 self.offset = self.offset.clamp(-index.leading(), index.max_offset(port));
             } else {
-                let restored = index
-                    .restore_anchor(&anchor, port, |old| index.position(&self.row(old).identity))
+                let restore = |old| index.position(&self.row(old).identity);
+                let restored = self
+                    .restore_edit(&index, self.offset, port, &anchor, restore)
                     .map_err(corrupt)?;
                 self.apply_anchor(restored);
             }

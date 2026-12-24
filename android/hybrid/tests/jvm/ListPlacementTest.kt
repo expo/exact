@@ -1,5 +1,6 @@
 package exact.android
 
+import android.view.MotionEvent
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -13,6 +14,7 @@ object ListPlacementTest {
         var generation = 3
         var extent = 800f
         var viewport = 200f
+        var wrappers = emptyList<List<String>>()
 
         init {
             scene.placements.attach({ report ->
@@ -27,19 +29,26 @@ object ListPlacementTest {
             top: Float? = null, quietHi: Float = Float.POSITIVE_INFINITY, placed: Boolean = mounted,
             revision: Long = scene.revision + 1, beforeCommit: () -> Unit = {},
         ) {
-            val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
+            val buf = ByteBuffer.allocate(256 + 64 * wrappers.size).order(ByteOrder.LITTLE_ENDIAN)
             buf.putLong(revision).putInt(1).put((if (requestsOnly) 0 else 1).toByte())
             if (mounted) buf.putInt(1).putInt(7) else buf.putInt(0)
             buf.putInt(0)
             if (renewed) buf.putInt(1).putInt(7) else buf.putInt(0)
             if (mounted && !requestsOnly) {
-                buf.putInt(1).putInt(7).put((MASK_GEOM or MASK_SCROLL).toByte())
+                buf.putInt(1 + wrappers.size).putInt(7).put((MASK_GEOM or MASK_SCROLL or MASK_CHILDREN).toByte())
                 buf.putInt(generation).put(KIND_SCROLL.toByte()).put(0.toByte())
                 buf.putInt(FLAG_SCROLLS).putInt(0)
                 buf.putFloat(0f).putFloat(0f).putFloat(320f).putFloat(viewport).put(if (top == null) 0.toByte() else 8.toByte())
                 if (top != null) buf.putFloat(top)
                 buf.putFloat(320f).putFloat(extent)
                 buf.putFloat(Float.NEGATIVE_INFINITY).putFloat(quietHi)
+                buf.putInt(wrappers.size)
+                for (w in wrappers) buf.putInt(w[0].toInt())
+                for ((id, gen, y, height) in wrappers) {
+                    buf.putInt(id.toInt()).put(MASK_GEOM.toByte()).putInt(gen.toInt())
+                    buf.put(KIND_BOX.toByte()).put(0).putInt(0).putInt(7)
+                    buf.putFloat(0f).putFloat(y.toFloat()).putFloat(320f).putFloat(height.toFloat()).put(0)
+                }
             } else {
                 buf.putInt(0)
             }
@@ -61,6 +70,74 @@ object ListPlacementTest {
         fun begin(token: Any) = scene.placements.begin(scene, 7, token)
         fun rest(token: Any) = scene.placements.rest(scene, 7, token)
         fun answers() = reports.filter { it.sequence != null && it.sequence != 0 }
+    }
+
+    // The Java fixture supplies Android's framework boundary and sends MotionEvents.
+    @JvmStatic
+    fun replay(canvas: (SceneState) -> (Int, Float, Float) -> Unit) {
+        var t = Trace(false)
+        var touch = canvas(t.scene)
+        var finger = 0f
+        var live: ListReport? = null
+        var rest: ListReport? = null
+        for (line in System.`in`.bufferedReader().lineSequence()) {
+            val w = line.substringBefore(" |").split(' ')
+            val rows = line.substringAfter("| ", "").split(' ').filter { it.isNotEmpty() }.chunked(4)
+            if (w[0] == "open") {
+                t = Trace(false)
+                t.viewport = w[1].toFloat()
+                t.extent = w[2].toFloat()
+                t.wrappers = rows
+                t.publish(top = w[3].toFloat())
+                touch = canvas(t.scene)
+                t.reports.clear()
+                println("scroll ${t.node.scrollY} ${t.node.maxScrollY} 1 0")
+                live = null
+                rest = null
+            }
+            with(t) {
+                when (w[0]) {
+                    "scene" -> {
+                        wrappers = rows
+                        viewport = w[1].toFloat()
+                        extent = w[2].toFloat()
+                        if (w.size == 3) publish()
+                        else publish(w[3].toInt(), w[6].toInt(), w[7].toFloat(), w[5].toInt())
+                    }
+                    "begin" -> {
+                        finger = 84f
+                        touch(MotionEvent.ACTION_DOWN, 80f, 100f)
+                        // Cross the radial slop while vertical travel is still exactly 16 px.
+                        touch(MotionEvent.ACTION_MOVE, 84f, finger)
+                    }
+                    "move" -> {
+                        finger -= w[1].toFloat()
+                        touch(MotionEvent.ACTION_MOVE, 84f, finger)
+                    }
+                    "flush" -> {
+                        live?.let { scene.placements.delivered(scene, it) }
+                        scene.placements.move(scene, node, true)
+                    }
+                    "range" -> println("scroll ${node.scrollY} ${node.maxScrollY} 0 0")
+                    "lift" -> touch(MotionEvent.ACTION_UP, 84f, finger)
+                    "empty" -> rest?.let {
+                        rest = null
+                        scene.placements.delivered(scene, it)
+                    }
+                }
+                for (r in reports) {
+                    if (r.live) live = r
+                    if (r.resting) rest = r
+                    if (r.sequence != null) {
+                        println("ack ${r.sequence} ${r.epoch} ${r.run} ${r.applied} ${r.offset} ${if (r.cancelled) 1 else 0}")
+                    } else {
+                        println("scroll ${r.offset} ${r.maximum} ${if (r.live) 1 else 0} ${if (r.completed) 1 else 0}")
+                    }
+                }
+                reports.clear()
+                println("frame ${node.scrollY} ${scene.shownScrollY(node)}")
+            }
+        }
     }
 
     @JvmStatic
