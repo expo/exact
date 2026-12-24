@@ -1702,6 +1702,7 @@ grow = [
   [26, "Hold a bare macOS field's text still while it is edited. A field with `outline: none` and no bezel moved its text by 3 points while it was edited."],
   [297, "An iOS app's audio player reports its position and its stops to the app, moves to a time the app gives, and stays silent after the system has stopped it."],
   [1, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
+  [181, "An anchored popover can open beside a word and keep its full width when the available space changes."],
 ]
 
 [[piece]]
@@ -2643,6 +2644,7 @@ grow = [
   [13, "An Apple alert can assign Return to one action independently of its title, order and style and stay open when a pending edit disables that action."],
   [1, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
   [105, "An iOS app's audio player reports its position and its stops to the app, moves to a time the app gives, and stays silent after the system has stopped it."],
+  [30, "An anchored popover can open beside a word and keep its full width when the available space changes."],
 ]
 
 [[piece]]
@@ -5338,6 +5340,7 @@ grow = [
   [183, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
   [140, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
   [1, "Keyed iOS stacks can return to the selected Back menu visit with its scroll position intact while respecting shared Back controls and leaving the UIKit handler out of Mac apps."],
+  [40, "An anchored popover can open beside a word and keep its full width when the available space changes."],
 ]
 
 [[piece]]
