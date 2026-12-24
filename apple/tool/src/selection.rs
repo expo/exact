@@ -975,22 +975,11 @@ pub fn dialog_sheet(plan: &Plan) -> bool {
 }
 
 pub fn prompt_fields(plan: &Plan) -> bool {
-    alert_contains(plan, |node| node.node_type == NodeType::TextInput as u8)
-}
-
-pub fn alert_checkboxes(plan: &Plan) -> bool {
-    alert_contains(plan, |node| {
-        node.node_type == NodeType::Control as u8
-            && control_kind(plan, node) == Some(ControlKind::Checkbox)
-    })
-}
-
-fn alert_contains(plan: &Plan, matches: impl Fn(&NodesRow) -> bool) -> bool {
     let mut cache = ComponentCache::default();
     let mounts = Mounts::new(plan, &mut cache);
 
     plan.nodes.iter().enumerate().any(|(index, field)| {
-        matches(&field)
+        field.node_type == NodeType::TextInput as u8
             && std::iter::once(NodesId(index as u32))
                 .chain(mounts.ancestors(&field))
                 .any(|id| {

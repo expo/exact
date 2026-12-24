@@ -65,12 +65,33 @@ extension ExactMacAppDelegate {
     _ = open("Lessons")
     click("Cancel")
 
-    let pending = open("Lessons", button: "commit", fieldID: "pending")
+    let checkEditor = open("Lessons")
+    func replace(_ value: String) {
+      checkEditor.selectAll(nil)
+      checkEditor.insertText(value, replacementRange: checkEditor.selectedRange())
+      until("draft \(value)") { host.snapshot?.text(find("draft")!) == value }
+    }
+    let remember = button("Remember")
+    remember.performClick(nil)
+    replace("Personal")
+    precondition(remember.isEnabled && remember.state == .on)
+    replace("Read only")
+    precondition(!remember.isEnabled && remember.state == .off)
+    replace("Personal")
+    precondition(remember.isEnabled)
+    remember.performClick(nil)
+    replace("Locked")
+    precondition(!remember.isEnabled && remember.state == .off)
+    click("Save")
+    until("enabled Save") { host.snapshot?.text(find("saved")!) == "Locked" }
+
+    let pending = open("Locked", button: "commit", fieldID: "pending")
     pending.selectAll(nil)
     pending.insertText("Review", replacementRange: pending.selectedRange())
-    precondition(host.snapshot?.text(find("draft")!) == "Lessons")
+    precondition(host.snapshot?.text(find("draft")!) == "Locked")
     click("Save", fieldID: "pending")
     until("change before Save") { host.snapshot?.text(find("saved")!) == "Review" }
+    precondition(host.snapshot?.text(find("remember")!) == "Yes")
 
     let retiring = open("Review")
     let opening = dialogs.openAlerts.values.first!
@@ -104,8 +125,10 @@ extension ExactMacAppDelegate {
           && host.snapshot?.text(find("result")!) == expected
       }
     }
+    let target = host.snapshot!.dialogTarget(find("box")!)!
     ask(.off).performClick(nil)
     respond("\r", 36, "1/1/true/true/true")
+    precondition(host.snapshot?.node(target.node)?.generation == target.generation)
     let cancel = ask(.on)
     let retired = dialogs.openAlerts.values.first!
     cancel.performClick(nil)

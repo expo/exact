@@ -196,6 +196,11 @@ fn macos_prompt_links_only_for_a_field_inside_an_alert() {
     let prompt = include_str!("../mail/rename.contract");
     let rename = prompt.find(r#"button "Rename""#).unwrap();
     let archive = prompt.find(r#"button "Archive…""#).unwrap();
+    let only_prompt = prompt[..archive]
+        .lines()
+        .filter(|line| !line.contains(r#"type="checkbox""#))
+        .collect::<Vec<_>>()
+        .join("\n");
     let only_archive = format!("{}{}", &prompt[..rename], &prompt[archive..]);
     let separate = r#"component App:
   view:
@@ -208,7 +213,7 @@ fn macos_prompt_links_only_for_a_field_inside_an_alert() {
 "#;
     for (source, field, checkbox) in [
         (prompt, true, true),
-        (&prompt[..archive], true, false),
+        (only_prompt.as_str(), true, false),
         (only_archive.as_str(), false, true),
         (separate, false, false),
     ] {

@@ -530,6 +530,7 @@ impl Lowerer<'_> {
         let alert = alert_shaped(&rows);
         for (index, row) in rows.iter().enumerate().filter(|(_, r)| r.checkbox()) {
             if row.repeats
+                || !row.arms.is_empty()
                 || rows[..index]
                     .iter()
                     .any(|r| r.checkbox() || r.tag == "button")
@@ -540,7 +541,7 @@ impl Lowerer<'_> {
             {
                 return err(
                     "lower-alertdialog",
-                    "An alert takes one direct checkbox before its buttons, outside `for`. Include a Cancel button and at most two actions. For other layouts use a plain `dialog`.",
+                    "An alert takes one direct checkbox before its buttons, outside `if`, `match` and `for`. Include a Cancel button and at most two actions. For other layouts use a plain `dialog`.",
                     row.span,
                 );
             }
@@ -561,7 +562,7 @@ impl Lowerer<'_> {
                 );
             }
             if let Some(sites) = &mut self.sites {
-                sites.alert_checkbox.get_or_insert(row.span);
+                sites.alert_checkboxes.insert(row.span);
             }
         }
         // A prompt asks one thing, whatever its `id`:

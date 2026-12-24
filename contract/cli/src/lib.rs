@@ -1484,11 +1484,8 @@ pub fn check_plan_target(
     }
     if let Some(map) = map {
         map.check_host_support(target)?;
-    }
-    if map.is_none() && target != "web" && has_mounted_reorder(plan) {
-        return Err(vec![
-            collection::grid_refusal(target, Span::default()).into()
-        ]);
+    } else {
+        map::check_saved_host_support(plan, target)?;
     }
     module_targets::check_plan_target(plan, target, map, input)?;
     match map.and_then(SourceMap::unpruned) {

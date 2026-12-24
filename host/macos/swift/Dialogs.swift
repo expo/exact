@@ -235,7 +235,7 @@ final class MacDialogHost {
         continue
       }
       if missingPrompt(id, in: snapshot)
-        || openAlerts[id]?.suppression.missing(id, snapshot) == true
+        || openAlerts[id]?.suppression.sync(id, snapshot) == false
       {
         dismissDialog(id, notifyClose: false)
         continue

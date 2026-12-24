@@ -39,6 +39,35 @@ pub fn binding_declarations(
     uses
 }
 
+fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
+    let remedy = if target == "ios" {
+        "Use a plain `dialog` without `role=\"alertdialog\"` and add `switch` to the checkbox."
+    } else {
+        "Keep the checkbox in a plain `dialog` by removing `role=\"alertdialog\"`."
+    };
+    contract_lower::LowerError {
+        id: "lower-alertdialog",
+        span,
+        message: format!("`{target}` cannot show a checkbox in a native alert. {remedy}"),
+    }
+    .into()
+}
+
+pub(crate) fn check_saved_host_support(plan: &Plan, target: &str) -> Result<(), Vec<CompileError>> {
+    let mut errors = Vec::new();
+    if target != "web" && crate::has_mounted_reorder(plan) {
+        errors.push(crate::collection::grid_refusal(target, Span::default()).into());
+    }
+    if !matches!(target, "macos" | "web") && exact_core_plan::alert_checkboxes(plan) {
+        errors.push(alert_checkbox_refusal(target, Span::default()));
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
 impl SourceMap {
     /// Name each authored construct that `target` cannot run.
     pub(crate) fn check_host_support(&self, target: &str) -> Result<(), Vec<CompileError>> {
@@ -112,17 +141,10 @@ impl SourceMap {
                 ),
             ));
         }
-        if let Some(span) = sites.alert_checkbox.filter(|_| target != "macos") {
-            let remedy = if target == "ios" {
-                "Use a plain `dialog` without `role=\"alertdialog\"` and add `switch` to the checkbox."
-            } else {
-                "Keep the checkbox in a plain `dialog` by removing `role=\"alertdialog\"`."
-            };
-            errors.push(refusal(
-                "lower-alertdialog",
-                span,
-                format!("`{target}` cannot show a checkbox in a native alert. {remedy}"),
-            ));
+        if target != "macos" {
+            for &span in &sites.alert_checkboxes {
+                errors.push(alert_checkbox_refusal(target, span));
+            }
         }
         if let Some(span) = sites.mouse_detail.filter(|_| target != "macos") {
             errors.push(refusal(

@@ -3,40 +3,48 @@ import AppKit
 struct MacAlertSuppression {
   private var target: ExactSceneTarget?
   private var button: NSButton?
+  private var published: Bool?
 
   mutating func mount(_ alert: NSAlert, _ dialog: UInt32, _ scene: Snapshot) {
     guard
       let id = scene.children(dialog).first(where: {
         scene.node($0)?.kind == SceneKind.checkbox.rawValue
-      }), let node = scene.node(id)
+      })
     else { return }
     alert.showsSuppressionButton = true
-    let row: ExactSceneFormControl? = scene.row(id, .formcontrol)
     target = scene.dialogTarget(id)
     button = alert.suppressionButton
-    button?.title = scene.name(id)
-    button?.state = scene.formChecked(id, flags: row?.flags ?? 0) ? .on : .off
-    button?.isEnabled = node.flags & SceneFlag.disabled == 0 && !scene.inert(id)
+    _ = sync(dialog, scene)
   }
 
-  func missing(_ dialog: UInt32, _ scene: Snapshot) -> Bool {
-    guard let target else { return false }
-    return scene.node(target.node)?.generation != target.generation
-      || scene.parent(target.node) != Int64(dialog)
+  mutating func sync(_ dialog: UInt32, _ scene: Snapshot) -> Bool {
+    guard let target else { return true }
+    let id = target.node
+    guard let button, scene.node(id)?.generation == target.generation,
+      scene.parent(id) == Int64(dialog)
+    else { return false }
+    let title = scene.name(id)
+    if button.title != title { button.title = title }
+    let enabled = scene.acceptsTarget(id, generation: target.generation)
+    let row: ExactSceneFormControl? = scene.row(id, .formcontrol)
+    let checked = scene.formChecked(id, flags: row?.flags ?? 0)
+    // Keep the user's pending edit across unrelated revisions.
+    if published != checked || (button.isEnabled && !enabled) {
+      button.state = checked ? .on : .off
+      published = checked
+    }
+    if button.isEnabled != enabled { button.isEnabled = enabled }
+    return true
   }
 
-  // Read AppKit's final state in the response, before the action enters the same input queue.
   func commit(_ host: SessionView) -> Bool {
     guard let target else { return true }
     guard let button, let scene = host.snapshot, !host.retired,
       scene.node(target.node)?.generation == target.generation
     else { return false }
     let checked = button.state == .on
-    let row: ExactSceneFormControl? = scene.row(target.node, .formcontrol)
-    if checked == scene.formChecked(target.node, flags: row?.flags ?? 0) { return true }
-    guard button.isEnabled, scene.acceptsTarget(target.node, generation: target.generation) else {
-      return false
-    }
+    guard checked != published, scene.acceptsTarget(target.node, generation: target.generation)
+    else { return true }
     return postMacControlValue(host: host, nodeId: target.node, value: String(checked))
   }
 }

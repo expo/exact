@@ -871,7 +871,7 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
         } else {
             r#"struct MacAlertSuppression {
   mutating func mount(_ alert: NSAlert, _ dialog: UInt32, _ scene: Snapshot) {}
-  func missing(_ dialog: UInt32, _ scene: Snapshot) -> Bool { false }
+  mutating func sync(_ dialog: UInt32, _ scene: Snapshot) -> Bool { true }
   func commit(_ host: SessionView) -> Bool { true }
 }
 "#

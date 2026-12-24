@@ -69,53 +69,84 @@ fn presented(source: &str) -> Host {
 
 #[test]
 fn a_suppression_edit_preserves_the_alert_and_its_actions() {
-    let mut host = presented(
-        r#"component App:
+    use exact_engine_api::{Engine, Event, Verdict};
+    use exact_scene::{NativeEvent, Target};
+    for reversed in [false, true] {
+        let mut host = presented(
+            r#"component App:
   state suppress = false
-  action toggle:
-    suppress = !suppress
+  state saved = false
+  action archive:
+    saved = suppress
   view:
     column:
-      button "Toggle" press=toggle testId="toggle"
+      text (saved ? "Always" : "Ask") testId="result"
       dialog id="alert" role="alertdialog" aria-label="Archive?" testId="alert":
         input type="checkbox" bind=suppress aria-label="Do not ask again" testId="box"
-        button "Archive" command="close" commandfor="alert" press=toggle
+        button "Archive" command="close" commandfor="alert" press=archive testId="archive"
         button "Cancel" command="close" commandfor="alert"
 "#,
-    );
-    let alert = host.node("alert");
-    let checkbox = host.node("box");
-    let generation = host.scene.item(checkbox).unwrap().node.generation;
-    assert_eq!(host.scene.parent(checkbox), Some(alert));
-    assert_eq!(
-        host.scene.name(checkbox).as_deref(),
-        Some("Do not ask again")
-    );
-    let parts = host.scene.rows::<exact_scene::DialogPart>();
-    assert_eq!(parts.values().filter(|(p, _)| p.part == 4).count(), 2);
-    host.engine
-        .view
-        .last
-        .as_mut()
-        .unwrap()
-        .dialogs
-        .refuse_rebuild = true;
-    host.apply(&Op::Press("toggle"));
-    assert!(host.apply(&Op::Present).starts_with("taken"));
-    assert_eq!(
-        host.scene.item(checkbox).unwrap().node.generation,
-        generation
-    );
-    assert_eq!(
-        host.scene
-            .row::<exact_scene::FormControl>(checkbox)
+        );
+        let alert = host.node("alert");
+        let checkbox = host.node("box");
+        let generation = host.scene.item(checkbox).unwrap().node.generation;
+        assert_eq!(host.scene.parent(checkbox), Some(alert));
+        assert_eq!(
+            host.scene.name(checkbox).as_deref(),
+            Some("Do not ask again")
+        );
+        let parts = host.scene.rows::<exact_scene::DialogPart>();
+        assert_eq!(parts.values().filter(|(p, _)| p.part == 4).count(), 2);
+        host.engine
+            .view
+            .last
+            .as_mut()
             .unwrap()
-            .0
-            .flags,
-        1
-    );
-    #[cfg(debug_assertions)]
-    crate::work_tests::in_place_equals_rebuild(&mut host.engine);
+            .dialogs
+            .refuse_rebuild = true;
+        let target = Target::new(host.scene.header.revision, checkbox, generation);
+        let press = Event::Press {
+            node: host.node("archive"),
+        };
+        let edit = |kind| Event::Native {
+            target,
+            kind,
+            value: "true".into(),
+            request: 0,
+        };
+        let mut events = [
+            edit(NativeEvent::ControlInput),
+            edit(NativeEvent::ControlChange),
+            press,
+        ];
+        if reversed {
+            events.rotate_right(1);
+        }
+        for event in events {
+            assert_eq!(host.engine.post(event), Verdict::Queued);
+            assert_eq!(host.engine.run(), Verdict::Accepted);
+        }
+        assert!(host.apply(&Op::Present).starts_with("taken"));
+        assert_eq!(
+            host.scene.item(checkbox).unwrap().node.generation,
+            generation
+        );
+        assert_eq!(
+            host.scene
+                .row::<exact_scene::FormControl>(checkbox)
+                .unwrap()
+                .0
+                .flags,
+            1
+        );
+        #[cfg(debug_assertions)]
+        crate::work_tests::in_place_equals_rebuild(&mut host.engine);
+        let result = host.node("result");
+        assert_eq!(
+            host.scene.row::<exact_scene::Text>(result).unwrap().1,
+            if reversed { "Ask" } else { "Always" }
+        );
+    }
 }
 
 #[test]
