@@ -628,6 +628,19 @@ component App:
   await page.getByText(/^Depth 1 at/).waitFor();
 });
 
+published('a guard that reads the fragment decides with it', 'guard-fragment', `routes nav:
+  home "/" render=request
+  invite "/invite" render=request
+    when fragment(top(nav)) != "" else redirect home
+component App:
+  view:
+    h1 top(nav).name
+`, '/invite#ticket', async page => {
+  await heading(page, 'invite');
+  await page.goto(new URL('/invite', page.url()).href);
+  await heading(page, 'home');
+});
+
 for (const [what, name, routes, path] of [
   ['the first page also decides the pages that open above it', 'guard-first', `  home "/" render=request
     when "no" == "yes" else redirect login

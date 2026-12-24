@@ -159,6 +159,7 @@ pub(crate) fn admit_stack_entry(plan: &mut Plan) -> Result<(), Box<exact_diag::D
     if crate::routes::stateful(plan) {
         let mut inputs = codes(plan);
         inputs.extend(plan.all_timer_codes());
+        inputs.extend(plan.route_guards.iter().map(|guard| guard.predicate));
         plan.facts.route_options.stack_hash = reads_entry_fragment(plan, inputs);
     }
     Ok(())
