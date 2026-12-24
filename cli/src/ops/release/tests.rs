@@ -118,7 +118,8 @@ fn web_bundle_skips_size_measurement() {
 
 #[test]
 fn xcode_selection_reason_fits_its_source_and_the_installed_xcode() {
-    use Source::*;
+    use super::xcode::xcode_selection_reason;
+    use exact_apple_tool::developer_dir::{Source::*, XCODE};
     let [macos, ios] =
         [ReleasePlatform::Macos, ReleasePlatform::Ios].map(|platform| xcode_sdk(platform).unwrap());
     let tools = Path::new("/Library/Developer/CommandLineTools");
