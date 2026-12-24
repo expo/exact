@@ -383,6 +383,7 @@ fn reusable_sheet_hosts_read_the_loaded_routes_in_declaration_and_height_order()
             "loadedRoutes(self)?.detents(",
             "exact_session_sheet_preferences(",
             "func configureRouteSheet(",
+            "func updateFormSheetHeights(",
             "sheet.prefersEdgeAttachedInCompactHeight",
             "sheet.prefersScrollingExpandsWhenScrolledToEdge",
             "sheet.widthFollowsPreferredContentSizeWhenEdgeAttached",
@@ -1198,10 +1199,12 @@ component App:
     assert!(emitted.contains("case 2: nav.modalPresentationStyle = .formSheet"));
     assert!(emitted.contains("case 3: nav.modalPresentationStyle = .pageSheet"));
     assert!(!emitted.contains("nav.preferredContentSize"));
+    assert!(!emitted.contains("func updateFormSheetHeights("));
     let sized = render(
         &source.replace(r#"sizing="form""#, r#"sizing="form" width=640.5"#),
         true,
     );
+    assert!(sized.contains("func updateFormSheetHeights("));
     assert!(sized
         .contains("nav.preferredContentSize = CGSize(width: 640.5, height: view.bounds.height)"));
     assert!(emitted.contains("case 2: return [.large()]"));

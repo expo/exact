@@ -113,7 +113,7 @@ pub(super) fn form_states(route: &str, open: &str) -> Result<Vec<Value>> {
     let steps = [
         json!({"press":open}),
         json!({"press":"Done"}),
-        json!({"window-width":"1000"}),
+        json!({"window-width":"1000","window-height":"520"}),
         json!({"press":"Show results"}),
         json!({"sheet-offset":"48"}),
         sample.clone(),
@@ -121,6 +121,14 @@ pub(super) fn form_states(route: &str, open: &str) -> Result<Vec<Value>> {
         sample.clone(),
         json!({"window-width":"1000"}),
         sample,
+        json!({"sheet-large":"yes"}),
+        json!({"wait-for-clock":"settle"}),
+        json!({"window-width":"1000","window-height":"1100"}),
+        json!({"wait-for-clock":"settle"}),
+        json!({"press":"Done"}),
+        json!({"press":"Show results"}),
+        json!({"sheet-large":"yes"}),
+        json!({"wait-for-clock":"settle"}),
         json!({"press":"Done"}),
     ];
     let mut ordinary = duo_presentations("form", route, &steps)?;
@@ -147,6 +155,12 @@ pub(super) fn form_states(route: &str, open: &str) -> Result<Vec<Value>> {
         "{sizes:?}"
     );
     assert_eq!(sizes[2], sizes[0]);
-    assert_eq!(states[8]["url"], route);
+    // Large after a vertical resize must match a fresh presentation at that size.
+    assert_eq!(states[11]["sheetIdentity"], states[2]["sheetIdentity"]);
+    assert_eq!(states[11]["sheetScrollY"], 48);
+    assert!(states[9]["sheetBounds"][3].as_f64().unwrap() > sizes[0].1);
+    assert!(states[11]["sheetBounds"][3].as_f64().unwrap() > 520.);
+    assert_eq!(states[11]["sheetBounds"], states[15]["sheetBounds"]);
+    assert_eq!(states[16]["url"], route);
     Ok(ordinary)
 }

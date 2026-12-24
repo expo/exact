@@ -994,6 +994,8 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     }
   #endif
   func layoutEntries(containersOnly: Bool = false) {
+    // UIKit caps a form’s detents at the preferred height supplied with its width.
+    updateFormSheetHeights(self)
     defer { layoutSearchPanes(self) }
     #if DEVELOPMENT && OBSERVATION
       let countCoverWork = argument("--viewport-cover-work") != nil
@@ -1433,6 +1435,7 @@ private func reportSheetInteraction(
   _: some UIView, _: ExactSceneEntry, _: UISheetPresentationController
 ) -> Int32 { 0 }
 private func groupedSheetGround(_: some UIView, _: UInt32) -> UIColor? { nil }
+private func updateFormSheetHeights(_: some UIView) {}
 @MainActor private func configureRouteSheet(
   _: some UIView, _: UInt32, _ nav: UINavigationController
 ) {

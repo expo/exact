@@ -437,7 +437,8 @@ extension FrameObserver {
       if #available(iOS 17.0, *) {
         window.traitOverrides.horizontalSizeClass = width < 600 ? .compact : .regular
       }
-      window.frame.size.width = width
+      let height = step["window-height"].flatMap(Double.init) ?? window.bounds.height
+      window.frame.size = CGSize(width: width, height: height)
       window.layoutIfNeeded()
     }
     if let y = step["sheet-offset"].flatMap(Double.init),

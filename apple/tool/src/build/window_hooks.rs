@@ -79,6 +79,23 @@ pub(super) fn emit_initial_detent_hook(
 }
 
 pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
+    if hooks.live_routes()
+        || hooks.window_host && hooks.route_sheet_sizes.iter().any(|s| s.width > 0.)
+    {
+        out.push_str(
+            r#"@MainActor func updateFormSheetHeights(_ view: SessionView) {
+  let height = view.bounds.height
+  guard height > 0 else { return }
+  for nav in view.modals.navigation.values where nav.modalPresentationStyle == .formSheet {
+    let size = nav.preferredContentSize
+    if size.width > 0 && size.height != height {
+      nav.preferredContentSize.height = height
+    }
+  }
+}
+"#,
+        );
+    }
     if hooks.selected_stop && !hooks.live_routes() {
         out.push_str(r#"@MainActor func requestedSheetStop(_ view: SessionView, _ root: ExactSceneEntry) -> UISheetPresentationController.Detent.Identifier? {
   guard let row: ExactSceneChrome = view.snapshot?.row(root.node, .chrome), row.selected_detent > 0 else { return nil }

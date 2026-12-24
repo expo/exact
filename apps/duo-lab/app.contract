@@ -48,7 +48,7 @@ routes nav:
       fitted-cover "/safe-areas/sheet-fitted/sheet" modal detents="fit-content"
     sheet-form "/safe-areas/sheet-form":
       form-cover "/safe-areas/sheet-form/sheet" modal sizing="form"
-      results "/safe-areas/sheet-form/results" modal sizing="form" width=640 detents="fit-content"
+      results "/safe-areas/sheet-form/results" modal sizing="form" width=640 detents="fit-content large"
     edge-art "/safe-areas/edge-art"
     extend "/safe-areas/extend"
     ignore "/safe-areas/ignore"
