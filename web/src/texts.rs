@@ -3,23 +3,50 @@
 use crate::control_emission::{choose, pick};
 use crate::resource::{comma, quote};
 use crate::{census::Census, events::Template, plan::Plan};
-use exact_plan::LocalesRow;
-use std::collections::BTreeMap;
+use exact_plan::{LocalesRow, Opcode, Stdlib, StrId};
+use std::collections::{BTreeMap, BTreeSet};
 
 const DIR: &str = "exact-texts";
+
+pub(crate) fn date_field(style: &str) -> Option<&'static str> {
+    exact_plan::DATE_STYLES
+        .into_iter()
+        .chain(["weekday", "weekday-narrow"])
+        .find(|&s| s == style)
+}
+
+// Lowering puts the style literal and format slot immediately before the call.
+fn date_fields<'a>(plan: &'a Plan) -> &'a BTreeSet<&'static str> {
+    plan.facts.date_fields.get_or_init(|| {
+        let mut fields = BTreeSet::new();
+        let bytes = plan.code_bytes();
+        let mut ops = exact_plan::bytecode::instructions(&bytes)
+            .flatten()
+            .peekable();
+        let mut style = None;
+        while let Some(op) = ops.next() {
+            if op.op == Opcode::LoadSlot
+                && ops.peek().is_some_and(|next| {
+                    next.op == Opcode::Call && next.args[0] == Stdlib::FormatDate as u64
+                })
+            {
+                if let Some(id) = style {
+                    fields.extend(date_field(plan.str(id)));
+                }
+            }
+            style = (op.op == Opcode::Str).then_some(StrId(op.args[0] as u32));
+        }
+        fields
+    })
+}
 
 // A language change updates standalone names and translations together.
 // A single format locale never needs a language change.
 pub(crate) fn writes(plan: &Plan) -> impl Iterator<Item = u32> {
     let locale = plan.locale.filter(|_| !plan.texts.is_empty());
-    let format = plan.format.filter(|_| {
-        plan.locales.len() > 1
-            && (!plan.date_styles.is_empty()
-                || plan
-                    .strings
-                    .iter()
-                    .any(|s| s == "weekday" || s == "weekday-narrow"))
-    });
+    let format = plan
+        .format
+        .filter(|_| plan.locales.len() > 1 && !date_fields(plan).is_empty());
     locale.into_iter().chain(format).map(|id| id.0)
 }
 
@@ -48,16 +75,12 @@ fn slot(plan: &Plan) -> Option<usize> {
 
 /// The browser and the initial document share the compiler's standalone names.
 pub(crate) fn date_names(plan: &Plan) -> String {
-    let styles = exact_plan::DATE_STYLES
-        .into_iter()
-        .chain(["weekday", "weekday-narrow"])
-        .filter(|&style| plan.strings.iter().any(|s| s == style))
-        .collect::<Vec<_>>();
+    let styles = date_fields(plan);
     let mut locales = BTreeMap::new();
     for row in &plan.locales {
         let data = plan.str(row.format);
         let mut names = BTreeMap::new();
-        for &style in &styles {
+        for &style in styles {
             if let Some(list) =
                 exact_core_eval::format::date_names(data, style).filter(|s| !s.is_empty())
             {
@@ -265,10 +288,13 @@ pub(crate) fn publish(plan: &Plan, turn: &mut String) -> Result<(), String> {
     accept.push_str(&format!(
         "if({outer}document.documentElement.lang!=={shown})$textsShown({shown});"
     ));
-    if !clock && !plan.texts.is_empty() {
+    if !clock {
         // Retry a refused table after the next successful action. Keep that
         // action independent so a bad translation cannot block other input.
-        accept.push_str(&format!("if({shown}!==$wanted&&$texts[$wanted]&&!commands.some(([f])=>f===$textsKeep))$textsSelect();"));
+        let ready = choose(plan.texts.is_empty(), "$wanted", "$texts[$wanted]");
+        accept.push_str(&format!(
+            "if({shown}!==$wanted&&{ready}&&!commands.some(([f])=>f===$textsKeep))$textsSelect();"
+        ));
     }
     turn.after("if(result==='Accepted'){", &accept)
 }

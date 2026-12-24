@@ -52,6 +52,13 @@ fn timestamp_bindings_match_the_runner_with_and_without_a_route() {
 }
 
 #[test]
+fn english_months_share_the_utc_date_table() {
+    let html = build(TIMESTAMP_BUTTON).unwrap();
+    assert_eq!(html.matches("'January'").count(), 1);
+    assert!(!html.contains("Intl.DateTimeFormat"));
+}
+
+#[test]
 fn read_only_timestamp_bindings_ship_no_script() {
     for route in ["", BUILD_ROUTE] {
         let source = format!(

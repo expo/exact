@@ -11,6 +11,7 @@ pub(super) struct SessionArchive {
     pub field_defaults: bool,
     pub functions: bool,
     pub live_reads: bool,
+    pub date_styles: bool,
     pub gestures: bool,
     pub ibex_carrier: bool,
     pub app_http: bool,
@@ -60,6 +61,7 @@ impl SessionArchive {
             field_defaults: !plan.declared_defaults().is_empty(),
             functions: !plan.functions.is_empty(),
             live_reads: plan.has_live_sources(),
+            date_styles: !plan.date_styles.is_empty(),
             gestures: swift_hooks::needs_gesture_bridge(plan),
             ibex_carrier,
             app_http: false,
@@ -101,8 +103,15 @@ impl SessionArchive {
             features.push(format!("{prefix}ibex-carrier"));
         }
 
-        let mut flags =
-            super::session_readers(self.field_defaults, self.functions, self.live_reads);
+        let mut flags = super::session_readers(
+            self.field_defaults,
+            self.functions,
+            self.live_reads,
+            self.date_styles,
+        );
+        if self.date_styles {
+            dir.push_str("-dates");
+        }
         if self.functions {
             dir.push_str("-functions");
         }

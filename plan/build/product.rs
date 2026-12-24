@@ -29,8 +29,10 @@ fn readers(plan: &str) -> (bool, bool, bool, bool, bool, bool, bool, bool) {
     println!("cargo:rerun-if-changed={plan}/src/code_links.rs");
     println!("cargo:rerun-if-changed={plan}/build/product.rs");
     if let Ok(storage) = std::env::var("EXACT_ORIGIN_CODE") {
+        let dates = storage.strip_suffix(code_links::DATE_SUFFIX);
+        let storage = dates.unwrap_or(&storage);
         let live = storage.strip_suffix(code_links::LIVE_SUFFIX);
-        let code = live.unwrap_or(&storage);
+        let code = live.unwrap_or(storage);
         let base = code.strip_suffix(code_links::FUNCTION_SUFFIX);
         for paged in [false, true] {
             for defaults in [false, true] {
@@ -43,7 +45,7 @@ fn readers(plan: &str) -> (bool, bool, bool, bool, bool, bool, bool, bool) {
                         defaults,
                         base.is_some(),
                         live.is_some(),
-                        true,
+                        dates.is_some(),
                     );
                 }
             }
@@ -61,7 +63,8 @@ fn readers(plan: &str) -> (bool, bool, bool, bool, bool, bool, bool, bool) {
         let defaults = std::env::var_os("CARGO_CFG_EXACT_NO_FIELD_DEFAULTS").is_none();
         let functions = std::env::var_os("CARGO_CFG_EXACT_NO_FUNCTIONS").is_none();
         let live = std::env::var_os("CARGO_CFG_EXACT_NO_LIVE_READS").is_none();
-        return (false, true, true, true, defaults, functions, live, true);
+        let dates = std::env::var_os("CARGO_CFG_EXACT_NO_DATE_STYLES").is_none();
+        return (false, true, true, true, defaults, functions, live, dates);
     };
     let path = std::path::Path::new(&path);
     println!("cargo:rerun-if-changed={}", path.display());

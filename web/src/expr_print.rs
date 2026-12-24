@@ -471,11 +471,7 @@ fn page_list_call(plan: &Plan, f: Stdlib, args: &[Entry]) -> Checked<Entry> {
 
 /// The compiler supplies an empty string for the default locale.
 pub(crate) fn check_format<'a>(f: Stdlib, text: impl Fn(usize) -> Option<&'a str>) -> Checked<()> {
-    if f == Stdlib::FormatDate
-        && text(2).is_some_and(|s| {
-            matches!(s, "weekday" | "weekday-narrow") || exact_plan::DATE_STYLES.contains(&s)
-        })
-    {
+    if f == Stdlib::FormatDate && text(2).and_then(crate::texts::date_field).is_some() {
         return Ok(());
     }
     if f.localized() && text(f.arity() - 1) != Some("") {

@@ -585,9 +585,13 @@ fn ordered(name: &str, order: &str) -> (App, contract::CompiledCollection) {
 }
 
 #[test]
-fn field_defaults_select_the_origin_reader_only_for_a_populated_table() -> Result<()> {
+fn optional_tables_select_the_origin_reader_only_when_populated() -> Result<()> {
     for (text, expected) in [
         (ORIGIN.to_owned(), "flat"),
+        (
+            ORIGIN.replace("text n.title", r#"text formatDate(0, 0, "weekday-short")"#),
+            "flat+dates",
+        ),
         (
             ORIGIN.replace("title: string,", r#"title: string = "New","#),
             "flat+defaults",

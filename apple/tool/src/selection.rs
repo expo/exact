@@ -220,6 +220,7 @@ pub(crate) struct OriginArchive {
     pub paged_code: bool,
     pub field_defaults: bool,
     pub live_reads: bool,
+    pub date_styles: bool,
     pub localized: bool,
 }
 
@@ -231,6 +232,7 @@ impl OriginArchive {
             localized: opened.plan().locale.is_some(),
             field_defaults: !opened.plan().declared_defaults().is_empty(),
             live_reads: opened.plan().has_live_sources(),
+            date_styles: !opened.plan().date_styles.is_empty(),
             collection: OriginCollection::for_plan(&opened).check(opened)?,
             paged_code,
         })

@@ -815,7 +815,7 @@ impl Active {
         }
         js.push_str("})();</script>");
         Ok(crate::expr::SCRIPT_START.to_string()
-            + &helpers.definitions(census.development, false)?
+            + &helpers.definitions(plan, census.development, false)?
             + &js)
     }
 }

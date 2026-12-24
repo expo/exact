@@ -332,6 +332,11 @@ component App:
     .unwrap();
     fs::write(&plan, shared.encode()).unwrap();
     assert_eq!(code(&stage()), "paged+functions");
+    let dates =
+        contract::compile("component App:\n  view:\n    text formatDate(0, 0, \"month\")\n")
+            .unwrap();
+    fs::write(&plan, dates.encode()).unwrap();
+    assert_eq!(code(&stage()), "paged+dates");
     use sha2::{Digest, Sha256};
     let snapshot = Path::new(
         command

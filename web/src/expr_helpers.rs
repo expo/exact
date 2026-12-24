@@ -130,12 +130,7 @@ helpers! {
         "const name=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][new Date(key).getUTCDay()];",
         "return s==='weekday'?name:s==='weekday-short'?name.slice(0,3):name[0]}",
     ),
-    Month => concat!(
-        "const $months=Object.create(null);",
-        "function $month(v,o,s){const key=$date(v,o,'iso');",
-        "return key?($months[s]??=Intl.DateTimeFormat('en-US',{timeZone:'UTC',",
-        "month:s==='month'?'long':'short'}).format)(Date.parse(key)):''}",
-    ),
+    Month => "if(style==='month')return month;if(style==='month-short')return month.slice(0,3);",
     DateName => concat!(
         "function $dateName(v,o,s,l){const key=$date(v,o,'iso');if(!key)return '';",
         "const d=new Date(key);return $names[l][s][s[0]==='m'?d.getUTCMonth():d.getUTCDay()]}",
@@ -174,7 +169,7 @@ pub(crate) fn call_form(
             );
         }
         if is_text(2, "month") || is_text(2, "month-short") {
-            return (Disposition::Lowered("$month({0},{1},{2})"), Some(Month));
+            return (function(f), Some(Month));
         }
         if known(2).is_some_and(|v| v.as_str().is_some_and(|s| s.starts_with("weekday"))) {
             return (Disposition::Lowered("$weekday({0},{1},{2})"), Some(Weekday));
@@ -239,7 +234,12 @@ impl Helpers {
         }
     }
 
-    pub(crate) fn definitions(self, development: bool, has_equality: bool) -> Checked<String> {
+    pub(crate) fn definitions(
+        self,
+        plan: &Plan,
+        development: bool,
+        has_equality: bool,
+    ) -> Checked<String> {
         use Helper::*;
         let mut definitions = String::new();
         for &helper in Helper::ALL {
@@ -247,6 +247,14 @@ impl Helpers {
                 continue;
             }
             match helper {
+                DateName => {
+                    definitions.push_str(&crate::texts::date_names(plan));
+                    definitions.push_str(helper.source());
+                }
+                Month => {
+                    use crate::events::Template;
+                    definitions.before("const year=d.getUTCFullYear();", helper.source())?;
+                }
                 Data => definitions.push_str(&super::dataset::definitions()),
                 Range => {
                     let limited = self.has(RangeLimit);

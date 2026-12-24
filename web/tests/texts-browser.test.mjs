@@ -947,3 +947,30 @@ test('a language picker changes direction with the selected table and reset', as
     server.stop(true);
   }
 }, 60000);
+
+test('a calendar retries a refused language after the next accepted action', async () => {
+  await picker('calendar-retry', `component App:
+  state allowed = false
+  derive month = formatDate("2026-12-24", 0, "month")
+  derive value = 10 / ((month == "Dezember" && !allowed) ? 0 : 1)
+  action change:
+    setLocale("de")
+  action allow:
+    allowed = true
+  view:
+    column:
+      text month testId="month"
+      text value.toString()
+      button "Switch" press=change
+      button "Allow" press=allow
+`, async (page, url, requests) => {
+    await page.goto(url.href);
+    await page.getByText('Switch').click();
+    expect(await texts(page)).toEqual(['December']);
+    expect(await page.locator('html').getAttribute('lang')).toBe('en');
+    await page.getByText('Allow').click();
+    expect(await texts(page)).toEqual(['Dezember']);
+    expect(await page.locator('html').getAttribute('lang')).toBe('de');
+    expect(requests).toEqual([]);
+  });
+}, 60000);
