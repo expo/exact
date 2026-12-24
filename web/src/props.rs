@@ -361,6 +361,7 @@ const DATA_MARKERS: &[&str] = &[
     "route-width",
     "route-window",
     "selection",
+    "sheet-width",
     "submit",
     "tooltip-shortcut",
     "window-item",
