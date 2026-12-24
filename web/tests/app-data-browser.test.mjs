@@ -154,10 +154,8 @@ test('the published page calls a local TypeScript helper through a Contract reso
   }
 }, 60000);
 
-test('a nested press during commit preserves the outer TypeScript answer', async () => {
-  const app = mkdtempSync(join(tmpdir(), 'exact-nested-read-'));
-  const browser = await suiteBrowser();
-  try {
+test('a nested press during commit preserves the outer TypeScript answer', () =>
+  withApp(async ({app, open}) => {
     copyFileSync('apps/hello/app.json', join(app, 'app.json'));
     writeFileSync(join(app, 'app.ts'), 'export async function read(query: string) { return query + " received" }');
     writeFileSync(join(app, 'app.contract'), `component App:
@@ -178,7 +176,7 @@ test('a nested press during commit preserves the outer TypeScript answer', async
       button press=bump testId="bump":
         text "Bump"
 `);
-    const page = await publishedPage(app, join(app, 'site'), browser);
+    const page = await open();
     await page.getByText('a received', {exact: true}).waitFor();
     const results = await page.evaluate(async () => {
       const get = id => document.querySelector('[data-testid="' + id + '"]');
@@ -212,11 +210,7 @@ test('a nested press during commit preserves the outer TypeScript answer', async
       outcomes: [['ab', '1', 'ab received'], ['abb', '1', 'abb received']],
       refused: 1,
     });
-  } finally {
-    await browser.close();
-    rmSync(app, {recursive: true, force: true});
-  }
-}, 30000);
+  }), 30000);
 
 test('app source families settle in key order and discard retired answers', async () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-keyed-app-'));
@@ -606,6 +600,22 @@ component App:
   }
 }, 30000);
 
+async function withApp(run) {
+  const app = mkdtempSync(join(tmpdir(), 'exact-app-data-'));
+  const site = join(app, 'site');
+  let browser;
+  async function open(options) {
+    browser ??= await suiteBrowser();
+    return publishedPage(app, site, browser, options);
+  }
+  try {
+    await run({app, site, open});
+  } finally {
+    try { await browser?.close(); }
+    finally { rmSync(app, {recursive: true, force: true}); }
+  }
+}
+
 async function publishedPage(app, site, browser, {env = process.env, flags = [], init} = {}) {
   const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, ...flags], {env});
   expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
@@ -731,11 +741,8 @@ test('development test hooks can replace a TypeScript answer normally baked into
   }
 }, 30000);
 
-test('a bundled app source loads its setting on demand and keeps state between calls', async () => {
-  const app = mkdtempSync(join(tmpdir(), 'exact-app-sources-'));
-  const site = join(app, 'site');
-  let browser;
-  try {
+test('a bundled app source loads its setting on demand and keeps state between calls', () =>
+  withApp(async ({app, site, open}) => {
     writeFileSync(join(app, 'app.json'), JSON.stringify({
       app: { id: 'org.exact.fixture.data', name: 'Letter count' },
       modules: ['app-sources'], env: [{ name: 'TEST_LETTER', launch: true }, 'TEST_OFFSET'],
@@ -757,10 +764,9 @@ export async function countLetters(text: string) {
       text answer testId="answer"
       button "Again" press=again
 `);
-    browser = await suiteBrowser();
     const env = { ...process.env, TEST_OFFSET: '0' };
     delete env.TEST_LETTER;
-    const page = await publishedPage(app, site, browser, {env});
+    const page = await open({env});
     const answer = page.getByTestId('answer');
     expect(readFileSync(join(site, 'exact-app-modules/index.mjs'), 'utf8')).not.toContain('indexedDB');
     await answer.filter({ hasText: /^6$/ }).waitFor();
@@ -769,17 +775,10 @@ export async function countLetters(text: string) {
     const chunks = await page.evaluate(() => performance.getEntriesByType('resource')
       .filter(entry => entry.name.includes('/exact-app-modules/chunk-')).length);
     expect(chunks).toBe(1);
-  } finally {
-    await browser?.close();
-    rmSync(app, { recursive: true, force: true });
-  }
-}, 30000);
+  }), 30000);
 
-test('an app stream keeps its identity during refresh and retires on close', async () => {
-  const app = mkdtempSync(join(tmpdir(), 'exact-stream-'));
-  const site = join(app, 'site');
-  let browser;
-  try {
+test('an app stream keeps its identity during refresh and retires on close', () =>
+  withApp(async ({app, open}) => {
     mkdirSync(join(app, 'modules/web'), { recursive: true });
     writeFileSync(join(app, 'modules/web/index.mjs'), `export function implementation() {
       window.live = new Set();
@@ -820,8 +819,7 @@ component App:
       text (viewport.keyboardHeight == 0 && viewport.safeAreaBottom == 0 && !viewport.prefersReducedTransparency ? viewport.displayMode : "inset")
       button "Next" press=step
 `);
-    browser = await suiteBrowser();
-    const page = await publishedPage(app, site, browser);
+    const page = await open();
     const show = text => page.getByText(text, { exact: true }).waitFor();
     const next = () => page.getByRole('button').click();
     await show('first');
@@ -859,29 +857,18 @@ component App:
     });
     await show('stale');
     expect(await page.evaluate(() => window.live.size)).toBe(0);
-  } finally {
-    await browser?.close();
-    rmSync(app, { recursive: true, force: true });
-  }
-}, 30000);
+  }), 30000);
 
 async function withPicker(implementation, contract, check) {
-  const app = mkdtempSync(join(tmpdir(), 'exact-files-'));
-  const site = join(app, 'site');
-  let browser;
-  try {
+  await withApp(async ({app, site, open}) => {
     mkdirSync(join(app, 'modules/web'), { recursive: true });
     writeFileSync(join(app, 'app.json'), JSON.stringify({ app: { id: 'dev.example.files', name: 'Files' }, modules: ['app-sources'] }));
     writeFileSync(join(app, 'modules/web/index.mjs'), `await new Promise(resolve => window.enablePicker = resolve);
 ${implementation}`);
     writeFileSync(join(app, 'app.contract'), contract);
-    browser = await suiteBrowser();
-    const page = await publishedPage(app, site, browser);
+    const page = await open();
     await check(page, app, readFileSync(join(site, 'index.html'), 'utf8'));
-  } finally {
-    await browser?.close();
-    rmSync(app, { recursive: true, force: true });
-  }
+  });
 }
 
 test.each(['input', 'change', 'input change'])('a hidden file picker reports %s when the same file is chosen twice', async events => {
@@ -1082,11 +1069,8 @@ test('a file drop reaches only the nearest mounted receiver when the picker load
   });
 }, 30000);
 
-test('a padded virtual list pins requested keys and observes its outer lane', async () => {
-  const app = mkdtempSync(join(tmpdir(), 'exact-pin-'));
-  const site = join(app, 'site');
-  let browser;
-  try {
+test('a padded virtual list pins requested keys and observes its outer lane', () =>
+  withApp(async ({app, open}) => {
     mkdirSync(join(app, 'modules/web'), { recursive: true });
     writeFileSync(join(app, 'modules/web/index.mjs'), `export function implementation() {
       return { load: () => Array.from({length: 100}, (_, i) => String(i)) };
@@ -1110,8 +1094,7 @@ test('a padded virtual list pins requested keys and observes its outer lane', as
               column:
                 text name
 `);
-    browser = await suiteBrowser();
-    const page = await publishedPage(app, site, browser);
+    const page = await open();
     const row = id => page.getByText(id, {exact: true});
     await row('50').waitFor({state:'attached'});
     expect(await row('99').count()).toBe(0);
@@ -1119,11 +1102,7 @@ test('a padded virtual list pins requested keys and observes its outer lane', as
     await row('99').waitFor({state:'attached'});
     await row('50').waitFor({state:'detached'});
     await page.waitForFunction(() => document.querySelector('[data-k=window-rail]')?.offsetHeight > 2500);
-  } finally {
-    await browser?.close();
-    rmSync(app, { recursive: true, force: true });
-  }
-}, 30000);
+  }), 30000);
 
 test('local web head scripts, CSS and install metadata work on an element scroller', async () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-head-'));
@@ -1236,10 +1215,8 @@ test('committed app replies can feed a different read in each direction', async 
   }
 }, 30000);
 
-test('a loaded pure source updates in the same turn and rolls back with its key', async () => {
-  const app = mkdtempSync(join(tmpdir(), 'exact-pure-'));
-  let browser;
-  try {
+test('a loaded pure source updates in the same turn and rolls back with its key', () =>
+  withApp(async ({app, open}) => {
     mkdirSync(join(app, 'modules/web'), { recursive: true });
     writeFileSync(join(app, 'modules/web/index.mjs'), `export function implementation() {
       window.calls = [];
@@ -1268,8 +1245,7 @@ test('a loaded pure source updates in the same turn and rolls back with its key'
       button "Next" press=step
       button "Refuse" press=refuse
 `);
-    browser = await suiteBrowser();
-    const page = await publishedPage(app, join(app, 'site'), browser);
+    const page = await open();
     await page.getByText('result 0', { exact: true }).waitFor();
     const turn = (name = 'Next') => page.getByRole('button', { name }).evaluate(button => {
       button.click();
@@ -1281,11 +1257,7 @@ test('a loaded pure source updates in the same turn and rolls back with its key'
     expect(await turn()).toBe('failed');
     expect(await turn()).toBe('result 4');
     expect(await page.evaluate(() => window.calls)).toEqual([0, 1, 2, 3, 4]);
-  } finally {
-    await browser?.close();
-    rmSync(app, { recursive: true, force: true });
-  }
-});
+  }));
 
 test('pure app methods return synchronously for ordinary reads, pages and mutations', async () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-pure-dispatch-'));
@@ -1340,10 +1312,8 @@ component App:
   }
 }, 30000);
 
-test('the visible row survives scrolling past virtual list padding', async () => {
-  const app = mkdtempSync(join(tmpdir(), 'exact-list-padding-'));
-  let browser;
-  try {
+test('the visible row survives scrolling past virtual list padding', () =>
+  withApp(async ({app, open}) => {
     copyFileSync('apps/hello/app.json', join(app, 'app.json'));
     const names = Array.from({length: 60}, (_, i) => String(i));
     writeFileSync(join(app, 'app.contract'), `component App:
@@ -1355,8 +1325,7 @@ test('the visible row survives scrolling past virtual list padding', async () =>
           column height=20:
             text name
 `);
-    browser = await suiteBrowser();
-    const page = await publishedPage(app, join(app, 'site'), browser);
+    const page = await open();
     const rail = page.locator('[data-k=window-rail]');
     for (const index of [0, 30, 0]) {
       await rail.evaluate(async (el, i) => {
@@ -1369,17 +1338,10 @@ test('the visible row survives scrolling past virtual list padding', async () =>
         return document.elementFromPoint(left + 10, top + 10)?.closest('[role=listitem]')?.textContent === String(i);
       }, index);
     }
-  } finally {
-    await browser?.close();
-    rmSync(app, {recursive: true, force: true});
-  }
-}, 30000);
+  }), 30000);
 
-test('named sources keep bytes and concurrent queue appends through a reload', async () => {
-  const app = mkdtempSync(join(tmpdir(), 'exact-offline-'));
-  const site = join(app, 'site');
-  let browser;
-  try {
+test('named sources keep bytes and concurrent queue appends through a reload', () =>
+  withApp(async ({app, site, open}) => {
     writeFileSync(join(app, 'app.json'), JSON.stringify({
       app: { id: 'org.exact.fixture.files', name: 'Notes' },
       modules: ['app-sources'],
@@ -1418,8 +1380,7 @@ export async function offline() {
   }
   return [first, saved.length, saved[0], jobs.sort().join('')].join(':')
 }`);
-    browser = await suiteBrowser();
-    const page = await publishedPage(app, site, browser);
+    const page = await open();
     await page.getByTestId('answer').filter({ hasText: /^true:80000:11:123$/ }).waitFor();
     await page.reload();
     await page.getByTestId('answer').filter({ hasText: /^false:80000:11:123$/ }).waitFor();
@@ -1438,16 +1399,10 @@ export async function offline() {
     expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
     await page.reload();
     await page.getByTestId('answer').filter({ hasText: /^empty$/ }).waitFor();
-  } finally {
-    await browser?.close();
-    rmSync(app, { recursive: true, force: true });
-  }
-}, 30000);
+  }), 30000);
 
-test('a pull at the scroll origin refreshes once and waits for the app to finish', async () => {
-  const app = mkdtempSync(join(tmpdir(), 'exact-refresh-'));
-  let browser;
-  try {
+test('a pull at the scroll origin refreshes once and waits for the app to finish', () =>
+  withApp(async ({app, open}) => {
     copyFileSync('apps/hello/app.json', join(app, 'app.json'));
     writeFileSync(join(app, 'app.contract'), `component App:
   state busy = false
@@ -1463,8 +1418,7 @@ test('a pull at the scroll origin refreshes once and waits for the app to finish
         text \`Refresh \${count}\` height=500
       button "Done" press=done
 `);
-    browser = await suiteBrowser();
-    const page = await publishedPage(app, join(app, 'site'), browser);
+    const page = await open();
     const list = page.locator('[data-exact-refreshing]');
     const pull = (dy, options = {}) => list.evaluate((el, {dy, dx = 0, y = 0, cancel = false}) => {
       el.scrollTop = y;
@@ -1491,8 +1445,4 @@ test('a pull at the scroll origin refreshes once and waits for the app to finish
     await page.getByText('Done').click();
     await pull(100);
     expect(await list.textContent()).toBe('Refresh 2');
-  } finally {
-    await browser?.close();
-    rmSync(app, {recursive: true, force: true});
-  }
-}, 30000);
+  }), 30000);
