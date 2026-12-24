@@ -103,6 +103,7 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
   state name = "Georgia"
   state choice: string? = none
   derive derived = on ? "serif" : "initial"
+  derive held = on ? "revert" : "system-ui, Arial, sans-serif"
   derive listed = on ? "serif" : "system-ui, monospace"
   derive matched = match choice {{ case some(v) => "serif", case none => "monospace" }}
   derive named = on ? "Georgia" : "serif"
@@ -112,6 +113,7 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
   view:
     button press=go:
       text "Go" font-family={value}
+      text "Held" font-family="system-ui, Arial, sans-serif"
 "#
         )))
     };
@@ -121,8 +123,8 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
         r#"(match choice { case some(v) => "serif", case none => on ? "ui-serif" : "monospace" })"#,
         // The first name is the font in use.
         r#""system-ui, Roboto, sans-serif""#,
-        r#""initial""#,
         "derived",
+        "held",
         "matched",
     ] {
         assert_eq!(family(value), "", "{value}");
@@ -130,7 +132,7 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
     for value in [
         "name",
         "named",
-        // The engine drops a list that it first meets at run time.
+        // The engine drops a list that the plan does not hold.
         "listed",
         "(on ? name : \"serif\")",
         r#"(match choice { case some(v) => v, case none => "serif" })"#,

@@ -47,7 +47,7 @@ pub use post_stream::PostStream;
 mod predicates;
 pub mod reader;
 mod style;
-pub use style::app_accent;
+pub use style::{app_accent, font_stack};
 pub mod tier2;
 
 pub use development::development;

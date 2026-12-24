@@ -497,38 +497,35 @@ fn css(style: StyleId) -> String {
 }
 
 /// Whether a `font-family` value is drawn in the font it asks for. A literal is a stack of the
-/// plan (LLP 1019 D1). One read through a derive is still the text that was written, and the
-/// engine finds only a single family for it.
+/// plan (LLP 1019 D1). One read through a derive is still the text that was written.
 fn draws_family(plan: &Plan, value: &Value) -> bool {
     use StackMemberKind::{SansSerif, SystemUi, UiRounded, UiSansSerif};
     // The plan starts with one stack for each generic family. The painter draws every other
     // stack in the system font.
     let system = |kind| matches!(kind, SystemUi | UiSansSerif | SansSerif | UiRounded);
-    let names = |names: &str| {
-        let members = typeface::family_members(names);
-        let first = members.first().filter(|(named, _)| !named);
-        let kind = first.and_then(|(_, name)| exact_core_plan::generic_font_stack(name));
-        kind.is_some_and(|(kind, _)| members.len() == 1 || system(kind))
+    let drawn = |id: usize| {
+        let stack = plan.stacks.get(id);
+        let first = stack.and_then(|stack| stack.members.iter().next());
+        id < 8 || first.is_some_and(|id| system(plan.stack_member(id).kind))
     };
     if let Value::Number(n) = value {
-        let stack = plan.stacks.get(*n as usize);
-        let first = stack.and_then(|stack| stack.members.iter().next());
-        return *n < 8. || first.is_some_and(|id| system(plan.stack_member(id).kind));
+        return drawn(*n as usize);
     }
     // No value and a CSS-wide word both leave the default font.
     let Some(text) = value.as_str() else {
         return true;
     };
     let mut theme = plan.theme.iter();
-    let token = theme.find(|row| row.kind == 6 && plan.str(row.name) == text);
+    if let Some(row) = theme.find(|row| row.kind == 6 && plan.str(row.name) == text) {
+        let members = typeface::family_members(plan.str(row.value));
+        let first = members.first().filter(|(named, _)| !named);
+        let kind = first.and_then(|(_, name)| exact_core_plan::generic_font_stack(name));
+        return kind.is_some_and(|(kind, _)| members.len() == 1 || system(kind));
+    }
     let word = |word: &&str| text.trim().eq_ignore_ascii_case(word);
-    let drawn = token.map_or_else(
-        || exact_core_plan::generic_font_stack(text.trim()).is_some(),
-        |row| names(plan.str(row.value)),
-    );
-    drawn
-        || StyleValue::text_unsets(text, StyleId::FontFamily)
+    StyleValue::text_unsets(text, StyleId::FontFamily)
         || ["initial", "revert", "revert-layer"].iter().any(word)
+        || exact_core_link::font_stack(plan, text.trim()).is_some_and(|id| drawn(id.into()))
 }
 
 const FONT: &str =
