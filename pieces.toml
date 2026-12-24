@@ -536,6 +536,7 @@ grow = [
   [201, "Contract functions can compute distances and angles with matching square roots, sines and cosines on every host, and only pages that use trigonometry include its code."],
   [260, "Web stylesheets can read a component’s current value before activation and after each change."],
   [24, "Keep the divider in the active split tab. Use the stack entry's visit ID to select the top pane and track its modal, even when two entries have the same URL."],
+  [108, "Calendars use standalone month and weekday names in the selected language, and apps that omit the new styles leave their reader out of native archives."],
 ]
 
 [[piece]]
@@ -1803,6 +1804,7 @@ grow = [
   [1, "Send a picked date with the displayed scene revision. The date picker kept the revision of the moment when its calendar opened."],
   [128, "Open the system menu from bare buttons on iOS. The iOS build refused a role=\"menu\" popover whose button has its own face: a background, border, radius, glass or appearance=\"none\"."],
   [164, "An app with a self-contained Swift library can reuse its simulator executable after a Contract edit, relink when the library changes and report errors at the original source paths."],
+  [20, "Calendars use standalone month and weekday names in the selected language, and apps that omit the new styles leave their reader out of native archives."],
 ]
 
 [[piece]]
@@ -2785,6 +2787,7 @@ grow = [
   [9, "Give the engine's window projection a file of its own. The file for engine input had 1,496 lines of the 1,500 allowed, so the next change to it would not fit."],
   [103, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
   [32, "A snap pager can select a page synchronously and publish its changed content without copying unchanged pages."],
+  [33, "Calendars use standalone month and weekday names in the selected language, and apps that omit the new styles leave their reader out of native archives."],
 ]
 
 [[piece]]
@@ -4213,6 +4216,7 @@ grow = [
   [36, "A local Android build shows the icon of `app.json`."],
   [3, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
   [1, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
+  [3, "Calendars use standalone month and weekday names in the selected language, and apps that omit the new styles leave their reader out of native archives."],
 ]
 
 [[piece]]
