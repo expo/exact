@@ -573,6 +573,7 @@ grow = [
   [49, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
   [7, "A standalone iOS app can receive plain text through the share sheet, keep it in a shared App Group and open its declared route on foreground entry."],
   [11, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
+  [14, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
 ]
 
 [[piece]]
@@ -2761,6 +2762,7 @@ grow = [
   [112, "Prepare reproducible typed answers under the bounded interpreter (LLP 1231.000 D26)."],
   [5, "Compile packed Windows web modules against the evaluator's Wasm sysroot and check the compiler argument."],
   [4, "Carry a changed border pattern through the painted display list without altering solid paint rows."],
+  [50, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
 ]
 
 [[piece]]
@@ -5058,6 +5060,7 @@ grow = [
   [170, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
   [1, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
   [124, "Mac apps follow the outer corners of buttons and materials, keep motion continuous when a scale keyframe changes and include focus, navigation and paste handling only where needed."],
+  [135, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
 ]
 
 [[piece]]
