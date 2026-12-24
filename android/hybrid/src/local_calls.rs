@@ -234,21 +234,24 @@ impl Session {
     ) -> bool {
         self.engine.sync_auth_fence();
         let calls = &mut self.local_calls;
-        let (Some(cap), Some(previous), Ok(value)) = (
-            calls.active.get(&id),
-            calls.sequences.get_mut(&id),
-            exact_plan::Value::from_bytes(bytes),
-        ) else {
+        let (Some(cap), Some(previous)) = (calls.active.get(&id), calls.sequences.get_mut(&id))
+        else {
             return false;
         };
         if previous.checked_add(1) != Some(sequence) {
             return false;
         }
+        let Ok(value) = exact_plan::Value::from_bytes(bytes) else {
+            return false;
+        };
+        let before = self.engine.next_turn_index();
         let accepted = self.engine.publish_module_value(cap, sequence, value) == Verdict::Accepted;
         if accepted {
             *previous = sequence;
         }
-        self.pump_loader(now_ms);
+        if accepted || self.engine.next_turn_index() != before {
+            self.pump_loader(now_ms);
+        }
         accepted
     }
 

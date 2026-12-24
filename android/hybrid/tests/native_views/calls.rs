@@ -143,14 +143,18 @@ fn local_stream_preserves_one_lease_until_resource_stop_and_rejects_stale_sample
 #[cfg(feature = "app-modules")]
 #[test]
 fn a_sample_starts_its_wait_on_arrival_and_shows_the_timer_that_closes_its_stream() {
-    use exact_plan::{builder::PlanBuilder, SourcesId, Value};
-    let source = r#"
+    use super::wire::local_call;
+    use exact_plan::Value;
+
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/native-calls-demo/app.contract");
+    let source = r#"use samples, read from "local/counter"
 component App:
   state open = true
   state status = "weighing"
-  resource now = weight() when open as shape number else empty()
-  resource total = receipt() when !open as shape number else empty()
-  task hold when now >= 1:
+  resource last = samples() when open as shape string else empty()
+  mutation receipt as shape string
+  task hold when last == "loaded":
     after(2000, held)
   task limit mount:
     after(4500, close)
@@ -159,19 +163,11 @@ component App:
   action close:
     open = false
     status = "closed"
+    send receipt = read(label=last)
   view:
     text status testId="status"
 "#;
-    let compiled = contract::compile(source).unwrap();
-    let mut names = compiled.sources.iter().map(|row| compiled.str(row.name));
-    let weight = names.position(|name| name == "weight").unwrap() as u32;
-    let mut plan = PlanBuilder::from_plan(compiled);
-    for (row, name) in [(weight, "weight"), (1 - weight, "receipt")] {
-        let module = ("scale", "local/scale");
-        let stream = row == weight;
-        plan.module(SourcesId(row), module, name, false, stream, "", "", "");
-    }
-    let plan = plan.finish().unwrap();
+    let plan = contract::compile_path_source(&path, source).unwrap();
     let mut session = Session::boot(
         &plan.encode(),
         77,
@@ -181,29 +177,40 @@ component App:
     )
     .unwrap();
     session.set_test_clock_ms(0.);
-    session.install_live_clock();
     let mut mirror = Mirror::default();
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-    let frame = session.take_local_calls();
-    let ticket = u64::from_le_bytes(frame[4..12].try_into().unwrap());
-    let publish = |session: &mut Session, sequence, at: f64, value: f64| {
+    let (ticket, _) = local_call(
+        &session.take_local_calls(),
+        "local/counter",
+        "samples",
+        Value::list(vec![]),
+    );
+    let publish = |session: &mut Session, sequence, at: f64, value: &str| {
         session.set_test_clock_ms(at);
-        let bytes = Value::Number(value).to_bytes();
+        let bytes = Value::str(value).to_bytes();
         session.publish_local_sample(ticket, sequence, &bytes, at as u64)
     };
-    assert!(publish(&mut session, 1, 1000., 1.));
+    assert!(publish(&mut session, 1, 1000., "loaded"));
     assert_eq!(session.next_deadline().unwrap().at_ms, 3000.);
-    assert!(publish(&mut session, 2, 2000., 0.));
-    // The closing timer runs first. The sample is refused, and the call that the timer
-    // starts and the text that it changes still reach the host.
-    assert!(!publish(&mut session, 3, 4600., 1.));
+    assert!(publish(&mut session, 2, 2000., "empty"));
+
+    // The closing timer cancels the stream and starts a request without a user gesture.
+    assert!(!publish(&mut session, 3, 4600., "loaded"));
     let calls = session.take_local_calls();
-    assert!(calls.windows(7).any(|name| name == b"receipt"));
+    assert_eq!(&calls[..4], &8u32.to_le_bytes());
+    assert_eq!(&calls[4..12], &(-(ticket as i64)).to_le_bytes());
+    let (_, activation) = local_call(
+        &calls[12..],
+        "local/counter",
+        "read",
+        Value::list(vec![Value::str("empty")]),
+    );
+    assert_eq!(activation, 0);
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     let status = mirror.by_test_id("status").unwrap();
     assert_eq!(mirror.nodes[&status].text, "closed");
     assert!(session.next_deadline().is_none());
-    assert!(!publish(&mut session, 3, 4700., 1.));
+    assert!(!publish(&mut session, 3, 4700., "loaded"));
 }
 
 #[test]
