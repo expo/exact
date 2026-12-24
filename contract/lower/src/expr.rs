@@ -98,6 +98,7 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
     // The Web Share API's members, `stopSounds`' group and `setSounds`'
     // options, in a fixed order, `none` where the author gave none.
     let order: &[&str] = match name {
+        "share" if named("html").is_some() => &["title", "text", "url", "files", "html"],
         "share" => &["title", "text", "url", "files"],
         "stopSounds" => &["group"],
         "setSounds" => &["group", "gain", "playbackRate", "pan", "ramp"],
@@ -199,6 +200,7 @@ const MAX_FN_STEPS: u32 = 32_768;
 
 #[path = "functions.rs"]
 mod functions;
+pub(crate) use functions::reads_paste_html;
 
 // A shared read can compile its own body. Reserve the emitter's frame only
 // once the expression will be emitted here.
@@ -314,14 +316,14 @@ fn emit(
         Expr::Hole(span) => {
             return err(
                 "lower-typed-hole",
-                "typed hole `?` cannot be lowered into a plan (`P13`)",
+                "typed hole `?` cannot be lowered into a plan",
                 *span,
             )
         }
         Expr::OutcomeIs { span, .. } => {
             return err(
                 "lower-unexpanded-outcome",
-                "`is` outcome test survived into lowering (`P13`)",
+                "`is` outcome test survived into lowering",
                 *span,
             )
         }
@@ -813,15 +815,14 @@ fn compile_call(
         }
         return Ok(l.types.shapes.fns[name].1.clone());
     }
-    if let (Some(f @ (Stdlib::Map | Stdlib::Filter)), [list, callback]) =
-        (Stdlib::from_name(name), args)
-    {
+    let op = contract_types::resolve_stdlib(name);
+    if let (Some(f @ (Stdlib::Map | Stdlib::Filter)), [list, callback]) = (op, args) {
         return callback_call(l, asm, f, list, callback, scope, locals);
     }
-    if let (Some(Stdlib::SortBy), [list, callback, rest @ ..]) = (Stdlib::from_name(name), args) {
+    if let (Some(Stdlib::SortBy), [list, callback, rest @ ..]) = (op, args) {
         return sort_by(l, asm, list, callback, rest, scope, locals);
     }
-    let Some(f) = Stdlib::from_name(name) else {
+    let Some(f) = op else {
         return err(
             "lower-unknown-function",
             format!("`{name}` is not in the stdlib roster"),
@@ -863,6 +864,9 @@ fn compile_call(
                 asm.str(id);
             }
         }
+    }
+    if f == Stdlib::UtcOffsetAt {
+        crate::formats::time_zones(&mut l.b, &args[1]);
     }
     if f.localized() {
         l.narrow_weekdays |= f == Stdlib::FormatDate

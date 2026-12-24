@@ -7,8 +7,41 @@ use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{
     bytecode::Instruction, ActionsId, BindingKind, BindingsId, NodesId, Opcode, Plan, StrId,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+/// Uses of `keyframes` that `target` accepts and does not play.
+pub fn resting_animations(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
+    use exact_core_plan::BindingKey as _;
+    let mut uses = Vec::new();
+    if target != "android" {
+        return uses;
+    }
+    for (index, node) in plan.nodes.iter().enumerate() {
+        for id in node.bindings.iter() {
+            let binding = plan.binding(id);
+            let style = [StyleId::Animation, StyleId::ExitAnimation]
+                .into_iter()
+                .find(|&style| binding.is_style(style));
+            let Some(style) = style else { continue };
+            let mut plays = false;
+            let known = exact_core_plan::binding_closed_values(plan, &binding, |value| {
+                plays |= value.as_str() != Some("none");
+                Some(())
+            });
+            if plays || known.is_none() {
+                let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
+                let message = if style == StyleId::Animation {
+                    "Android does not play `animation`. The view shows its resting styles. To animate a change of `opacity`, `scale` or `translate`, use `transition`."
+                } else {
+                    "Android does not play `-exact-exit-animation`. The view disappears at once."
+                };
+                uses.push((site, message.into()));
+            }
+        }
+    }
+    uses
+}
 
 /// Expand shared declarations in plan order. A node-specific refusal stays
 /// on its owner. An unattached binding still needs a plan-level diagnostic.
@@ -78,6 +111,64 @@ fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
     .into()
 }
 
+fn writing_mode_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    let mode = StyleId::WritingMode;
+    if target == "web"
+        || !plan
+            .bindings
+            .iter()
+            .any(|b| b.kind == BindingKind::Style && b.id == mode as u16)
+        || crate::target_links(target, plan)
+            .0
+            .native
+            .is_some_and(|n| n.vertical_text)
+    {
+        return Vec::new();
+    }
+    let mut uses = BTreeMap::<Span, BTreeSet<Span>>::new();
+    if let Some(map) = map {
+        let choices: BTreeMap<_, _> = map
+            .sites
+            .selections
+            .iter()
+            .filter(|s| s.key as u32 == mode as u32)
+            .map(|s| ((s.key >> 32) as usize, &s.candidates))
+            .collect();
+        for (index, site) in map.sites.nodes.iter().enumerate() {
+            let Some(origin) = map.style_origin(index, mode) else {
+                continue;
+            };
+            if let Some(rows) = choices.get(&index) {
+                for &span in rows.iter() {
+                    uses.entry(span).or_default().insert(site.span);
+                }
+            } else {
+                let span = map.authored_style(origin).map_or(site.span, |w| w.span);
+                let related = uses.entry(span).or_default();
+                if matches!(origin, contract_lower::Origin::Class(..)) && span != site.span {
+                    related.insert(site.span);
+                }
+            }
+        }
+    }
+    if uses.is_empty() {
+        uses.entry(Span::default()).or_default();
+    }
+    uses.into_iter().map(|(span, nodes)| {
+        let mut error = CompileError::from(contract_lower::LowerError {
+            id: "lower-attr-tag",
+            span,
+            message: format!("`{target}` does not support `writing-mode`. Remove `writing-mode` for horizontal text or target web."),
+        });
+        error.related = nodes.into_iter().map(|span| RelatedLocation {
+            span,
+            file: None,
+            note: "This `text` uses the style.".into(),
+        }).collect();
+        error
+    }).collect()
+}
+
 pub(crate) fn check_saved_host_support(
     plan: &Plan,
     target: &str,
@@ -85,6 +176,7 @@ pub(crate) fn check_saved_host_support(
     target_result: Result<(), Vec<CompileError>>,
 ) -> Result<(), Vec<CompileError>> {
     let mut errors = image_refusals(plan, target, None);
+    errors.extend(writing_mode_refusals(plan, target, None));
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
@@ -154,6 +246,8 @@ impl SourceMap {
         let (full, map) = self.unpruned().map_or((plan, self), |(p, m)| (p, m));
         let sites = &map.sites;
         let mut errors = image_refusals(full, target, Some(map));
+        errors.extend(crate::module_targets::reminder_refusal(full, target));
+        errors.extend(writing_mode_refusals(full, target, Some(map)));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
@@ -275,6 +369,25 @@ impl SourceMap {
                 "mouse-detail-target", read.first,
                 format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android."),
             ));
+        }
+        for field in ["MouseEvent.offsetX", "MouseEvent.offsetY"] {
+            let Some(read) = sites.event_fields.get(field) else {
+                continue;
+            };
+            if target == "ios" {
+                let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
+                if let Some((node, kind)) = press_detail::unsupported(plan, &read.actions, target) {
+                    errors.push(refusal(
+                        "mouse-offset-target", sites.nodes[node].span,
+                        format!("On iOS a native {kind} supplies no press point. Omit `{field}` here or use an ordinary button in the page."),
+                    ));
+                }
+            } else if !matches!(target, "macos" | "web") {
+                errors.push(refusal(
+                    "mouse-offset-target", read.first,
+                    format!("`{target}` cannot locate a press within its element. Omit `{field}` or target web, iOS or macOS."),
+                ));
+            }
         }
         if let Some(read) = sites.event_fields.get("PointerEvent.characterRange") {
             errors.push(refusal(
