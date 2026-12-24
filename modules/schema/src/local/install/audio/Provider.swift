@@ -36,10 +36,13 @@ final class AudioModule: ExactModule {
     playing = (engine, player)
     duration = Double(args.durationMs)
     take = ticket
-    player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+    player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) {
+      @Sendable [weak self, weak engine] _ in
+      // An engine stop also triggers this callback. Sample its state before the actor hop.
+      let interrupted = engine?.isRunning != true
       Task { @MainActor in
         guard let self, self.take == ticket else { return }
-        self.finish()
+        self.finish(reset: interrupted)
       }
     }
     player.play()
@@ -52,7 +55,7 @@ final class AudioModule: ExactModule {
     var ms = duration
     if let (engine, player) = playing {
       guard engine.isRunning else {
-        finish()
+        finish(reset: true)
         return TransportPosition(take: 0, timeMs: 0)
       }
       let time = player.lastRenderTime.flatMap { player.playerTime(forNodeTime: $0) }
@@ -72,8 +75,8 @@ final class AudioModule: ExactModule {
     finish(reset: true)
   }
 
-  private func finish(reset: Bool = false) {
-    if reset || playing?.0.isRunning == false {
+  private func finish(reset: Bool) {
+    if reset {
       take = 0
       duration = 0
     }

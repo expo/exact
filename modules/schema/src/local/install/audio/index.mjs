@@ -16,47 +16,55 @@ function mix({durationMs, samples, cues}) {
     const start = Math.round(atMs * 48);
     if (!Number.isInteger(sample) || !sound || !(atMs >= 0 && start + sound.length <= frames.length) ||
         !(gain >= 0 && gain <= 1)) throw RangeError("Check the cue index, time and gain");
-    for (let i = 0; i < sound.length; i++) frames[start + i] += sound[i] * Math.fround(gain);
+    const level = Math.fround(gain);
+    for (let i = 0; i < sound.length; i++) frames[start + i] += Math.fround(sound[i] * level);
   }
   return frames.map(value => Math.max(-1, Math.min(1, value)));
 }
 
 export function implementation(context, host = globalThis) {
-  let audio, active, start, issued = 0, pending = 0, take = 0, duration = 0;
+  let audio, active, start, issued = 0, take = 0, duration = 0;
+  const pending = new Set();
   function closeIfIdle() {
-    if (active || pending) return;
+    if (active || pending.size) return;
     audio?.close();
     audio = null;
   }
   function stopTransport() {
-    pending = 0;
+    pending.clear();
     active?.stop();
     active = null;
     closeIfIdle();
     take = duration = 0;
   }
   return {
-    async scheduleSounds(args, call) {
+    async scheduleSounds(args, {signal} = {}) {
       const frames = mix(args);
+      if (signal?.aborted) throw Error("Take cancelled");
       if (audio?.state !== "running" && host.navigator?.userActivation?.isActive === false)
         throw Error("Start playback from a button press");
-      audio ??= new host.AudioContext();
+      const ctx = (audio ??= new host.AudioContext());
       const ticket = ++issued;
-      pending = ticket;
+      pending.add(ticket);
+      function retire() {
+        if (pending.delete(ticket)) closeIfIdle();
+      }
+      signal?.addEventListener("abort", retire, {once: true});
       try {
-        await audio.resume();
-        if (ticket !== pending || call?.signal?.aborted) throw Error("Take cancelled");
-        const source = audio.createBufferSource();
-        source.buffer = audio.createBuffer(1, frames.length, 48000);
+        await ctx.resume();
+        if (ctx !== audio || !pending.has(ticket)) throw Error("Take cancelled");
+        const source = ctx.createBufferSource();
+        source.buffer = ctx.createBuffer(1, frames.length, 48000);
         source.buffer.getChannelData(0).set(frames);
-        source.connect(audio.destination);
+        source.connect(ctx.destination);
         source.onended = () => {
           if (source !== active) return;
           active = null;
           closeIfIdle();
         };
-        const when = audio.currentTime + 0.02;
+        const when = ctx.currentTime + 0.02;
         source.start(when);
+        for (const earlier of pending) if (earlier < ticket) pending.delete(earlier);
         active?.stop();
         active = source;
         start = when;
@@ -64,8 +72,8 @@ export function implementation(context, host = globalThis) {
         duration = args.durationMs;
         return take;
       } finally {
-        if (pending === ticket) pending = 0;
-        closeIfIdle();
+        signal?.removeEventListener("abort", retire);
+        retire();
       }
     },
     transportTime() {

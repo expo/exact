@@ -1,5 +1,6 @@
 package exact.local.audio
 
+import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Handler
@@ -23,6 +24,8 @@ suspend fun scheduleSounds(
     val ticket = player.reserve()
     val frames = mix(durationMs, samples, cues)
     val track = AudioTrack.Builder()
+        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
         .setAudioFormat(AudioFormat.Builder().setSampleRate(48000)
             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
             .setEncoding(AudioFormat.ENCODING_PCM_FLOAT).build())
@@ -53,7 +56,8 @@ private fun mix(duration: Long, samples: List<String>, cues: List<SoundCue>): Fl
         val sound = bank[cue.sample.toInt()]
         val start = (cue.atMs * 48).roundToInt()
         require(start + sound.limit() <= mix.size)
-        for (i in 0 until sound.limit()) mix[start + i] += sound[i] * cue.gain.toFloat() / 32768
+        val gain = cue.gain.toFloat()
+        for (i in 0 until sound.limit()) mix[start + i] += (sound[i] / 32768f) * gain
     }
     for (i in mix.indices) mix[i] = mix[i].coerceIn(-1f, 1f)
     return mix
@@ -73,9 +77,9 @@ private class Transport : AutoCloseable, AudioTrack.OnPlaybackPositionUpdateList
         check(!closed && ticket > retiredThrough)
         track.setPlaybackPositionUpdateListener(this, Handler(Looper.getMainLooper()))
         check(track.setNotificationMarkerPosition(frames) == AudioTrack.SUCCESS)
-        retiredThrough = ticket
-        clear()
         track.play()
+        retiredThrough = ticket
+        active?.release()
         active = track
         take = ticket.toDouble()
         duration = frames / 48.0
@@ -96,10 +100,6 @@ private class Transport : AutoCloseable, AudioTrack.OnPlaybackPositionUpdateList
 
     @Synchronized fun stop() {
         retiredThrough = issued
-        clear()
-    }
-
-    private fun clear() {
         active?.release()
         active = null
         take = 0.0

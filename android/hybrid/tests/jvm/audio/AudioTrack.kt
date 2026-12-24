@@ -2,6 +2,18 @@ package android.media
 
 import android.os.Handler
 
+class AudioAttributes {
+    companion object {
+        const val USAGE_MEDIA = 1
+        const val CONTENT_TYPE_MUSIC = 2
+    }
+    class Builder {
+        fun setUsage(usage: Int) = apply { check(usage == USAGE_MEDIA) }
+        fun setContentType(type: Int) = apply { check(type == CONTENT_TYPE_MUSIC) }
+        fun build() = AudioAttributes()
+    }
+}
+
 class AudioFormat {
     companion object {
         const val CHANNEL_OUT_MONO = 4
@@ -25,10 +37,15 @@ class AudioTrack {
         var failPlay = false
     }
     class Builder {
+        private var attributes: AudioAttributes? = null
+        fun setAudioAttributes(value: AudioAttributes) = apply { attributes = value }
         fun setAudioFormat(format: AudioFormat) = this
         fun setTransferMode(mode: Int) = apply { check(mode == MODE_STATIC) }
         fun setBufferSizeInBytes(bytes: Int) = apply { check(bytes == 4800 * 4) }
-        fun build() = AudioTrack().also { latest = it }
+        fun build() = AudioTrack().also {
+            checkNotNull(attributes) { "Expected media playback attributes" }
+            latest = it
+        }
     }
     interface OnPlaybackPositionUpdateListener {
         fun onMarkerReached(track: AudioTrack)
@@ -45,6 +62,7 @@ class AudioTrack {
     fun setNotificationMarkerPosition(frames: Int) = if (frames == 4800) SUCCESS else -1
     fun write(data: FloatArray, offset: Int, size: Int, mode: Int): Int {
         check(offset == 0 && size == 4800 && mode == WRITE_BLOCKING)
+        check(data[0] == 0f && data[1] == 0.119027704f)
         check(data[59] == 0f && data[60] == 0.75f && data[61] == -0.75f)
         val action = onWrite
         onWrite = {}

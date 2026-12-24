@@ -157,11 +157,17 @@ The whole take lasts 1 to 10,000 whole milliseconds. Every sample must
 finish within it after rounding the start to the nearest frame at 48 kHz.
 An invalid batch leaves a pending or playing take alone.
 
-A successful call replaces the take and returns its number. Read
-`transportTime()` for the take number and its playback position in
-milliseconds. The clock holds at the end. `stopTransport()` clears both
-values to zero. The position measures progress through the audio buffer.
-Output latency varies by device and route.
+A successful call replaces the take and returns its number. Take numbers
+increase within a session and may skip values. Read `transportTime()` for
+the take number and its playback position in milliseconds. The clock
+holds at the end. `stopTransport()` clears both values to zero. The
+position measures progress through the audio buffer. Output latency
+varies by device and route.
+
+On iOS, playback uses the app's current audio session. The default
+[`soloAmbient` category](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/soloambient)
+respects Silent mode. If the engine stops before playback finishes,
+the clock resets to zero.
 
 ### Draw routes and areas on the web
 

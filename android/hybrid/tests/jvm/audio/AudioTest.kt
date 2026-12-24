@@ -19,9 +19,11 @@ private fun <T> call(body: suspend () -> T): Result<T> {
 fun main() {
     val session = ExactModuleContext()
     fun lease() = ExactModuleContext(androidContext = Context(), session = session)
-    fun start(at: Double = 1.25) = call {
-        val cue = SoundCue(0, at, 0.5)
-        scheduleSounds(lease(), 100, listOf("AEAAwA=="), listOf(cue, cue.copy(gain = 1.0)))
+    fun start(at: Double = 1.25, sample: Long = 0, gain: Double = 0.5) = call {
+        val cue = SoundCue(sample, at, gain)
+        val half = SoundCue(1, 1.0 / 96, 0.2)
+        scheduleSounds(lease(), 100, listOf("AEAAwA==", "yTI="),
+            listOf(cue, cue.copy(gain = 1.0), half, half.copy(gain = 0.1)))
     }
     fun expect(take: Double, ms: Double) {
         val position = call { transportTime(lease()) }.getOrThrow()
@@ -36,6 +38,9 @@ fun main() {
     first.playbackHeadPosition = -1
     expect(take, 0.0)
     first.playbackHeadPosition = 3000
+    check(start(sample = Long.MAX_VALUE).exceptionOrNull() is IllegalArgumentException)
+    check(start(Double.NaN).exceptionOrNull() is IllegalArgumentException)
+    check(start(gain = Double.NaN).exceptionOrNull() is IllegalArgumentException)
     expect(take, 62.5)
     val next = start().getOrThrow()
     val second = AudioTrack.latest
@@ -46,15 +51,18 @@ fun main() {
     expect(next, 100.0)
     check(second.released)
 
-    start().getOrThrow()
+    val current = start().getOrThrow()
     val old = AudioTrack.latest
+    old.playbackHeadPosition = 3000
     AudioTrack.failPlay = true
-    check(start().isFailure && old.released && AudioTrack.latest.released)
-    expect(0.0, 0.0)
+    check(start().isFailure && AudioTrack.latest.released)
+    expect(current, 62.5)
+    check(!old.released)
     AudioTrack.failPlay = false
 
     AudioTrack.onWrite = { call { stopTransport(lease()) }.getOrThrow() }
     check(start().isFailure && AudioTrack.latest.released && !AudioTrack.latest.playing)
+    check(old.released)
     start().getOrThrow()
     val active = AudioTrack.latest
     AudioTrack.onWrite = { session.close() }
