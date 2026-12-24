@@ -217,6 +217,12 @@ component App:
                     let error = &errors[0];
                     assert_eq!(error.id, "contract-module-target-unsupported");
                     assert!(error.message.contains(target), "{error}");
+                    if target == "linux" {
+                        assert!(
+                            error.message.contains("Linux supports scheduleLocal only"),
+                            "{error}"
+                        );
+                    }
                 }
             }
         }
@@ -226,6 +232,7 @@ component App:
         [
             ("web", "scheduleLocal"),
             ("macos", "scheduleLocal"),
+            ("linux", "scheduleLocal"),
             ("web", "PushSubscription, subscribePush"),
             ("web", "unsubscribePush"),
         ]

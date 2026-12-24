@@ -181,6 +181,7 @@ const SECTIONS: &[Section] = &[
         &[
             "android-",
             "event-stream-",
+            "focus-",
             "ios-",
             "mouse-",
             "ndjson-",

@@ -20,7 +20,7 @@ Choose a section by ID prefix.
 - [Imports and blocks](#imports-and-blocks): `contract-*`
 - [First frame](#first-frame): `bake-*`
 - [App manifests](#app-manifests): `manifest-*`, `app-*`, `grant-*`, `intents-*`, `module-*`, `quick-actions-*`, `search-index-*`, `strings-*`
-- [Hosts and targets](#hosts-and-targets): `android-*`, `event-stream-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `screenshot-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
+- [Hosts and targets](#hosts-and-targets): `android-*`, `event-stream-*`, `focus-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `screenshot-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
 - [Design files](#design-files): `forma-*`
 - [Data and sources](#data-and-sources): `data-*`, `source-*`, `call-*`
 - [Widgets, watch and terminal](#widgets-watch-and-terminal): `snapshot-*`, `watch-*`, `terminal-*`
@@ -1537,6 +1537,7 @@ component Group:
 
 ```text
 Keep only one `refusal` default on an `api`.
+Move `live` from the `api` to each source whose answer must stay up to date.
 a `source`'s line is a key and its words in quotes (`url "https://…"`, `header "Accept" "text/csv"`), found …
 expected a quoted path after `…`
 unexpected … in `api` header
@@ -10030,6 +10031,12 @@ Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
 Declared event_streams require the web publisher. Use a web entry or a separate one-answer source on this target.
 ```
 
+### `focus-within-target`
+
+```text
+`…` does not report the other focused element. Comparing whole events also reads `FocusEvent.within`. Use the ID fields or target web.
+```
+
 ### `ios-image-data-url`
 
 ```text
@@ -11022,6 +11029,10 @@ component App:
 ```text
 4:1 [source-line] `source s` needs a `url` line
 ```
+
+### `source-live-use`
+
+Read the full message for this ID in the compiler output for your program.
 
 ### `source-remote-https`
 
