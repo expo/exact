@@ -31,9 +31,9 @@ class PackHost(unittest.TestCase):
                 tools = needed + ["lib/lib.webworker.d.ts", "licenses/esbuild.txt"]
                 contents = {name: name.encode() for name in tools}
                 # A library can also refer back to the one that named it.
-                for name, part in (("d", "dom"), ("esnext.full.d", "dom"), ("dom.d", "dom.iterable"),
-                                   ("dom.iterable.d", "dom")):
-                    contents[f"lib/lib.{name}.ts"] = f'/// <reference lib="{part}" />\n'.encode()
+                for name, reference in (("d", 'lib="dom"'), ("esnext.full.d", 'lib="dom"'),
+                                        ("dom.d", " lib='DOM.Iterable'"), ("dom.iterable.d", 'lib="dom"')):
+                    contents[f"lib/lib.{name}.ts"] = f"/// <reference {reference} />\n".encode()
                 for name in tools + ["bin/exact-ts-build", "node_modules/private", "lib/other.js"]:
                     path = source / name
                     path.parent.mkdir(parents=True, exist_ok=True)

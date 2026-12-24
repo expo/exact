@@ -150,7 +150,7 @@ pub(crate) fn tools_unavailable(error: BuildError) -> Box<Diagnostic> {
     Box::new(refused.fix(Fix::command(
         remedy,
         Applicability::None,
-        ["exact", "check", "web"],
+        ["exact", "check", "web", "APP/app.contract"],
     )))
 }
 

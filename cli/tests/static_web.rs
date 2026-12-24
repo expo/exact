@@ -385,6 +385,20 @@ fn seeded_typescript_tools_that_cannot_install_or_start_are_no_fault_of_the_app(
         "modules/diagnostics/web/index.mjs",
     ];
     copy("process-identity", "local", &module);
+    // Without app.ts, only the module itself needs the bundler.
+    let provider = [
+        "modules/item-code/module.contract",
+        "modules/item-code/web/index.mjs",
+    ];
+    copy("shop", "provider", &provider);
+    write(
+        "provider/app.contract",
+        b"use normalize from \"local/item-code\"\ncomponent App:\n  state code = \"a\"\n  mutation answer as shape string then finish\n  action look:\n    send answer = normalize(value=code)\n  action finish:\n    code = \"b\"\n  view:\n    button \"Look\" press=look\n",
+    );
+    write(
+        "provider/app.json",
+        br#"{"name": "Provider", "app": {"name": "Provider", "id": "com.example.provider"}, "packages": ["local/item-code"]}"#,
+    );
     // A page account bundles app.ts, or its own web entry.
     let contract = "type Account = { state: string, subject: string, error: string, }\ncomponent App:\n  state draft = \"sample\"\n  resource session = exactAccount() as shape Account\n  resource points = rate(draft) as shape number else empty()\n  view:\n    text `${points}`\n";
     for app in ["account", "entry"] {
@@ -431,7 +445,9 @@ fn seeded_typescript_tools_that_cannot_install_or_start_are_no_fault_of_the_app(
     };
     let refused = |tools: &str, id: &str| {
         let expected = (Some(3), serde_json::json!(id));
-        for app in ["checked", "bundled", "local", "account", "entry"] {
+        for app in [
+            "checked", "bundled", "local", "provider", "account", "entry",
+        ] {
             let publish = ["--static-web", "build", ".", "--out", "../site"];
             assert_eq!(run(app, tools, &publish), expected, "{app}");
             assert!(!root.join("site").exists(), "{app}");

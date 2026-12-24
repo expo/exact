@@ -502,7 +502,8 @@ def typescript_libraries(directory):
         if not library.is_file() or not library.stat().st_size:
             raise SystemExit(f"toolchain.ts-tools-missing: install the complete lib/{name} under {directory.parent}")
         text = library.read_text(encoding="utf-8")
-        wanted += [f"lib.{part}.d.ts" for part in re.findall(r'^/// <reference lib="([^"]+)"', text, re.M)]
+        named = re.findall(r"""^///\s*<reference\s+lib=["']([^"']+)["']""", text, re.M)
+        wanted += [f"lib.{part.lower()}.d.ts" for part in named]
     return libraries
 
 def stage_typescript(stage, source, target):
@@ -520,7 +521,7 @@ def stage_typescript(stage, source, target):
     for name in ("LICENSE", "NOTICE.txt"):
         notice = source / "licenses" / name
         if not notice.is_file() or not notice.stat().st_size:
-            raise SystemExit(f"toolchain.ts-tools-missing: copy {name} from the TypeScript package to {notice}")
+            raise SystemExit(f"toolchain.ts-tools-missing: copy {name} from the TypeScript package to {notice.as_posix()}")
     shutil.copytree(source / "licenses", stage / "licenses", symlinks=True)
 
 def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap, motion_module,

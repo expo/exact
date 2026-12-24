@@ -3,7 +3,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -96,7 +95,9 @@ def check_web_parts(root, origin, cache, record, env, publish):
         assert not installed.exists() and not (site / "motion.wasm").exists()
         assert "part=web-motion " not in result.stderr, result
         assert "web.ts-check-skipped" not in result.stdout, result
-        return (site / "index.html").read_bytes(), result.stderr
+        files = {path.relative_to(site).as_posix(): path.read_bytes()
+                 for path in site.rglob("*") if path.is_file()}
+        return files, result.stderr
 
     _, stages = published(sample("hello"), "cold", env)
     assert not managed.exists() and "part=typescript " not in stages, stages
@@ -105,12 +106,11 @@ def check_web_parts(root, origin, cache, record, env, publish):
     fetched = [f"part=typescript fetched_bytes={size} " for size in (tools["archive_bytes"], 0)]
     for (_, stages), expected in zip(typed.values(), fetched):
         assert expected in stages, stages
+    answer = typed[root / "web-fixture/data"][0]["answer/index.html"]
+    assert b'data-testid="data-answer">6<' in answer, answer
 
     # A usable local installation never stands in for the pinned tools.
-    source = (CHECKOUT / "js/ts-build/src/lib.rs").read_text(encoding="utf-8")
-    directory = re.search(r'TOOLS_CACHE_SUBDIR: &str = "([^"]+)"', source)[1]
-    shutil.copytree(managed, root / "local/exact/ts-tools" / directory)
-    env = dict(env, XDG_CACHE_HOME=str(root / "local"))
+    env = dict(env, EXACT_TS_TOOLS_DIR=str(shutil.copytree(managed, root / "local-tools")))
     archive = origin / (tools["hash"] + ".tar.gz")
     archive.unlink()
     for app, (cold, _) in typed.items():

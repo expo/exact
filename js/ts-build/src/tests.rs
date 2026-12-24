@@ -755,6 +755,31 @@ fn seeded_checker_uses_the_reachable_graph_and_rechecks_a_changed_dependency() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn seeded_a_local_module_bundler_that_cannot_start_is_no_fault_of_the_app() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(app.path().join("app.ts"), "export {};").unwrap();
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "",
+        expected_sources: &[],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    let bundler = app.path().join("esbuild");
+    // The checker accepts everything, so the bundler is the first tool that fails.
+    let tools = Tools {
+        checker: "true".into(),
+        bundler: bundler.clone(),
+    };
+    let error = bundle_local_esm(&tools, &req, &["export {};"], None).unwrap_err();
+    assert_eq!(error.code, "toolchain.execute", "{error}");
+    assert!(error.message.contains(bundler.to_str().unwrap()), "{error}");
+}
+
 #[test]
 fn native_watch_includes_setting_files_only_for_declared_settings() {
     let app = tempfile::tempdir().unwrap();
