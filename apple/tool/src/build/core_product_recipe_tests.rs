@@ -640,14 +640,15 @@ fn ios_dynamic_archives_select_gestures_only_for_device_stamps() {
 }
 
 #[test]
-fn dynamic_archives_reorder_sections_on_ios_only() {
-    for (target, cfgs, expected) in [
+fn dynamic_archives_select_paragraph_menus_on_mac_and_section_reorder_on_ios() {
+    for (target, cfgs, ios) in [
         ("aarch64-apple-ios", &[][..], true),
         ("aarch64-apple-darwin", &["exact_host_appkit"][..], false),
     ] {
         let args = dynamic_recipe("out", target, "rust-vectors", "inputs", true, cfgs);
-        let linked = args.iter().any(|a| a.contains("exact_section_reorder"));
-        assert_eq!(linked, expected, "{target}");
+        let linked = |flag: &str| args.iter().any(|arg| arg.contains(flag));
+        assert_eq!(linked("exact_section_reorder"), ios, "{target}");
+        assert_eq!(linked("exact_mac_paragraph_menus"), !ios, "{target}");
     }
 }
 
@@ -823,5 +824,18 @@ fn live_options_link_only_for_changing_menus_or_reload() {
             let expected = live || resident || dynamic;
             assert!(swift.contains(&format!("linksLiveOptions() -> Bool {{ {expected} }}")));
         }
+    }
+}
+
+#[test]
+fn updates_keep_the_whole_ibex_prelude() {
+    use exact_plan::code_links::{header, NO_NORMALIZE, NO_URL};
+    let module = exact_js_ibex_compile::compile_module("app.ts", "export const run = () => 1;");
+    let ibc = module.unwrap().bytes;
+    for updates in [false, true] {
+        let mut links = header(false).to_string();
+        select_code(&mut links, updates, Some(&ibc));
+        assert_eq!(links.contains(NO_NORMALIZE), !updates);
+        assert_eq!(links.contains(NO_URL), !updates);
     }
 }

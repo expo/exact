@@ -412,10 +412,14 @@ pub fn native_hints(plan: &Plan) -> bool {
 /// The local origin archive reports scroll offsets without the native list placement table.
 pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
     shared_hints(plan, list_placement)
+        || control_label(plan)
         || menu_commands(plan)
         || marked_input(plan)
         || composition_end(plan)
         || exact_core_link::plan_paints_accent(plan)
+        || selects_style(plan, |id| {
+            exact_core_plan::paint::field(id.name()).is_some_and(|field| field.is_timeline())
+        })
         || exact_core_plan::field_decorations(plan)
 }
 
@@ -526,6 +530,12 @@ fn paint_style(style: StyleId) -> bool {
     matches!(field, "background_color" | "background_image") || field.starts_with("border_")
 }
 
+pub(crate) use exact_core_plan::native_tables::uikit_popover_side as popover_side;
+
+pub fn mac_popover_side(plan: &Plan) -> bool {
+    selects_style(plan, |style| style == StyleId::PositionArea)
+}
+
 pub(crate) fn emits_paint(plan: &Plan) -> bool {
     selects_style(plan, paint_style)
 }
@@ -552,6 +562,11 @@ pub(crate) fn accessibility_hidden(plan: &Plan) -> bool {
 /// A dynamic role can produce a heading; the property id comes from the kernel table.
 pub fn heading(plan: &Plan) -> bool {
     native_property(plan, &[PropId::AccessibilityRole])
+}
+
+pub fn control_label(plan: &Plan) -> bool {
+    property_values(plan, PropId::SemanticTag)
+        .any(|expr| literal_string(plan, expr) == Some("label"))
 }
 
 /// Whether this UIKit product links `Select.swift`.
@@ -593,7 +608,8 @@ mod fields;
 pub(crate) use exact_core_plan::native_tables::uses_field_length as field_length;
 pub use exact_origin_state::time::reads_wall_clock;
 pub use fields::{
-    date_picker, field_submit, growing_textarea, markdown_editor, search_field, textarea,
+    bare_field, date_picker, field_submit, growing_textarea, markdown_editor, password_field,
+    search_field, textarea,
 };
 pub(crate) use fields::{
     field_completion, field_handles, field_insets, field_policy, markdown_menu, secure_field_text,
@@ -646,6 +662,8 @@ pub(crate) fn next_on_pad(plan: &Plan) -> bool {
 pub(crate) fn has_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> bool {
     node_bindings(plan, node).any(|b| b.is_prop(prop))
 }
+
+pub use exact_core_plan::native_tables::plan_uses_alert_default as alert_default;
 
 pub(crate) fn property_values(plan: &Plan, prop: PropId) -> impl Iterator<Item = Code> + '_ {
     plan.bindings
