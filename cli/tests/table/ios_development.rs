@@ -1,4 +1,4 @@
-//! Source checks and development host warnings from `exact check ios`.
+//! What `exact check ios` says about the app that `exact dev ios` runs.
 use super::{finding, run};
 
 #[test]
