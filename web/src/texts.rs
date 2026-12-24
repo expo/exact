@@ -1,6 +1,7 @@
 //! Localized texts on the web (LLP 1060). The locale slot changes only once
 //! the selected table is available, and the document's language follows it.
 use crate::control_emission::{choose, pick};
+use crate::regions::Edit;
 use crate::resource::{comma, quote};
 use crate::{census::Census, events::Template, plan::Plan};
 use exact_plan::{Code, LocalesRow, Opcode};
@@ -333,12 +334,31 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
     }
     js.push('}');
     js.push_if(plan.facts.development, "if(!globalThis.exactSessionCold){");
+    js.push_str(FIRST_SELECT);
     js.push_str(concat!(
-        "queueMicrotask($textsSelect);addEventListener('languagechange',$textsSelect);",
+        "addEventListener('languagechange',$textsSelect);",
         "r.addEventListener('exact-retire',()=>removeEventListener('languagechange',$textsSelect),{once:true});"
     ));
     js.push_if(plan.facts.development, "}");
     Ok(js)
+}
+
+const FIRST_SELECT: &str = "queueMicrotask($textsSelect);";
+
+/// The edits of a continuation to this `runtime`, which starts at `start` in the script. Its first
+/// view reads the language that the document has loaded. It requests a table that the document still
+/// waits for, but only once it runs, since a continuation can be replaced before.
+pub(crate) fn continued(runtime: &str, start: usize) -> impl Iterator<Item = Edit> {
+    let select = runtime.find(FIRST_SELECT).map(|at| {
+        let later = format!(
+            "regionSetup.push(()=>{});",
+            FIRST_SELECT.trim_end_matches(';')
+        );
+        Edit::at(start + at, FIRST_SELECT, later)
+    });
+    let loaded = "for(const l in regionState.texts)$texts[l]=regionState.texts[l]||undefined;";
+    let end = start + runtime.len();
+    select.into_iter().chain([Edit::at(end, "", loaded.into())])
 }
 
 #[cfg(test)]

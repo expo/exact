@@ -998,6 +998,32 @@ ${view}`, '/private', async (page, mode) => {
   }
 });
 
+published('a guard reads the fragment of a link on a page with a small script', 'guard-link-part', `routes nav:
+  home "/" render=request
+  invite "/invite" render=request
+    when fragment(top(nav)) != "" else redirect home
+component App:
+  state count = 0
+  action more:
+    count = count + 1
+  view:
+    column:
+      h1 top(nav).name
+      if top(nav).name == "home":
+        button \`Count \${count}\` press=more
+        link "Invite" href="/invite#ticket"
+      if top(nav).name == "invite":
+        text fragment(top(nav))
+        text nav.tab
+`, '/', async page => {
+  await page.getByRole('button', {name: 'Count 0'}).click();
+  await page.getByRole('button', {name: 'Count 1'}).waitFor();
+  await page.getByRole('link', {name: 'Invite'}).click();
+  await heading(page, 'invite');
+  await page.getByText('ticket', {exact: true}).waitFor();
+  expect(page.url()).toEndWith('/invite#ticket');
+});
+
 published('a page beside a guarded one knows its depth and fragment', 'guard-depth', `routes nav:
   constructor "/" render=request
   item "/item/:id" render=request
