@@ -63,7 +63,8 @@ class ImageStore(
     private val cache = object : LruCache<ImageCacheKey, Decoded>(maxRamBytes) {
         override fun sizeOf(key: ImageCacheKey, value: Decoded): Int {
             val pixels = value.bitmap.allocationByteCount
-            if (IMAGE_DATA && imageDataHeader(key.url) != null && key !in liveKeys) {
+            // Of the decoded sources, only data URLs can start with a space, d or D.
+            if (IMAGE_DATA && key.url[0] in " dD" && key !in liveKeys) {
                 return pixels + key.url.length
             }
             return pixels

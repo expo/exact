@@ -672,6 +672,7 @@ has_images=0
 has_image_events=0
 case "$3" in
     image) has_images=1 ;;
+    signed) has_images=1; has_delivery=1 ;;
     image-events) has_images=1; has_image_events=1 ;;
 esac
 has_fonts=0
@@ -702,7 +703,7 @@ esac
 links=""
 stub_gestures=0
 {selection}
-echo "$stub_gestures tap_positions=$tap_positions $rustflags"
+echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data $rustflags"
 "#
     );
     let select = |profile, root, gestures, assets, backdrop| {
@@ -772,6 +773,20 @@ echo "$stub_gestures tap_positions=$tap_positions $rustflags"
         assert_eq!(
             names.map(|name| flags.split_whitespace().any(|arg| arg == name)),
             expected,
+            "{profile} {assets}"
+        );
+    }
+    for (profile, assets, decoder) in [
+        ("host-dev", "image", true),
+        ("release", "image", false),
+        ("release", "signed", false),
+    ] {
+        let out = select(profile, "text_root=0", "gestures=0", assets, plain);
+        assert!(out.status.success(), "{out:?}");
+        let flags = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(
+            flags.contains("image_data=1"),
+            decoder,
             "{profile} {assets}"
         );
     }

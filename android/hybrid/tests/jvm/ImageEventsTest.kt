@@ -8,6 +8,7 @@ import exact.android.images.ImageRequest
 import exact.android.images.ImageResults
 import exact.android.images.ImageStore
 import exact.android.images.imageDataBytes
+import exact.android.images.imageDataHeader
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -357,6 +358,15 @@ internal object ImageEventsTest {
             check(imageDataBytes(inline, bytes.size).contentEquals(bytes))
             check(imageDataBytes(inline, 1) == null)
             check(imageDataBytes("data:image/png;base64,AAAB", 1) == null)
+            // ImageIO has no WebP reader. Check the lossless bytes passed to Android.
+            val webp = "data:image/webp;base64,"
+            val lossless = Base64.getDecoder().decode(
+                "UklGRjoAAABXRUJQVlA4TC0AAAAvJ8AEABcgEEjaH3qN+RcQFPk/2vwHXwrUtG0ElWR7D7qbA/bmiP6HdABrfw8A",
+            )
+            val webpUrl = webp + Base64.getEncoder().encodeToString(lossless)
+            check(imageDataHeader(webpUrl) == webp)
+            check(imageDataBytes(webpUrl, IMAGE_BODY_CEILING_BYTES).contentEquals(lossless))
+
             val cache = ImageStore::class.java.getDeclaredField("cache").apply { isAccessible = true }
                 .get(store) as android.util.LruCache<*, *>
             cache.evictAll()
@@ -385,6 +395,11 @@ internal object ImageEventsTest {
             check(cache.size() == bitmap.allocationByteCount + neighbor.allocationByteCount)
             show()
             check(cache.size() == neighbor.allocationByteCount) { "oversized key outlived its view" }
+            show(1 to larger)
+            check(drain().single() == larger)
+            expect("${scene.revision}/1/1/$IMAGE_LOAD")
+            cache.evictAll()
+            check(cache.size() == 0)
             cache.resize(maxSize)
 
             for (format in listOf("jpeg", "gif")) {
@@ -407,6 +422,11 @@ internal object ImageEventsTest {
                 check(drain().isEmpty())
                 expect("${scene.revision}/1/1/$IMAGE_ERROR")
             }
+            // The PNG reader accepts trailing bytes. Only the store's body limit rejects this image.
+            val oversized = bytes.copyOf(16 * 1024 * 1024 + 1)
+            show(1 to "data:image/png;base64," + Base64.getEncoder().encodeToString(oversized))
+            check(drain().isEmpty()) { "decoded more than 16 MiB" }
+            expect("${scene.revision}/1/1/$IMAGE_ERROR")
             check(replies.isEmpty()) { "data URL reached HTTP" }
 
             val blue = 0xff0078e6.toInt()

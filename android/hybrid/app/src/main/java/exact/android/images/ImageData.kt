@@ -14,7 +14,7 @@ private val imageDataHeaders = listOf(
 
 internal fun imageDataHeader(url: String): String? {
     val start = url.indexOfFirst { it != ' ' }
-    if (start < 0) return null
+    if (start < 0 || url[start] !in "dD") return null
     val header = imageDataHeaders.firstOrNull { url.startsWith(it, start, ignoreCase = true) } ?: return null
     // Kotlin's ignoreCase folds non-ASCII letters too.
     return header.takeIf { (start until start + it.length).all { i -> url[i].code < 128 } }
