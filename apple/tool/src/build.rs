@@ -142,7 +142,7 @@ use publication::{development_sites, launch_link, worlds};
 pub use scene_headers::scene_headers;
 pub(crate) use swift_flags::swift_args;
 use swift_flags::*;
-pub(crate) use swift_hooks::is_gesture_commit;
+pub(crate) use swift_hooks::bridge_events;
 pub use swift_hooks::window_hooks::{emit_fold_hooks, SCROLL_EDGE_HOOKS};
 pub use swift_hooks::{
     emit_image_loader_hooks, emit_row_raster_list_links, scene_catalogue, standalone_search_hooks,

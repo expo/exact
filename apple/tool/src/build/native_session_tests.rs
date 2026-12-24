@@ -113,8 +113,18 @@ fn seeded_gesture_commits_require_a_bridge_even_before_the_first_handler() {
         .unwrap();
     assert!(linked.swift.contains("func dispatchGestureCommit("));
     assert!(!linked.gesture_header.is_empty());
-    let cues = crate::root().join("apple/haptics/HapticFeedback.swift");
-    assert!(linked.required_sources.contains(&cues));
+    for file in [
+        "motion/GestureEvents.swift",
+        "motion/NoReorder.swift",
+        "haptics/HapticFeedback.swift",
+    ] {
+        assert!(
+            linked
+                .required_sources
+                .contains(&crate::root().join("apple").join(file)),
+            "{file}"
+        );
+    }
 }
 
 #[test]
@@ -133,4 +143,122 @@ fn seeded_a_long_press_needs_a_native_receiver() {
     let bridge = || Host::default().gestures().native_hints();
     assert!(bridge().emit(&plan).is_err());
     assert!(bridge().gesture_commits().emit(&plan).is_ok());
+}
+
+#[test]
+fn seeded_layout_pans_install_native_input_without_a_commit_dispatcher() {
+    let pan = || Host::default().layout_pan().transform().native_hints();
+    let compile = |extra| {
+        contract::compile(&format!(
+            r#"component App:
+  state x = 0
+  action shift(dx: number, dy: number):
+    x = x + dx
+  action reset:
+    x = 0
+  view:
+    column pan=shift panrelease=shift pancancel=reset:
+      {extra}
+"#
+        ))
+        .unwrap()
+    };
+    let direct = compile("view");
+    let bindings = pan().emit(&direct).unwrap();
+    assert!(bindings.gesture_header.is_empty());
+    assert!(bindings.required_sources.is_empty());
+    assert!(bindings.swift.contains("return LayoutPan"));
+    assert!(!bindings.swift.contains("dispatchGestureCommit"));
+    let receiver = "exact_clock_shown_install_gesture_receiver";
+    assert!(bindings.header.contains(receiver));
+    assert!(bindings.swift.contains(&format!("{receiver}(session)")));
+    let bridge = Host::default().native_hints().gestures().gesture_commits();
+    for (partial, remedy) in [
+        (bridge.transform(), "layout_pan()"),
+        (Host::default().layout_pan().transform(), "native_hints()"),
+        (Host::default().layout_pan().native_hints(), "transform()"),
+    ] {
+        let error = partial.emit(&direct).err().unwrap();
+        assert!(error.to_string().contains(remedy), "{error}");
+    }
+    for child in [
+        r#"view gesture="long-press" longpress=reset"#,
+        r#"view gesture="pan(x)" panrelease=shift"#,
+    ] {
+        let mixed = compile(child);
+        assert!(pan().emit(&mixed).is_err());
+        assert!(pan().gestures().emit(&mixed).is_err(), "{child}");
+        let both = pan().gestures().gesture_commits().emit(&mixed).unwrap();
+        assert!(both.swift.contains("func dispatchGestureCommit("));
+        assert!(both.swift.contains("return LayoutPan"));
+    }
+    let passive = compile(r#"view gesture="pan(x)""#);
+    let bindings = pan().gestures().emit(&passive).unwrap();
+    assert!(!bindings.swift.contains("dispatchGestureCommit"));
+}
+
+#[test]
+fn seeded_pan_companions_follow_the_axis_and_selectable_text() {
+    let plan = contract::compile(
+        r#"component App:
+  state x = 0
+  action shift(dx: number, dy: number):
+    x = x + dx
+  view:
+    column pan=shift touch-action="pan-y":
+      text "Word" user-select="text"
+"#,
+    )
+    .unwrap();
+    let bindings = Host::default()
+        .layout_pan()
+        .transform()
+        .native_hints()
+        .emit(&plan)
+        .unwrap();
+    for file in ["AxisLayoutPan.swift", "PanSelection.swift"] {
+        assert!(
+            bindings.required_sources.iter().any(|s| s.ends_with(file)),
+            "{file}"
+        );
+    }
+}
+
+#[test]
+fn seeded_tap_handlers_receive_the_requested_positions() {
+    let plan = contract::compile(include_str!(
+        "../../../../contract/tests/fixtures/tap-positions.contract"
+    ))
+    .unwrap();
+    let bindings = Host::default()
+        .native_hints()
+        .gestures()
+        .gesture_commits()
+        .emit(&plan)
+        .unwrap();
+    assert!(bindings.swift.contains("touch.location(in: target)"));
+}
+
+#[test]
+fn seeded_maxlength_installs_field_policy_for_an_input_only_editor() {
+    let plan = contract::compile(
+        r#"component App:
+  state text = ""
+  action edit(next: string):
+    text = next
+  view:
+    input value=text input=edit maxlength=4 aria-label="Draft"
+"#,
+    )
+    .unwrap();
+    let field = || Host::default().field().field_input();
+    let linked = field().native_hints().emit(&plan).unwrap();
+    assert!(linked
+        .swift
+        .contains("exact_clock_shown_install_field_policy(session)"));
+    assert!(linked
+        .required_sources
+        .iter()
+        .any(|p| p.ends_with("FieldLength.swift")));
+    assert!(field().emit(&plan).is_err());
 }

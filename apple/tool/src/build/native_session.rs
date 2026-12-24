@@ -3,9 +3,11 @@
 //! Use the product builder when Exact owns your app. Use this emitter when you
 //! already link `exact_clock_shown_create_styled_inputs_dialogs`. Your bridge
 //! supplies that constructor, styled measurement, dialogs, field queue and
-//! submit entries. Your app retains its launch, registry, transport and menus.
+//! submit entries. Your app supplies its launch screen (`LaunchScreen`),
+//! session view (including `controlPress(_:value:)`), registry and transport.
 //!
-//! Declare only implementations you compile, with their matching Swift defines.
+//! Compile [Bindings::required_sources] alongside the presenters you declare.
+//! Match the Swift defines to the implementations and the C header.
 //! For example, `visual_effects()` assumes `VISUAL_STYLE`. An authored opacity
 //! alone keeps the fallback. The emitter selects input receivers from the plan
 //! and secure capture from its password fields. Your host admits the plan,
@@ -34,7 +36,6 @@ pub struct Host {
     hooks: SwiftHooks,
     links: LinkSelection,
     command_drain: bool,
-    layout_pan: bool,
 }
 
 /// Generated source for the host's build.
@@ -48,7 +49,7 @@ pub struct Bindings {
     /// Include these C declarations where the gesture bridge sees them.
     /// Empty unless the host links gestures.
     pub gesture_header: &'static str,
-    /// Also compile these SDK companions for buttons, commands and gesture cues.
+    /// Also compile these SDK companions for buttons, editor commands and gestures.
     pub required_sources: Vec<PathBuf>,
 }
 
@@ -65,16 +66,19 @@ macro_rules! capabilities {
 impl Host {
     /// Acknowledge host commands even when the initial plan has none.
     /// With [native fields](Self::field), also compile `FieldFocus.swift`.
-    /// The emitted source list covers `selectText` and `setRangeText`.
+    /// The source list covers `selectText`, `setRangeText` and `setSelectionRange`.
     pub fn command_drain(mut self) -> Self {
         self.command_drain = true;
         self
     }
-    /// Compile LayoutPan.swift with transforms and native hints.
+
+    /// Compile `LayoutPan.swift`, `GestureScroll.swift` and `NativeInput.swift`
+    /// with [transforms](Self::transform) and [native hints](Self::native_hints).
     pub fn layout_pan(mut self) -> Self {
-        self.layout_pan = true;
+        self.hooks.layout_pan = Some(Default::default());
         self
     }
+
     capabilities! {(links)
         reports => "Report list scrolls and renewals to this session.",
         navigation => "Bind the host's window, owner and navigation entries.",
@@ -85,7 +89,7 @@ impl Host {
         text_styles => "Link the TEXT_STYLES implementation.",
         typography => "Use TypographyLabel for text.",
         button => "Use native buttons. [Native hints](Self::native_hints) supply authored face overrides.",
-        field => "Compile Field.swift and KeyboardHost.swift with FIELD.",
+        field => "Compile Field.swift and KeyboardHost.swift with FIELD. Fields with maxlength need field_input() and native_hints().",
         padded_fields => "Use InsetTextField with [fields](Self::field) and [native hints](Self::native_hints).",
         field_input => "Link FIELD_INPUT to deliver edits from [fields](Self::field).",
         field_keys => "Link FIELD_KEYS for hardware keys, including capture and bubble handlers.",
@@ -108,7 +112,7 @@ impl Host {
         fold_env => "Use the host's fold environment.",
         clock => "Wake the view for session deadlines.",
         alerts => "Use native alerts.",
-        gestures => "Compile GestureBridge.swift with [native hints](Self::native_hints). Custom haptic resources require the product builder.",
+        gestures => "Compile GestureBridge.swift and GestureScroll.swift with [native hints](Self::native_hints). Custom haptic resources require the product builder.",
         gesture_commits => "Deliver commits through the [gesture bridge](Self::gestures).",
     }
 
@@ -116,14 +120,22 @@ impl Host {
     ///
     /// # Errors
     ///
-    /// Gestures need the bridge and native hints. A plan with commit handlers
-    /// also needs the commit receiver. Editors that select or replace text
-    /// need native fields and a command drain.
+    /// Gesture programs require the bridge and native hints. Layout pans
+    /// use transforms and native hints directly. Editor selection and
+    /// replacement require native fields and a command drain.
     pub fn emit(mut self, plan: &Plan) -> Result<Bindings> {
         let missing = |reason| Err(Failure::check(reason));
         let hooks = &mut self.hooks;
-        if self.layout_pan {
-            hooks.layout_pan = swift_hooks::layout_pan(plan);
+        if let Some(pan) = swift_hooks::layout_pan(plan) {
+            if hooks.layout_pan.is_none() {
+                return missing(
+                    "Link LayoutPan.swift and declare layout_pan() to handle pan events.",
+                );
+            }
+            hooks.layout_pan = Some(pan);
+        }
+        if hooks.layout_pan.is_some() && !(hooks.transform && hooks.native_hints) {
+            return missing("Layout pans require transform() and native_hints().");
         }
         if !hooks.gestures && (hooks.gesture_commits || swift_hooks::needs_gesture_bridge(plan)) {
             return missing("Link GestureBridge.swift and declare gestures() to receive gestures.");
@@ -131,16 +143,26 @@ impl Host {
         if hooks.gestures && !hooks.native_hints {
             return missing("The gesture bridge requires NATIVE_HINTS. Declare native_hints().");
         }
-        if !hooks.gesture_commits && swift_hooks::plan_uses_gesture_commits(plan) {
+        if !hooks.gesture_commits
+            && plan
+                .nodes
+                .iter()
+                .any(|node| super::bridge_events(plan, &node).next().is_some())
+        {
             return missing(
                 "The plan handles gesture commits. Declare gesture_commits() to deliver them.",
             );
         }
+        hooks.tap_positions = plan.uses_tap_positions();
         let files = sharing::select(plan, false, false, false)
             .map_err(|(_, reason)| Failure::check(reason))?
             .editor_sources;
         if !files.is_empty() && !(hooks.field && self.command_drain) {
             return missing("Editor commands require field() and command_drain().");
+        }
+        let limited = hooks.field && selection::field_length(plan);
+        if limited && !(hooks.field_input && hooks.native_hints) {
+            return missing("Fields with maxlength require field_input() and native_hints().");
         }
 
         let mut bindings = Bindings {
@@ -153,6 +175,11 @@ impl Host {
         let swift = &mut bindings.swift;
         let files = &mut bindings.required_sources;
         files.swift(hooks.button, "glass/ButtonConfiguration");
+        files.swift(limited, "controls/FieldLength");
+        if let Some(pan) = hooks.layout_pan {
+            pan.companions(files);
+        }
+        hooks.gesture_companions(plan, false, files);
         let carrier = CapturedInputs::CLOCK_SHOWN;
         hooks.captured_shown = carrier.shown;
         hooks.captured_clock = hooks.clock;
@@ -161,8 +188,9 @@ impl Host {
 
         let submit = selection::field_submit(plan);
         let keys = selection::window_keys(plan) || selection::separator_keys(plan);
-        let policy = selection::field_policy(plan);
-        let receivers = [policy, submit, keys, hooks.hover, hooks.gesture_commits];
+        let policy = limited || selection::field_policy(plan);
+        let receiver = hooks.gesture_commits || hooks.layout_pan.is_some();
+        let receivers = [policy, submit, keys, hooks.hover, receiver];
         captured_inputs::emit_installers(header, swift, carrier.prefix(), false, receivers);
         if hooks.test_identifiers {
             carrier.emit_identifiers(header, swift, false);
