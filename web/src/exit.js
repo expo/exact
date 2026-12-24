@@ -1,46 +1,122 @@
-// Take the box before a replacement can move it. Only the copy outlives the row.
-function playExits(parent,rows){
-  const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-  const keep=new Set(rows.map(row=>row.key));
-  for(const [node,animation] of parent._exits){
-    if(keep.has(node.dataset.k))continue;
-    parent._exits.delete(node);
-    if(reduced.matches)continue;
-    const {left,top,width,height}=node.getBoundingClientRect();
-    if(!width||!height)continue;
-    const copy=node.cloneNode(true),css=getComputedStyle(node);
-    /*fields{*/
-    // Cloning a field keeps its edited value. Restore its viewport after layout.
-    const fields='input,textarea';
-    const offsets=Array.from(node.querySelectorAll(fields),field=>[field.scrollLeft,field.scrollTop]);
-    /*}else{*//*}fields*/
-    copy.inert=true;
-    copy.setAttribute('aria-hidden','true');
-    for(const element of [copy,...copy.querySelectorAll('*')]){
-      for(const attr of element.getAttributeNames()){
-        if(/^data-(destructive|exact-(layout|control|mode|ink|material|blur|own-ink))$/.test(attr))continue;
-        if(attr.startsWith('data-')||['id','name','form','autofocus'].includes(attr))element.removeAttribute(attr);
+// Match the previous view before any sibling can move a departing box.
+let exitView;
+const exitMotion=matchMedia('(prefers-reduced-motion: reduce)'),exitCopies=new Set();
+function patch(parent,rows,...rest){
+  if(parent!==r)return patchContent(parent,rows,...rest);
+  const leaving=[];
+  /*slide{*/if(published?.stack.at(-1)?.[0]!==routeTop()[0]){
+    clearExits();
+    exitView=null;
+  }/*}else{*//*}slide*/
+  if(exitView&&!exitMotion.matches){
+    function visit(parent,before,after,removed){
+      if(before===after||!Array.isArray(before))return;
+      const next=new Map(after?.map(row=>[row.key,row]));
+      for(const entry of exitCopies){
+        if(entry.owner===parent&&next.has(entry.key))retireExit(entry);
+      }
+      let nodes;
+      for(const row of before){
+        const kept=next.get(row.key);
+        if(row===kept||kept&&kept.children===row.children)continue;
+        nodes??=new Map(Array.from(parent.children,n=>[n._k??n.dataset.k,n]));
+        const node=nodes.get(row.key);
+        if(!node)continue;
+        const lost=removed||(!kept&&{owner:parent,key:row.key});
+        if(lost&&row.exit)captureExit(node,row.exit,lost,leaving);
+        else visit(node,row.children,kept?.children,lost);
       }
     }
-    /*modes{*/
-    for(const name of css)if(name.startsWith('--exact-mode-'))copy.style.setProperty(name,css.getPropertyValue(name));
-    /*}else{*//*}modes*/
-    for(const name of ['font','lineHeight','color','colorScheme','direction','textAlign',
-                       'letterSpacing','wordSpacing','whiteSpace'])copy.style[name]=css[name];
-    Object.assign(copy.style,{
-      position:'fixed',margin:0,inset:'auto',left:left+'px',top:top+'px',
-      boxSizing:'border-box',width:width+'px',height:height+'px',
-      pointerEvents:'none',transition:'none',animation
-    });
-    document.documentElement.append(copy);
-    /*fields{*/copy.querySelectorAll(fields).forEach((field,i)=>field.scroll(...offsets[i]));/*}else{*//*}fields*/
-    function retire(){
-      copy.remove();
-      reduced.removeEventListener('change',retire);
-      removeEventListener('pagehide',retire);
-    }
-    reduced.addEventListener('change',retire);
-    addEventListener('pagehide',retire);
-    Promise.allSettled(copy.getAnimations().map(a=>a.finished)).then(retire);
+    visit(r,exitView,rows);
   }
+  // The keyed writer owns only live children, even in a scroll port.
+  for(const entry of exitCopies)if(entry.host!==document.documentElement)(entry.layer||entry.copy).remove();
+  patchContent(parent,rows,...rest);
+  exitView=rows;
+  for(const entry of exitCopies){
+    if(!entry.owner.isConnected)retireExit(entry);
+    else if(!entry.copy.isConnected)placeExit(entry);
+  }
+  for(const entry of leaving)playExit(entry);
 }
+
+function captureExit(node,effects,lost,leaving){
+  let {left,top,width,height}=node.getBoundingClientRect();
+  if(!width||!height)return;
+  const copy=node.cloneNode(true),css=getComputedStyle(node);
+  let host=r===document.body?document.documentElement:r,position='fixed';
+  /*scroll{*/
+  for(let box=lost.owner;box&&box!==r;box=box.parentElement){
+    if(getComputedStyle(box).overflow==='visible')continue;
+    const rect=box.getBoundingClientRect();
+    left+=box.scrollLeft-rect.left-box.clientLeft;
+    top+=box.scrollTop-rect.top-box.clientTop;
+    host=box;
+    position='absolute';
+    break;
+  }
+  /*}else{*//*}scroll*/
+  /*fields{*/
+  // Cloning a field keeps its edited value. Restore its viewport after layout.
+  const offsets=exitFields(node).map(field=>[field.scrollLeft,field.scrollTop]);
+  /*}else{*//*}fields*/
+  copy.inert=true;
+  copy.setAttribute('aria-hidden','true');
+  for(const element of [copy,...copy.querySelectorAll('*')]){
+    for(const attr of element.getAttributeNames()){
+      if(/^data-(destructive|exact-(layout|control|mode|ink|material|blur|own-ink))$/.test(attr))continue;
+      if(attr.startsWith('data-')||['id','name','form','autofocus'].includes(attr))element.removeAttribute(attr);
+    }
+  }
+  /*modes{*/
+  for(const name of css)if(name.startsWith('--exact-mode-'))copy.style.setProperty(name,css.getPropertyValue(name));
+  /*}else{*//*}modes*/
+  for(const name of ['font','lineHeight','color','colorScheme','direction','textAlign',
+                     'letterSpacing','wordSpacing','whiteSpace'])copy.style[name]=css[name];
+  Object.assign(copy.style,{
+    position,margin:0,inset:'auto',left:left+'px',top:top+'px',
+    boxSizing:'border-box',width:width+'px',height:height+'px',
+    pointerEvents:'none',transition:'none',animation:'none'
+  });
+  leaving.push({...lost,copy,host,effects,/*fields{*/offsets/*}else{*//*}fields*/});
+}
+function placeExit(entry){
+  let {host,copy}=entry;
+  /*scroll{*/
+  // Absolutely positioned children would otherwise extend the scroll range.
+  if(host!==r&&host!==document.documentElement){
+    const layer=entry.layer=host._exitLayer??=document.createElement('div');
+    if(!layer.isConnected){
+      layer.style.cssText='position:absolute;left:0;top:0;pointer-events:none;overflow:clip;width:'+host.scrollWidth+'px;height:'+host.scrollHeight+'px';
+      host.append(layer);
+    }
+    host=layer;
+  }
+  /*}else{*//*}scroll*/
+  host.append(copy);
+  /*fields{*/exitFields(copy).forEach((field,i)=>field.scroll(...entry.offsets[i]));/*}else{*//*}fields*/
+}
+function playExit(entry){
+  const {copy,effects}=entry;
+  placeExit(entry);
+  entry.animations=effects.map(([frames,timing])=>copy.animate(frames,timing));
+  exitCopies.add(entry);
+  Promise.allSettled(entry.animations.map(a=>a.finished)).then(()=>retireExit(entry));
+}
+/*fields{*/
+function exitFields(node){
+  return node.matches('input,textarea')?[node]:Array.from(node.querySelectorAll('input,textarea'));
+}
+/*}else{*//*}fields*/
+function retireExit(entry){
+  if(!exitCopies.delete(entry))return;
+  entry.copy.remove();
+  /*scroll{*/if(entry.layer&&!entry.layer.childElementCount)entry.layer.remove();/*}else{*//*}scroll*/
+  for(const a of entry.animations)a.cancel();
+}
+function clearExits(){
+  for(const entry of exitCopies)retireExit(entry);
+}
+exitMotion.addEventListener('change',clearExits/*embed{*/,{signal:routeEmbedAc.signal}/*}else{*//*}embed*/);
+addEventListener('pagehide',clearExits);
+/*embed{*/routeEmbedAc.signal.addEventListener('abort',clearExits);/*}else{*//*}embed*/

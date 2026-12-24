@@ -28,7 +28,7 @@ pub(crate) fn stylesheet(plan: &Plan) -> String {
         .iter()
         .filter(|look| plan.baked_site(&plan.node(look.node)))
         .flat_map(|look| look.bindings.iter().map(|id| plan.binding(id)));
-    let mut used = plan.facts.motion.exit_names.clone();
+    let mut used = BTreeSet::new();
     let dynamic = plan
         .view_bindings()
         .chain(looks)
@@ -53,40 +53,56 @@ pub(crate) fn stylesheet(plan: &Plan) -> String {
     css
 }
 
-// Copying a live surface could start a second player, frame or module.
-// A plain box can leave a passive copy. Report whether it needs field scroll offsets.
-pub(crate) fn check_exit(plan: &Plan, site: usize, list: &Animations) -> Result<bool, String> {
-    use exact_kernel_style::NodeType;
-    use exact_motion::Property;
-    use exact_plan::{NodesId, RegionKind};
-    let root = NodesId(site as u32);
-    let node = plan.node(root);
-    let branch = node.arm.map(|arm| plan.region(plan.arm(arm).region));
-    let Some(region) = branch.filter(|r| {
-        r.kind == RegionKind::When
-            && r.arm.is_none()
-            && node.parent.is_none()
-            && plan.router.is_none()
-            && crate::resource::transactional(plan)
-    }) else {
-        return Err("For a two-factor `scale` exit, put the box directly under an outer `if` that changes with local state on a standalone page without a router. Use `animation` for a mounted box.".into());
-    };
-    if !list
-        .properties()
-        .iter()
-        .all(|p| matches!(p, Property::Scale | Property::Opacity))
-    {
-        return Err("Use only `scale` and `opacity` in a two-factor web exit.".into());
-    }
-    // A viewport copy would apply a transform twice or escape an ancestor’s clip.
-    let mut next = Some(root);
-    while let Some(id) = next {
-        let n = plan.node(id);
-        next = if id == root { region.parent } else { n.parent };
-        if id != root && NodeType::from_wire(n.node_type).is_some_and(NodeType::scrolls_by_default)
-        {
-            return Err("Move the box with the two-factor `scale` exit outside `scroll` and `list`. Its copy would escape the scroll area.".into());
+// Web Animations takes milliseconds and camel-case property names. CSS timing
+// applies to each interval, including the implicit interval before a lone "to".
+pub(crate) fn effect(list: &Animations) -> String {
+    use exact_motion::{animation::value_css, Property};
+    use serde_json::json;
+    let mut effects = Vec::new();
+    for a in &list.0 {
+        let stops = &a.keyframes.0;
+        let mut frames = Vec::new();
+        for stop in stops.iter() {
+            let mut frame = json!({"offset":stop.offset});
+            if stops.len() > 1 {
+                frame["easing"] = json!(stop.easing.as_ref().unwrap_or(&a.easing).css());
+            }
+            for &(property, value) in &stop.values {
+                let name = match property {
+                    Property::BackgroundColor => "backgroundColor",
+                    _ => property.css_name(),
+                };
+                let mut css = value_css(property, value);
+                if property == Property::Scale && value.x != value.y {
+                    css.push_str(&format!(" {}", value.y as f32));
+                }
+                if let Some((_, dark)) = stop.dark.iter().find(|(p, _)| *p == property) {
+                    css = format!("light-dark({css}, {})", value_css(property, *dark));
+                }
+                frame[name] = json!(css);
+            }
+            frames.push(frame);
         }
+        let mut timing = json!({"duration":a.duration*1000., "delay":a.delay*1000.,
+            "iterations":a.iterations, "direction":a.direction.name(), "fill":a.fill.name()});
+        if stops.len() == 1 {
+            timing["easing"] = json!(a.easing.css());
+        }
+        effects.push(json!([frames, timing]));
+    }
+    json!(effects).to_string()
+}
+
+// A detached copy cannot reproduce a live surface or its parent's compositing.
+pub(crate) fn check_exit(plan: &Plan, site: usize) -> Result<(bool, bool), String> {
+    use exact_kernel_style::NodeType;
+    use exact_plan::NodesId;
+    let root = NodesId(site as u32);
+    let mut scroll = false;
+    for id in crate::mode::ancestry(plan, Some(root)) {
+        let n = plan.node(id);
+        scroll |= id != root
+            && NodeType::from_wire(n.node_type).is_some_and(NodeType::scrolls_by_default);
         if crate::plan::bindings(plan, &n).any(|b| {
             use StyleId::*;
             if crate::grouped::is_prop(&b, exact_kernel_style::PropId::BackgroundMaterial) {
@@ -94,7 +110,7 @@ pub(crate) fn check_exit(plan: &Plan, site: usize, list: &Animations) -> Result<
             }
             b.kind == BindingKind::Style
                 && match StyleId::from_bit(b.id.into()) {
-                    Some(Scale | Rotate | Translate | Animation) => true,
+                    Some(Scale | Rotate | Translate | Transform) => true,
                     Some(
                         OverflowX | OverflowY | ClipPath | Opacity | MaskImage | Filter
                         | BackdropFilter,
@@ -102,33 +118,42 @@ pub(crate) fn check_exit(plan: &Plan, site: usize, list: &Animations) -> Result<
                     _ => false,
                 }
         }) {
-            return Err("Use a two-factor `scale` exit on an untransformed box outside animated, translucent, clipped, masked or filtered containers, including parents with `backgroundMaterial`.".into());
+            return Err("needs a box without a transform and parents without transforms, clips, opacity, masks, filters or background materials.".into());
         }
     }
     let mut fields = false;
-    let mut pending = vec![root];
-    while let Some(id) = pending.pop() {
-        let n = plan.node(id);
-        let (tag, _) = crate::projection::nodes::plan_element(plan, &n)?;
-        let parent = Some(id);
-        use NodeType::*;
-        let plain = match (NodeType::from_wire(n.node_type), tag.as_str()) {
-            (Some(View), "div") => true,
-            (Some(Text), "div" | "span") | (Some(Pressable | Control), "button") => id != root,
-            (Some(TextInput), "input" | "textarea") => {
-                fields = true;
-                id != root
+    let mut pending = vec![(Some(root), plan.node(root).arm)];
+    let mut bodies = BTreeSet::new();
+    while let Some((parent, arm)) = pending.pop() {
+        if let Some(id) = parent {
+            let node = plan.node(id);
+            let surface = match NodeType::from_wire(node.node_type) {
+                Some(NodeType::Video) => Some("media"),
+                Some(NodeType::Canvas) => Some("a canvas"),
+                Some(NodeType::WebView) => Some("an iframe"),
+                Some(NodeType::NativeView) => Some("a custom view"),
+                _ => None,
+            };
+            if let Some(tag) = surface {
+                return Err(format!(
+                    "cannot copy {tag}. Move it outside the departing element."
+                ));
             }
-            _ => false,
-        };
-        if !plain
-            || plan.regions_at(parent, n.arm).next().is_some()
-            || plan.uses_at(parent, n.arm).next().is_some()
-            || plan.slots_at(parent, n.arm).next().is_some()
-        {
-            return Err("Put a two-factor `scale` exit on a plain box containing text, buttons or text fields. Use `animation` for other content.".into());
+            fields |= node.node_type == NodeType::TextInput as u8;
         }
-        pending.extend(plan.nodes_at(parent, n.arm).map(|(i, _)| NodesId(i as u32)));
+        pending.extend(
+            plan.nodes_at(parent, arm)
+                .map(|(i, _)| (Some(NodesId(i as u32)), arm)),
+        );
+        for (_, region) in plan.regions_at(parent, arm) {
+            pending.extend(region.arms.iter().map(|a| (None, Some(a))));
+        }
+        for (_, call) in plan.uses_at(parent, arm) {
+            let body = plan.component_def(call.def).arm;
+            if bodies.insert(body) {
+                pending.push((None, Some(body)));
+            }
+        }
     }
-    Ok(fields)
+    Ok((fields, scroll))
 }

@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
@@ -14,6 +14,124 @@ component App:
   view:
     box width=300 height=80 testId="mark" animation="fade 1s linear both paused"
 `;
+
+const banner = 'button "Banner" testId="banner" height=48 press=hide';
+const fade = `keyframes fade:
+  to opacity=0
+component App:
+  state shown = true
+  action hide:
+    shown = false
+  view:
+    column width=300:
+      button "Hide" testId="hide" press=hide
+      if shown:
+        column:
+          if shown:
+            ${banner} -exact-exit-animation=(shown ? "fade 200ms linear both" : "none")
+      button "Under" height=48 press=hide
+`;
+const tracks = fade.replace('  to opacity=0', `  from translate="0 0" rotate=0 scale=1 background-color="#000" opacity=1
+  to translate="50% 20px" rotate=90 scale=0.5 background-color="#fff" opacity=0`);
+const routed = `routes nav:
+  home "/":
+    detail "/detail"
+keyframes fade:
+  to opacity=0
+component App:
+  action hide:
+    nav = push(nav, "/detail")
+  action backHome:
+    nav = back(nav)
+  view:
+    column width=300:
+      button "Hide" testId="hide" press=hide
+      if stack(nav).length == 1:
+        column -exact-exit-animation="fade 200ms linear both":
+          ${banner} -exact-exit-animation="fade 1s linear both"
+      button "Under" height=48 press=hide
+      button "Back" press=backHome
+`;
+const rows = (parent, n = 1) => `keyframes fade:
+  to opacity=0
+component App:
+  state n = ${n}
+  action hide:
+    n = 0
+  action show:
+    n = 1
+  view:
+    column width=300:
+      button "Hide" testId="hide" press=hide
+      button "Show" testId="show" press=show
+      ${parent} testId="pane" height=120:
+        for i in range(n) key=i:
+          ${banner} -exact-exit-animation="fade 200ms linear both"
+        button "Under" height=48 press=hide
+        box height=400
+`;
+
+async function checkFade(page, scrolled) {
+  const box = await page.getByTestId('banner').boundingBox();
+  const hide = page.getByTestId('hide');
+  const result = await hide.evaluate(button => {
+    button.click();
+    return button.getRootNode().getAnimations().map(a => {
+      a.pause();
+      a.currentTime = 100;
+      const node = a.effect.target;
+      return [getComputedStyle(node).opacity, node.getBoundingClientRect().top, node.inert];
+    });
+  });
+  expect(result).toEqual([['0.5', box.y, true]]);
+  const session = await page.context().newCDPSession(page);
+  const {nodes} = await session.send('Accessibility.getFullAXTree');
+  await session.detach();
+  expect(nodes.some(node => node.name?.value === 'Banner')).toBe(false);
+  expect(nodes.some(node => node.name?.value === 'Under')).toBe(true);
+  expect((await page.getByRole('button', {name:'Under'}).boundingBox()).y).toBe(box.y);
+  await page.evaluate(() => document.addEventListener('click', e => window.hit = e.composedPath()[0].textContent, {once:true, capture:true}));
+  await page.mouse.click(box.x + 12, box.y + 12);
+  expect(await page.evaluate(() => window.hit)).toBe('Under');
+  const copy = page.locator('[inert]');
+  if (scrolled) {
+    await page.getByTestId('pane').evaluate(el => { el.scrollTop = 24; });
+    expect((await copy.boundingBox()).y).toBe(box.y - 24);
+    expect(await copy.evaluate(el => new Promise(resolve => {
+      const observer = new IntersectionObserver(([entry]) => {
+        observer.disconnect();
+        resolve(entry.intersectionRect.height);
+      });
+      observer.observe(el);
+    }))).toBe(24);
+  }
+  expect(await copy.count()).toBe(1);
+  await copy.evaluate(async el => {
+    const [exit] = el.getAnimations();
+    exit.finish();
+    await exit.finished;
+  });
+  expect(await copy.count()).toBe(0);
+  if (scrolled) {
+    const show = page.getByTestId('show');
+    await show.click();
+    await hide.evaluate(el => { el.click(); document.getAnimations()[0].pause(); });
+    await show.click();
+    expect(await copy.count()).toBe(0);
+  }
+}
+
+async function checkBatch(page) {
+  const result = await page.getByTestId('hide').evaluate(async button => {
+    button.click();
+    const animations = document.getAnimations();
+    const pane = document.querySelector('[data-testid=pane]');
+    const height = pane.scrollHeight, ends = new Set();
+    await Promise.all(animations.map(a => a.finished.then(() => ends.add(document.timeline.currentTime))));
+    return [animations.length, ends.size, document.querySelectorAll('[inert]').length, height === pane.scrollHeight];
+  });
+  expect(result).toEqual([200, 1, 0, true]);
+}
 
 const shrink = `keyframes shrink:
   from scale=1 opacity=1
@@ -148,11 +266,7 @@ async function checkSwap(page) {
   await page.evaluate(() => { document.getAnimations()[0].currentTime = 0; });
   await page.getByTestId('pill').click();
   expect(await composer.count()).toBe(1);
-  await page.evaluate(async () => {
-    const [exit] = document.getAnimations();
-    exit.finish();
-    await exit.finished;
-  });
+  expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
   expect(await page.getByText('Draft', {exact:true}).count()).toBe(1);
   for (const reason of ['cancel', 'pagehide']) {
     const retired = await call.evaluate(async (button, reason) => {
@@ -246,16 +360,24 @@ test('the browser runs the document’s selected keyframes and changes animation
   const app = mkdtempSync(resolve(tmpdir(), 'exact-keyframes-'));
   let browser, server, site;
   try {
-    copyFileSync(resolve(root, 'apps/hello/app.json'), resolve(app, 'app.json'));
+    const config = readFileSync(resolve(root, 'apps/hello/app.json'), 'utf8');
     server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch(request) {
       const path = new URL(request.url).pathname;
+      if (path === '/mount') return new Response('<div id="app"></div>', {headers:{'Content-Type':'text/html'}});
       return new Response(Bun.file(resolve(site, path === '/' ? 'index.html' : path.slice(1))));
     }});
     browser = await suiteBrowser();
     const live = readFileSync(resolve(root, 'contract/corpus/keyframes.contract'), 'utf8');
     const cli = webPublisher(process.env.EXACT_BIN);
-    for (const [name, source] of [['live', live], ['still', still], ['swap', swap], ['passive', passive],
+    for (const [name, source] of [
+      ['fade', fade], ['tracks', tracks], ['routed', routed], ['slide', routed], ['rows', rows('scroll')],
+      ['list', rows('list listStyle="none"')], ['batch', rows('scroll', 200)], ['embed', fade],
+      ['live', live], ['still', still], ['swap', swap], ['passive', passive],
       ['scroll', scroll], ['view', view], ['fields', fields], ['paint', paint]]) {
+      const manifest = JSON.parse(config);
+      if (name === 'routed') manifest.web_routes = {client_shell:true};
+      if (name === 'slide') manifest.web_routes = {client_shell:true, transition:'slide'};
+      writeFileSync(resolve(app, 'app.json'), JSON.stringify(manifest));
       if (name === 'fields' || name === 'paint') writeFileSync(resolve(app, 'app.forma'), `forma composer
 axes
   tone = cool | warm
@@ -268,19 +390,44 @@ theme
       for (const dev of [false, true]) {
         site = resolve(app, name + (dev ? '-dev' : '-release'));
         const result = Bun.spawnSync([cli, '--static-web', 'build',
-          app, '--out', site, ...(dev ? ['--dev'] : [])], {cwd: root});
+          app, '--out', site, ...(name === 'embed' ? ['--embed'] : []), ...(dev ? ['--dev'] : [])], {cwd: root});
         expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
         const page = await browser.newPage();
         try {
-          await page.goto(server.url.href);
+          if (name === 'embed') {
+            await page.goto(server.url.href + 'mount');
+            await page.evaluate(async () => (await import('/index.js')).mount(document.querySelector('#app')));
+          } else await page.goto(server.url.href);
           const mark = page.getByTestId('mark');
           const names = await page.evaluate(() => Array.from(document.styleSheets)
             .flatMap(sheet => Array.from(sheet.cssRules))
             .filter(rule => rule instanceof CSSKeyframesRule).map(rule => rule.name));
-          if (name === 'fields' || name === 'paint') {
+          if (name === 'slide') {
+            await page.evaluate(() => {
+              document.startViewTransition = update => (window.slide = {update, types:new Set(), ready:Promise.resolve(), finished:new Promise(()=>{})});
+            });
+            await page.getByTestId('hide').click();
+            expect(await page.evaluate(() => {
+              slide.update();
+              return [slide.types.has('exact-push'), document.getAnimations().length, location.pathname];
+            })).toEqual([true, 0, '/detail']);
+          } else if (name === 'tracks') {
+            expect(await page.getByTestId('hide').evaluate(button => {
+              button.click();
+              const [exit] = document.getAnimations();
+              exit.pause();
+              exit.currentTime = 100;
+              const css = getComputedStyle(exit.effect.target);
+              return [css.translate, css.rotate, css.scale, css.backgroundColor, css.opacity];
+            })).toEqual(['25% 10px', '45deg', '0.75', 'rgb(128, 128, 128)', '0.5']);
+          } else if (name === 'batch') {
+            await checkBatch(page);
+          } else if (['fade','routed','rows','list','embed'].includes(name)) {
+            await checkFade(page, name === 'rows' || name === 'list');
+          } else if (name === 'fields' || name === 'paint') {
             await checkCopy(page, name === 'fields');
           } else if (name === 'swap' || name === 'passive') {
-            expect(names).toEqual(['shrink']);
+            expect(names).toEqual([]);
             await checkSwap(page);
           } else if (name === 'view') {
             expect(names).toEqual(['grow']);

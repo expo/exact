@@ -4,7 +4,7 @@ use std::fs;
 const EXIT: &str = "-exact-exit-animation";
 const LAYOUT: &str = "-exact-layout-transition";
 
-fn compare_pages(name: &str, value: &str, counts: (usize, usize)) {
+fn compare_pages(name: &str, value: &str) {
     let live = r#"component App:
   state shown = true
   action toggle:
@@ -16,53 +16,48 @@ fn compare_pages(name: &str, value: &str, counts: (usize, usize)) {
         text "First" height=32@exit
       text "Row" height=32@layout"#;
     let literal = "component App:\n  view:\n    text \"Row\" height=32";
-    let publish = |body: &str, expected: Option<(usize, usize)>| {
+    let publish = |body: &str, declared: bool| {
         let source = format!("keyframes leave:\n  to opacity=0\n{body}\n");
         let (_dir, mut request) = fixture(&source);
         request.development = false;
         let page = crate::prepare(&request).unwrap();
         let check = crate::check_source(&request.app.join("app.contract"), &source);
         for findings in [check, page.warnings] {
-            if let Some((exits, layouts)) = expected {
+            if declared && name == LAYOUT {
                 assert_eq!(findings.len(), 1, "{findings:?}");
                 let note = &findings[0];
                 assert_eq!(note.id, "web.motion-ignored");
-                assert!(
-                    note.message.contains(&format!("{exits} {EXIT}")),
-                    "{note:?}"
-                );
-                assert!(
-                    note.message.contains(&format!("{layouts} {LAYOUT}")),
-                    "{note:?}"
-                );
+                assert!(note.message.contains(&format!("1 {LAYOUT}")), "{note:?}");
+                assert!(!note.message.contains(EXIT), "{note:?}");
             } else {
                 assert!(findings.is_empty(), "{findings:?}");
             }
         }
         page.files
     };
-    let plain = publish(literal, None);
+    let plain = publish(literal, false);
     let commented =
         format!("{literal}\n    // {name}={value:?}\n    /- text \"Off\" {name}={value:?}");
-    assert!(plain == publish(&commented, None));
-    assert!(plain == publish(&format!("{literal} {name}={value:?}"), Some(counts)));
+    assert!(plain == publish(&commented, false));
+    assert!(plain == publish(&format!("{literal} {name}={value:?}"), true));
 
     let row = |declaration: &str| {
         live.replace("@exit", if name == EXIT { declaration } else { "" })
             .replace("@layout", if name == LAYOUT { declaration } else { "" })
     };
     let bound = format!(r#" {name}=(shown ? "{value}" : "none")"#);
-    assert!(publish(&row(""), None) == publish(&row(&bound), Some(counts)));
+    let unchanged = publish(&row(""), false) == publish(&row(&bound), true);
+    assert_eq!(unchanged, name == LAYOUT);
 }
 
 #[test]
-fn ignored_motion_exit_leaves_static_and_interactive_pages_unchanged() {
-    compare_pages(EXIT, "leave 2s", (1, 0));
+fn only_interactive_pages_with_a_departing_element_pay_for_exits() {
+    compare_pages(EXIT, "leave 2s");
 }
 
 #[test]
 fn ignored_motion_layout_leaves_static_and_interactive_pages_unchanged() {
-    compare_pages(LAYOUT, "2s ease", (0, 1));
+    compare_pages(LAYOUT, "2s ease");
 }
 
 #[test]
@@ -107,12 +102,7 @@ component Row(on: bool):
         let note = &findings[0];
         assert_eq!(note.id, "web.motion-ignored");
         assert_eq!(note.severity, exact_diag::Severity::Warning);
-        for words in [
-            "1 -exact-exit-animation",
-            "3 -exact-layout-transition",
-            "do not play on the web yet",
-            "layout changes are immediate",
-        ] {
+        for words in ["3 -exact-layout-transition", "layout changes are immediate"] {
             assert!(note.message.contains(words), "{note:?}");
         }
     }
@@ -278,45 +268,39 @@ fn web_scale_exit_overrides_a_uniform_class_exit_without_a_warning() {
 }
 
 #[test]
-fn web_scale_exits_require_a_literal_on_a_leaving_box() {
-    let source = FOLD;
-    let (_dir, request) = fixture(source);
-    let entry = request.app.join("app.contract");
-    assert!(crate::check_source(&entry, source).is_empty());
-    refuses_motion(&source.replace("      if shown:\n  ", ""), "two-factor");
-    refuses_motion(
-        &source.replace(
-            "\"fold 200ms linear\"",
-            "(shown ? \"fold 200ms linear\" : \"none\")",
-        ),
-        "literal",
-    );
-    refuses_motion(&source.replace("opacity=0", "rotate=90"), "opacity");
-    for parent in ["scroll height=55", r#"list height=55 listStyle="none""#] {
-        refuses_motion(
-            &source.replace("column:", &format!("{parent}:")),
-            "scroll area",
-        );
-    }
-    for style in [
+fn seeded_unavailable_exit_warns_only_at_the_affected_binding() {
+    let parents = [
         "scale=2",
         r#"backgroundMaterial="regular""#,
         r#"mask-image="linear-gradient(#000, transparent)""#,
         r#"filter="blur(4px)""#,
         r#"backdrop-filter="blur(4px)""#,
-    ] {
-        refuses_motion(
-            &source.replace("column:", &format!("column {style}:")),
-            "untransformed",
+    ];
+    let cases = parents.map(|style| {
+        FOLD.replace(
+            "        box",
+            &format!("        column {style}:\n          if shown:\n            box"),
+        )
+    });
+    let video = FOLD.trim_end().to_owned()
+        + ":\n          if shown:\n            video src=\"/movie.mp4\"\n";
+    for case in cases.into_iter().chain([video]) {
+        let source = case.replacen(
+            "      if shown:",
+            &format!("      if shown:\n        box {EXIT}=\"fold 1s\"\n      if shown:"),
+            1,
         );
+        let (_dir, request) = fixture(&source);
+        let check = crate::check_source(&request.app.join("app.contract"), &source);
+        for findings in [check, crate::prepare(&request).unwrap().warnings] {
+            assert_eq!(findings.len(), 1, "{findings:?}");
+            let note = &findings[0];
+            assert_eq!(note.id, "web.motion-ignored");
+            assert!(note.message.contains(EXIT));
+            let range = note.range.as_ref().unwrap();
+            assert!(range.start >= source.rfind(EXIT).unwrap(), "{range:?}");
+        }
     }
-    refuses_motion(
-        &source.replace("box -exact", "text \"Caption\" -exact"),
-        "plain box",
-    );
-    let result = crate::build_embed(&request, &Default::default());
-    assert_eq!(result.exit_code, 1);
-    assert!(result.findings[0].message.contains("--embed"));
 }
 
 #[test]

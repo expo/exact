@@ -615,8 +615,6 @@ pub(crate) fn script(
     page.boot.early_actions = page.cold.actions();
     // Deferred activation can open a different history entry before adoption.
     let fast_adopt = cold_rows && viewport_lists && !startup;
-    let exits = !plan.facts.motion.exits.is_empty();
-    const RECORD_EXIT: &str = "if(row.exit)(parent._exits??=new Map).set(node,row.exit);";
     // The projected spans belong to the editor and have no authored child rows.
     let mut descend = String::from(pick(adopt_windows, "&&row.windowPitch===undefined"));
     descend.push_if(f.replies.atoms, "&&!row.atoms");
@@ -630,7 +628,6 @@ pub(crate) fn script(
         format!("function adopt(parent,rows){{{body}}}")
     } else if fast_adopt {
         // A matching passive row can skip the first patch entirely.
-        adopt_site.push_if(exits, RECORD_EXIT);
         crate::control_emission::parts(crate::viewport_list::COLD, &[("adopt-site", &adopt_site)])?
     } else {
         // Document metadata has no cold child in the keyed pane.
@@ -904,14 +901,6 @@ pub(crate) fn script(
         crate::media::retire_surface_hooks(plan),
     );
     let mut row_hooks = controls.rows(&remove_tree);
-    if exits {
-        if cold_patch {
-            // Positional adoption mounts passive rows without recording them.
-            row_hooks.mount = RECORD_EXIT;
-        } else {
-            row_hooks.record.push_str(RECORD_EXIT);
-        }
-    }
     row_hooks.stable_focus = crate::active::focus_placement(plan) || variable_address;
     // A managed field stops accepting events at controlDrop. Deliver its blur
     // before retirement when the patch owns focus loss.
@@ -1130,19 +1119,6 @@ pub(crate) fn script(
             "if(node._text.data!==value)node._text.data=value;",
             "previewText(node._text,value);",
         )?;
-    }
-    if exits {
-        // List writers add arguments to the graph patch. The event guard renames both writers.
-        let start = if plan.facts.binding_graph.get() {
-            "if(parent._rows===rows)return;"
-        } else {
-            "function patch(parent,rows){"
-        };
-        dom.after(start, "if(parent._exits?.size)playExits(parent,rows);")?;
-        // A static color-scheme can also read a theme color from outside the copy.
-        let modes = crate::mode::retained(plan)
-            || matches!(f.ink_boundaries.get(), Some(Ok(ink)) if ink.iter().any(|i| i.reads));
-        js.push_str(&f.motion.exit_script(modes));
     }
     if patch_guard {
         dom = events::guard_patch(&dom)?;
