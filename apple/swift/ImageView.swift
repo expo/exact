@@ -68,7 +68,9 @@ final class SceneImageView: UIImageView {
   private weak var loader: ImageLoader?
   private var interest: (URL, UUID)?
   private var assetInterest: (NSString, UUID)?
-  var hasActiveImageInterest: Bool { interest != nil }
+  var hasActiveImageInterest: Bool {
+    interest != nil || (cacheOnlyImage(kind) && assetInterest != nil)
+  }
   var hasDeferredLazyLoad: Bool { deferredLazySize != nil }
   private var deferredLazySize: CGSize?
   private var lazyLoading = false
@@ -190,6 +192,8 @@ final class SceneImageView: UIImageView {
     loadPriority = priority
     if let (url, ticket) = interest {
       loader?.updatePriority(url, ticket, to: priority)
+    } else if cacheOnlyImage(kind), let (key, ticket) = assetInterest {
+      loader?.updateAssetPriority(key, ticket, to: priority)
     } else if let sz = deferredLazySize, priority != .behind, kind != 2 {
       deferredLazySize = nil
       requestIfSized(true, in: sz)
@@ -334,6 +338,7 @@ final class SceneImageView: UIImageView {
           (error as NSError).code != NSURLErrorCancelled
         else { return }
         if cacheOnlyImage(self.kind) {
+          self.clearLoadFailure()
           self.displayedImage = nil
           self.natural = .zero
           self.onNatural?(nil)

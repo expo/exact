@@ -87,9 +87,17 @@ impl SourceMap {
         plan: &Plan,
     ) -> Result<(), Vec<CompileError>> {
         let (full, map) = self.unpruned().map_or((plan, self), |(p, m)| (p, m));
-        Self::check_image_target(full, target, Some(map))?;
         let sites = &map.sites;
-        let mut errors = Vec::new();
+        let mut errors = Self::check_image_target(full, target, Some(map))
+            .err()
+            .unwrap_or_default();
+        let finish = |errors: Vec<CompileError>| {
+            if errors.is_empty() {
+                Ok(())
+            } else {
+                Err(errors.into_iter().map(|e| map.sources.resolve(e)).collect())
+            }
+        };
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
@@ -108,9 +116,7 @@ impl SourceMap {
             ));
         }
         if target == "web" {
-            return errors
-                .pop()
-                .map_or(Ok(()), |error| Err(vec![self.sources.resolve(error)]));
+            return finish(errors);
         }
         if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
             let message = format!(
@@ -233,14 +239,7 @@ impl SourceMap {
                 }
             }
         }
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors
-                .into_iter()
-                .map(|e| self.sources.resolve(e))
-                .collect())
-        }
+        finish(errors)
     }
 
     /// Resolve a host style key that already names the node that rejected it.

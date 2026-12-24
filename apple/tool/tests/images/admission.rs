@@ -78,6 +78,8 @@ fn image_catalogue_owns_refusals_and_a_successful_turn_clears_them() {
 fn cache_only_images_require_an_apple_reader_even_in_a_choice() {
     let path = root().join("apple/tool/tests/images/offline.contract");
     let (plan, map) = contract::compile_path_mapped(&path).unwrap();
+    let events = exact_apple_tool::build::ImageEvents::select(&plan, true, false);
+    assert!(events.load && events.error);
     let mut session = contract::CompileSession::new();
     for host in contract::MODULE_TARGETS {
         let mapped = session
@@ -99,7 +101,7 @@ fn cache_only_images_require_an_apple_reader_even_in_a_choice() {
                 "{errors:?}"
             );
             if located {
-                assert_eq!(e.span.line, 7, "{errors:?}");
+                assert_eq!(e.span.line, 12, "{errors:?}");
             }
         }
     }
@@ -108,5 +110,35 @@ fn cache_only_images_require_an_apple_reader_even_in_a_choice() {
         let normal = contract::compile(&source).unwrap();
         assert_eq!(contract::cache_only_image(&normal), None);
         contract::check_plan_target(&normal, "web", None, &path).unwrap();
+    }
+}
+
+#[test]
+fn cache_only_refusal_keeps_other_target_diagnostics() {
+    let path = std::path::Path::new("app.contract");
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(
+        path,
+        r#"component App:
+  state caption = ""
+  view:
+    column:
+      image "https://cards.example/cover.png" loading="only-if-cached" alt="Cover"
+      textarea bind=caption keyboardDismissMode="interactive" aria-label="Caption"
+"#,
+    );
+    for host in ["android", "web"] {
+        let errors = session
+            .check_target(path, Some(host), &mut Default::default())
+            .err()
+            .expect(host);
+        for (line, name) in [(5, "only-if-cached"), (6, "keyboardDismissMode")] {
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.span.line == line && e.message.contains(name)),
+                "{errors:?}"
+            );
+        }
     }
 }

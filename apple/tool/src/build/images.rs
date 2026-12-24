@@ -28,9 +28,18 @@ pub fn uses_image_data(plan: &exact_plan::Plan) -> bool {
 
 /// Generate both Apple loaders from the same headers as Contract admission.
 pub fn image_loader_swift(data: bool, cache_only: bool) -> String {
-    let test = if cache_only { "kind == 3" } else { "false" };
+    // Erase the AppKit flight discriminator and UIKit waiter rank in ordinary image builds.
+    let (test, field) = if cache_only {
+        (
+            "kind == 3",
+            "let value: T?\n  init(_ value: T?) { self.value = value }",
+        )
+    } else {
+        ("false", "var value: T? { nil }\n  init(_ value: T?) {}")
+    };
     format!(
-        "@inline(__always) func cacheOnlyImage(_ kind: UInt32) -> Bool {{ {test} }}\n{}",
+        "@inline(__always) func cacheOnlyImage(_ kind: UInt32) -> Bool {{ {test} }}\n\
+         struct CacheOnlyField<T: Hashable>: Hashable {{\n  {field}\n}}\n{}",
         image_data_swift(data)
     )
 }

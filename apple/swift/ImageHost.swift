@@ -77,10 +77,13 @@ extension SessionView {
 
   func scheduleImagePriorityRebalance() {
     guard !imageLoader.priorityRebalancePending else { return }
-    var hasDeferred: Bool {
-      views.values.contains { ($0 as? SceneImageView)?.hasDeferredLazyLoad == true }
+    var waiting: Bool {
+      views.values.contains {
+        guard let view = $0 as? SceneImageView else { return false }
+        return view.hasDeferredLazyLoad || view.hasActiveImageInterest
+      }
     }
-    guard !imageLoader.flights.isEmpty || hasDeferred else { return }
+    guard !imageLoader.flights.isEmpty || waiting else { return }
     imageLoader.priorityRebalancePending = true
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }

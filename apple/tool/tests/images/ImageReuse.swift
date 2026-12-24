@@ -212,7 +212,51 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
         headerFields: ["Cache-Control": policy, "ETag": "card"])
       reader.diskCache.store(url, response: response, data: png)
       try await show(path, hit: hit)
+      if hit {
+        guard reader.delivered?.contains(url as NSURL) == true else {
+          throw URLError(.resourceUnavailable)
+        }
+        let decoded = photo.image
+        photo.cancelImage()
+        try await show(path, hit: true)
+        guard photo.image === decoded else { throw URLError(.cannotDecodeContentData) }
+      }
     }
+    #if DEVELOPMENT
+      let refused = URL(string: base + "/corrupt")!
+      let response = HTTPURLResponse(
+        url: refused, statusCode: 200, httpVersion: nil,
+        headerFields: ["Cache-Control": "max-age=300"])
+      reader.diskCache.store(refused, response: response, data: Data([0]))
+      try await show("/corrupt", kind: 0, hit: false)
+      precondition(photo.readback()["loadFailure"] as? String != "")
+      try await show("/corrupt", hit: false)
+      precondition(photo.readback()["loadFailure"] as? String == "")
+      let queue = ImageLoader(maxConcurrentDecodes: 1)
+      let release = DispatchSemaphore(value: 0)
+      queue.scheduler.enqueue(priority: .visible) { release.wait() }
+      defer { release.signal() }
+      let url = URL(string: base + "/fresh")!
+      func join(_ rank: ImagePriority) -> (NSString, UUID) {
+        queue.loadCachedRemote(url, pixels: .zero, fit: 2, scale: 1, priority: rank) { _ in
+          fatalError("A cancelled read delivered an image")
+        }!
+      }
+      let (key, first) = join(.lookahead)
+      let (_, second) = join(.visible)
+      let deadline = CACurrentMediaTime() + 5
+      while queue.scheduler.pendingPriority(first) == nil {
+        guard CACurrentMediaTime() < deadline else { throw URLError(.timedOut) }
+        try await Task.sleep(nanoseconds: 10_000_000)
+      }
+      precondition(queue.scheduler.pendingPriority(first) == .visible)
+      queue.cancelAsset(key, second)
+      precondition(queue.scheduler.pendingPriority(first) == .lookahead)
+      queue.updateRemotePriorityForRaster(key, first, to: .visible)
+      precondition(queue.scheduler.pendingPriority(first) == .visible)
+      queue.cancelAsset(key, first)
+      precondition(queue.scheduler.pendingPriority(first) == nil)
+    #endif
     try await show("/missing", hit: false)
     let tasks: [URLSessionTask] = await withCheckedContinuation { reply in
       reader.session.getAllTasks { reply.resume(returning: $0) }
@@ -222,6 +266,17 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     let fetched = photo.image
     try await show("/missing", hit: true)
     guard photo.image === fetched else { throw URLError(.cannotDecodeContentData) }
+    // A row records its cancellation tickets before a warm image can trigger a repaint.
+    let later: Bool = await withCheckedContinuation { reply in
+      var returned = false
+      let pixels = CGSize(width: 40 * scale, height: 20 * scale)
+      let ticket = reader.loadRemoteForRaster(
+        URL(string: base + "/missing")!, pixels: pixels, fit: 2, scale: scale, kind: 3
+      ) { result in reply.resume(returning: returned && (try? result.get())?.image === fetched) }
+      precondition(ticket == nil)
+      returned = true
+    }
+    precondition(later)
   }
 
   func sameTurn(_ prefix: String) async throws -> [String: Any] {

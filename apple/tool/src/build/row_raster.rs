@@ -190,11 +190,8 @@ pub(super) fn emit_row_raster_hooks(out: &mut String, hooks: &SwiftHooks) {
              \x20     }\n\
              \x20   }\n\
              \x20 }\n\
-             \x20 if cacheOnlyImage(asset.kind), let url = URL(string: asset.name) {\n\
-             \x20   return view.imageLoader.loadCachedRemote(url, pixels: asset.pixels, fit: asset.fit, scale: asset.scale, priority: priority, done: finish)\n\
-             \x20 }\n\
-             \x20 if asset.kind == 0, let url = URL(string: asset.name) {\n\
-             \x20   return view.imageLoader.loadRemoteForRaster(url, pixels: asset.pixels, fit: asset.fit, scale: asset.scale, priority: priority, done: finish)\n\
+             \x20 if asset.kind == 0 || cacheOnlyImage(asset.kind), let url = URL(string: asset.name) {\n\
+             \x20   return view.imageLoader.loadRemoteForRaster(url, pixels: asset.pixels, fit: asset.fit, scale: asset.scale, priority: priority, kind: asset.kind, done: finish)\n\
              \x20 }\n\
              \x20 return view.imageLoader.loadAsset(asset.name, pixels: asset.pixels, priority: priority, done: finish)\n\
              }\n\

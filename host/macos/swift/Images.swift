@@ -158,7 +158,12 @@ final class MacImageLoader {
   private var session: URLSession?
   private let diskLimitBytes: Int64 = 128 * 1024 * 1024
   private var diskWriteCount = 0
-  private var flights: [URL: Flight] = [:]
+  // Share decoded pixels across policies, but never let a local read join a transfer.
+  private struct Request: Hashable {
+    let url: URL
+    let kind: CacheOnlyField<UInt32>
+  }
+  private var flights: [Request: Flight] = [:]
   // The dictionary owns the entries. Reordering a hit never scans other images.
   private final class Entry {
     let key: CacheKey
@@ -427,58 +432,38 @@ final class MacImageLoader {
       raw, expectedURL: url.absoluteString, nowWallMs: Int64(Date().timeIntervalSince1970 * 1000))
   }
 
-  func loadCachedRemote(
-    _ rawURL: URL, pixels: CGSize, fit: UInt32,
-    done: @escaping (Result<MacLoadedImage, Error>) -> Void
-  ) {
-    let url = rewriteURL(rawURL)
-    let key = CacheKey(url.absoluteString, pixels, fit)
-    if let cached = cachedImage(key) { return done(.success(cached)) }
-    assetWaiters[key, default: []].append(done)
-    guard assetWaiters[key]?.count == 1 else { return }
-    diskQueue.async { [weak self] in
-      guard let self else { return }
-      let bytes = Self.diskHit(self.diskFile(for: url), url)
-      self.decodeQueue.async {
-        let result = Result {
-          guard let bytes else { throw URLError(.resourceUnavailable) }
-          return try Self.decodeCGImage(ImagePixels.source(bytes), pixels: pixels, fit: fit)
-        }
-        DispatchQueue.main.async {
-          for waiter in self.assetWaiters.removeValue(forKey: key) ?? [] { waiter(result) }
-        }
-      }
-    }
-  }
-
   @discardableResult
   func loadRemote(
-    _ rawURL: URL, pixels: CGSize, fit: UInt32,
+    _ rawURL: URL, kind: UInt32 = 0, pixels: CGSize, fit: UInt32,
     done: @escaping (Result<MacLoadedImage, Error>) -> Void
   ) -> UUID {
     let url = rewriteURL(rawURL)
+    let request = Request(url: url, kind: CacheOnlyField(kind))
     let key = CacheKey(url.absoluteString, pixels, fit)
     let ticket = UUID()
     if let cached = cachedImage(key) {
       done(.success(cached))
       return ticket
     }
-    if let existing = flights[url] {
+    if let existing = flights[request] {
       let readyData = existing.lock.withLock { () -> Data? in
         existing.waiters[ticket] = (pixels, key, done)
         return existing.data
       }
-      if readyData != nil { decodeNextWaiterGroup(url: url, flight: existing) }
+      if readyData != nil { decodeNextWaiterGroup(request, flight: existing) }
       return ticket
     }
     let flight = Flight()
     flight.waiters[ticket] = (pixels, key, done)
-    flights[url] = flight
+    flights[request] = flight
     diskQueue.async { [weak self, weak flight] in
       guard let self, let flight else { return }
       let file = self.diskFile(for: url)
       if let bytes = Self.diskHit(file, url) {
-        return self.decodeAndFinish(url: url, flight: flight, data: bytes)
+        return self.decodeAndFinish(request, flight: flight, data: bytes)
+      }
+      if cacheOnlyImage(request.kind.value ?? 0) {
+        return self.fail(request, flight, URLError(.resourceUnavailable))
       }
       var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
       req.setValue(
@@ -496,17 +481,9 @@ final class MacImageLoader {
           {
             flight.lock.withLock { (flight.pendingMeta, flight.diskFile) = (meta, file) }
           }
-          self.decodeAndFinish(url: url, flight: flight, data: data)
+          self.decodeAndFinish(request, flight: flight, data: data)
         } else {
-          let failure = err ?? NSError(domain: "image HTTP \(code)", code: code)
-          DispatchQueue.main.async {
-            if self.flights[url] === flight { self.flights.removeValue(forKey: url) }
-            let waiters = flight.lock.withLock { () -> [Flight.Waiter] in
-              defer { flight.waiters.removeAll() }
-              return Array(flight.waiters.values)
-            }
-            for w in waiters { w.done(.failure(failure)) }
-          }
+          self.fail(request, flight, err ?? NSError(domain: "image HTTP \(code)", code: code))
         }
       }
       flight.start(task)
@@ -514,18 +491,26 @@ final class MacImageLoader {
     return ticket
   }
 
-  private func decodeAndFinish(url: URL, flight: Flight, data: Data) {
+  private func fail(_ request: Request, _ flight: Flight, _ error: Error) {
+    DispatchQueue.main.async {
+      guard self.flights[request] === flight else { return }
+      self.flights.removeValue(forKey: request)
+      for waiter in flight.waiters.values { waiter.done(.failure(error)) }
+    }
+  }
+
+  private func decodeAndFinish(_ request: Request, flight: Flight, data: Data) {
     flight.lock.withLock { flight.data = data }
     DispatchQueue.main.async { [weak self, weak flight] in
       guard let self, let flight else { return }
-      self.decodeNextWaiterGroup(url: url, flight: flight)
+      self.decodeNextWaiterGroup(request, flight: flight)
     }
   }
 
   // Recheck the live waiters after delivery. A callback can request
   // another size using the same bytes before it returns.
-  private func decodeNextWaiterGroup(url: URL, flight: Flight) {
-    guard flights[url] === flight else { return }
+  private func decodeNextWaiterGroup(_ request: Request, flight: Flight) {
+    guard flights[request] === flight else { return }
     let work = flight.lock.withLock { () -> (Data, Flight.Waiter?)? in
       guard !flight.decoding, let data = flight.data else { return nil }
       let first = flight.waiters.values.first
@@ -534,13 +519,13 @@ final class MacImageLoader {
     }
     guard let (data, maybeFirst) = work else { return }
     guard let first = maybeFirst else {
-      flights.removeValue(forKey: url)
+      flights.removeValue(forKey: request)
       return
     }
     let targetKey = first.key
     if let cached = cachedImage(targetKey) {
       for w in flight.finishGroup(matching: targetKey) { w.done(.success(cached)) }
-      return decodeNextWaiterGroup(url: url, flight: flight)
+      return decodeNextWaiterGroup(request, flight: flight)
     }
     decodeQueue.async { [weak self, weak flight] in
       guard let self, let flight else { return }
@@ -573,14 +558,14 @@ final class MacImageLoader {
           self.remember(loaded, targetKey)
         }
         for w in callbacks { w.done(result) }
-        self.decodeNextWaiterGroup(url: url, flight: flight)
+        self.decodeNextWaiterGroup(request, flight: flight)
       }
     }
   }
 
-  func cancel(_ rawURL: URL, _ ticket: UUID) {
-    let url = rewriteURL(rawURL)
-    guard let flight = flights[url] else { return }
+  func cancel(_ rawURL: URL, _ ticket: UUID, kind: UInt32) {
+    let request = Request(url: rewriteURL(rawURL), kind: CacheOnlyField(kind))
+    guard let flight = flights[request] else { return }
     let (empty, task) = flight.lock.withLock { () -> (Bool, URLSessionDataTask?) in
       flight.waiters.removeValue(forKey: ticket)
       let empty = flight.waiters.isEmpty
@@ -588,7 +573,7 @@ final class MacImageLoader {
       return (empty, empty ? flight.task : nil)
     }
     if empty {
-      flights.removeValue(forKey: url)
+      flights.removeValue(forKey: request)
       task?.cancel()
     }
   }
@@ -690,7 +675,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     super.viewDidEndLiveResize()
     loadRaster()
   }
-  deinit { if let (url, ticket) = interest { loader?.cancel(url, ticket) } }
+  deinit { if let (url, ticket) = interest { loader?.cancel(url, ticket, kind: kind) } }
   // Non-interactive images pass clicks through to enclosing buttons (`apps/shop`, `apps/apple-images`).
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   private func remountEdges() {
@@ -732,7 +717,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
 
   private func clearImage() {
     incarnation &+= 1
-    if let (url, ticket) = interest { loader?.cancel(url, ticket) }
+    if let (url, ticket) = interest { loader?.cancel(url, ticket, kind: kind) }
     (interest, rasterTarget, symbolDrawing, currentImage) = (nil, nil, nil, nil)
     (loadingRaster, needsMeasurement, natural, imageLayer.contents) = (false, false, .zero, nil)
   }
@@ -840,17 +825,19 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
         // Collapse intervening resizes into at most one follow-up request.
         if self.incarnation == expected && self.rasterTarget != target { self.loadRaster() }
       case .failure:
-        // A source change already cleared the layer. Keep a usable smaller image.
+        if cacheOnlyImage(self.kind) {
+          self.currentImage = nil
+          self.displayImage(.zero)
+        }
         if self.currentImage == nil { self.onNatural?(nil) }
       }
     }
-    if kind == 0, let url = URL(string: source) {
-      let ticket = loader.loadRemote(url, pixels: target.pixels, fit: target.fit, done: finish)
+    if kind == 0 || cacheOnlyImage(kind), let url = URL(string: source) {
+      let ticket = loader.loadRemote(
+        url, kind: kind, pixels: target.pixels, fit: target.fit, done: finish)
       if incarnation == expected && loadingRaster && rasterTarget == target {
         interest = (url, ticket)
       }
-    } else if cacheOnlyImage(kind), let url = URL(string: source) {
-      loader.loadCachedRemote(url, pixels: target.pixels, fit: target.fit, done: finish)
     } else if kind == 1 {
       loader.loadBundledAsset(source, pixels: target.pixels, fit: target.fit, done: finish)
     } else {
