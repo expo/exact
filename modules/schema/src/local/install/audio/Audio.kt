@@ -1,0 +1,108 @@
+package exact.local.audio
+
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.os.Handler
+import android.os.Looper
+import exact.android.ExactModuleContext
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Base64
+import kotlin.math.roundToInt
+
+private fun ExactModuleContext.transport() = service(Transport::class.java) { Transport() }
+
+suspend fun transportTime(context: ExactModuleContext) = context.transport().position()
+
+suspend fun stopTransport(context: ExactModuleContext) = context.transport().stop()
+
+suspend fun scheduleSounds(
+    context: ExactModuleContext, durationMs: Long, samples: List<String>, cues: List<SoundCue>
+): Double {
+    val player = context.transport()
+    val ticket = player.reserve()
+    val frames = mix(durationMs, samples, cues)
+    val track = AudioTrack.Builder()
+        .setAudioFormat(AudioFormat.Builder().setSampleRate(48000)
+            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+            .setEncoding(AudioFormat.ENCODING_PCM_FLOAT).build())
+        .setTransferMode(AudioTrack.MODE_STATIC)
+        .setBufferSizeInBytes(frames.size * 4).build()
+    try {
+        check(track.write(frames, 0, frames.size, AudioTrack.WRITE_BLOCKING) == frames.size)
+        checkNotNull(context.androidContext)
+        return player.start(ticket, track, frames.size)
+    } catch (error: Throwable) {
+        track.release()
+        throw error
+    }
+}
+
+private fun mix(duration: Long, samples: List<String>, cues: List<SoundCue>): FloatArray {
+    require(duration in 1..10000 && samples.size in 1..16 && cues.size in 1..128)
+    require(samples.sumOf { it.length.toLong() } <= 128000)
+    val bank = samples.map {
+        val bytes = Base64.getDecoder().decode(it)
+        require(bytes.isNotEmpty() && bytes.size % 2 == 0 && Base64.getEncoder().encodeToString(bytes) == it)
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+    }
+    val mix = FloatArray(duration.toInt() * 48)
+    for (cue in cues) {
+        require(cue.sample in 0L until bank.size && cue.gain in 0.0..1.0)
+        require(cue.atMs >= 0 && cue.atMs < duration)
+        val sound = bank[cue.sample.toInt()]
+        val start = (cue.atMs * 48).roundToInt()
+        require(start + sound.limit() <= mix.size)
+        for (i in 0 until sound.limit()) mix[start + i] += sound[i] * cue.gain.toFloat() / 32768
+    }
+    for (i in mix.indices) mix[i] = mix[i].coerceIn(-1f, 1f)
+    return mix
+}
+
+private class Transport : AutoCloseable, AudioTrack.OnPlaybackPositionUpdateListener {
+    private var generation = 0L
+    private var closed = false
+    private var active: AudioTrack? = null
+    private var take = 0.0
+    private var duration = 0.0
+
+    @Synchronized fun reserve() = ++generation
+
+    @Synchronized fun start(ticket: Long, track: AudioTrack, frames: Int): Double {
+        check(!closed && ticket == generation)
+        track.setPlaybackPositionUpdateListener(this, Handler(Looper.getMainLooper()))
+        check(track.setNotificationMarkerPosition(frames) == AudioTrack.SUCCESS)
+        active?.release()
+        active = null
+        track.play()
+        active = track
+        take = ticket.toDouble()
+        duration = frames / 48.0
+        return take
+    }
+
+    @Synchronized fun position() = TransportPosition(take = take,
+        timeMs = active?.let { minOf(duration, it.playbackHeadPosition / 48.0) } ?: duration)
+
+    override fun onPeriodicNotification(track: AudioTrack) {}
+
+    @Synchronized override fun onMarkerReached(track: AudioTrack) {
+        if (active === track) {
+            active = null
+            track.release()
+        }
+    }
+
+    @Synchronized fun stop() {
+        generation++
+        active?.release()
+        active = null
+        take = 0.0
+        duration = 0.0
+    }
+
+    @Synchronized override fun close() {
+        closed = true
+        stop()
+    }
+}
