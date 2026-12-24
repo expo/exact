@@ -1473,5 +1473,6 @@ mod cold_boot;
 mod floor;
 mod geometry;
 mod images;
+mod pages;
 mod paste;
 mod reorder;
