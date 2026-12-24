@@ -271,12 +271,27 @@ internal fun pointInsideRoundedNativeNode(
         !pointOutsideClosedRoundedCorners(localX, localY, node.shownWidth, effH, rTL, rTR, rBR, rBL)
 }
 
+/** Whether an app can show a view behind the canvas. */
+internal const val EXACT_HOLES_ENABLED = EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_ENABLED
+
 internal class ScrollEdges(context: Context) {
     val top = EdgeEffect(context)
     val bottom = EdgeEffect(context)
     val left = EdgeEffect(context)
     val right = EdgeEffect(context)
     val active get() = !top.isFinished || !bottom.isFinished || !left.isFinished || !right.isFinished
+
+    /** Each tells whether a scroller shows a video or a view with a surface of its own, which no recording holds. */
+    val surfaces = ArrayList<(Int) -> Boolean>(0)
+
+    /**
+     * Whether a stretched viewport is being recorded. A hole in the recording shows the page and
+     * not the view behind the canvas, so such a view draws in the recording.
+     */
+    var recording = false
+
+    /** Whether the content of [id] is drawn stretched. A viewport that shows a surface stays still. */
+    fun stretches(id: Int) = Build.VERSION.SDK_INT >= 31 && id != 0 && active && surfaces.none { it(id) }
 
     fun release() {
         top.onRelease()
@@ -286,9 +301,9 @@ internal class ScrollEdges(context: Context) {
     }
 
     inline fun draw(
-        canvas: Canvas, owner: Boolean, wPx: Float, hPx: Float, content: (Canvas) -> Unit,
+        canvas: Canvas, owner: Int, wPx: Float, hPx: Float, content: (Canvas) -> Unit,
     ): Boolean {
-        if (!owner || !active) {
+        if (owner == 0 || !active) {
             content(canvas)
             return false
         }
@@ -301,13 +316,16 @@ internal class ScrollEdges(context: Context) {
         val layer = RenderNode("scroll")
         layer.setPosition(0, 0, wPx.roundToInt(), hPx.roundToInt())
         val target = layer.beginRecording()
+        val stretches = !EXACT_HOLES_ENABLED || stretches(owner)
         val more = try {
-            content(target)
+            recording = stretches
+            content(if (stretches) target else canvas)
             drawEdges(target, wPx, hPx)
         } finally {
+            recording = false
             layer.endRecording()
         }
-        canvas.drawRenderNode(layer)
+        if (stretches) canvas.drawRenderNode(layer)
         return more
     }
 

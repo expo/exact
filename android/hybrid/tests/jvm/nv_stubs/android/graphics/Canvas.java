@@ -45,6 +45,9 @@ public class Canvas {
         return (x instanceof PorterDuffXfermode) && ((PorterDuffXfermode) x).mode == PorterDuff.Mode.CLEAR;
     }
 
+    public boolean isHardwareAccelerated() { return false; }
+    public void drawRenderNode(RenderNode node) {}
+
     public int save() {
         int id = saveCount++;
         ops.add(new DrawOp("save", 0, 0, 0, 0, 0, 255, false, false));

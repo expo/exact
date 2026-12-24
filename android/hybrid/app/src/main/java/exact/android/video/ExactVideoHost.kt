@@ -23,6 +23,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+internal const val EXACT_VIDEO_ENABLED = true
 internal const val EXACT_VIDEO_CONTROLS_ENABLED = ExactVideoControls.ENABLED
 
 /**
@@ -105,6 +106,7 @@ internal class ExactVideoHost(
     private var hardwareLayerInstalled = false
 
     init {
+        canvasView.edges.surfaces += { computeVideoAncestors(scene, bindings.keys).contains(it) }
         if (EXACT_VIDEO_CONTROLS_ENABLED) {
             scene.videoControls = { id -> bindings[id]?.controls }
         }

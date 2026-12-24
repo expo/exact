@@ -131,7 +131,7 @@ class ExactCanvasView(
     internal val primitives = CanvasPrimitives(density, measurer, vectors, themeState)
 
     private val scroller = OverScroller(context)
-    private val edges = ScrollEdges(context)
+    internal val edges = ScrollEdges(context)
     private var velocityTracker: VelocityTracker? = null
 
     private var activeScrollId: Int = 0
@@ -971,8 +971,8 @@ class ExactCanvasView(
                 canvas.save().also { primitives.clipChildren(canvas, node, wPx, hPx, hasRadius) }
             } else -1
             // A box inside the list is recorded unstretched, as the stretch moves its blur with it.
-            val stretches = node.id == activeScrollId && !(scene.backdrops.recording && scene.backdrops.blocksCache(node.id))
-            val more = edges.draw(canvas, stretches, wPx, hPx) { target ->
+            val still = node.id != activeScrollId || (scene.backdrops.recording && scene.backdrops.blocksCache(node.id))
+            val more = edges.draw(canvas, if (still) 0 else node.id, wPx, hPx) { target ->
                 val scSave = target.save()
                 target.clipRect(0f, 0f, wPx, hPx)
                 val scrollX = node.scrollX
@@ -1059,10 +1059,9 @@ class ExactCanvasView(
     private fun invokePreLayerPunch(
         punch: NativeViewPreLayerPunch?, canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float,
     ) {
-        punch?.invoke(
-            canvas, node, wPx, hPx, density, height.toFloat(),
-            gestures.hiddenReorderRowId, gestures::transformFor, ::punchVideoShape,
-        )
+        if (!EXACT_HOLES_ENABLED || punch == null || edges.recording) return
+        val apart = if (edges.stretches(activeScrollId)) activeScrollId else gestures.hiddenReorderRowId
+        punch(canvas, node, wPx, hPx, density, height.toFloat(), apart, gestures::transformFor, ::punchVideoShape)
     }
 
     private fun isPointOverContractOverlay(event: MotionEvent): Boolean {

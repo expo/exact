@@ -109,6 +109,7 @@ internal class ExactNativeViewHost private constructor(
         canvasView.nativeViewPreLayerPunch = ::punchNativeViewDescendants
         canvasView.nativeViewPunchClipOut = ::applyCanvasPunchClipOut
         canvasView.hasVisibleNativeViewAt = ::hasVisibleNativeViewAt
+        canvasView.edges.surfaces += ::showsSurface
         canvasView.setOnGenericMotionListener { _, ev -> canvasView.handleNativeGenericMotion(ev) }
         try {
             val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
@@ -222,7 +223,18 @@ internal class ExactNativeViewHost private constructor(
     ): Int {
         val b = bindings[nodeId] ?: return ExactCanvasView.PUNCH_SKIP_HIDDEN
         if (b.isHidden || b.instance == null) return ExactCanvasView.PUNCH_SKIP_HIDDEN
+        b.viewport.inRow = canvasView.edges.recording
+        if (b.viewport.inRow) {
+            val gesture = canvasView.gestureTransform(nodeId)?.opacity ?: 1f
+            b.drawInRow(canvas, (scene.nodes[nodeId]?.opacity ?: 1f) * gesture)
+            return ExactCanvasView.PUNCH_SKIP_HIDDEN
+        }
         return punchClipScratch.clipOutAll(canvas, b.canvasPunchExclusions, density, wPx, hPx)
+    }
+
+    private fun showsSurface(scroller: Int): Boolean = bindings.any { (id, binding) ->
+        !binding.isHidden && resolveFactory(binding.tag).requiresSeparateSurface() &&
+            generateSequence(scene.nodes[id]) { scene.nodes[it.parentId] }.any { it.id == scroller }
     }
 
     private fun isVisibleNativeView(nodeId: Int): Boolean {

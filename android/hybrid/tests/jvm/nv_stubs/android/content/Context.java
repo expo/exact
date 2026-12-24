@@ -13,6 +13,7 @@ public class Context {
 
     public int edgePulls;
     public int edgeReleases;
+    public boolean edgeStretched;
 
     public Resources getResources() { return resources; }
     public android.content.res.AssetManager getAssets() { throw new UnsupportedOperationException(); }
