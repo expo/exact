@@ -549,6 +549,29 @@ published('a tab that opened the site keeps the label of its button',
     expect(await rows(page)).toEqual(['2']);
   });
 
+for (const [kind, panes] of [
+  ['stack', `      for t in nav.tabs key=t.name:
+        for entry in t.stack key=entry.id:
+          column navigationKey=\`\${entry.id}\`:
+            input aria-label=entry.name testId=entry.name`],
+  ['fixed', `      column navigationKey="0":
+        text \`Home \${count}\`
+        input aria-label="Home" testId="home"`],
+]) {
+  published(`a covered tab keeps its field when the other tab loads with a ${kind} pane`,
+    'covered-' + kind, doubled(tabbed(requested).replace(' render=request', '')
+      + sections(panes, '        text `${double}` testId="row"')), '/',
+    async page => {
+      const field = page.getByTestId('home');
+      await field.fill('typed draft');
+      await page.getByRole('link', {name: 'Second'}).click();
+      await heading(page, 'Second');
+      await page.getByRole('link', {name: 'Home'}).click();
+      await heading(page, 'Home');
+      expect(await field.inputValue()).toBe('typed draft');
+    });
+}
+
 published('typed text in a component that two pages share stays after a link when a page shows its fragment',
   'shared-entry', requested.replace(' render=request', '') + sections(`      text top(nav).fragment
       Entry(label="One")
