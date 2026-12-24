@@ -41,6 +41,7 @@ impl WidgetAria {
 pub mod bars;
 pub mod confirmation;
 pub mod control;
+pub mod decorations;
 pub mod detents;
 mod enums;
 pub mod font_features;

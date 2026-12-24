@@ -1327,9 +1327,9 @@
   "same": true
  },
  "closedby=\"any\"": {
-  "generated": "<div id=\"target\"><dialog closedby=\"any\" style=\"position:absolute;\"></dialog></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'dialog',key:'n1'+k,attrs:{closedby:\"any\",style:\"position:absolute;\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><dialog closedby=\"any\" style=\"position:absolute;\"></dialog></div>",
+  "generated": "<div id=\"target\"><dialog closedby=\"any\"></dialog></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'dialog',key:'n1'+k,attrs:{closedby:\"any\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><dialog closedby=\"any\"></dialog></div>",
   "same": true
  },
  "spellcheck=\"sample\"": {
