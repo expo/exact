@@ -171,13 +171,13 @@ pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
              {covered}{{clip-path:polygon(0 0)!important}}{panel}}}"
         );
         if page_in_flow(plan) {
-            // `fixed` keeps a covered page out of the scroll range as well. Until the script
-            // knows its size, it is as wide as the window and as high as its styles say.
+            // `fixed` keeps a covered page out of the scroll range as well. A page that the script
+            // has not measured keeps its own styles. A fallback of `revert-layer` would drop them.
             css.push_str(&format!(
                 "@layer{{:where({covered}){{inset-inline:0}}\
-                 {covered}{{position:fixed!important;\
-                 width:var(--exact-page-w,revert-layer)!important;\
-                 height:var(--exact-page-h,revert-layer)!important}}}}"
+                 {covered}{{position:fixed!important}}\
+                 {covered}[style*=\"--exact-page\"]{{width:var(--exact-page-w)!important;\
+                 height:var(--exact-page-h)!important}}}}"
             ));
             if tabs {
                 css.push_str(&format!(
