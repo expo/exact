@@ -80,7 +80,7 @@ fn lift_geometry(a: &Attr) -> Option<(Expr, Expr)> {
 // A condition or match subject can use the same string for a different purpose.
 fn result_arms(
     value: &mut Expr,
-    rewrite: &impl Fn(&mut Expr) -> Result<(), LowerError>,
+    rewrite: &mut impl FnMut(&mut Expr) -> Result<(), LowerError>,
 ) -> Result<(), LowerError> {
     match value {
         Expr::Ternary(_, yes, no, _)
@@ -592,7 +592,7 @@ impl Lowerer<'_> {
                     StyleSyntax::Grid => values::grid_tokens(&self.cx, a).map(|g| vec![g]),
                     _ if *rows == [StyleId::ControlSize] => {
                         let mut attr = a.clone();
-                        result_arms(&mut attr.value, &|value| {
+                        result_arms(&mut attr.value, &mut |value| {
                             if let Expr::Str(word, _) = value {
                                 if word == "regular" {
                                     *word = "medium".into();
@@ -707,10 +707,14 @@ impl Lowerer<'_> {
                         a.span,
                     );
                 }
+                let mut computed_keys = None;
                 let rewritten = match values::prop_syntax(&a.name, prop) {
                     _ if prop == PropId::AccessibilityKeyShortcuts => {
                         let mut value = a.value.clone();
-                        result_arms(&mut value, &|v| {
+                        result_arms(&mut value, &mut |v| {
+                            if !matches!(v, Expr::Str(..) | Expr::None(_)) {
+                                computed_keys = self.cx.shortcut_modifier;
+                            }
                             crate::menus::shortcut(v, self.cx.shortcut_modifier)
                         })?;
                         Some(value)
@@ -746,6 +750,9 @@ impl Lowerer<'_> {
                     ty = Ty::String;
                 }
                 values::check_prop_value(&self.cx, &a.name, value, a.span, prop, &ty)?;
+                if let Some(key) = computed_keys {
+                    self.computed_shortcuts(&mut asm, value, scope, depth, key)?;
+                }
                 // ARIA's word-valued states; a bool is written as `true`/`false`.
                 if (values::aria_words(prop).is_some_and(|(_, w)| values::aria_takes_bool(w))
                     && ty == Ty::Bool)

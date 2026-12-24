@@ -20,7 +20,7 @@ pub(crate) fn read(manifest: &serde_json::Value, plan: &Plan) -> Result<Option<P
     Ok(uses.then_some(policy))
 }
 
-const APPLE: &str =
+pub(crate) const APPLE: &str =
     "/^(Mac|iPhone|iPad|iPod)/i.test(navigator.userAgentData?.platform??navigator.platform)";
 
 fn alternatives(text: &str) -> [String; 2] {
@@ -63,24 +63,38 @@ pub(crate) fn live(
     if let Ok((expr, _)) = choices {
         return portable.then_some(expr);
     }
-    // A computed list can mix valid chords with an invalid one.
-    Some(format!(
-        r#"String({value}).trim().split(/\s+/)
-        .filter(c=>!/\bMod\+/.test(c)||!/(^|\+)(Control|Meta)\+/.test(c))
-        .map(c=>c.replace(/(^|\+)Mod(?=\+)/g,{APPLE}?'$1Meta':'$1Control')).join(' ')"#
-    ))
+    plan.facts.live_rows.borrow_mut().shortcuts = true;
+    Some(format!("$shortcuts({value})"))
+}
+
+// An editable shortcut can acquire Mod after publication. Only a valid Mod
+// chord needs the platform, and all rows in the session share the answer.
+pub(crate) fn runtime() -> String {
+    format!(
+        r#"let $commandKey;
+function $shortcuts(value){{
+  const text=String(value).trim(),keys=text.split(/\s+/);
+  if(!text.includes('Mod'))return keys.join(' ');
+  return keys.filter(c=>/^(?:(?:Mod|Control|Alt|Shift|Meta)\+)*(?!Mod$)(?:[^+]+|\+)$/.test(c)
+    && !(c.includes('Mod+') && /(^|\+)(Control|Meta)\+/.test(c)))
+    .join(' ').replace(/Mod\+/g,()=>($commandKey??={APPLE}?'Meta+':'Control+'))
+}}"#
+    )
+}
+
+pub(crate) fn init(root: &str) -> String {
+    format!(
+        r#"{{
+        const i=+{APPLE};
+        for(const n of ({root}).querySelectorAll('[data-exact-keys]')){{
+            n.setAttribute('aria-keyshortcuts',JSON.parse(n.dataset.exactKeys)[i]);
+            delete n.dataset.exactKeys
+        }}
+    }}"#
+    )
 }
 
 pub(crate) fn publish(plan: &Plan, page: &mut Page) {
-    if plan.facts.command_key.get() {
-        page.run_once(&format!(r#"{{
-            const i=+{APPLE};
-            for(const n of document.currentScript.parentElement.querySelectorAll('[data-exact-keys]')){{
-                n.setAttribute('aria-keyshortcuts',JSON.parse(n.dataset.exactKeys)[i]);
-                delete n.dataset.exactKeys
-            }}
-        }}"#));
-    }
     let Some(policy) = &plan.facts.shortcuts else {
         return;
     };
@@ -99,11 +113,9 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page) {
         format!("{APPLE}?{meta}:{control}")
     };
     let links = plan.view_nodes().any(|(site, _)| {
-        use crate::projection::props::{direct, has_prop};
+        use crate::projection::props::has_prop;
         let keys = PropId::AccessibilityKeyShortcuts;
-        has_prop(plan, site, PropId::Href)
-            && has_prop(plan, site, keys)
-            && direct(plan, site, keys).is_none_or(|text| text.contains("Mod+"))
+        has_prop(plan, site, PropId::Href) && has_prop(plan, site, keys)
     });
     let source = crate::routes::select_template(include_str!("shortcuts.js"), "links", links);
     let source =

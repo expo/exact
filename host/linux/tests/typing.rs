@@ -497,10 +497,20 @@ fn computed_shortcuts_ignore_bad_chords_and_keep_the_rest_of_the_list() {
     let source = FORM
         .replace(
             "state log",
-            "state keys = \"Mod+Control+H Mod+S\"\n  state log",
+            "state keys = \"FooMod+K  Shift+Ctrl+Mod+K Mod+Control+H Mod+ Shift+Mod  + Mod++ Mod+Plus Shift+Mod+Control Shift+Mod+Mod+K Mod+S /\"\n  state log",
         )
         .replace("aria-keyshortcuts=\"Control+S\"", "aria-keyshortcuts=keys");
     let mut host = boot(&source);
+    let save = host
+        .companion()
+        .nodes
+        .values()
+        .find(|m| m.test_id.as_deref() == Some("save"))
+        .unwrap();
+    assert_eq!(
+        save.aria_keyshortcuts.as_deref(),
+        Some("+ Control++ Control+Plus Shift+Control+Control Shift+Control+Control+K Control+S /")
+    );
     chord(&mut host, CONTROL, H);
     assert_eq!(text(&host, "log"), "");
     chord(&mut host, CONTROL, S);

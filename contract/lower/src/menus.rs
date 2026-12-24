@@ -134,51 +134,123 @@ pub(crate) fn shortcut(value: &mut Expr, command: Option<&'static str>) -> Resul
         if let Some(key) = command.filter(|_| text.contains("Mod+")) {
             *text = text.replace("Mod+", &format!("{key}+"));
         }
-    } else if let Some(key) = command.filter(|_| !matches!(value, Expr::None(_))) {
-        *value = computed_shortcuts(value.clone(), key);
     }
     Ok(())
 }
 
-// Resolve a computed list one chord at a time. Dropping a mixed chord
-// before substitution keeps Mod+Control from becoming a plain Control.
-fn computed_shortcuts(mut value: Expr, command: &str) -> Expr {
-    use contract_syntax::BinOp;
-    let span = value.span();
-    let text = |s: &str| Expr::Str(s.into(), span);
-    let call = |name: &str, args| Expr::Call(name.into(), args, span);
-    let chord = Expr::Ident("$chord".into(), span);
-    let has = |name| call("includes", vec![chord.clone(), text(name)]);
-    let mixed = Expr::Binary(
-        BinOp::Or,
-        Box::new(has("Control+")),
-        Box::new(has("Meta+")),
-        span,
-    );
-    let key = text(&format!("{command}+"));
-    let replaced = call("replaceAll", vec![chord.clone(), text("Mod+"), key]);
-    let resolved = Expr::Ternary(
-        Box::new(mixed),
-        Box::new(text("")),
-        Box::new(replaced),
-        span,
-    );
-    let body = Expr::Ternary(
-        Box::new(has("Mod+")),
-        Box::new(resolved),
-        Box::new(chord),
-        span,
-    );
-    let map = Expr::Arrow {
-        params: vec!["$chord".into()],
-        body: Box::new(body),
-        span,
-    };
-    for space in ["\t", "\r", "\n", "\x0c"] {
-        value = call("replaceAll", vec![value, text(space), text(" ")]);
+impl Lowerer<'_> {
+    // The authored expression is already checked and on the stack. A fixed
+    // explicit chord needs no program. An editable list can acquire Mod later.
+    pub(crate) fn computed_shortcuts(
+        &mut self,
+        asm: &mut exact_plan::asm::Asm,
+        value: &Expr,
+        scope: &contract_types::Scope,
+        mut depth: u16,
+        command: &str,
+    ) -> Result<(), LowerError> {
+        use exact_plan::{Opcode as Op, Stdlib as F};
+        if let Expr::Ident(name, _) = value {
+            if let Some((contract_types::Ref::Slot(i), _)) = scope.lookup(name) {
+                let slot = self.slots[i as usize];
+                let plan = self.b.plan();
+                if !plan.slot(slot).persist
+                    && !plan.writes.iter().any(|w| w.slot == slot)
+                    && matches!(&self.root.states[i as usize].expr, Expr::Str(s, _) if !s.contains("Mod"))
+                {
+                    return Ok(());
+                }
+            }
+        }
+        let span = value.span();
+        let input = crate::next_local(&mut depth, span)?;
+        let unchanged = asm.label();
+        let done = asm.label();
+        let mut text = |s: &str| self.b.str(s);
+        asm.bind_local()
+            .load_local(input)
+            .str(text("Mod"))
+            .call(F::Includes)
+            .jump_if_false(unchanged);
+        asm.load_local(input);
+        for space in ["\t", "\r", "\n", "\x0c"] {
+            asm.str(text(space)).str(text(" ")).call(F::ReplaceAll);
+        }
+        asm.str(text(" ")).call(F::Split);
+        let chord = crate::next_local(&mut depth, span)?;
+        crate::next_local(&mut depth, span)?;
+        let scratch = crate::next_local(&mut depth, span)?;
+        let modifier = crate::next_local(&mut depth, span)?;
+        crate::next_local(&mut depth, span)?;
+        let filtered = asm.label();
+        let invalid = asm.label();
+        let plus = asm.label();
+        let check = asm.label();
+        asm.each_item(Op::Filter, filtered);
+        for word in ["", "Mod"] {
+            asm.load_local(chord)
+                .str(text(word))
+                .simple(Op::Ne)
+                .jump_if_false(invalid);
+        }
+        // Slice off the key. A literal plus occupies two empty fields.
+        let if_suffix = |asm: &mut exact_plan::asm::Asm, s, label| {
+            asm.load_local(chord)
+                .str(s)
+                .call(F::EndsWith)
+                .simple(Op::Not)
+                .jump_if_false(label);
+        };
+        asm.load_local(chord)
+            .str(text("+"))
+            .simple(Op::Ne)
+            .jump_if_false(plus);
+        if_suffix(asm, text("++"), plus);
+        if_suffix(asm, text("+"), invalid);
+        if_suffix(asm, text("+Mod"), invalid);
+        asm.number(-1.).jump(check);
+        asm.place(plus).number(-2.);
+        asm.place(check).bind_local();
+        asm.load_local(chord).str(text("+")).call(F::Split);
+        asm.number(0.)
+            .load_local(scratch)
+            .call(F::Slice)
+            .drop_local();
+        // Keep the chord if no modifier falls outside its allowed set.
+        let explicit = asm.label();
+        let ready = asm.label();
+        asm.str(text("Alt")).str(text("Shift"));
+        asm.load_local(chord)
+            .str(text("Mod+"))
+            .call(F::Includes)
+            .jump_if_false(explicit);
+        asm.str(text("Mod")).list(3).jump(ready);
+        asm.place(explicit)
+            .str(text("Meta"))
+            .str(text("Control"))
+            .list(4);
+        let modifiers = asm.label();
+        asm.place(ready)
+            .bind_local()
+            .each_item(Op::Filter, modifiers);
+        asm.load_local(scratch)
+            .load_local(modifier)
+            .call(F::Includes)
+            .simple(Op::Not);
+        asm.place(modifiers)
+            .drop_local()
+            .call(F::IsEmpty)
+            .jump(filtered);
+        asm.place(invalid).bool(false);
+        asm.place(filtered).str(text(" ")).call(F::Join);
+        asm.str(text("Mod+"))
+            .str(text(&format!("{command}+")))
+            .call(F::ReplaceAll)
+            .jump(done);
+        asm.place(unchanged).load_local(input);
+        asm.place(done).drop_local();
+        Ok(())
     }
-    let list = call("split", vec![value, text(" ")]);
-    call("join", vec![call("map", vec![list, map]), text(" ")])
 }
 
 /// LLP 1021 §5.3.3: a root's chord for File ▸ Close Window, the one host item

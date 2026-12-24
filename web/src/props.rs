@@ -701,7 +701,7 @@ pub(crate) fn attribute(
         _ => value.as_str().ok_or_else(bad)?.to_string(),
     };
     let text = printer.static_text(plan, text, namespace)?;
-    if printer == Printer::Tokens && text.contains("Mod+") {
+    if id == PropId::AccessibilityKeyShortcuts && text.contains("Mod+") {
         if let Some(plan) = plan {
             return Ok(crate::shortcuts::markup(plan, &text));
         }
@@ -1026,11 +1026,6 @@ pub(crate) fn expression_scoped(
         })?;
         return Ok(format!("...({choices})"));
     }
-    if id == PropId::AccessibilityKeyShortcuts {
-        if let Some(keys) = crate::shortcuts::live(plan, code, scope, value) {
-            return Ok(script_attribute("aria-keyshortcuts", &keys));
-        }
-    }
     if is_reference(id) {
         let (name, printer) = row(id, tag, ns)?;
         return idref::expression(plan, site, id, value, name, printer, scope, retained);
@@ -1060,6 +1055,11 @@ pub(crate) fn expression_scoped(
         retained()?
     };
     let value = value.as_str();
+    if id == PropId::AccessibilityKeyShortcuts {
+        if let Some(keys) = crate::shortcuts::live(plan, code, scope, value) {
+            return Ok(script_attribute("aria-keyshortcuts", &keys));
+        }
+    }
     if id == PropId::AccessibilityRole && crate::grouped::part(plan, site).wrapper.is_some() {
         match crate::plan::literal_string(plan, code) {
             Some("listitem") => return Ok("...{}".into()),

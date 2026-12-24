@@ -19,8 +19,11 @@ import { routeSlides } from './routes/slide.mjs';
 import { registerSiblingPaths } from './support/sibling-paths.mjs';
 import { unmatchedLinks } from './support/unmatched-links.mjs';
 import { registerTileReorder } from './support/tile-reorder.mjs';
-import { appShortcuts, platformShortcuts } from './support/app-shortcuts.mjs';
+import { appShortcuts, platformShortcuts, explicitLink, computedKeys, embeddedKeys } from './support/app-shortcuts.mjs';
 
+test('explicit link shortcuts activate links', () => explicitLink(build, visit));
+test('computed shortcuts read the platform only for Mod', () => computedKeys(build, visit));
+test('embedded shortcuts resolve on mount', () => embeddedKeys(build, visit));
 test('shortcuts use the reader’s command key', () => platformShortcuts(build, visit));
 
 for (const engine of ['chromium','firefox']) for (const dev of [false,true]) {
@@ -105,7 +108,7 @@ afterAll(async () => {
   if (work) rmSync(work, { recursive: true, force: true });
 });
 
-function build(name, source, dev, inputs = {}) {
+function build(name, source, dev, inputs = {}, flags = []) {
   const app = join(work, name);
   mkdirSync(app);
   writeFileSync(join(app, 'app.json'), '{"name":"Bounds","app":{"id":"dev.exact.bounds","name":"Bounds"}}');
@@ -116,7 +119,7 @@ function build(name, source, dev, inputs = {}) {
     writeFileSync(path, bytes);
   }
   const out = join(app, 'out');
-  const result = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json', ...(dev ? ['--dev'] : [])], { cwd: root });
+  const result = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json', ...flags, ...(dev ? ['--dev'] : [])], { cwd: root });
   return { result, out };
 }
 
