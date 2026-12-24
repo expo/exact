@@ -63,21 +63,11 @@ pub fn emit_module_js(source: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../tests/support/node.rs"]
 mod node;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[track_caller]
-    fn run(script: &str) {
-        node::run_at(env!("CARGO_MANIFEST_DIR"), script);
-    }
-
-    #[test]
-    fn seeded_exact_stream_handles_null_body_early_swap_cold_doors_and_island_import() {
-        let script = r#"
+#[test]
+fn seeded_exact_stream_handles_null_body_early_swap_cold_doors_and_island_import() {
+    let script = r#"
 import { startStream } from "./src/exact-stream.mjs";
 
 // Simulate cached <head> async module execution while document.body === null!
@@ -155,26 +145,26 @@ domReadyCb();
 if (!disconnected) throw new Error("Observer did not disconnect on DOMContentLoaded");
 console.log("OK");
 "#;
-        run(script);
+    node::run_at(env!("CARGO_MANIFEST_DIR"), script);
+}
+
+#[test]
+fn seeded_webview_bridge_rejects_spoofed_messages_same_origin_and_resize_loops() {
+    let emitted = emit_module_js(WEBVIEW_BRIDGE_MJS);
+    for banned in [
+        "allow-same-origin",
+        "allow-top-navigation",
+        "srcdoc",
+        "innerHTML",
+        "eval(",
+    ] {
+        assert!(
+            !emitted.contains(banned),
+            "webview-bridge.mjs must never emit `{banned}`"
+        );
     }
 
-    #[test]
-    fn seeded_webview_bridge_rejects_spoofed_messages_same_origin_and_resize_loops() {
-        let emitted = emit_module_js(WEBVIEW_BRIDGE_MJS);
-        for banned in [
-            "allow-same-origin",
-            "allow-top-navigation",
-            "srcdoc",
-            "innerHTML",
-            "eval(",
-        ] {
-            assert!(
-                !emitted.contains(banned),
-                "webview-bridge.mjs must never emit `{banned}`"
-            );
-        }
-
-        let script = r#"
+    let script = r#"
 import { mountBridge } from "./src/webview-bridge.mjs";
 
 // Seeded same-origin or blob: sandbox origin must fail closed.
@@ -248,6 +238,5 @@ onMsg({ source: iframe.contentWindow, data: { t: "r", h: 250 } });
 if (iframe.style.height !== "250px") throw new Error("Debounced resize after 120ms failed");
 console.log("OK");
 "#;
-        run(script);
-    }
+    node::run_at(env!("CARGO_MANIFEST_DIR"), script);
 }

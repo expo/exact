@@ -21,7 +21,7 @@ pub const MATH_MAX_BROTLI: usize = 1_229;
 pub const DIAGRAM_MAX_BROTLI: usize = 1_229;
 
 #[cfg(test)]
-#[path = "../tests/support/node.rs"]
+#[path = "../sdui/src/node.rs"]
 mod node;
 
 /// Measure the emitted module with the same Brotli settings as a publication.

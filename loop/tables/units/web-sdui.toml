@@ -7,6 +7,6 @@ gate = true
 
 package = "exact-web-sdui"
 
-paths = ["web/sdui", "web/tests/support/node.rs"]
+paths = ["web/sdui"]
 
 reason = "Node exercises early stream swaps, island imports and the webview message limits in the browser modules."

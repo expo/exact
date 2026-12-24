@@ -46,7 +46,7 @@ fn run_bun(script: &str) {
     );
 }
 
-#[path = "support/node.rs"]
+#[path = "../sdui/src/node.rs"]
 mod node;
 
 fn run_node_esm(script: &str) {
