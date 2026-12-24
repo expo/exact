@@ -19,7 +19,7 @@ mod paint_tests;
 
 /// The dynamic loader's links, for this crate's own tests.
 pub(crate) const DYNAMIC: Links = Links {
-    decoder: Decoder::with_timer_delays(u32::MAX, true, true),
+    decoder: Decoder::with_timer_delays(u32::MAX, true, true).with_functions(),
     product: None,
     clipboard: Some(admit_clipboard::<true>),
     opcodes: exact_core_eval::supports,
@@ -77,6 +77,7 @@ pub(crate) const DYNAMIC: Links = Links {
             .with_members()
             .with_visit_inputs()
             .with_failures()
+            .with_mutation_owners()
             .with_viewport()
             .with_host_facts()
             .with_page(),
@@ -296,7 +297,7 @@ fn schema_entries_have_one_disposition_and_no_stale_positive_rows() {
     for f in Stdlib::ALL {
         assert!(keys.contains(&format!("stdlib.{}", f.name())));
     }
-    let sections = catalog::section_counts(&p);
+    let sections = p.section_counts();
     let known: BTreeSet<_> = keys
         .iter()
         .map(String::as_str)
@@ -571,6 +572,8 @@ component App:
     );
     positive.insert("opcode.Call".into());
     positive.insert("table.mutation_failures".into());
+    positive.insert("table.page_targets".into());
+    positive.insert("table.functions".into());
     positive.extend(
         Stdlib::ALL
             .into_iter()

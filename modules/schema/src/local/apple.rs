@@ -70,13 +70,48 @@ fn location_keys(manifest: &Value) -> Result<(), String> {
             return Err(refuse(&format!("apple.permissions.{key}")));
         }
     }
-    if manifest["host"]["ios"]["backgroundModes"]
-        .as_array()
-        .is_some_and(|modes| modes.iter().any(|mode| mode == "location"))
+    if background_modes(manifest)
+        .iter()
+        .any(|mode| mode == "location")
     {
         return Err(refuse("location from host.ios.backgroundModes"));
     }
     Ok(())
+}
+
+fn background_modes(manifest: &Value) -> &[Value] {
+    manifest["host"]["ios"]["backgroundModes"]
+        .as_array()
+        .map_or(&[], Vec::as_slice)
+}
+
+pub fn requests_background_audio(manifest: &Value) -> bool {
+    background_modes(manifest)
+        .iter()
+        .any(|mode| mode == "audio")
+}
+
+/// Standard Swift providers also use the local/ prefix. Only an app-owned
+/// package or an element of the app can play for its background audio request.
+pub fn ios_background_audio<'a>(
+    manifest: &Value,
+    providers: impl IntoIterator<Item = &'a str>,
+    elements: bool,
+) -> Result<bool, String> {
+    if !requests_background_audio(manifest) {
+        return Ok(false);
+    }
+    if let Some(other) = background_modes(manifest)
+        .iter()
+        .find(|mode| *mode != "audio")
+    {
+        location_keys(manifest)?;
+        return Err(format!("Remove {other} from host.ios.backgroundModes. Only audio can be set here. Declare scheduled work in background_tasks."));
+    }
+    if !elements && !providers.into_iter().any(app_owned) {
+        return Err("Remove audio from host.ios.backgroundModes, link a local/ package that plays audio, or use audio or a video with audiovisualBackgroundPlaybackPolicy.".into());
+    }
+    Ok(true)
 }
 
 /// App approvals cover the union of selected providers, including an empty selection.
@@ -189,6 +224,7 @@ pub struct AppleProvider {
     pub temporary_files: bool,
     pub directory: PathBuf,
     pub sources: Vec<PathBuf>,
+    pub implementations: BTreeMap<String, String>,
 }
 
 /// Select sources and grants from the same slice. The tool supplies the
@@ -205,18 +241,19 @@ pub fn apple_provider(
         impl FnOnce() -> ModuleSchema,
     ),
 ) -> Result<AppleProvider, AppleAccessError> {
-    let recording = target == Target::Ios && provider_interface(id) == media::PACKAGE_ID;
+    let recording = matches!(target, Target::Ios | Target::Macos)
+        && provider_interface(id) == media::PACKAGE_ID;
     let (schema, folder, sources) = if recording {
-        let schema = linked_slice(
-            plan,
-            id,
-            media_schema(),
-            &[(media::AUDIO, &[media::START, media::STOP])],
-            include_bytes!("../../../registry/declarations/media.json"),
-        )?;
+        let schema = recording_schema(plan, id, media_schema())?;
         let folder = root.join("modules/packages/media/swift");
-        let sources = ["ExactMedia.swift", "RecordingProvider.swift"].map(|name| folder.join(name));
-        (schema, folder, sources.into())
+        let mut sources = vec![
+            folder.join("ExactMedia.swift"),
+            folder.join("RecordingProvider.swift"),
+        ];
+        if !schema.streams.is_empty() {
+            sources.push(folder.join("RecordingLevel.swift"));
+        }
+        (schema, folder, sources)
     } else if provider_interface(id) == browser::PACKAGE_ID {
         let schema = browser_provider(plan, id, browser_schema())?;
         let folder = root.join("modules/packages/in-app-browser");
@@ -225,6 +262,24 @@ pub fn apple_provider(
             .ok_or_else(|| format!("No browser provider for {}", target.as_str()))?;
         let sources = paths.iter().map(|path| folder.join(path)).collect();
         (schema, folder, sources)
+    } else if matches!(target, Target::Ios | Target::Macos)
+        && provider_interface(id) == translation::PACKAGE_ID
+    {
+        let schema = linked_slice(
+            plan,
+            id,
+            translation::schema(),
+            translation::CALLS,
+            include_bytes!("../../../registry/declarations/translation.json"),
+        )?;
+        let folder = root.join("modules/packages/translation");
+        let sources = schema
+            .slices
+            .iter()
+            .flat_map(|s| s.adapter_sources(target).unwrap())
+            .map(|name| folder.join(name))
+            .collect::<BTreeSet<_>>();
+        (schema, folder, sources.into_iter().collect())
     } else if matches!(target, Target::Ios | Target::Macos)
         && provider_interface(id) == NOTIFICATIONS
     {
@@ -290,6 +345,26 @@ pub fn apple_provider(
         .flat_map(|s| s.grants.iter().cloned())
         .collect();
     let access = apple_access(app, &schema.package_id, target, &grants)?;
+    let mut implementations = BTreeMap::new();
+    if !app_owned(id) && id != MAPS_PROVIDER {
+        let package = &schema.package_id;
+        let purposes = serde_json::to_vec(&access.purposes).map_err(|e| e.to_string())?;
+        implementations.insert(package.clone(), crate::digest::sha256_hex(&purposes));
+        // Pin files separately so an update can drop a slice and its sources.
+        for file in &sources {
+            let name = file
+                .strip_prefix(&folder)
+                .map_err(|e| e.to_string())?
+                .display();
+            let bytes = fs::read(file).map_err(|e| {
+                format!("{package} needs {name} ({e}). Reinstall the Apple toolchain.")
+            })?;
+            implementations.insert(
+                format!("{package}/{name}"),
+                crate::digest::sha256_hex(&bytes),
+            );
+        }
+    }
     let temporary_files = recording
         || (target == Target::Ios
             && access
@@ -297,6 +372,7 @@ pub fn apple_provider(
                 .iter()
                 .any(|g| matches!(g.as_str(), "fs.read" | "fs.write")));
     Ok(AppleProvider {
+        implementations,
         schema,
         access,
         temporary_files,

@@ -125,11 +125,15 @@ pub(super) fn open_collecting(
     size: (u32, u32),
     links: exact_core_plan::Links,
     launch: exact_origin_start::Launched,
+    #[cfg(test)] inspect: impl FnOnce(&text::Measurer),
 ) -> Result<Collecting, String> {
+    let measure = font.for_plan(selection.plan().plan());
+    #[cfg(test)]
+    inspect(&measure);
     Collecting::from_styled_selection(
         selection,
         1,
-        Box::new(font.measurer()),
+        Box::new(measure),
         viewport(size),
         links,
         Origin {
@@ -391,10 +395,18 @@ impl Display {
                 companion: &self.companion,
                 menus: None,
                 scroll: &self.scroll,
+                #[cfg(feature = "pointing")]
+                across: None,
                 typed: &self.typed,
                 #[cfg(feature = "slider")]
                 slider: None,
                 pictures: &self.pictures,
+                #[cfg(feature = "artwork")]
+                artwork: None,
+                #[cfg(feature = "dialogs")]
+                actions: None,
+                #[cfg(feature = "places")]
+                places: false,
                 focus: None,
                 caret: None,
                 size,

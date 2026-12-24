@@ -133,6 +133,7 @@ macro_rules! admission {
             $($(writeln!(out, "{} if metadata => {},", PropId::$scene_reader as u16, $scene_bit).unwrap();)*)*
             out.push_str("_ => 0, } }\n");
             writeln!(out, "pub const DELIVERY_CHECK: &str = {DELIVERY_CHECK:?};\npub const DELIVERY_CHECK_KEY: &str = \"command.{DELIVERY_CHECK}\";").unwrap();
+            writeln!(out, "pub(crate) const LIST_SELECTION: &str = {LIST_SELECTION:?};").unwrap();
             writeln!(out, "pub const PAGE_ZOOM_COMMAND: &str = {PAGE_ZOOM_COMMAND:?};").unwrap();
             writeln!(out, "pub(crate) const ROOT_FONT_COMMAND: &str = {ROOT_FONT_COMMAND:?};\npub(crate) const ROOT_FONT_KEY: &str = \"command.{ROOT_FONT_COMMAND}\";").unwrap();
             writeln!(out, "pub(crate) const APPKIT_WHEEL_EVENTS: &[&str] = &{APPKIT_WHEEL_EVENTS:?};").unwrap();
@@ -179,6 +180,7 @@ fn binding_index(out: &mut String, keys: &[String], kind: &str, rows: &[(u16, &s
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
     println!("cargo:rustc-check-cfg=cfg(exact_live_options)");
     println!("cargo:rustc-check-cfg=cfg(exact_localized)");
     if env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none() {
@@ -223,9 +225,12 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_mac_export_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_product)");
+    println!("cargo:rustc-check-cfg=cfg(exact_core_dynamic)");
+    println!("cargo:rustc-check-cfg=cfg(exact_section_reorder)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_length)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_table)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
+    println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
     println!("cargo:rustc-check-cfg=cfg(exact_native)");
     println!("cargo:rustc-check-cfg=cfg(exact_scene_admission)");
@@ -303,32 +308,21 @@ fn main() {
         StyleId::ALL.map(|v| (v as u16, v.name())),
     );
     let tables = format["tables"].as_array_mut().unwrap();
-    let (_, _, field_defaults) = product::selected("../../plan");
+    let (_, _, _, _, field_defaults, functions) = product::selected("../../plan");
+    if !functions {
+        tables.retain(|t| t["function_extension"] != true);
+    }
     if !field_defaults {
         tables.retain(|t| t["default_extension"] != true);
     }
     if env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
         tables.retain(|t| t["timer_extension"] != true);
     }
-    writeln!(
-        out,
-        "pub fn section_counts(p: &Plan) -> [(&'static str, usize); {}] {{ [",
-        tables.len() + 3
-    )
-    .unwrap();
-    let mut page_tables = Vec::new();
-    for row in tables.iter() {
-        let name = row["name"].as_str().unwrap();
-        let key = format!("table.{name}");
-        writeln!(out, "({key:?}, p.{name}.len()),").unwrap();
-        if row["paginated_extension"] == true {
-            page_tables.push(key);
-        }
-    }
-    for key in ["strings", "code", "data"] {
-        writeln!(out, "(\"pool.{key}\", p.{key}.len()),").unwrap();
-    }
-    out.push_str("] }\n");
+    let page_tables: Vec<_> = tables
+        .iter()
+        .filter(|row| row["paginated_extension"] == true)
+        .map(|row| format!("table.{}", row["name"].as_str().unwrap()))
+        .collect();
     writeln!(out, "pub const PAGE_TABLES: &[&str] = &{page_tables:?};").unwrap();
     out.push_str("pub fn header(p: &Plan, visit: &mut dyn FnMut(&str)) {\n");
     for field in rows(&format["header"]) {

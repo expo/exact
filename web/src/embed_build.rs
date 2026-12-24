@@ -157,6 +157,16 @@ fn sanitize_embed_body(
         HistoryMode::Memory => rules.extend([
             ("window.scrollTo(", "__noop("),
             ("scrollTo(", "__noop("),
+            // Here the window is an argument or one of two receivers.
+            ("place(window,", "__noop("),
+            ("window).scrollTo(", "{scrollTo:__noop}).scrollTo("),
+            // The host page never returns to a saved position, so do not wait for it.
+            ("scrollX!==left||scrollY!==top", "false"),
+            ("scrollX!==left||Math.abs(scrollY-top)>=1", "false"),
+            (
+                "scrollX!==saved.window[0]||scrollY!==saved.window[1]",
+                "false",
+            ),
             ("location.replace(", "__noop("),
             ("localStorage.setItem(routeAfKey,raw)", "void 0"),
             ("localStorage.getItem(routeAfKey)", "null"),
@@ -170,9 +180,18 @@ fn sanitize_embed_body(
 
     let mut js = String::with_capacity(raw_js.len());
     let mut copied = 0;
+    let mut member = false;
     for token in &parsed.tokens {
         let at = token.start() as usize;
-        if at < copied || !matches!(token.kind(), Kind::Ident | Kind::Const | Kind::New) {
+        // `node.scrollTo(` and `popup.location.replace(` belong to their receiver.
+        let of_receiver = std::mem::replace(
+            &mut member,
+            matches!(token.kind(), Kind::Dot | Kind::QuestionDot),
+        );
+        if at < copied
+            || of_receiver
+            || !matches!(token.kind(), Kind::Ident | Kind::Const | Kind::New)
+        {
             continue;
         }
         if let Some(&(from, to)) = rules
@@ -186,6 +205,12 @@ fn sanitize_embed_body(
     }
     js.push_str(&raw_js[copied..]);
     Ok(js)
+}
+
+// A script running inside a shadow tree has no document.currentScript.
+pub(crate) fn fragment_root(id: &str) -> String {
+    let host = crate::resource::quote(id);
+    format!("document.currentScript?.parentElement??document.getElementById({host}).shadowRoot")
 }
 
 /// Format a `--fragment` HTML snippet with its scoped stylesheet.
@@ -245,6 +270,12 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
         adapter.push_str(&crate::press_haptic::install("r,routeEmbedAc.signal"));
     }
 
+    let form_ref = if crate::control::submit::needed(plan) {
+        adapter.push_str(&crate::control::submit::install(true));
+        ",'form'"
+    } else {
+        ""
+    };
     let navigate_body = if plan.router.is_some() {
         "if(typeof turn==='function'&&typeof routeMove==='function'){turn(()=>{nav=routeMove('open',nav,String(url||'/'));});}else if(typeof routeURL==='function'&&typeof patch==='function'){const d=routeURL(String(url||'/'),true);nav=[0,d.row.name,d.url,'',[],d.fragment||''];patch(r,view());}"
     } else {
@@ -271,7 +302,7 @@ const __SHADOW_CSS={shadow_css_json};\n\
 const __LIGHT_CSS={light_css_json};\n\
 const __INITIAL_HTML={initial_html_json};\n\
 const __APP_HASH={app_hash_json};\n\
-const __IDREF_ATTRS=new Set(['aria-controls','aria-labelledby','aria-describedby','aria-activedescendant','popovertarget','commandfor','for']);\n\
+const __IDREF_ATTRS=new Set(['aria-controls','aria-labelledby','aria-describedby','aria-activedescendant','popovertarget','commandfor','for'{form_ref}]);\n\
 export function mount(host,opts={{}}){{\n\
   const {{initialUrl='/',shadow=true,storageKey,signal}}=opts;\n\
   const routeEmbedInitUrl=String(initialUrl||'/');\n\

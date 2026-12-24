@@ -13,7 +13,8 @@ pub mod test_permission;
 
 mod apple;
 pub use apple::{
-    apple_access, apple_provider, check_ios_location, AppleAccess, AppleAccessError, AppleProvider,
+    apple_access, apple_provider, check_ios_location, ios_background_audio,
+    requests_background_audio, AppleAccess, AppleAccessError, AppleProvider,
 };
 pub mod install;
 mod linux;
@@ -22,7 +23,7 @@ mod parse;
 mod release;
 #[cfg(test)]
 use release::release_for;
-pub use release::{inspect, protocol_routes, release, Release};
+pub use release::{inspect, protocol_routes, release, release_record, Release};
 
 fn valid_scheme(scheme: &str) -> bool {
     scheme
@@ -51,6 +52,8 @@ struct Interface {
 
 #[path = "../../packages/maps/src/schema.rs"]
 pub mod maps;
+#[path = "../../packages/translation/src/schema.rs"]
+pub mod translation;
 pub use maps::PACKAGE_ID as MAPS;
 pub const MAPS_PROVIDER: &str = "local/@exact/maps";
 
@@ -644,7 +647,23 @@ pub fn load(app: &Path, package_id: &str, target: Target) -> Result<ModuleSchema
     Ok(unit.schema)
 }
 
-const NOTIFICATIONS: &str = "@exact/notifications";
+pub const WEB_VAPID: &str = "web.vapidPublicKey";
+pub const VAPID_FORMAT: &str =
+    "an uncompressed 65-byte P-256 public key encoded as unpadded base64url";
+pub const PUSH_EVENTS: &str = "pushEvents";
+
+/// The uncompressed P-256 point is 65 bytes starting with 04. Check the
+/// base64url prefix and unused final bits. The browser checks the point.
+pub fn vapid_encoding(key: &str) -> bool {
+    key.len() == 87
+        && matches!(key.as_bytes(), [b'B', b'A'..=b'P', ..])
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        && b"AEIMQUYcgkosw048".contains(&key.as_bytes()[86])
+}
+
+pub const NOTIFICATIONS: &str = "@exact/notifications";
 const SCHEDULE: &str = "scheduleLocal";
 const SUBSCRIBE: &str = "subscribePush";
 const UNSUBSCRIBE: &str = "unsubscribePush";
@@ -654,13 +673,31 @@ const UNSUBSCRIBE: &str = "unsubscribePush";
 /// for target checks and exclude the provider from app source discovery.
 pub fn provider_interface(id: &str) -> &str {
     match id.strip_prefix("local/") {
-        Some(name @ (media::PACKAGE_ID | NOTIFICATIONS | MAPS | browser::PACKAGE_ID)) => name,
+        Some(
+            name @ (media::PACKAGE_ID
+            | NOTIFICATIONS
+            | MAPS
+            | browser::PACKAGE_ID
+            | translation::PACKAGE_ID),
+        ) => name,
         _ => id,
     }
 }
 
 pub fn app_owned(id: &str) -> bool {
     provider_interface(id).starts_with("local/")
+}
+
+/// Declared operation and package ID for calls that require a standalone Apple provider.
+/// Collection plans retain the public ID. Bound calls use the local provider namespace.
+pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (&str, &str)> {
+    plan.modules.iter().filter_map(|m| {
+        let id = plan.str(m.package);
+        match provider_interface(id) {
+            browser::PACKAGE_ID | translation::PACKAGE_ID => Some((plan.str(m.declared), id)),
+            _ => None,
+        }
+    })
 }
 
 pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
@@ -674,10 +711,11 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             continue;
         };
         let linked = match (m.package.as_str(), slice, m.declared.as_str()) {
-            (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP) => ios,
-            (browser::PACKAGE_ID, browser::CORE, browser::OPEN) => {
+            (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
+            | (browser::PACKAGE_ID, browser::CORE, browser::OPEN) => {
                 matches!(target, "ios" | "macos" | "android")
             }
+            (translation::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos"),
             (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, "ios" | "macos"),
             (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => ios,
             _ => false,
@@ -702,6 +740,20 @@ pub fn browser_provider(
     )
 }
 
+pub fn recording_schema(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(media::AUDIO, &[media::START, media::STOP, media::LEVEL])],
+        include_bytes!("../../registry/declarations/media.json"),
+    )
+}
+
 /// Verify the declaration before generating a decoder. A stored plan can only
 /// link operations from the selected slice of the installed package.
 fn linked_slice(
@@ -714,6 +766,7 @@ fn linked_slice(
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(declaration);
     let mut selected = BTreeSet::new();
+    let mut streams = BTreeSet::new();
     for row in plan.modules.iter().filter(|m| plan.str(m.package) == id) {
         let Some(&(slice, _)) = allowed
             .iter()
@@ -724,7 +777,18 @@ fn linked_slice(
                 plan.str(row.declared)
             ));
         };
-        if !row.send || row.live || plan.str(row.request) != format!("schema:{slice}:{digest:x}") {
+        let name = plan.str(row.declared);
+        let live = schema
+            .streams
+            .iter()
+            .any(|s| s.slice == slice && s.name == name);
+        if live {
+            streams.insert(name);
+        }
+        if row.send == live
+            || row.live != live
+            || plan.str(row.request) != format!("schema:{slice}:{digest:x}")
+        {
             return Err(format!("Recompile {id} with the installed {slice} schema"));
         }
         selected.insert(slice);
@@ -739,7 +803,7 @@ fn linked_slice(
     if schema.slices.is_empty() {
         return Err(format!("No linked operations in {id}"));
     }
-    schema.streams.clear();
+    schema.streams.retain(|s| streams.contains(s.name.as_str()));
     schema.views.clear();
     Ok(schema)
 }
