@@ -13,6 +13,9 @@ use std::collections::HashSet;
 
 #[derive(Default)]
 pub(crate) struct Locals {
+    pub parsed: bool,
+    pub runtime_members: HashSet<usize>,
+    pub data_properties: HashSet<usize>,
     pub uses_intl: bool,
     pub native_intl: Option<super::Finding>,
     pub names: HashSet<(usize, usize)>,
@@ -49,6 +52,7 @@ impl Locals {
 }
 
 pub(crate) enum Scope {
+    Confined,
     Module,
     Segment,
 }
@@ -117,7 +121,10 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
     if !built.diagnostics.is_empty() {
         return Locals::default();
     }
-    let mut locals = Locals::default();
+    let mut locals = Locals {
+        parsed: true,
+        ..Default::default()
+    };
     let typescript = parsed.program.source_type.is_typescript();
     let nodes = built.semantic.nodes();
     if typescript {
@@ -171,7 +178,7 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
         let span = match node.kind() {
             // The complete bundle owns key proofs. Callers and writes
             // can be in a different origin from the member.
-            AstKind::ComputedMemberExpression(member) if matches!(scope, Scope::Module) => {
+            AstKind::ComputedMemberExpression(member) if !matches!(scope, Scope::Segment) => {
                 let known =
                     facts.get_or_insert_with(|| key_references(&built.semantic, typescript));
                 if matches!(
@@ -180,9 +187,20 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
                 ) && !(typescript && in_merged(&built.semantic, node.id()))
                 {
                     locals.safe_brackets.insert(member.span.end as usize);
+                } else if matches!(scope, Scope::Confined) {
+                    locals.runtime_members.insert(member.span.end as usize);
                 } else if typescript {
                     locals.unproved_members.insert(member.span.end as usize);
                 }
+                continue;
+            }
+            AstKind::ObjectProperty(p)
+                if matches!(scope, Scope::Confined)
+                    && p.computed
+                    && !p.method
+                    && p.kind == oxc_ast::ast::PropertyKind::Init =>
+            {
+                locals.data_properties.insert(p.span.start as usize);
                 continue;
             }
             // Without semicolons an array can follow what looks like its receiver.
@@ -223,7 +241,7 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
             .names
             .insert((span.start as usize, span.end as usize));
     }
-    if matches!(scope, Scope::Module) && might_use_intl(src) {
+    if !matches!(scope, Scope::Segment) && might_use_intl(src) {
         intl_usage(
             src,
             &built.semantic,

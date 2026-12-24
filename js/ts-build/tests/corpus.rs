@@ -1295,3 +1295,54 @@ fn native_driver_checks_public_settings_before_type_checking_and_bundling() {
         );
     }
 }
+
+#[test]
+fn seeded_only_stateless_bytecode_admits_computed_keys() {
+    use exact_js_ts_build::{app_bytecode, native_product, PublicEnv};
+    if resolve_tools_or_skip("stateless keys").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.ts"),
+        r#"
+        export function run(key: string) {
+            const table: Record<string, number> = { [key]: 1 };
+            table[key] += 2;
+            return table[key];
+        }
+    "#,
+    )
+    .unwrap();
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "export interface TypeScriptSources { run(key: string): number }",
+        expected_sources: &["run".into()],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    for actor in [false, true] {
+        let refusal = native_product(&req, &PublicEnv::default(), actor).unwrap_err();
+        assert!(refusal.message.contains("[<dynamic>]"), "{refusal}");
+    }
+    let ibc = app_bytecode(
+        req.app_dir,
+        req.contract_dts,
+        req.expected_sources,
+        req.mode,
+    )
+    .unwrap();
+    assert!(ibc.starts_with(b"XSC1"));
+    let [esm, manifest, hex] = run_driver(serde_json::json!({
+        "app_dir": req.app_dir, "contract_dts": req.contract_dts,
+        "sources": req.expected_sources, "dev": false,
+        "skip_typecheck": false, "stateless_native": true
+    }))
+    .unwrap();
+    assert!(esm.is_empty());
+    assert!(hex.starts_with("58534331"));
+    let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    assert_eq!(manifest["runtime_keys"]["app"], 3);
+}

@@ -118,7 +118,14 @@ pub(super) fn build(
             module.to_str(),
         )
     })?;
+    let stateless_native = matches!(options.target, Some("ios" | "android" | "macos"))
+        && options.map.is_none()
+        && map
+            .admitted_manifest()
+            .and_then(|(m, _)| m.data_actor())
+            .is_none();
     let request = json!({
+        "stateless_native": stateless_native,
         "app_dir": parent(module),
         "contract_dts": types,
         "settings": map.app_settings().map_err(|message| error("contract-ts-public-env", message, module.to_str()))?,
@@ -182,7 +189,16 @@ pub(super) fn build(
         None => None,
         Some(hex) => {
             let bytes = decode_hex(&hex).map_err(io_error)?;
-            verify_ibc_header(&bytes).map_err(io_error)?;
+            // Only an explicit native target can consume a bytecode-only product.
+            // The carrier verifies the complete envelope before initialization.
+            let ibc = if stateless_native && bundle.is_empty() {
+                bytes
+                    .strip_prefix(b"XSC1")
+                    .ok_or_else(|| io_error("missing stateless bytecode profile".into()))?
+            } else {
+                &bytes
+            };
+            verify_ibc_header(ibc).map_err(io_error)?;
             Some(bytes)
         }
     };
@@ -221,7 +237,10 @@ pub(super) fn publish_ts(
         output,
         plan,
         [
-            (dir.join(BUNDLE).as_path(), Some(built.bundle.as_bytes())),
+            (
+                dir.join(BUNDLE).as_path(),
+                (!built.bundle.is_empty()).then_some(built.bundle.as_bytes()),
+            ),
             (
                 dir.join(MANIFEST).as_path(),
                 Some(built.manifest.as_bytes()),

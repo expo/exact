@@ -55,6 +55,8 @@ pub struct Finding {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdmissionReport {
+    /// One segment-relative line per access admitted by the stateless profile.
+    pub runtime_keys: Vec<usize>,
     pub findings: Vec<Finding>,
     pub admitted_traps: Vec<Finding>,
     pub bridged_e14: Vec<Finding>,
@@ -86,6 +88,19 @@ impl<'a> Bundle<'a> {
             src,
             locals: OnceCell::new(),
         }
+    }
+
+    /// Only for a bytecode-only producer that binds the stateless profile.
+    /// Incomplete segments never establish a new member or property site.
+    pub fn confined_stateless(src: &'a str) -> Result<Self, &'static str> {
+        let locals = locals::analyze(src, locals::Scope::Confined);
+        if !locals.parsed {
+            return Err("Expected a complete JavaScript module for stateless Ibex.");
+        }
+        Ok(Self {
+            src,
+            locals: OnceCell::from(locals),
+        })
     }
 
     fn locals(&self) -> &locals::Locals {
@@ -174,6 +189,7 @@ fn inspect(
         }
     };
     let mut report = AdmissionReport {
+        runtime_keys: Vec::new(),
         findings: Vec::new(),
         admitted_traps: Vec::new(),
         bridged_e14: Vec::new(),
@@ -344,9 +360,8 @@ fn inspect(
         let in_prop_key_pos =
             i > 0 && matches!(tokens[i - 1].kind, TokKind::LBrace | TokKind::Other(','));
 
-        // Dynamic code / require via computed property `[<const-str>]`, overly nested
-        // constant expressions, or unresolved computed member/property keys
-        // (`Math.abs[k]`, `f[k]`, `function(){}[k]`, `/a/[k]`, `{[k]: make}`) — build-refused!
+        // The confined profile changes only unresolved keys at parsed sites.
+        // Keep scanning inside each bracket for independent refusals.
         if matches!(tok.kind, TokKind::LBracket) {
             if let Some((eval, close)) = inspect_bracket_key(&tokens, i) {
                 let end = tokens[close].end;
@@ -388,6 +403,10 @@ fn inspect(
                         }
                     }
                     ConstStrEval::Dynamic => {
+                        let runtime = bundle.locals.get().is_some_and(|p| {
+                            p.runtime_members.contains(&(base + end))
+                                || p.data_properties.contains(&(base + tok.start))
+                        });
                         let in_for_of_lhs =
                             paren_for_state.last().copied().flatten() == Some(false);
                         let in_async_context = !in_fn
@@ -397,17 +416,24 @@ fn inspect(
                                 .rev()
                                 .find(|&&f| f & BRACE_FN != 0)
                                 .is_some_and(|&f| f & BRACE_ASYNC != 0);
-                        if (is_computed_member_bracket(
-                            &tokens,
-                            i,
-                            in_for_of_lhs,
-                            in_async_context,
-                            last_rbrace_was_expr,
-                        ) || is_computed_prop_key
+                        if (runtime
+                            || is_computed_member_bracket(
+                                &tokens,
+                                i,
+                                in_for_of_lhs,
+                                in_async_context,
+                                last_rbrace_was_expr,
+                            )
+                            || is_computed_prop_key
                             || parsed.is_some_and(|p| p.unproved_members.contains(&end)))
                             && !is_provably_numeric_bracket(&tokens, i, close)
                             && !safe()
                         {
+                            if runtime {
+                                report.runtime_keys.push(tok.line);
+                                i += 1;
+                                continue;
+                            }
                             report.findings.push(Finding {
                                 symbol: "[<dynamic>]".into(),
                                 line: tok.line,

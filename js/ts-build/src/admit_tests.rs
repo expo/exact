@@ -150,3 +150,64 @@ fn local_browser_names_are_not_host_access() {
 
 #[path = "sdk_refusals_tests.rs"]
 mod sdk;
+
+#[test]
+fn stateless_counts_runtime_keys_without_rewriting_the_bundle() {
+    let src =
+        "all[name];\nx?.[k];\nconst obj = { [k]: x[k] };\nfor (let i = 0; i < 4; i++) x[i]++;\n";
+    let map = r#"{"version":3,"sources":["node_modules/@scope/pkg/index.js","app.ts"],"mappings":";AAAA;ACAA;AACA"}"#;
+    let (output, analysis, _) = super::admit(
+        src,
+        map,
+        &["node_modules/@scope/pkg/index.js", "app.ts"],
+        Default::default(),
+        &Default::default(),
+        true,
+    )
+    .unwrap();
+    assert_eq!(output, src);
+    assert_eq!(
+        analysis.runtime_keys,
+        [
+            ("generated".into(), 1),
+            ("@scope/pkg".into(), 1),
+            ("app".into(), 2)
+        ]
+        .into()
+    );
+}
+
+#[test]
+fn stateless_still_checks_receivers_keys_values_and_nested_operations() {
+    use super::{Bundle, ModuleOrigin::*};
+    assert!(Bundle::confined_stateless("x[k]; if (").is_err());
+    for expression in [
+        "x[eval(k)]",
+        "x[Function(k)]",
+        "x[require(k)]",
+        "x[import(k)]",
+        "window[k]",
+        "globalThis[k]",
+        "Date.now()[k]",
+        "x[Math.random()]",
+        "({ [k]: require })",
+        "x[k]['eval']",
+        "x[k].constructor",
+        "x[k].require",
+        "const { [k]: value } = x",
+    ] {
+        let src = format!("{expression};");
+        for origin in [AppAuthored, NodeModules] {
+            let check = |bundle: Bundle<'_>| {
+                bundle
+                    .admit_segment(0..src.len(), origin, Default::default())
+                    .is_err()
+            };
+            assert!(check(Bundle::new(&src)), "strict {src} {origin:?}");
+            assert!(
+                check(Bundle::confined_stateless(&src).unwrap()),
+                "stateless {src} {origin:?}"
+            );
+        }
+    }
+}

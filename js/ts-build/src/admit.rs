@@ -9,7 +9,7 @@ use oxc_span::SourceType;
 use serde::de::{Deserializer, SeqAccess, Visitor};
 use serde::Deserialize;
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::ops::Range;
 
@@ -250,7 +250,7 @@ pub fn admit_bundle_with_origins(
     inputs: &[&str],
     grants: GrantedCapabilities,
 ) -> Result<(String, bool, AdmitCounts), BuildError> {
-    let (text, intl, counts) = admit(raw, map, inputs, grants, &Default::default())?;
+    let (text, intl, counts) = admit(raw, map, inputs, grants, &Default::default(), false)?;
     Ok((text, intl.used, counts))
 }
 
@@ -283,7 +283,8 @@ fn generated_helper(prefix: &str, byte: usize) -> Option<String> {
     None
 }
 
-struct Intl {
+struct Analysis {
+    runtime_keys: BTreeMap<String, usize>,
     used: bool,
     native_error: Option<BuildError>,
 }
@@ -294,7 +295,8 @@ fn admit(
     immediate_inputs: &[&str],
     grants: GrantedCapabilities,
     mounts: &crate::snapshot::SourceMounts,
-) -> Result<(String, Intl, AdmitCounts), BuildError> {
+    confined: bool,
+) -> Result<(String, Analysis, AdmitCounts), BuildError> {
     let lines: Vec<&str> = bundle_mjs.split_inclusive('\n').collect();
     let decoded = decode_line_origins_compact(sourcemap_json, &lines, immediate_inputs)?;
     let origins = &decoded.origins;
@@ -303,7 +305,13 @@ fn admit(
         ..Default::default()
     };
     let mut out = String::with_capacity(bundle_mjs.len());
-    let bundle = Bundle::new(bundle_mjs);
+    let mut runtime_keys = BTreeMap::new();
+    let bundle = if confined {
+        Bundle::confined_stateless(bundle_mjs)
+            .map_err(|why| BuildError::new("contract-ts-admission", why))?
+    } else {
+        Bundle::new(bundle_mjs)
+    };
     let (mut i, mut byte_off) = (0, 0);
     let raw_fail = |origin, f: &exact_js_admit::Finding, base: usize| {
         let l = base + f.line.max(1);
@@ -361,9 +369,17 @@ fn admit(
         }
         counts.admit_segments += 1;
         counts.admit_bytes += byte_off - start_byte;
-        let (admitted, _) = bundle
+        let (admitted, report) = bundle
             .admit_segment(start_byte..byte_off, origin, grants)
             .map_err(|rep| raw_fail(origin, &rep.findings[0], start_line))?;
+        for line in report.runtime_keys {
+            let location = decoded.location(start_line + line - 1);
+            let owner = match &location {
+                None => "generated",
+                Some(loc) => loc.file.to_str().and_then(node_module_pkg).unwrap_or("app"),
+            };
+            *runtime_keys.entry(owner.to_owned()).or_default() += 1;
+        }
         out.push_str(&admitted);
     }
     counts.prelude_bytes = out.len();
@@ -372,7 +388,15 @@ fn admit(
     counts.intl_bytes = bundle_mjs.len();
     let (used, required) = bundle.intl();
     let native_error = required.map(|f| raw_fail(origins[f.line - 1], f, 0));
-    Ok((out, Intl { used, native_error }, counts))
+    Ok((
+        out,
+        Analysis {
+            used,
+            native_error,
+            runtime_keys,
+        },
+        counts,
+    ))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -391,6 +415,7 @@ pub struct ExportClause {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BundleSource {
     text: String,
+    pub(super) runtime_keys: BTreeMap<String, usize>,
     pub(super) native_error: Option<BuildError>,
     export: Option<ExportClause>,
 }
@@ -418,6 +443,7 @@ impl BundleSource {
         Ok(Self {
             text,
             export,
+            runtime_keys: BTreeMap::new(),
             native_error: None,
         })
     }
@@ -561,10 +587,12 @@ pub(crate) fn admit_and_format(
     inputs: &[&str],
     grants: GrantedCapabilities,
     mounts: &crate::snapshot::SourceMounts,
+    confined: bool,
 ) -> Result<(BundleSource, bool, AdmitCounts), BuildError> {
-    let (bundle, intl, counts) = admit(raw, map, inputs, grants, mounts)?;
+    let (bundle, intl, counts) = admit(raw, map, inputs, grants, mounts, confined)?;
     let mut source = format_exports(bundle)?;
     source.native_error = intl.native_error;
+    source.runtime_keys = intl.runtime_keys;
     Ok((source, intl.used, counts))
 }
 
