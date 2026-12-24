@@ -448,7 +448,7 @@ grow = [
   [116, "Prerendered pages update their title and metadata after local actions, preserve the previous input on a refused edit and leave unrelated pages free of script."],
   [40, "Web apps keep drafts, focus and selection with their keyed controls across startup and retries, initialize components from the first accepted sample and deliver early actions once with their original arguments."],
   [79, "Translated web pages and embedded views keep their language and reading direction in sync with the text on screen."],
-  [10, "Each built page keeps values written only on other pages in its HTML and chooses a script that can update its own labels after a press."],
+  [68, "A static web build records what it published and replaces only that output on a rebuild."],
 ]
 
 [[piece]]
