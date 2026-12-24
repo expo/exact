@@ -683,6 +683,8 @@ struct DialogRoot {
     closes: u32,
     detents: String,
     grabber: u32,
+    #[cfg(exact_popover_side)]
+    side: u32,
     popover: bool,
 }
 
@@ -726,12 +728,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 }
 
-impl Dialogs {
-    pub fn entry(
+impl<const SELECT: u32> super::publication::Sites<SELECT> {
+    pub(super) fn dialog_entry(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
         host: &HostRow,
-        pressed: bool,
-        links: Option<NativeTables>,
     ) -> Result<DialogEntry, String> {
+        let links = self.native.copied();
+        let site = self.site(core, host.row.id).map(|(_, site)| site);
         let props = &host.row.properties;
         let alert = props
             .string(StringProperty::RoleTokens)
@@ -781,6 +785,14 @@ impl Dialogs {
                 closes,
                 detents,
                 grabber,
+                #[cfg(exact_popover_side)]
+                side: if kind == 3 {
+                    let site = site.ok_or("missing popover site")?;
+                    core.paint(site.declaration, &host.row, [0.; 2])
+                        .map_or(0, |paint| paint.popover_side)
+                } else {
+                    0
+                },
                 popover: has_popover,
             });
         }
@@ -792,23 +804,14 @@ impl Dialogs {
                 .owned(StringProperty::Id)
                 .map_err(|e| format!("{e:?}"))?;
             if columns.is_some() {
-                entry.part = Some((props.clone(), pressed));
+                entry.part = Some((props.clone(), site.is_some_and(|site| site.press)));
             }
         }
         Ok(entry)
     }
+}
 
-    pub fn visit(
-        &mut self,
-        host: &HostRow,
-        pressed: bool,
-        links: Option<NativeTables>,
-    ) -> Result<(), String> {
-        let entry = Self::entry(host, pressed, links)?;
-        self.apply(host.node, entry);
-        Ok(())
-    }
-
+impl Dialogs {
     /// The node's held facts replaced by its entry.
     pub fn apply(&mut self, node: u32, entry: DialogEntry) {
         self.remove(node);
@@ -1113,7 +1116,14 @@ impl Dialogs {
                     } else {
                         u32::from(closes && !authored.is_some_and(|(_, pressed)| *pressed))
                     };
-                    side(&mut tables.sides, DialogPart::new(child, node, 4, style));
+                    let preferred = root.kind == 0 && authored.is_some_and(|(props, _)| {
+                        matches!(props.carried().as_ref().and_then(|c| c.get(PropId::ReturnPresses as u16)),
+                            Some(Value::Str(word)) if *word == "default")
+                    });
+                    side(
+                        &mut tables.sides,
+                        DialogPart::new(child, node, 4, style, preferred.into()),
+                    );
                     continue;
                 }
                 let mut fallback = None;
@@ -1133,7 +1143,7 @@ impl Dialogs {
                     }
                 }
                 if let Some(part) = part.or(fallback) {
-                    side(&mut tables.sides, DialogPart::new(child, node, part, 0));
+                    side(&mut tables.sides, DialogPart::new(child, node, part, 0, 0));
                 }
                 stack.extend(item.children.iter().copied().rev());
             }
@@ -1145,18 +1155,20 @@ impl Dialogs {
                     .0
                     .unwrap_or_default()
             };
-            insert(
-                &mut tables.sides,
-                Dialog::new(
-                    node,
-                    root.kind,
-                    u32::from(root.accepts_modal || root.popover),
-                    root.closes,
-                    u32::from(has_detents),
-                    root.grabber,
-                ),
-                text,
+            let dialog = Dialog::new(
+                node,
+                root.kind,
+                u32::from(root.accepts_modal || root.popover),
+                root.closes,
+                u32::from(has_detents),
+                root.grabber,
             );
+            #[cfg(exact_popover_side)]
+            let dialog = Dialog {
+                side: root.side,
+                ..dialog
+            };
+            insert(&mut tables.sides, dialog, text);
         }
         Ok(())
     }

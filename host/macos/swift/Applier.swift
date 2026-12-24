@@ -640,7 +640,7 @@ extension SessionView {
     syncMacTabs(self, snapshot, placementIds)
     syncMacWorkspace(self, snapshot, whole, touched, removed, revision)
     if macosHasScroll { for restore in readers { restore() } }
-    positions.apply(self, revision, touched)
+    positions.apply(self, revision, touched, mounted: newlyMountedIds)
     drainMacWorldCommands(self)
 
     applyMacAutofocus(newlyMountedIds, in: snapshot, notifyEngine: true, revision: revision)
