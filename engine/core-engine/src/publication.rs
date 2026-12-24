@@ -27,7 +27,7 @@ pub(super) struct Sites<const SELECT: u32> {
     repeated: Option<Box<RepeatedSites>>,
     columns: Option<&'static exact_core_plan::ColumnLink>,
     #[cfg(exact_native)]
-    native: Option<&'static exact_core_plan::native_tables::NativeTables>,
+    pub(super) native: Option<&'static exact_core_plan::native_tables::NativeTables>,
     #[cfg(exact_native)]
     presentation: exact_core_plan::presentation::Policies,
     pub roots: Vec<SlotId>,
@@ -59,8 +59,6 @@ pub(super) struct Sites<const SELECT: u32> {
     pub invokers: bool,
     #[cfg(exact_native)]
     pub submit: bool,
-    #[cfg(exact_native)]
-    pub passwords: Vec<crate::input::fields::Password>,
     #[cfg(exact_native)]
     pub native_views: bool,
     #[cfg(exact_native)]
@@ -227,11 +225,6 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(exact_native)]
             submit: false,
             #[cfg(exact_native)]
-            passwords: match has("prop.type") {
-                true => crate::input::fields::declared::<SELECT>(plan),
-                false => Vec::new(),
-            },
-            #[cfg(exact_native)]
             native_views: has("node.NativeView"),
             #[cfg(exact_native)]
             selectable_paragraphs: links.publishes_selectable_text::<SELECT>(plan, _uses),
@@ -390,8 +383,6 @@ impl<const SELECT: u32> Sites<SELECT> {
             .then(|| crate::native::Navigation::new(&self.plan, self.drawn_bars, self.modal_back));
         #[cfg(exact_native)]
         let mut dialogs = crate::native::Dialogs::default();
-        #[cfg(exact_native)]
-        let links = self.native.copied();
         for record in numbers.walk(&reader, &self.roots, !entries.rows.is_empty()) {
             let host = record.map_err(fault)?;
             let row_key = host.key.or_else(|| {
@@ -421,7 +412,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             #[cfg(exact_native)]
             if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-                dialogs.visit(&host, self.has_press(core, host.row.id), links)?;
+                dialogs.apply(host.node, self.dialog_entry(core, &host)?);
             }
             if SELECT & exact_core_plan::PAINT_ORDER != 0 {
                 if let Some(stacking) = &mut stacking {
@@ -520,7 +511,6 @@ impl<const SELECT: u32> Sites<SELECT> {
         mut updates: Vec<TextNode>,
         entries: &routing::Entries,
     ) -> Result<Projection, String> {
-        let links = self.native.copied();
         let mut next = last.clone();
         let tables = &mut next.tables;
         core.table_work()
@@ -542,8 +532,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 nav.apply(node, update);
             }
             if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-                let pressed = self.has_press(core, host.row.id);
-                next.dialogs.visit(&host, pressed, links)?;
+                next.dialogs.apply(node, self.dialog_entry(core, &host)?);
             }
             tables.items[at] = self.row(core, host, &mut tables.sides)?;
             self.keep_paint_order(node, &last.tables.sides, &mut tables.sides);
@@ -630,11 +619,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     .map_err(fault)?;
                 #[cfg(exact_native)]
                 if self.dialogs {
-                    let entry = crate::native::Dialogs::entry(
-                        &host,
-                        self.has_press(core, host.row.id),
-                        self.native.copied(),
-                    )?;
+                    let entry = self.dialog_entry(core, &host)?;
                     if !last.dialogs.independent(scene, node, Some(&entry)) {
                         return Ok(None);
                     }
@@ -1106,6 +1091,19 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         {
+            #[cfg(any(not(exact_core_product), exact_control_label))]
+            if SELECT & exact_core_plan::PROPERTY_WORDS != 0
+                && kind == Kind::Box
+                && row
+                    .properties
+                    .string(StringProperty::SemanticTag)
+                    .is_some_and(|tag| tag == "label")
+            {
+                side(
+                    sides,
+                    exact_scene::FormControl::new(node, 0, 0., 0., 0., 0.),
+                );
+            }
             // A listener alone needs a form row even without carried properties.
             let cancel = cfg!(any(not(exact_core_product), exact_file_cancel))
                 && kind == Kind::File
@@ -1461,7 +1459,7 @@ impl<const SELECT: u32> Sites<SELECT> {
 }
 
 #[path = "publication_helpers.rs"]
-mod helpers;
+pub(crate) mod helpers;
 use helpers::fault;
 pub(super) use helpers::{is_split_placeholder, navigates, Keyed, Projection, Staged};
 

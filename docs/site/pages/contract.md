@@ -241,7 +241,7 @@ component App:
       text(changed ? "Closing changes it" : "Already closed")
 ```
 
-Here `ticket.done` is `false`. A field can declare a matching `bool`, finite `number` or `string` literal as its default. The same rule applies to optional fields. For example, `points: number? = 3` gives an omitted field the value `some(3)`.
+Here `ticket.done` is `false`. A field can declare a matching `bool`, finite `number` or `string` literal as its default. A string for an enum field must name one of its members. A list can default to `[]`. The same rules apply to optional fields, which can also default to `none`. For example, `points: number? = 3` gives an omitted field the value `some(3)`.
 
 Constructors, JSON data files, source answers and bound collections use the default only when the field is missing. An explicit JSON `null` means `none` for `T?` and fails for `T`. The generated TypeScript answer type and JSON Schema allow omission. The resulting record always has the field. Adding a default leaves stored rows subject to the usual migration checks.
 
@@ -998,6 +998,7 @@ To load pages as the reader scrolls, call `loadMore` from `reachend` on a [virtu
 - `refreshes items` asks the named resources again after a reply.
 - `then act` calls an action when the write succeeds.
 - By default, a second `send` replaces the request that is in flight, and one path through an action can send that mutation only once (`analyze-send-twice`). `mutation saved as shape Reply queue` sends requests one at a time in order, and `mutation saved as shape Reply parallel` runs sends together without cancelling earlier ones; both are exempt from `analyze-send-twice`, and `parallel` cannot use `then` (`type-parallel-then`, use `refreshes` or `queue` instead).
+- Setting the mutation, as in `saved = none`, cancels its default send that is in flight. The server may already have taken that request, so the resources named by `refreshes` are asked again once no other send that refreshes them is pending. A `change` or `after` task that waits for such a resource, as in `when !pending(items)`, and sets the mutation would then run again. The compiler refuses it (`analyze-change-cycle`) unless its gate also requires that no send is pending, or its action itself decides whether the task runs again. Gate or key it on the resource's value instead. In the mutation's `on failed` handler, `saved = none` only clears the failure.
 - `added is Pending` is true while the request is in flight, which stops a second press from sending again.
 
 ### Data from a file at build time
@@ -1158,7 +1159,7 @@ component App:
     text(t("greeting", name="Exact"))
 ```
 
-When the host reports `de-AT`, Exact tries `de-AT` and then `de`, so the app shows “Hallo, Exact”. For `en-US` it shows “Hello, Exact”. On macOS, Exact reads the first preferred language separately from the regional settings.
+If the first language is `de-AT`, Exact tries `de-AT` and then `de`, so the app shows “Hallo, Exact”. For `en-US` it shows “Hello, Exact”. If no table matches a language, Exact goes on to the next one in the person’s list of preferred languages. On macOS, this list is separate from the regional settings.
 
 In a macOS action, call `setLocale("de")` to choose German for this session. Call `setLocale("")` to follow the current system language again. Live labels, localized dates, times, numbers and `exactTime().resolvedLocale` change together. An explicit 24-hour clock setting still applies when you switch to English. Text saved in a state initializer keeps its original language.
 

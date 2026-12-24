@@ -219,7 +219,7 @@ pub(crate) fn view(
     Ok(body)
 }
 
-pub(crate) use crate::resource_heading::{navigation_shell, outlet_key, pane_inputs};
+pub(crate) use crate::resource_heading::{navigation_shell, outlet_key, pane_inputs, shows_visits};
 
 // Only the traversal keeps a frame per view site. Finish lowering bindings before
 // descending and format the parent row after its children have registered their helpers.
@@ -486,6 +486,10 @@ impl<'a> NodeContext<'a> {
             attrs.push("'data-route-frame':k".into());
         }
         let mut scroll_frame = String::new();
+        let fixed = crate::css_sheet::fixed_context(plan, NodesId(id as u32));
+        if !fixed.is_empty() {
+            style_parts.static_css.push(quote(fixed));
+        }
         let default_css = crate::projection::nodes::default_css(
             NodeType::from_wire(node.node_type).ok_or("node kind beyond the schema")?,
             tag,
@@ -1413,6 +1417,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         &runtime,
         "node.onclick=row.press||null;",
         page.cold.sent(),
+        !plan.disabled_fieldsets().is_empty(),
     )?;
     crate::projection::nodes::specialize(plan, page, &mut runtime)?;
     if plan
