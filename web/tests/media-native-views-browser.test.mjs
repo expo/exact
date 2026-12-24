@@ -940,7 +940,7 @@ test('the price card lifts both control corners and pads only the part of the sa
     await check(105);
     await resize(617);
     await check(88);
-    await evaluate("[...document.querySelectorAll('button')].find(b => b.innerText === 'Close').click()");
+    await evaluate("document.querySelector('button[aria-label=Close]').click()");
     await check(0);
   } finally {
     await resize(600);
