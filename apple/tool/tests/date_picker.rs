@@ -161,6 +161,7 @@ fn empty_day_is_unselected_until_chosen() {
         "CFBundleShortVersionString": "1",
         "CFBundleVersion": "1",
         "UIDeviceFamily": [1,2],
+        "UIApplicationSceneManifest": {"UIApplicationSupportsMultipleScenes": false},
         "UILaunchScreen": {}
     });
     let plist = bundle.join("Info.plist");
@@ -174,15 +175,27 @@ fn empty_day_is_unselected_until_chosen() {
     let apple = exact_apple_tool::root().join("apple");
     let main = dir.path().join("main.swift");
     fs::write(&main, include_str!("CalendarProbe.swift")).unwrap();
-    let picker = dir.path().join("DatePicker.swift");
-    let source = fs::read_to_string(apple.join("swift/DatePicker.swift")).unwrap();
-    let seed = source.replace("value.valid ? components : nil", "components");
-    assert_ne!(source, seed);
-    for (swift, expected) in [
-        (seed, "Unexpected selected day"),
-        (source, "Calendar checks passed"),
+    let date = fs::read_to_string(apple.join("swift/DatePicker.swift")).unwrap();
+    let file = fs::read_to_string(apple.join("swift/FilePicker.swift")).unwrap();
+    let selected = date.replace("value.valid ? components : nil", "components");
+    let retained = file.replace("superview == nil", "superview != nil");
+    let stale = file.replace(
+        "let input, self?.deliver(input, files.payload)",
+        "input != nil, self?.deliver(request.input, files.payload)",
+    );
+    assert_ne!(date, selected);
+    assert_ne!(file, retained);
+    assert_ne!(file, stale);
+    let date_path = dir.path().join("DatePicker.swift");
+    let file_path = dir.path().join("FilePicker.swift");
+    for (calendar, documents, expected) in [
+        (&selected, &file, "Unexpected selected day"),
+        (&date, &retained, "Removed input received cancel"),
+        (&date, &stale, "Stale import revision"),
+        (&date, &file, "Calendar checks passed"),
     ] {
-        fs::write(&picker, swift).unwrap();
+        fs::write(&date_path, calendar).unwrap();
+        fs::write(&file_path, documents).unwrap();
         assert!(Command::new("xcrun")
             .args([
                 "--sdk",
@@ -194,8 +207,8 @@ fn empty_day_is_unselected_until_chosen() {
             .arg(apple.join("scene/PickerValue.swift"))
             .arg(apple.join("scene/PickedFiles.swift"))
             .arg(apple.join("swift/PickerButton.swift"))
-            .arg(apple.join("swift/FilePicker.swift"))
-            .arg(&picker)
+            .arg(&file_path)
+            .arg(&date_path)
             .arg(&main)
             .arg("-o")
             .arg(bundle.join("Calendar"))
@@ -209,7 +222,11 @@ fn empty_day_is_unselected_until_chosen() {
             .unwrap()
             .success());
         simctl(&["install", &sim.id, bundle.to_str().unwrap()]).unwrap();
-        let log = simctl(&["launch", "--console", &sim.id, &id]);
+        let mut launch = vec!["launch", "--console", &sim.id, &id];
+        if documents != &file {
+            launch.push("--files-only");
+        }
+        let log = simctl(&launch);
         simctl(&["uninstall", &sim.id, &id]).unwrap();
         let log = log.unwrap();
         assert!(log.lines().any(|line| line.trim() == expected), "{log}");
