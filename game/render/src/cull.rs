@@ -12,10 +12,7 @@
 use crate::buffers::{bytes, Buffer};
 use exact_gpu::wgpu;
 use glam::Mat4;
-use std::{
-    ops::Range,
-    sync::{Arc, OnceLock},
-};
+use std::ops::Range;
 
 /// Camera plus up to three sun cascades.
 pub(crate) const VIEWS: u32 = 4;
@@ -55,11 +52,12 @@ pub(crate) struct Group {
 /// What the test bind groups bind: the buffers, then the occlusion pyramid.
 type TestKey = ([wgpu::Buffer; 9], wgpu::TextureView);
 
+#[derive(Clone)]
 struct CullPipelines {
     test: wgpu::ComputePipeline,
     /// A look frame compiles the probe on demand from the same module.
     module: wgpu::ShaderModule,
-    probe: OnceLock<wgpu::ComputePipeline>,
+    probe: std::cell::OnceCell<wgpu::ComputePipeline>,
     scan: wgpu::ComputePipeline,
     scatter: wgpu::ComputePipeline,
     test_layout: wgpu::BindGroupLayout,
@@ -67,7 +65,7 @@ struct CullPipelines {
 }
 
 pub(crate) struct Cull {
-    pipelines: Arc<CullPipelines>,
+    pipelines: CullPipelines,
     uniform: wgpu::Buffer,
     setup: Buffer,
     scratch: Buffer,
@@ -111,7 +109,7 @@ pub(crate) struct Cull {
 // Optional asynchronous readback of each view's instance totals (perf diagnostics).
 struct Counts {
     buffer: wgpu::Buffer,
-    done: Arc<std::sync::Mutex<Option<bool>>>,
+    done: std::sync::Arc<std::sync::Mutex<Option<bool>>>,
     phase: u8,
     groups: usize,
     views: usize,
@@ -226,7 +224,7 @@ impl Cull {
                 .contains(wgpu::Features::INDIRECT_FIRST_INSTANCE);
         Self::with_pipelines(
             device,
-            Arc::new(CullPipelines::new(device, cache)),
+            CullPipelines::new(device, cache),
             indirect_execution,
             first_instance,
         )
@@ -245,7 +243,7 @@ impl Cull {
 
     fn with_pipelines(
         device: &wgpu::Device,
-        pipelines: Arc<CullPipelines>,
+        pipelines: CullPipelines,
         indirect_execution: bool,
         first_instance: bool,
     ) -> Self {
@@ -827,4 +825,15 @@ pub(crate) fn planes(m: Mat4) -> [[f32; 4]; 6] {
             [0., 0., 0., 1.]
         }
     })
+}
+
+#[test]
+fn camera_keeps_cull_pipelines_inline() {
+    fn field_size<T>(_: fn(&Cull) -> &T) -> usize {
+        size_of::<T>()
+    }
+    assert_eq!(
+        field_size(|cull| &cull.pipelines),
+        size_of::<CullPipelines>()
+    );
 }
