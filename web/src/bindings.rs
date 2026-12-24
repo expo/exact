@@ -33,7 +33,7 @@ fn changing_slots<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<u32> {
             .timers
             .iter()
             .map(|timer| timer.action)
-            .chain(plan.mutations.iter().filter_map(|mutation| mutation.then))
+            .chain(plan.mutation_actions())
             .flat_map(|action| plan.action(action).writes.iter())
             .map(|write| plan.write(write).slot);
         // Resource values have their own table. Mutation replies also write a slot.
@@ -93,7 +93,9 @@ pub(crate) fn dead_length_arms<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<ArmsId> {
             .iter()
             .any(|b| live_length(plan, &b) || length(&b) && fixed_value(plan, b.expr).is_some())
         {
-            let constants = Plan::new(plan);
+            let mut constants = Plan::new(plan);
+            // A guard's value does not depend on the page's actions, which ask for these arms.
+            constants.facts.refused_action = false.into();
             let scope = Scope::proof_scan();
             for region in &plan.regions {
                 let selected = match (

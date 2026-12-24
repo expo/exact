@@ -196,6 +196,9 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
                 "performance.getEntriesByType?.('navigation')[0]?.type??'navigate'",
                 "''",
             ),
+            ("pictureInPictureEnabled", TypeKind::Bool) => {
+                ("document.pictureInPictureEnabled===true", "false")
+            }
             ("canShare", TypeKind::Bool) => ("typeof navigator.share==='function'", "false"),
             ("hasFocus", TypeKind::Bool) => ("document.hasFocus()", "true"),
             ("onLine", TypeKind::Bool) => ("navigator.onLine", "true"),
@@ -587,7 +590,7 @@ fn viewport_refresh_action(plan: &Plan) -> bool {
         .iter()
         .map(|h| h.action)
         .chain(plan.timers.iter().map(|timer| timer.action))
-        .chain(plan.mutations.iter().filter_map(|mutation| mutation.then));
+        .chain(plan.mutation_actions());
     actions.into_iter().any(|id| {
         exact_plan::bytecode::instructions(plan.code(plan.action(id).body))
             .flatten()

@@ -590,8 +590,9 @@ component App
 
 - Store `performanceNow()` in state. A derive does not update as time passes.
   Missed ticks fire once on resume. In tests, advance time with `clock +N`.
-- Each child use gets its own timer. An `if` or view `match` arm stops it
-  while hidden and keeps the child's state. In a `for` row, an optional
+- Each child use gets its own timer. Changing the key in `Card(id=selected) key=selected`
+  restarts the child's state and timers together. An `if` or view `match` arm stops
+  an unkeyed child's timer while hidden and keeps its state. In a `for` row, an optional
   `match` arm, a tab panel or a route screen, keep the task in the root.
 
 More: docs/recipes/timers.md, docs/recipes/timer-in-a-component.md
@@ -812,8 +813,8 @@ component App
 names: record, struct, interface, typedef, model
 
 `type Item = { field: type, ... }` declares a record; a type is `number`, `string`, `bool`,
-`T?`, `T[]` or another shape. A record is built with every field named, `Item(id="1", ...)`,
-and updated with postfix `item with { done: true }`. A resource's `as shape T` and a data
+`T?`, `T[]` or another shape. Build a record with named arguments, `Item(id="1", ...)`,
+and update it with postfix `item with { done: true }`. A resource's `as shape T` and a data
 source's answer are this type.
 
 ```contract
@@ -832,7 +833,9 @@ component App
       text `${item.title}: ${item.done ? "done" : "to buy"}`
 ```
 
-- A shape has no optional fields and declares no methods: a field that may be missing is an `option<T>`.
+- A constructor, JSON data file or source answer can omit a field with a literal default such as `done: bool = false`.
+  Use a matching boolean, finite number or string. A supplied `null` requires `T?` and stays `none`.
+- A settled record has every field. Use `T?` for a field whose value can be absent.
 
 ## props: a component's inputs, and its children
 names: prop, children, slot, inject, provide, component
@@ -847,6 +850,10 @@ for matching `inject:` declarations in the default fill. Write the action parame
 in the group. A plain `slot` keeps only the caller's providers. A slot cannot replace a
 provider or a different component's slot binding. Nested uses of the same group read the
 nearest group.
+
+In `Card(id=selected) key=selected`, the suffix gives the child a string, finite number or
+Boolean key. Changing the key starts the child and its descendants with fresh state.
+Changing only a prop keeps their state. A `key` inside the parentheses is a prop.
 
 ```contract
 component App
