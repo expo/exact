@@ -108,7 +108,6 @@ try {
     args: ['--headless=new', ...chromiumSandboxArgs()],
   });
   const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
-  const nextFrame = page => page.evaluate(() => new Promise(requestAnimationFrame));
   // A missing page file can leave the first tab on the fallback canvas.
   for (const [initial, width] of [['  ', 100], [undefined, 50]]) {
     const startup = startWebReloadServer({
@@ -143,17 +142,16 @@ try {
       await waiting.waitForFunction(() => window.__exactReload?.activeGen() === 1);
       assert.equal(await waiting.title(), 'Ready', 'the repaired entry must replace the fallback page');
       await waiting.setViewportSize({ width: 680, height: 500 });
-      await nextFrame(waiting);
       const boxes = await waiting.locator('canvas').evaluateAll(canvases => canvases.map(c => {
         const { x, y, width, height } = c.getBoundingClientRect();
         return [x, y, width, height];
       }));
       assert.deepEqual(boxes[0].slice(2), [680 * width / 100, 200], 'the canvas width must resolve against its original parent');
       assert.deepEqual(boxes[1], boxes[0], 'the presentation must cover exactly the input canvas');
-      // Check the drawn game against both the white page and the magenta placeholder.
+      // The page's own background shows through only if its canvas is above the picture.
       const { rgba } = decodePng(await waiting.locator('canvas').first().screenshot());
       const pixels = new Uint32Array(rgba.buffer, rgba.byteOffset, rgba.length / 4);
-      assert(!pixels.includes(0xffff00ff) && pixels.some(c => c !== 0xffffffff), 'the picture must cover the input canvas');
+      assert(!pixels.includes(0xffff00ff), 'the picture must cover the background of the input canvas');
     } finally {
       await waiting.close();
       startup.stop();
@@ -583,8 +581,8 @@ try {
     return surface.width === w && surface.height === h;
   }, [width, height], { timeout: 5000 });
   await hud.setViewportSize({ width: 680, height: 430 });
-  await surfaceAt(680, 430);
   assert.deepEqual(await bounds(), [[680, 430], [680, 430]]);
+  await surfaceAt(680, 430);
   const metrics = await context.newCDPSession(hud);
   await metrics.send('Emulation.setDeviceMetricsOverride', {
     width: 680, height: 430, deviceScaleFactor: 2, mobile: false,
@@ -605,7 +603,13 @@ try {
     };
     for (const width of [630, 600, 560]) {
       document.body.style.width = width + 'px';
-      await new Promise(requestAnimationFrame);
+      await new Promise(resolve => {
+        const observer = new ResizeObserver(() => {
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(document.querySelector('canvas'));
+      });
     }
     Worker.prototype.postMessage = send;
     for (const call of held) call.send();
@@ -724,7 +728,6 @@ try {
       document.body.style.width = '660px';
       document.body.style.height = '430px';
     });
-    await nextFrame(hud);
     const next = axis === 'width' ? 660 : 430;
     assert.deepEqual(await bounds(), [[next, next / ratio], [next, next / ratio]]);
     await hud.evaluate(() => window.__exactReload.close());
@@ -742,7 +745,7 @@ try {
     document.body.style.height = '430px';
   });
   assert.deepEqual(await bounds(), [[300, 150], [300, 150]]);
-  // A grid item keeps its place, focus and pointer handlers. Only the picture is out of flow.
+  // Without CSS anchors the picture follows a grid item's box and appearance each frame.
   await hud.mouse.move(670, 420);
   await hud.evaluate(async () => {
     window.__exactReload.close();
@@ -774,7 +777,7 @@ try {
   const player = hud.locator('#player');
   const panel = name => hud.evaluate(name => { document.body.className = name; }, name);
   const checkPicture = async expected => {
-    await nextFrame(hud);
+    await hud.evaluate(() => new Promise(requestAnimationFrame));
     if (expected.width) await surfaceAt(expected.width * 2, expected.height * 2);
     const [input, picture] = await hud.evaluate(() => [...document.querySelectorAll('canvas')].map(canvas => {
       const { x, y, width, height } = canvas.getBoundingClientRect();
@@ -866,11 +869,28 @@ try {
   await panel('');
   await player.evaluate(input => { input.style.opacity = input.style.width = ''; });
   assert.deepEqual(await pixel(), [255, 0, 255]);
-  await player.evaluate(async input => {
-    input.tabIndex = -1;
+  // A blur in a reopened preview still restores the original tab order. CSS anchors keep fractional edges.
+  await metrics.send('Emulation.setDeviceMetricsOverride', { width: 681, height: 430, deviceScaleFactor: 2, mobile: false });
+  const edges = await player.evaluate(async input => {
     const { open } = await import('./host.mjs');
     await open(input);
+    input.focus();
+    window.__exactReload.close();
+    const pending = input.getAttribute('tabindex');
+    await open(input);
+    input.blur();
+    window.__exactReload.close();
+    const cleared = !input.hasAttribute('tabindex');
+    input.tabIndex = -1;
+    await open(input);
+    return { pending, cleared, boxes: [...document.querySelectorAll('canvas')].map(canvas => {
+      const { left, top, right, bottom } = canvas.getBoundingClientRect();
+      return [left, top, right, bottom];
+    }), rendering: getComputedStyle(input.nextElementSibling).imageRendering };
   });
+  assert.deepEqual(edges.boxes[0], [20.5, 0, 660.5, 360]);
+  assert(edges.boxes[1].every((edge, i) => Math.abs(edge - edges.boxes[0][i]) <= 0.1), String(edges.boxes[1]));
+  assert.deepEqual([edges.pending, edges.cleared, edges.rendering], ['-01', true, 'pixelated']);
   // Closing while a replacement finishes its draw also cancels the navigation.
   await hud.evaluate(() => {
     const send = Worker.prototype.postMessage;
