@@ -573,8 +573,8 @@ open class ExactActivity : HapticActivity() {
 
     private fun dispatchPressOnOwner(rev: Long, node: Int, gen: Int) {
         checkInputFrame()
-        if (DATE_PICKERS) {
-            val handled = scene.showPicker(this, node, gen, darkMode) { value ->
+        if (DATE_PICKERS || SELECT_MENUS) {
+            val commit = { value: String ->
                 checkInputFrame()
                 owner.execute {
                     val h = sessionHandle
@@ -583,7 +583,11 @@ open class ExactActivity : HapticActivity() {
                     drainOwner()
                 }
             }
-            if (handled) return
+            if (DATE_PICKERS && scene.showPicker(this, node, gen, darkMode, commit)) return
+            if (SELECT_MENUS) {
+                val canvas = scene.nodes[node]?.let(dialogHost::sheetCanvasFor) ?: canvasView
+                if (scene.showMenu(this, node, gen, darkMode, canvas, commit)) return
+            }
         }
         owner.execute {
             val h = sessionHandle; if (h == 0L) return@execute
@@ -940,6 +944,8 @@ open class ExactActivity : HapticActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        // Its button moves.
+        if (SELECT_MENUS) scene.dismissMenu()
         updateRefreshRate(displayChanged = true)
         windowInsets.resample()
         requestTheme(isNightMode(newConfig), themeState.updateFrom(this))
@@ -1395,6 +1401,7 @@ open class ExactActivity : HapticActivity() {
         }
         presentations.removeCallbacks(restOwner)
         if (DATE_PICKERS) scene.dismissPicker()
+        if (SELECT_MENUS) scene.dismissMenu()
         scene.layoutMotion.clear()
         deadlineWake.onDestroy()
         if (EXACT_WALL_CLOCK) wallClock?.onDestroy()
@@ -1451,13 +1458,6 @@ open class ExactActivity : HapticActivity() {
         const val NATIVE_EVENT_FOCUS = 4
         const val NATIVE_EVENT_BLUR = 5
         fun shouldInterceptBack(predictiveBackEnabled: Boolean): Boolean = predictiveBackEnabled
-
-        fun shouldSyncFieldText(
-            hasFocus: Boolean,
-            composing: Boolean,
-            currentText: String,
-            nodeText: String,
-        ): Boolean = !hasFocus && !composing && currentText != nodeText
 
         // All presenters must apply the scene before the owner acknowledges it (LLP 1247.000 D2).
         internal inline fun publishAppliedScene(
