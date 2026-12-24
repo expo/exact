@@ -78,6 +78,12 @@ async function page(size, publication, check, cold = false, { inject, mutate, in
   }
 }
 
+async function checkEditedPage(size, check, publication = 'release-edited') {
+  for (const active of [false, true]) {
+    await page(size, publication, evaluate => check(evaluate, active), !active);
+  }
+}
+
 const observation = `(() => {
   const node = id => document.querySelector('[data-testid=' + id + ']');
   return {
@@ -206,18 +212,16 @@ test('a changed keyed node-style record reaches its mounted readers', async () =
       expect(outcome.same).toBe(true);
       work.push({ size, ...outcome.accepted });
     });
-    for (const cold of [true, false]) {
-      await page(fixture, 'release-edited', async evaluate => {
-        const read = `[...document.querySelectorAll('[data-testid^=draft-]')].map(node=>getComputedStyle(node).opacity)`;
+    await checkEditedPage(fixture, async (evaluate, active) => {
+      const read = `[...document.querySelectorAll('[data-testid^=draft-]')].map(node=>getComputedStyle(node).opacity)`;
+      expect(await evaluate(read)).toEqual(['0.8', '0.8']);
+      if (active) {
+        await evaluate("document.querySelector('[data-testid=remove]').click()");
+        expect(await evaluate(read)).toEqual(['0.8']);
+        await evaluate("document.querySelector('[data-testid=restore]').click()");
         expect(await evaluate(read)).toEqual(['0.8', '0.8']);
-        if (!cold) {
-          await evaluate("document.querySelector('[data-testid=remove]').click()");
-          expect(await evaluate(read)).toEqual(['0.8']);
-          await evaluate("document.querySelector('[data-testid=restore]').click()");
-          expect(await evaluate(read)).toEqual(['0.8', '0.8']);
-        }
-      }, cold);
-    }
+      }
+    });
   }
   console.info('TOKEN_EDIT_KEYED=' + JSON.stringify(work));
   law(work);
@@ -306,15 +310,13 @@ test('an added retained-row walk fails the edit cost law', async () => {
 test('edited development and release pages present the rebuilt value before and after activation', async () => {
   for (const size of sizes) {
     for (const publication of ['development-edited', 'release-edited']) {
-      for (const cold of [true, false]) {
-        await page(size, publication, async evaluate => {
-          expect(await evaluate(observation)).toEqual({ opacity: '0.8', count: '0 actions', retained: size });
-          if (!cold) {
-            await evaluate("document.querySelector('[data-testid=starter-primary]').click()");
-            expect(await evaluate(observation)).toEqual({ opacity: '0.8', count: '1 action', retained: size });
-          }
-        }, cold);
-      }
+      await checkEditedPage(size, async (evaluate, active) => {
+        expect(await evaluate(observation)).toEqual({ opacity: '0.8', count: '0 actions', retained: size });
+        if (active) {
+          await evaluate("document.querySelector('[data-testid=starter-primary]').click()");
+          expect(await evaluate(observation)).toEqual({ opacity: '0.8', count: '1 action', retained: size });
+        }
+      }, publication);
     }
   }
 }, 30000);
@@ -332,15 +334,13 @@ test('authored table markers survive a kept padding edit and a rebuilt publicati
     await evaluate("document.querySelector('[data-testid=increment]').click()");
     expect(await evaluate(read)).toEqual(['16px', marker, '1']);
   });
-  for (const cold of [true, false]) {
-    await page('marker', 'release-edited', async evaluate => {
-      expect(await evaluate(read)).toEqual(['16px', marker, '0']);
-      if (!cold) {
-        await evaluate("document.querySelector('[data-testid=increment]').click()");
-        expect(await evaluate(read)).toEqual(['16px', marker, '1']);
-      }
-    }, cold);
-  }
+  await checkEditedPage('marker', async (evaluate, active) => {
+    expect(await evaluate(read)).toEqual(['16px', marker, '0']);
+    if (active) {
+      await evaluate("document.querySelector('[data-testid=increment]').click()");
+      expect(await evaluate(read)).toEqual(['16px', marker, '1']);
+    }
+  });
 }, 30000);
 
 function once(html, anchor, replacement) {
@@ -372,15 +372,13 @@ async function coldCounter(mutate) {
     await evaluate("document.querySelector('[data-testid=increment]').click()");
     expect(await evaluate(read), 'the cold edit installs the click handler').toEqual(['0.8', '1']);
   }, false, { inject: coldSession, mutate });
-  for (const cold of [true, false]) {
-    await page(fixture, 'release-edited', async evaluate => {
-      expect(await evaluate(read)).toEqual(['0.8', '0']);
-      if (!cold) {
-        await evaluate("document.querySelector('[data-testid=increment]').click()");
-        expect(await evaluate(read)).toEqual(['0.8', '1']);
-      }
-    }, cold);
-  }
+  await checkEditedPage(fixture, async (evaluate, active) => {
+    expect(await evaluate(read)).toEqual(['0.8', '0']);
+    if (active) {
+      await evaluate("document.querySelector('[data-testid=increment]').click()");
+      expect(await evaluate(read)).toEqual(['0.8', '1']);
+    }
+  });
 }
 
 test('a cold standalone edit installs the handlers before the first open', () => coldCounter());
@@ -448,11 +446,9 @@ test('ordinary activation reconciles mismatched server children and a kept edit 
         ? [editedSites[0],['extra','','1'],editedSites[1]] : editedSites.toReversed());
     }, false, { inject: coldSession, mutate: html => differingServer(html, extra) });
   }
-  for (const cold of [true, false]) {
-    await page(fixture, 'release-edited', async evaluate => {
-      expect(await evaluate(siteRows)).toEqual(editedSites);
-    }, cold);
-  }
+  await checkEditedPage(fixture, async evaluate => {
+    expect(await evaluate(siteRows)).toEqual(editedSites);
+  });
 });
 
 test('a reader removed or adopted away takes the current style when it returns', async () => {
@@ -634,15 +630,13 @@ async function keepsGates(region) {
 
 test('an edit after a mode turn preserves native gates without touching child lists', async () => {
   await keepsGates();
-  for (const cold of [true,false]) {
-    await page('mode-edit','release-edited',async evaluate=>{
-      expect(await evaluate("document.querySelector('[data-testid=surface]').style.paddingTop")).toBe('16px');
-      if (!cold) {
-        await evaluate("document.querySelector('[data-testid=flip]').click()");
-        expect(await evaluate('document.body.dataset.exactMode')).toBe('density=roomy');
-      }
-    },cold);
-  }
+  await checkEditedPage('mode-edit', async (evaluate, active) => {
+    expect(await evaluate("document.querySelector('[data-testid=surface]').style.paddingTop")).toBe('16px');
+    if (active) {
+      await evaluate("document.querySelector('[data-testid=flip]').click()");
+      expect(await evaluate('document.body.dataset.exactMode')).toBe('density=roomy');
+    }
+  });
 });
 
 test('an edit beside a cold region turn preserves native gates and the region', async () => {
@@ -863,12 +857,10 @@ test('a viewport edit preserves keyless nodes and row identity', async () => {
       expect(result).toMatchObject({work:{created:0,childLists:0,queries:1,visits:size,writes:size},
         same:true,key:null,kept:true,rows:Array(size).fill('0.8')});
     });
-    for (const cold of [true,false]) {
-      await page(fixture,'release-edited',async evaluate=>{
-        expect(await evaluate(`[...document.querySelectorAll('[data-testid=viewport-row]')].map(n=>n.style.opacity)`))
-          .toEqual(Array(size).fill('0.8'));
-      },cold);
-    }
+    await checkEditedPage(fixture, async evaluate => {
+      expect(await evaluate(`[...document.querySelectorAll('[data-testid=viewport-row]')].map(n=>n.style.opacity)`))
+        .toEqual(Array(size).fill('0.8'));
+    });
   }
 }, 30000);
 
@@ -1143,12 +1135,10 @@ test('an edit leaves an unrelated 5,000-node subtree mounted', async () => {
 test('awaited standalone root height edit reaches the release viewport height', async () => {
   const fixture = 'root-height';
   const read = "[document.querySelector('[data-testid=main]').offsetHeight,innerHeight]";
-  for (const cold of [true, false]) {
-    await page(fixture, 'release-edited', async evaluate => {
-      const [height, viewport] = await evaluate(read);
-      expect(height).toBe(viewport);
-    }, cold);
-  }
+  await checkEditedPage(fixture, async evaluate => {
+    const [height, viewport] = await evaluate(read);
+    expect(height).toBe(viewport);
+  });
   await page(fixture, 'development', async evaluate => {
     const [before, viewport] = await evaluate(read);
     expect(before).toBe(80);
@@ -1173,11 +1163,9 @@ test('adopted style readers take an edit before the first turn', async () => {
   await adoptedReader();
   await expect(adoptedReader(html=>once(html,'if(hostStamp===null){','if(false){')))
     .rejects.toThrow(/"0.8"/);
-  for (const cold of [true, false]) {
-    await page('index-8', 'release-edited', async evaluate => {
-      expect(await evaluate(firstOpacity)).toBe('0.8');
-    }, cold);
-  }
+  await checkEditedPage('index-8', async evaluate => {
+    expect(await evaluate(firstOpacity)).toBe('0.8');
+  });
 });
 
 async function reusedReader(mutate=probe) {
@@ -1394,12 +1382,10 @@ test('a refused offer visits only the changed style and its mounted reader', asy
 async function awaitedStyle(fixture, id, original, rebuilt) {
   const read = `getComputedStyle(document.querySelector('[data-testid=${id}]')).color`;
   const observe = evaluate => evaluate(`[matchMedia('(pointer: none)').matches,${read}]`);
-  for (const cold of [true,false]) {
-    await page(fixture,'release-edited',async evaluate=>{
-      const [pointer,colour] = await observe(evaluate);
-      expect(colour).toBe(rebuilt(pointer));
-    },cold);
-  }
+  await checkEditedPage(fixture, async evaluate => {
+    const [pointer,colour] = await observe(evaluate);
+    expect(colour).toBe(rebuilt(pointer));
+  });
   await page(fixture,'development',async evaluate=>{
     const [pointer,before] = await observe(evaluate);
     expect(before).toBe(original(pointer));
