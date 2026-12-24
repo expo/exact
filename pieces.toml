@@ -2549,6 +2549,7 @@ grow = [
   [35, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
   [16, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
   [23, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
+  [9, "Modal routes with declared heights open as Material bottom sheets on Android."],
 ]
 
 [[piece]]
@@ -3893,6 +3894,7 @@ grow = [
   [3, "Keep the Android motion encoder in a file of its own. android/hybrid/src/delta.rs is at the 1,500-line limit, so the next change to it cannot land."],
   [79, "An Android select opens the system menu and delivers the choice."],
   [41, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
+  [227, "Modal routes with declared heights open as Material bottom sheets on Android."],
 ]
 
 [[piece]]
