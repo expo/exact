@@ -661,9 +661,21 @@ fn linked_lengths(
         whole(&value);
         return out;
     }
-    // An open line height also reads the words of literal declarations.
-    let word = exact_core_plan::literal_value(p, b).filter(|_| b.is_style(StyleId::LineHeight));
-    word.iter().for_each(&mut whole);
+    if b.is_style(StyleId::LineHeight) {
+        if let Some(value) = exact_core_plan::literal_value(p, b) {
+            whole(&value);
+        } else if let Some((known, _)) = exact_core_plan::LineHeights::known(p, b) {
+            for (v, _) in known {
+                if super::style::metric(p, b, &v, StyleColumn::Web)
+                    .or_else(|| parse(p, b, &v))
+                    .as_ref()
+                    .is_some_and(super::style::lowers)
+                {
+                    whole(&v);
+                }
+            }
+        }
+    }
     open_literals(p, b, parse, &mut |v, _| Some(whole(v)));
     let terms = open_lengths(p, b, parse).unwrap_or_default();
     out.extend((terms.iter()).map(|term| (term.prefix.into(), term.suffix.into())));
@@ -700,6 +712,9 @@ pub(super) fn length_refusals(
             return !forms.iter().all(|(_, value)| super::style::lowers(value));
         }
         let texts = super::style::open_texts(p, b);
+        let joined = std::cell::LazyCell::new(|| {
+            b.is_style(StyleId::LineHeight) && exact_core_plan::LineHeights::covers_fragments(p, b)
+        });
         !by_platform
             && super::style::fixed_length(p, b, parse).is_none()
             && texts.iter().any(|(text, whole, kept)| {
@@ -712,7 +727,8 @@ pub(super) fn length_refusals(
                             // A linked template also reads a negative number.
                             text.trim_end_matches('-') == prefix
                                 || suffix.contains(text.as_str())
-                                || *owner != b.expr.offset && prefix.contains(text.trim())
+                                || (*owner != b.expr.offset || !whole && *joined)
+                                    && prefix.contains(text.trim())
                         })
             })
     };
