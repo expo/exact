@@ -196,12 +196,14 @@ fn ios_locates_unsupported_overloads_styles_and_events_beside_an_account_filter(
     let source = account_filter()
         .replace(
             "column:",
-            r#"column id="status" resize=signIn:
+            r#"column id="status" resize=measure:
       input id="query" value=query input=typeTitle aria-label="Colors" caret-color="AccentColor""#,
         )
         .replace(
             "  action signIn:",
-            r#"  action typeTitle(v: string):
+            r#"  action measure(w: number, h: number):
+    query = `${w}x${h}`
+  action typeTitle(v: string):
     query = v
   action signIn:
     openURL("https://example.com/")
