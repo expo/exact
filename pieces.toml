@@ -1598,6 +1598,7 @@ grow = [
   [10, "The Apple builder and module inspector record the same linked Swift calls so updates cannot use operations missing from the installed app."],
   [335, "Apps can present named iPad menus whose groups, enabled states and keyboard shortcuts follow the visible buttons in the active window or dialog."],
   [63, "An empty Apple time input shows a clock and keeps its suggested minute in a native editor until the user accepts it."],
+  [43, "UIKit keeps commands and URL openings with the frame that presents them and restores link actions when an app repairs a failed projection."],
 ]
 
 [[piece]]
