@@ -31,15 +31,18 @@ extension ExactMacAppDelegate {
       else { fatalError("expected focus on \(expected)") }
       return editor
     }
-    func click(_ label: String, fieldID: String = "name") {
-      func button(_ view: NSView) -> NSButton? {
+    func button(_ label: String) -> NSButton {
+      func search(_ view: NSView) -> NSButton? {
         if let button = view as? NSButton, button.title == label { return button }
-        return view.subviews.lazy.compactMap(button).first
+        return view.subviews.lazy.compactMap(search).first
       }
-      guard let action = button(dialogs.inputWindow!.contentView!) else {
+      guard let action = search(dialogs.inputWindow!.contentView!) else {
         fatalError("missing \(label)")
       }
-      action.performClick(nil)
+      return action
+    }
+    func click(_ label: String, fieldID: String = "name") {
+      button(label).performClick(nil)
       until("dismissal") { window.attachedSheet == nil && dialogs.openDialogCount == 0 }
       guard let field = host.views[find(fieldID)!], field.window === window,
         field.isHiddenOrHasHiddenAncestor
@@ -78,6 +81,40 @@ extension ExactMacAppDelegate {
     dialogs.finishAlert(opening, .alertFirstButtonReturn)
     precondition(host.snapshot?.text(find("saved")!) == "Review")
     precondition(host.snapshot?.text(find("draft")!) == "")
+
+    func ask(_ initial: NSControl.StateValue) -> NSButton {
+      precondition(host.performAccessiblePress(find("ask")!))
+      until("archive alert") { dialogs.inputWindow?.sheetParent === window }
+      // A background sheet needs the key-window notification to install Return.
+      dialogs.inputWindow!.becomeKey()
+      let box = button("Do not ask again")
+      precondition(box.state == initial && !box.isHiddenOrHasHiddenAncestor)
+      return box
+    }
+    func respond(_ key: String, _ code: UInt16, _ expected: String) {
+      let sheet = dialogs.inputWindow!
+      let event = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sheet.windowNumber,
+        context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false,
+        keyCode: code)!
+      precondition(sheet.performKeyEquivalent(with: event))
+      until("archive result \(expected)") {
+        window.attachedSheet == nil && dialogs.openDialogCount == 0
+          && host.snapshot?.text(find("result")!) == expected
+      }
+    }
+    ask(.off).performClick(nil)
+    respond("\r", 36, "1/1/true/true/true")
+    let cancel = ask(.on)
+    let retired = dialogs.openAlerts.values.first!
+    cancel.performClick(nil)
+    respond("\u{1b}", 53, "1/2/true/false/true")
+    let again = ask(.on)
+    dialogs.finishAlert(retired, .alertFirstButtonReturn)
+    precondition(dialogs.openDialogCount == 1)
+    again.performClick(nil)
+    respond("\r", 36, "2/3/false/false/false")
 
     _ = open("", button: "commit", fieldID: "pending")
     let id = find("pending")!

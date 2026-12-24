@@ -112,6 +112,18 @@ impl SourceMap {
                 ),
             ));
         }
+        if let Some(span) = sites.alert_checkbox.filter(|_| target != "macos") {
+            let remedy = if target == "ios" {
+                "Use a plain `dialog` without `role=\"alertdialog\"` and add `switch` to the checkbox."
+            } else {
+                "Keep the checkbox in a plain `dialog` by removing `role=\"alertdialog\"`."
+            };
+            errors.push(refusal(
+                "lower-alertdialog",
+                span,
+                format!("`{target}` cannot show a checkbox in a native alert. {remedy}"),
+            ));
+        }
         if let Some(span) = sites.mouse_detail.filter(|_| target != "macos") {
             errors.push(refusal(
                 "mouse-detail-target", span,

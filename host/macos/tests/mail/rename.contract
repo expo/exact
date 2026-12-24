@@ -1,6 +1,18 @@
 component App:
   state draft = "Practice"
   state saved = "Practice"
+  state suppress = false
+  state preference = false
+  state atClose = false
+  state archives = 0
+  state closes = 0
+  action archive:
+    preference = suppress
+    archives = archives + 1
+  action discard:
+    atClose = suppress
+    suppress = preference
+    closes = closes + 1
   action edit(value: string):
     draft = value
   action save:
@@ -22,6 +34,12 @@ component App:
         input value=draft change=edit testId="pending" aria-label="Deck name"
         button "Save" press=save command="close" commandfor="deferred"
         button "Cancel" command="close" commandfor="deferred"
+      button "Archive…" testId="ask" command="show-modal" commandfor="archive"
+      dialog id="archive" role="alertdialog" aria-label="Archive message?" close=discard:
+        input type="checkbox" bind=suppress aria-label="Do not ask again"
+        button "Archive" press=archive command="close" commandfor="archive"
+        button "Cancel" command="close" commandfor="archive"
+      text `${archives}/${closes}/${preference}/${atClose}/${suppress}` testId="result"
       list virtualized=true width=240 height=120 estimated-item-height=40:
         for i in range(12) key=i:
           text `Card ${i}` height=40

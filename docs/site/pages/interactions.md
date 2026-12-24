@@ -114,6 +114,10 @@ component Notes:
         text "Deleted" role="status"
 ```
 
+On macOS and the web, put `input type="checkbox" bind=suppress aria-label="Do not ask again"` directly inside the alert before its buttons. macOS uses the native suppression checkbox. The web shows an ordinary checkbox. On other hosts, remove `role="alertdialog"` to use a plain `dialog`. On iOS, also add `switch` to the checkbox.
+
+Bind the checkbox to a draft boolean. The confirmation action sees its final value even if the user checks the box and immediately presses Return on macOS. Save the preference in that action and restore the draft from the saved value in the dialog's `close` handler. That way, Cancel and Escape discard the edit.
+
 A menu is a `column popover="auto" role="menu"` of buttons, which a button's `popovertarget` opens. Each item closes it with `popovertarget` and `popovertargetaction="hide"`.
 
 ```contract

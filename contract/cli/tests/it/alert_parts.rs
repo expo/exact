@@ -119,6 +119,33 @@ fn an_alert_is_grouped_into_its_message_and_its_actions() {
 }
 
 #[test]
+fn suppression_stays_directly_before_the_actions() {
+    let check = r#"  input type="checkbox" bind=busy aria-label="Do not ask again" testId="box""#;
+    let nested = format!("  {check}");
+    assert_eq!(
+        parts(&dialog(LABELLED, &[check, SAVE, OK])),
+        "box actions(save,ok)"
+    );
+    for rows in [
+        vec![check, check, SAVE, OK],
+        vec![SAVE, check, OK],
+        vec!["  for i in range(2) key=i", &nested, SAVE, OK],
+        vec!["  column", &nested, SAVE, OK],
+        vec![r#"  input type="checkbox" bind=busy"#, SAVE, OK],
+        vec![r#"  input type="checkbox" aria-label="Save""#, SAVE, OK],
+        vec![
+            r#"  input type="checkbox" switch bind=busy aria-label="Save""#,
+            SAVE,
+            OK,
+        ],
+        vec![check, SAVE],
+    ] {
+        let error = contract::compile(&app(&dialog(LABELLED, &rows))).unwrap_err();
+        assert_eq!(error.id, "lower-alertdialog", "{error}");
+    }
+}
+
+#[test]
 fn control_flow_of_one_part_moves_into_it_whole() {
     let sometimes =
         "  if busy\n    text \"Busy\" testId=\"b\"\n  else\n    text \"Idle\" testId=\"i\"";

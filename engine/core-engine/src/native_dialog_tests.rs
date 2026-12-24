@@ -68,6 +68,57 @@ fn presented(source: &str) -> Host {
 }
 
 #[test]
+fn a_suppression_edit_preserves_the_alert_and_its_actions() {
+    let mut host = presented(
+        r#"component App:
+  state suppress = false
+  action toggle:
+    suppress = !suppress
+  view:
+    column:
+      button "Toggle" press=toggle testId="toggle"
+      dialog id="alert" role="alertdialog" aria-label="Archive?" testId="alert":
+        input type="checkbox" bind=suppress aria-label="Do not ask again" testId="box"
+        button "Archive" command="close" commandfor="alert" press=toggle
+        button "Cancel" command="close" commandfor="alert"
+"#,
+    );
+    let alert = host.node("alert");
+    let checkbox = host.node("box");
+    let generation = host.scene.item(checkbox).unwrap().node.generation;
+    assert_eq!(host.scene.parent(checkbox), Some(alert));
+    assert_eq!(
+        host.scene.name(checkbox).as_deref(),
+        Some("Do not ask again")
+    );
+    let parts = host.scene.rows::<exact_scene::DialogPart>();
+    assert_eq!(parts.values().filter(|(p, _)| p.part == 4).count(), 2);
+    host.engine
+        .view
+        .last
+        .as_mut()
+        .unwrap()
+        .dialogs
+        .refuse_rebuild = true;
+    host.apply(&Op::Press("toggle"));
+    assert!(host.apply(&Op::Present).starts_with("taken"));
+    assert_eq!(
+        host.scene.item(checkbox).unwrap().node.generation,
+        generation
+    );
+    assert_eq!(
+        host.scene
+            .row::<exact_scene::FormControl>(checkbox)
+            .unwrap()
+            .0
+            .flags,
+        1
+    );
+    #[cfg(debug_assertions)]
+    crate::work_tests::in_place_equals_rebuild(&mut host.engine);
+}
+
+#[test]
 fn a_target_without_a_command_leaves_the_press_handler_alone() {
     let mut host = presented(
         r#"component App
