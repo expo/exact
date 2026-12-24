@@ -238,16 +238,8 @@ fn geometry_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<Str
 }
 
 pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
-    let shape = plan.type_(row.ty);
-    if plan.str(shape.name) == exact_plan::Plan::SPLIT_READ {
-        let split = shape
-            .fields
-            .iter()
-            .next()
-            .and_then(|id| plan.str(plan.field(id).name).parse::<usize>().ok())
-            .and_then(|index| plan.route_splits.get(index))
-            .ok_or("splitCollapsed needs a declared split")?;
-        let name = super::quote(plan.str(plan.routes[split.route.0 as usize].name));
+    if let Some(route) = crate::routes::split::read_route(plan, row) {
+        let name = super::quote(plan.str(plan.routes[route.0 as usize].name));
         let (baked, _) = plan
             .facts
             .viewport_bake

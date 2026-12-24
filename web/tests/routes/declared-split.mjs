@@ -102,6 +102,10 @@ export function declaredSplitTests({ test, afterAll }) {
       assert.equal(await page.getByText('Shortcuts').isVisible(), wide);
       assert.equal(await list.evaluate(node => !!node.closest('[data-route-split-empty]')), wide);
     };
+    await page.goto(new URL('/?cold', url).href);
+    await resizeAndPaint(page, 700);
+    await check(false);
+    await resizeAndPaint(page, 699);
     await page.goto(url.href);
     await check(false);
     await resizeAndPaint(page, 700);
@@ -145,6 +149,17 @@ export function declaredSplitTests({ test, afterAll }) {
       await frames(page);
       assert.equal(await layout.textContent(), reading + ' 900', 'the window stays wide');
       assert.equal(await page.locator('[data-exact-visit]:visible:not([inert])').count(), count);
+    }
+    const cdp = await page.context().newCDPSession(page);
+    await page.evaluate(() => document.documentElement.style.width = '349px');
+    for (const folded of [false, true, false]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: 900, height: 760, deviceScaleFactor: 1, mobile: true,
+        displayFeature: folded ? { orientation: 'vertical', offset: 450, maskLength: 1 } : undefined,
+      });
+      await frames(page);
+      assert.equal(await layout.textContent(), folded ? 'false false 900' : 'true true 900');
+      assert.equal(await page.locator('[data-exact-visit]:visible:not([inert])').count(), folded ? 2 : 1);
     }
     assert.deepEqual(errors, []);
   });

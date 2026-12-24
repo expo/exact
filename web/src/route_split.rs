@@ -309,6 +309,19 @@ fn threshold(split: &exact_plan::RouteSplitsRow) -> u32 {
     }
 }
 
+pub(crate) fn read_route(
+    plan: &Plan,
+    row: &exact_plan::ResourcesRow,
+) -> Option<exact_plan::RoutesId> {
+    let shape = plan.type_(row.ty);
+    if plan.str(shape.name) != exact_plan::Plan::SPLIT_READ {
+        return None;
+    }
+    let field = plan.field(shape.fields.iter().next()?);
+    let index = plan.str(field.name).parse::<usize>().ok()?;
+    Some(plan.route_splits.get(index)?.route)
+}
+
 fn min_query(plan: &Plan) -> String {
     let min_px = plan
         .route_splits
@@ -562,6 +575,15 @@ fn cold_decl_split_info(
         plan.route_splits
             .iter()
             .find(|s| s.route.0 as usize == r_idx)
+            // Opening a compact snapshot with CSS alone can show its list twice.
+            // Activation changes the primary content and the pane attributes together.
+            .filter(|s| {
+                !plan.resources.iter().any(|row| {
+                    read_route(plan, row) == Some(s.route)
+                        && matches!(runner.resource(plan.str(row.name)), Some(Value::Record(fields))
+                        if fields.first() == Some(&Value::Bool(true)))
+                })
+            })
     };
     let route_idx = |name: &str| plan.routes.iter().position(|r| plan.str(r.name) == name);
     let mut column = 0;
