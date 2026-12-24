@@ -12,7 +12,7 @@ impl crate::Lowerer<'_> {
             }
             _ => false,
         };
-        if self.cx.scene_names && Node::walk(nodes).any(has_reference) {
+        if self.cx.native_scene && Node::walk(nodes).any(has_reference) {
             let mut view = nodes.to_vec();
             bind(&mut view);
             Cow::Owned(view)
@@ -245,7 +245,7 @@ fn collect_label<'a>(
                     None => part,
                 });
             }
-            if cx.scene_names {
+            if cx.native_scene {
                 mark_aria_hidden(attrs, span);
             }
         }
@@ -280,7 +280,7 @@ impl crate::Lowerer<'_> {
                 span,
             );
         }
-        if self.cx.scene_names {
+        if self.cx.native_scene {
             if let Some(label) = attrs.iter_mut().rev().find(|a| a.name == "aria-label") {
                 label.value = fallback(flat(&label.value), title);
             } else {

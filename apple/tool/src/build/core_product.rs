@@ -861,7 +861,7 @@ fn dynamic_recipe(
         (ios, "exact_advisory"),
         (ios, "exact_file_input"),
         (ios, "exact_file_cancel"),
-        (ios, "exact_composition"),
+        (true, "exact_composition"),
         (ios, "exact_switch_control"),
         (ios, "exact_grouped_rows"),
         (true, "exact_control_label"),

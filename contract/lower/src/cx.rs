@@ -140,7 +140,7 @@ pub(crate) struct LowerCx {
     /// Choose native UIKit controls for automatic settings.
     pub ios_target: bool,
     pub web_target: bool,
-    pub scene_names: bool,
+    pub native_scene: bool,
     pub reserve_literals: bool,
     pub style_cache: std::cell::RefCell<StyleValidationCache>,
     /// Resolved icons for this design, and the targets the app ships.
