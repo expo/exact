@@ -17,14 +17,15 @@ slideMotion.addEventListener('change',()=>{
     slideUpdate?.();
   }
 });
-function routeSlideTurn(event,body){
-  if(slideUpdate){
-    const source=event.target;
-    slideFlush();
-    if(!source.isConnected||source.closest('[inert]'))return;
+r.addEventListener('click',event=>{
+  if(!slideUpdate)return;
+  const source=event.target;
+  slideFlush();
+  if(!source.isConnected||source.closest('[inert],:disabled')){
+    event.preventDefault();
+    event.stopImmediatePropagation();
   }
-  routeSlide(()=>turn(body));
-}
+},true);
 function routeSlide(change){
   slideCancel();
   if(!document.startViewTransition||slideMotion.matches||document.hidden||

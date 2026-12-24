@@ -30,7 +30,7 @@ pub(crate) fn admit(plan: &Plan, standalone: bool) -> Result<(), Box<exact_diag:
     }) {
         return Err(unsupported(
             "web_routes.transition needs a navigation press",
-            "Bind a button to an action that only assigns push or back to the router, or remove web_routes.transition",
+            "In App, bind a button directly to an action that only assigns push or back to the router, or remove web_routes.transition",
         ));
     }
     Ok(())
@@ -67,10 +67,10 @@ pub(crate) fn press(plan: &Plan, handler: &HandlersRow) -> bool {
 }
 
 pub(crate) fn handler(plan: &Plan, h: &HandlersRow, mode: &str, body: &str, link: bool) -> String {
-    let run = if !link && press(plan, h) {
-        "routeSlideTurn(e,"
+    let turn = format!("turn(({mode})=>{{{body}}})");
+    if !link && press(plan, h) {
+        format!("routeSlide(()=>{turn})")
     } else {
-        "turn("
-    };
-    format!("{run}({mode})=>{{{body}}})")
+        turn
+    }
 }

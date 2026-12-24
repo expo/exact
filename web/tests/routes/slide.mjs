@@ -24,6 +24,7 @@ component App:
             h1 "Detail"
             button "Return" press=returnHome
 `;
+const actions = pages.slice(0, pages.indexOf('    main'));
 const manifest = (client_shell, transition) => ({
   'app.json': JSON.stringify({app:{id:'dev.exact.pages',name:'Pages'},web_routes:{client_shell,transition}})
 });
@@ -34,9 +35,20 @@ export function routeSlides(build, visit, cli) {
       path.startsWith('/assets/session.') ? new Response(Bun.file(join(out,path))) : undefined);
   }
 
+  async function exercise(name, source, check) {
+    const {result,out} = build('slide-'+name,source,false,manifest(true,'slide'));
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    await run(out, async (page,url) => {
+      await page.goto(url.href);
+      await check(page,url);
+    });
+  }
+
   test('route slide requires a single web client stack', () => {
     for (const [name, source, shell] of [
       ['documents', pages, false],
+      ['split', pages.replace('column navigationKey=', 'column navigationSplit=280 navigationKey='), true],
+      ['modal', pages.replace('testId="detail"', 'navigationPresentation="modal" testId="detail"'), true],
       ['tabs', pages.replace('home "/":', 'tab home "/":'), true],
       ['other', pages.replace('push(nav, url)', 'go(nav, url)').replace('back(nav)', 'go(nav, "/")'), true],
     ]) {
@@ -55,16 +67,108 @@ export function routeSlides(build, visit, cli) {
     expect(readFileSync(join(out,script),'utf8')).not.toContain('startViewTransition');
   });
 
+  test('route slide requires a standalone document', () => {
+    const {result,out} = build('slide-stack',pages,false,manifest(true,'slide'));
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    expect(readFileSync(join(out,'index.html'),'utf8')).not.toContain('\n:root:active-view-transition-type');
+    for (const flags of [['--fragment','pane'],['--embed']]) {
+      const attempt = Bun.spawnSync([cli,'--static-web','build',join(out,'..'),'--out',out+flags[0],'--json',...flags]);
+      expect(attempt.exitCode).toBe(1);
+      expect(attempt.stdout.toString()).toContain('web_routes.transition');
+    }
+  });
+
+  test('route slide explains how to bind a shared action directly', () => {
+    const source = actions + `    column:
+      Move(visit=showDetail("/detail"))
+      Move(visit=returnHome)
+component Move(visit: action()):
+  view:
+    button "Move" press=visit
+`;
+    const {result} = build('slide-props',source,false,manifest(true,'slide'));
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout.toString()).toContain('bind a button directly');
+  });
+
+  test('route slide cancels a pending capture on page exit or a newer traversal', async () => {
+    await exercise('cancel', pages, async page => {
+      const state = await page.evaluate(async () => {
+        // Hold the browser's capture callbacks until both destinations have arrived.
+        const pending = [];
+        document.startViewTransition = update => {
+          const trip = {update,types:new Set(),ready:Promise.resolve(),finished:new Promise(() => {}),
+            skipTransition() { this.skipped = true; }};
+          pending.push(trip);
+          return trip;
+        };
+        const open = document.querySelector('button');
+        open.click();
+        dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+        const [exit] = pending;
+        exit.update();
+        const afterExit = location.pathname;
+        dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+        const supports = CSS.supports;
+        CSS.supports = () => false;
+        open.click();
+        CSS.supports = supports;
+        const immediate = [location.pathname,pending.length];
+        if (!navigation.canGoBack) return immediate;
+        await navigation.back().finished;
+        await navigation.forward().finished;
+        const [,back,forward] = pending;
+        back.update();
+        const detail = document.querySelector('[data-testid=detail]');
+        forward.update();
+        return [exit.skipped,afterExit,immediate,back.skipped,detail?.isConnected,location.pathname];
+      });
+      expect(state).toEqual([true,'/',['/detail',1],true,true,'/detail']);
+    });
+  });
+
+  test('route slide drops ordinary presses from covered and retired panes', async () => {
+    const source = pages.replace('component App:', 'component App:\n  state count = 0\n  action add:\n    count = count + 1')
+      .replaceAll(/h1 "(Home|Detail)"/g, 'h1 count.toString()\n            button "Add" press=add');
+    await exercise('stale', source, async page => {
+      const counts = await page.evaluate(() => {
+        function press(pane) {
+          const [add,move] = pane.querySelectorAll('button');
+          move.click();
+          add.click();
+          return [add.isConnected,!!add.closest('[inert]'),document.querySelector('h1:not([inert] *)').textContent];
+        }
+        const covered = press(document);
+        const retired = press(document.querySelector('[data-testid=detail]'));
+        return [covered,retired];
+      });
+      expect(counts).toEqual([[true,true,'0'],[false,false,'0']]);
+    });
+  });
+
+  test('route slide drops a second press disabled by the first', async () => {
+    const source = actions + `    column:
+      h1 top(nav).name
+      button "Open" disabled=(top(nav).name == "detail") press=showDetail("/detail")
+`;
+    await exercise('disabled', source, async page => {
+      expect(await page.evaluate(() => {
+        const open = document.querySelector('button');
+        open.click();
+        const first = document.activeViewTransition;
+        open.click();
+        return [open.disabled,location.pathname,!!document.activeViewTransition && document.activeViewTransition !== first];
+      })).toEqual([true,'/detail',false]);
+    });
+  });
+
   test('route slide preserves a second press from a shared control before capture', async () => {
-    const source = pages.slice(0, pages.indexOf('    main')) + `    column:
+    const source = actions + `    column:
       h1 top(nav).name
       button "Open" press=showDetail("/detail")
       button "Return" press=returnHome
 `;
-    const {result,out} = build('slide-shared',source,false,manifest(true,'slide'));
-    expect(result.exitCode, result.stdout.toString()).toBe(0);
-    await run(out, async (page,url) => {
-      await page.goto(url.href);
+    await exercise('shared', source, async (page,url) => {
       const positions = await page.evaluate(async () => {
         const [open,back] = document.querySelectorAll('button');
         open.click();
@@ -82,10 +186,7 @@ export function routeSlides(build, visit, cli) {
     const source = pages.replace('component App:', 'component App:\n  state count = 0')
       .replace('nav = back(nav)', 'count = count + 1\n    nav = back(nav)')
       .replace('h1 "Home"', 'h1 count.toString()');
-    const {result,out} = build('slide-count',source,false,manifest(true,'slide'));
-    expect(result.exitCode, result.stdout.toString()).toBe(0);
-    await run(out, async (page,url) => {
-      await page.goto(url.href);
+    await exercise('count', source, async page => {
       const state = await page.evaluate(async () => {
         document.querySelector('button').click();
         const trip = document.activeViewTransition;
