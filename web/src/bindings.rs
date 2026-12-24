@@ -1293,25 +1293,24 @@ fn membership_reader(source: &str, flat: bool, narrow: bool) -> Result<String, S
 const ENTRY_SCOPES: &[(&str, &str)] = &[
     ("scopeRefs=new Map(),", ""),
     ("locals=new Map(),", ""),
-    ("diff(a?.locals,b?.locals,locals);", ""),
-    ("for(const [k,n]of locals){const c=(scopeRefs.get(k)||0)+n;if(c)scopeRefs.set(k,c);else{scopeRefs.delete(k);routeLocals.delete(k);}}", ""),
+    ("diff(a?.locals,b?.locals,locals);\n", ""),
+    ("for(const [k,n]of locals){const c=(scopeRefs.get(k)||0)+n;if(c)scopeRefs.set(k,c);else{scopeRefs.delete(k);routeLocals.delete(k);}}\n", ""),
 ];
-const LOCAL_MEMBERS: &str = "if(a.locals)for(const k of a.locals)if(locals.has(k)||within(owner(k),paths))changed=true;else(b.locals??=new Set()).add(k);";
 
 pub(crate) fn scope_runtime(
     plan: &Plan,
     runtime: &str,
     slots: Option<usize>,
 ) -> Result<String, String> {
-    let covered = plan.router.is_some();
     let mut membership = String::new();
-    if covered {
+    if plan.router.is_some() {
         let narrow = plan.facts.member_version.get();
-        membership = membership_reader(
+        let source = crate::control_emission::select_template(
             include_str!("binding-members.js"),
-            plan.facts.flat_view.get(),
-            narrow,
-        )?;
+            "locals",
+            slots.is_some(),
+        );
+        membership = membership_reader(&source, plan.facts.flat_view.get(), narrow)?;
         if narrow {
             membership.push_str(concat!(
                 "function cacheMembership(entry,inputs){const previous=entry.memberInputs;if(previous.length===inputs.length&&inputs.every((v,i)=>v===previous[i]))return;",
@@ -1327,9 +1326,6 @@ pub(crate) fn scope_runtime(
         let runtime = hooks(runtime, SCOPE_INSTANCE_HOOKS)?;
         format!("let bindingVersions=Array({slots}).fill(0);{runtime}")
     } else {
-        if covered {
-            membership.patch(LOCAL_MEMBERS, "")?;
-        }
         scopes.patch_all(ENTRY_SCOPES)?;
         "let routeSeen=scopeNew(),acceptedScope=null;".into()
     };
