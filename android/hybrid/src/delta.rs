@@ -1458,10 +1458,9 @@ fn encode_motion(
         let scale = style(1)
             .map(|t| t.scale_timing)
             .filter(|t| t.curve != u32::MAX);
-        #[cfg(exact_layout_motion)]
-        let layout = timed(16).map(|t| t.layout_timing);
-        #[cfg(not(exact_layout_motion))]
-        let layout: Option<exact_scene::TransitionTiming> = None;
+        let layout = timed(16)
+            .filter(|_| cfg!(exact_layout_motion))
+            .map(|t| t.layout_timing);
         let opacity = style(2);
         let translate = style(4);
         // Untimed observations keep the starting values for the next timed change.
