@@ -440,7 +440,7 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
             format!("{prefix}: native binary required ({count} blocker(s))")
         };
         for reason in &classification.native_reasons {
-            if reason.kind == "video_unsupported"
+            if reason.kind == "video_setting_unsupported"
                 || (reason.kind == "svg_bake_refused"
                     && reason.detail.contains(exact_vector::lower::SERIES_HINT))
                 || (matches!(
@@ -1063,24 +1063,23 @@ fn macos_build_refusal(cwd: &Path, failure: exact_macos::build::PresentationFail
         host: "macos",
     };
     let mut out = Outcome::default();
-    // Resolve the linker's summary against the same plan and source map as the build.
-    if failure.link_error {
-        let (links, host) = contract::target_links(ctx.host, ctx.plan);
-        if let Ok(Some((missing, sites))) = admit::engine_gaps(ctx.plan, links, host) {
+    for r in failure.refusals {
+        if let Some(gaps) = r.gaps {
             admit::push_admission_missing(
                 &ctx,
-                &missing,
-                &sites,
+                &gaps.missing,
+                &gaps.sites,
                 |key, _, _| exact_macos::format_refusal_guidance(key).1,
                 &mut out.findings,
             );
-            return out;
+        } else {
+            let ranges = admit::refusal_ranges(&ctx, r.key.as_deref(), &r.sites);
+            out.findings
+                .push(admit::host_finding(r.message, r.key, r.guidance, ranges));
         }
     }
-    for r in failure.refusals {
-        let ranges = admit::refusal_ranges(&ctx, r.key.as_deref(), &r.sites);
-        let finding = admit::host_finding(r.message, r.key, r.guidance, ranges);
-        out.findings.push(finding.fix(check_source_fix("macos")));
+    for finding in &mut out.findings {
+        finding.fixes.push(check_source_fix("macos"));
     }
     out
 }

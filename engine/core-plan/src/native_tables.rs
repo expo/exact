@@ -1004,6 +1004,7 @@ pub(crate) fn desktop_media(plan: &Plan, n: &NodesRow, tables: &NativeTables) ->
 }
 
 /// A carried column alone cannot configure the native player (LLP 1258.003 D4).
+#[cfg(not(exact_core_product))]
 pub(crate) fn check_video(
     plan: &Plan,
     node: NodesId,
@@ -1057,6 +1058,7 @@ pub(crate) fn check_video(
 }
 
 /// Target checks and prebuilt hosts explain the same player restriction.
+#[cfg(not(exact_core_product))]
 pub fn video_repair(key: &str, host: &str) -> Option<alloc::string::String> {
     let name = key.strip_prefix("video.")?;
     Some(

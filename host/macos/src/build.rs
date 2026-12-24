@@ -386,7 +386,6 @@ pub struct PresentationFailure {
     pub plan: Plan,
     pub map: contract::SourceMap,
     pub refusals: Vec<crate::MacosAdmissionRefusal>,
-    pub link_error: bool,
 }
 
 fn presentation(
@@ -398,7 +397,6 @@ fn presentation(
         plan,
         map,
         refusals,
-        link_error: false,
     }))
 }
 
@@ -770,14 +768,7 @@ fn build_compiled(
     } else {
         let mut links_source = match selected.core_links(plan, reuse_host || share) {
             Ok(links) => links,
-            Err(raw) => {
-                return Err(BuildError::Presentation(Box::new(PresentationFailure {
-                    plan: compiled.plan,
-                    map: compiled.map,
-                    refusals: vec![crate::admit::link_refusal(raw)],
-                    link_error: true,
-                })));
-            }
+            Err(refusal) => return Err(presentation(compiled.plan, compiled.map, vec![refusal])),
         };
         let fixed_ibc = ibc.as_deref().filter(|_| options.release && !use_pack);
         exact_apple_tool::build::select_code(&mut links_source, delivery_json.is_some(), fixed_ibc);

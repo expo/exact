@@ -474,6 +474,7 @@ pub(super) fn check_source(
             .and_then(Result::err);
         let mut gaps = None;
         if !matches!(host, "linux" | "windows") && (preview || !is_origin) {
+            let mut sites = admit::Sites::new();
             let (links, admission_host) = if preview {
                 let accounts = is_origin && plan.needs_account_classification();
                 let links = exact_core_plan::Links {
@@ -489,9 +490,13 @@ pub(super) fn check_source(
             } else {
                 contract::target_links(host, &plan)
             };
-            match admit::engine_gaps(&plan, links, admission_host) {
-                Ok(report) => gaps = report,
-                Err(err) => findings.push(Diagnostic::new(ids::CHECK_FINDING, err)),
+            let admission = links.admit_on(admission_host, &plan, |id, key| {
+                sites.entry(key.to_owned()).or_default().insert(id);
+            });
+            match admission {
+                Ok(adm) if !adm.missing.is_empty() => gaps = Some((adm.missing, sites)),
+                Err(err) => findings.push(Diagnostic::new(ids::CHECK_FINDING, err.to_string())),
+                _ => {}
             }
         }
         let engine_admitted = gaps.is_none() && !findings.iter().any(is_error);

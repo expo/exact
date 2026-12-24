@@ -111,28 +111,95 @@ const POSTER: super::Files = &[
 ];
 
 #[test]
-fn ios_video_stamp_checks_the_player_on_both_templates() {
+fn ios_video_stamp_separates_player_settings_from_host_support() {
+    let source = std::str::from_utf8(POSTER[0].1).unwrap();
     for sdk in ["simulator", "device"] {
-        let (plan, _) = run(&format!("exact build ios --sdk {sdk} --plan"), POSTER);
-        assert_eq!(plan.exit_code, 0, "{:?}", plan.findings);
-        assert_eq!(plan.result["stampable"], false, "{sdk}");
-        let reasons = plan.result["native_reasons"].as_array().unwrap();
-        assert!(
-            reasons
-                .iter()
-                .any(|r| r["detail"].as_str().unwrap().contains("Remove `poster`")),
-            "{reasons:?}"
-        );
+        let command = format!("exact build ios --sdk {sdk} --plan");
+        for (option, repair) in [
+            ("", None),
+            ("disablepictureinpicture=true", None),
+            ("disablepictureinpicture=false", Some("or set it to `true`")),
+            (BROWSER[0], Some("Remove `poster`")),
+        ] {
+            let video = source.replace(BROWSER[0], option);
+            let (plan, _) = run(&command, &[("app.contract", video.as_bytes()), POSTER[1]]);
+            assert_eq!(plan.exit_code, 0, "{:?}", plan.findings);
+            assert_eq!(
+                plan.result["stampable"],
+                sdk == "simulator" && repair.is_none()
+            );
+            let reasons = plan.result["native_reasons"].as_array().unwrap();
+            let missing_player = reasons.iter().filter(|r| r["kind"] == "video_unsupported");
+            assert_eq!(
+                missing_player.count(),
+                usize::from(sdk == "device"),
+                "{reasons:?}"
+            );
+            assert!(!plan.text.contains("does not yet link"), "{}", plan.text);
+            if let Some(repair) = repair {
+                let setting = reasons
+                    .iter()
+                    .find(|r| r["kind"] == "video_setting_unsupported")
+                    .unwrap_or_else(|| panic!("{reasons:?}"));
+                let detail = setting["detail"].as_str().unwrap();
+                assert!(detail.starts_with("app.contract:3:47: "), "{detail}");
+                assert!(
+                    detail.contains(repair) && plan.text.contains(detail),
+                    "{detail}"
+                );
+            } else {
+                assert!(!plan.text.contains("Remove"), "{}", plan.text);
+            }
+        }
     }
 }
 
 #[cfg(target_os = "macos")]
 #[test]
-fn macos_video_build_points_at_the_same_poster_as_check() {
-    let (check, _) = run("exact check macos", POSTER);
-    let (build, _) = run("exact build macos --unsigned", POSTER);
-    assert_eq!(build.exit_code, 1, "{:?}", build.findings);
-    let refused = super::finding(&build, "video.poster").unwrap();
-    assert_eq!(refused.range, check.findings[0].range);
-    assert_eq!(refused.message, check.findings[0].message);
+fn macos_video_build_keeps_the_binding_and_product_refusals() {
+    let pruned = br#"component App:
+  view:
+    column:
+      Episode(show=false)
+component Episode:
+  props:
+    show: bool
+  view:
+    if show:
+      video src="https://example.com/movie.mp4" poster="https://example.com/cover.jpg"
+    else:
+      text "Episode"
+"#;
+    let border = br#"component App:
+  view:
+    column border-top-style="solid":
+      video src="https://example.com/movie.mp4" poster="https://example.com/cover.jpg"
+"#;
+    for (source, missing_border) in [
+        (pruned.as_slice(), false),
+        (border, true),
+        (POSTER[0].1, false),
+    ] {
+        let files = &[("app.contract", source), POSTER[1]];
+        let (check, _) = run("exact check macos", files);
+        let (build, _) = run("exact build macos --unsigned", files);
+        assert_eq!(build.exit_code, 1, "{:?}", build.findings);
+        let refused = super::finding(&build, "video.poster")
+            .unwrap_or_else(|| panic!("{:?}", build.findings));
+        let expected = super::finding(&check, "video.poster").unwrap();
+        assert!(refused.range.is_some());
+        assert_eq!(refused.range, expected.range);
+        assert_eq!(refused.message, expected.message);
+        assert_eq!(
+            super::finding(&build, "paint.border-current-colour").is_some(),
+            missing_border,
+            "{:?}",
+            build.findings
+        );
+        for f in &build.findings {
+            assert!(f.fixes.iter().any(|fix| matches!(&fix.action,
+                exact_diag::Action::Command { argv } if argv == &["exact", "check", "macos", "--json"]
+            )), "{f:?}");
+        }
+    }
 }

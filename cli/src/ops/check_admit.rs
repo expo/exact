@@ -254,18 +254,6 @@ fn push_mixed_filter_repairs(
     true
 }
 
-pub(super) fn engine_gaps(
-    plan: &Plan,
-    links: exact_core_plan::Links,
-    host: exact_core_plan::AdmissionHost,
-) -> Result<Option<(exact_core_plan::Counts, Sites)>, String> {
-    let mut sites = Sites::new();
-    let report = links.admit_on(host, plan, |site, key| {
-        sites.entry(key.to_owned()).or_default().insert(site);
-    })?;
-    Ok((!report.missing.is_empty()).then_some((report.missing, sites)))
-}
-
 /// Emit ranged per-construct diagnostics for a `core-plan` admission refusal.
 pub(super) fn push_admission_missing(
     ctx: &AdmissionContext<'_>,
