@@ -235,10 +235,16 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
         "--sdk", sdk_name, "swiftc", "-sdk", &sdk, "-target", &triple,
     ]);
     let provider_args = packages.attach_installed(&ctx, &dir).map_err(|error| {
-        error.replace(
-            &work.join("inputs").display().to_string(),
-            &app.display().to_string(),
-        )
+        let snapshot = work.join("inputs");
+        let original = app.display().to_string();
+        let error = error.replace(&snapshot.display().to_string(), &original);
+        // The compiler command uses ./path and Swift drops ./ from file locations.
+        if let Ok(relative) = snapshot.strip_prefix(std::env::current_dir().unwrap_or_default()) {
+            return error
+                .replace(&format!("./{}", relative.display()), &original)
+                .replace(&relative.display().to_string(), &original);
+        }
+        error
     })?;
     args.extend(provider_args);
     for name in FILES
