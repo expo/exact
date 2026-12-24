@@ -232,6 +232,8 @@ mod guards;
 pub mod hooks;
 pub(crate) mod visits;
 pub use guards::{RouteOps, TabGuardVerdict};
+#[cfg(exact_live_reads)]
+mod feeds;
 pub(crate) mod rows;
 pub(crate) mod scheduled;
 mod settlement;
@@ -369,8 +371,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn drain_commands(&mut self) -> Vec<(String, Vec<Value>)> {
         self.state
             .as_mut()
-            .map(|s| core::mem::take(&mut s.commands))
-            .unwrap_or_default()
+            .map_or_else(Vec::new, |s| core::mem::take(&mut s.commands))
     }
     /// Drain commands whose names match `pred` in one single ordered pass, leaving all
     /// other queued commands untouched (`LLP 1258.001` D3).
@@ -410,19 +411,28 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .map(|(_, args)| args)
             .collect()
     }
+    /// Drop uncollected launches before the next continuation can add its own.
+    pub fn discard_launches(&mut self) {
+        use crate::{host_facts::NATIVE_SHARE, ANDROID_URL_BRIDGE, HOST_COMMANDS};
+        if const { SELECT & HOST_COMMANDS != 0 && (ANDROID_URL_BRIDGE || NATIVE_SHARE) } {
+            if let Some(state) = self.state.as_mut() {
+                state.commands.retain(|(name, args)| {
+                    !(name == "openURL" && args.len() == 1 || NATIVE_SHARE && name == "share")
+                });
+            }
+        }
+    }
     /// Refuse `showModal` / `close` commands whose target is absent or not a dialog/popover.
     pub fn select_dialog_commands(&mut self, links: &crate::Links) {
         if let Some(state) = self.state.as_mut() {
             state.dialog_host = Some(links.admission_host());
         }
     }
-    /// Whether the most recently committed turn executed a `reset` on `plan.router`
-    /// (`LLP 1212.000` D4).
+    /// Whether the last turn or its mutation continuations reset the router (LLP 1212.000 D4).
     pub fn take_did_reset(&mut self) -> bool {
         self.state
             .as_mut()
-            .map(|s| core::mem::take(&mut s.last_turn_reset))
-            .unwrap_or(false)
+            .is_some_and(|s| core::mem::take(&mut s.last_turn_reset))
     }
     /// Evaluate `route_guards` against `router` across ALL visits on ALL retained tabs
     /// (`LLP 1212.000` D4, `LLP 1212.001` D1/D2).
@@ -1048,6 +1058,14 @@ fn instance_lives<'a, const SELECT: u32>(
         }
         other => (other, None),
     };
+    staged_lives::<SELECT>(region, outer, windows)
+}
+
+fn staged_lives<'a, const SELECT: u32>(
+    region: &'a MountedRegion,
+    outer: Option<&'a RegionChange>,
+    windows: Option<&'a list::forest::Changes>,
+) -> Vec<&'a Instances<Value>> {
     let mut live = vec![match outer {
         Some(RegionChange::Whole { live, .. }) => live,
         Some(RegionChange::Rows(patch)) => (region.rows.as_ref())
@@ -1061,25 +1079,6 @@ fn instance_lives<'a, const SELECT: u32>(
         }
     }
     live
-}
-
-/// Arm each mounted framed instance's timers at boot, as [`timers::init`] arms the root's.
-fn boot_instance_timers<const DATA: bool, const SELECT: u32>(
-    plan: &Plan,
-    state: &mut State,
-    questions: &BTreeMap<usize, exact_core_data::Question>,
-) -> Result<(), ActionError> {
-    if const { SELECT & crate::TIMERS == 0 } || plan.component_def_timers.is_empty() {
-        return Ok(());
-    }
-    let lives = instance_lives::<SELECT>(state, None);
-    let changes = BTreeMap::new();
-    let none = LocalWrites::new();
-    let now = state.now_ms;
-    let armed =
-        timers::reconcile::<DATA>(plan, state, &lives, &changes, &none, Some(questions), now)?;
-    state.instance_timers = armed;
-    Ok(())
 }
 
 struct Image<'a, const DATA: bool, const SELECT: u32 = 0> {

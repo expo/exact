@@ -22,7 +22,8 @@ nothing.
 | `copyText` | Yes | Yes | Yes | Yes | Yes |
 | `openWindow` | Yes | Yes | Yes | Yes | Yes |
 | `saveFile` | With an app module | No | No | Text only | No |
-| `setScheme` | Yes | Yes | Accepted | Yes | Yes |
+| `setScheme` | Yes | Yes | Yes | Yes | Yes |
+| [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | No | No | Yes | No |
 | `haptic` | Yes | Yes | Yes | Accepted | Accepted |
 | `wakelock` attribute | No | Yes | Yes | Yes | No |
 | `orientationlock` attribute | No | Yes | No | No | No |
@@ -349,8 +350,7 @@ module](../docs/site/pages/platforms/ios.md#export-a-prepared-file).
 
 `setScheme("light")` and `setScheme("dark")` override the system's color
 scheme for the app. `setScheme("system")` follows the system again. On the
-web, set `app.id` in `app.json`. Android accepts the command and keeps
-following the system. See [Light and
+web, set `app.id` in `app.json`. See [Light and
 dark](../docs/site/pages/forma.md#light-and-dark).
 
 ```contract
@@ -471,15 +471,107 @@ component App:
 
 `volume` goes from 0 to 1. `playbackRate` is the speed, and iOS, macOS
 and Android keep it between 0.25 and 4. `currentTime` is a position in
-seconds. The video jumps there each time the value changes.
+seconds. The player jumps there each time the value changes.
+
+The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
+`disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
+`playbackVisibilityThreshold` on `video`. `exact check` refuses them for
+iOS, macOS and Android, except that iOS and macOS accept the literal
+`disablepictureinpicture=true`.
 
 The `audio` element plays sound on the web and in standalone iOS apps.
-On iOS, playback pauses when the app enters the background. The only
-playback attributes are `src`, `paused`, `autoplay`, `loop`, `muted`,
-`volume` and `playbackRate`. Omit event handlers and either omit
-`controls` or set it to the literal `false`. `exact check ios` refuses
-`audio` if `host.ios.backgroundModes` lists `audio` or if the app cannot
-use [`wakelock`](#keep-the-screen-on).
+On iOS, bind `src`, `paused`, `autoplay`, `loop`, `muted`, `volume`,
+`playbackRate` and `currentTime`, and handle `play`, `pause`, `ended`,
+`error`, `timeupdate` and `durationchange`. Either omit `controls` or set
+it to the literal `false`.
+
+iOS pauses the player when headphones come off, during a call and when
+another app takes over the sound. `pause` then fires, as it does after
+your own `paused=true`. Handle it so that the button shows Play:
+
+```contract
+component App:
+  state paused = true
+  action toggle:
+    paused = !paused
+  action halted:
+    paused = true
+  view:
+    column:
+      audio "assets/chapter.mp3" paused=paused pause=halted ended=halted
+      button (paused ? "Play" : "Pause") press=toggle
+```
+
+After such a pause the app stays silent until `paused` goes from `true` to
+`false`. Coming back to the app, a new speed or a new `src` does not start
+the sound. Without a `pause` handler, the listener presses Pause and then
+Play. Leaving the app is different: `pause` does not fire, and the sound
+goes on when the listener returns.
+
+To follow the sound, take the position from `timeupdate`. It fires about
+four times a second while the sound plays, and once after a move and at a
+pause. `durationchange` gives the length. Both are in seconds. On iOS,
+`fastSeek` moves an `audio` and leaves a paused one paused:
+
+```contract
+component App:
+  state paused = true
+  state start = 75
+  state playhead = 75
+  action tick(t: number):
+    playhead = t
+  action halted:
+    paused = true
+  action back:
+    let next = max(0, playhead - 15)
+    playhead = next
+    fastSeek("chapter", next)
+  action toggle:
+    paused = !paused
+  view:
+    column:
+      audio "assets/chapter.mp3" id="chapter" paused=paused currentTime=start timeupdate=tick pause=halted ended=halted
+      button "Back 15 seconds" press=back
+      button (paused ? "Play" : "Pause") press=toggle
+```
+
+`currentTime` is where to go: the player moves there when the value
+changes and when a new `src` is ready. Keep it apart from the state that
+`timeupdate` writes. With one state for both, every report moves the
+player.
+
+### Keep listening in the background on iOS
+
+By default, leaving the app pauses playback. To keep audio playing in
+a standalone iOS app, include these settings in `app.json`. Choose
+`playback-mix` instead of `playback` to mix with other apps.
+
+```json
+{
+  "audio_session": "playback",
+  "host": { "ios": { "backgroundModes": ["audio"] } }
+}
+```
+
+These settings cover every `audio` element. On each `video` that should
+keep playing, also set `audiovisualBackgroundPlaybackPolicy`. Bind it
+to a switch to let the listener choose.
+
+```contract
+component App:
+  state background = true
+  action changeBackground(on: bool):
+    background = on
+  view:
+    column:
+      video "assets/clip.mp4" controls=true paused=false audiovisualBackgroundPlaybackPolicy=(background ? "continuesIfPossible" : "pauses")
+      input type="checkbox" switch checked=background change=changeBackground aria-label="Background playback"
+```
+
+Only `continuesIfPossible` requests background playback. Muted and
+zero-volume players pause. Both `automatic` and `pauses` keep the default.
+These settings do not guarantee lock screen controls. On the web the
+attribute has no effect. Omit it on Android and desktop hosts.
 
 ## Show a live activity
 
@@ -522,4 +614,5 @@ game](../web/AUTHORING.md#mount-a-built-game).
 ## Not available
 
 `exact check` refuses `exactMIDI()` and `exactTransport()` on every
-target.
+target. For short timed sequences on standalone iOS, Android and web, install
+[the audio module](AUTHORING.md#schedule-short-sounds).
