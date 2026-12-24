@@ -265,6 +265,7 @@ pub(crate) fn check_component_expanded(
         }
         ct.props.push(ty);
     }
+    crate::uses::check_binding_pair(c, &ct, sink);
     for p in &c.injects {
         let ty = match &p.ty {
             Some(t) => sink.keep(shapes.resolve(t)),
