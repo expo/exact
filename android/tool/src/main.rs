@@ -84,6 +84,8 @@ fn run() -> Result<()> {
             println!("min_sdk={min_sdk}");
             let flag = |name: &str, value: bool| println!("{name}={}", u8::from(value));
             flag("single_line_inputs", host::uses_single_line_inputs(&plan));
+            let limited = exact_core_plan::native_tables::uses_field_length(&plan);
+            flag("field_length", limited);
             flag("keyboard", host::uses_ime(&plan));
             flag("child_order", host::needs_child_order(&plan));
             flag("material_backdrop", host::needs_material_backdrop(&plan));
