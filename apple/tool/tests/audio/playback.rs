@@ -61,7 +61,9 @@ fn foreground_audio_symbols_are_absent_from_hello() {
             assert_eq!(symbols.contains(token), selected, "{app}: {token}");
         }
         let reports = app == "audio-restored";
-        assert_eq!(symbols.contains("reportAudio"), reports, "{app}");
+        for token in ["reportAudio", "AudioPlayerC4seek"] {
+            assert_eq!(symbols.contains(token), reports, "{app}: {token}");
+        }
         assert!(!symbols.contains("SceneVideoView"));
     }
 }

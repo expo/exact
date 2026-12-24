@@ -201,7 +201,11 @@ fn levels(set: &dyn Set) -> [f32; 2] {
 #[cfg(any(test, exact_native))]
 fn video_playback(set: &dyn Set, audio: bool) -> [f32; 3] {
     let [volume, rate] = if audio { [1.; 2] } else { levels(set) };
-    let time = number(set, PropId::CurrentTime).filter(|n| *n >= 0.);
+    let time = if !audio || cfg!(any(not(exact_core_product), exact_audio_reports)) {
+        number(set, PropId::CurrentTime).filter(|n| *n >= 0.)
+    } else {
+        None
+    };
     let position = time.map_or(-1., |n| n.min(f32::MAX.into()) as f32);
     [volume, rate, position]
 }

@@ -158,6 +158,19 @@ extension AudioPlayer {
     set(1)
     set(0)
     expect([.play, .ended], "Play")
+    source = "assets/chapter.wav"
+    set(1)
+    set(0)
+    expect([.play], "Play")
+    player!.pause()
+    statusChanged()
+    source = "assets/short.wav"
+    set(0)
+    expect([.pause], "another source while the report is on its way")
+    precondition(player!.rate == 0)
+    set(1)
+    set(0)
+    expect([.play, .ended], "Play")
     for (other, reports) in [("", [.pause]), ("assets/none.wav", [.pause, .mediaerror])]
       as [(String, [SceneNativeEvent])]
     {
@@ -259,7 +272,8 @@ extension AudioPlayer {
     set(0)
     precondition(next(4).allSatisfy { $0.seconds < 5 }, "Play at the end starts over")
     seek(to: 500)
-    precondition(next(2).suffix(2).map(\.kind) == [.timeupdate, .ended], "the end by a seek")
+    let end = (next(2) + next()).filter { $0.kind != .timeupdate || about($0.seconds, 120) }
+    precondition(end.map(\.kind) == [.timeupdate, .ended], "the end by a seek: \(end)")
     seek(to: -5)
     expect([.timeupdate], 0, "a seek before the start")
     seek(to: 30)
@@ -285,6 +299,14 @@ extension AudioPlayer {
     source = "assets/chapter.wav"
     set(1)
     expect([.durationchange, .timeupdate], 75, "the first source again")
+    (source, position) = ("assets/chapter2.wav", -1)
+    set(0)
+    seek(to: 50)
+    precondition(player!.rate != 0 && player!.currentItem!.status != .readyToPlay)
+    player!.pause()
+    let kinds = (next(4) + next()).map(\.kind)
+    precondition(player!.rate == 0, "a load ended a system pause")
+    precondition(kinds.filter { $0 == .pause }.count == 1 && !kinds.contains(.play), "\(kinds)")
     stop()
   }
 }

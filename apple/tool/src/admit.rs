@@ -322,7 +322,7 @@ pub(crate) fn playback(
 
 /// Whether a `fastSeek` starts with the literal `id` of a video. Only an audio takes it here.
 fn seeks_video(plan: &Plan) -> bool {
-    use exact_plan::{bytecode::instructions_of, Opcode as O, StrId};
+    use exact_plan::{bytecode::instructions_of, bytecode::Instruction, Opcode as O, StrId};
     let names_video = |id: &str| {
         plan.nodes.iter().any(|n| {
             n.node_type == NodeType::Video as u8
@@ -330,24 +330,40 @@ fn seeks_video(plan: &Plan) -> bool {
                 && exact_core_plan::literal_text(plan, &n, PropId::Id) == Some(id)
         })
     };
+    // `a && b` and `a || b` bind `a`, and drop it again where it is the answer.
+    let joined = |ops: &[Instruction]| {
+        let branch = ops.iter().skip(2).find(|op| op.op != O::Not)?;
+        let kept = ops.iter().position(|op| op.pc as u64 == branch.args[0])?;
+        let drops = ops.get(kept + 1)?.op == O::DropLocal;
+        (branch.op == O::JumpIfFalse && ops[kept].op == O::LoadLocal && drops)
+            .then_some(ops[kept + 1].pc)
+    };
     plan.actions.iter().any(|action| {
-        // The text that the running statement, or its last branch, starts with.
-        let (mut first, mut starts) = (None, true);
-        instructions_of(plan.code_at(action.body))
+        let ops: Vec<_> = instructions_of(plan.code_at(action.body))
             .flatten()
-            .any(|ins| {
-                let word = || plan.str(StrId(ins.args[0] as u32));
-                if ins.op == O::Str && starts {
-                    first = Some(word());
-                }
-                let ends = matches!(
-                    ins.op,
-                    O::Command | O::Send | O::StoreSlot | O::Pop | O::BindLocal | O::DropLocal
-                );
-                starts = ends || matches!(ins.op, O::Jump | O::JumpIfFalse);
-                let target = if ends { first.take() } else { None };
-                ins.op == O::Command && word() == "fastSeek" && target.is_some_and(names_video)
-            })
+            .collect();
+        // The text that the running statement, or its last branch, starts with.
+        let (mut first, mut starts, mut answer) = (None, true, None);
+        ops.iter().enumerate().any(|(at, ins)| {
+            if ins.op == O::BindLocal && answer.is_none() {
+                answer = joined(&ops[at..]);
+            }
+            if let Some(pc) = answer {
+                answer = Some(pc).filter(|pc| ins.pc < *pc);
+                return false;
+            }
+            let word = || plan.str(StrId(ins.args[0] as u32));
+            if ins.op == O::Str && starts {
+                first = Some(word());
+            }
+            let ends = matches!(
+                ins.op,
+                O::Command | O::Send | O::StoreSlot | O::Pop | O::BindLocal | O::DropLocal
+            );
+            starts = ends || matches!(ins.op, O::Jump | O::JumpIfFalse);
+            let target = if ends { first.take() } else { None };
+            ins.op == O::Command && word() == "fastSeek" && target.is_some_and(names_video)
+        })
     })
 }
 
