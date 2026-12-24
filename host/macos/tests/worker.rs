@@ -1114,6 +1114,7 @@ fn only_controlled_content_editors_link_mac_growth() {
         )
         .unwrap_or_else(|error| panic!("{style}: {error}"));
         assert_eq!(swift.contains("applyGrowingEditor("), growing);
+        assert_eq!(swift.contains("class MacGrowingArea:"), growing);
         if growing {
             assert!(selection.native_hints);
         }

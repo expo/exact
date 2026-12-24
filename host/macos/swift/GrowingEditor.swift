@@ -1,4 +1,27 @@
-extension SceneTextAreaView {
+class MacGrowingArea: MacGrowingBase {
+  var growsWithContent = false
+
+  // The scroll view sets minSize to the clip size after insets. TextKit
+  // can round a fitting document up to the next whole point.
+  private func roundedPastClip(_ height: CGFloat) -> Bool {
+    guard growsWithContent else { return false }
+    let available = minSize.height
+    return available > 0 && height > available && height - available <= 1
+  }
+
+  override func setFrameSize(_ newSize: NSSize) {
+    var size = newSize
+    if roundedPastClip(size.height) { size.height = minSize.height }
+    super.setFrameSize(size)
+  }
+
+  // When only the clip grows, TextKit may keep the old document frame.
+  override var minSize: NSSize {
+    didSet {
+      if roundedPastClip(frame.height) { setFrameSize(frame.size) }
+    }
+  }
+
   // Layout already owns the frame. TextKit owns the document and scrolls
   // inside it when the author limits the available height.
   func applyGrowingEditor(_ style: ExactSceneTextStyle?) {

@@ -315,13 +315,17 @@ func measureRange(_ offset: UInt32, _ count: UInt32) -> ExactSceneMetrics {
   run.text_offset = offset
   run.text_count = count
   var paragraph = ExactSceneMeasureParagraph()
+  paragraph.strut.line_height_set = 1
+  paragraph.strut.line_height = 22.75
   var metrics = ExactSceneMetrics()
   let bytes = Array("a.b".utf8)
   measureStyledTextMac(&run, 1, &paragraph, bytes, bytes.count, 320, &metrics)
   return metrics
 }
 let empty = measureRange(0, 0)
-assert(empty.width == 0 && measureRange(1, 1).width > 0)
+let dot = measureRange(1, 1)
+assert(empty.width == 0 && dot.width > 0)
+assert(empty.height == 22.75 && dot.height == 22.75)
 assert(bitsEq(empty, measureRange(.max, 1)), "an invalid range must remain empty")
 
 // Fitted labels and width-specific labels share the 4,096-entry limit.

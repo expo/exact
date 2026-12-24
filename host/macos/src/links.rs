@@ -178,6 +178,12 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         } else {
             "SceneTextAreaView"
         };
+        let area = if selected.growing_textarea {
+            writeln!(swift, "typealias MacGrowingBase = {area}").unwrap();
+            "MacGrowingArea"
+        } else {
+            area
+        };
         if selected.archive_plan.mac_paste {
             swift.push_str(&format!("typealias MacPasteBase = {area}\n"));
             swift.push_str(include_str!("../swift/FieldPaste.swift"));
@@ -873,13 +879,15 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
         } else {
             "    area.applyPlainStyle(font, color)\n"
         },
-        r#"    applyMacFieldBox(areaScroll, node, snapshot, dark, growing: hints?.contentSizing == 1)
+        "    let growing = hints?.contentSizing == 1\n",
+        optional(selected.growing_textarea, "    area.growsWithContent = growing\n"),
+        r#"    applyMacFieldBox(areaScroll, node, snapshot, dark, growing: growing)
     if macFieldSettled(host, node) { area.applyControlledValue(snapshot.text(id)) }
     if area.alignment != alignment { area.alignment = alignment }
     areaScroll.writingSettings = MacWritingSettings(hints)
     area.applyPlaceholder(hints?.placeholder ?? "", colour: phColor, dark: dark)
 "#,
-        optional(selected.growing_textarea, "    if hints?.contentSizing == 1 { area.applyGrowingEditor(ts) }\n"),
+        optional(selected.growing_textarea, "    if growing { area.applyGrowingEditor(ts) }\n"),
         r#"  }
   if disabled && view.alphaValue == 1 { view.alphaValue = 0.45 }
   (scroll?.textArea ?? view).setAccessibilityLabel(name.isEmpty ? nil : name)
