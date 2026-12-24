@@ -303,7 +303,6 @@ pub(crate) struct Facts {
     pub(crate) motion: crate::motion::Motion,
     pub(crate) media: crate::media::Media,
     pub(crate) development: bool,
-    pub(crate) embedded: bool,
     pub(crate) test_hooks: bool,
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
     pub(crate) grouped_parts: OnceCell<BTreeMap<usize, crate::grouped::Part>>,
@@ -421,7 +420,7 @@ pub(crate) struct Facts {
     pub(crate) window_regions: OnceCell<BTreeSet<usize>>,
     pub(crate) outlet_key: OnceCell<Option<exact_plan::Code>>,
     pub(crate) ink_boundaries: OnceCell<Result<Vec<crate::mode::Ink>, String>>,
-    pub(crate) live_style_choice: bool,
+    pub(crate) mounted_turn: bool,
     pub(crate) live_length: bool,
     pub(crate) dead_length_arms: Rc<OnceCell<BTreeSet<exact_plan::ArmsId>>>,
     pub(crate) height_drag: OnceCell<crate::height_drag::Checked>,
@@ -515,7 +514,6 @@ impl Facts {
             motion,
             media,
             development,
-            embedded,
             test_hooks,
             authored_tab_keys,
             route_options,
@@ -529,7 +527,6 @@ impl Facts {
     }
 
     fn share_view_with(&self, target: &mut Self) {
-        target.embedded = self.embedded;
         target.replies.clone_from(&self.replies);
         target.asset_dims.clone_from(&self.asset_dims);
         target.asset_urls.clone_from(&self.asset_urls);
@@ -553,7 +550,7 @@ impl Facts {
         target.modules = self.modules.clone();
         target.motion = self.motion.clone();
         target.media = self.media.clone();
-        target.live_style_choice = self.live_style_choice;
+        target.mounted_turn = self.mounted_turn;
         target.viewport_bake = self.viewport_bake.clone();
         target.route_arms = self.route_arms.clone();
         target.authored_tab_keys = self.authored_tab_keys.clone();
@@ -564,8 +561,8 @@ impl Facts {
         target.tx_constant_derives = self.tx_constant_derives.clone();
     }
 
-    pub(crate) fn local_style_turn(&self) -> bool {
-        self.live_style_choice || self.live_length
+    pub(crate) fn local_turn(&self) -> bool {
+        self.mounted_turn || self.live_length
     }
 
     /// A field can change the destination only in a turn that owns the router.
@@ -1244,6 +1241,12 @@ impl<'p> Plan<'p> {
     ) -> (&[usize], &[usize]) {
         let (nodes, regions, _, _) = self.children_all(parent, arm);
         (nodes, regions)
+    }
+
+    /// Whether an element of the root view holds this region and nothing else.
+    pub(crate) fn only_region(&self, parent: exact_plan::NodesId, id: usize) -> bool {
+        let (nodes, regions, uses, slots) = self.children_all(Some(parent), None);
+        nodes.is_empty() && regions == &[id] && uses.is_empty() && slots.is_empty()
     }
 
     pub(crate) fn empty_arm(&self, arm: ArmsId) -> bool {

@@ -24,6 +24,7 @@ pub(crate) fn direct_prop(
     let kind = NodeType::from_wire(node.node_type);
     match id {
         Text | ImageSource | AccessibilityInvalid | Refreshing | AccessibilityPressed => true,
+        HeadTitle | HeadDescription | HeadRobots => true,
         Src => kind == Some(NodeType::WebView),
         Value if kind == Some(NodeType::TextInput) => true,
         AccessibilityLabel if kind == Some(NodeType::Image) => true,

@@ -447,6 +447,17 @@ fn prepare_inner(
         .into());
     }
     let manifest = &admitted.json;
+    if let Some(m) = compiled
+        .mutations
+        .iter()
+        .find(|m| compiled.slot(m.slot).owner.is_some())
+    {
+        let name = compiled.str(m.name).split('#').next().unwrap();
+        return Err(diagnostic::unsupported(
+            format!("Static web cannot keep mutation `{name}` running when its component unmounts"),
+            "Declare the mutation in the session root and keep explicit state for which editor observes it",
+        ));
+    }
     admission::authored_account(manifest)?;
     census.edit_scheme = match manifest["userInterfaceStyle"].as_str() {
         Some("light") => "light",
@@ -609,7 +620,6 @@ fn prepare_inner(
     let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(&compiled);
     let mut plan = plan::Plan::new(&compiled);
     let standalone = options.fragment.is_none() && census.embed.is_none();
-    plan.facts.embedded = !standalone;
     readers.check_baked(&plan, &mut replies, map, app)?;
     plan.facts.replies = replies;
     plan.locations = Some(&locations);
@@ -717,7 +727,7 @@ fn prepare_inner(
     inputs.extend(external_inputs);
     let literal_mode =
         !options.development && options.fragment.is_none() && window_mode::bare(&plan).is_some();
-    let style_candidate = resource::has_live_style(&plan);
+    let turn_candidate = resource::has_live_style(&plan) || standalone && head::changing(&plan);
     let previews = preview::Previews::admit(&plan, manifest, map, app, standalone)?;
     let drag = height_drag::admit(&plan, map, app, snapshot.is_some())?;
     admission::admit(
@@ -726,7 +736,7 @@ fn prepare_inner(
         map,
         app,
         snapshot.is_some(),
-        style_candidate || drag,
+        turn_candidate || drag,
         census,
     )?;
     let preview_head = previews.document_head(&census.frame_sizing, &mut assets);
@@ -1014,7 +1024,7 @@ fn prepare_inner(
         drag,
         literal_mode,
         base_live,
-        style_candidate,
+        turn_candidate,
         development_view,
         snapshot_data,
         tx_split,
@@ -1160,15 +1170,16 @@ fn prepare_inner(
                 .map_err(|e| refusal(diagnostic::IO, e.to_string(), "Rebuild the site"))?,
         );
     }
-    if style_candidate && snapshot.is_none() && !base_live && !census.live_style {
+    if turn_candidate && snapshot.is_none() && !base_live && !census.local_turn {
         admission::admit_static(&plan, map, app, census)?;
+        head::settle_hidden(&plan, census);
     }
     admission::images(&plan, map, app, census);
     if standalone && !census.unmapped_images.is_empty() {
         assets::image_paths::check(&plan, routed, &files, census);
     }
     if census.refusals.is_empty() {
-        census.finish(&plan, base_live || census.live_style)?;
+        census.finish(&plan, base_live || census.local_turn)?;
     }
     let mut ranges = provenance::NodeRanges::new(map);
     let mut warnings = collected.warnings;

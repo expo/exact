@@ -278,7 +278,7 @@ fn press_counter(html: &str, check: &str) {
         r#"import assert from 'node:assert/strict';
 const nodes = new Map(), root = {{querySelector: key => nodes.get(key)}};
 const script = {{parentElement:root, parentNode:root, replaceWith(){{}}}};
-const document = {{currentScript:script, title:'Host'}};
+const document = {{currentScript:script, head:{{querySelector(){{}}}}, title:'Host'}};
 new HTMLRewriter().on('[data-x]', {{element(e) {{
   const attrs = new Map(e.attributes);
   nodes.set('[data-x="' + attrs.get('data-x') + '"]', {{
@@ -349,12 +349,15 @@ fn counter_skips_a_binding_in_an_unreachable_arm() {
 }
 
 #[test]
-fn counter_fragment_leaves_the_host_title_alone() {
+fn counter_updates_its_own_title_and_leaves_a_host_title_alone() {
     let head = "head title=count.toString()";
     let html = counter("", "", head, true);
     assert_eq!(html, counter("", "", "", true));
-    assert!(counter("", "", head, false).contains("function turn("));
     press_counter(&html, "assert.equal(document.title, 'Host')");
+    press_counter(
+        &counter("", "", head, false),
+        "assert.equal(document.title, String(count))",
+    );
 }
 
 #[test]
