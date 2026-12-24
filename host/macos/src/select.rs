@@ -263,7 +263,10 @@ selection_flags! {
         pinned_headers: true derived(base.scroll && selection::pinned_headers(plan)),
         grouped_rows: true from presentation::has_grouped_rows(plan),
         viewport: true [hint],
-        system_scheme: true from selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"]),
+        screen_reader: true from selection::reads_resource(plan, "exactViewport", &["screenReader"]),
+        system_scheme: true derived(base.screen_reader || selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"])),
+        live_regions: true from selection::native_property(plan, &[PropId::AccessibilityLive])
+            || selection::has_role(plan, &["alert", "status"]),
         window_content_insets: true,
         screen_insets: true,
         native_chain: true from selection::native_chain(plan),

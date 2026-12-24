@@ -534,6 +534,7 @@ pub(crate) fn runtime_for_plan(
     multi: bool,
     input: bool,
     early: String,
+    press_keys: bool,
     fieldset: bool,
 ) -> String {
     runtime_for(
@@ -546,6 +547,7 @@ pub(crate) fn runtime_for_plan(
             retired_events: hover(plan),
             root_capture: root_capture(plan),
             modal_keys: modal_keys(plan),
+            press_keys,
             layout_pan: layout_pan(plan),
             fieldset,
             source_selection: selects_source(plan),
@@ -931,7 +933,13 @@ fn runtime_for(
     // The attachments finish first.
     out.push_str(&hooks.early_media);
     out.push_str("n.addEventListener(row.event[0],");
-    out.push_str(choose(hooks.text_input, "run", "e=>{run(e)}"));
+    // A short key handler stops propagation implicitly. A stopped key still
+    // gets its default action unless the handler canceled it.
+    if hooks.press_keys && (kinds.contains(&Key) || kinds.contains(&EventKind::Keycapture)) {
+        out.push_str("e=>{run(e);if(e.cancelBubble&&e.type==='keydown')(n.closest('[data-exact-tabs],[data-exact-inst]')??n.getRootNode())._exactPress?.(e)}");
+    } else {
+        out.push_str(choose(hooks.text_input, "run", "e=>{run(e)}"));
+    }
     out.push_str(",row.event[1]==='Capture');}");
     removal + &out
 }
@@ -989,9 +997,10 @@ pub(crate) fn wire(
     runtime: &str,
     anchor: &str,
     early: String,
+    press_keys: bool,
     fieldset: bool,
 ) -> Result<String, String> {
-    let helper = runtime_for_plan(plan, multi, true, early, fieldset);
+    let helper = runtime_for_plan(plan, multi, true, early, press_keys, fieldset);
     if helper.is_empty() {
         return Ok(runtime.into());
     }
