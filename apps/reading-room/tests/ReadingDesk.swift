@@ -115,34 +115,49 @@ import WebKit
       }
       precondition(panel.attachedSheet == nil && page.url?.path == "/second")
       precondition(!reports.contains("Download failed"))
-      reports.removeAll()
-      for upload in [true, false] {
-        try pane.command("focus", args: [:])
-        _ = try await page.evaluateJavaScript(
-          upload
-            ? "const file = document.createElement('input'); file.type = 'file'; file.click()"
-            : "const save = document.createElement('a'); save.href = '/receipt'; save.download = 'article.txt'; save.click()"
-        )
-        try await wait("file picker") {
-          panel.attachedSheet != nil || reports.contains("Download declined")
-        }
-        let sheet = panel.attachedSheet as! NSSavePanel
-        precondition((sheet is NSOpenPanel) == upload)
-        if !upload {
-          let existing = URL(fileURLWithPath: CommandLine.arguments[0])
-          precondition(sheet.delegate === page.uiDelegate)
-          // Swift cannot lower the optional throwing AppKit method through the protocol.
-          let files = ArticleFiles()
-          try files.panel(sheet, validate: existing.appendingPathExtension("unused"))
-          do {
-            try files.panel(sheet, validate: existing)
-            fatalError("Accepted an existing file")
-          } catch CocoaError.fileWriteFileExists {}
-        }
-        sheet.cancel(nil)
-        try await wait("closed picker") { panel.attachedSheet == nil }
+      let before = reports.count
+      _ = try await page.evaluateJavaScript(
+        """
+        const save = document.createElement("a")
+        save.href = "/receipt"
+        save.download = "article.txt"
+        save.click()
+        """)
+      try await wait("save sheet") {
+        panel.attachedSheet != nil || reports.dropFirst(before).contains("Download declined")
       }
-      try await wait("download cancellation") { reports.contains("Download cancelled") }
+      guard let sheet = panel.attachedSheet as? NSSavePanel, !(sheet is NSOpenPanel) else {
+        fatalError("Missing save sheet: \(reports)")
+      }
+      let existing = URL(fileURLWithPath: CommandLine.arguments[0])
+      precondition(sheet.delegate === page.uiDelegate)
+      // Swift cannot lower the optional throwing AppKit method through the protocol.
+      let files = ArticleFiles()
+      try files.panel(sheet, validate: existing.appendingPathExtension("unused"))
+      do {
+        try files.panel(sheet, validate: existing)
+        fatalError("Accepted an existing file")
+      } catch CocoaError.fileWriteFileExists {}
+      sheet.cancel(nil)
+      try await wait("download cancellation") {
+        panel.attachedSheet == nil && reports.contains("Download cancelled")
+      }
+      reports.removeAll()
+    }
+
+    try pane.command("focus", args: [:])
+    try await wait("panel focus") { panel.isKeyWindow }
+    _ = try await page.evaluateJavaScript(
+      """
+      const file = document.createElement("input")
+      file.type = "file"
+      file.oncancel = () => { document.title = "Upload cancelled" }
+      file.click()
+      """)
+    try await wait("upload sheet") { panel.attachedSheet is NSOpenPanel }
+    (panel.attachedSheet as! NSOpenPanel).cancel(nil)
+    try await wait("upload cancellation") {
+      panel.attachedSheet == nil && page.title == "Upload cancelled"
     }
     panel.performClose(nil)
     precondition(page.window === window && page.canGoBack && !panel.isVisible)
