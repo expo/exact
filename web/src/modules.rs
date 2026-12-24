@@ -2,10 +2,11 @@
 //! Emits zero bytes and zero files when a plan reaches no native modules, views, or events.
 pub(crate) mod local;
 use crate::control_emission::{optional, pick};
-use crate::diagnostic::input_error;
+use crate::diagnostic::{input_error, Refused};
 use crate::routes::select_template;
 use crate::{plan::Plan, projection::props, resource::quote, ResolveInput};
 use exact_kernel_style::{NodeType, PropId};
+use exact_module_schema::local::{media, NOTIFICATIONS};
 use exact_pkg_clipboard::PACKAGE_ID as CLIPBOARD;
 use exact_plan::{EventKind, NodesRow, Opcode, ResourcesRow, StrId};
 use serde_json::Value;
@@ -23,6 +24,7 @@ macro_rules! package {
         ])
     };
 }
+pub(crate) const PUSH_WORKER: &str = "exact-pkg/notifications/push-worker.js";
 const BROWSER: &str = "in-app-browser";
 const BETA: &[(&str, &[Adapter])] = &[
     package!("auth-session"),
@@ -33,7 +35,6 @@ const BETA: &[(&str, &[Adapter])] = &[
     package!("local-auth"),
     package!("local-server"),
     package!("media", "audio", "camera"),
-    package!("notifications"),
     package!("oauth"),
     package!("photos"),
     package!("sign-in", "apple", "google"),
@@ -115,9 +116,9 @@ impl Modules {
             resolve,
             census.app_bundle.as_mut(),
         )
-        .map_err(input_error(
+        .map_err(|refused| refused.report(input_error(
             "Check the module declaration in app.json and its implementation in app.ts, modules/web or modules/packages",
-        ))?;
+        )))?;
         plan.facts.modules = modules.clone();
         census.modules = modules;
         Ok(())
@@ -132,7 +133,7 @@ impl Modules {
         copy_text: bool,
         resolve: &mut ResolveInput,
         app_bundle: Option<&mut exact_js_ts_build::AppBundleCache>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Refused> {
         let reached = contract::reached_module_slices(plan);
         let mut loaders = BTreeMap::new();
         let mut local_grants = BTreeSet::new();
@@ -152,21 +153,33 @@ impl Modules {
             views.insert(tag.into(), (ext.into(), tag.into()));
         }
 
+        let mut packages = plan.package_extensions();
+        let local = packages.keys().any(|id| id.starts_with("local/"));
+
         // Standard streams share the typed resource path. Keeping them off the
         // serial command queue lets a stop call run during a subscription.
         let mut streams = serde_json::Map::new();
         for row in &plan.modules {
-            if row.live && plan.str(row.package) == exact_module_schema::local::media::PACKAGE_ID {
+            if row.live && matches!(plan.str(row.package), media::PACKAGE_ID | NOTIFICATIONS) {
                 let spec: Value =
                     serde_json::from_str(plan.str(row.substitute)).map_err(|e| e.to_string())?;
                 let api = streams
                     .entry(plan.str(row.extension))
                     .or_insert_with(|| serde_json::json!({"streams": {}}));
+                if let Some(name) = spec["streamItem"]["name"].as_str().filter(|_| local) {
+                    let mut fields = spec["schemaShapes"][name].clone();
+                    let record = fields
+                        .as_object_mut()
+                        .ok_or_else(|| format!("Missing stream shape {name}"))?;
+                    for field in record.values_mut() {
+                        *field = field["wire"].take();
+                    }
+                    api["types"][name] = fields;
+                }
                 api["streams"][plan.str(row.declared)] =
                     serde_json::json!([spec["streamItem"], spec["stream"]]);
             }
         }
-        let mut packages = plan.package_extensions();
         let clipboard = copy_text.then(|| {
             let ext = packages
                 .iter()
@@ -185,6 +198,31 @@ impl Modules {
                     local::bundle(app, pkg, &mut views, assets, &mut local_grants)?;
                 needs_activation |= activation;
                 loaders.insert(ext.to_owned(), path);
+            } else if pkg == NOTIFICATIONS {
+                let has = |slice: &str| reached.iter().any(|(p, s)| p == pkg && s == slice);
+                let mut entry = "exact-pkg/notifications/notifications.mjs";
+                if has("local") {
+                    let local = include_bytes!(
+                        "../../modules/packages/notifications/web/notifications.mjs"
+                    );
+                    assets.insert(entry.into(), local.to_vec());
+                }
+                if has("push") {
+                    let worker =
+                        include_bytes!("../../modules/packages/notifications/web/push-worker.js");
+                    assets.insert(PUSH_WORKER.into(), worker.to_vec());
+                }
+                if has("push") || has("events") {
+                    entry = "exact-pkg/notifications/push.mjs";
+                    let mut source =
+                        include_str!("../../modules/packages/notifications/web/push.mjs")
+                            .to_owned();
+                    for slice in ["local", "push", "events"] {
+                        source = select_template(&source, slice, has(slice));
+                    }
+                    assets.insert(entry.into(), source.into_bytes());
+                }
+                loaders.insert(ext.to_owned(), entry.into());
             } else if slug == BROWSER {
                 loaders.insert(ext.to_owned(), BROWSER.to_owned());
             } else if let Some(&(_, files)) = BETA.iter().find(|(name, _)| *name == slug) {
@@ -196,7 +234,7 @@ impl Modules {
                 let files = single.map_or(files, std::slice::from_ref);
                 let path = |name: &str| format!("exact-pkg/{slug}/{name}.mjs");
                 for &(name, bytes) in files {
-                    let bytes = if pkg == exact_module_schema::local::media::PACKAGE_ID {
+                    let bytes = if pkg == media::PACKAGE_ID {
                         select_template(
                             std::str::from_utf8(bytes).unwrap(),
                             "levels",
@@ -220,9 +258,9 @@ impl Modules {
                 assets.insert(emitted.clone(), bytes);
                 loaders.insert(ext.to_owned(), emitted);
             } else {
-                return Err(format!(
-                    "Package {pkg} ({ext}) has no web implementation available"
-                ));
+                return Err(
+                    format!("Package {pkg} ({ext}) has no web implementation available").into(),
+                );
             }
             if let Some(cfg) = map.web_module_config(plan, pkg)? {
                 configs.insert(ext.to_owned(), cfg);
@@ -266,8 +304,7 @@ impl Modules {
                         Some((path.strip_prefix("exact-app-modules/")?, bytes.as_slice()))
                     });
                     let tools = crate::app_data::types::required(app)?;
-                    let entry = exact_js_ts_build::account_esm(&tools, entry_rel, files, None)
-                        .map_err(|e| e.to_string())?;
+                    let entry = exact_js_ts_build::account_esm(&tools, entry_rel, files, None)?;
                     assets.insert(format!("exact-app-modules/{entry_rel}"), entry);
                     account_sources = true;
                 }
@@ -297,7 +334,7 @@ impl Modules {
                         let _ = resolve(path);
                     },
                 )
-                .map_err(|e| format!("app.ts [{}]: {e}", e.code()))?;
+                .map_err(|e| Refused::build(e, |e| format!("app.ts [{}]: {e}", e.code())))?;
                 for (name, bytes) in files {
                     assets.insert(format!("exact-app-modules/{name}"), bytes);
                 }
@@ -315,7 +352,6 @@ impl Modules {
             return Ok(Self::default());
         }
 
-        let local = loaders.keys().any(|id| id.starts_with("local/"));
         let files = assets.contains_key("exact-pkg/media/audio.mjs");
         let has_streams = !streams.is_empty();
         let mut runtime = select_template(include_str!("modules.js"), "streams", has_streams);
@@ -415,7 +451,7 @@ impl Modules {
             let package = plan.str(row.package);
             package.starts_with("local/")
                 || package == exact_module_schema::local::browser::PACKAGE_ID
-                || row.live && package == exact_module_schema::local::media::PACKAGE_ID
+                || row.live && matches!(package, media::PACKAGE_ID | NOTIFICATIONS)
         })
     }
 
