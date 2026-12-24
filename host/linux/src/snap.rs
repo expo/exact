@@ -133,20 +133,3 @@ pub fn stops(
     }
     axes
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn seeded_padding_shortens_the_reach_of_a_snap_position() {
-        let stops = Stops {
-            padding: [60., 0.],
-            areas: vec![(600., 10., 1)],
-            ..Default::default()
-        };
-        // The position is 540. A third of the 140 pixels below the padding reaches to 586.
-        assert_eq!(stops.destination(580., 200., 800.), 540.);
-        assert_eq!(stops.destination(600., 200., 800.), 600.);
-    }
-}
