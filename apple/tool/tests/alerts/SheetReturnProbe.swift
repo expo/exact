@@ -111,6 +111,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       "deleted with heading", "mounted heading", "hidden heading", "clipped heading",
       "inert heading", "stale heading", "deleted during reveal", "obsolete acknowledgement",
       "focus before heading", "refused heading", "close deletes", "close edits", "empty edit",
+      "superseded edit",
     ]
     let transitions = [
       "cancel reopen", "cancel same reopen", "reopen",
@@ -271,11 +272,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         host.views[4] = original
         node(4, .button, 2)
       case "deleted": break
-      case "close deletes", "close edits", "empty edit":
+      case "close deletes", "close edits", "empty edit", "superseded edit":
         host.acknowledgement = true
         answer.pending = true
         if scenario == "empty edit" { mount(5, 2, "Replacement") }
-        expected = [["close", scenario == "close deletes" ? "Answers" : "Replacement"]]
+        if scenario != "superseded edit" {
+          expected = [["close", scenario == "close deletes" ? "Answers" : "Replacement"]]
+        }
       case "deleted with heading", "inert heading", "stale heading":
         resolveHeading()
         if scenario == "inert heading" { snapshot.inertNodes.insert(6) }
@@ -370,6 +373,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         check(host.trace.count == 1, "returned before the close edit")
         answer.pending = false
         if scenario != "empty edit" { snapshot.header.revision += 1 }
+        if scenario == "superseded edit" {
+          snapshot.header.revision += 1
+          mount(5, 2, "Later edit")
+        }
         if scenario == "close deletes" { resolveHeading() }
         if scenario == "close edits" { mount(5, 2, "Replacement") }
         settleSheetReturn(host, true)

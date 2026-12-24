@@ -465,6 +465,7 @@ extension SessionView {
         if needsTake {
           self.take()
         } else {
+          settleSheetReturn(self, accepted)
           drainHapticCommands(self)
           drainDeliveryChecks(self)
           drainClipboardWrites(self)

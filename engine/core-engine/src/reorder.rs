@@ -158,7 +158,7 @@ where
         if status.acknowledged_revision() != revision {
             return None;
         }
-        if status.has_scene(s.core()) {
+        if !self.queue.is_empty() || status.has_scene(s.core()) {
             return Some(ListDestination::Pending);
         }
         let reader = s.reader();

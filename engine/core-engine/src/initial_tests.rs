@@ -795,7 +795,13 @@ fn sheet_opener_follows_the_control_through_a_list_window() {
         Some(ListDestination::Control(remount))
     );
     assert!(host.engine.list_anchor(original).is_none());
-    host.apply(&Op::Press("remove"));
+    let node = host.node("remove");
+    assert_eq!(host.engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(
+        host.engine.resolve_list_anchor(&anchor),
+        Some(ListDestination::Pending)
+    );
+    assert_eq!(host.engine.run(), Verdict::Accepted);
     assert_eq!(
         host.engine.resolve_list_anchor(&anchor),
         Some(ListDestination::Pending)

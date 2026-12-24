@@ -15,7 +15,7 @@ import UIKit
   private weak var sheet: UIView?
   private weak var host: SessionView?
   private var requested = false
-  private var awaitingRevision: UInt64?
+  private var expectedRevisions: ClosedRange<UInt64> = 0 ... .max
 
   init?(_ host: SessionView, _ target: ExactSceneTarget) {
     var mount = target
@@ -57,10 +57,11 @@ import UIKit
     dialogs.waitingForRow = nil
     guard let host, let raw = host.session, let scene = host.snapshot,
       session == (scene.header.session, scene.header.generation),
-      awaitingRevision == nil || awaitingRevision == scene.header.revision
+      expectedRevisions.contains(scene.header.revision)
     else { return }
+    let revision = scene.header.revision
     guard host.acknowledgement == nil else {
-      awaitingRevision = scene.header.revision
+      expectedRevisions = revision...revision
       dialogs.waitingForRow = self
       return
     }
@@ -69,9 +70,9 @@ import UIKit
     var heading = false
     var pending = false
     guard exact_clock_shown_resolve_anchor(raw, anchor, &target, &top, &heading, &pending) else {
-      // A close handler can queue another edit while the current revision is in flight.
-      if pending {
-        awaitingRevision = nil
+      // The close edit can leave this revision unchanged or publish its successor.
+      if pending, revision < .max {
+        expectedRevisions = revision...(revision + 1)
         dialogs.waitingForRow = self
       }
       return
@@ -92,8 +93,8 @@ import UIKit
     requested = true
     scroll.scrollRectToVisible(CGRect(x: 0, y: top, width: 1, height: 1), animated: false)
     host.flushReports(finishedOnly: true)
-    if host.acknowledgement != nil {
-      awaitingRevision = host.snapshot?.header.revision
+    if host.acknowledgement != nil, let applied = host.snapshot?.header.revision {
+      expectedRevisions = applied...applied
       dialogs.waitingForRow = self
     }
   }
