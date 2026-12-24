@@ -628,6 +628,7 @@ impl Hooks {
         development: bool,
         platform: bool,
         presses: bool,
+        replay_locals: bool,
     ) {
         if development {
             js.push_str(if self.activates_early() || presses {
@@ -641,7 +642,9 @@ impl Hooks {
             "platformFirst();r._viewportReveal?.();",
             "turn(()=>{});",
         ));
+        js.push_if(replay_locals, "replaying=!!publishedLocals;");
         self.finish_adoption(js, presses, "verdict!=='Accepted'");
+        js.push_if(replay_locals, "replaying=false;");
         if (self.activates_early() || presses) && development {
             js.push_str("}else{");
             self.finish_adoption(js, presses, "true");
