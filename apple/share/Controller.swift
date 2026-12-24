@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 final class Controller: UIViewController {
   private var started = false
-  private let spinner = UIActivityIndicatorView(style: .large)
+  let spinner = UIActivityIndicatorView(style: .large)
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
@@ -21,18 +21,18 @@ final class Controller: UIViewController {
     let type = UTType.plainText.identifier
     let providers = (item.attachments ?? []).filter { $0.hasItemConformingToTypeIdentifier(type) }
     if providers.isEmpty {
-      save(item.attributedContentText?.string, group: group)
+      receive(item.attributedContentText?.string, group: group)
     } else if providers.count == 1, let provider = providers.first {
       provider.loadItem(forTypeIdentifier: type) { [weak self] value, _ in
         let text = ShareInbox.text(value)
-        Task { @MainActor in self?.save(text, group: group) }
+        Task { @MainActor in self?.receive(text, group: group) }
       }
     } else {
       refuse()
     }
   }
 
-  private func save(_ text: String?, group: String) {
+  func save(_ text: String?, group: String) {
     guard let text else { return refuse() }
     Task {
       do {

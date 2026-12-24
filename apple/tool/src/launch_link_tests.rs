@@ -225,6 +225,31 @@ component Share:
     app["share_target"] = json!({"action": "/share", "params": {"text": "draft"}});
     fs::write(&path, app.to_string()).unwrap();
     assert_eq!(prepare_simulator(&source).to_string(), "reached prebuild");
+    let mut handled = app.clone();
+    handled["share_target"]["handle"] = json!("validate");
+    fs::write(&path, handled.to_string()).unwrap();
+    assert_missing_extension(&source, "share_target.handle", "share.ts");
+    if exact_js_ts_build::Tools::resolve().is_ok() {
+        let module = dir.path().join("share.ts");
+        let valid = r#"export function validate({draft}: {draft: string}) {
+          return {outcome: "refused", message: draft} as const
+        }"#;
+        for edit in [
+            valid.replace("validate", "other"),
+            valid.replace("draft", "text"),
+            valid.replace("refused", "invalid"),
+            valid.replace("message: draft", "message: 4"),
+            format!(
+                r#"import {{fetch}} from "exact:http"; {}"#,
+                valid.replace("message: draft", "message: fetch(draft)")
+            ),
+        ] {
+            fs::write(&module, edit).unwrap();
+            assert_missing_extension(&source, "share_target.handle", "share.ts");
+        }
+        fs::write(module, valid).unwrap();
+        assert_eq!(prepare_simulator(&source).to_string(), "reached prebuild");
+    }
     app["worlds"] = json!({"world": "exact-game-plant-life"});
     fs::write(&path, app.to_string()).unwrap();
     assert_missing_extension(&source, "share_target", "worlds");

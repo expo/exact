@@ -1204,6 +1204,8 @@ pub type ExactReorderVisit = unsafe extern "C" fn(
 pub mod gestures;
 #[cfg(feature = "ibex-carrier")]
 pub mod ibex_carrier;
+#[cfg(feature = "share-handler")]
+mod share_handler;
 #[cfg(any(exact_mac_store, feature = "ibex-carrier"))]
 pub mod mac_calls;
 #[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]

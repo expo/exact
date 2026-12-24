@@ -192,6 +192,16 @@ pub struct BuiltBundle {
     pub counts: AdmitCounts,
 }
 
+const LOCAL_PUMP: &str = "__exactLocalPump";
+
+impl BuiltBundle {
+    pub fn needs_host_capabilities(&self) -> bool {
+        self.grants != GrantedCapabilities::default()
+            || self.fetch.is_some()
+            || self.manifest.exports.iter().any(|name| name == LOCAL_PUMP)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Location {
     pub file: PathBuf,
@@ -608,7 +618,7 @@ fn bundle(
         local = false;
     }
     let mut expected: BTreeSet<_> = req.expected_sources.iter().collect();
-    let pump = "__exactLocalPump".to_owned();
+    let pump = LOCAL_PUMP.to_owned();
     if local {
         expected.insert(&pump);
     }

@@ -23,6 +23,7 @@ pub(super) struct Admitted {
     pub(super) origin: Option<origin::Origin>,
     pub(super) haptics: haptics::Patterns,
     pub(super) app_bytecode: Option<Vec<u8>>,
+    pub(super) share_bytecode: Option<Vec<u8>>,
     pub(super) standalone_drawers: Vec<String>,
 }
 
@@ -53,6 +54,7 @@ pub(super) fn admit(
     let mut origin = None;
     let mut haptics = haptics::Patterns::default();
     let mut app_bytecode = None;
+    let mut share_bytecode = None;
     let compiled = if reference {
         reject_if!(manifest.json.get("share_target").is_some() =>
             Failure::check("Remove share_target from the reference app or build a standalone app."));
@@ -100,6 +102,8 @@ pub(super) fn admit(
         }
         if resident.is_none() && (!compile_only || manifest.json.get("share_target").is_some()) {
             publication::check_extensions(&manifest.json, &compiled.0, standalone)?;
+            share_bytecode =
+                share_target::handler(&manifest.json, app_dir, true).map_err(Failure::check)?;
         }
         let has_world = !app_worlds.is_empty();
         reject_if!(has_world && resident.is_some() =>
@@ -172,6 +176,7 @@ pub(super) fn admit(
         origin,
         haptics,
         app_bytecode,
+        share_bytecode,
         standalone_drawers,
     })
 }

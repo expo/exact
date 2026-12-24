@@ -78,6 +78,103 @@ pub(super) fn info(opts: &PlistOptions, app: &Entitlements) -> Value {
     })
 }
 
+pub fn check_handler(
+    manifest: &Value,
+    dir: &Path,
+    compile: bool,
+) -> std::result::Result<(), String> {
+    handler(manifest, dir, compile).map(drop)
+}
+
+/// Keep the extension's entry independent of the window's imports and grants (LLP 1172.016 E2).
+pub(crate) fn handler(
+    manifest: &Value,
+    dir: &Path,
+    compile: bool,
+) -> std::result::Result<Option<Vec<u8>>, String> {
+    use exact_js_ts_build::{build_with_hoisted_packages, compile_to_ibc, BuildMode, BuildRequest};
+    let target = &manifest["share_target"];
+    let Some(name) = target.get("handle") else {
+        return Ok(None);
+    };
+    let field = &target["params"]["text"];
+    let refuse = |why: &str| {
+        format!(
+            "Export {name} from share.ts for share_target.handle. {why} \
+             Remove `share_target.handle` from app.json to save every share."
+        )
+    };
+    let Some(export) = name.as_str().filter(|s| !s.is_empty() && !s.contains('\0')) else {
+        return Err(refuse("Use a nonempty function name."));
+    };
+    if field.as_str().is_none_or(|s| s.contains('\0')) {
+        return Err(refuse(
+            "Give params.text a field name without a null character.",
+        ));
+    }
+    if !dir.join("share.ts").is_file() {
+        return Err(refuse("Place share.ts beside app.contract."));
+    }
+    if !compile {
+        return Ok(None);
+    }
+    let types = format!(
+        r#"
+export type ShareReply =
+  | {{outcome: "done" | "refused", message: string}}
+  | {{outcome: "open", message: null}};
+export type TypeScriptSources = {{
+  {name}: (share: {{ {field}: string }}) => ShareReply | Promise<ShareReply>
+}};
+"#
+    );
+    let bundle = build_with_hoisted_packages(&BuildRequest {
+        app_dir: dir,
+        entry_file: "share.ts",
+        contract_dts: &types,
+        expected_sources: &[export.into()],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    })
+    .map_err(|e| refuse(&e.to_string()))?;
+    if bundle.needs_host_capabilities() {
+        return Err(refuse(
+            "Use only local computation. Return open for work that needs the app.",
+        ));
+    }
+    compile_to_ibc(&bundle)
+        .map(Some)
+        .map_err(|e| refuse(&e.to_string()))
+}
+
+fn link_handler(ctx: &swift_link::SwiftLinkInputs<'_>, args: &mut Vec<String>) -> Result<()> {
+    let dir = ctx.out.join("share-runtime");
+    let target = catalogue::target(ctx.options.simulator);
+    let mut recipe = rust_archive_in(
+        target,
+        dir.to_str().ok_or("invalid share path")?,
+        "exact-apple-session",
+    );
+    recipe.extend(strings(&[
+        "--features",
+        "share-handler",
+        "--message-format=json-render-diagnostics",
+    ]));
+    let cargo = catalogue::device_cargo(&root(), &dir, &mut recipe)?;
+    let archive = core_product::run_archive(cargo, &recipe, "exact_apple_session")?;
+    let sources = root().join("apple/share");
+    args.extend(strings(&[
+        "-import-objc-header",
+        &sources.join("Handle.h").display().to_string(),
+        &sources.join("Handle.swift").display().to_string(),
+        &archive.display().to_string(),
+        "-Xlinker",
+        "-dead_strip",
+    ]));
+    Ok(())
+}
+
 pub(super) fn package(
     ctx: &swift_link::SwiftLinkInputs<'_>,
     opts: &PlistOptions,
@@ -85,14 +182,28 @@ pub(super) fn package(
 ) -> Result<()> {
     let bundle = ctx.bundle.join(EXTENSION);
     fs::create_dir_all(&bundle)?;
-    let info = info(opts, app);
+    let mut info = info(opts, app);
+    let mut args = swift_link::optimized_module("ExactShare", "5", ctx.sdk, ctx.triple);
+    if let Some(code) = ctx.share_bytecode {
+        let target = &ctx.manifest.json["share_target"];
+        info["ExactShareHandler"] = target["handle"].clone();
+        info["ExactShareField"] = target["params"]["text"].clone();
+        fs::write(bundle.join("share.ibc"), code)?;
+        link_handler(ctx, &mut args)?;
+    } else {
+        args.push(
+            root()
+                .join("apple/share/Direct.swift")
+                .display()
+                .to_string(),
+        );
+    }
     let plist = bundle.join("Info.plist");
     fs::write(&plist, serde_json::to_vec(&info).unwrap())?;
     run(
         "/usr/bin/plutil",
         &strings(&["-convert", "binary1", &plist.display().to_string()]),
     )?;
-    let mut args = swift_link::optimized_module("ExactShare", "5", ctx.sdk, ctx.triple);
     source_paths(&mut args, ctx.swift_cache_root, ctx.sdk);
     args.extend(strings(&[
         "-application-extension",

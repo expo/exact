@@ -1,6 +1,12 @@
 component App:
   action send:
     share(text="Puzzle 0:39 + 5% & #place café")
+  action practice:
+    share(text="Practice 0:39")
+  action invalid:
+    share(text="Puzzle 0:75")
   view:
     main:
       button press=send "Share score"
+      button press=practice "Share practice"
+      button press=invalid "Share invalid"

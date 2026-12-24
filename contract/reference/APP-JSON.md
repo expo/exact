@@ -86,7 +86,7 @@ How the app appears outside its own window: the system's menus, share sheets, li
 | `shortcuts` | list of `{ name, url, short_name, description, icons }` | Menu items for the app icon. Each opens its `url` at the navigation root. Set `navigate=` on the root component's outermost node. |
 | `protocol_handlers` | list of `{ protocol, url }` | URL schemes the app opens. A native host delivers the whole incoming URL at the `%s` of `url`, an absolute app path such as `/open?u=%s`. On macOS, the app can [choose the window](#protocol-links-on-macos). `distribution_only: true` registers a handler in Apple bundles only for an archive or `--distribution` build (and skips registering it on local module routes). |
 | `file_handlers` | list of `{ action, accept, name }` | The file types the app can open and the action to run for each. |
-| `share_target` | `{ action, params, method, enctype }` | Set `action` to the receiving route. On the web, publish a [web app manifest](#identity-and-install) and give at least one of `params.title`, `params.text` and `params.url` a distinct query parameter name. The browser sends these fields by GET. Static sites cannot receive files. A [standalone iOS app](#receiving-text-on-ios) can receive plain text. |
+| `share_target` | `{ action, params, method, enctype, handle }` | Set `action` to the receiving route. On the web, publish a [web app manifest](#identity-and-install) and give at least one of `params.title`, `params.text` and `params.url` a distinct query parameter name. The browser sends these fields by GET. Static sites cannot receive files. A [standalone iOS app](#receiving-text-on-ios) can receive plain text. |
 | `launch_handler` | `{ client_mode }` | Where a launch or an opened document lands: `navigate-existing` (default) delivers it to the front window, `navigate-new` opens a window per document, and `focus-existing` brings the front window forward. |
 | `open_url` | `{ schemes }` | URL schemes `openURL` may hand to the system beyond `http`, `https`, `mailto` and `tel`, such as an editor's `vscode`. An undeclared scheme stays refused. |
 | `intents` | `{ entities, tools }` | Describes Contract tools for Apple App Intents, Android AppFunctions and WebMCP. The prebuilt iOS host cannot run these tools through Siri or Shortcuts. |
@@ -117,11 +117,36 @@ Declare the receiving route and the name of its text query parameter in `app.jso
 "share_target": { "action": "/share", "method": "GET", "params": { "text": "text" } }
 ```
 
-Read the value with `searchParam(top(nav), "text")` on `/share`. The extension accepts one inline text item up to 65,536 UTF-8 bytes. It keeps the text of an attributed string and ignores formatting. Share text directly, without a file attachment. The extension saves the text and returns to the sender.
+Read the value with `searchParam(top(nav), "text")` on `/share`. The extension accepts one inline text item up to 65,536 UTF-8 bytes. It keeps the text of an attributed string and ignores formatting. Share text directly, without a file attachment. By default the extension saves the text and returns to the sender.
 
 The inbox holds up to 32 shares. On each foreground entry the app opens the oldest valid share once the receiving view is ready. It removes the item after the route opens. If opening fails, the app tries the same item on the next foreground entry. If the user needs to sign in, save the text in persistent app state when the route opens.
 
 Use a single-window app without collections, Canvas drawers or worlds. Build from source with `exact build ios --sdk simulator`. For `exact build ios --sdk device --unsigned`, enable the same App Group `group.<bundle-id>.share` on the app and the `<bundle-id>.share` extension. Use `host.ios.bundleId` when set, otherwise `app.id`. Sign the extension first using `share-entitlements.plist`, then the app using `entitlements.plist`. Release plans report the required archive or catalogue link. Omit `share_target` for Android, macOS, Linux and Windows builds.
+
+### Handling text inside the iOS share sheet
+
+To validate a share before it reaches the inbox, add `"handle": "submitShared"` beside `action`. Export that function from `share.ts` beside `app.contract`. The field name comes from `params.text`. For example, with `"params": {"text": "score"}`, use the following handler.
+
+```ts
+import type { ShareReply } from "./app.contract";
+
+export function submitShared({ score }: { score: string }): ShareReply {
+  if (!/^Puzzle \d+:[0-5]\d(?: |$)/.test(score)) {
+    return { outcome: "refused", message: "That isn't a puzzle result." };
+  }
+  return { outcome: "open", message: null };
+}
+```
+
+| Outcome | What the sender sees | Inbox |
+|---|---|---|
+| `refused` | The validation error | Nothing saved |
+| `done` | A checkmark and the result | Nothing saved |
+| `open` | The sheet closes after the save | One draft for `action` |
+
+Use one nonempty line up to 1,024 UTF-8 bytes for `done` or `refused`. A throw, an invalid reply or a 10-second timeout takes the same path as `open`. If saving fails, the sheet reports the error.
+
+Run `exact check ios` with the [TypeScript tools](../../docs/site/pages/start.md#typescript-tools) installed. Only the extension loads this module. It runs the code shipped with the binary and can compute a local result. For sign-in or a network request, return `open` and finish in the app. Omit `handle` on other hosts.
 
 ### Background tasks on iOS
 
