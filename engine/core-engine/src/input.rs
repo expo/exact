@@ -522,12 +522,6 @@ where
                             let href = row.properties.owned(StringProperty::Href).ok().flatten()?;
                             Some((href, target))
                         });
-                        #[cfg(not(exact_core_no_std))]
-                        let dialog_cmd = if SELECT & exact_core_plan::CARRIED != 0 {
-                            crate::carried::dialog_command_of(session, id)
-                        } else {
-                            None
-                        };
                         if let Some((href, link_target)) = href_and_target {
                             if let Some(verdict) = self.open_link_target(&href, &link_target) {
                                 return verdict;
@@ -542,11 +536,11 @@ where
                             return Verdict::Accepted;
                         }
                         #[cfg(not(exact_core_no_std))]
-                        if let Some((cmd, target_id)) = dialog_cmd {
+                        if SELECT & exact_core_plan::CARRIED != 0 {
                             let session = self.session.as_mut().expect("mounted target");
-                            return crate::carried::run_dialog_command_button(
-                                session, &cmd, &target_id,
-                            );
+                            if let Some((cmd, id)) = carried::dialog_command_of(session, id) {
+                                return carried::run_dialog_command_button(session, &cmd, &id);
+                            }
                         }
                         #[cfg(not(exact_core_product))]
                         if let Some(verdict) = self.dispatch_toggle_press(id, writes) {
