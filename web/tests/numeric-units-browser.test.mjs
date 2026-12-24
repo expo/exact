@@ -121,6 +121,14 @@ for (const dev of [false, true]) {
       }
       await press('More');
       await check(4);
+      if (dev) {
+        const insets = await page.evaluate(() => {
+          const host = [...document.querySelectorAll('*')].find(node => node.sessionHost).sessionHost;
+          return ['padding_inline_start', 'padding_inline_end', 'margin_inline_start', 'margin_inline_end']
+            .map(property => host.style('edges', property));
+        });
+        expect(insets).toEqual(['5px', '5px', '-4px', '-4px']);
+      }
       const inverse = page.getByTestId('inverse');
       const height = () => inverse.evaluate(node => node.getBoundingClientRect().height);
       expect(await height()).toBe(48);
