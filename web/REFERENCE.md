@@ -39,9 +39,10 @@ build says the added route needs build-time rendering, add
 entry named `notfound`.
 
 `--fragment left` writes content for an existing element with `id="left"`.
-Insert `index.html` inside that element. The fragment emits no ids, head or
-document shell. Its host typography is scoped with `@scope (#left)`. Authored
-styles belong to the emitted elements. A second mount gets a different root id.
+Insert `index.html` inside that element. The fragment omits the host element,
+head and document shell. Its host typography is scoped with `@scope (#left)`.
+Authored styles belong to the emitted elements. Build each mount with a
+different root id so generated login form ids stay unique.
 
 For a browser test, build a standalone page with `--dev --test-hooks`.
 The page exposes its data and lets the runner replace replies. Serve it only
@@ -58,7 +59,11 @@ with `--fragment`, `--embed` or `--agent-manifest`.
   replacement value or promise, or return `run()` to call the app. Use the
   browser's request controls for HTTP sources.
 
-The manifest supplies `name` and optional `lang` (English when absent).
+The manifest supplies `name` and optional `lang`. The initial `<html lang>`
+defaults to the base `strings` table's locale, or `en` without tables. A live
+page with a `setLocale` picker always starts in the base language. A
+right-to-left base adds `dir="rtl"` even when the manifest overrides its
+language tag. A generated 404 page uses `lang` or `en` and omits `dir`.
 The compiler also requires its normal `app.id` and `app.name`. The document
 leaves colour scheme to the browser and uses system typography. The empty
 data favicon prevents a second network request without shipping an icon.
@@ -196,6 +201,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.repeated-active-site` | For a repeated active site without per-instance lowering, move the named site outside its loop. Routed and live-resource rows can use keyed instances. The refusal carries the active site’s source range. |
 | `web.credential-in-address` | Give password, payment card and one-time-code fields their own actions and slots. Send them in request bodies and keep them out of route addresses, request URLs and URL-valued node properties. The refusal points to both the address and the credential field. |
 | `web.input-invalid` | Give every declared snapshot URL a matching route pattern besides notfound. Repair malformed JSON, a missing name, invalid lang, Contract source, unresolved source graph, an input outside the app tree or duplicate route output. Restore source text needed for development provenance. |
+| `web.input-invalid` (local image) | An `image` element’s local `assets/` URL in the initial HTML must reach a published asset, directly or through a redirect. [Choose among complete literal paths](ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) so the publisher can include every file. |
 | `web.input-invalid` (image alternative) | Describe the image with `alt` or `aria-label`. Both can read state. Whitespace alone does not count. To use a caption, set `aria-labelledby` to its fixed `id`. The caption text can change. For decoration, use `alt=""` or `aria-hidden=true`. A named control hides a bare symbol such as `image "symbol:add"` from assistive technology. An empty `alt` or `aria-label` conflicts with `role="img"`, `aria-hidden=false` or `tabindex`. |
 | `web.input-invalid` (unnamed dialog) | Give each `dialog` element and each element with a literal `dialog` or `alertdialog` role a nonblank `aria-labelledby`, `aria-label` or `title`. You can bind `aria-label` or `title` to state. To use a heading, reference its fixed `id` with `aria-labelledby`. A `dialog role="alertdialog"` with just `text "Discard changes?"` followed by `button "Cancel"` takes its name from the literal title. A blank `aria-label`, a `gap` on the dialog or a message after the button disables that fallback. |
 | `web.url-continuity` | Restore the removed page, or declare `redirect "<url>" -> <route>` for it in `routes`. A build with `--previous DIRECTORY` refuses a `pages=` URL the earlier build published unless this build publishes it, a literal route matches it or a declared redirect covers it. |
@@ -203,6 +209,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.environment`: output | Choose a new destination; restore parent-directory write access or disk space for staging, artifact writes and publication. Correct a system clock before the Unix epoch. |
 | `web.environment`: measurement | Restore Brotli measurement as named by the failing step. |
 | `web.environment`: provenance encoding | Rebuild if development-table serialization fails. |
+| `toolchain.*` | A tool that the app needs, such as the TypeScript checker, cannot be installed or started on this computer. The finding says what failed. Repair that, then run the command again. |
 | `web.rust-bake-type` | Match the Rust answer's field names and order to its declared shapes, and supply values of the declared types. |
 | `web.rust-bake-plan` | Check that the plan selects a Rust data source, that the build can fold resource reads into the plan and that the initial render settles. The message identifies which step failed. |
 | `web.rust-bake-carrier` | Give each Rust resource arguments known when the site is built. Resources that refresh or take runtime arguments need a runtime carrier, as do app mutations. |
@@ -221,7 +228,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.usage` | Use `exact --static-web build APP --out DIRECTORY`. Start fragment ids with an ASCII letter or `_`, then use ASCII letters, digits, `_` or `-`. |
 | `web.region-fallback` (warning) | The build published the full route session. To publish active regions, fix the reason given for refusing the region build. |
 | `web.share-target-get` (warning) | The static site receives shares by GET. Use distinct query parameter names for the shared title, text and URL. The web manifest omits file fields. |
-| `web.motion-ignored` (warning) | The app declares `-exact-exit-animation` or `-exact-layout-transition`, which the web does not play. A node with an exit is removed at once and a layout change is immediate. The notice gives each style's count in the source. See [elements and styles](ELEMENTS-AND-STYLES.md). |
+| `web.motion-ignored` (warning) | The browser skips a layout transition or an exit without independent scale factors. The change takes effect immediately. The notice gives each style's count in the source. See [elements and styles](ELEMENTS-AND-STYLES.md). |
 | `web.ts-check-skipped` (warning) | The build skipped checking `app.ts` against its Contract source signatures. Set `EXACT_TS_TOOLS_DIR` to the directory containing the TypeScript tools (esbuild and `tsc`), or install them in the versioned folder in `exact/ts-tools` under `$XDG_CACHE_HOME` or `$HOME/.cache`. |
 | `web.control-readonly` (warning) | The text field defaults to read-only because it has a bound `value`, no `input=` or `change=` handler and no `readonly=`. To allow edits, add one of those handlers or set `readonly=false`. |
 | `web.kept-values-disabled` (warning) | A routed publication with a sensitive field keeps no component values in browser history entries. The build checks for `type="password"` and for `autocomplete` tokens starting with `cc-` or matching `one-time-code`, `current-password`, `new-password`, `off`, `transaction-currency` or `transaction-amount`. It also treats a field as sensitive if it cannot rule out those values. |
@@ -609,8 +616,11 @@ focusable. Both the static projection and the live templates emit
 `appearance="none"` clears the background, border and padding and inherits
 the font and color. Authored styles override these defaults. The browser
 still handles Tab, Enter, Space, focus and the button role.
-A constant `disabled` is the `disabled` attribute; a computed one is
-refused. A covered entry's content is `inert`, as the scene reads it: its
+A button with `disabled=(count == 0)` has the HTML `disabled` attribute
+while the count is zero. When the count changes, the browser adds or removes
+the attribute on the same button.
+
+A covered entry's content is `inert`. Its
 navigation key differs from its outlet's. Only documents with entries carry the
 patch's `inert` assignment.
 
@@ -726,12 +736,26 @@ named by a `resource` is sent as written.
 
 ### Arithmetic and refused turns
 
-Arithmetic is not itself a refusal. The engine validates numeric state writes,
-numeric derives, keys and request arguments; those consumers refuse NaN and
-both infinities. A raw arithmetic value converted to text can print `Infinity`,
-`-Infinity` or `NaN`; equality in a condition uses IEEE numeric equality.
-A refused resource reply keeps its old rows, finishes pending and reports
-failure. A refused continuation is spent, and its delivery returns `CommitRefused`.
+Arithmetic can produce `Infinity`, `-Infinity` or `NaN` without refusing a turn.
+Converting the result to text can print any of these values. Numeric equality
+in a condition follows IEEE 754.
+
+The engine refuses non-finite numbers in state writes, numeric derives, keys
+and request arguments. An action also checks the numbers inside records, lists
+and options it receives or stores. If `count` is zero, the assignment
+`stats = Stats(average=total / count, label="")` rolls back the whole turn.
+If the average should be zero in that case, use `count == 0 ? 0 : total / count`.
+
+On a page without routes, Exact can skip checks on state writes, numeric
+derives and numbers inside action arguments. This can happen if `sum`
+overflows and the page uses no arithmetic operator, or if the only arithmetic
+is in props or action arguments passed to a component used more than once.
+In the latter case, Exact still checks a calculation bound directly to a
+numeric action parameter.
+
+If a reply is refused, the resource keeps its old rows, clears the pending
+flag and reports failure. If a continuation is refused, delivery returns
+`CommitRefused` and the continuation cannot run again.
 
 If a press appears to do nothing, check the browser console in a development
 build. When a turn rolls back, Exact prints `exact: refused turn, changes undone.`

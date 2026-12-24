@@ -55,7 +55,7 @@ pub use grants::kept_names as kept_secret_names;
 /// `semantics/README.md`).
 pub mod lean;
 pub use exact_module_schema::local::test_permission;
-pub use lowered::compile_path_for_authored_test;
+pub use lowered::{compile_native, compile_path_for_authored_test};
 mod lowered;
 use lowered::{
     compile_file_inline, compile_file_once, compile_loaded, compile_path_warned,
@@ -1398,12 +1398,15 @@ pub fn check_plan_target(
         }
     }
     if let Some(map) = map {
-        map.check_host_support(target)?;
-    }
-    if map.is_none() && target != "web" && has_mounted_reorder(plan) {
-        return Err(vec![
-            collection::grid_refusal(target, Span::default()).into()
-        ]);
+        map.check_host_support(target, plan)?;
+    } else {
+        if exact_core_plan::lists::uses_section_reorder(plan) {
+            if let Some(mut error) = map::section_reorder_error(target, Span::default()) {
+                error.file = Some(input.into());
+                return Err(vec![error]);
+            }
+        }
+        map::check_saved_host_support(plan, target)?;
     }
     module_targets::check_plan_target(plan, target, map, input)?;
     match map.and_then(SourceMap::unpruned) {

@@ -146,6 +146,8 @@ pub(crate) fn keep_style(tag: &str, id: u16, written: bool) -> bool {
     match (tag, written) {
         (_, true) => true,
         ("option", false) => id != exact_kernel_style::StyleId::Display as u16,
+        // The browser fixes an open modal dialog to the viewport.
+        ("dialog", false) => id != exact_kernel_style::StyleId::PositionType as u16,
         ("hr", false) => false,
         _ => true,
     }
@@ -283,7 +285,7 @@ pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &'stati
 }
 
 fn changing_inputs(plan: &crate::plan::Plan, codes: Vec<exact_plan::Code>) -> bool {
-    crate::active::walk(plan, codes).iter().any(|op| {
+    plan.any_instruction(codes, |op| {
         op.op == exact_plan::Opcode::LoadResource
             || op.op == exact_plan::Opcode::LoadSlot
                 && (plan.router == Some(exact_plan::SlotsId(op.args[0] as u32))

@@ -1,18 +1,45 @@
 //! Build-time input sets bound the walk before it enters a retained subtree.
-use crate::control_emission::{choose, optional, pick};
+use crate::control_emission::{choose, pick};
 use crate::events::Template;
 use crate::{expr::Scope, plan::Plan};
 use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "binding-constants.rs"]
 mod constants;
-pub(crate) use constants::{evaluate, ConstantScope};
+pub(crate) use constants::{evaluate, settled, ConstantScope};
 #[path = "binding-members.rs"]
 mod members;
 #[path = "binding-stops.rs"]
 pub(crate) mod stops;
 #[path = "binding-styles.rs"]
 pub(crate) mod styles;
+
+pub(crate) fn direct_prop(
+    plan: &Plan,
+    node: &exact_plan::NodesRow,
+    id: exact_kernel_style::PropId,
+) -> bool {
+    use crate::projection::{nodes, props};
+    use exact_kernel_style::{NodeType, PropId::*};
+    let kind = NodeType::from_wire(node.node_type);
+    match id {
+        Text | ImageSource | AccessibilityInvalid | Refreshing | AccessibilityPressed => true,
+        HeadTitle | HeadDescription | HeadRobots => true,
+        Src => kind == Some(NodeType::WebView),
+        Value if kind == Some(NodeType::TextInput) => true,
+        AccessibilityLabel if kind == Some(NodeType::Image) => true,
+        AccessibilityLabel | Title if props::dialog(plan, node) => true,
+        // Managed fields settle these attributes with the form's control writes.
+        Disabled | Placeholder | AccessibilityExpanded | AccessibilityLabel | Title => {
+            !nodes::controlled(plan)
+        }
+        Value => {
+            !nodes::controlled(plan)
+                && nodes::plan_element(plan, node).is_ok_and(|(tag, _)| tag == "progress")
+        }
+        _ => false,
+    }
+}
 
 pub(crate) fn length(binding: &exact_plan::BindingsRow) -> bool {
     use crate::projection::styles::{disposition, Disposition, Printer};
@@ -94,8 +121,8 @@ pub(crate) fn dead_length_arms<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<ArmsId> {
             .any(|b| live_length(plan, &b) || length(&b) && fixed_value(plan, b.expr).is_some())
         {
             let mut constants = Plan::new(plan);
-            // A guard's value does not depend on the page's actions, which ask for these arms.
-            constants.facts.refused_action = false.into();
+            // Script selection reads these arms. A guard's constant value is independent of it.
+            constants.facts.scalar_fallback = false.into();
             let scope = Scope::proof_scan();
             for region in &plan.regions {
                 let selected = match (
@@ -278,6 +305,7 @@ fn is_dynamic(plan: &Plan, code: Code) -> bool {
         .flatten()
         .any(|i| {
             crate::active::uses_resource(i.op)
+                || crate::active::reads_mutation(i.op)
                 || matches!(
                     i.op,
                     Opcode::LoadSlot
@@ -285,9 +313,6 @@ fn is_dynamic(plan: &Plan, code: Code) -> bool {
                         | Opcode::LoadItem
                         | Opcode::LoadIndex
                         | Opcode::LoadBound
-                        | Opcode::PendingMutation
-                        | Opcode::FailedMutation
-                        | Opcode::FailureMutation
                 )
         })
 }
@@ -569,31 +594,29 @@ impl Reads<'_> {
         inputs: &mut Subtree,
     ) {
         use exact_kernel_style::PropId;
-        let included = crate::regions::included(plan, parent, arm);
         let view = matches!(self, Self::View(_));
-        // A view tracks calls even in an excluded arm. Only shown calls
-        // need their argument slots restored for leaf updates.
-        if !view && (!included || arm.is_some_and(|id| dead_length_arms(plan).contains(&id))) {
+        // A cold document has no slots for arguments used only on another route.
+        if !crate::regions::included(plan, parent, arm)
+            || !view && arm.is_some_and(|id| dead_length_arms(plan).contains(&id))
+        {
             return;
         }
-        if included {
-            for (id, node) in plan.nodes_at(parent, arm) {
-                let site = NodesId(id as u32);
-                if view {
-                    inputs.codes.extend(node_inputs(plan, site));
-                    inputs.navigation |=
-                        crate::plan::first_prop(plan, &node, PropId::NavigationKey).is_some();
-                }
-                self.visit(plan, Some(site), arm, inputs);
+        for (id, node) in plan.nodes_at(parent, arm) {
+            let site = NodesId(id as u32);
+            if view {
+                inputs.codes.extend(node_inputs(plan, site));
+                inputs.navigation |=
+                    crate::plan::first_prop(plan, &node, PropId::NavigationKey).is_some();
             }
-            for (_, region) in plan.regions_at(parent, arm) {
-                if view {
-                    inputs.codes.extend([region.subject, region.key]);
-                }
-                for arm in region.arms.iter() {
-                    if !matches!(self, Self::View(selected) if !selected(arm)) {
-                        self.visit(plan, None, Some(arm), inputs);
-                    }
+            self.visit(plan, Some(site), arm, inputs);
+        }
+        for (_, region) in plan.regions_at(parent, arm) {
+            if view {
+                inputs.codes.extend([region.subject, region.key]);
+            }
+            for arm in region.arms.iter() {
+                if !matches!(self, Self::View(selected) if !selected(arm)) {
+                    self.visit(plan, None, Some(arm), inputs);
                 }
             }
         }
@@ -714,22 +737,20 @@ fn visit_visibility(plan: &Plan, site: NodesId, scope: &Scope) -> Option<String>
     let (visit, depth) = members::visit(plan, &plan.node(site), scope)?;
     crate::route_scroll::entry_tabs(plan, visit).flatten()?;
     let outlet = crate::resource::outlet_key(plan)?;
-    let ops = crate::plan::decode(plan, outlet).ok()?;
-    let [load, top, id, text, end] = ops.as_slice() else {
-        return None;
+    // The pane and outlet keys must both stringify a visit number.
+    use exact_plan::{
+        Opcode::{Call, Field, LoadSlot, Return},
+        Stdlib,
     };
-    // The pane id and the outlet id are visit numbers. Their equality is
-    // the only implicit router value this non-split descriptor reads.
-    (load.op == Opcode::LoadSlot
-        && load.args[0] == u64::from(router.0)
-        && top.op == Opcode::Call
-        && top.args[0] == exact_plan::Stdlib::Top as u64
-        && id.op == Opcode::Field
-        && id.args[0] == 0
-        && text.op == Opcode::Call
-        && text.args[0] == exact_plan::Stdlib::ToString as u64
-        && end.op == Opcode::Return)
-        .then_some(())?;
+    let ops = crate::plan::guard_ops(plan, outlet)?;
+    (ops == [
+        (LoadSlot, u64::from(router.0)),
+        (Call, Stdlib::Top as u64),
+        (Field, 0),
+        (Call, Stdlib::ToString as u64),
+        (Return, 0),
+    ])
+    .then_some(())?;
     let item = scope.item(depth, scope.uses_route_frames(plan))?;
     Some(format!("({item}[0]===routeTop()[0])"))
 }
@@ -803,9 +824,9 @@ pub(crate) fn hidden(
     // A proven arm can depend on an owned slot's version. Unclassified local
     // membership reads keep the whole-view reader.
     let local = |codes| {
-        crate::active::walk(plan, codes)
-            .iter()
-            .any(|i| i.op == Opcode::LoadSlot && plan.slots[i.args[0] as usize].owner.is_some())
+        plan.any_instruction(codes, |i| {
+            i.op == Opcode::LoadSlot && plan.slots[i.args[0] as usize].owner.is_some()
+        })
     };
     let mut all = membership.codes.clone();
     all.extend(membership.arms.values().flatten().copied());
@@ -1053,6 +1074,16 @@ pub(crate) fn cache_runtime(
     let journal = field_runtime(plan, scopes);
     Ok(format!("{journal}{runtime}"))
 }
+
+pub(crate) const MODE_SHEET: &str = "const modeSheet=Array.from(r.children).findLast(n=>n.matches('style[data-exact-mode-sheet]'));";
+
+pub(crate) fn skip_sheet(source: &mut String) -> Result<(), String> {
+    source.patch(
+        "for(const row of rows){let node=",
+        "for(const row of rows){if(cursor===modeSheet)cursor=cursor.nextElementSibling;let node=",
+    )
+}
+
 pub(crate) fn dom(
     source: &str,
     sheet: bool,
@@ -1061,7 +1092,12 @@ pub(crate) fn dom(
     placement: &str,
 ) -> Result<String, String> {
     let mut source = source.to_owned();
-    let guard = if sheet { "if(n!==modeSheet)" } else { "" };
+    let guard = if sheet {
+        skip_sheet(&mut source)?;
+        "if(n!==modeSheet)"
+    } else {
+        ""
+    };
     let (open, close) = if scans {
         ("{$work.domScans++;", "}")
     } else {
@@ -1074,14 +1110,6 @@ pub(crate) fn dom(
         (
             "const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));",
             old.as_str(),
-        ),
-        (
-            "for(const row of rows){let node=",
-            if sheet {
-                "for(const row of rows){if(cursor===modeSheet)cursor=cursor.nextElementSibling;let node="
-            } else {
-                "for(const row of rows){let node="
-            },
         ),
         (
             "function patch(parent,rows){",
@@ -1174,7 +1202,10 @@ const SCOPE_INSTANCE_HOOKS: &[(&str, &str)] = &[
         "routeSeen=new Set()",
         "routeSeen=scopeNew(),acceptedScope=null",
     ),
-    ("routeSeen.add(identity)", "routeSeen.locals.add(identity)"),
+    (
+        "routeSeen.add(identity)",
+        "(routeSeen.locals??=new Set()).add(identity)",
+    ),
     (
         "routeLocal(slot,key).value=value;",
         "const local=routeLocal(slot,key);if(!cacheEqual(local.value,value)){local.value=value;bindingVersions[slot]++;}",
@@ -1245,17 +1276,12 @@ fn membership_reader(source: &str, flat: bool, narrow: bool) -> Result<String, S
 // Only the fixed scope templates pass through these hooks. Cache entries
 // still need owners even when no instance can read or write local state.
 const ENTRY_SCOPES: &[(&str, &str)] = &[
-    ("locals:new Set(),", ""),
     ("scopeRefs=new Map(),", ""),
     ("locals=new Map(),", ""),
-    ("for(const [field,changes]of [['locals',locals],['entries',entries]]){",
-     "{const field='entries',changes=entries;"),
-    ("for(const [key,n]of locals){const count=(scopeRefs.get(key)||0)+n;if(count)scopeRefs.set(key,count);else{scopeRefs.delete(key);routeLocals.delete(key);}}", ""),
+    ("diff(a?.locals,b?.locals,locals);", ""),
+    ("for(const [k,n]of locals){const c=(scopeRefs.get(k)||0)+n;if(c)scopeRefs.set(k,c);else{scopeRefs.delete(k);routeLocals.delete(k);}}", ""),
 ];
-const ENTRY_MEMBERS: &[(&str, &str)] = &[
-    ("for(const key of old.locals)if(!locals.has(key)&&!within(owner(key),paths))next.locals.add(key);", ""),
-    ("next.locals.size!==old.locals.size||", ""),
-];
+const LOCAL_MEMBERS: &str = "if(a.locals)for(const k of a.locals)if(locals.has(k)||within(owner(k),paths))changed=true;else(b.locals??=new Set()).add(k);";
 
 pub(crate) fn scope_runtime(
     plan: &Plan,
@@ -1287,7 +1313,7 @@ pub(crate) fn scope_runtime(
         format!("let bindingVersions=Array({slots}).fill(0);{runtime}")
     } else {
         if covered {
-            membership.patch_all(ENTRY_MEMBERS)?;
+            membership.patch(LOCAL_MEMBERS, "")?;
         }
         scopes.patch_all(ENTRY_SCOPES)?;
         "let routeSeen=scopeNew(),acceptedScope=null;".into()
@@ -1297,28 +1323,27 @@ pub(crate) fn scope_runtime(
 }
 
 fn scope_header(plan: &Plan, locals: bool) -> Result<String, String> {
-    let fast = locals && !plan.facts.development && crate::tx_opt::fast_scopes(plan);
-    let (retire, key) = if fast {
-        (include_str!("scope-retire-fast.js"), "k")
-    } else {
-        (include_str!("scope-retire.js"), "key")
-    };
-    let forget = optional(crate::viewport_list::enabled(plan), || {
-        format!("if({key}.startsWith('b|viewport-list:'))viewportForget({key}.slice(2));")
-    });
+    let mut retire = include_str!("scope-retire.js").to_owned();
+    if locals && !plan.facts.development && crate::tx_opt::fast_scopes(plan) {
+        retire.after(
+            "function scopeRetire(old,next){",
+            include_str!("scope-retire-fast.js").trim(),
+        )?;
+    }
+    let forget = pick(
+        crate::viewport_list::enabled(plan),
+        "if(k.startsWith('b|viewport-list:'))viewportForget(k.slice(2));",
+    );
     // Visiting each prepared scope includes keys created and dropped in the same turn.
     let walk = if plan.facts.cache_journal.get() && plan.facts.route_blur.get() {
         "for(const scope of cacheUndo?.via||[]){walk(old,scope);old=scope}walk(old,next);"
     } else {
         "walk(old,next);"
     };
-    let retire = hooks(
-        retire,
-        &[
-            ("/*scope.entry.retired*/", &forget),
-            ("walk(old,next);", walk),
-        ],
-    )?;
+    retire.patch_all(&[
+        ("/*scope.entry.retired*/", forget),
+        ("walk(old,next);", walk),
+    ])?;
     Ok(format!("{}{retire}", include_str!("binding-scopes.js")))
 }
 pub(crate) fn scope_wire(
@@ -1340,13 +1365,13 @@ pub(crate) fn scope_wire(
     Ok(source)
 }
 
-const PRUNED_CHILD: &str = "if(id.startsWith('n'))next.entries.delete('b|'+id);else{const entry=regionCache.get(id);if(entry)regionCache.set(id,{...entry,scope:kept,invalid:true});}";
+const PRUNED_CHILD: &str = "if(id.startsWith('n'))b.entries?.delete('b|'+id);else{const entry=regionCache.get(id);if(entry)regionCache.set(id,{...entry,scope:kept,invalid:true});}";
 
 fn viewport_members(source: &str) -> Result<String, String> {
     crate::active::events::replace_once(
         source,
         PRUNED_CHILD,
-        "const entry=regionCache.get(id);if(entry)regionCache.set(id,{...entry,scope:kept,invalid:true});else{next.entries.delete('b|'+id);if(viewportRegions.has(id)){bindingCache.delete(id);viewportForget(id);}}",
+        "const entry=regionCache.get(id);if(entry)regionCache.set(id,{...entry,scope:kept,invalid:true});else{b.entries?.delete('b|'+id);if(viewportRegions.has(id)){bindingCache.delete(id);viewportForget(id);}}",
     )
 }
 

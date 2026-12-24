@@ -45,13 +45,19 @@ fn source_link_stages_the_custom_tab_only_when_reached() {
     assert_eq!(stage(&root.join("apps/hello")), 0);
     assert!(!out.exists());
     let reader = root.join("modules/packages/in-app-browser/tests/reader");
+    let unbound = contract::compile_path(&reader.join("app.contract")).unwrap();
+    let refused = stage_android_native_views(&unbound, &reader, &out).unwrap_err();
+    assert!(
+        refused.contains("openBrowser") && !out.exists(),
+        "{refused}"
+    );
     assert_eq!(stage(&reader), 1);
     let read = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();
     let manifest = read("AndroidManifest.xml");
     assert!(manifest.contains("android.support.customtabs.action.CustomTabsService"));
     assert!(manifest.contains("android.intent.action.VIEW"));
     assert!(manifest.contains(r#"android:scheme="https""#));
-    assert!(read("Browser.kt").contains("android.support.customtabs.extra.SESSION"));
+    assert!(manifest.contains(r#"android:scheme="http""#));
     assert!(read("calls.kt").contains("local/@exact/in-app-browser/openBrowser"));
 }
 
@@ -229,6 +235,7 @@ component App:
 fn seeded_hybrid_verify_enforces_native_view_p9_isolation_and_presence() {
     let so = elf(PAGE);
     let exp = HybridExpectation {
+        manifest: None,
         package: "dev.exact.mapapp".into(),
         world: None,
         min_sdk: 29,
@@ -697,6 +704,7 @@ fn seeded_module_abi_and_license_text_must_match_the_provider_dex() {
     };
 
     let expected = HybridExpectation {
+        manifest: None,
         package: "example.meter".into(),
         world: None,
         min_sdk: 29,
@@ -867,6 +875,7 @@ fn verify_protocol(
     exports: &str,
 ) -> crate::Result<()> {
     let expected = HybridExpectation {
+        manifest: None,
         package: "dev.exact.orders".into(),
         world: None,
         min_sdk: 29,

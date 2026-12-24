@@ -60,9 +60,14 @@ pub fn rotates(b: &BindingsRow) -> bool {
         && (b.id == StyleId::Rotate as u16 || b.id == StyleId::RotateAxis as u16)
 }
 
+fn degrees(n: f64) -> Option<f32> {
+    let angle = n as f32;
+    angle.is_finite().then_some(angle)
+}
+
 pub fn rotation(value: &Value) -> Option<([f32; 3], f32)> {
     match value {
-        Value::Number(n) if (*n as f32).is_finite() => Some(([0., 0., 1.], *n as f32)),
+        Value::Number(n) => Some((IDENTITY_ROTATION.0, degrees(*n)?)),
         _ => exact_schema::rotation::parse(value.as_str()?),
     }
 }
@@ -94,6 +99,7 @@ pub enum VectorColor {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScopeColor {
+    Role(u8),
     Auto,
     Inherit,
     Pair([u32; 2]),
@@ -471,6 +477,9 @@ impl PaintOp {
     }
     pub fn accent_color(accent: ScopeColor) -> Self {
         let (value, apply): (PaintValue, Apply) = match accent {
+            ScopeColor::Role(role) => (PaintValue::Role(role), |p, v, _, _| {
+                p.accent_color = Some(ScopeColor::Role(v[0] as u8))
+            }),
             ScopeColor::Auto => (PaintValue::None, |p, _, _, _| {
                 p.accent_color = Some(ScopeColor::Auto)
             }),
@@ -482,6 +491,15 @@ impl PaintOp {
             }),
         };
         Self::new(PaintField::AccentColor, value, apply)
+    }
+    pub fn caret_role(role: u8) -> Self {
+        Self::new(
+            PaintField::CaretColor,
+            PaintValue::Role(role),
+            |p, v, _, _| {
+                p.caret_color = Some(ScopeColor::Role(v[0] as u8));
+            },
+        )
     }
     pub fn caret_color(pair: Option<[u32; 2]>) -> Self {
         let (value, apply): (_, Apply) = match pair {
@@ -837,6 +855,12 @@ impl PaintRows {
             return None;
         }
         let (id, written) = (binding.id, binding.written);
+        // A drag can produce a new angle every frame. Keep its bits on the row
+        // so neither the intern table nor a design reload owns the sample.
+        if id == crate::vocab::StyleId::Rotate as u16 {
+            let Value::Number(n) = value else { return None };
+            return degrees(*n).map(f32::to_bits);
+        }
         let parse = || {
             let decl = match value {
                 Value::Option(None) if id == crate::vocab::StyleId::Animation as u16 => {
@@ -1151,7 +1175,7 @@ fn is_paint_style<const ROWS: u32>(b: BindingsRow) -> bool {
         && !matches!(binding(b.kind, b.id), Some(Lower::Style(_)))
 }
 
-fn read<'a, const BOUND: bool>(
+fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
     rows: &'a PaintRows,
     plan: &Plan,
     declaration: u32,
@@ -1174,6 +1198,12 @@ fn read<'a, const BOUND: bool>(
                     continue;
                 };
                 rows.ops.get(index)?
+            }
+            Source::Dynamic(o) if DYNAMIC && o == crate::vocab::StyleId::Rotate as u16 => {
+                out.rotation = props
+                    .style_choice(o)
+                    .map(|bits| Rotation::Axis(IDENTITY_ROTATION.0, f32::from_bits(bits)));
+                continue;
             }
             Source::Dynamic(o) if BOUND && preview_filter(o) => {
                 out.foreground_blur = props
@@ -1225,46 +1255,8 @@ type Literal<'a> = exact_core::style_ir::literal::Literal<'a>;
 
 #[path = "paint_choices.rs"]
 mod choice;
-use crate::StyleWrite;
 pub use choice::optional_scheme;
-use choice::{Choices, Keys};
-
-impl crate::BoundStyle for (Keys, Choices) {
-    fn publish(&self, value: &Value, write: StyleWrite<'_, '_>) -> Result<(), CoreFault> {
-        let Field::HostStyle(field) = write.field else {
-            return Err(CoreFault::InvalidPlan);
-        };
-        let index = self.0.index(&self.1, value).ok_or(CoreFault::InvalidPlan)?;
-        write.turn.set_style_choice(write.site, field, index)
-    }
-}
-
-struct DynamicChoice(BindingsRow);
-
-impl crate::BoundStyle for DynamicChoice {
-    fn publish(&self, value: &Value, write: StyleWrite<'_, '_>) -> Result<(), CoreFault> {
-        let Field::HostStyle(ordinal) = write.field else {
-            return Err(CoreFault::InvalidPlan);
-        };
-        let paint = write.paint.ok_or(CoreFault::InvalidPlan)?;
-        if let Some(kind) = translate_kind(ordinal) {
-            return paint.publish_translate(
-                write.plan,
-                &self.0,
-                ordinal,
-                kind,
-                value,
-                write.turn,
-                write.site,
-                Some((write.journal, write.view)),
-            );
-        }
-        let idx = paint
-            .intern_binding(write.plan, &self.0, value)
-            .ok_or(CoreFault::InvalidPlan)?;
-        write.turn.set_style_choice(write.site, ordinal, idx)
-    }
-}
+use choice::{Choices, DynamicChoice, Keys};
 
 fn bind<const ROWS: u32, const DYNAMIC: bool, const OPEN_FILTERS: bool>(
     p: &Plan,
@@ -1397,7 +1389,7 @@ fn prepare<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
         cache: Default::default(),
         prepare_node: prepare_node::<BOUND, DYNAMIC, ROWS>,
         reads_body_cold: reads_body_cold::<BOUND, DYNAMIC, ROWS>,
-        read: read::<BOUND>,
+        read: read::<BOUND, DYNAMIC>,
     })
 }
 
@@ -1427,6 +1419,25 @@ impl<'a> Reader<'a> {
     pub fn list_request(&self, id: SlotId) -> Option<crate::PlacementRequest> {
         self.windows?.request(id)
     }
+    pub fn section_reorder(&self, declaration: u32) -> bool {
+        let id = NodesId(declaration);
+        crate::handles(
+            self.plan,
+            &self.plan.node(id),
+            exact_plan::EventKind::Reorderdrop,
+        ) && !crate::lists::enabled(self.plan, id)
+    }
+
+    /// The innermost string identity, excluding numbered duplicate occurrences.
+    pub fn row_string_key(&self, id: SlotId) -> Option<&str> {
+        let exact_core::keyed::Scalar::Utf8(path) = self.repeated_row(id)?.key(0)? else {
+            return None;
+        };
+        exact_core_regions::template::occurrences(path)
+            .last()?
+            .strip_prefix("s:")
+    }
+
     pub fn list_total_count(&self, id: SlotId) -> Option<u32> {
         self.windows?.total_count(id)
     }

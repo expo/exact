@@ -42,6 +42,7 @@ pub use code::{
     active_press_cue, binding_closed_values, binding_closed_values_with, binding_literal_value,
     closed_string_words, closed_values, closed_words, display_toggles, fixed_template,
     has_press_action, literal_numbers, literal_values, optional_displays, plain_list_border,
+    result_literals,
 };
 mod computed;
 pub mod paint;
@@ -112,9 +113,9 @@ pub const ANDROID_URL_BRIDGE: bool = cfg!(exact_android_open_url);
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, delivery_check_key,
-    dialog_commands_required, haptic_commands_required, has_app_sources, list_seek_required,
-    needs_dialogs, never_wakes, open_url_required, root_font_command_required,
-    surface_resource_reads, uses_range_frame,
+    dialog_commands_required, direct_dialog_commands_required, haptic_commands_required,
+    has_app_sources, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
+    open_url_required, root_font_command_required, surface_resource_reads, uses_range_frame,
 };
 mod mounts;
 mod regions;
@@ -124,9 +125,9 @@ pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use mounts::{ancestor_nodes, ComponentCache, Mounts};
 pub use sites::{
-    bound_overflow, bound_overflows, button_box, clock_minutes, enclosing_row, file_inputs,
-    handles, mount_parents, needs_clips, needs_date_picker, needs_slider_text, needs_switch,
-    node_bindings, range_input, range_inputs, BindingKey, Site,
+    alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, enclosing_row,
+    file_inputs, handles, mount_parents, needs_clips, needs_date_picker, needs_slider_text,
+    needs_switch, node_bindings, permanent_title, range_input, range_inputs, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -152,6 +153,10 @@ pub use state::{
     ReservedRegion, Session, TabGuardVerdict, TerminalCarry, WindowFeedback, MAX_CLOCK,
 };
 pub use state::{PLACEMENT_PIXEL, PLACES};
+
+/// Internal command carrying the dialog that follows a committed blur.
+#[cfg(any(exact_modal_blur, not(exact_core_product)))]
+pub const BLUR_BEFORE_MODAL: &str = "blurBeforeModal";
 pub use vocab::Column as StyleColumn;
 
 /// The iOS column needs literal colours even when the build host can carry roles.
@@ -222,10 +227,10 @@ pub use links::{
     BORDERS, BOUND_STYLE, CALL_SENDS, CARRIED, CENTERED_CAPTION, CLIPBOARD_WRITER, CLIPS,
     COMPONENTS, CONTROLS, DECODE_COMPONENTS, DISPLAY_TOGGLE, DYNAMIC_SOURCES, GUARD_CALLS,
     HIDDEN_TEXT, HOST_COMMANDS, HTTP_SENDS, IMAGES, IMAGE_ERRORS, KEYED_REGIONS, LAUNCH_ROOTED,
-    LISTS, LITERAL_COLOURS, MOUNTED_STYLE, NATIVE_BAR, OPTIONAL_DISPLAY, ORIENTATIONLOCK,
-    PAGINATED, PAINT_ORDER, POSITION_CHOICES, PROPERTY_WORDS, READS, REGIONS, ROOT_FONT, ROUTES,
-    SCHEDULED, SCHEDULED_HTTP_SENDS, SCROLL_ACTIONS, SOURCES, STATEFUL, STYLED, STYLE_MASK, TABS,
-    TEXT_ROOT, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
+    LISTS, LITERAL_COLOURS, MOUNTED_STYLE, MUTATION_OWNERS, NATIVE_BAR, OPTIONAL_DISPLAY,
+    ORIENTATIONLOCK, PAGINATED, PAINT_ORDER, POSITION_CHOICES, PROPERTY_WORDS, READS, REGIONS,
+    ROOT_FONT, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SCROLL_ACTIONS, SOURCES, STATEFUL, STYLED,
+    STYLE_MASK, TABS, TEXT_ROOT, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
 };
 pub(crate) use links::{forest, held};
 pub use regions::{paragraph_regions, select_mounts, DescriptionMargins, RegionLinks, RegionTree};
@@ -276,6 +281,8 @@ impl Decoder {
             refusals: false,
             #[cfg(exact_field_defaults)]
             field_defaults: false,
+            #[cfg(exact_functions)]
+            functions: false,
         };
         Self {
             validate: tables.validator(),
@@ -301,6 +308,18 @@ impl Decoder {
         {
             self
         }
+    }
+
+    pub const fn with_functions(self) -> Self {
+        #[cfg(exact_functions)]
+        {
+            let mut reader = self;
+            reader.tables.functions = true;
+            reader.validate = reader.tables.validator();
+            reader
+        }
+        #[cfg(not(exact_functions))]
+        self
     }
 
     pub const fn with_refusals(mut self) -> Self {
@@ -469,6 +488,11 @@ impl Links {
         }) | (if self.run.is_some() { STATEFUL } else { 0 })
             | (if self.columns.is_some() { CARRIED } else { 0 })
             | (self.property_mask & links::PROPERTY_SELECTION)
+            | (if matches!(self.data, Some(d) if d.mutation_owners) {
+                MUTATION_OWNERS
+            } else {
+                0
+            })
             | (if matches!(self.data, Some(d) if d.schedule) {
                 SCHEDULED
             } else {
@@ -602,6 +626,10 @@ impl Links {
                         | "field_defaults.kind.string"
                 )
             {
+                return Some(Lower::Metadata);
+            }
+            #[cfg(exact_functions)]
+            if self.decoder.tables.functions && key == "table.functions" {
                 return Some(Lower::Metadata);
             }
             let terminal = self.style_column == Some(StyleColumn::Terminal);
@@ -788,7 +816,9 @@ pub(crate) use terminal::style as terminal_style;
 mod display_scope;
 #[cfg(not(exact_core_no_std))]
 pub use display_scope::filter_row_reader;
-pub use display_scope::{display_in_scope, inputs_in_scope, style_in_scope, DisplayScope};
+pub use display_scope::{
+    display_in_scope, guard_source, inputs_in_scope, style_in_scope, DisplayScope,
+};
 mod inspection;
 pub use native_tables::{is_refresh_owner, node_binds_refreshing};
 mod admission_support;
