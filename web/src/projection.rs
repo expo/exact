@@ -267,6 +267,7 @@ pub(crate) fn project_plan<'p>(
     if live {
         crate::commands::prove_row_ids(&plan);
     }
+    plan.facts.split_navigation = crate::routes::split::active(&plan, census);
     let plan = &plan;
     if census.development && census.selections.is_none() {
         let (map, app) = sources.ok_or_else(|| unsupported("Development needs source ranges"))?;
@@ -311,7 +312,7 @@ pub(crate) fn project_plan<'p>(
         && !census.defer_cover
         && plan.router.is_some()
         && crate::routes::joined(plan);
-    let split = crate::routes::split::active(plan, census);
+    let split = plan.facts.split_navigation;
     if split {
         page.covered = true;
     }
