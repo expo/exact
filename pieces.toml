@@ -400,6 +400,7 @@ grow = [
   [23, "The publisher asks whether the small script holds each action of a page and selects the script with turns otherwise."],
   [29, "A split web route keeps the keyed list renderer and separate cache entries whenever one of its reachable loops is not a plain range, so a fetched list beside a fixed range still draws and keeps its drafts and focus."],
   [648, "Anonymous request routes can serve styled HTML with settled data while CoreEngine checks guards and bounds upstream reads without mounting a native scene."],
+  [16, "A route can search with its own draft and keep the earlier visit’s results when the user goes Back."],
 ]
 
 [[piece]]
@@ -2361,6 +2362,7 @@ grow = [
   [227, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
   [6, "Move the terminal links out of core-link's crate root. The crate root passed 1,500 lines when two landings met."],
   [171, "Anonymous request routes can serve styled HTML with settled data while CoreEngine checks guards and bounds upstream reads without mounting a native scene."],
+  [268, "A route can search with its own draft and keep the earlier visit’s results when the user goes Back."],
 ]
 
 [[piece]]
