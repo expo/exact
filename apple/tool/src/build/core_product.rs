@@ -932,12 +932,10 @@ fn ios_dynamic_recipe(
     host: &Selected,
 ) -> Vec<String> {
     let mut args = dynamic_recipe(directory, target, catalogue, piece, host.config.images);
-    let features = match (host.module_host, piece) {
-        (false, _) => "exact-apple-session/gestures",
-        (true, "session") => "gestures,app-modules,clipboard-writer",
-        (true, _) => {
-            "exact-apple-session/gestures,exact-apple-session/app-modules,clipboard-writer"
-        }
+    let features = if host.module_host {
+        "exact-apple-session/gestures,exact-apple-session/app-modules,clipboard-writer"
+    } else {
+        "exact-apple-session/gestures"
     };
     args.extend(strings(&["--features", features]));
     args
