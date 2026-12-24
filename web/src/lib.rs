@@ -101,6 +101,7 @@ mod static_pages;
 mod tab_keys;
 pub(crate) mod test_hooks;
 mod texts;
+mod tint;
 pub(crate) mod tokens;
 pub(crate) mod turn_work;
 pub(crate) mod tx_lazy;
@@ -708,6 +709,7 @@ fn prepare_inner(
     app_module.attach(&mut plan, &mut assets);
     motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)
         .map_err(input_error(motion::WASM_FIX))?;
+    let motion_warning = motion::check(&plan, map, census);
     media::Media::init(&mut plan, census);
     texts::assets(&plan, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));
@@ -1059,6 +1061,7 @@ fn prepare_inner(
         mut region_scripts,
         long_list_hints,
         tx_docs,
+        colds,
     } = out;
     census.css_sheet.finalize_files(
         &document_files,
@@ -1067,6 +1070,16 @@ fn prepare_inner(
         &mut activations,
         &mut census.boots,
     );
+    census.cold_documents = colds;
+    route_documents::project_again(
+        &shared,
+        &plan,
+        census,
+        snapshot.as_ref(),
+        without_drawing.as_ref(),
+        &mut files,
+        &mut activations,
+    )?;
     if cache_session && census.shell_codec.is_none() {
         census.data_regions = false;
         output::cache_session(&mut files, &activations);
@@ -1152,6 +1165,9 @@ fn prepare_inner(
         admission::admit_static(&plan, map, app, census)?;
     }
     admission::images(&plan, map, app, census);
+    if standalone && !census.unmapped_images.is_empty() {
+        assets::image_paths::check(&plan, routed, &files, census);
+    }
     if census.refusals.is_empty() {
         census.finish(&plan, base_live || census.live_style)?;
     }
@@ -1162,7 +1178,7 @@ fn prepare_inner(
     }
     warnings.extend(type_warning);
     if census.refusals.is_empty() {
-        warnings.extend(motion::check_ignored(&plan, map, census));
+        warnings.extend(motion_warning);
     }
     if census.emitted_live && (options.development || routes::enabled(&plan)) {
         warnings.extend(routes::kept_values_note(&plan, map, app));
