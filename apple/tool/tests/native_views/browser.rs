@@ -225,25 +225,33 @@ fn drive_pages(bin: &Path, form: Option<String>) -> exact_apple_tool::Result<()>
     let address = server.local_addr()?;
     let serve = std::thread::spawn(move || {
         let mut held = vec![];
-        for connection in server.incoming() {
+        'connections: for connection in server.incoming() {
             let mut stream = connection.unwrap();
-            stream
+            // Closing a loading tab can cancel the socket before the first read
+            // or partway through the request headers.
+            if stream
                 .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-                .unwrap();
-            let mut request = String::new();
-            let mut reader = BufReader::new(&stream);
-            if reader.read_line(&mut request).unwrap_or_default() == 0 {
+                .is_err()
+            {
                 continue;
             }
-            if request == "quit\n" {
+            let mut lines = BufReader::new(&stream).lines();
+            let Some(Ok(request)) = lines.next() else {
+                continue;
+            };
+            if request == "quit" {
                 break;
             }
-            for line in reader.lines() {
-                if line.unwrap().is_empty() {
-                    break;
+            loop {
+                match lines.next() {
+                    Some(Ok(line)) if line.is_empty() => break,
+                    Some(Ok(_)) => (),
+                    _ => continue 'connections,
                 }
             }
-            let path = request.split_whitespace().nth(1).unwrap();
+            let Some(path) = request.split_whitespace().nth(1) else {
+                continue;
+            };
             if path == "/pending" {
                 held.push(stream);
                 continue;
