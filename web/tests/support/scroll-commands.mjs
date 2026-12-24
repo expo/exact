@@ -3,16 +3,13 @@ import {mkdtempSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {byTestId} from './dialog-regressions.mjs';
 
-// Each command opens the other page and then scrolls something on it. `show` and `bump` stay.
+// Each command opens the other page and then reveals something on it. `show` stays.
 const commands = {
   show: 'scrollIntoView("mark", block="start")',
-  bump: 'scrollBy("box", 0, 90)',
   reveal: 'scrollIntoView("mark", block="start")',
-  nudge: 'scrollBy("box", 0, 90)',
   row: 'scrollIntoView("rows", 30, block="start")',
-  bound: 'opened = true\n    scrollBy("bound", 0, 90)',
+  enter: 'scrollIntoView("rows", 30, block="start")\n    focus("row-30")',
 };
-const stays = ['show', 'bump'];
 const names = Object.keys(commands);
 const each = line => names.map(name => line(name) + '\n').join('');
 const source = `routes nav
@@ -23,15 +20,12 @@ const source = `routes nav
   notfound Page
     render=build
 component App
-  state opened = false
   provide
-    opened = opened
-${each(name => `    ${name} = ${name}`)}${each(name => `  action ${name}\n${stays.includes(name) ? '' : '    nav = push(nav, path("far"))\n'}    ${commands[name]}`)}  view
+${each(name => `    ${name} = ${name}`)}${each(name => `  action ${name}\n${name === 'show' ? '' : '    nav = push(nav, path("far"))\n'}    ${commands[name]}`)}  view
     column
       outlet
 component Page
   inject
-    opened: bool
 ${each(name => `    ${name}: action`)}  view
     column
 ${each(name => `      button "${name}" press=${name} testId="${name}"`)}      column id="box" testId="box" height=120 overflow-y="auto"
@@ -40,10 +34,7 @@ ${each(name => `      button "${name}" press=${name} testId="${name}"`)}      co
         box height=300 flex-shrink=0
       list id="rows" testId="rows" virtualized=true estimated-item-height=40 height="200px"
         for row in range(60) key=row
-          text row.toString() height="40px"
-      if opened
-        column id="bound" testId="bound-box" height=120 overflow-y="auto" scrollTop=200
-          box height=900 flex-shrink=0
+          button row.toString() press=show id=\`row-\${row}\` height="40px"
 `;
 
 // A page long enough that its navigation code loads with the first link.
@@ -54,17 +45,19 @@ const deferredSource = `routes nav
   second "/second"
 component App
   derive page = top(nav).name
-  action bump
-    scrollBy("box", 0, 90)
+  action show
+    scrollIntoView("mark", block="start")
   action follow(url: string)
     nav = go(nav, url)
   view
     column navigationKey=\`\${top(nav).id}\` navigate=follow
       if page == "home"
         link "Second" href="/second"
-        button "Bump" press=bump testId="bump"
+        button "Show" press=show testId="show"
         column id="box" testId="box" height=120 overflow-y="auto"
-          box height=600 flex-shrink=0
+          box height=300 flex-shrink=0
+          text "Mark" id="mark"
+          box height=300 flex-shrink=0
 ${paragraphs('Home')}      if page == "second"
         link "Home" href="/"
 ${paragraphs('Second')}`;
@@ -81,48 +74,46 @@ const root = `(document.getElementById('host')?.shadowRoot ?? document)`;
 const run = ({evaluate}, command, box) => evaluate(`(async()=>{
   ${root}.querySelector('${byTestId(command)}').click();
   await release();
-  return Math.round(${root}.querySelector('${byTestId(box)}').scrollTop);
+  return [Math.round(${root}.querySelector('${byTestId(box)}').scrollTop), document.activeElement.id];
 })()`);
 
-const cases = [['reveal', 'box', 300], ['nudge', 'box', 90], ['row', 'rows', 1200], ['bound', 'bound-box', 290]];
+const cases = [['reveal', 'box', 300, ''], ['row', 'rows', 1200, ''], ['enter', 'rows', 1200, 'row-30']];
 
 export function registerScrollCommands({modes, page, publisher, temp}) {
   for (const mode of modes)
-    test(`${mode} a command that scrolls keeps its place after a navigation`, async () => {
-      for (const [command, box, place] of cases)
+    test(`${mode} a reveal keeps its place on the page that it opened`, async () => {
+      for (const [command, box, place, focused] of cases)
         await page(mode, source, async p => {
           await p.evaluate('release().then(hold)');
-          expect(await run(p, command, box), command).toBe(place);
+          expect(await run(p, command, box), command).toEqual([place, focused]);
         }, {seed:held});
     });
 
-  test('a command that does not wait for the placement loses the scroll', async () => {
-    for (const [command, box, place] of cases)
+  test('the placement undoes a reveal that is not repeated', async () => {
+    for (const [command, box] of cases)
       await page('release', source, async p => {
         await p.evaluate('release().then(hold)');
-        expect(await run(p, command, box), command).not.toBe(place);
-      }, {seed:html => held(html).replace('if(r._after&&', 'if(0&&')});
+        expect((await run(p, command, box))[0], command).toBe(0);
+      }, {seed:html => held(html).replace('r._reveals?.push(', 'void(')});
   });
 
-  test('a relative scroll starts at the position that the page restores', async () => {
+  test('a reveal does not reach the page that the user returns to', async () => {
     await page('release', source, async p => {
-      const before = await p.evaluate(`(async()=>{
+      expect(await p.evaluate(`(async()=>{
         const box = () => ${root}.querySelector('${byTestId('box')}');
         await release();
         box().scrollTop = 200;
         await release();
-        ${root}.querySelector('${byTestId('nudge')}').click();
-        await release();
         hold();
+        ${root}.querySelector('${byTestId('reveal')}').click();
         await navigation.back().finished;
+        await release();
         return box().scrollTop;
-      })()`);
-      expect(before, 'the frame that restores the page still waits').not.toBe(200);
-      expect(await run(p, 'bump', 'box')).toBe(290);
+      })()`)).toBe(200);
     }, {seed:held});
   });
 
-  test('commands work before and after the navigation code loads', async () => {
+  test('a reveal works before and after the navigation code loads', async () => {
     await page('release', deferredSource, async p => {
       const loaded = `performance.getEntriesByType('resource').length`;
       const follow = name => p.evaluate(`(async()=>{
@@ -131,11 +122,11 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
         await release();
       })()`);
       const before = await p.evaluate(loaded);
-      expect(await run(p, 'bump', 'box')).toBe(90);
+      expect((await run(p, 'show', 'box'))[0]).toBe(300);
       await follow('/second');
       expect(await p.evaluate(loaded), 'the link loads the navigation code').toBeGreaterThan(before);
       await follow('/');
-      expect(await run(p, 'bump', 'box')).toBe(90);
+      expect((await run(p, 'show', 'box'))[0]).toBe(300);
     }, {seed:held});
   });
 
@@ -152,7 +143,7 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
       <script type=module>import {mount} from '/index.js';mount(document.getElementById('host'));globalThis.mounted=true</script>`;
     await page('release', {html, output:resolve(output)}, async p => {
       await p.evaluate(`new Promise(done=>{const wait=()=>globalThis.mounted?done():setTimeout(wait);wait()})`);
-      expect(await run(p, 'show', 'box')).toBe(300);
+      expect((await run(p, 'show', 'box'))[0]).toBe(300);
     });
   });
 }

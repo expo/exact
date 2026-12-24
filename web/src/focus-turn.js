@@ -9,7 +9,10 @@ turn=(...args)=>{
   try{result=commitBrowserTurn(...args);}
   finally{browserCommands=previous;}
   if(result==='Accepted'){
-    /*commit-blur{*/if(previous&&routeBlur.field)previous.push(...commands);else /*}else{*//*}commit-blur*/for(const [apply,target,key] of commands)/*scroll-command{*/if(r._after&&(/*control.scrolls*/))r._after.push(()=>apply(target,key));else /*}else{*//*}scroll-command*/apply(target,key);
+    /*commit-blur{*/if(previous&&routeBlur.field)previous.push(...commands);else /*}else{*//*}commit-blur*/for(const [apply,target,key] of commands)/*reveals{*/{
+      apply(target,key);
+      if(apply===revealById/*seek{*/||apply===seekByKey/*}else{*//*}seek*/)r._reveals?.push(()=>apply(target,key));
+    }/*}else{*/apply(target,key);/*}reveals*/
   }
   return result;
 };

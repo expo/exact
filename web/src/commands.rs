@@ -40,7 +40,6 @@ pub(crate) struct Selection {
     exit_fullscreen: bool,
     reveal: bool,
     seek: bool,
-    scroll_by: bool,
     geometry: bool,
     range: bool,
     popover: bool,
@@ -277,7 +276,6 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.request_fullscreen |= name == "requestFullscreen";
                     seen.exit_fullscreen |= name == "exitFullscreen";
                     seen.reveal |= name == "scrollIntoView";
-                    seen.scroll_by |= name == "scrollBy";
                     seen.select_text |= name == "selectText";
                     seen.focus |= name == "focus"
                         || seen.select_text
@@ -691,10 +689,10 @@ impl Selection {
         self.field_dialog && plan.facts.route_blur.get()
     }
 
-    /// A command can scroll before the frame that places the page. The root then holds the
-    /// commands that this frame runs after the placement. A later placement takes them over.
-    pub(crate) fn scrolls_placed(&self, plan: &Plan) -> bool {
-        (self.reveal || self.scroll_by) && !crate::route_scroll::scroll_kinds(plan).is_empty()
+    /// The frame that places a page undoes an earlier reveal. The root keeps the reveals of
+    /// that visit, and the frame repeats them after the placement.
+    pub(crate) fn reveals_placed(&self, plan: &Plan) -> bool {
+        self.reveal && !crate::route_scroll::scroll_kinds(plan).is_empty()
     }
 
     pub(crate) fn queues_window(&self, plan: &Plan, data_module: bool) -> bool {
@@ -934,18 +932,9 @@ pub(crate) fn wire(
         if selection.locale {
             crate::texts::publish(plan, &mut turn)?;
         }
-        let placed = crate::routes::activated(plan, development) && selection.scrolls_placed(plan);
-        let scrolls = [
-            (selection.reveal, "apply===revealById"),
-            (selection.seek, "apply===seekByKey"),
-            (selection.scroll_by, "target?.[0]==='scrollBy'"),
-        ];
-        let scrolls = scrolls.map(|(used, test)| if used { test } else { "" });
-        let scrolls = scrolls.into_iter().filter(|test| !test.is_empty());
-        let turn = crate::routes::select_template(&turn, "scroll-command", placed).replace(
-            "/*control.scrolls*/",
-            &scrolls.collect::<Vec<_>>().join("||"),
-        );
+        let reveals = crate::routes::activated(plan, development) && selection.reveals_placed(plan);
+        let turn = crate::routes::select_template(&turn, "seek", selection.seek);
+        let turn = crate::routes::select_template(&turn, "reveals", reveals);
         script.push_str(&crate::routes::select_template(
             &turn,
             "commit-blur",
