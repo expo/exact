@@ -11,7 +11,6 @@ import UIKit
 private final class ResizableSplit: DetailSplit, UIGestureRecognizerDelegate {
   override func viewDidLoad() {
     super.viewDidLoad()
-    preferredSplitBehavior = .tile
     let touch = UIPanGestureRecognizer(target: self, action: #selector(tracking))
     touch.delegate = self
     view.addGestureRecognizer(touch)
@@ -51,7 +50,7 @@ private final class ResizableSplit: DetailSplit, UIGestureRecognizerDelegate {
     -> CGFloat
   {
     let next = splitRoute(primary.topViewController)
-    if !placing, route == next, route != nil {
+    if !placing, route == next, route != nil, width == projected {
       // The engine is echoing UIKit's measurement. Writing it back interrupts tracking.
       return preferredPrimaryColumnWidth
     }
@@ -62,9 +61,12 @@ private final class ResizableSplit: DetailSplit, UIGestureRecognizerDelegate {
     maximumPrimaryColumnWidth = width
     if let next, let spec = host?.routeSplitWidths()[next], spec.max > spec.min {
       route = next
+      preferredSplitBehavior = .tile
       minimumSecondaryColumnWidth = 240
     } else {
       route = nil
+      preferredSplitBehavior = .automatic
+      minimumSecondaryColumnWidth = UISplitViewController.automaticDimension
     }
     return width
   }
