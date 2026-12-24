@@ -729,6 +729,8 @@ for (const name of ['surface', 'surface-dev']) test(`${name} preserves static an
 
 for (const name of ['recycle', 'surface-recycle']) test(`${name} drops custom properties owned by the previous row`, async () => {
   const page = await propertyPage(name, '[data-testid=list]');
+  // The list installs its first window in an animation frame. Only later scrolls reuse rows.
+  await page.evaluate('new Promise(requestAnimationFrame)');
   await page.evaluate(`{
     const list=document.querySelector('[data-testid=list]');
     window.firstRows=new Set([...list.querySelectorAll('*')].filter(n=>n.style.getPropertyValue('--a')));
