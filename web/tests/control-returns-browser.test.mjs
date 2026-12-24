@@ -952,7 +952,7 @@ const facts = {
       ["if(n._retired||!n.isConnected||!r.contains(n))return 'Dropped';", ''],
       ['finally{n._reading=previous;if(r.contains(n))controlRepair(n);}', 'finally{n._reading=previous;controlRepair(n);}'],
       ['controlDrop(node);', ''],
-      ["function controlDrop(n){for(const c of n._control?[n]:n.firstElementChild?n.querySelectorAll('input,select'):[])if(c._control){c._retired=true;c.composing=false;c._hold=false;c._owed=false;}}", ''],
+      ["function controlDrop(n){for(const c of n._control?[n]:n.firstElementChild?n.querySelectorAll('input,select'):[])if(c._control){c._retired=true;c.composing=false;c._hold=false;}}", ''],
     ],
   },
   disabled: {
