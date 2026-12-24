@@ -504,6 +504,7 @@ grow = [
   [52, "The web publisher follows pane keys through conditions and component props so covered pages stay inert and browser history restores focus inside the active page."],
   [289, "The web publisher shares repeated component arguments, loop keys and parsed paths while keeping row state independent and refusing invalid edits after reload."],
   [8, "A published button is as wide as the longest title it can show before any script runs."],
+  [121, "Apps can group imported timestamps by the reader’s local day across clock changes and ship zone rules only when they use the lookup."],
 ]
 
 [[piece]]
@@ -2708,6 +2709,7 @@ grow = [
   [78, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
   [56, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
   [92, "A button keeps the width of the longest title it can show when its title or its language changes."],
+  [37, "Apps can group imported timestamps by the reader’s local day across clock changes and ship zone rules only when they use the lookup."],
 ]
 
 [[piece]]
