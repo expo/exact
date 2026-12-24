@@ -406,6 +406,7 @@ grow = [
   [53, "The publisher decides which pages keep the records that an answer repeats, and emits the function for them."],
   [130, "Let web users reorder mounted tiles across rows. Reuse reorderFor and reorderdrop on wrapping flex rows and grids."],
   [1, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
+  [342, "Web token fields preserve the draft, caret and undo history as labels load and replies change the text."],
 ]
 
 [[piece]]
