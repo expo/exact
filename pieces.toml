@@ -394,6 +394,7 @@ grow = [
   [39, "Apps can open source links in Safari or a Custom Tab and resume on dismissal while apps that never open links omit the provider and browser queries."],
   [65, "Publish inline SVG filters on the web. Let the browser draw highlights and shadows inside a stroke."],
   [3, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
+  [4, "The script of a web page defines the comparison of lists and records before the first values and route guards that use it."],
 ]
 
 [[piece]]
