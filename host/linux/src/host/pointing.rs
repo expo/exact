@@ -116,8 +116,11 @@ where
             let held = shown.filter(|(_, bar)| bar.track.contains(px, py));
             held.map(|(axis, bar)| (port.node, axis, bar))
         });
-        // Only the thumbs are drawn, so one of them goes before every track.
-        held.min_by_key(|(_, _, bar)| !bar.thumb.contains(px, py))
+        // Only the ink of a thumb is drawn, so it goes before the space around it and the tracks.
+        held.min_by_key(|(_, _, bar)| {
+            let [ink, thumb] = [bar.ink(), bar.thumb].map(|part| part.contains(px, py));
+            (!ink, !thumb)
+        })
     }
 
     /// Take a press on a scroll bar before the content under it.
@@ -188,15 +191,15 @@ where
         }
     }
 
-    /// The offset, the furthest offset and the length of the port on one axis.
+    /// The offset, the furthest offset and the length of the port on one axis. The offset can
+    /// be past the furthest one since the content or the port changed.
     fn extent(&self, node: u32, axis: Axis) -> Option<(f32, f32, f32)> {
         let (clip, most) = self.port(node)?;
         Some(match axis {
-            Axis::Down => (self.offset(node), most, clip.height),
+            Axis::Down => (self.offset(node).min(most), most, clip.height),
             Axis::Across => {
                 let item = self.snapshot.item(node)?;
                 let most = crate::paint::scroll_width(&self.snapshot, &item.node);
-                // The port can have grown since the last pan.
                 (self.offset_across(node).min(most), most, clip.width)
             }
         })
@@ -260,9 +263,11 @@ where
         let Some(top) = hits.next() else {
             return Ok(());
         };
-        let room =
-            |&n: &u32| (n == top || self.inside(top, n)) && self.destination(n, axis, by).is_some();
-        let Some(node) = std::iter::once(top).chain(hits).find(room) else {
+        let room = |n: u32| {
+            let around = n == top || self.inside(top, n);
+            Some((n, around.then(|| self.destination(n, axis, by))??))
+        };
+        let Some((node, wanted)) = std::iter::once(top).chain(hits).find_map(room) else {
             return Ok(());
         };
         if self.snaps(node, axis) {
@@ -273,10 +278,12 @@ where
                 self.pointing.turned = Some((node, axis, sum));
                 return Ok(());
             }
-            self.travel(node, axis, sum);
-        } else {
-            self.travel(node, axis, by);
+            if kept.is_some() {
+                self.travel(node, axis, sum);
+                return self.settle();
+            }
         }
+        self.place(node, axis, wanted);
         self.settle()
     }
 }

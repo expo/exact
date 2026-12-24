@@ -497,11 +497,12 @@ fn css(style: StyleId) -> String {
 }
 
 /// Whether a `font-family` value is drawn in the font it asks for. A literal is a stack of the
-/// plan (LLP 1019 D1). One read through a derive is still the text that was written.
+/// plan (LLP 1019 D1). One read through a derive is still the text that was written, and the
+/// engine finds only a single family for it.
 fn draws_family(plan: &Plan, value: &Value) -> bool {
     use StackMemberKind::{SansSerif, SystemUi, UiRounded, UiSansSerif};
-    // The plan starts with one stack for each generic family. The painter draws any other
-    // stack in the system font, and a list is drawn in its first generic family.
+    // The plan starts with one stack for each generic family. The painter draws every other
+    // stack in the system font.
     let system = |kind| matches!(kind, SystemUi | UiSansSerif | SansSerif | UiRounded);
     let names = |names: &str| {
         let members = typeface::family_members(names);
@@ -520,12 +521,19 @@ fn draws_family(plan: &Plan, value: &Value) -> bool {
     };
     let mut theme = plan.theme.iter();
     let token = theme.find(|row| row.kind == 6 && plan.str(row.name) == text);
-    names(token.map_or(text, |row| plan.str(row.value)))
-        || StyleValue::text_unsets(text, StyleId::FontFamily)
+    let word = |word: &&str| text.trim().eq_ignore_ascii_case(word);
+    match token {
+        Some(row) => names(plan.str(row.value)),
+        None => exact_core_plan::generic_font_stack(text.trim()).is_some(),
+    }
+    || {
+        StyleValue::text_unsets(text, StyleId::FontFamily)
+            || ["initial", "revert", "revert-layer"].iter().any(word)
+    }
 }
 
 const FONT: &str =
-    "Windows draws the generic font families, such as `sans-serif`, `serif` and `monospace`. Write one of them, or a list that starts with `system-ui` or `sans-serif`.";
+    "Windows draws the generic font families, such as `sans-serif`, `serif` and `monospace`. Write one of them, or a list in `font-family` itself that starts with `system-ui` or `sans-serif`.";
 
 const HEAD: &str =
     "Windows shows the title of one `head`, directly under the root view and outside any `if`.";

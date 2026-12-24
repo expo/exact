@@ -102,7 +102,8 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
   state on = true
   state name = "Georgia"
   state choice: string? = none
-  derive derived = on ? "serif" : "system-ui, monospace"
+  derive derived = on ? "serif" : "initial"
+  derive listed = on ? "serif" : "system-ui, monospace"
   derive matched = match choice {{ case some(v) => "serif", case none => "monospace" }}
   derive named = on ? "Georgia" : "serif"
   action go:
@@ -120,6 +121,7 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
         r#"(match choice { case some(v) => "serif", case none => on ? "ui-serif" : "monospace" })"#,
         // The first name is the font in use.
         r#""system-ui, Roboto, sans-serif""#,
+        r#""initial""#,
         "derived",
         "matched",
     ] {
@@ -128,6 +130,8 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
     for value in [
         "name",
         "named",
+        // The engine drops a list that it first meets at run time.
+        "listed",
         "(on ? name : \"serif\")",
         r#"(match choice { case some(v) => v, case none => "serif" })"#,
         r#"(match choice { case some(v) => "Georgia", case none => "serif" })"#,

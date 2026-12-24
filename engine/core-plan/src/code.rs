@@ -511,11 +511,11 @@ mod domain {
     pub fn result_literals(p: &Plan, row: &BindingsRow) -> Option<Vec<Value>> {
         use Opcode::{DropLocal, Filter, Jump, JumpIfFalse, JumpIfNone, LoadDerive, Map, Return};
         let (mut values, mut seen) = (Vec::new(), BTreeSet::new());
-        let mut codes = vec![row.expr];
+        let mut codes = Vec::from([row.expr]);
         while let Some(code) = codes.pop() {
             let (steps, ret) = decode(&p.code_at(code))?;
             // A place is reached from the step before it and from each jump to it.
-            let mut ends = vec![ret];
+            let mut ends = Vec::from([ret]);
             while let Some(end) = ends.pop() {
                 let before = steps.partition_point(|step| step.0 < end);
                 for (index, &(pc, op, arg)) in steps[..before].iter().enumerate() {

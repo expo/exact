@@ -263,6 +263,41 @@ fn seeded_the_bar_on_top_takes_the_press() {
     let [outer, inner] = offsets(&display);
     assert_eq!(outer, 0.);
     assert!(inner > 300., "{inner}");
+    // The part of the outer thumb that takes a press reaches past what is drawn of it.
+    let mut display = open(NESTED);
+    send(&mut display, Down(194, 48));
+    send(&mut display, Move(194, 58));
+    send(&mut display, Up(194, 58));
+    let [outer, inner] = offsets(&display);
+    assert_eq!(outer, 0.);
+    assert!(inner > 0., "{inner}");
+}
+
+#[test]
+fn seeded_a_key_starts_at_the_end_of_a_list_that_became_shorter() {
+    let mut display = open(
+        r##"component App:
+  state rows = [1, 2, 3, 4, 5, 6]
+  action cut:
+    rows = [1, 2]
+  view:
+    column align-items="start":
+      button press=cut testId="cut" height=30:
+        text "Cut"
+      scroll width=200 height=100 testId="list" scroll-snap-type="y mandatory":
+        for n in rows key=n:
+          box width=200 height=100 flex-shrink=0 scroll-snap-align="start"
+        box width=200 height=20 flex-shrink=0
+"##,
+    );
+    let offset = |display: &Display<()>| display.host.presented().unwrap().scrollers[0].offset;
+    send(&mut display, Wheel(100, 80, 5000.));
+    assert!(offset(&display) >= 500., "{}", offset(&display));
+    press(&mut display, "cut");
+    display.host.set_focus(None);
+    let end = offset(&display);
+    send(&mut display, Stroke("ArrowDown", Default::default(), false));
+    assert_eq!(offset(&display), end);
 }
 
 #[test]
