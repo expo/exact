@@ -164,12 +164,14 @@ impl StylePropId {
     fn signed_inset(self) -> bool {
         self.offset() || self.margin_side().is_some() || self.scroll_margin()
     }
+    fn sizing(self) -> bool {
+        self.limit().is_some() || matches!(self, Self::WIDTH | Self::HEIGHT | Self::FLEX_BASIS)
+    }
     fn inset_length(self) -> bool {
         self.signed_inset()
             || self.scroll_spacing()
             || self.padding_side().is_some()
-            || self.limit().is_some()
-            || matches!(self, Self::WIDTH | Self::HEIGHT | Self::FLEX_BASIS)
+            || self.sizing()
     }
     /// Properties whose computed length can depend on the box's resolved font.
     pub fn font_relative_length(self) -> bool {
@@ -293,13 +295,13 @@ impl StylePropId {
             {
                 true
             }
-            p if p.margin_side().is_some() || p.offset() || p.limit().is_some() => {
+            p if p.margin_side().is_some() || p.offset() => {
                 matches!(
                     v,
                     Length(_) | Percent(_) | Auto | Calc(_) | Math(1..) | Rem(_)
                 )
             }
-            Self::WIDTH | Self::HEIGHT | Self::FLEX_BASIS => {
+            p if p.sizing() => {
                 matches!(
                     v,
                     Length(_) | Percent(_) | Auto | Calc(_) | Math(1..) | Keyword(0..=2) | Rem(_)

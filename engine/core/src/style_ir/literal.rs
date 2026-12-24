@@ -200,8 +200,7 @@ pub fn value_in(
     }
     let signed = property.margin_side().is_some()
         || matches!(property, P::LEFT | P::RIGHT | P::TOP | P::BOTTOM);
-    let intrinsic = matches!(property, P::WIDTH | P::HEIGHT | P::FLEX_BASIS);
-    let sizing = intrinsic || property.limit().is_some();
+    let sizing = property.sizing();
     let padding = property == P::PADDING || property.padding_side().is_some();
     match (property, value) {
         (P::SHORTHAND, Literal::Bool(value)) => Some(V::Keyword(u16::from(value))),
@@ -265,7 +264,12 @@ pub fn value_in(
                     let n: f32 = s.strip_suffix("rem")?.parse().ok()?;
                     (n.is_finite() && (signed || n >= 0.)).then_some(V::Rem(n.to_bits()))
                 }
-                Literal::Str(s) if intrinsic && !s.ends_with("px") => {
+                Literal::Str(s) if sizing && !s.ends_with("px") => {
+                    if matches!(property, P::MAX_WIDTH | P::MAX_HEIGHT)
+                        && s.trim().eq_ignore_ascii_case("none")
+                    {
+                        return Some(V::Auto);
+                    }
                     ["min-content", "max-content", "fit-content"]
                         .iter()
                         .position(|w| s.trim().eq_ignore_ascii_case(w))

@@ -88,7 +88,11 @@ impl IntrinsicSize {
     }
 
     pub(crate) fn admitted(style: StyleId) -> bool {
-        matches!(style, StyleId::Width | StyleId::Height | StyleId::FlexBasis)
+        use StyleId::*;
+        matches!(
+            style,
+            Width | Height | MinWidth | MaxWidth | MinHeight | MaxHeight | FlexBasis
+        )
     }
 }
 
@@ -586,9 +590,15 @@ impl StyleValue<'_> {
                     // CSS's absolute units (96 px to the inch) and a percentage
                     // written as text (LLP 1055.000 D4).
                     .or_else(|| absolute_length(trimmed))
-                    .ok_or(StyleValueError::WrongKind {
+                    .ok_or_else(|| StyleValueError::WrongKind {
                         style,
-                        expected: "number, px, rem or em length, viewport length (vw/vh/vmin/vmax/svw/svh/lvw/lvh/dvw/dvh), container length (cqw/cqh/cqi/cqb/cqmin/cqmax), percent, auto, env(safe-area-inset-*), env(viewport-segment-* x y), a calc() of these (+ and - between lengths, * and / by a number), or min()/max()/clamp() of these",
+                        expected: if matches!(style, StyleId::MaxWidth | StyleId::MaxHeight) {
+                            "a length, a percentage, `none`, `min-content`, `max-content` or `fit-content`"
+                        } else if IntrinsicSize::admitted(style) && style != StyleId::FlexBasis {
+                            "a length, a percentage, `auto`, `min-content`, `max-content` or `fit-content`"
+                        } else {
+                            "number, px, rem or em length, viewport length (vw/vh/vmin/vmax/svw/svh/lvw/lvh/dvw/dvh), container length (cqw/cqh/cqi/cqb/cqmin/cqmax), percent, auto, env(safe-area-inset-*), env(viewport-segment-* x y), a calc() of these (+ and - between lengths, * and / by a number), or min()/max()/clamp() of these"
+                        },
                     })
             }
             _ => Err(StyleValueError::WrongKind {

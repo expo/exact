@@ -261,6 +261,30 @@ component App:
 
 From the default to the largest text size on iOS 27.3, the `1em` badge grows from 17 to 53 points with `-exact-headline` and from 12 to 43 with `-exact-caption1`.
 
+## Size a box to its content
+
+Use `min-width="max-content"` to keep a row at least as wide as its unwrapped contents. A short row can still fill the available space. In a narrow window, the row below scrolls sideways.
+
+```contract
+component App:
+  view:
+    scroll overflow-x="auto" overflow-y="hidden":
+      row min-width="max-content" gap=12:
+        text "Overview"
+        text "Recent activity"
+        text "Account settings"
+```
+
+On every host, `width`, `min-width` and `max-width` take three [CSS sizing keywords](https://www.w3.org/TR/css-sizing-3/#sizing-values).
+
+- `min-content` measures the width with every allowed soft wrap.
+- `max-content` measures the width without soft wraps.
+- `fit-content` takes the available width, bounded by those two measurements.
+
+A flex item with `width="max-content"` can shrink. Set `min-width="max-content"` to keep it from shrinking below that width. To switch a bound from state, choose between literal values, as in `max-width=(capped ? "max-content" : "none")`.
+
+For `height`, `min-height` and `max-height`, all three keywords use the content height after wrapping at the chosen width.
+
 ## Calculated sizes, padding and offsets
 
 On iOS, macOS and Android, use one changing number followed by `px` in a `calc()`, `min()` or `max()` template. This works for width, height, their minimum and maximum values, padding and the four offsets. You can pass the result through a component prop or return it from a helper.

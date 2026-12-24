@@ -1130,6 +1130,13 @@ An attribute is a CSS property (`padding`, `font-size`), an HTML or ARIA attribu
 
 [Web elements and styles](../../@main/web/ELEMENTS-AND-STYLES.md) lists the CSS that the web host accepts, and [Style and lay out an app](styles.md) shows it on each host.
 
+The size rows accept lengths, percentages and the [intrinsic sizing keywords](styles.md#size-a-box-to-its-content) on every host.
+
+| Rows | Keywords |
+| --- | --- |
+| `width`, `height`, `min-width`, `min-height` | `auto`, `min-content`, `max-content`, `fit-content` |
+| `max-width`, `max-height` | `none`, `min-content`, `max-content`, `fit-content` |
+
 ### Style parts and states
 
 A part styles a piece that the host draws inside an element. A state styles an element while it is hovered, pressed, focused, disabled or checked. Write either as an indented block, in a `style` or under an element, before the children.
