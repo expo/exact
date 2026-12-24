@@ -35,10 +35,7 @@ fn run() -> Result<()> {
                 Some("play") => true,
                 _ => return Err(USAGE.into()),
             };
-            println!(
-                "{}",
-                exact_android_tool::hybrid_settings(Path::new(app), play)?
-            );
+            println!("{}", host::hybrid_settings(Path::new(app), play)?);
         }
         [command, app_dir, out_dir] if command == "gen-world-table" => {
             // The generator resolves the checkout only after it finds a world.
