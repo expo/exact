@@ -408,9 +408,22 @@ pub fn native_hints(plan: &Plan) -> bool {
 /// The local origin archive reports scroll offsets without the native list placement table.
 pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
     shared_hints(plan, list_placement)
+        || menu_commands(plan)
         || marked_input(plan)
         || composition_end(plan)
         || exact_core_link::plan_paints_accent(plan)
+}
+
+// MenuCommand is in the native catalogue. A shortcut alone has a standalone row.
+pub(crate) fn menu_commands(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_prop(PropId::MenuPlacement)
+            && literal_string(plan, b.expr).is_none_or(|value| {
+                value
+                    .split_whitespace()
+                    .any(|word| !matches!(word, "none" | "dock" | "status"))
+            })
+    })
 }
 
 pub(crate) fn shortcuts(plan: &Plan) -> bool {
@@ -1179,6 +1192,11 @@ fn in_header(plan: &Plan, mut nodes: impl Iterator<Item = NodesRow>, bar: bool) 
             is_header(plan, &header) && (!bar || projects_bar(plan, &header))
         })
     })
+}
+
+pub fn search_controls(plan: &Plan) -> bool {
+    property_values(plan, PropId::ToolbarPlacement)
+        .any(|code| literal_string(plan, code) == Some("search"))
 }
 
 pub fn header_search(plan: &Plan) -> bool {
