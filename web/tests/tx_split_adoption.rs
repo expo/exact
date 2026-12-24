@@ -479,7 +479,7 @@ component App:
 "#;
     let pages: String = ["home", "a", "b"]
         .map(|name| {
-            format!("      if top(nav).name == \"{name}\":\n        text#{name} \"{name}\"\n{pad}")
+            format!("      if top(nav).name == \"{name}\":\n        h1#{name} \"{name}\"\n{pad}")
         })
         .concat();
     std::fs::write(visits.join("app.contract"), source.to_owned() + &pages).unwrap();
@@ -503,19 +503,30 @@ component App:
   home "/"
   second "/second"
 component App:
+  state added = false
+  action add():
+    added = true
   action follow(url: string):
     nav = go(nav, url)
   view:
     column navigationKey=`${top(nav).id}` navigate=follow:
-      link "Second" href="/second"
-      link "End" href="/second#end"
+      if added:
+        link "Cart" href="/second#cart"
+      column:
+        column:
+          link "Second" href="/second"
+          link "End" href="/second#end"
       column testId="shared":
         text "One"
         text "Two"
 "#;
     let views = format!(
         "      if top(nav).name == \"home\":\n        text#home \"Home\"\n{pad}      \
-         if top(nav).name == \"second\":\n        text#second \"Second\"\n{pad}        \
+         if top(nav).name == \"second\":\n        text#second \"Second\"\n        \
+         button \"Add\" press=add testId=\"add\"\n        \
+         for item in (added ? [\"In cart\"] : []) key=item:\n          text item\n        \
+         column:\n          for label in [\"Home\", \"Start over\"] key=label:\n            \
+         link label href=\"/\"\n{pad}        \
          text#end \"End\"\n{pad}"
     );
     std::fs::write(pages.join("app.contract"), source.to_owned() + &views).unwrap();
