@@ -321,6 +321,7 @@ selection_flags! {
         replace_text: true,
         context_menus: true [shown],
         menu_titles: true from !crate::menu_titles::for_language(&config.lang).is_empty(),
+        protocol_handlers: true,
         multi_window: true [standard_library] => "macosHasMultiWindow" from exact_core_link::plan_uses_open_window(plan)
             || !plan.route_windows.is_empty()
             || plan_uses_window_links(plan),
