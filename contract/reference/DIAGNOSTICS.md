@@ -3397,17 +3397,19 @@ component Row:
 ### `type-persist-type`
 
 ```contract
+enum Level = Low | High
 type Item = {
   id: string,
+  level: Level,
 }
 component A:
-  state items = [Item(id="a")] persist
+  state items: Item[] = [] persist
   view:
     text "a"
 ```
 
 ```text
-5:32 [type-persist-type] `items` is a list of records (`Item`), which is app data: keep app data in a source (a resource your data module answers and a mutation that saves it). `persist` keeps a small setting: a number, string or bool, or an option or list of those
+7:28 [type-persist-type] `items` holds `Item.level`, which is the enum `Level`, and a launch could not tell a kept case that the app no longer declares: hold the case as a string with a fixed set of values, such as `enum<"low", "high">`
 ```
 
 ### `type-placeholder-duplicate`
@@ -8241,7 +8243,7 @@ component A:
 ```
 
 ```text
-4:7 [lower-scroll-unbounded] `scroll` has no `height`, `max-height`, or `flex`, and its parent stacks it top to bottom, so it will grow with its content and never scroll
+4:7 [lower-scroll-unbounded] `scroll` grows with its content here. Give it a height limit such as `max-height=400` or use `flex=1` in a bounded column
 ```
 
 ### `lower-search-tab-last`
@@ -9210,6 +9212,8 @@ Read the full message for this ID in the compiler output for your program.
 ```text
 Android cannot load `exact:http`. Use a Contract HTTP source instead.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
+On …, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action.
+On …, `…` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action.
 Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
 Remove tapUrl from scheduleLocal on …. Only Linux opens reminder paths.
@@ -9354,6 +9358,12 @@ missing TypeScript source map; rebuild ts-tools or set EXACT_TS_TOOLS_DIR to a d
 
 ```text
 …: cannot inspect TypeScript data module imports without `contract`'s `ts-imports` feature; rebuild `contract` with default features
+```
+
+### `contract-ts-press`
+
+```text
+…`…` from `…` must run directly from a press, so TypeScript cannot call it. Remove the import and use `…` in an action in Contract.
 ```
 
 ### `contract-ts-public-env`
