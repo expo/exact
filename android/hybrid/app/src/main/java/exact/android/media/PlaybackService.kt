@@ -18,18 +18,27 @@ import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
 
-internal const val BACKGROUND_VIDEO = true
+internal const val BACKGROUND_PLAYBACK = true
 
-/** One transport per host. Callbacks from a retired session cannot control a new player. */
+/** One transport for the videos and sounds of a scene. Callbacks from a retired session cannot control a new player. */
 internal open class StoryHost {
     private var owner: MediaPlayer? = null
     private var session: MediaSession? = null
     private var abandon: (() -> Unit)? = null
     private var pauseOwner: (() -> Unit)? = null
 
+    /** Runs when another app takes the audio focus. A sound can be heard beside the owner. */
+    var focusLost: (() -> Unit)? = null
+
+    /** The owner plays, and holds the audio focus while it does. */
+    val playing get() = abandon != null
+
     fun owns(player: MediaPlayer?) = player != null && player === owner
 
-    fun claim(context: Context, player: MediaPlayer, transport: (Boolean) -> Unit): Boolean {
+    /** `pauses` tells whether the player stops when another one takes the transport. */
+    fun claim(
+        context: Context, player: MediaPlayer, transport: (Boolean) -> Unit, pauses: Boolean = true,
+    ): Boolean {
         if (!owns(player)) {
             pauseOwner?.invoke()
             releaseStory(owner)
@@ -45,7 +54,7 @@ internal open class StoryHost {
                     releaseStory(player)
                 }
             })
-            pauseOwner = { transport(false) }
+            if (pauses) pauseOwner = { transport(false) }
         }
         if (abandon != null) return true
         val manager = context.getSystemService(AudioManager::class.java)
@@ -56,6 +65,7 @@ internal open class StoryHost {
             .setWillPauseWhenDucked(true)
             .setOnAudioFocusChangeListener { change ->
                 if (change < 0 && session === media) {
+                    focusLost?.invoke()
                     transport(false)
                     releaseStory(player)
                 }
@@ -68,10 +78,11 @@ internal open class StoryHost {
         return true
     }
 
-    fun publish(context: Context, player: MediaPlayer, spec: ExactVideoHost.VideoSpec, playing: Boolean) {
+    /** `payload` is the source, and after it the title, artist and album that the app set. */
+    fun publish(context: Context, player: MediaPlayer, payload: String, rate: Float, playing: Boolean) {
         if (!owns(player)) return
         val media = session ?: return
-        val labels = if (spec.flags and 128 != 0) spec.payload.split('\u0000') else emptyList()
+        val labels = payload.split('\u0000')
         val title = labels.getOrNull(1).orEmpty().ifEmpty {
             context.applicationInfo.loadLabel(context.packageManager).toString()
         }
@@ -83,7 +94,7 @@ internal open class StoryHost {
         val state = if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
         media.setPlaybackState(PlaybackState.Builder()
             .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE)
-            .setState(state, player.currentPosition.toLong(), if (playing) spec.rate else 0f).build())
+            .setState(state, player.currentPosition.toLong(), if (playing) rate else 0f).build())
         if (!playing) {
             abandon?.invoke()
             abandon = null
@@ -111,6 +122,7 @@ class PlaybackService : Service() {
     private var controller: MediaController? = null
     private var observer: MediaController.Callback? = null
     private var wasPlaying = true
+    private var shown: Any? = null
     private val expire = Runnable { controller?.transportControls?.stop() }
 
     override fun onBind(intent: Intent?) = null
@@ -150,16 +162,22 @@ class PlaybackService : Service() {
     private fun show(current: MediaController, starting: Boolean = false) {
         if (current !== controller) return
         val playing = current.playbackState?.state == PlaybackState.STATE_PLAYING
+        val metadata = current.metadata
+        val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
+        val artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+        // Android drops notifications that follow each other closely, as a volume slider would send them.
+        val next = Triple(title, artist, playing)
+        if (!starting && next == shown) return
+        shown = next
         val action = if (playing) "pause" else "play"
         val icon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
         val press = PendingIntent.getService(this, 0, Intent(this, PlaybackService::class.java)
             .setAction(action).putExtra("session", current.sessionToken),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val metadata = current.metadata
         val notification = Notification.Builder(this, "playback")
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle(metadata?.getString(MediaMetadata.METADATA_KEY_TITLE))
-            .setContentText(metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST))
+            .setContentTitle(title)
+            .setContentText(artist)
             .setStyle(Notification.MediaStyle().setMediaSession(current.sessionToken).setShowActionsInCompactView(0))
             .setOnlyAlertOnce(true)
             .addAction(Notification.Action.Builder(icon, action.replaceFirstChar { it.uppercase() }, press).build())

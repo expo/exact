@@ -1,0 +1,217 @@
+package exact.android
+
+import android.media.AudioManager
+import android.media.MediaPlayer
+import exact.android.VideoPlaybackTest.Clip
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/** Leaves the screen with sounds that share the system controls with each other and with a video. */
+internal object AudioPlaybackTest {
+    private const val PAUSED = 1
+    private const val MUTED = 1 shl 2
+    private const val COVERED = 1 shl 6
+    private const val SONG = "https://example.org/song.mp3"
+
+    private class Row(val node: Int, val flags: Int = 0, val volume: Float = 1f, val payload: String = SONG)
+
+    private class Room(clip: Clip? = null) : AudioActivity() {
+        val manager = clip?.manager ?: AudioManager()
+        val service = PlaybackService()
+
+        init {
+            services[AudioManager::class.java] = manager
+            bindAudio(clip?.host?.stories) { it }
+            onStart()
+        }
+
+        fun send(vararg rows: Row) {
+            val buf = ByteBuffer.allocate(1024).order(ByteOrder.LITTLE_ENDIAN)
+            buf.putInt(0x45584155).putInt(rows.sumOf { 24 + it.payload.length })
+            for (row in rows) {
+                buf.putInt(row.node).putInt(1).putInt(row.flags).putFloat(row.volume).putFloat(1f)
+                buf.putInt(row.payload.length).put(row.payload.toByteArray())
+            }
+            buf.flip()
+            applyAudio(buf)
+        }
+
+        /** Sends the rows and prepares the player of the last one. */
+        fun open(vararg rows: Row): MediaPlayer {
+            send(*rows)
+            return MediaPlayer.latest.also(MediaPlayer::prepare)
+        }
+
+        fun connect() = check(service.onStartCommand(serviceIntent, 0, 1) >= 0)
+
+        fun press(label: String) {
+            val action = service.notification.action
+            check(action.label == label) { "expected $label, got ${action.label}" }
+            service.onStartCommand(action.press.intent, 0, 2)
+        }
+    }
+
+    /** Whether the player started or paused since the last look. */
+    private fun MediaPlayer.told(expected: String, label: String) {
+        val calls = take().split(' ').filter { it == "start" || it == "pause" }.joinToString(" ")
+        check(calls == expected) { "$label: expected <$expected>, got <$calls>" }
+    }
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        offScreen()
+        playAfterTheAppPaused()
+        silentOrCovered()
+        twoSounds()
+        besideAVideo()
+        withoutFocus()
+        println("AudioPlaybackTest passed")
+    }
+
+    private fun offScreen() {
+        val room = Room()
+        val song = room.open(Row(1, payload = "$SONG\u0000Chapter one\u0000Reader\u0000Stories"))
+        song.told("start", "Play")
+        room.connect()
+        check(room.service.notification.title == "Chapter one")
+        room.onStop()
+        song.told("", "Home paused the sound")
+        room.press("Pause")
+        song.told("pause", "notification Pause")
+        check(room.manager.focus == null)
+        room.press("Play")
+        song.told("start", "notification Play")
+        val updates = room.service.updates
+        for (step in 1..5) room.send(Row(1, volume = step / 10f, payload = "$SONG\u0000Chapter two\u0000Reader\u0000"))
+        check(MediaPlayer.latest === song) { "a new title opened the sound again" }
+        check(room.service.notification.title == "Chapter two")
+        check(room.service.updates == updates + 1) { "a new volume sent another notification" }
+        room.onStart()
+        song.told("", "return")
+
+        room.onStop()
+        val next = room.open(Row(1, payload = "https://example.org/next.mp3"))
+        check(song.released && room.service.stopped && room.manager.focus == null)
+        next.told("", "a new source waits for the screen")
+        room.onStart()
+        next.told("start", "return with a new source")
+        room.onDestroy()
+        check(next.released && room.manager.focus == null)
+    }
+
+    private fun playAfterTheAppPaused() {
+        val room = Room()
+        val song = room.open(Row(1))
+        room.connect()
+        room.send(Row(1, PAUSED))
+        song.told("start pause", "paused=true")
+        room.press("Play")
+        song.told("start", "system Play after paused=true")
+        room.send(Row(1, PAUSED, volume = 0.5f))
+        song.told("", "the same paused=true must not stop a system Play")
+        room.send(Row(1))
+        room.send(Row(1, PAUSED))
+        song.told("pause", "a new paused=true")
+        room.press("Play")
+        room.press("Pause")
+        room.send(Row(1))
+        song.told("start pause start", "paused=false after a system Pause")
+        room.onDestroy()
+    }
+
+    private fun silentOrCovered() {
+        for (row in listOf(Row(1, MUTED), Row(1, volume = 0f), Row(1, COVERED))) {
+            val room = Room()
+            val song = room.open(Row(1))
+            room.send(row)
+            check(room.manager.focus == null) { "flags ${row.flags} volume ${row.volume} kept the controls" }
+            room.onStop()
+            song.told("start pause", "flags ${row.flags} volume ${row.volume}")
+            room.onStart()
+            room.send(Row(1))
+            song.told("start", "heard again")
+            check(room.manager.focus != null)
+            room.onDestroy()
+        }
+    }
+
+    private fun twoSounds() {
+        val room = Room()
+        val music = room.open(Row(1, payload = "$SONG\u0000Music\u0000\u0000"))
+        room.connect()
+        val ping = room.open(Row(1, payload = "$SONG\u0000Music\u0000\u0000"), Row(2))
+        ping.told("start", "a second sound")
+        music.told("start", "a second sound stopped the first")
+        room.press("Pause")
+        for (sound in listOf(music, ping)) sound.told("pause", "system Pause")
+        room.press("Play")
+        for (sound in listOf(music, ping)) sound.told("start", "system Play")
+        ping.complete()
+        room.onStop()
+        music.told("", "Home paused the music after a short sound")
+        room.onDestroy()
+
+        // The controls pass to the sound that plays on.
+        val other = Room()
+        val first = other.open(Row(1))
+        val second = other.open(Row(1), Row(2, payload = "$SONG\u0000Second\u0000\u0000"))
+        first.complete()
+        other.connect()
+        check(other.service.notification.title == "Second")
+        other.onStop()
+        second.told("start", "Home paused the sound that took the controls")
+        other.onDestroy()
+    }
+
+    private fun besideAVideo() {
+        val clip = Clip { row(64) }
+        val room = Room(clip)
+        val song = room.open(Row(1))
+        clip.player.prepare()
+        check(clip.host.owns(clip.player)) { "a video that starts takes the controls" }
+        song.told("start", "the video stopped the sound")
+        clip.player.take()
+        val ping = room.open(Row(1), Row(2))
+        ping.told("start", "a sound beside the video")
+        check(clip.host.owns(clip.player)) { "a sound took the controls of a video that plays" }
+        clip.host.onPause()
+        room.onStop()
+        clip.told("", "Home paused the video")
+        for (sound in listOf(song, ping)) sound.told("pause", "Home")
+        room.onStart()
+        clip.host.onResume()
+        for (sound in listOf(song, ping)) sound.told("start", "return")
+        clip.manager.focus!!.change(-1)
+        clip.told("pause", "focus loss")
+        for (sound in listOf(song, ping)) sound.told("pause", "focus loss of the video")
+        check(clip.manager.focus == null) { "a sound took the focus back from another app" }
+
+        // A video that the app pauses leaves its controls to a sound that is heard.
+        clip.row(65)
+        clip.row(64)
+        room.send(Row(1, PAUSED))
+        room.send(Row(1))
+        clip.row(65)
+        clip.told("start pause", "the video plays and pauses again")
+        room.onStop()
+        song.told("start", "Home paused the sound beside a paused video")
+        check(!clip.host.owns(clip.player) && clip.manager.focus != null)
+        room.onDestroy()
+        clip.host.onDestroy()
+    }
+
+    private fun withoutFocus() {
+        val room = Room()
+        room.manager.granted = false
+        val song = room.open(Row(1))
+        song.told("", "a refused focus")
+        room.manager.granted = true
+        room.onStop()
+        room.onStart()
+        song.told("", "return after a refused focus")
+        room.send(Row(1, PAUSED))
+        room.send(Row(1))
+        song.told("start", "Play after a refused focus")
+        room.onDestroy()
+    }
+}

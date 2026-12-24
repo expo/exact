@@ -814,7 +814,7 @@ fn check_report(
             let session = map
                 .admitted_manifest()
                 .and_then(|(manifest, _)| manifest.json["audio_session"].as_str());
-            if let Err(message) = exact_core_link::android_background_video(&plan, session) {
+            if let Err(message) = exact_core_link::android_background_playback(&plan, session) {
                 refuse(
                     message.into(),
                     Some("prop.audiovisualBackgroundPlaybackPolicy".into()),

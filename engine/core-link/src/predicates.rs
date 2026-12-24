@@ -590,19 +590,25 @@ pub fn may_continue_video(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
         })
 }
 
-pub fn android_background_video(plan: &Plan, session: Option<&str>) -> Result<bool, &'static str> {
-    let background = video_nodes(plan).any(|node| may_continue_video(plan, &node));
-    if background && session != Some("playback") {
+/// Whether Android links the playback service. The `playback` session covers every `audio`, and a
+/// video asks for it with its own policy.
+pub fn android_background_playback(
+    plan: &Plan,
+    session: Option<&str>,
+) -> Result<bool, &'static str> {
+    let video = video_nodes(plan).any(|node| may_continue_video(plan, &node));
+    let playback = session == Some("playback");
+    if video && !playback {
         return Err("For audiovisualBackgroundPlaybackPolicy to continue on Android, set audio_session to playback in app.json or use pauses.");
     }
-    Ok(background)
+    Ok(playback && (video || exact_core_plan::native_tables::uses_audio(plan)))
 }
 
-pub fn app_background_video(plan: &Plan, path: &std::path::Path) -> Result<bool, String> {
-    if !plan_uses_video(plan) {
+pub fn app_background_playback(plan: &Plan, path: &std::path::Path) -> Result<bool, String> {
+    if !plan_uses_video(plan) && !exact_core_plan::native_tables::uses_audio(plan) {
         return Ok(false);
     }
-    android_background_video(
+    android_background_playback(
         plan,
         crate::native::app_manifest(path)?["audio_session"].as_str(),
     )

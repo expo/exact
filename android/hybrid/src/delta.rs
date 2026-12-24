@@ -1247,6 +1247,8 @@ impl Session {
             &node_entries,
             &mut self.live_videos,
         );
+        #[cfg(all(exact_native, exact_audio))]
+        self.encode_audio_tail(&mut buf, whole);
         #[cfg(exact_vectors)]
         crate::vectors::encode_vector_tail(
             &mut buf,

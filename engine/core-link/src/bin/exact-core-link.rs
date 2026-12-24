@@ -6,7 +6,8 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
         eprintln!(
-            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] [--app-module-development] | --font-stacks <app.plan> <out.json> | <query>... <app.plan>\nqueries: --has-images --has-image-sizes --has-image-events --has-pan --has-tier2 --has-clock --has-wall-clock --has-catalogs --has-wakelock --has-root-settings --has-app-sources --has-video --has-video-controls --has-transforms --has-gradients --has-backdrop-blur --has-status-bar-style --has-box-shadows --has-hit-slop --has-scene-overflow --has-rounded-clips --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement --has-press-detail --has-clipboard-writer=<app.json> --has-hrefs --has-link-role --has-vectors --has-fonts --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-caret-color --has-accent-color --has-colour-roles --has-progress --has-dialogs --has-popovers --has-invokers --has-date-picker --has-select --has-sizing-titles --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-field-sizing --has-page --has-bundle-version --has-reduced-motion --has-haptic-commands --has-composition-end --has-set-scheme --has-video-policy --has-background-video=<app.json>"
+            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] [--app-module-development] | --font-stacks <app.plan> <out.json> | <query>... <app.plan>\nqueries: --has-images --has-image-sizes --has-image-events --has-pan --has-tier2 --has-clock --has-wall-clock --has-catalogs --has-wakelock --has-root-settings --has-app-sources --has-video --has-video-controls --has-audio --has-transforms --has-gradients --has-backdrop-blur --has-status-bar-style --has-box-shadows --has-hit-slop --has-scene-overflow --has-rounded-clips --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement --has-press-detail --has-clipboard-writer=<app.json> --has-hrefs --has-link-role --has-vectors --has-fonts --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-caret-color --has-accent-color --has-colour-roles --has-progress --has-dialogs --has-popovers --has-invokers --has-date-picker --has-select --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-field-sizing --has-page --has-bundle-version --has-reduced-motion --has-haptic-commands --has-share --has-composition-end --has-set-scheme --has-sizing-titles --has-video-policy --has-background-playback=<app.json>"
+ --has-set-scheme"
         );
         process::exit(2);
     }
@@ -23,6 +24,7 @@ fn main() {
                 "--has-images" => exact_core_link::plan_uses_images(&plan),
                 "--has-set-scheme" => exact_core_link::plan_uses_set_scheme(&plan),
                 "--has-haptic-commands" => exact_core_plan::haptic_commands_required(&plan),
+                "--has-share" => exact_core_plan::share_required(&plan),
                 "--has-wakelock" => exact_core_plan::wakelock_required(&plan),
                 "--has-root-settings" => plan.root_settings_required(),
                 "--has-clock" => !exact_core_plan::never_wakes(&plan),
@@ -33,10 +35,11 @@ fn main() {
                 "--has-video-policy" => bindings
                     .iter()
                     .any(|b| b.is_prop(PropId::AudiovisualBackgroundPlaybackPolicy)),
-                flag if flag.starts_with("--has-background-video=") => {
+                flag if flag.starts_with("--has-background-playback=") => {
                     let path = std::path::Path::new(flag.split_once('=').unwrap().1);
-                    exact_core_link::app_background_video(&plan, path).unwrap_or_else(|e| fail(e))
+                    exact_core_link::app_background_playback(&plan, path).unwrap_or_else(|e| fail(e))
                 }
+                "--has-audio" => native_tables::uses_audio(&plan),
                 "--has-transforms" => exact_core_link::plan_uses_android_transforms(&plan),
                 "--has-gradients" => exact_core_link::plan_uses_gradient(&plan),
                 "--has-backdrop-blur" => exact_core_link::plan_uses_progressive_blur(&plan),

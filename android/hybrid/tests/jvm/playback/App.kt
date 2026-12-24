@@ -10,6 +10,7 @@ abstract class Service : Context() {
     init { services[NotificationManager::class.java] = manager }
     var stopped = false
     val notification get() = manager.notification
+    val updates get() = manager.updates
     var promotions = 0
     fun startForeground(id: Int, value: Notification) {
         promotions++
@@ -25,7 +26,11 @@ class NotificationChannel(id: String, label: String, importance: Int)
 class NotificationManager {
     companion object { const val IMPORTANCE_LOW = 2 }
     lateinit var notification: Notification
-    fun notify(id: Int, value: Notification) { notification = value }
+    var updates = 0
+    fun notify(id: Int, value: Notification) {
+        updates++
+        notification = value
+    }
     fun createNotificationChannel(value: NotificationChannel) {}
 }
 

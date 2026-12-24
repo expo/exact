@@ -22,7 +22,7 @@ internal object VideoPlaybackTest {
     private const val PLAYING = 0
     private const val CONTROLS = 1 shl 5
 
-    private class Clip(beforeShown: Clip.() -> Unit = { row(PAUSED) }) {
+    class Clip(beforeShown: Clip.() -> Unit = { row(PAUSED) }) {
         val scene = SceneState()
         val context = Context().apply { resources.displayMetrics.density = 1f }
         val manager = AudioManager().also { context.services[AudioManager::class.java] = it }
@@ -192,13 +192,12 @@ internal object VideoPlaybackTest {
         val requests = mutableListOf<Boolean>()
         check(clip.host.claim(clip.context, next, requests::add))
         check(first.take().endsWith("start pause"))
-        val spec = ExactVideoHost.VideoSpec(64, 0, "next")
-        clip.host.publish(clip.context, next, spec, true)
+        clip.host.publish(clip.context, next, "next", 1f, true)
         service.onStartCommand(clip.context.serviceIntent, 0, 2)
         oldFocus.change(-1)
         service.onStartCommand(stale, 0, 3)
         check(requests.isEmpty() && clip.host.owns(next))
-        clip.host.publish(clip.context, next, spec, false)
+        clip.host.publish(clip.context, next, "next", 1f, false)
         val expiry = Handler.delayed.single()
         check(expiry.value == 300_000L)
         expiry.key.run()

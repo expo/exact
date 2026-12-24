@@ -1,0 +1,19 @@
+package exact.android
+
+import android.content.Context
+import android.media.MediaPlayer
+
+internal const val BACKGROUND_PLAYBACK = false
+
+internal open class StoryHost {
+    fun owns(player: MediaPlayer?) = false
+    val playing get() = false
+    var focusLost: (() -> Unit)?
+        get() = null
+        set(_) {}
+    fun claim(
+        context: Context, player: MediaPlayer, transport: (Boolean) -> Unit, pauses: Boolean = true,
+    ) = false
+    fun publish(context: Context, player: MediaPlayer, payload: String, rate: Float, playing: Boolean) {}
+    fun releaseStory(player: MediaPlayer?) {}
+}

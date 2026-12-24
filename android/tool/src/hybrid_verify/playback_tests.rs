@@ -13,6 +13,16 @@ const SERVICE: &str = r#"          E: service (line=6)
 "#;
 
 fn verify(playback: bool, permissions: &str, service: &str) -> Result<()> {
+    let policy = if playback {
+        "continuesIfPossible"
+    } else {
+        "pauses"
+    };
+    let video = format!(r#"video "assets/clip.mp4" audiovisualBackgroundPlaybackPolicy="{policy}""#);
+    verify_media(&video, playback, permissions, service)
+}
+
+fn verify_media(media: &str, playback: bool, permissions: &str, service: &str) -> Result<()> {
     let opts = HybridVerifyOptions {
         unstripped_android: Some("android.so".into()),
         ..Default::default()
@@ -28,17 +38,7 @@ fn verify(playback: bool, permissions: &str, service: &str) -> Result<()> {
     let app = tools.tree.find("      E: application").unwrap();
     tools.tree.insert_str(app, permissions);
     tools.tree.push_str(service);
-    let policy = if playback {
-        "continuesIfPossible"
-    } else {
-        "pauses"
-    };
-    let plan = compile_android_plan_bytes(&format!(
-        r#"component App:
-  view:
-    video "assets/clip.mp4" audiovisualBackgroundPlaybackPolicy="{policy}"
-"#
-    ));
+    let plan = compile_android_plan_bytes(&format!("component App:\n  view:\n    {media}\n"));
     let class = if playback {
         "PlaybackService"
     } else {
@@ -62,7 +62,7 @@ fn verify(playback: bool, permissions: &str, service: &str) -> Result<()> {
 }
 
 #[test]
-fn only_the_private_playback_service_belongs_to_the_video_host() {
+fn only_the_private_playback_service_belongs_to_the_host() {
     verify(true, PERMISSIONS, SERVICE).unwrap();
     for (old, new) in [
         ("false", "true"),
@@ -79,6 +79,13 @@ fn only_the_private_playback_service_belongs_to_the_video_host() {
 }
 
 #[test]
+fn an_audio_with_the_playback_session_needs_the_service() {
+    let audio = r#"audio "assets/chapter.mp3""#;
+    verify_media(audio, true, PERMISSIONS, SERVICE).unwrap();
+    assert!(verify_media(audio, false, "", "").is_err());
+}
+
+#[test]
 fn foreground_video_has_no_service_permissions() {
     verify(false, "", "").unwrap();
     for permission in PERMISSIONS.split_inclusive("\"\n") {
@@ -87,7 +94,7 @@ fn foreground_video_has_no_service_permissions() {
 }
 
 #[test]
-fn background_video_requires_each_permission_once() {
+fn background_playback_requires_each_permission_once() {
     assert!(verify(
         true,
         &PERMISSIONS.replace("_MEDIA_PLAYBACK", "_OTHER"),

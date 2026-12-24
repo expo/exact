@@ -475,7 +475,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
         }
     }
     let playback =
-        exact_core_link::android_background_video(plan, config["audio_session"].as_str())?;
+        exact_core_link::android_background_playback(plan, config["audio_session"].as_str())?;
     let (mut contributions, package) = libraries.publish(dir, permissions, playback)?;
     if has_views && views.is_empty() {
         return Err("A native view tag alone has no Android implementation. Import the view from local/<slug> and add its provider under modules/<slug>/android/".into());
@@ -527,7 +527,8 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
         let schemes = grants.iter().chain(routes.keys()).collect::<BTreeSet<_>>();
         let names = kotlin_literals(schemes)?;
         let grants = format!(
-            "package exact.android\n\ninternal val openUrlGrants: Set<String> = setOf({names})\n"
+            "package exact.android\n\ninternal const val OPENS_URLS = {}\ninternal val openUrlGrants: Set<String> = setOf({names})\n",
+            exact_core_plan::open_url_required(plan)
         );
         fs::create_dir(dir.join("url")).map_err(|e| e.to_string())?;
         write(dir, "url/OpenUrlGrants.kt", &grants)?;

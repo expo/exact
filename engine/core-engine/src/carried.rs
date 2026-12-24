@@ -184,11 +184,7 @@ pub(super) fn publish_media(
     #[cfg(exact_now_playing)]
     let (src, flags) = {
         let mut src = src;
-        let extra = if audio && cfg!(exact_android_canvas) {
-            0
-        } else {
-            append_metadata(&mut src, set.as_ref())?
-        };
+        let extra = append_metadata(&mut src, set.as_ref())?;
         (src, flags | extra)
     };
     let media = exact_scene::VideoMedia::new(node, flags, fit, volume, rate, position);
