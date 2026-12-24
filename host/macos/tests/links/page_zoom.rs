@@ -66,8 +66,8 @@ fn page_zoom_preserves_the_scroll_anchor_native_geometry_and_window_insets() {
         .0;
     let applier = include_str!("../../swift/Applier.swift");
     let placed = include_str!("../../swift/Placement.swift");
-    let grid = &placed[placed.find("struct PixelGrid").unwrap()
-        ..placed.find("extension SessionView {").unwrap()];
+    let grid = &placed
+        [placed.find("struct PixelGrid").unwrap()..placed.find("extension SessionView {").unwrap()];
     let (document_grid, _) = include_str!("../../swift/DocumentMotion.swift")
         .split_once("@MainActor struct MacDocumentMotion")
         .unwrap();
