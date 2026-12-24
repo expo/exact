@@ -25,10 +25,9 @@ On **iOS, Android, macOS and Linux**, Contract can call
   from [`@exact/notifications`](#exactnotifications).
 - Standalone macOS apps without collections can also call `scheduleLocal`.
 
-Standalone macOS apps can display a [map](#exactmaps) with MapKit, and
-standalone macOS apps without collections can
-[translate text](#exacttranslation) on the device. Standalone iOS apps
-without collections, Canvas drawers or `worlds` can do both.
+Standalone macOS apps without collections can display a [map](#exactmaps)
+with MapKit and [translate text](#exacttranslation) on the device. On iOS,
+the app must also omit Canvas drawers and `worlds`.
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
 an [app-owned module](AUTHORING.md) for each target.
@@ -325,17 +324,14 @@ All five targets refuse the listener operations.
 Add `"packages": ["@exact/maps"]` to `app.json`. On iOS and macOS,
 `map` displays a MapKit view. It needs no API key or location permission.
 On a Mac with Xcode, run `exact dev ios` to try the map in the iOS
-simulator. Exact links the app again on every save. The command refuses an
-app that has an HTTP data source, an `app.ts`, `share_target`,
-`dataActor`, `frame_health` in `"core"` mode, `host.ios.associatedDomains`
-or audio in `host.ios.backgroundModes`.
-
-For a standalone simulator app, use `exact build ios --sdk simulator`. If
-the app has an HTTP data source or an `app.ts`,
-[build it from a clone](https://exact.expo.dev/docs/platforms/ios#build-a-standalone-simulator-app)
-with `exact-apple-tool` instead. Check the
-[simulator build plan](AUTHORING.md#build-for-a-phone) if a feature
-prevents linking.
+simulator. Exact links the app again on every save. The command stops if
+the app uses a feature that this preview cannot link, such as an HTTP data
+source, `app.ts`, `share_target`, `dataActor`, `frame_health` in `"core"`
+mode, an associated domain or background audio. For these, build a
+[standalone Simulator app](https://exact.expo.dev/docs/platforms/ios#build-a-standalone-simulator-app)
+from a clone of Exact. The
+[simulator build plan](AUTHORING.md#build-for-a-phone) lists other features
+that prevent linking.
 
 Other targets refuse any import from `@exact/maps`, including a type alone.
 To draw routes and areas under tappable markers on the web,
