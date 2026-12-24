@@ -34,6 +34,15 @@ impl StyleTarget {
     }
 }
 
+impl MountedRegion {
+    pub(super) fn reads_any(&self, changed: &BTreeSet<usize>) -> bool {
+        match &self.rows {
+            Some((k, rows)) => (k.fns.reads_any)(rows.as_ref(), changed),
+            None => self.reads.reads_any(changed),
+        }
+    }
+}
+
 impl State {
     fn eval_binding<const DATA: bool>(
         &self,
@@ -584,7 +593,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     if SELECT & crate::WINDOWS != 0 && !reconciled {
                         reconciled = true;
                         staging
-                            .reconcile_selection::<DATA, SELECT>(turn)
+                            .reconcile_selection::<DATA, SELECT>(turn, &locals, &publish_row)
                             .map_err(|e| region_fault(&self.plan, e, &mut refuse))?;
                         if !staging.affected.is_empty() {
                             continue;
@@ -634,10 +643,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 } else {
                     None
                 };
-                let reads_changed = match &region.rows {
-                    Some((k, rows)) => (k.fns.reads_any)(rows.as_ref(), &changed),
-                    None => region.reads.reads_any(&changed),
-                };
+                let reads_changed = region.reads_any(&changed);
                 let inputs_changed =
                     reads_changed || windows.is_some_and(|w| w.reads_changed(&changed));
                 if !inputs_changed && !locals.is_empty() && region.live.unread(&locals) {

@@ -143,7 +143,18 @@ pub fn check_plan_target(
     map: Option<&SourceMap>,
     input: &Path,
 ) -> Result<(), Vec<CompileError>> {
+    if map.is_none() && target != "macos" && exact_core_plan::lists::uses_selection(plan) {
+        return Err(vec![list_selection_refusal(target, Span::default())]);
+    }
     check_target(plan, target, map.map(|m| m.parts().1), input)
+}
+
+pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
+    contract_lower::LowerError {
+        id: "lower-attr-tag",
+        message: format!("List `bind` is unavailable on `{target}`. Remove `bind`, keep selected IDs in app state and use a button to toggle each row."),
+        span,
+    }.into()
 }
 
 pub(crate) fn can_read_split(target: &str) -> bool {

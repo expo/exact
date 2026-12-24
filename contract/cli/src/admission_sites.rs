@@ -56,15 +56,10 @@ impl SourceMap {
             ));
         }
         if let Some(span) = sites.list_selection.filter(|_| target != "macos") {
-            errors.push(refusal(
-                "lower-attr-tag", span,
-                format!("List `bind` is unavailable on `{target}`. Remove `bind`, keep selected IDs in app state and use a button to toggle each row."),
-            ));
+            errors.push(crate::module_targets::list_selection_refusal(target, span));
         }
         if target == "web" {
-            return errors
-                .pop()
-                .map_or(Ok(()), |error| Err(vec![self.sources.resolve(error)]));
+            return self.resolve_refusals(errors);
         }
         if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
             let message = format!(
@@ -124,6 +119,10 @@ impl SourceMap {
                 format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."),
             ));
         }
+        self.resolve_refusals(errors)
+    }
+
+    fn resolve_refusals(&self, errors: Vec<CompileError>) -> Result<(), Vec<CompileError>> {
         if errors.is_empty() {
             Ok(())
         } else {

@@ -406,14 +406,8 @@ fn selection_keeps_only_current_keys_even_when_neither_row_is_mounted() {
       for card in cards key=card:
         button card press=open(card) testId=card height=20
 "#;
-    let mut s = crate::boot(&plan(source), 1, Constraints::new(120 * 64, 100 * 64)).unwrap();
+    let mut s = selection_session(source);
     let list = s.target("cards").unwrap();
-    let click = |s: &mut Session, key, flags| {
-        s.dispatch_press_at(s.target(key).unwrap(), None, &|| {
-            mouse_record(flags, 0., 0., 1.)
-        })
-        .unwrap();
-    };
     let check = |s: &Session, keys| assert_eq!(s.derive(DerivesId(0)), Some(&Value::str(keys)));
     let selected = |s: &Session, key| {
         let row = s.reader().get(s.target(key).unwrap()).unwrap();
@@ -421,15 +415,15 @@ fn selection_keeps_only_current_keys_even_when_neither_row_is_mounted() {
             .flag(crate::vocab::PropId::AccessibilitySelected as u16)
             == Some(true)
     };
-    click(&mut s, "A", 0);
+    select_row(&mut s, "A", 0);
     check(&s, "off");
     assert!(!selected(&s, "A"));
     s.action(ActionsId(0), &[]).unwrap();
     check(&s, "");
-    click(&mut s, "C", 0);
-    click(&mut s, "A", 1);
+    select_row(&mut s, "C", 0);
+    select_row(&mut s, "A", 1);
     check(&s, "A,item-1,C");
-    click(&mut s, "item-1", 8);
+    select_row(&mut s, "item-1", 8);
     check(&s, "A,C");
     assert!(selected(&s, "A") && selected(&s, "C") && !selected(&s, "item-1"));
     assert_eq!(s.slot(SlotsId(2)), Some(&Value::str("A")));
@@ -446,11 +440,11 @@ fn selection_keeps_only_current_keys_even_when_neither_row_is_mounted() {
     settle(&mut s, list, 0.);
     check(&s, "A");
     assert!(selected(&s, "A") && !selected(&s, "new"));
-    click(&mut s, "A", 8);
+    select_row(&mut s, "A", 8);
     check(&s, "");
     assert!(!selected(&s, "A"));
     s.action(ActionsId(1), &[]).unwrap();
-    click(&mut s, "new", 0);
+    select_row(&mut s, "new", 0);
     assert_eq!(s.slot(SlotsId(2)), Some(&Value::str("new")));
     check(&s, "off");
 }
@@ -497,4 +491,129 @@ fn selection_normalizes_initial_keys_and_leaves_unbound_presses_alone() {
             assert_eq!(s.slot(SlotsId(1)), Some(&Value::Number(1.)));
         }
     }
+}
+
+fn selection_session(source: &str) -> Session {
+    crate::boot(&plan(source), 1, Constraints::new(120 * 64, 160 * 64)).unwrap()
+}
+
+fn select_row(s: &mut Session, key: &str, flags: u8) {
+    s.dispatch_press_at(s.target(key).unwrap(), None, &|| {
+        mouse_record(flags, 0., 0., 1.)
+    })
+    .unwrap();
+}
+
+#[test]
+fn selection_when_a_list_appears() {
+    let mut s = selection_session(
+        r#"component App:
+  state selected: number[] = [2, 7, 0, 0]
+  state show = false
+  action reveal:
+    show = true
+  view:
+    column:
+      if show:
+        list virtualized=true bind=selected height=120:
+          for i in [0, 1, 2] key=i:
+            button "Open" testId=`row-${i}` height=40
+"#,
+    );
+    s.action(ActionsId(0), &[]).unwrap();
+    assert_eq!(
+        s.slot(SlotsId(0)),
+        Some(&Value::list(vec![Value::Number(0.), Value::Number(2.)]))
+    );
+    let row = s.reader().get(s.target("row-2").unwrap()).unwrap();
+    assert_eq!(
+        row.properties
+            .flag(crate::vocab::PropId::AccessibilitySelected as u16),
+        Some(true)
+    );
+}
+
+#[test]
+fn selection_follows_the_new_match_payload_with_or_without_a_root_read() {
+    let source = r#"component App:
+  state selected: number[] = [0, 2]
+  state data: number[]? = some([0, 1, 2])
+  state last = 4
+  action update:
+    data = some([1, 0])
+    last = 5
+  action replaceTail:
+    last = 6
+  view:
+    column:
+      match data:
+        case some(items):
+          list virtualized=true bind=selected height=120:
+            for i in items key=i:
+              button "Open" testId=`row-${i}` height=40
+        case none:
+          text "Empty"
+"#;
+
+    for items in ["items", "items.concat([last])"] {
+        let mut s = selection_session(&source.replace("in items key", &format!("in {items} key")));
+        s.action(ActionsId(0), &[]).unwrap();
+        assert_eq!(
+            s.slot(SlotsId(0)),
+            Some(&Value::list(vec![Value::Number(0.)]))
+        );
+        assert!(s.target("row-2").is_none());
+        if items != "items" {
+            s.action(ActionsId(1), &[]).unwrap();
+            assert!(s.target("row-6").is_some());
+        }
+    }
+}
+
+const LETTERS: &str = r#"component App:
+  state selected: string[2] = []
+  state cards = ["A", "B", "C", "D"]
+  action remove:
+    cards = ["A", "B", "D"]
+  action undo:
+    cards = ["A", "B", "C", "D"]
+  view:
+    list virtualized=true bind=selected height=160:
+      for card in cards key=card:
+        button card testId=card height=40
+"#;
+
+#[test]
+fn selection_rejects_an_oversized_gesture_without_moving_the_anchor() {
+    for init in ["string[2] = []", "string[2]? = some([])"] {
+        let mut s = selection_session(&LETTERS.replace("string[2] = []", init));
+        select_row(&mut s, "A", 0);
+        let before = s.slot(SlotsId(0)).unwrap().clone();
+        select_row(&mut s, "D", 1);
+        assert_eq!(s.slot(SlotsId(0)), Some(&before));
+        select_row(&mut s, "B", 1);
+        let pair = Value::list(vec![Value::str("A"), Value::str("B")]);
+        let expected = if init.contains('?') {
+            Value::some(pair)
+        } else {
+            pair
+        };
+        assert_eq!(s.slot(SlotsId(0)), Some(&expected));
+        select_row(&mut s, "C", 8);
+        assert_eq!(s.slot(SlotsId(0)), Some(&expected));
+    }
+}
+
+#[test]
+fn selection_forgets_a_deleted_anchor() {
+    let mut s = selection_session(LETTERS);
+    select_row(&mut s, "A", 0);
+    select_row(&mut s, "C", 8);
+    s.action(ActionsId(0), &[]).unwrap();
+    s.action(ActionsId(1), &[]).unwrap();
+    select_row(&mut s, "D", 1);
+    assert_eq!(
+        s.slot(SlotsId(0)),
+        Some(&Value::list(vec![Value::str("D")]))
+    );
 }

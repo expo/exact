@@ -348,3 +348,61 @@ component App:
     let bad_ext = "component App:\n  resource items = fetchItems()\n  view:\n    text \"x\"\n";
     assert!(contract::compile(bad_ext).is_err());
 }
+
+const BOUND_LIST: &str = r#"component App:
+  state selected: number[] = []
+  view:
+    column:
+      list virtualized=true bind=selected height=120:
+        for i in [0, 1, 2] key=i:
+          button "Select" height=40
+"#;
+
+#[test]
+fn list_selection_host_support() {
+    let path = std::path::Path::new("app.contract");
+    let (plan, map) = contract::compile_path_source_mapped(path, BOUND_LIST).unwrap();
+    let saved = exact_plan::Plan::decode(&plan.encode()).unwrap();
+    for (plan, map) in [(&plan, Some(&map)), (&saved, None)] {
+        contract::check_plan_target(plan, "macos", map, path).unwrap();
+        for target in ["ios", "android", "linux", "windows", "web"] {
+            let Err(errors) = contract::check_plan_target(plan, target, map, path) else {
+                panic!("{target}, mapped = {}", map.is_some())
+            };
+            let [error] = errors.as_slice() else {
+                panic!("{errors:?}")
+            };
+            assert!(
+                error.message.contains("Remove `bind`") && error.message.contains(target),
+                "{error:?}"
+            );
+            if map.is_some() {
+                assert_eq!(error.span.line, 5);
+            }
+        }
+    }
+}
+
+#[test]
+fn list_selection_and_split_read_both_report_their_web_refusals() {
+    let source = format!(
+        r#"routes nav:
+  home "/" split Home empty=Leaf:
+    leaf "/item" Leaf
+{}component Home:
+  view:
+    text (splitCollapsed(nav, "home") ? "List" : "Shortcuts")
+component Leaf:
+  view:
+    text "Leaf"
+"#,
+        BOUND_LIST.replace("    column:", "    column:\n      outlet")
+    );
+    let path = std::path::Path::new("app.contract");
+    let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+    let errors = contract::check_plan_target(&plan, "web", Some(&map), path).unwrap_err();
+    assert_eq!(
+        errors.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+        ["route-split-target", "lower-attr-tag"]
+    );
+}

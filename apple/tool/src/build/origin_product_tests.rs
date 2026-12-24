@@ -1001,3 +1001,21 @@ fn archive_argument(args: &mut [String]) -> Result<&mut String> {
         .map_err(|_| "the link needs one origin archive")?;
     Ok(archive)
 }
+
+#[test]
+fn list_selection_requires_an_appkit_binding() {
+    for appkit_host in [false, true] {
+        for list_selection in [false, true] {
+            let flags = origin_product::target_flags(&CoreArchivePlan {
+                appkit_host,
+                list_selection,
+                catalogue: "rust-native".into(),
+                ..Default::default()
+            });
+            assert_eq!(
+                flags.contains(&"exact_list_selection"),
+                appkit_host && list_selection
+            );
+        }
+    }
+}
