@@ -211,7 +211,10 @@ impl Selected {
         self.config.button_hints = selection::control_hints(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.button_metrics = per_app && super::button_metrics::sized(plan);
-        self.config.audio = crate::admit::audio(plan, manifest, per_app)?;
+        self.config.audio = crate::admit::audio(plan, per_app)?;
+        if self.config.audio {
+            exact_module_schema::local::ios_calls_requested(manifest)?;
+        }
         let local = (!self.account_files && super::native_views::local::has_calls(plan))
             || super::native_views::local::has_views(plan);
         reject_if!(local && !standalone =>

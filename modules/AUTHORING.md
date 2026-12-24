@@ -1532,11 +1532,14 @@ in `apple.permissions`. Use the bare grant names in both files.
 Use the provider in the app and run `exact check ios`. Rebuild the binary.
 Exact adds `audio` and `voip` to
 [`UIBackgroundModes`](https://developer.apple.com/documentation/bundleresources/information-property-list/uibackgroundmodes).
-Leave both out of `host.ios.backgroundModes`. Microphone access alone adds neither.
+Leave both out of `host.ios.backgroundModes`. Both `exact check ios` and
+`exact build ios --plan` refuse a manual entry. Microphone access alone adds neither.
 
 Keep call handling in one provider. It owns microphone authorization, audio
-and call teardown. UIKit video and the `@exact/media` recorder also configure
-the audio session, so Exact refuses to link them alongside this provider.
+and call teardown. UIKit video, the `@exact/media` recorder and a separate
+provider that requires both `speech.recognize` and `media.microphone` can
+replace the call's audio session. Exact refuses to link them alongside the
+transport. This includes the installed `local/speech` provider.
 
 This grant adds no launch code. A stopped app still needs
 [PushKit registration at launch](https://developer.apple.com/documentation/pushkit/pkpushregistry)

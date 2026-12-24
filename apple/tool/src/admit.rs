@@ -243,22 +243,10 @@ pub(crate) fn fresh_entry(
         .map_err(|error| format!("/start_url {error}"))
 }
 
-pub(crate) fn audio(
-    plan: &Plan,
-    manifest: &serde_json::Value,
-    standalone: bool,
-) -> Result<bool, &'static str> {
+pub(crate) fn audio(plan: &Plan, standalone: bool) -> Result<bool, &'static str> {
     let_or_return!(Some((_, unlinked)) = exact_apple_stamp::classify::unlinked_audio(plan) =>
         Ok(false));
     reject_if!(!standalone => unlinked);
-    if manifest["host"]["ios"]["backgroundModes"]
-        .as_array()
-        .is_some_and(|modes| modes.iter().any(|mode| mode == "audio"))
-    {
-        return Err(
-            "Remove audio from host.ios.backgroundModes. UIKit audio plays only in the foreground.",
-        );
-    }
     if plan.nodes.iter().any(|n| {
         exact_core_plan::native_tables::is_audio(plan, &n)
             && !exact_core_plan::native_tables::foreground_audio(plan, &n)
@@ -368,7 +356,7 @@ pub fn check_ios_plan(
             ));
         }
     }
-    if let Err(message) = audio(plan, &manifest.json, standalone) {
+    if let Err(message) = audio(plan, standalone) {
         refusals.push(app_error(
             Some("node.Audio".into()),
             message.into(),

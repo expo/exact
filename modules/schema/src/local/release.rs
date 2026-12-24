@@ -243,6 +243,7 @@ pub(super) fn release_for(
         None
     };
     let mut transport = None;
+    let mut speech = None;
     for id in packages {
         if *id == MAPS_PROVIDER {
             let schema = maps::schema();
@@ -274,10 +275,13 @@ pub(super) fn release_for(
         }
         if target.is_apple() && !grants.is_empty() {
             let approvals = apple_access(&app, id, target, grants).map_err(|e| e.message)?;
-            if approvals.names.iter().any(|name| name == apple::CALLS) {
+            let requires = |grant| approvals.names.iter().any(|name| name == grant);
+            if requires(apple::CALLS) {
                 if let Some(first) = transport.replace(id) {
                     return Err(format!("Both {first} and {id} require device.calls. Keep call handling in one iOS provider."));
                 }
+            } else if requires("speech.recognize") && requires("media.microphone") {
+                speech = Some(id);
             }
             for scheme in &approvals.schemes {
                 protocol_routes.remove(scheme);
@@ -291,6 +295,9 @@ pub(super) fn release_for(
         implementations.insert(pkg.clone(), crate::digest::sha256_hex(&projection));
         slices.push((pkg, "core".to_string()));
         schemas.push(unit.schema);
+    }
+    if let (Some(calls), Some(capture)) = (transport, speech) {
+        return Err(format!("{capture} uses speech.recognize with the microphone and can replace the audio session for {calls}. Remove {capture} or the provider requiring device.calls."));
     }
     let swift_pins = if uses_swift_sdk && app.join("modules/Package.resolved").exists() {
         swift_pins(&app)?

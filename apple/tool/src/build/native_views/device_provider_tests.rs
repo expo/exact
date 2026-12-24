@@ -189,6 +189,7 @@ precondition(!again)
 
 #[test]
 fn seeded_ios_call_modes_follow_the_selected_transport() {
+    use exact_apple_stamp::classify::{classify, ClassifyRequest, Target};
     use exact_apple_stamp::plist::{render_info_plist, PlistOptions};
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
@@ -211,6 +212,16 @@ component App:
       button "Call" press=connect
 "#;
     let entry = app.join("app.contract");
+    let classify_app = || {
+        classify(&ClassifyRequest {
+            app_dir: app,
+            overrides: Default::default(),
+            sdk: exact_apple_stamp::SdkTarget::Simulator,
+            host_target: Target::MacArm64,
+            host_env: Default::default(),
+            development_host: None,
+        })
+    };
     fs::write(&entry, contract).unwrap();
     for calls in [false, true] {
         let extra = if calls {
@@ -227,6 +238,7 @@ component App:
         fs::write(app.join("app.json"), doc.to_string()).unwrap();
         let plan = contract::compile_path(&entry).unwrap();
         crate::admit_ios_plan(&plan, app, false).unwrap();
+        classify_app().unwrap();
         let pkg = ios(&plan, app).unwrap();
         let mut opts = PlistOptions::minimal("org.example.calls", "Calls");
         pkg.apply_plist(&mut opts);
@@ -253,4 +265,32 @@ component App:
         error.contains("AVAudioSession") && error.contains("device.calls"),
         "{error}"
     );
+    fs::write(&entry, "component App:\n  view:\n    text \"Idle\"\n").unwrap();
+    let error = classify_app().unwrap_err();
+    assert_eq!(error.code, "stamp.manifest-invalid");
+    assert!(error.message.contains("device.calls"), "{error:?}");
+
+    doc["packages"]
+        .as_array_mut()
+        .unwrap()
+        .push("@exact/media".into());
+    for grant in ["fs.read app:/tmp", "fs.write app:/tmp"] {
+        doc["grants"].as_array_mut().unwrap().push(grant.into());
+    }
+    fs::write(app.join("app.json"), doc.to_string()).unwrap();
+    let record = contract.replace(
+        "  view:",
+        "  action record:\n    startAudioRecording()\n  view:",
+    );
+    fs::write(&entry, format!("use startAudioRecording from \"@exact/media\"\n{record}      button \"Record\" press=record\n")).unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
+    for error in [
+        ios(&plan, app).err().unwrap(),
+        classify_app().unwrap_err().message,
+    ] {
+        assert!(
+            error.contains("@exact/media") && error.contains("device.calls"),
+            "{error}"
+        );
+    }
 }

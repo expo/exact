@@ -1298,6 +1298,16 @@ fn seeded_ios_call_transport_needs_its_own_microphone_and_both_approvals() {
 #[test]
 fn seeded_ios_calls_reject_unowned_modes_and_push_wake() {
     let app = App::new();
+    app.file(
+        "modules/scanner/module.contract",
+        "module:\n  requires device.calls-push\n  present start() -> bool\n",
+    );
+    for error in [
+        load(&app.0, "local/scanner", Target::Ios).unwrap_err(),
+        declaration(&app.0, "local/scanner").unwrap_err(),
+    ] {
+        assert!(error.contains("Remove device.calls-push"), "{error}");
+    }
     for mode in ["audio", "voip"] {
         let doc = serde_json::json!({"host":{"ios":{"backgroundModes":[mode]}}});
         assert!(ios_calls_requested(&doc).unwrap_err().contains(mode));
@@ -1332,4 +1342,33 @@ fn seeded_ios_calls_reject_unowned_modes_and_push_wake() {
     for name in ["local/scanner", "local/barcode", "device.calls"] {
         assert!(error.contains(name), "{error}");
     }
+}
+
+#[test]
+fn seeded_ios_speech_capture_cannot_take_over_call_audio() {
+    let app = App::new();
+    let mut doc = serde_json::json!({
+        "packages":["local/scanner","local/speech"],
+        "grants":["media.microphone","device.calls","speech.recognize"],
+        "apple":{"permissions":{"NSMicrophoneUsageDescription":"Talk during calls.",
+                               "NSSpeechRecognitionUsageDescription":"Dictate replies."}}
+    });
+    for (path, source) in install::files("speech").unwrap() {
+        app.file(&format!("modules/speech/{path}"), &source);
+    }
+    provider_release(&app, "media.microphone\n  requires device.calls", &doc).unwrap();
+    let error = release_for(
+        &app.0,
+        Target::Ios,
+        "calls",
+        &["local/speech", "local/scanner"],
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("speech.recognize") && error.contains("device.calls"),
+        "{error}"
+    );
+    doc["grants"] = serde_json::json!(["media.microphone", "speech.recognize"]);
+    app.file("app.json", &doc.to_string());
+    release_for(&app.0, Target::Ios, "calls", &["local/speech"]).unwrap();
 }

@@ -26,8 +26,9 @@ impl From<String> for AppleAccessError {
 }
 
 pub(super) const CALLS: &str = "device.calls";
-const PUSH: &str = "device.calls-push";
-const NO_PUSH: &str = "Remove device.calls-push. Exact cannot wake the app for a VoIP push. \
+pub(super) const PUSH: &str = "device.calls-push";
+pub(super) const NO_PUSH: &str =
+    "Remove device.calls-push. Exact cannot wake the app for a VoIP push. \
     On iOS, use device.calls only for calls while the app is running.";
 const RECORDING: &str = "geolocation.background-updates";
 const PURPOSE: &str = "NSLocationWhenInUseUsageDescription";
@@ -41,9 +42,6 @@ pub(super) fn check_background_requirements(
             .iter()
             .any(|grant| matches!(grant, GrantSpec::Capability { name } if name == key))
     };
-    if requires(PUSH) {
-        return Err(NO_PUSH.into());
-    }
     for (capability, base) in [(RECORDING, "geolocation"), (CALLS, "media.microphone")] {
         if !requires(capability) {
             continue;
@@ -107,6 +105,9 @@ pub fn ios_calls_requested(manifest: &Value) -> Result<bool, String> {
         .filter_map(Value::as_str)
         .find(|mode| call_modes().contains(mode))
     {
+        if mode == "audio" {
+            return Err("Remove audio from host.ios.backgroundModes. UIKit audio plays only in the foreground.".into());
+        }
         return Err(format!(
             "Remove {mode} from host.ios.backgroundModes. For calls, require media.microphone \
              and {CALLS} in the iOS provider and approve both in app.json grants."
