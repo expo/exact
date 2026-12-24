@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -85,14 +86,43 @@ def check_web_parts(root, origin, cache, record, env, publish):
         (app / "app.json").write_text(json.dumps(config), encoding="utf-8")
         return app
 
-    motion = record["parts"]["web-motion"]
-    installed = cache / motion["hash"]
-    for name in ("hello", "shop"):
-        site = root / (name + "-site")
-        result = publish(sample(name), site, env)
+    motion, tools = record["parts"]["web-motion"], record["parts"]["typescript"]
+    installed, managed = cache / motion["hash"], cache / tools["hash"]
+
+    def published(app, mode, env):
+        site = root / f"{app.name}-{mode}"
+        result = publish(app, site, env)
         assert result.returncode == 0 and (site / "index.html").is_file(), result
         assert not installed.exists() and not (site / "motion.wasm").exists()
         assert "part=web-motion " not in result.stderr, result
+        assert "web.ts-check-skipped" not in result.stdout, result
+        return (site / "index.html").read_bytes(), result.stderr
+
+    _, stages = published(sample("hello"), "cold", env)
+    assert not managed.exists() and "part=typescript " not in stages, stages
+    # Shop bundles its own modules and the other app checks app.ts. The first fetches the tools.
+    typed = {app: published(app, "cold", env) for app in map(sample, ("shop", "web-fixture/data"))}
+    fetched = [f"part=typescript fetched_bytes={size} " for size in (tools["archive_bytes"], 0)]
+    for (_, stages), expected in zip(typed.values(), fetched):
+        assert expected in stages, stages
+
+    # A usable local installation never stands in for the pinned tools.
+    source = (CHECKOUT / "js/ts-build/src/lib.rs").read_text(encoding="utf-8")
+    directory = re.search(r'TOOLS_CACHE_SUBDIR: &str = "([^"]+)"', source)[1]
+    shutil.copytree(managed, root / "local/exact/ts-tools" / directory)
+    env = dict(env, XDG_CACHE_HOME=str(root / "local"))
+    archive = origin / (tools["hash"] + ".tar.gz")
+    archive.unlink()
+    for app, (cold, _) in typed.items():
+        warm, stages = published(app, "warm", env)
+        assert warm == cold and fetched[1] in stages, stages
+    (managed / ("bin/esbuild" + (".exe" if os.name == "nt" else ""))).write_bytes(b"damaged")
+    for app in typed:
+        site = root / (app.name + "-damaged")
+        result = publish(app, site, env)
+        finding = json.loads(result.stdout)["findings"][0]
+        assert (result.returncode, finding["id"]) == (3, "toolchain.manifest-mismatch"), result
+        assert not site.exists(), result
 
     app = sample("apple-gestures")
     archive = origin / (motion["hash"] + ".tar.gz")
@@ -131,6 +161,7 @@ def check_pack(origin, anchor=None):
     release = origin / ("exact-bootstrap.exe" if os.name == "nt" else "exact-bootstrap")
     assert hashlib.sha256(release.read_bytes()).hexdigest() == record["bootstrap_sha256"]
     assert {"managed-rust", "web-bake"} <= record["parts"].keys(), "pack with --managed-rust"
+    assert not anchor or "typescript" in record["parts"], "pack with --ts-tools"
     with tempfile.TemporaryDirectory(prefix="packed-rust-") as folder:
         root = Path(folder).resolve()
         cache = root / "rust-cache"
@@ -145,7 +176,8 @@ def check_pack(origin, anchor=None):
             source = origin
             origin = root / "origin"
             origin.mkdir()
-            for part in [record] + [record["parts"][k] for k in ("managed-rust", "web-bake", "web-motion")]:
+            names = ("managed-rust", "web-bake", "web-motion", "typescript")
+            for part in [record] + [record["parts"][k] for k in names]:
                 assert len(part["hash"]) == 64 and set(part["hash"]) <= set("0123456789abcdef")
                 archive = part["hash"] + ".tar.gz"
                 shutil.copyfile(source / archive, origin / archive)
