@@ -129,5 +129,10 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page) {
     let source = crate::routes::select_template(include_str!("shortcuts.js"), "links", links);
     let source =
         crate::routes::select_template(&source, "modal-keys", crate::events::modal_keys(plan));
+    // A split route can mount the first widget after this script.
+    let widgets = plan
+        .view_nodes()
+        .any(|(_, node)| crate::press_keys::widget(plan, &node));
+    let source = crate::routes::select_template(&source, "press-keys", widgets);
     page.run_once(&format!("{{const policy={flags};{source}}}"));
 }

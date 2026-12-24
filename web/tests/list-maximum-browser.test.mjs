@@ -20,6 +20,7 @@ import { registerSiblingPaths } from './support/sibling-paths.mjs';
 import { unmatchedLinks } from './support/unmatched-links.mjs';
 import { registerTileReorder } from './support/tile-reorder.mjs';
 import { appShortcuts, platformShortcuts, explicitLink, computedKeys, invalidCommandKey, embeddedKeys } from './support/app-shortcuts.mjs';
+import { registerPressRoles } from './support/press-roles.mjs';
 
 test('explicit link shortcuts activate links', () => explicitLink(build, visit));
 test('computed shortcuts read the platform only for Mod', () => computedKeys(build, visit));
@@ -226,6 +227,7 @@ component App:
 const read = (page, id) => page.getByTestId(id).textContent();
 
 registerPublications(build, visit, read, cli);
+registerPressRoles(publish, visit, build);
 routeSlides(build, visit, cli);
 registerSiblingPaths(build, visit, cli);
 unmatchedLinks(build, visit, read);
