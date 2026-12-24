@@ -45,6 +45,7 @@ pub(crate) fn blocked(plan: &Plan, split: bool, app: &[(bool, &'static str)]) ->
         links.extend(holding([
             (crate::height_drag::releases(plan), HEIGHT_DRAG),
             (crate::routes::loose_root(plan), LOOSE_ROOT),
+            (crate::region_tx::relays_move(plan), RELAYED),
         ]));
     }
     let mut data = regions::data_blockers(plan);
@@ -74,6 +75,8 @@ pub(crate) const READER: &str = "The page has a live Markdown reader";
 pub(crate) const PANES: &str = "The routes draw in split panes";
 pub(crate) const SURFACE: &str = "The app has a drawing, world, motion, media or module surface";
 pub(crate) const WINDOW_MODE: &str = "The app changes the window's mode";
+const RELAYED: &str =
+    "A component's action calls one that its caller passes, and an action changes the route";
 const LOOSE_ROOT: &str = "A route other than the first root has neither a parent nor tab";
 pub(crate) const HEIGHT_DRAG: &str = "A height drag must answer its first pointer move";
 pub(crate) const ROUTE_TESTS: &str =
@@ -148,18 +151,24 @@ fn drawn(plan: &Plan, documents: &[(String, String)]) -> Result<BTreeMap<usize, 
             let name = plan.str(plan.routes[index].name);
             let mut arms = regions::selection(plan, &runner);
             arms.extend(targets.excluded(name));
-            let nodes = draws(arms.clone());
+            let mut nodes = draws(arms.clone());
             // A test written inside the route's own view belongs to it. One in a component that
             // the view calls does not: its argument can name another route.
             let own: BTreeMap<u32, usize> = targets.excluded(name).collect();
-            let within = |id: u32| {
-                let mut path = plan.arm_path(plan.regions[id as usize].arm);
-                path.any(|(arm, region)| {
+            let within = |at| {
+                plan.arm_path(at).any(|(arm, region)| {
                     own.get(&region.0) == Some(&0)
                         && plan.region(region).arms.iter().next() == Some(arm)
                 })
             };
-            for &id in routed.iter().filter(|&&id| !within(id)) {
+            // Another test can rule out a view there for every route, as for the first entry of
+            // a trail. A splitter need not settle that test, so the view still counts.
+            let written = plan.nodes.iter().enumerate();
+            nodes.extend(written.filter(|(_, n)| within(n.arm)).map(|(id, _)| id));
+            for &id in routed
+                .iter()
+                .filter(|&&id| !within(plan.regions[id as usize].arm))
+            {
                 arms.entry(id).or_insert(CLOSED);
             }
             // Children stand in the caller's view, but show only where the component puts them.

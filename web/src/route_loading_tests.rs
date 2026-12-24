@@ -428,8 +428,16 @@ fn every_form_of_an_unsettled_test_is_seen() {
             "      Fold(show=n > 0 && top(nav).name == \"admin\"):\n        text \"ADMIN-VIEW late\"\n".repeat(2) + fold,
         ),
         (
+            "match in a match",
+            "      Flag(show=n > 99)\n      match stack(nav).at(-1):\n        some(e):\n".to_owned()
+                + "          match e.url.split(\"/\").at(1):\n            some(section):\n"
+                + "              Flag(show=section == \"admin\")\n            none:\n              text \"None\"\n"
+                + "        none:\n          text \"None\"\n"
+                + flag,
+        ),
+        (
             "match on a visit",
-            "      Flag(show=false)\n      match stack(nav).at(-1):\n        some(e):\n".to_owned()
+            "      Flag(show=n > 99)\n      match stack(nav).at(-1):\n        some(e):\n".to_owned()
                 + "          Flag(show=n > 0 && e.name == \"admin\")\n        none:\n          text \"None\"\n"
                 + flag,
         ),
@@ -599,15 +607,59 @@ fn a_view_that_two_routes_share_is_neither_routes_own() {
 #[test]
 fn a_parentless_route_gets_no_waiver() {
     let nested = "  home \"/\" render=build:\n    admin";
+    let follow = |source: String| {
+        let handler = "  action follow(url: string):\n    nav = go(nav, url)\n  action go:";
+        source.replacen("  action go:", handler, 1).replacen(
+            "    column:\n",
+            "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
+            1,
+        )
+    };
     for flat in [
         "  tab home \"/\" render=build\n  admin",
         "  home \"/\" render=build\n  admin",
     ] {
-        let source = app(OWN, PUSHES, 14).replacen(nested, flat, 1);
+        let depth = "      text `depth ${depth(nav)}`\n";
+        let source = follow(app(OWN, "", 14) + depth).replacen(nested, flat, 1);
         let (result, _temp) = publish(&source, Some(json!(["admin"])), Default::default());
         let why = refusal(&result);
         assert!(why.contains("index.html carries its view"), "{flat}: {why}");
     }
+}
+
+/// The split does not follow a press from a component's action to the one its caller passes.
+#[test]
+fn a_component_that_passes_a_press_on_gets_no_waiver() {
+    let relay = |target: &str| {
+        let actions = "  action open(name: string):\n    TARGET\n  view:".replace("TARGET", target);
+        app(OWN, "", 14).replacen("  view:", &actions, 1)
+            + &"      Press(act=open)\n".repeat(2)
+            + "component Press(act: action(string)):\n  action pressed:\n    act(\"admin\")\n"
+            + "  view:\n    button press=pressed:\n      text \"Open\"\n"
+    };
+    let listed = Some(json!(["admin"]));
+    let (result, _temp) = publish(&relay("n = n + 1"), listed.clone(), Default::default());
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let moves = relay("nav = push(nav, path(\"admin\"))");
+    let (result, _temp) = publish(&moves, listed, Default::default());
+    let why = refusal(&result);
+    assert!(why.contains("index.html carries its view"), "{why}");
+}
+
+/// A trail names the admin page while a page above it is open, so its test holds on no first page.
+#[test]
+fn a_view_that_no_page_draws_still_belongs_to_the_route_it_is_written_for() {
+    let source = app(OWN, "", 14).replacen(
+        "admin \"/admin\" render=build",
+        "admin \"/admin\" render=build:\n      reports \"/admin/reports\" render=build",
+        1,
+    ) + "      for e in stack(nav) key=e.id:\n        if e.name == \"admin\":\n          if top(nav).name != \"admin\":\n            text \"ADMIN-VIEW trail\"\n";
+    let (result, temp) = publish(&source, None, Default::default());
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let carried = first_load(&temp, "index.html").contains("ADMIN-VIEW trail");
+    let (result, _temp) = publish(&source, Some(json!(["admin"])), Default::default());
+    assert!(carried, "{}", result.result);
+    assert_eq!(result.exit_code, 1, "{}", result.result);
 }
 
 /// Views of one shape share an emitter that computes their keys, so no script spells them.

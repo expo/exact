@@ -164,9 +164,10 @@ fn holds_mark(plan: &Plan) -> bool {
 
 /// Whether the split's weight is all that keeps an unsplit app off it. The split opens a route
 /// without a parent as a tab, and the router opens it on the first root, so an app with such a
-/// route gets no waiver.
+/// route gets no waiver. Neither does one whose visit the split cannot see.
 pub(crate) fn only_weight(plan: &Plan) -> bool {
-    !(holds_mark(plan) || routes::loose_root(plan)) && blockers(plan) == [WEIGHT]
+    !(holds_mark(plan) || routes::loose_root(plan) || relays_move(plan))
+        && blockers(plan) == [WEIGHT]
 }
 
 /// Every rule of the plan's own that keeps it off this splitter. The weight is measured only
@@ -204,6 +205,19 @@ pub(crate) fn blockers(plan: &Plan) -> Vec<&'static str> {
         rules.push(WEIGHT);
     }
     rules
+}
+
+/// Whether a component's own action calls one that its caller passes, in an app whose actions
+/// change the route. `action_targets` does not follow that call, so the split would take a press
+/// that fetches no module.
+pub(crate) fn relays_move(plan: &Plan) -> bool {
+    let bodies = || plan.actions.iter().map(|action| action.body).collect();
+    plan.any_instruction(bodies(), |op| op.op == Opcode::CallActionProp)
+        && (plan.any_instruction(bodies(), |op| regions::changes_router(plan, op))
+            || plan.actions.iter().any(|action| {
+                let mut writes = action.writes.iter();
+                writes.any(|w| Some(plan.write(w).slot) == plan.router)
+            }))
 }
 
 fn moves_without_a_link(plan: &Plan, router: exact_plan::SlotsId) -> bool {

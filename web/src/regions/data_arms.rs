@@ -88,6 +88,10 @@ fn stack_entry(plan: &Plan, arm: exact_plan::ArmsId, depth: u64) -> bool {
 /// therefore counts. A state counts by its first value. What a resource replies is data, whatever
 /// its request reads.
 pub(crate) fn reads_route(plan: &Plan, id: usize) -> bool {
+    subject_reads_route(plan, id, false)
+}
+
+fn subject_reads_route(plan: &Plan, id: usize, argument: bool) -> bool {
     let row = &plan.regions[id];
     let each = exact_plan::RegionsId(id as u32);
     let plain = crate::route_scroll::router_tabs(plan, each)
@@ -97,7 +101,7 @@ pub(crate) fn reads_route(plan: &Plan, id: usize) -> bool {
             plan,
             (row.arm, row.subject),
             [None; 3],
-            false,
+            argument,
             &mut BTreeSet::new(),
         )
 }
@@ -173,7 +177,7 @@ fn route_read(
 /// A resource's reply is data, also where the route chooses among its rows.
 fn binds_routes(plan: &Plan, from: exact_plan::RegionsId) -> bool {
     let subject = vec![plan.region(from).subject];
-    reads_route(plan, from.0 as usize)
+    subject_reads_route(plan, from.0 as usize, true)
         && !plan.any_instruction(subject, |op| op.op == O::LoadResource)
 }
 
