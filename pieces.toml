@@ -467,6 +467,7 @@ grow = [
   [31, "Split web pages keep edited fields and continue to report focus, scrolling, visibility and list edges when navigation takes over a virtualized list."],
   [29, "An app can place a scroll box itself on Back and Forward, so a carousel with a bound offset does not jump to an earlier card."],
   [25, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
+  [25, "Reading charts count calendar days across clock changes, show full or narrow weekday labels and display percentages at the requested precision on native and web hosts."],
 ]
 
 [[piece]]
@@ -2589,6 +2590,7 @@ grow = [
   [109, "Native apps resolve fixed Forma colours in both appearances, update text and paint together and preserve sharp transitions in gradients with wide-colour stops."],
   [43, "Move blocks out of six engine and web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [58, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
+  [35, "Reading charts count calendar days across clock changes, show full or narrow weekday labels and display percentages at the requested precision on native and web hosts."],
 ]
 
 [[piece]]
