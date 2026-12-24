@@ -1455,12 +1455,8 @@ fn encode_motion(
         let timed = |bit| t.filter(|t| t.transitions & bit != 0);
         let style = |bit| timed(bit).filter(|_| !cfg!(exact_no_gestures));
         // A bound transition keeps its property bits when the selected arm is none.
-        let scale = style(1)
-            .map(|t| t.scale_timing)
-            .filter(|t| t.curve != u32::MAX);
-        let layout = timed(16)
-            .filter(|_| cfg!(exact_layout_motion))
-            .map(|t| t.layout_timing);
+        let scale = style(1).filter(|t| t.scale_timing.curve != u32::MAX);
+        let layout = timed(16).filter(|_| cfg!(exact_layout_motion));
         let opacity = style(2);
         let translate = style(4);
         // Untimed observations keep the starting values for the next timed change.
@@ -1470,9 +1466,9 @@ fn encode_motion(
             | opacity.map_or(0, |t| flag(t.opacity_timing.curve, 4))
             | translate.map_or(0, |t| flag(t.translate_timing.curve, 8));
         push_u32(buf, flags);
-        encode_timing(buf, scale.unwrap_or_default());
-        if let Some(curve) = layout {
-            encode_timing(buf, curve);
+        encode_timing(buf, scale.map(|t| t.scale_timing).unwrap_or_default());
+        if let Some(t) = layout {
+            encode_timing(buf, t.layout_timing);
         }
         if let Some(t) = opacity.filter(|_| flags & 4 != 0) {
             encode_timing(buf, t.opacity_timing);
