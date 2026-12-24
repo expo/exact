@@ -542,3 +542,38 @@ component App:
         assert_eq!(crate::selection::colour_scopes(&plan), expected, "{source}");
     }
 }
+
+#[test]
+fn only_smooth_element_reveals_at_the_end_link_the_display_link() {
+    for (options, enabled) in [
+        (r#"block="end", behavior="smooth""#, true),
+        (r#"block="center", behavior="smooth""#, false),
+        (r#"block="end", behavior="instant""#, false),
+        (r#"behavior="smooth""#, false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  action reveal:
+    scrollIntoView("last", {options})
+  view:
+    list listStyle="none" height=120:
+      button id="last" press=reveal:
+        text "smooth"
+"#
+        ))
+        .unwrap();
+        let mut links = String::new();
+        SwiftHooks {
+            scroll: true,
+            row_recycle: true,
+            owner: crate::build::swift_hooks::owner_policy(&plan),
+            ..Default::default()
+        }
+        .emit(&mut links);
+        assert_eq!(
+            links.contains("typealias PlatformScroll = EndRevealScroll"),
+            enabled,
+            "{options}"
+        );
+    }
+}

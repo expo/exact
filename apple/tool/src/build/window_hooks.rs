@@ -431,6 +431,7 @@ pub(crate) struct OwnerPolicy {
     pub search_detail: bool,
     pub reorder_credit: bool,
     pub element_scroll: bool,
+    pub smooth_end: bool,
     pub scroll_policy: bool,
     pub scroll_content_inset: bool,
     pub view_margins: bool,
@@ -552,6 +553,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         scroll_completion: listens(exact_plan::EventKind::Scrollend),
         reorder_credit: insets.scroll_credit && has(PropId::ReorderFor),
         element_scroll: exact_core_link::plan_uses_element_scroll(plan),
+        smooth_end: selection::smooth_end_reveal(plan),
         keep_height: owner_keyboard
             || (insets.routed && keyboard_reader)
             || matches!(widget, Some("overlays-content" | "resizes-visual")),

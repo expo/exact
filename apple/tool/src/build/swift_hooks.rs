@@ -594,6 +594,11 @@ impl SwiftHooks {
             let _ = writeln!(out, "typealias SnapScrollBase = {scroll}");
             scroll = "SnapScroll";
         }
+        if self.owner.element_scroll && (self.owner.smooth_end || self.owner.reloadable) {
+            let _ = writeln!(out, "typealias EndRevealScrollBase = {scroll}");
+            out.push_str(include_str!("../../../motion/EndReveal.swift"));
+            scroll = "EndRevealScroll";
+        }
         let _ = writeln!(out, "typealias ReportingScrollBase = {scroll}");
         if self.row_recycle && (self.owner.scroll_completion || universal) {
             scroll = "CompletionScroll";
