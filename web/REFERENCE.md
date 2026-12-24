@@ -39,9 +39,10 @@ build says the added route needs build-time rendering, add
 entry named `notfound`.
 
 `--fragment left` writes content for an existing element with `id="left"`.
-Insert `index.html` inside that element. The fragment emits no ids, head or
-document shell. Its host typography is scoped with `@scope (#left)`. Authored
-styles belong to the emitted elements. A second mount gets a different root id.
+Insert `index.html` inside that element. The fragment omits the host element,
+head and document shell. Its host typography is scoped with `@scope (#left)`.
+Authored styles belong to the emitted elements. Build each mount with a
+different root id so generated login form ids stay unique.
 
 For a browser test, build a standalone page with `--dev --test-hooks`.
 The page exposes its data and lets the runner replace replies. Serve it only
@@ -204,6 +205,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.environment`: output | Choose a new destination; restore parent-directory write access or disk space for staging, artifact writes and publication. Correct a system clock before the Unix epoch. |
 | `web.environment`: measurement | Restore Brotli measurement as named by the failing step. |
 | `web.environment`: provenance encoding | Rebuild if development-table serialization fails. |
+| `toolchain.*` | A tool that the app needs, such as the TypeScript checker, cannot be installed or started on this computer. The finding says what failed. Repair that, then run the command again. |
 | `web.rust-bake-type` | Match the Rust answer's field names and order to its declared shapes, and supply values of the declared types. |
 | `web.rust-bake-plan` | Check that the plan selects a Rust data source, that the build can fold resource reads into the plan and that the initial render settles. The message identifies which step failed. |
 | `web.rust-bake-carrier` | Give each Rust resource arguments known when the site is built. Resources that refresh or take runtime arguments need a runtime carrier, as do app mutations. |
@@ -610,8 +612,11 @@ focusable. Both the static projection and the live templates emit
 `appearance="none"` clears the background, border and padding and inherits
 the font and color. Authored styles override these defaults. The browser
 still handles Tab, Enter, Space, focus and the button role.
-A constant `disabled` is the `disabled` attribute; a computed one is
-refused. A covered entry's content is `inert`, as the scene reads it: its
+A button with `disabled=(count == 0)` has the HTML `disabled` attribute
+while the count is zero. When the count changes, the browser adds or removes
+the attribute on the same button.
+
+A covered entry's content is `inert`. Its
 navigation key differs from its outlet's. Only documents with entries carry the
 patch's `inert` assignment.
 
