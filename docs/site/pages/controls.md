@@ -55,9 +55,15 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux. "Add on
 
 `destructive=true` marks a button that deletes or discards. The web draws its text in the system red, and Linux gives the button GTK's `destructive-action` style. An alert's action on iOS, macOS and Android, and a menu item on iOS, take the platform's destructive style.
 
-`buttonStyle` names one of iOS's button configurations: `plain`, `gray`, `tinted`, `filled`, `borderless`, `bordered`, `bordered-tinted`, `bordered-prominent`, `glass`, `prominent-glass`, `clear-glass` or `prominent-clear-glass`. iOS draws all twelve. Before iOS 26, the four glass styles draw as `bordered` or `bordered-prominent`. macOS draws only the glass styles and keeps its own button for the other eight. The web accepts `buttonStyle` and ignores it, and Linux refuses it. A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
+Set `buttonStyle` to `plain`, `gray`, `tinted`, `filled`, `borderless`, `bordered`, `bordered-tinted`, `bordered-prominent`, `glass`, `prominent-glass`, `clear-glass` or `prominent-clear-glass`. iOS draws all twelve. Before iOS 26, the four glass styles draw as `bordered` or `bordered-prominent`.
+
+On macOS, `button "Review now" buttonStyle="bordered-prominent" press=review` uses the system accent color. `filled` uses the same color. Neither `accent-color` nor a Forma `AccentColor` override changes these button faces. AppKit keeps the button’s natural size and draws its pressed and disabled states. If you lower `opacity` on a disabled prominent button, that value controls the dimming. The style leaves the window’s default action and Return key behavior unchanged.
+
+On macOS, `plain` and `borderless` hide the bezel. AppKit also draws the four glass styles.
 
 On Android, `filled` and `bordered-prominent` use the accent with a contrasting label. `tinted` and `bordered-tinted` use a lighter wash of the accent, `gray` uses a secondary fill and `bordered` draws an outline. The glass styles use a translucent fill. The other styles show just the caption. To use a parent’s font on a native button, write `appearance="auto" font-family="inherit"` on the button.
+
+The web accepts `buttonStyle` and ignores it, and Linux refuses it. A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
 
 ## Switches, pickers and radio buttons
 
@@ -80,11 +86,29 @@ component App:
       text `Plan: ${plan}`
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS and Linux. A `select` holds only `option`s, directly or through `for`, `if` and `match`, and an `option` belongs in a `select` (`lower-option-parent`).
+This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. A `select` holds only `option` elements, and each `option` belongs in a `select` (`lower-option-parent`).
+
+On the web and iOS, use `for`, `if` or `match` to change the list of options. Give each option a stable value so a choice survives a change in order. On these two hosts, the picker stays blank until an option matches the bound value.
+
+```contract
+component App:
+  state plan = "team"
+  state plans = ["free", "team"]
+  action add:
+    plans = ["business", "team", "free"]
+  view:
+    column gap=8 padding=16:
+      select bind=plan aria-label="Plan":
+        for id in plans key=id:
+          option id value=id
+      button "Show business plan" press=add
+```
+
+On macOS, Linux and Windows, use fixed options and bind a value that matches one of them. Android accepts fixed options but does not draw a picker yet. For a changing list on these hosts, put a button for each choice in a column (`select.options`).
 
 ### State-bound attributes on the web
 
-From state, the web host updates text, a control's `value` or `checked`, an image's source, `aria-invalid` and `aria-pressed`. On a page without routes, data or an `if` on state, whose actions take at most one value and only assign text, numbers or booleans, `exact check web` refuses `disabled`, `aria-selected` or `aria-checked` bound to state, such as `disabled=(count >= 3)` (`web.static-required`). iOS, Android, macOS and Linux accept them, and every host accepts a literal, such as `disabled=true`.
+From state, the web host updates text, a control's `value` or `checked`, an image's source, `aria-invalid` and `aria-pressed`. A page gets the smallest script that it needs, and the smallest one of all cannot change `disabled`, `aria-selected` or `aria-checked`. On a page with that script, such as a counter with two buttons, `exact check web` refuses them bound to state, as in `disabled=(count >= 3)` (`web.static-required`). A page that loads data while it runs or has an `if` on state that changes has a larger script and accepts them. iOS, Android, macOS and Linux accept them, and every host accepts a literal, such as `disabled=true`.
 
 For [routed tabs](navigation.md#tabs), the web accepts `aria-selected=(nav.tab == "mail")` directly.
 
