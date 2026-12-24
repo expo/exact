@@ -59,6 +59,7 @@ fn seeded_provider_imports_transitive_system_headers() {
         r#"// swift-tools-version: 6.0
 import PackageDescription
 let package = Package(name: "Lexicon",
+  platforms: [.macOS(.v13), .iOS(.v16)],
   products: [.library(name: "Lexicon", targets: ["Lexicon"])],
   targets: [
     .systemLibrary(name: "CSQL"),
@@ -96,11 +97,14 @@ int sqlite3_libversion_number(void);
         "Sources/Words/Words.swift",
         "import CSQL
 public typealias Word = Row
+@available(macOS, introduced: 13, obsoleted: 14)
+@available(iOS, introduced: 16, obsoleted: 17)
 public func version() -> Int32 { sqlite3_libversion_number() }",
     );
     write(
         "Sources/Lexicon/Lexicon.swift",
         "import Words
+@available(macOS 14, iOS 26, *)
 public func lookup() -> Word { Word() }
 public func number() -> Int32 { version() }",
     );
@@ -128,10 +132,10 @@ public func number() -> Int32 { version() }",
         ("macosx", "arm64-apple-macos14.0", "PhoneHeaders"),
         (
             "iphonesimulator",
-            "arm64-apple-ios16.0-simulator",
+            "arm64-apple-ios26.0-simulator",
             "MacHeaders",
         ),
-        ("iphoneos", "arm64-apple-ios16.0", "MacHeaders"),
+        ("iphoneos", "arm64-apple-ios26.0", "MacHeaders"),
     ] {
         let out = app.join(sdk_name);
         let sdk = crate::run("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"])).unwrap();
