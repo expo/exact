@@ -172,45 +172,38 @@ the clock resets to zero.
 
 ### Draw routes and areas on the web
 
-Run `exact module install maps` and `npm install --prefix modules/maps`
-from the app directory. Commit the generated lockfile. The web build
-bundles MapLibre GL JS and its styles with the view. Supply your own
-[map style](https://maplibre.org/maplibre-style-spec/) and tile sources.
+Run `exact module install maps` and `npm install --prefix modules/maps`.
+Commit the lockfile. The web build bundles MapLibre GL JS and its CSS.
 The browser needs WebGL 2 and permission to run blob workers.
+Serve a [map style](https://maplibre.org/maplibre-style-spec/) with your
+tile sources at `/style.json`, or set `styleUrl` to its URL.
 
-```contract
-use { map-view, MapCoordinate, MapPolyline, MapMarker } from "local/maps"
+In the [metro app](schema/src/local/install/maps/metro.contract), tap
+**$249**. The card names the Elm Street flat. Close the card and tap
+**Zoom in**. Now the station fits. Tap it to find the west entrance.
 
-component App:
-  derive a = MapCoordinate(latitude=10, longitude=20)
-  derive b = MapCoordinate(latitude=10.01, longitude=20.02)
-  derive line = MapPolyline(id="metro", coordinates=[a, b], color="#d42e12", width=4, zIndex=1)
-  derive price = MapMarker(id="flat", coordinate=a, label="$249")
-  view:
-    map-view styleUrl="/style.json" center=a zoomLevel=12 polylines=[line] markers=[price] width="100%" height=400
-```
+| What you want | What to set |
+| --- | --- |
+| Always draw the price | Add `MapMarkerPlacement(id="flat", offsetX=0, offsetY=0, collisionPriority=none)` to `markerPlacements`. A card or pin can still cover it. |
+| Let the station give way | Set its `collisionPriority` to `some(0)`. Its whole button must fit clear of the price, card and credit. Larger numbers go first. Ties go to the lower ID. |
+| Show two places at one point | Give them different `offsetX` or `offsetY` values in CSS pixels. Positive values move right and down. |
+| Lift the credit, controls and center pin | Bind `cameraPaddingBottom` to the card height, here 88 CSS px. If the map ends in the bottom safe area, it adds the overlap for you. Set it to zero to clear the padding. |
+| Draw the metro line | Give a polyline at least two distinct points. Tap **Hide metro** to see the area alone. |
+| Shade the area | Give a polygon at least three distinct points and a `fillColor`. The map closes it. |
 
-Serve the style at `/style.json` or change `styleUrl`. Bind `markerpress`
-to an action taking the marker ID as a string. Bind `unavailable` to
-receive one message per failed style load or rejected edit. If an edit
-leaves a route with only one point, for example, the map keeps the
-previous route and camera until you supply a valid update.
+Placed labels wrap and have at least a 44 × 44 px tap target. Other
+labels keep their look and position. A hidden pin leaves the tab order
+and accessibility tree. If it had focus, focus returns to the map.
+Give people another way to pick it, like **Central Station entrance**
+below the map.
 
-In the [metro example](schema/src/local/install/maps/metro.contract),
-select a price to open an 88 px card. The view binds
-`cameraPaddingBottom=(card ? 88 : 0)` to lift the attribution and bottom
-controls and keep the center pin above the card. Supply a nonnegative
-height in CSS pixels. While the map’s bottom edge is in the screen’s
-bottom safe area, the view adds the distance from that edge to the safe
-boundary. Zero or an omitted value clears all web map padding.
+Use positive line widths in CSS pixels and `#rrggbb` or `#rrggbbaa`
+colors. Higher `zIndex` paints later. Ties follow list order, polygons
+first. Pins stay above both layers.
 
-Toggle the route to see the search area alone. Pass `polygons=[area]` with a `MapPolygon`
-that adds `fillColor` to the line fields. Supply at least two distinct
-points for a line or three for a polygon. The map closes the polygon.
-Use positive widths in CSS pixels and `#rrggbb` or `#rrggbbaa` colors.
-Higher `zIndex` paints later. Ties follow list order, polygons first.
-Each list needs unique, nonempty IDs. Keep the ID to edit an item and
-remove it from the list to hide it. Markers stay above both layers.
+Use unique, nonempty IDs within each list. Keep the ID to edit an item.
+Remove the item to hide it. Bind `unavailable` to get a message for each
+failed style load or bad edit. A bad edit leaves the last valid map in place.
 
 ## Highlight the spoken text
 

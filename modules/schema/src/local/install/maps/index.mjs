@@ -9,12 +9,13 @@ function position({ latitude, longitude }) {
 }
 
 function same(a, b) {
-  return a?.[0] === b[0] && a[1] === b[1];
+  return a?.[0] === b?.[0] && a?.[1] === b?.[1];
 }
 
-function keyed(items) {
+function keyed(items, read) {
   const result = new Map();
-  for (const item of items) {
+  for (const value of items ?? []) {
+    const item = read(value);
     if (!item.id.trim() || result.has(item.id)) throw Error('Give each map item a unique id');
     result.set(item.id, item);
   }
@@ -51,6 +52,60 @@ function overlay(item) {
   return { id, layers, points, data: { type: 'Feature', properties: {}, geometry } };
 }
 
+function overlaps(a, b) {
+  return b.width && b.height && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+
+function keepFocus(map, button) {
+  if (button && (button.inert || !button.isConnected)) map.getCanvas().focus({ preventScroll: true });
+}
+
+function watchLabels(map, labels) {
+  // Required markers stay visible. Break ties by ID so reordering a list can't change a tap.
+  labels.sort((a, b) => (b.priority ?? Infinity) - (a.priority ?? Infinity)
+    || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const container = map.getContainer(), shadow = container.getRootNode();
+  const corners = [...container.querySelectorAll('.maplibregl-ctrl-bottom-left, .maplibregl-ctrl-bottom-right')];
+  function place() {
+    const frame = container.getBoundingClientRect();
+    // The corners end at the top of the app's card, including its safe inset.
+    const kept = corners.map(node => node.getBoundingClientRect());
+    const bottom = kept[0]?.bottom ?? frame.bottom;
+    for (const label of labels) {
+      const box = label.button.getBoundingClientRect();
+      const covered = label.button.classList.contains('maplibregl-marker-covered');
+      label.hide = label.priority != null && (covered || !box.width || !box.height ||
+        box.left < frame.left || box.right > frame.right || box.top < frame.top || box.bottom > bottom ||
+        kept.some(other => overlaps(box, other)));
+      if (!label.hide && !covered) kept.push(box);
+    }
+    const focused = shadow.activeElement;
+    for (const { button, hide } of labels) if (button.inert !== hide) button.inert = hide;
+    keepFocus(map, focused);
+  }
+
+  // MapLibre can update a thousand markers in separate tasks. An initial
+  // ResizeObserver notification lets us measure them together, after layout
+  // and before paint, including moves in MapLibre's own animation frame.
+  const size = new ResizeObserver(() => {
+    size.unobserve(shadow.host);
+    place();
+  });
+  const move = new MutationObserver(() => size.observe(shadow.host));
+  for (const node of [container, shadow.host]) move.observe(node, { attributeFilter: ['style'] });
+  const tapArea = { box: 'border-box' };
+  for (const node of [container, ...corners]) size.observe(node, tapArea);
+  for (const { button } of labels) {
+    size.observe(button, tapArea);
+    move.observe(button, { attributeFilter: ['style', 'class'] });
+  }
+  place();
+  return () => {
+    move.disconnect();
+    size.disconnect();
+  };
+}
+
 class MapView {
   constructor({ element, props, events }) {
     this.events = events;
@@ -61,6 +116,16 @@ class MapView {
     const root = this.host.attachShadow({ mode: 'open' });
     const style = element.ownerDocument.createElement('style');
     style.textContent = css + `
+      button[data-placed] {
+        min-width: 44px; min-height: 44px; max-width: min(12rem, 100%); padding: 2px 12px;
+        overflow-wrap: anywhere; text-wrap: balance;
+        font: 600 1rem/1.2 system-ui; cursor: pointer;
+        color: ButtonText; background: ButtonFace; border: 1px solid; border-radius: 2rem;
+      }
+      button[data-placed]:active { color: HighlightText; background: Highlight; }
+      button[data-placed]:focus-visible { outline: 3px solid Highlight; z-index: 1; }
+      button[inert] { visibility: hidden; }
+      .maplibregl-ctrl-attrib { line-height: calc(100% + 8px); }
       .maplibregl-ctrl-bottom-left, .maplibregl-ctrl-bottom-right {
         bottom: var(--map-bottom, 0px);
       }`;
@@ -85,7 +150,7 @@ class MapView {
     }
   }
 
-  setProps({ styleUrl, center, zoomLevel, cameraPaddingBottom, polygons = [], polylines = [], markers = [] }) {
+  setProps({ styleUrl, center, zoomLevel, cameraPaddingBottom, polygons = [], polylines = [], markers, markerPlacements }) {
     const padding = cameraPaddingBottom ?? 0;
     let next, pins, overlays;
     try {
@@ -95,9 +160,21 @@ class MapView {
         throw Error('Set cameraPaddingBottom to a nonnegative distance in CSS pixels');
       }
       next = position(center);
-      pins = keyed(markers.map(item => ({ ...item, point: position(item.coordinate) })));
+      const placements = keyed(markerPlacements, item => {
+        if (![item.offsetX, item.offsetY, item.collisionPriority ?? 0].every(Number.isFinite)) {
+          throw Error('Set the marker offsets and collision priority to finite numbers');
+        }
+        return item;
+      });
+      pins = keyed(markers, ({ id, coordinate, label }) => {
+        const p = placements.get(id);
+        return {
+          id, point: position(coordinate), title: label.trim() || id,
+          priority: p?.collisionPriority, offset: p && [p.offsetX, p.offsetY],
+        };
+      });
       const ordered = [...polygons, ...polylines].sort((a, b) => a.zIndex - b.zIndex);
-      overlays = keyed(ordered.map(overlay));
+      overlays = keyed(ordered, overlay);
     } catch (error) {
       // Throwing retires the view. Only the first mount has no valid map to keep.
       if (!this.styleUrl) throw error;
@@ -124,7 +201,9 @@ class MapView {
     this.zoom = zoomLevel;
     this.overlays = overlays;
     if (this.styleState === 'ready') this.draw();
+    const focused = this.host.shadowRoot.activeElement;
     this.setMarkers(pins);
+    keepFocus(this.map, focused);
   }
 
   get safeBottom() {
@@ -196,29 +275,38 @@ class MapView {
   }
 
   setMarkers(pins) {
-    for (const [id, pin] of this.markers) {
-      if (!pins.has(id)) {
-        pin.getElement().onclick = null;
-        pin.remove();
-        this.markers.delete(id);
-      }
+    this.stopLabels?.();
+    for (const [id, { button, pin }] of this.markers) {
+      if (pins.has(id)) continue;
+      button.onclick = null;
+      pin.remove();
     }
-    for (const [id, { point, label }] of pins) {
-      let pin = this.markers.get(id);
-      if (!pin) {
-        const button = this.host.ownerDocument.createElement('button');
-        button.type = 'button';
-        button.onclick = () => this.events.emit('markerpress', id);
-        pin = new maplibre.Marker({ element: button }).setLngLat(point).addTo(this.map);
-        this.markers.set(id, pin);
-      } else if (!same(pin.getLngLat().toArray(), point)) pin.setLngLat(point);
-      const button = pin.getElement();
-      const title = label.trim() || id;
-      if (button.textContent !== title) {
+    let ranked = false;
+    for (const [id, row] of pins) {
+      const { point, offset, title, priority } = row, old = this.markers.get(id);
+      const button = old?.button ?? this.host.ownerDocument.createElement('button');
+      if (title !== old?.title) {
         button.textContent = title;
         button.setAttribute('aria-label', title);
       }
+      if (offset || old?.offset) button.toggleAttribute('data-placed', !!offset);
+      if (old?.hide && priority == null) button.inert = false;
+      row.button = button;
+      if (old) {
+        row.pin = old.pin;
+        if (!same(old.point, point)) row.pin.setLngLat(point);
+        if (!same(old.offset, offset)) row.pin.setOffset(offset ?? [0, 0]);
+      } else {
+        button.type = 'button';
+        button.onclick = () => {
+          if (!button.inert) this.events.emit('markerpress', id);
+        };
+        row.pin = new maplibre.Marker({ element: button, offset }).setLngLat(point).addTo(this.map);
+      }
+      ranked ||= priority != null;
     }
+    this.markers = pins;
+    this.stopLabels = ranked ? watchLabels(this.map, [...pins.values()]) : null;
   }
 
   draw() {

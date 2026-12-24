@@ -23,6 +23,16 @@ const evaluate = async (expression, userGesture = false) => {
 };
 const until = (name, check) => fixtureReady({ evaluate }, name, check);
 
+async function pressCenter(element) {
+  const point = await evaluate(`(() => {
+    const box = (${element}).getBoundingClientRect();
+    return { x: box.x + box.width/2, y: box.y + box.height/2 };
+  })()`);
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+  }
+}
+
 async function openUrl(path, readyExpr) {
   const url = new URL(path, server.url).href;
   await send('Page.navigate', { url });
@@ -250,7 +260,13 @@ component App
     'app.contract': map('metro.contract'),
     'modules/maps/module.contract': map('module.contract'),
     'modules/maps/web/index.mjs': map('index.mjs'),
-    'node_modules/maplibre-gl/dist/maplibre-gl.css': '',
+    'node_modules/maplibre-gl/dist/maplibre-gl.css': `
+      .maplibregl-ctrl-attrib { font: 12px/20px sans-serif; }
+      button {
+        position:absolute; transform:translate(-50%,-50%);
+        top:calc(50% - (var(--lat) - var(--center-lat)) * var(--scale));
+        left:calc(50% + (var(--lng) - var(--center)) * var(--scale));
+      }`,
     // Observe layer and marker operations without fetching an SDK or tiles.
     'node_modules/maplibre-gl/index.js': `
 export default {
@@ -261,6 +277,7 @@ export default {
       this.container = container
       window.metro = this
       container.style.position = 'relative'
+      container.tabIndex = 0
       this.corners = ['left', 'right'].map(side => {
         const corner = document.createElement('div')
         corner.className = 'maplibregl-ctrl-bottom-' + side
@@ -269,13 +286,21 @@ export default {
         return corner
       })
     }
+    getCanvas() { return this.container }
+    getContainer() { return this.container }
+    get pin() { return this.container.querySelector('[aria-label="$249"]') }
     on(event, handler) { this[event] = handler }
     setStyle(url) {
       if (url === '/style.json') queueMicrotask(this['style.load'])
     }
     jumpTo({padding, ...camera}) {
       if (padding) this.padding = padding.bottom
-      if (Object.keys(camera).length) this.camera = camera
+      if (Object.keys(camera).length) {
+        this.camera = {...this.camera, ...camera}
+        this.container.style.setProperty('--center', this.camera.center[0])
+        this.container.style.setProperty('--center-lat', this.camera.center[1])
+        this.container.style.setProperty('--scale', 512 * 2 ** this.camera.zoom / 360 + 'px')
+      }
     }
     addSource(id, {data}) {
       this.sources.set(id, {geometry: data.geometry, setData(next) { this.geometry = next.geometry }})
@@ -289,11 +314,14 @@ export default {
     remove() { this.container.remove() }
   },
   Marker: class {
-    constructor({element}) { this.button = element }
-    getElement() { return this.button }
-    getLngLat() { return {toArray: () => this.point} }
-    setLngLat(point) { this.point = point; return this }
-    addTo(map) { map.container.append(this.button); map.pin = this.button; return this }
+    constructor({element, offset}) { this.button = element; this.setOffset(offset ?? [0, 0]) }
+    setOffset([x, y]) { this.button.style.translate = x + 'px ' + y + 'px'; return this }
+    setLngLat([lng, lat]) {
+      this.button.style.setProperty('--lng', lng)
+      this.button.style.setProperty('--lat', lat)
+      return this
+    }
+    addTo(map) { map.container.append(this.button); return this }
     remove() { this.button.remove() }
   },
 }
@@ -453,15 +481,7 @@ test('video picture in picture follows browser entry, exit, refusal and removal'
     'document.getElementById("enabled")?.textContent==="true" && document.getElementById("clip")?.readyState>=HTMLMediaElement.HAVE_METADATA');
   const log = 'document.getElementById("log").textContent';
   const recorded = text => fixtureReady({ evaluate }, text, `${log}===${JSON.stringify(text)}`);
-  async function press(id) {
-    const point = await evaluate(`(() => {
-      const box = document.getElementById("${id}").getBoundingClientRect();
-      return { x: box.x + box.width/2, y: box.y + box.height/2 };
-    })()`);
-    for (const type of ['mousePressed', 'mouseReleased']) {
-      await send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
-    }
-  }
+  const press = id => pressCenter(`document.getElementById(${JSON.stringify(id)})`);
 
   await evaluate('document.getElementById("start").click()');
   await recorded('NotAllowedError ');
@@ -781,46 +801,118 @@ test('metro overlays update beneath a retained price button', async () => {
   await openUrl('/metro/', 'window.metro?.layers.length === 3');
   expect(await evaluate('metro.camera')).toEqual({center: [20, 10], zoom: 13});
   expect(await evaluate('metro.layers.map(layer => layer.paint)')).toEqual([
-    {'fill-color': '#64b5f6'}, {'line-color': '#164985', 'line-width': 2},
-    {'line-color': '#d42e12', 'line-width': 6},
+    {'fill-color': '#2db6c733'}, {'line-color': '#217e92', 'line-width': 2},
+    {'line-color': '#c05022', 'line-width': 5},
   ]);
   expect(await evaluate('[...metro.sources.values()].map(s => s.geometry)')).toEqual([
-    {type: 'Polygon', coordinates: [[[19.99,10],[20,10.01],[20.01,10],[19.99,10]]]},
-    {type: 'LineString', coordinates: [[19.99,10],[20,10],[20.01,10]]},
+    {type: 'Polygon', coordinates: [[[19.994,9.996],[19.994,10.006],[20.003,10.006],[20.006,9.996],[19.994,9.996]]]},
+    {type: 'LineString', coordinates: [[19.993,9.99],[20.0002,10.001],[20.0002,10.014]]},
   ]);
   await evaluate(`window.price = metro.pin; price.focus(); window.area = metro.layers[0];
-    window.panned = metro.camera = {center: [21, 11], zoom: 14};
-    document.querySelector('button').click()`);
-  await until('route hidden', 'metro.layers.length === 2 && metro.sources.size === 1');
-  expect(await evaluate('price.getRootNode().activeElement === price')).toBe(true);
-  expect(await evaluate('metro.camera === panned && metro.pin === price && metro.layers[0] === area')).toBe(true);
-  await evaluate("document.querySelector('button').click()");
-  await until('route restored', 'metro.layers.length === 3 && metro.sources.size === 2');
-  expect(await evaluate('price.getRootNode().activeElement === price')).toBe(true);
-  expect(await evaluate('metro.camera === panned && metro.pin === price && metro.layers[0] === area')).toBe(true);
+    metro.jumpTo({center: [20.0002, 10], zoom: 14}); window.panned = metro.camera`);
+  for (const [layers, sources] of [[2, 1], [3, 2]]) {
+    await evaluate('document.querySelector("[data-testid=route]").click()');
+    await until(layers + ' metro layers',
+      `metro.layers.length === ${layers} && metro.sources.size === ${sources}`);
+    expect(await evaluate('price.getRootNode().activeElement === price')).toBe(true);
+    expect(await evaluate('metro.camera === panned && metro.pin === price && metro.layers[0] === area')).toBe(true);
+  }
   expect(await evaluate('metro.getSource(metro.layers[2].source).geometry.type')).toBe('LineString');
   expect(await evaluate('price.getAttribute("aria-label")')).toBe('$249');
-  await evaluate('price.click()');
-  await until('price selected', "document.body.innerText.includes('flat')");
+  const card = 'document.querySelector("[data-testid=place]")?.textContent';
+  const listsStation = async () => (await send('Accessibility.getFullAXTree')).nodes.some(node =>
+    !node.ignored && node.role?.value === 'button' && node.name?.value === 'Central Station');
+  await pressCenter('price');
+  await until('card open', card);
+  expect(await evaluate(card)).toBe('Elm Street flat');
+  expect(await listsStation()).toBe(false);
+
+  const outsidePin = async id => {
+    const button = 'document.querySelector("[data-testid=' + id + ']")';
+    await evaluate(button + '.scrollIntoView({block:"nearest"})');
+    await pressCenter(button);
+  };
+  await evaluate(`window.station = price.getRootNode().querySelector('[aria-label="Central Station"]')`);
+  await outsidePin('zoom');
+  await until('station above price',
+    'station.getBoundingClientRect().bottom <= price.getBoundingClientRect().top');
+  expect(await listsStation()).toBe(true);
+  await pressCenter('station');
+  await until('station selected', card + ' === "West entrance"');
+  expect(await evaluate('station.getRootNode().activeElement === station')).toBe(true);
+  // Zooming out on the map hides the focused station.
+  await evaluate('metro.jumpTo({zoom: 13})');
+  await until('focus back on map', 'station.getRootNode().activeElement === metro.getCanvas()');
+  expect(await listsStation()).toBe(false);
+  await pressCenter('price');
+  await until('flat selected again', card + ' === "Elm Street flat"');
+  await outsidePin('station-details');
+  await until('station selected below map', card + ' === "West entrance"');
+}, 60000);
+
+test('the station gives way when the price button grows to its edge', async () => {
+  await openUrl('/metro/?prices', 'window.metro?.pin');
+  const { measures, ...hits } = await evaluate(`(async () => {
+    const price = metro.pin, root = price.getRootNode();
+    const station = root.querySelector('[aria-label="Central Station"]');
+    const paint = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const tappable = () => {
+      const { x, y, width, height } = station.getBoundingClientRect();
+      return root.elementFromPoint(x + width / 2, y + height / 2) === station;
+    };
+    const style = document.createElement('style');
+    style.textContent = 'button[aria-label="$249"] { box-sizing: content-box; height: 44px; }';
+    root.append(style);
+    await paint();
+    const atSamePoint = tappable();
+
+    let measures = 0;
+    const box = price.getBoundingClientRect.bind(price);
+    price.getBoundingClientRect = () => { measures++; return box(); };
+    // Each move can notify an observer before the browser gets to paint.
+    for (let y = 1; y <= 60; y++) {
+      station.style.translate = '0px -' + y + 'px';
+      await Promise.resolve();
+    }
+    await paint();
+    const apart = tappable();
+    delete price.getBoundingClientRect;
+
+    style.sheet.cssRules[0].style.borderBlockWidth = '44px';
+    await paint();
+    const withWideBorder = tappable();
+    style.remove();
+    await paint();
+    return { measures, atSamePoint, apart, withWideBorder, restored: tappable() };
+  })()`);
+  expect(hits).toEqual({ atSamePoint: false, apart: true, withWideBorder: false, restored: true });
+  expect(measures).toBeLessThanOrEqual(2);
 }, 60000);
 
 test('the price card lifts both control corners and pads only the part of the safe area inside the map', async () => {
   await openUrl('/metro/?card', 'window.metro?.pin');
   await evaluate(`const host = metro.container.getRootNode().host;
+    const credit = document.createElement('div');
+    credit.className = 'maplibregl-ctrl-attrib';
+    credit.innerHTML = '<span>Station</span><br><span>Map</span>';
+    metro.corners[1].append(credit);
     const spacer = document.createElement('div');
     host.before(spacer);
     host.style.cssText = 'position:fixed;bottom:0;width:400px;height:300px';
     window.clearance = () => [metro.padding ?? 0, ...metro.corners.map(c =>
       host.getBoundingClientRect().bottom - c.getBoundingClientRect().bottom)];
-    metro.camera = {center: [21, 11], zoom: 14};
+    metro.jumpTo({center: [20.0002, 10], zoom: 14});
     metro.pin.click()`);
   const check = async px => {
     await until('map clearance ' + px, `clearance().every(v => v === ${px})`);
-    expect(await evaluate('metro.camera')).toEqual({center: [21, 11], zoom: 14});
+    expect(await evaluate('metro.camera')).toEqual({center: [20.0002, 10], zoom: 14});
   };
   const resize = (height, deviceScaleFactor = 1) => send('Emulation.setDeviceMetricsOverride',
     {width: 800, height, deviceScaleFactor, mobile: false});
   try {
+    expect(await evaluate('credit.clientHeight')).toBe(40);
+    expect(await evaluate(`credit.style.fontSize = '32px';
+      credit.firstChild.getBoundingClientRect().bottom <= credit.lastChild.getBoundingClientRect().top`)).toBe(true);
     await resize(600, 1.25);
     await check(88);
     await send('Emulation.setSafeAreaInsetsOverride', {insets: {bottom: 34}});
@@ -889,13 +981,16 @@ test('metro overlays change in place and the view retires its price button', asy
       map.error();
       map.error();
     }
+    view.setProps({ ...props, markers: [], styleUrl: '/missing.json' });
+    const focusBackOnMap = map.getCanvas().getRootNode().activeElement === map.getCanvas();
     view.destroy();
     pin.click();
-    return {rejected, invalidPadding, unchanged, retained, points: source.geometry.coordinates, paint: route.paint,
+    return {focusBackOnMap, rejected, invalidPadding, unchanged, retained, points: source.geometry.coordinates, paint: route.paint,
       emitted: emitted.map(([name]) => name),
       released: pin.onclick === null && !pin.isConnected && view.markers.size === 0};
   })()`);
   expect(result.rejected).toEqual(['unavailable', 'Give MapPolyline two distinct points']);
+  expect(result.focusBackOnMap).toBe(true);
   expect(result.invalidPadding).toEqual(['unavailable', expect.stringContaining('cameraPaddingBottom')]);
   expect(result.unchanged).toBe(true);
   expect(result.points).toEqual([[20, 11], [21, 10]]);

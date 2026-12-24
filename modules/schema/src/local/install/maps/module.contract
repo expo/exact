@@ -26,6 +26,13 @@ type MapMarker = {
   label: string,
 }
 
+type MapMarkerPlacement = {
+  id: string,
+  offsetX: number,
+  offsetY: number,
+  collisionPriority: option<number>,
+}
+
 module:
   view map-view:
     prop styleUrl: string
@@ -35,5 +42,6 @@ module:
     prop polylines: option<MapPolyline[]> = null
     prop polygons: option<MapPolygon[]> = null
     prop markers: option<MapMarker[]> = null
+    prop markerPlacements: option<MapMarkerPlacement[]> = null
     event markerpress(id: string)
     event unavailable(reason: string)

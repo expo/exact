@@ -1,43 +1,61 @@
-use { map-view, MapCoordinate, MapPolyline, MapPolygon, MapMarker } from "local/maps"
+use { map-view, MapCoordinate, MapPolyline, MapPolygon, MapMarker, MapMarkerPlacement } from "local/maps"
+
+style Touch:
+  font-size=16 font-weight=600 text-align="center" min-height=48 padding="8px 16px" border-radius=24 box-sizing="border-box" color="#163b43" background-color="#ffffff" border-color="#748f91" border-width=1 border-style="solid"
 
 component App:
   state visible = true
-  state selected = "Choose a price"
-  state card = false
-  derive west = MapCoordinate(latitude=10, longitude=19.99)
-  derive east = MapCoordinate(latitude=10, longitude=20.01)
-  derive north = MapCoordinate(latitude=10.01, longitude=20)
-  derive center = MapCoordinate(latitude=10, longitude=20)
-  derive route = MapPolyline(id="metro", coordinates=[west, center, east], color="#d42e12", width=6, zIndex=1)
-  derive area = MapPolygon(id="zone", coordinates=[west, north, east], color="#164985", width=2, fillColor="#64b5f6", zIndex=0)
-  derive price = MapMarker(id="flat", coordinate=center, label="$249")
+  state selected = ""
+  state failure = ""
+  state closeUp = false
+  derive flat = MapCoordinate(latitude=10, longitude=20)
+  derive entrance = MapCoordinate(latitude=10.001, longitude=20.0002)
+  derive south = MapCoordinate(latitude=9.99, longitude=19.993)
+  derive route = MapPolyline(id="metro", coordinates=[south, entrance, MapCoordinate(latitude=10.014, longitude=20.0002)], color="#c05022", width=5, zIndex=1)
+  derive river = MapCoordinate(latitude=9.996, longitude=19.994)
+  derive park = MapCoordinate(latitude=10.006, longitude=19.994)
+  derive school = MapCoordinate(latitude=10.006, longitude=20.003)
+  derive area = MapPolygon(id="zone", coordinates=[river, park, school, MapCoordinate(latitude=9.996, longitude=20.006)], color="#217e92", width=2, fillColor="#2db6c733", zIndex=0)
+  derive price = MapMarker(id="flat", coordinate=flat, label="$249")
+  derive station = MapMarker(id="station", coordinate=entrance, label="Central Station")
+  derive priceTag = MapMarkerPlacement(id="flat", offsetX=0, offsetY=0, collisionPriority=none)
+  derive stationLabel = MapMarkerPlacement(id="station", offsetX=8, offsetY=-6, collisionPriority=some(0))
+  action changeZoom:
+    closeUp = !closeUp
   action toggle:
     visible = !visible
   action select(id: string):
     selected = id
-    card = true
   action report(reason: string):
-    selected = reason
-  action close:
-    card = false
+    failure = reason
   view:
-    column:
-      box position="relative" width=400 height=300:
+    column width="100%" max-width=480 margin="0 auto" background-color="#fbfaf6" color="#163b43":
+      column gap=4 padding=16:
+        h1 "Stay by the metro" font-size=28 margin=0
+        text "Sample map · Metro zone in blue"
+      if failure != "":
+        text failure padding=16 role="alert"
+      box position="relative" width="100%" height=420:
         map-view styleUrl="/style.json"
-          center=center
-          zoomLevel=13
-          cameraPaddingBottom=(card ? 88 : 0)
+          center=flat
+          zoomLevel=(closeUp ? 16 : 13)
+          cameraPaddingBottom=(selected != "" ? 88 : 0)
           polylines=(visible ? [route] : [])
           polygons=[area]
-          markers=[price]
+          markers=[price, station]
+          markerPlacements=[priceTag, stationLabel]
           markerpress=select
           unavailable=report
-          width=400
-          height=300
-        if card:
-          column position="absolute" bottom=0 width="100%" height=88 box-sizing="border-box" background-color="-exact-secondary-grouped-background" padding=12 gap=6:
-            text selected
-            button "Close" press=close
-      button "Toggle metro" press=toggle
-      if !card:
-        text selected
+          width="100%"
+          height=420
+        if selected != "":
+          row position="absolute" bottom=0 width="100%" height=88 box-sizing="border-box" background-color="#163b43" color="#ffffff" padding=12 gap=8 align-items="center":
+            text (selected == "flat" ? "Elm Street flat" : "West entrance") flex=1 font-size=20 font-weight=600 role="status" testId="place"
+            button "×" class=Touch press=select("") aria-label="Close" font-size=24 width=48 padding=0
+      column padding=12 gap=12:
+        row flex-wrap="wrap" gap=8:
+          button (closeUp ? "Zoom out" : "Zoom in") class=Touch press=changeZoom testId="zoom"
+          button (visible ? "Hide metro" : "Show metro") class=Touch press=toggle testId="route"
+        column role="group" aria-label="Places" gap=6:
+          button "Flat · $249 per night" class=Touch text-align="left" press=select("flat") aria-pressed=(selected == "flat") background-color=(selected == "flat" ? "#bce6db" : "#ffffff")
+          button "Central Station entrance" class=Touch text-align="left" press=select("station") aria-pressed=(selected == "station") background-color=(selected == "station" ? "#bce6db" : "#ffffff") testId="station-details"
