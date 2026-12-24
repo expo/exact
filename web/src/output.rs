@@ -50,9 +50,9 @@ pub(crate) fn is_page(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     })
 }
 
-/// Whether a page that another can cover, or the container of a tab's pages, stands in the flow.
-/// An absolute or fixed box takes no room there. A page that is a part of a table collapses in
-/// it, and a split places its own panes.
+/// Whether a page that another can cover, or the tab panel around it, stands in the flow. An
+/// absolute or fixed box takes no room there. A page that is a part of a table collapses in it,
+/// and a split places its own panes.
 pub(crate) fn page_in_flow(plan: &Plan) -> bool {
     use exact_kernel_style::{PropId, StyleId};
     *plan.facts.page_in_flow.get_or_init(|| {
@@ -60,11 +60,6 @@ pub(crate) fn page_in_flow(plan: &Plan) -> bool {
             return false;
         }
         plan.nodes.iter().enumerate().any(|(site, node)| {
-            let id = exact_plan::NodesId(site as u32);
-            let tab = || {
-                is_tabpanel(plan, site)
-                    || plan.repeated(node.arm) && crate::resource::navigation_shell(plan, id)
-            };
             let table = || {
                 let tag = crate::projection::props::literal(plan, site, PropId::SemanticTag);
                 tag.is_some_and(|tag| matches!(&*tag, "thead" | "tbody" | "tfoot" | "tr"))
@@ -73,7 +68,7 @@ pub(crate) fn page_in_flow(plan: &Plan) -> bool {
                 let style = crate::plan::first_style(plan, &node, StyleId::PositionType)?;
                 crate::plan::scalar_literal(plan, style.expr)
             };
-            (is_page(plan, &node) || tab())
+            (is_page(plan, &node) || is_tabpanel(plan, site))
                 && !table()
                 && !position().is_some_and(|v| matches!(v.as_str(), Some("absolute" | "fixed")))
         })
