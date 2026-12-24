@@ -983,6 +983,7 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
         assert_eq!(has("InputEditTextStub.kt"), !input);
         let scrollable = [scroll, list, overflow, snap].contains(&body);
         for (name, selected) in [
+            ("TapPositions", false),
             ("ScrollSnap", body == snap),
             ("WheelScroll", scrollable),
             ("SceneOverflow", scrollable),

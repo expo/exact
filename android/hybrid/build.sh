@@ -350,6 +350,7 @@ has_keyboard=$(provider_flag keyboard)
 child_order=$(provider_flag child_order)
 material_backdrop=$(provider_flag material_backdrop)
 text_root=$(provider_flag text_root)
+tap_positions=$(provider_flag tap_positions)
 gestures=$(provider_flag gestures)
 field_length=$(provider_flag field_length)
 viewport_scheme=$(provider_flag viewport_scheme)
@@ -699,11 +700,13 @@ if [ "$profile" != host-dev ] && [ -n "$links" ]; then
         rustflags="--cfg exact_no_markdown $rustflags"
     fi
 fi
-if [ "$profile" != host-dev ] && [ "$gestures" = 0 ]; then
+if [ "$profile" = host-dev ]; then
+    field_length=1
+    tap_positions=1
+elif [ "$gestures" = 0 ]; then
     stub_gestures=1
     rustflags="--cfg exact_no_gestures $rustflags"
 fi
-[ "$profile" != host-dev ] || field_length=1
 if [ "$field_length" = 1 ]; then
     rustflags="--cfg exact_field_length $rustflags"
 fi
@@ -790,6 +793,9 @@ for f in "$host_dir"/*.kt; do
     case "$base" in
         WindowSchemeStub.kt) [ "$viewport_scheme" = 0 ] || f="$host_dir/scheme/WindowScheme.kt" ;;
         ExactDocumentActivityStub.kt) [ ! -f "$nv_stage/src/document-activity" ] || f="$host_dir/window/ExactDocumentActivity.kt" ;;
+        GestureController.kt) [ "$stub_gestures" = 0 ] || f="$host_dir/gestures/GestureControllerStub.kt" ;;
+        TapPositionsStub.kt) [ "$tap_positions" = 0 ] || f="$host_dir/gestures/TapPositions.kt" ;;
+        KeyboardMotionStub.kt) [ "$has_keyboard" = 0 ] || f="$host_dir/keyboard/KeyboardMotion.kt" ;;
         StatusBarStub.kt) [ "$has_status_bar" = 0 ] || f="$host_dir/window/StatusBar.kt" ;;
         BoxShadowStub.kt) [ "$has_shadows" = 0 ] || f="$host_dir/paint/BoxShadow.kt" ;;
         TextBoxStub.kt) [ "$has_text_box" = 0 ] || f="$host_dir/text/TextBox.kt" ;;
@@ -809,9 +815,6 @@ for f in "$host_dir"/*.kt; do
     esac
     if [ "$base" = FieldCommandsStub.kt ] && [ "$has_field_commands" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/fields/FieldCommands.kt"
-    fi
-    if [ "$base" = GestureController.kt ] && [ "$stub_gestures" = 1 ]; then
-        f="$host_dir/gestures/GestureControllerStub.kt"
     fi
     if [ "$base" = ChildOrderStub.kt ] && [ "$child_order" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/order/ChildOrder.kt"
@@ -873,9 +876,6 @@ for f in "$host_dir"/*.kt; do
     fi
     if [ "$has_layout_motion" = "1" ] && [ "$base" = "LayoutMotionStub.kt" ]; then
         f="$host_dir/layout/LayoutMotion.kt"
-    fi
-    if [ "$has_keyboard" = "1" ] && [ "$base" = "KeyboardMotionStub.kt" ]; then
-        f="$host_dir/keyboard/KeyboardMotion.kt"
     fi
     if [ "$has_field_sizing" = "1" ] && [ "$base" = "GrowingFieldStub.kt" ]; then
         f="$host_dir/fields/GrowingField.kt"
@@ -1163,8 +1163,8 @@ compile_host() {
             InlineControlsStubKt.class OpenUrlStubKt.class ExactGradientsStubKt.class \
             ExactBackdropBlurStubKt.class CanvasEffectsKt.class SceneOverflowStubKt.class \
             TextBoxStubKt.class TextDecorationStubKt.class TextDecorationKt.class CaretStubKt.class \
-            ExactPickerHostStubKt.class SelectMenuStubKt.class FieldCommandsStubKt.class \
-            ListRevealsStubKt.class \
+            TapPositionsStubKt.class ExactPickerHostStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
+            SelectMenuStubKt.class \
             ExactLocalCallsStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class \
             ExactPageStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class \
             ProgressStubKt.class \
