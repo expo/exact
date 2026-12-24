@@ -79,10 +79,23 @@ function liveTargets(nodes){
 }
 // While a command runs, the visit that was on top when its turn began.
 let commandVisit=null;
-// After its turn opens a page, a command means that page and not the one it ran from.
 function commandTargets({nodes,rows},key){
-  const row=focusRowTargets(rows,key),top=routeTop()[0];
-  return row&&((commandVisit??top)===top||![...row].some(inCoveredPage))?row:liveTargets(nodes);
+  const row=focusRowTargets(rows,key);
+  const only=keep=>new Set([...nodes].filter(keep));
+  // After its turn opens a page, a command means that page and not the one it ran from.
+  if(commandVisit!==null&&commandVisit!==routeTop()[0]){
+    const under=node=>node.closest('UNDER');
+    if(row&&![...row].some(under))return row;
+    const opened=only(node=>!under(node));
+    if(opened.size)return opened;
+  }
+  if(row)return row;
+  // Any other command of a covered page does not reach the page on top.
+  const from=key&&[...r.querySelectorAll('COVERED')].find(page=>{
+    const own=page.dataset.k?.replace(/^n[0-9]+/,'').slice(0,-1);
+    return own&&key.startsWith(own);
+  });
+  return from?only(node=>{const page=node.closest('PAGE');return !page||from.contains(page);}):liveTargets(nodes);
 }
 
 /*}else{*//*}covered*/function focusById(id,key/*control.target-arg*/){

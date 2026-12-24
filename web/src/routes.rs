@@ -618,12 +618,34 @@ pub(crate) fn pane_attr(plan: &Plan, site: usize, covered: &str) -> String {
         "'data-route-pane':''".into()
     }
 }
-/// The selector of a page that lies under another, inert, on a plan that keeps such pages.
-pub(crate) fn covered_pane(plan: &Plan) -> Option<&'static str> {
-    joined(plan).then_some(if split::selected(plan) {
-        r#":is([data-route-pane=""],[data-route-top="false"])[inert]"#
+/// The selectors of the pages of a plan that keeps covered pages in the document.
+pub(crate) struct Pages {
+    /// Any page.
+    pub page: &'static str,
+    /// A page below the one on top. The list of a wide split stays visible there.
+    pub under: &'static str,
+    /// A page below another that is inert.
+    pub covered: &'static str,
+}
+pub(crate) fn pages(plan: &Plan) -> Option<Pages> {
+    let split = split::selected(plan);
+    let paged = split
+        || crate::resource::outlet_key(plan).is_some()
+        || plan.bindings.iter().any(|b| {
+            b.kind == exact_plan::BindingKind::Prop && b.id == PropId::NavigationKey as u16
+        });
+    (joined(plan) && paged).then_some(if split {
+        Pages {
+            page: "[data-route-pane],[data-route-top]",
+            under: r#"[data-route-pane=""][inert],[data-route-top="false"]"#,
+            covered: r#":is([data-route-pane=""],[data-route-top="false"])[inert]"#,
+        }
     } else {
-        r#"[data-route-pane=""][inert]"#
+        Pages {
+            page: "[data-route-pane]",
+            under: r#"[data-route-pane=""][inert]"#,
+            covered: r#"[data-route-pane=""][inert]"#,
+        }
     })
 }
 pub(crate) fn prelude(plan: &Plan, covered_in_head: bool, split: bool) -> String {

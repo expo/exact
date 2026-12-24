@@ -65,8 +65,8 @@ const returning = source.replace('  view\n    column\n      outlet', `  action l
       outlet`);
 
 // `open` names a field of the page that it covers. `remind` runs in the home page when its
-// image fails, after that page is covered.
-const coveredSource = `routes nav
+// image fails, after that page is covered. Both pages have a search field, which `search` draws.
+const coveredSource = (search, target = 'search') => `routes nav
   home "/" Home
     render=build
   far "/far" Far
@@ -86,24 +86,61 @@ component App
   view
     column
       text (told ? "Told" : "Waiting") testId="told"
+      input id="shell" value="" aria-label="Shell"
       outlet
+component Finder
+  state typed = ""
+  view
+    input id="search" value=typed input=(typed = value) aria-label="Search"
 component Home
   inject
     open: action
     tell: action
   action remind(message: string)
     tell()
-    focus("search")
+    focus("${target}")
   view
     column
       button "Open" press=open testId="open"
       image "/late.svg" alt="Late" width=10 height=10 error=remind
       input id="draft" value="" aria-label="Draft"
-      input id="search" value="" aria-label="Search"
+      ${search}
 component Far
   view
     column
-      input id="search" value="" aria-label="Search"
+      ${search}
+`;
+const plainSearch = 'input id="search" value="" aria-label="Search"';
+
+// A wide window shows the detail beside its list.
+const splitSource = `routes nav
+  home "/" Home
+    render=build
+  far "/far" Far
+    render=build
+  notfound Far
+    render=build
+component App
+  provide
+${['search', 'draft'].map(id => `    ${id} = ${id}`).join('\n')}
+${['search', 'draft'].map(id => `  action ${id}\n    nav = push(nav, path("far"))\n    focus("${id}")`).join('\n')}
+  view
+    column height="100vh"
+      outlet
+component Home
+  inject
+    search: action
+    draft: action
+  view
+    column navigationSplit=280
+      button "Search" press=search testId="search"
+      button "Draft" press=draft testId="draft"
+      input id="draft" value="" aria-label="Draft"
+      ${plainSearch}
+component Far
+  view
+    column
+      ${plainSearch}
 `;
 
 // A page long enough that its navigation code loads with the first link.
@@ -172,12 +209,19 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
     });
 
   for (const mode of modes)
-    test(`${mode} a command does not reach a covered page`, async () => {
+    test(`${mode} a command does not reach a covered page, nor leave it`, async () => {
       const active = `document.activeElement.id.split('@')[0]`;
-      const always = html => once(html, '(commandVisit??top)===top||', '');
-      for (const seed of [undefined, always]) {
+      const unscoped = html => once(once(html, 'if(row)return row;', ''), 'const from=key&&', 'const from=false&&');
+      const confined = html => once(html, 'return !page||', 'return ');
+      for (const [source, focused, seed] of [
+        [coveredSource(plainSearch), ''],
+        [coveredSource('Finder()'), ''],
+        [coveredSource('Finder()'), 'search', unscoped],
+        [coveredSource(plainSearch, 'shell'), 'shell'],
+        [coveredSource(plainSearch, 'shell'), '', confined],
+      ]) {
         const image = Promise.withResolvers(), asked = Promise.withResolvers();
-        await page(mode, coveredSource, async p => {
+        await page(mode, source, async p => {
           // The browser does not ask for the image of a covered page.
           await asked.promise;
           await p.evaluate(press('open'));
@@ -186,7 +230,7 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
             ? [expect.stringMatching(/draft is inert/)] : []);
           image.resolve(new Response(null, {status:404}));
           await fixtureReady(p, 'the covered page answers', `${shown('told')}.textContent === 'Told'`);
-          expect(await p.evaluate(active)).toBe(seed ? 'search' : '');
+          expect(await p.evaluate(active)).toBe(focused);
         }, {seed, onRequest(path) {
           if (path !== '/late.svg') return;
           asked.resolve();
@@ -194,6 +238,24 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
         }});
       }
     });
+
+  test('a command that opens a detail beside its list prefers the detail', async () => {
+    const list = html => once(html, ',[data-route-top="false"]', '');
+    for (const [command, place, seed] of [
+      ['search', ['search', 'true']],
+      ['search', ['search', 'false'], list],
+      ['draft', ['draft', 'false']],
+    ])
+      await page('release', splitSource, async p => {
+        await p.send('Emulation.setDeviceMetricsOverride', {width:1200, height:600, deviceScaleFactor:1, mobile:false});
+        expect(await p.evaluate(`(async()=>{
+          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+          ${press(command)};
+          const active = document.activeElement;
+          return [active.id.split('@')[0], active.closest('[data-route-top]')?.dataset.routeTop];
+        })()`), command).toEqual(place);
+      }, {seed});
+  });
 
   test('a lookup that keeps the covered page loses the command', async () => {
     for (const app of [source, returning])

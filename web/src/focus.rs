@@ -138,10 +138,10 @@ pub(crate) fn runtime(
     reveal: bool,
     geometry: bool,
     target_action: bool,
-    covered: Option<&str>,
+    pages: Option<crate::routes::Pages>,
 ) -> Result<String, String> {
     const APPLY: &str = "if(apply)return apply(node);";
-    let covers = covered.is_some();
+    let covers = pages.is_some();
     let targets = choose(
         covers,
         "commandTargets(group,key)",
@@ -159,9 +159,16 @@ pub(crate) fn runtime(
     };
     let refusal = |warning| if development { warning } else { "return;" };
     let missing = "const outside=r.ownerDocument.getElementById(id);return warnFocus(id,outside&&!r.contains(outside)?'outside the mount':'missing');";
+    let mut target =
+        crate::routes::select_template(include_str!("focus-target.js"), "covered", covers);
+    if let Some(pages) = pages {
+        target = target
+            .replace("COVERED", pages.covered)
+            .replace("UNDER", pages.under)
+            .replace("PAGE", pages.page);
+    }
     let mut script = crate::control_emission::parts(
-        crate::routes::select_template(include_str!("focus-target.js"), "covered", covers)
-            .replace("COVERED", covered.unwrap_or_default()),
+        target,
         &[
             ("targets", targets),
             ("target-arg", args),
