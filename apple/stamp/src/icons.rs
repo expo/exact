@@ -69,3 +69,7 @@ fn opaque_icon(bytes: &[u8]) -> bool {
         && Pixmap::decode_png(bytes)
             .is_ok_and(|p| p.pixels().iter().all(|pixel| pixel.alpha() == 255))
 }
+
+#[cfg(test)]
+#[path = "icons_tests.rs"]
+mod tests;
