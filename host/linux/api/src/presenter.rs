@@ -15,7 +15,7 @@ pub(super) fn unsupported(plan: &Plan, missing: BTreeMap<String, usize>) -> Stri
         let names = missing.into_keys().collect::<Vec<_>>().join(", ");
         return format!("{VIDEO_REFUSAL} Linux also cannot handle {names}.");
     }
-    format!("Linux engine does not admit {missing:?}")
+    format!("Remove {missing:?} from the Linux entry")
 }
 
 #[derive(Default)]
