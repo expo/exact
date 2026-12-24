@@ -29,8 +29,23 @@ fn seeded_caption_follows_the_scaled_page_unless_windows_supplies_the_colour() {
     assert_eq!(caption.tint(&frame, 8), page, "only a corner is clear");
     assert!(caption.extend(Some((2, 3)), Some(1), |_| true));
     assert_eq!(caption.tint(&frame, 8), 0);
+    frame.pixels[0] = page;
+    frame.pixels[1] = 0;
+    assert_eq!(caption.tint(&frame, 8), page);
     frame.pixels = vec![page];
     assert_eq!(caption.tint(&frame, 8), page);
+}
+
+#[test]
+fn seeded_the_first_light_caption_replaces_the_dark_preview_once() {
+    for high in [false, true] {
+        let caption = Caption::default();
+        let mut shown = Vec::new();
+        for change in [Change::Contrast(high), Change::Dark(false), Change::Page(0)] {
+            caption.update(change, |color, dark| shown.push((color, dark)));
+        }
+        assert_eq!(shown, [(None, false)]);
+    }
 }
 
 #[test]

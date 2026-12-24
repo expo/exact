@@ -48,7 +48,8 @@ impl Cutout {
             clip.right
         };
         let (left, height) = self.0.bounds(right);
-        if height == 0 || clip.right <= left {
+        let height = height.min(clip.bottom);
+        if height <= clip.top || clip.right <= left {
             return;
         }
         PatBlt(dc, left, 0, clip.right - left, height, BLACKNESS);
@@ -114,9 +115,33 @@ impl Cutout {
 #[derive(Clone, Copy, Default)]
 struct Band {
     width: i32,
+    height: i32,
+    dpi: u32,
+    zoomed: bool,
     edge: i32,
     buttons: [Option<(RECT, u32)>; 3],
 }
+
+impl Band {
+    // The new client origin can arrive before the new screen rectangles.
+    // A change of scale or frame can also change the buttons themselves.
+    fn shift(&mut self, client: RECT, dpi: u32, zoomed: bool) -> bool {
+        if dpi != self.dpi || zoomed != self.zoomed {
+            return false;
+        }
+        let delta = client.right - self.width;
+        self.width = client.right;
+        self.height = client.bottom;
+        for (rect, _) in self.buttons.iter_mut().flatten() {
+            unsafe { OffsetRect(rect, delta, 0) };
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/window/band.rs"]
+mod tests;
 
 impl TitleBar {
     /// Install once before showing a left-to-right overlapped window.
@@ -183,16 +208,12 @@ impl TitleBar {
     pub fn inset(&self) -> (i32, i32) {
         let band = self.band.get();
         let (left, height) = self.cutout.0.bounds(band.width);
-        (band.width - left, height)
+        (band.width - left, height.min(band.height))
     }
 
     unsafe fn measure(&self, hwnd: HWND, resizing: bool) {
         let mut client = RECT::default();
-        let mut origin = POINT::default();
-        if IsIconic(hwnd) != 0
-            || GetClientRect(hwnd, &mut client) == 0
-            || ClientToScreen(hwnd, &mut origin) == 0
-        {
+        if IsIconic(hwnd) != 0 || GetClientRect(hwnd, &mut client) == 0 {
             return;
         }
         if !captioned(hwnd) {
@@ -200,24 +221,19 @@ impl TitleBar {
             self.cutout.0.reserve(0, 0);
             return;
         }
-        if resizing {
-            // The new client origin can arrive before the new screen rectangles.
-            let mut band = self.band.get();
-            let delta = client.right - band.width;
-            band.width = client.right;
-            for (rect, _) in band.buttons.iter_mut().flatten() {
-                OffsetRect(rect, delta, 0);
-            }
+        let dpi = GetDpiForWindow(hwnd);
+        let zoomed = IsZoomed(hwnd) != 0;
+        let mut band = self.band.get();
+        if resizing && band.shift(client, dpi, zoomed) {
             self.band.set(band);
             return;
         }
-        let dpi = GetDpiForWindow(hwnd);
+        let mut origin = POINT::default();
+        if ClientToScreen(hwnd, &mut origin) == 0 {
+            return;
+        }
         let resizes = GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_THICKFRAME != 0;
-        let edge = if resizes && IsZoomed(hwnd) == 0 {
-            border(dpi)
-        } else {
-            0
-        };
+        let edge = if resizes && !zoomed { border(dpi) } else { 0 };
         // WM_GETTITLEBARINFOEX and ClientToScreen use the same DPI context.
         // DWM's group bounds can mix physical and logical pixels.
         let buttons = caption_buttons(hwnd, origin);
@@ -235,12 +251,15 @@ impl TitleBar {
         self.band.set(Band {
             buttons,
             width: client.right,
+            height: client.bottom,
+            dpi,
+            zoomed,
             edge,
         });
-        self.cutout.0.reserve(
-            client.right - left.clamp(0, client.right),
-            bottom.clamp(0, client.bottom),
-        );
+        // A later drag can expose the rest of a button clipped by this client.
+        self.cutout
+            .0
+            .reserve(client.right.saturating_sub(left), bottom);
     }
 
     unsafe fn hit(&self, hwnd: HWND, point: LPARAM) -> LRESULT {
@@ -262,7 +281,8 @@ impl TitleBar {
             } as LRESULT;
         }
         let (left, height) = self.cutout.0.bounds(b.width);
-        if (left..b.width).contains(&p.x) {
+        let in_row = (0..height.min(b.height)).contains(&p.y);
+        if in_row && (left..b.width).contains(&p.x) {
             for (rect, code) in b.buttons.iter().flatten() {
                 if PtInRect(rect, p) != 0 {
                     return *code as LRESULT;
@@ -272,7 +292,7 @@ impl TitleBar {
         let native = DefSubclassProc(hwnd, WM_NCHITTEST, 0, point);
         if native == HTCLIENT as LRESULT
             && (0..left).contains(&p.x)
-            && (0..height).contains(&p.y)
+            && in_row
             // A build that unwinds must not unwind into Windows. Leave the point to the page.
             && catch_unwind(AssertUnwindSafe(|| (self.draggable)(p.x, p.y))).unwrap_or(false)
         {

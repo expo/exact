@@ -91,18 +91,22 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   its place because Windows still draws it. Exclude the area from each blit,
   so a frame of any size leaves it clear, and give the window frame behind it
   the colour of the opaque page beside it. During a drag, anchor both the
-  cutout and the hit rectangles to the live right edge. Limit the reserved
-  area to the client and measure again when the drag ends. When the buttons
-  span the whole client, leave the caption colour to Windows. On a change
+  cutout and the hit rectangles to the live right edge. Keep the full
+  measurement so a narrow window can grow again. Clip the visible area
+  and hits to the client. Measure again on a DPI change, on maximize or
+  restore and when the drag ends. When the buttons span the whole client,
+  leave the caption colour to Windows. On a change
   to high contrast, restore the [system caption colour](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute)
   without waiting for another frame. Restore the page colour when it ends.
 
   Local Chat uses an opaque page. A presenter that shares the system
   backdrop can set the panel and toolbar margins with `TitleBar::set_margins`
   and name the second box with `Labels::toolbar`. Reapply both margins on
-  activation. A transparent toolbar beside the buttons or a transparent
-  left panel within the requested margin uses the system colour and the
-  current scheme. A presenter can also return the caption to Windows with
+  activation. Sample the top row beside the buttons and, with a left
+  margin, the top-left pixel. If either sample is less than fully opaque,
+  use the system colour and the current scheme. Apply the scheme on the
+  first update even if the preview set a different one. A presenter can
+  also return the caption to Windows with
   `Cutout::reset_tint`. [Check the colour and margin transitions](../host/windows/tests/window/caption.rs).
 
   Windows handles the buttons first and the resize edge if the window

@@ -17,6 +17,7 @@ pub(crate) enum Change {
 
 const CONTRAST: u64 = 1 << 32;
 const DARK: u64 = 1 << 33;
+const INITIALIZED: u64 = 1 << 34;
 
 fn colors(state: u64) -> (Option<u32>, bool) {
     let page = state as u32;
@@ -30,7 +31,7 @@ fn colors(state: u64) -> (Option<u32>, bool) {
 
 impl Caption {
     pub fn reserve(&self, width: i32, height: i32) {
-        let packed = (width as u64) << 32 | height as u64;
+        let packed = (width.max(0) as u64) << 32 | height.max(0) as u64;
         self.inset.store(packed, Ordering::Release);
     }
 
@@ -70,18 +71,19 @@ impl Caption {
             Change::Contrast(on) => (CONTRAST, u64::from(on) * CONTRAST),
             Change::Dark(on) => (DARK, u64::from(on) * DARK),
         };
-        let next = |old| (old & !mask) | bits;
+        // The preview may already have set a dark frame, even for a light page.
+        let next = |old| (old & !mask) | bits | INITIALIZED;
         let old = self
             .appearance
             .update(Ordering::AcqRel, Ordering::Acquire, next);
         if old == next(old) {
             return;
         }
-        let mut shown = colors(old);
+        let mut shown = (old & INITIALIZED != 0).then(|| colors(old));
         let mut desired = colors(next(old));
-        while shown != desired {
+        while shown != Some(desired) {
             apply(desired.0, desired.1);
-            shown = desired;
+            shown = Some(desired);
             desired = colors(self.appearance.load(Ordering::Acquire));
         }
     }
