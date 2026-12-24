@@ -206,9 +206,11 @@ fn fast_seek_moves_an_audio_and_no_video() {
             r#"component App:
   state playhead = 75
   state other = "song"
+  state last = ""
   action tick(t: number):
     playhead = t
   action back:
+    last = "clip"
     let next = max(0, playhead - 15)
     fastSeek({target}, next)
     playhead = next

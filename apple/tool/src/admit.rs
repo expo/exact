@@ -331,7 +331,7 @@ fn seeks_video(plan: &Plan) -> bool {
         })
     };
     plan.actions.iter().any(|action| {
-        // The last text that a statement or a branch starts with.
+        // The text that the running statement, or its last branch, starts with.
         let (mut first, mut starts) = (None, true);
         instructions_of(plan.code_at(action.body))
             .flatten()
@@ -340,20 +340,13 @@ fn seeks_video(plan: &Plan) -> bool {
                 if ins.op == O::Str && starts {
                     first = Some(word());
                 }
-                starts = matches!(
+                let ends = matches!(
                     ins.op,
-                    O::Command
-                        | O::StoreSlot
-                        | O::Pop
-                        | O::BindLocal
-                        | O::DropLocal
-                        | O::Jump
-                        | O::JumpIfFalse
+                    O::Command | O::StoreSlot | O::Pop | O::BindLocal | O::DropLocal
                 );
-                ins.op == O::Command && {
-                    let target = first.take();
-                    word() == "fastSeek" && target.is_some_and(names_video)
-                }
+                starts = ends || matches!(ins.op, O::Jump | O::JumpIfFalse);
+                let target = if ends { first.take() } else { None };
+                ins.op == O::Command && word() == "fastSeek" && target.is_some_and(names_video)
             })
     })
 }

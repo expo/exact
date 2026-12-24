@@ -154,7 +154,10 @@ extension AudioPlayer {
     player!.pause()
     source = "assets/short.wav"
     set(0)
-    expect([.play, .ended], "another source")
+    expect([.pause], "a system pause just before another source")
+    set(1)
+    set(0)
+    expect([.play, .ended], "Play")
     set(1)
     set(2)
     expect([.play], "a loop")
@@ -255,7 +258,10 @@ extension AudioPlayer {
     seek(to: 50)
     (source, position) = ("assets/chapter2.wav", 75)
     set(0)
-    precondition(player!.rate == 0, "the beginning is heard before the position")
+    let started = player!.observe(\.rate) { player, _ in
+      precondition(player.currentTime().seconds >= 75, "the beginning is heard before the position")
+    }
+    defer { started.invalidate() }
     let first = next(6).filter { $0.kind == .timeupdate }
     precondition(!first.isEmpty && first.allSatisfy { (75..<80).contains($0.seconds) }, "\(first)")
     source = "assets/chapter.wav"

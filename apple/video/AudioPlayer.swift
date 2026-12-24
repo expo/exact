@@ -62,17 +62,20 @@ import AVFoundation
     let changed = self.source != source
     let (previousRate, previousPosition) = (self.rate, self.position)
     let pressedPlay = paused && flags & 1 == 0
+    let stops = changed && isStopped
     if changed { unload() }
     self.source = source
     paused = flags & 1 != 0
     looping = flags & 2 != 0
     (self.rate, self.position) = (rate, position)
     if pressedPlay { held = false }
+    if stops { held = true }
     if changed && !source.isEmpty {
       guard let url = Self.url(source, bundle: bundle) else { return send(.mediaerror) }
       install(url)
     }
     guard let player else { return }
+    if stops { stopped() }
     let muted = flags & 4 != 0
     let wasSilent = !Self.isAudible(player)
     if player.isMuted != muted { player.isMuted = muted }
@@ -220,11 +223,15 @@ import AVFoundation
   }
 
   /// Headphones that come off, a call and another app all stop a player that should run.
+  private var isStopped: Bool {
+    guard let player, player.rate == 0, phase != .suspended, !paused, !ended, !held else {
+      return false
+    }
+    return !isWaitingToSeek && player.currentItem?.status != .failed
+  }
+
   private func holdIfStopped() {
-    guard let player, player.rate == 0, phase != .suspended, !paused, !ended, !held,
-      !isWaitingToSeek,
-      player.currentItem?.status != .failed
-    else { return }
+    guard isStopped else { return }
     held = true
     stopped()
   }

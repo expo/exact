@@ -132,11 +132,18 @@ extension SceneAudioView {
     precondition(player.currentItem == nil && next.rate == 0)
     resume()
     precondition(next.rate == 1)
+    next.pause()
+    set(0)
+    guard let last = audio.player else { fatalError() }
+    precondition(last !== next && last.rate == 0, "a new source ended a system pause")
+    set(1)
+    set(0)
+    precondition(last.rate == 1)
     suspend(Notification(name: UIScene.didDisconnectNotification))
-    precondition(next.rate == 0)
+    precondition(last.rate == 0)
     stop()
     resume()
-    precondition(next.currentItem == nil && next.rate == 0)
+    precondition(last.currentItem == nil && last.rate == 0)
   }
 }
 
