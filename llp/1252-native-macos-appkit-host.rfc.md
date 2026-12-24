@@ -2493,9 +2493,13 @@ They then check the hit targets and all four edges of a stationary overlay (LLP 
 
 Apply changed `scrollLeft` and `scrollTop` axes after the document and its
 insets settle, before commands such as `scrollIntoView` (LLP 1172.023.000).
-A live gesture keeps the clip until settlement. A scroller under an inert
-ancestor waits until it can report its position. On activation a list
-reports its clip once even if the new request leaves the origin unchanged.
+A live gesture keeps the clip until settlement. A newly mounted, visible
+scroller takes its opening position even under an inert ancestor. Keep
+the write for the report on activation. A hidden page waits, and a retained
+inert scroller keeps the reader's place until activation. Inert scrollers
+reject hits even in blank space. Accessibility hiding alone allows hits.
+On activation a list reports its clip once even if the new request leaves
+the origin unchanged.
 The worker may have prepared different rows while the list was inert.
 When an entry changes or disappears, retry pending writes after inset
 layout. A split can uncover a retained list without moving its frame.
