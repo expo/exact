@@ -66,6 +66,8 @@ pub(crate) fn script(
         return Err(why.into());
     }
     let deferred_local = census.split_regions && !cold && no_requests;
+    let commands = crate::commands::selected(plan);
+    // A change of locale replaces only text the page already holds, so its turn settles here.
     let local = selection::local(
         plan,
         development,
@@ -73,7 +75,11 @@ pub(crate) fn script(
         no_requests,
         deferred_local,
         plan_hover,
-    );
+    ) || commands.locale
+        && !crate::commands::browser(plan)
+        && no_requests
+        && plan.timers.is_empty()
+        && !cold;
     if census.split_regions && local {
         local_request_rows(plan)?;
     }
@@ -289,7 +295,7 @@ pub(crate) fn script(
         }
         js.push_str(&session);
     }
-    js.push_str(&crate::texts::runtime(plan));
+    js.push_str(&crate::texts::runtime(plan, census.app_id.as_deref())?);
     let persisted_slots = crate::web_persist::eligible_slots(plan, census, &reached);
     if !persisted_slots.is_empty() {
         js.push_str(&crate::web_persist::runtime(
@@ -559,7 +565,9 @@ pub(crate) fn script(
         ""
     });
     let viewport_lists = crate::viewport_list::enabled(plan);
-    let mode_sheet = census.fragment.is_some() && !census.mode_css.is_empty() && !viewport_lists;
+    let mode_sheet = census.fragment.is_some()
+        && (!census.mode_css.is_empty() || crate::tint::enabled(plan))
+        && !viewport_lists;
     let ordered = root_only
         && plan.facts.fixed_buttons.get().is_none()
         && !mode_sheet
@@ -621,6 +629,9 @@ pub(crate) fn script(
         let keep_rows = local && !deferred_local || transport.after_history;
         runtime = route_turn(plan, runtime, local, keep_rows)?;
     }
+    if commands.locale {
+        crate::texts::prepare(plan, &mut runtime)?;
+    }
     let settled = guards && plan.route_hold_slot().is_some();
     let fence = guards && crate::routes::operations(plan).reset;
     // A field can cancel an outer reset. Compare each tentative router
@@ -637,7 +648,7 @@ pub(crate) fn script(
     };
     let split = routed && !plan.route_splits.is_empty();
     let finite = pick(
-        crate::resource::guarded(plan, None),
+        crate::resource::guarded(plan, None) || plan.facts.expr_finite.get(),
         include_str!("finite.js"),
     );
     let pairs = [
@@ -1255,7 +1266,21 @@ pub(crate) fn script(
         if !boot_validation.is_empty() {
             let _ = write!(js, "try{{{boot_validation}}}catch(error){{verdict='CommitRefused';turn.error=error;return;}}");
         }
-        // Calls share definition keys in the markup until adoption stamps instance keys.
+        // Calls share definition keys in the markup until adoption stamps instance keys. So do rows:
+        // without adoption the first turn makes a row again, and the text typed into it is lost.
+        // Adoption goes by position, so the first view must be the published one. An element that
+        // the first turn makes again reports a load that was over before the script ran.
+        let mut events = plan.handlers.iter().map(|handler| handler.event);
+        let row_text = !events.any(|kind| matches!(kind, E::Load | E::Error))
+            && census.fragment.is_none()
+            && census.embed.is_none()
+            && plan.router.is_none()
+            && persisted_slots.is_empty()
+            && plan.resources.is_empty()
+            && plan.view_nodes().any(|(_, node)| {
+                node.node_type == exact_kernel_style::NodeType::TextInput as u8
+                    && plan.repeated(node.arm)
+            });
         if !cold_patch
             && !component_keys
             && !isolated
@@ -1268,6 +1293,7 @@ pub(crate) fn script(
             && !routed
         {
             js.push_str("if(r._log?.length");
+            js.push_if(row_text, "||[...r.querySelectorAll('input:not([type=checkbox],[type=range],[type=color]),textarea')].some(n=>n.value!==n.defaultValue)");
             js.push_if(development, "||globalThis.exactSessionCold");
             js.push(')');
         }
