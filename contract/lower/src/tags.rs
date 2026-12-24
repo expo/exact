@@ -1095,7 +1095,7 @@ pub(crate) fn validate_list(
     {
         return super::err(
             "lower-list-virtualized",
-            format!("`{}` is a virtualized list's estimate; add `virtualized=true` (the windowed list without it is deleted, LLP 1070)", estimate.name),
+            format!("`{}` is a virtualized list's estimate; add `virtualized=true` (the windowed list without it is deleted)", estimate.name),
             estimate.span,
         );
     }

@@ -1186,15 +1186,35 @@ fn face_counts(
                 }
                 let omitted = lower.without_inherited(attrs);
                 let attrs = omitted.as_deref().unwrap_or(attrs);
-                let class = lower.class_rows(attrs)?.map(|(_, rows)| rows).unwrap_or_default();
+                let class = lower
+                    .class_rows(attrs)?
+                    .map(|(_, rows)| rows)
+                    .unwrap_or_default();
                 for a in class.iter().chain(attrs) {
-                    if matches!(a.name.as_str(), "class" | "testId") { continue; }
+                    if matches!(a.name.as_str(), "class" | "testId") {
+                        continue;
+                    }
                     let allowed = match crate::tags::attr(&a.name) {
                         Some(crate::tags::AttrTarget::Styles(rows)) => rows.iter().all(|r| {
                             if tag == "text" {
-                                matches!(r, StyleId::FontSize | StyleId::FontWeight | StyleId::TextColor | StyleId::WhiteSpace | StyleId::LineClamp | StyleId::TextAlign)
+                                matches!(
+                                    r,
+                                    StyleId::FontSize
+                                        | StyleId::FontWeight
+                                        | StyleId::TextColor
+                                        | StyleId::WhiteSpace
+                                        | StyleId::LineClamp
+                                        | StyleId::TextAlign
+                                )
                             } else {
-                                matches!(r, StyleId::TintColor | StyleId::FontSize | StyleId::FontWeight | StyleId::SymbolRendering | StyleId::SymbolPalette)
+                                matches!(
+                                    r,
+                                    StyleId::TintColor
+                                        | StyleId::FontSize
+                                        | StyleId::FontWeight
+                                        | StyleId::SymbolRendering
+                                        | StyleId::SymbolPalette
+                                )
                             }
                         }),
                         _ => false,
@@ -1207,7 +1227,7 @@ fn face_counts(
                         let message = match (tag.as_str(), a.name.as_str()) {
                             ("text", "line-clamp" | "numberOfLines") => "a native button supports `line-clamp` of 1 (single-line truncation), not multi-line clamping; write a custom `button` for multi-line clamping".to_string(),
                             ("image", "width" | "height") if !positional.first().is_some_and(symbol_source) => format!("a raster face needs `button appearance=\"none\"`; put `{}` on its image there to size the picture's box", a.name),
-                            ("image", "width" | "height") => format!("write `font-size=…` for the symbol's size in a native button, not `{}`: there a symbol's `font-size` is its point size and `width` would size a box (LLP 1069.011.001 D4); a box of that size is a custom `button`", a.name),
+                            ("image", "width" | "height") => format!("write `font-size=…` for the symbol's size in a native button, not `{}`: there a symbol's `font-size` is its point size and `width` would size a box; a box of that size is a custom `button`", a.name),
                             (_, name) if name == "role" || name.starts_with("aria-") => format!("put the `{name}` on a node beside the button: a button's content is presentational (WAI-ARIA 1.2, a button's children are presentational), so it is not announced inside it; name the button with `aria-label` if its words differ"),
                             ("image", "color") if positional.first().is_some_and(symbol_source) => "a native button's symbol is coloured with `-exact-tint-color`, not `color`; a floating round control is `buttonStyle=\"glass\"` (or `\"prominent-glass\"`), still the platform's button".to_string(),
                             _ => format!("a native button's `{tag}` takes no `{}`; write a custom `button` for other face rows", a.name),

@@ -367,7 +367,7 @@ pub fn declared(params: &[ParamToken]) -> (Vec<LowerError>, Vec<usize>) {
                 errors.push(refuse(
                     "forma-param-control",
                     format!(
-                        "param `{}`: a {} takes `control=` {}, not `{c}` (D15)",
+                        "param `{}`: a {} takes `control=` {}, not `{c}`",
                         t.full,
                         p.kind,
                         controls(&p.kind).join(", ")
@@ -522,7 +522,7 @@ pub fn folded_in(
                 let n = match (p.kind.as_str(), v) {
                     ("length", Value::Length(Length::Px(n))) => *n,
                     ("length", other) => {
-                        errors.push(refuse("forma-range-unit", format!("param `{}` is `{}`: a ranged length is px, so its range is checked at build; a `rem`, `em` or text style is not (D15)", t.full, other.css())));
+                        errors.push(refuse("forma-range-unit", format!("param `{}` is `{}`: a ranged length is px, so its range is checked at build; a `rem`, `em` or text style is not", t.full, other.css())));
                         break;
                     }
                     (_, Value::Number(n)) | (_, Value::Duration(n)) => *n,

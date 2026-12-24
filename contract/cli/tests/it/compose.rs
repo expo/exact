@@ -431,7 +431,7 @@ fn invalid_position_literals_name_the_value_and_the_fix() {
             "`position=\"{position}\"` is not a valid `position`: expected one of \"relative\", \"absolute\", \"static\", \"sticky\""
         );
         if position == "fixed" {
-            expected.push_str("; `fixed` is not a row (LLP 1001): pin a box to the viewport with `absolute`, directly inside a viewport-sized root that does not scroll (its content scrolls in a `scroll` beside it)");
+            expected.push_str("; `fixed` is not a row: pin a box to the viewport with `absolute`, directly inside a viewport-sized root that does not scroll (its content scrolls in a `scroll` beside it)");
         }
         for (tag, attrs) in [
             ("text \"toast\"", "bottom=0"),

@@ -240,7 +240,7 @@ pub(crate) fn read_only<'a>(
             file == p.home || file == p.path || (real_file.is_some() && real_file == real(&p.path))
         }) {
             return Err(json!({"message": format!(
-                "`{file}` is the package `{}`'s design, which is read-only (D11): set the token in the app's design",
+                "`{file}` is the package `{}`'s design, which is read-only: set the token in the app's design",
                 p.package.as_deref().unwrap_or_default()
             )}));
         }
