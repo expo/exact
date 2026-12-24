@@ -13,7 +13,7 @@ pub mod test_permission;
 
 mod apple;
 pub use apple::{
-    apple_access, apple_provider, check_ios_location, ios_background_audio,
+    apple_access, apple_provider, check_ios_background, ios_background_audio, ios_calls_requested,
     requests_background_audio, AppleAccess, AppleAccessError, AppleProvider,
 };
 pub mod install;
@@ -23,7 +23,7 @@ mod parse;
 mod release;
 #[cfg(test)]
 use release::release_for;
-pub use release::{inspect, protocol_routes, release, release_record, Release};
+pub use release::{check_ios_calls, inspect, protocol_routes, release, release_record, Release};
 
 /// URI scheme syntax (RFC 3986 §3.1). Each host checks which schemes it can handle.
 pub fn valid_scheme(scheme: &str) -> bool {
@@ -365,7 +365,7 @@ fn add_sources(
         // A declaration lists every host. Preserve a broken adapter's
         // diagnostic there until the corresponding target is selected.
         let files = if targets.contains(&target) {
-            match apple::check_recording(&schema.slices[0].grants, target)
+            match apple::check_background_requirements(&schema.slices[0].grants, target)
                 .and_then(|_| source_files(root, target, consulted))
             {
                 Ok(files) => files,
@@ -707,10 +707,27 @@ pub fn app_owned(id: &str) -> bool {
 pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (&str, &str)> {
     plan.modules.iter().filter_map(|m| {
         let id = plan.str(m.package);
+        let name = plan.str(m.declared);
         match provider_interface(id) {
-            browser::PACKAGE_ID | translation::PACKAGE_ID => Some((plan.str(m.declared), id)),
+            browser::PACKAGE_ID | translation::PACKAGE_ID => Some((name, id)),
+            media::PACKAGE_ID if media::VIDEO_CALLS.contains(&name) => Some((name, id)),
             _ => None,
         }
+    })
+}
+
+/// The refusal of each such call, with the remedy for other iOS products.
+pub fn standalone_ios_refusals(
+    plan: &exact_plan::Plan,
+) -> impl Iterator<Item = (String, String)> + '_ {
+    standalone_apple_calls(plan).map(|(name, id)| {
+        (
+            format!(
+                "{name} from {} requires a standalone UIKit app",
+                provider_interface(id)
+            ),
+            format!("Use {name} without collections, Canvas drawers or worlds."),
+        )
     })
 }
 
@@ -725,6 +742,7 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             continue;
         };
         let linked = match (m.package.as_str(), slice, m.declared.as_str()) {
+            (media::PACKAGE_ID, media::VIDEO, name) => ios && media::VIDEO_CALLS.contains(&name),
             (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
             | (browser::PACKAGE_ID, browser::CORE, browser::OPEN) => {
                 matches!(target, "ios" | "macos" | "android")
@@ -758,12 +776,18 @@ pub fn recording_schema(
     plan: &exact_plan::Plan,
     id: &str,
     schema: ModuleSchema,
+    target: Target,
 ) -> Result<ModuleSchema, String> {
+    let mut allowed: Vec<(&str, &[&str])> =
+        vec![(media::AUDIO, &[media::START, media::STOP, media::LEVEL])];
+    if target == Target::Ios {
+        allowed.push((media::VIDEO, media::VIDEO_CALLS));
+    }
     linked_slice(
         plan,
         id,
         schema,
-        &[(media::AUDIO, &[media::START, media::STOP, media::LEVEL])],
+        &allowed,
         include_bytes!("../../registry/declarations/media.json"),
     )
 }

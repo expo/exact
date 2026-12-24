@@ -3312,6 +3312,7 @@ dependencies = [
  "contract-syntax",
  "exact-grants",
  "exact-plan",
+ "exact-plan-analysis",
  "exact-schema",
  "serde",
  "serde_json",
