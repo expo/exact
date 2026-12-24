@@ -240,14 +240,18 @@ preparing the request. For a mutation named `saved`, writing `saved = none`
 in its handler acknowledges only that failure. It preserves the last answer
 and any newer send.
 
-A child component can own a mutation at a fixed use, under an `if` and under
-an arm of a view `match` on an enum, string, resource or mutation. It cannot
-in a `for` row, an arm of a `match` on an option, a tab panel, a route screen
-or a component `key=`. If the child unmounts during a send, the session still
-finishes the write, as long as its window stays open. The result, status and
-handlers of that send end with the child: when the child is shown again, it
-starts without them. The mutation's `refreshes` can name only the child's own
-resources, which request nothing while the child is hidden.
+A child component can own a mutation at a fixed use, under an `if` or in a
+view `match` arm for an enum, a string or the outcome of a resource or
+mutation. Keep the mutation outside `for` rows, option `match` arms (`some`
+and `none`), tab panels, route screens and components with `key=`.
+
+If the child unmounts during a send, the session keeps the accepted write
+until it finishes or the session ends. Unmounting clears the mutation's
+result and status. A late reply cannot run that send's handlers, even if
+the child appears again.
+
+The mutation's `refreshes` can name only the child's own resources, which
+request nothing while the child is hidden.
 
 To refresh a root resource after the child closes, declare the mutation in
 the root component and pass the action that sends it as a prop.
