@@ -237,10 +237,11 @@ and any newer send.
 
 A child component under an `if` or a view `match` arm can own a mutation,
 outside a `for` row, an option `match` arm, a tab panel, a route screen or a
-component `key=`. If the child unmounts during a send, the session finishes
-the write. The result, status and handlers end with that child. Showing it
-again starts with none of them. The mutation's `refreshes` can name only the
-child's own resources, which request nothing while the child is hidden.
+component `key=`. If the child unmounts during a send, the session still
+finishes the write, as long as its window stays open. The result, status and
+handlers of that send end with the child: when the child is shown again, it
+starts without them. The mutation's `refreshes` can name only the child's own
+resources, which request nothing while the child is hidden.
 
 The static web build refuses a mutation in a child under an `if` or view
 `match` arm. For static web, or to refresh a root resource after the child

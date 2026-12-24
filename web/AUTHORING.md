@@ -136,7 +136,7 @@ Use `light-dark(light, dark)` to follow the color scheme. See [themes and animat
 
 Bind `dblclick` to a control with `gesture="tap(taps=2)"` to handle its second tap (tracked per mounted control, including in `if` branches and keyed rows). To read where the last tap lifted, end the action's parameters with a `TapEvent`, as in `action zoom(e: TapEvent)`, and write `gesture` as a literal string. `e.offsetX` and `e.offsetY` are in CSS pixels from the top left of the control, before translation, rotation and scale. See [gestures](../docs/site/pages/motion.md#gestures) for a photo that zooms at the tapped point.
 
-Gesture builds include `exact-motion.mjs` and `motion.wasm`. The publisher builds missing WebAssembly offline. From a checkout, install the `wasm32-unknown-unknown` Rust target and fetch the locked crates first. For a standalone publisher, set `EXACT_WEB_MOTION_WASM` to the path of `exact_web_motion.wasm` from the matching checkout. Build that module with `--features tap-position` if a `dblclick` action takes a `TapEvent`, and without the feature otherwise.
+Gesture builds include `exact-motion.mjs` and `motion.wasm`. The publisher builds missing WebAssembly offline. From a checkout, install the `wasm32-unknown-unknown` Rust target and fetch the locked crates first. For a standalone publisher, set `EXACT_WEB_MOTION_WASM` to the path of `exact_web_motion.wasm` from the matching checkout. To build that module, run `cargo rustc --release --target wasm32-unknown-unknown -p exact-web-motion --lib --crate-type cdylib` in the checkout. Add `--features tap-position` only if a `dblclick` action takes a `TapEvent`.
 
 ## Serve and deploy
 

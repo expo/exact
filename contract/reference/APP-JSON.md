@@ -107,6 +107,8 @@ A link that starts the app opens in its first window. While the app runs, `windo
 | `reuse`, `single` | The frontmost [matching window](../../docs/site/pages/windows.md#which-window-comes-forward), or a new one if none matches. |
 | `new` | A new window. |
 
+Windows that are hidden or minimized come after the visible ones.
+
 This applies to an app that can open more than one window: it calls `openWindow`, has a link that opens a window, or sets `window=` to `reuse`, `single` or `new` on a route. Any other app, and any app with an origin collection, opens the link in its first window.
 
 ### Receiving text on iOS
