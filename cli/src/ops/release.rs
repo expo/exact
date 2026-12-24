@@ -748,7 +748,6 @@ fn build_mobile(
         }
     }
     let (mut check, _) = super::check::check_source(request, "app.contract", false, None);
-    // A source checkout builds the update library. An installed toolchain has none.
     let installed = cfg!(windows) || std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some();
     if !ios && installed && request.cwd.join("delivery.json").is_file() {
         check.findings.push(
