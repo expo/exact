@@ -535,6 +535,7 @@ grow = [
   [37, "Keep keyboard focus on a replacement tab for the same panel. Remember the current Tab stop's unique panel before an edit."],
   [201, "Contract functions can compute distances and angles with matching square roots, sines and cosines on every host, and only pages that use trigonometry include its code."],
   [260, "Web stylesheets can read a component’s current value before activation and after each change."],
+  [24, "Keep the divider in the active split tab. Use the stack entry's visit ID to select the top pane and track its modal, even when two entries have the same URL."],
 ]
 
 [[piece]]
