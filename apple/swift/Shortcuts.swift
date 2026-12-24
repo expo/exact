@@ -63,7 +63,8 @@ extension AppDelegate {
     let entries = ScreenController.shortcuts(screens).filter { key in
       !native.contains { $0.input == key.input && $0.modifierFlags == key.modifierFlags }
     }
-    builder.insertElements(entries, atStartOfMenu: .application)
+    let remaining = placeCommands(screens, builder, entries)
+    builder.insertElements(remaining, atStartOfMenu: .application)
   }
 }
 
@@ -101,19 +102,23 @@ extension ScreenController {
       + Self.shortcuts([self]).filter { resolve($0, name: true) != nil }
   }
 
+  fileprivate func inShortcutPresentation(_ scene: Snapshot, _ id: UInt32) -> Bool {
+    #if ALERTS
+      if usesShortcutMenu, let dialogs = soleSession?.dialogues {
+        let path = sequence(first: id) { UInt32(exactly: scene.parent($0)) }
+        return path.first(where: { dialogs.row($0) != nil }) == dialogs.presentedChain().last
+      }
+    #endif
+    return true
+  }
+
   private func resolve(_ command: UICommand, name: Bool = false) -> [UInt32]? {
     guard let scene = soleSession?.snapshot, let info = command.propertyList as? [Any],
       let key = info.first as? String, let buttons = info.last as? WindowButtons
-    else { return nil }
+    else { return placedTarget(self, command) }
     let match = buttons[windowID]?.lazy.filter { target in
       guard target.count == 2, let node = scene.node(target[0]) else { return false }
-      #if ALERTS
-        if usesShortcutMenu, let dialogs = self.soleSession?.dialogues {
-          let path = sequence(first: target[0]) { UInt32(exactly: scene.parent($0)) }
-          guard path.first(where: { dialogs.row($0) != nil }) == dialogs.presentedChain().last
-          else { return false }
-        }
-      #endif
+      guard self.inShortcutPresentation(scene, target[0]) else { return false }
       return node.flags & SceneFlag.pressable != 0
         && (node.width > 0 || node.height > 0 || shortcutBarItem(scene, target[0]))
         && scene.acceptsTarget(target[0], generation: target[1])
@@ -128,7 +133,7 @@ extension ScreenController {
     if resolve(command, name: true) == nil { command.attributes = [.disabled, .hidden] }
   }
 
-  @objc private func activateShortcut(_ command: UIKeyCommand) {
+  @objc fileprivate func activateShortcut(_ command: UICommand) {
     guard let host = soleSession, let button = resolve(command) else { return }
     if let editor = shortcutEditor(host), editor.markedTextRange != nil {
       editor.unmarkText()
@@ -138,3 +143,9 @@ extension ScreenController {
     host.dispatchPress(button[0], generation: button[1], snapshot: scene)
   }
 }
+
+@MainActor private func placeCommands(
+  _: [some UIViewController], _: UIMenuBuilder, _ keys: [UIKeyCommand]
+) -> [UIKeyCommand] { keys }
+
+@MainActor private func placedTarget(_: some UIViewController, _: UICommand) -> [UInt32]? { nil }

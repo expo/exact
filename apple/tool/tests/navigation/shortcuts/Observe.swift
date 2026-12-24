@@ -79,4 +79,47 @@ final class Observe: XCTestCase {
       checkMenu([])
     }
   }
+
+  @MainActor func testPlacedCommands() {
+    guard #available(iOS 27, *) else { return }
+    let app = XCUIApplication(bundleIdentifier: "org.exact.shortcuts")
+    XCUIDevice.shared.press(.home)
+    app.launch()
+    let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    func menu(_ title: String) -> [XCUIElement] {
+      system.statusBars.staticTexts["Shortcuts"].tap()
+      let titles = system.statusBars.buttons.allElementsBoundByIndex.map(\.label)
+      XCTAssertEqual(titles.filter { $0.hasPrefix("Study") }, ["Study", "Study Tools"])
+      system.statusBars.buttons[title].tap()
+      return system.collectionViews.buttons.allElementsBoundByIndex
+    }
+    func choose(_ title: String, _ command: String) {
+      let rows = menu(title)
+      if title == "Study" {
+        XCTAssertEqual(rows.map(\.label), ["Reveal", "Undo"])
+        if rows.count == 2 {
+          XCTAssertGreaterThan(rows[1].frame.minY, rows[0].frame.maxY, "missing separator")
+        }
+      }
+      let row = rows.first { $0.label == command }
+      XCTAssertNotNil(row, "\(rows.map(\.label))")
+      row?.tap()
+    }
+    choose("Study", "Reveal")
+    XCTAssertTrue(app.staticTexts["Reveals 1"].exists)
+    choose("File", "Another deck")
+    XCTAssertTrue(app.staticTexts["Reveals 0"].waitForExistence(timeout: 10))
+    // SpringBoard shows the app menu in the status bar on activation.
+    XCUIDevice.shared.press(.home)
+    app.activate()
+    choose("Study", "Reveal")
+    choose("Study", "Reveal")
+    XCTAssertTrue(app.staticTexts["Reveals 2"].exists)
+    app.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(app.staticTexts["Reveals 1"].waitForExistence(timeout: 10))
+    XCUIDevice.shared.press(.home)
+    app.activate()
+    choose("Study Tools", "Reset cards")
+    XCTAssertTrue(app.staticTexts["Reveals 0"].exists)
+  }
 }

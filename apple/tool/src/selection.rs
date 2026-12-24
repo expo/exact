@@ -401,9 +401,22 @@ mod tests;
 /// UIKit also reads the accent mask and reports marked text.
 pub fn native_hints(plan: &Plan) -> bool {
     shared_native_hints(plan)
+        || menu_commands(plan)
         || marked_input(plan)
         || composition_end(plan)
         || exact_core_link::plan_paints_accent(plan)
+}
+
+// MenuCommand is in the native catalogue. A shortcut alone has a standalone row.
+pub(crate) fn menu_commands(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_prop(PropId::MenuPlacement)
+            && literal_string(plan, b.expr).is_none_or(|value| {
+                value
+                    .split_whitespace()
+                    .any(|word| !matches!(word, "none" | "dock" | "status"))
+            })
+    })
 }
 
 pub(crate) fn shortcuts(plan: &Plan) -> bool {
