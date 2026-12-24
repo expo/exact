@@ -776,6 +776,12 @@ component App:
         (source.replace("palette.ink", "\"CanvasText\""), true),
         (source.replace("AccentColor", "#c00"), false),
         (
+            source
+                .replace("ink: string", "ink: string, label: string")
+                .replace("ink=\"AccentColor\"", "ink=\"#c00\", label=\"AccentColor\""),
+            false,
+        ),
+        (
             format!("theme:\n  AccentColor = \"#abc\"\n\n{source}"),
             false,
         ),

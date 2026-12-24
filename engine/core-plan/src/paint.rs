@@ -1281,6 +1281,7 @@ impl crate::BoundStyle for DynamicChoice {
                         | exact_schema::StyleCodec::KeywordColor
                         | exact_schema::StyleCodec::Paint
                 ) && value.as_str().is_some()
+                    && write.turn.read(write.site).is_none()
             }) {
                 write.journal.push(format!(
                     "view {}: invalid {} colour, declaration cleared",

@@ -611,6 +611,9 @@ fn android_checks_system_colours_in_caret_color_and_reads_open_values() {
     let alias = "theme:\n  brand = \"AccentColor\"\n  AccentColor = \"#a92d21\"\n\n";
     let settled =
         app(fixed, "tint").replace("  action", "  derive tint = \"accentcolor\"\n  action");
+    // Product themes still require fixed tokens, even on a field with a role-aware caret.
+    let contextual = run_app("exact check android", &app(role, r#""brand""#));
+    assert!(finding(&contextual, "theme.contextual").is_some());
     let admitted = [
         settled,
         app(choose, r#"(choose(ink, "AccentColor"))"#),
@@ -620,7 +623,6 @@ fn android_checks_system_colours_in_caret_color_and_reads_open_values() {
         app("", r#"(ink == "" ? "auto" : "CanvasText")"#),
         app("", r#"(ink == "" ? "AccentColor" : ink)"#),
         app("", r#"(ink == "" ? none : "AccentColor")"#),
-        app(role, r#""brand""#),
         app("", "ink").replace("\"#abc\"", "\"AccentColor\""),
         app("", "ink").replace("= next", r#"= next == "auto" ? "auto" : "AccentColor""#),
         app("", "ink").replace("  ink = next", kept),

@@ -28,7 +28,7 @@ pub(crate) fn open_roles(
                 result = result.and_then(|_| arm(&value, parse(plan, binding, &value)?));
             }
         });
-        return result;
+        result?;
     }
     let mut word = None;
     for step in bytecode::transitive_instructions(plan, &plan.code_at(binding.expr)) {
@@ -90,49 +90,48 @@ pub(crate) fn caret_follows_host(plan: &Plan, binding: &BindingsRow) -> bool {
     found
 }
 
-/// Check a projected literal without treating another field or a predicate
-/// in the initializer as the colour. Computed inputs stay with the reader.
 pub(crate) fn invalid_initial_colour(plan: &Plan, binding: &BindingsRow) -> bool {
     use exact_kernel_style::StyleCodec::{ColorValue, KeywordColor, Paint};
-    use exact_plan::{
-        bytecode::instructions,
-        Opcode::{Field, LoadSlot, Record, Return, Str},
-        StrId, TypesId,
-    };
-    if !matches!(
+    matches!(
         binding.style_id().map(StyleId::codec),
         Some(ColorValue | KeywordColor | Paint)
-    ) {
-        return false;
+    ) && initial_word(plan, binding.expr).is_some_and(|word| {
+        matches!(
+            android(plan, binding, &Value::str(word)),
+            None | Some(Declaration::Invalid(_))
+        )
+    })
+}
+
+/// A field read from a record initialized with one instruction per field.
+/// Other fields can name a system colour without making this one dynamic.
+fn initial_word(plan: &Plan, expr: exact_plan::Code) -> Option<&str> {
+    use exact_plan::{bytecode::instructions, Opcode as Op, StrId, TypesId};
+    let code = plan.code_at(expr);
+    let mut steps = instructions(&code);
+    let slot = steps.next()?.ok()?;
+    let field = steps.next()?.ok()?;
+    if (slot.op, field.op, steps.next()?.ok()?.op) != (Op::LoadSlot, Op::Field, Op::Return) {
+        return None;
     }
-    let code = plan.code_at(binding.expr);
-    let mut steps = instructions(&code).flatten();
-    let (Some(slot), Some(field), Some(end)) = (steps.next(), steps.next(), steps.next()) else {
-        return false;
-    };
-    if (slot.op, field.op, end.op) != (LoadSlot, Field, Return) {
-        return false;
+    let init = plan.slots.get(slot.args[0] as usize)?.init;
+    let code = plan.code_at(init);
+    let mut word = None;
+    let mut steps = instructions(&code);
+    for index in 0u32.. {
+        let step = steps.next()?.ok()?;
+        if step.op == Op::Record {
+            let count = plan.type_(TypesId(step.args[0] as u32)).fields.len;
+            return (index == count && steps.next()?.ok()?.op == Op::Return).then_some(word)?;
+        }
+        if exact_core_eval::fixed_inputs(step.op) != Some(0) {
+            return None;
+        }
+        if u64::from(index) == field.args[0] && step.op == Op::Str {
+            word = Some(plan.str(StrId(step.args[0] as u32)));
+        }
     }
-    let code = plan.code_at(plan.slots[slot.args[0] as usize].init);
-    let entries: Vec<_> = instructions(&code).flatten().collect();
-    let [values @ .., record, end] = entries.as_slice() else {
-        return false;
-    };
-    if record.op != Record
-        || end.op != Return
-        || plan.type_(TypesId(record.args[0] as u32)).fields.len as usize != values.len()
-        || !values.iter().all(|step| step.op == Str)
-    {
-        return false;
-    }
-    let Some(value) = values.get(field.args[0] as usize) else {
-        return false;
-    };
-    let word = plan.str(StrId(value.args[0] as u32));
-    matches!(
-        parse_in_column(plan, binding, &Value::str(word), Column::Web),
-        None | Some(Declaration::Invalid(_))
-    )
+    None
 }
 
 /// The words an open value can take from its expression, from the state it reads, from the
@@ -147,13 +146,11 @@ fn open_words(plan: &Plan, binding: &BindingsRow, mut word: impl FnMut(&str)) {
             continue;
         }
         let code = plan.code_at(body);
-        // A record constructor consumes every field. Include its inputs even
-        // when another field is pushed before the record is assembled.
-        let record = exact_plan::bytecode::instructions(&code)
-            .any(|step| step.is_ok_and(|i| i.op == Opcode::Record));
         let mut reader = exact_plan::bytes::Reader::new(&code);
         while let Ok((op, args)) = exact_core_eval::instruction(&mut reader) {
-            if !record && !becomes(&code, reader.position(), slot) {
+            if !matches!(op, Opcode::Str | Opcode::LoadSlot | Opcode::LoadDerive)
+                || !becomes(plan, &code, reader.position(), slot)
+            {
                 continue;
             }
             let id = args[0] as u32;
@@ -163,7 +160,11 @@ fn open_words(plan: &Plan, binding: &BindingsRow, mut word: impl FnMut(&str)) {
                     bodies.extend(plan.derives.get(id as usize).map(|row| (row.body, None)));
                 }
                 Opcode::LoadSlot => {
-                    bodies.extend(plan.slots.get(id as usize).map(|row| (row.init, None)));
+                    if let Some(value) = initial_word(plan, body) {
+                        word(value);
+                    } else {
+                        bodies.extend(plan.slots.get(id as usize).map(|row| (row.init, None)));
+                    }
                     let sets = |i| plan.write(i).slot.0 == id;
                     for (at, action) in plan.actions.iter().enumerate() {
                         if action.writes.iter().any(sets) {
@@ -217,22 +218,30 @@ fn action_arguments(
 }
 
 /// Whether the value just loaded is what the code returns, or what it stores in `slot`.
-fn becomes(code: &[u8], mut at: usize, slot: Option<u32>) -> bool {
-    use exact_plan::Opcode;
+fn becomes(plan: &Plan, code: &[u8], mut at: usize, slot: Option<u32>) -> bool {
+    use exact_plan::{Opcode as Op, TypesId};
+    // Later fields sit above this value until the record consumes them.
+    let mut above = 0usize;
     while let Some(rest) = code.get(at..) {
         let mut reader = exact_plan::bytes::Reader::new(rest);
         let Ok((op, args)) = exact_core_eval::instruction(&mut reader) else {
             return false;
         };
+        at += reader.position();
         match op {
-            Opcode::Return => return slot.is_none(),
-            Opcode::BindLocal => return true,
-            Opcode::StoreSlot => return slot.map(u64::from) == Some(args[0]),
-            Opcode::DropLocal | Opcode::Some | Opcode::JumpIfNone | Opcode::Field => {
-                at += reader.position()
+            Op::Return => return slot.is_none() && above == 0,
+            Op::BindLocal => return true,
+            Op::StoreSlot => return slot.map(u64::from) == Some(args[0]) && above == 0,
+            Op::DropLocal | Op::Some | Op::JumpIfNone | Op::Field => {}
+            Op::Jump if args[0] >= at as u64 => at = args[0] as usize,
+            Op::Record => {
+                let count = plan.type_(TypesId(args[0] as u32)).fields.len as usize;
+                above = (above + 1).saturating_sub(count);
             }
-            Opcode::Jump if args[0] > at as u64 => at = args[0] as usize,
-            _ => return false,
+            _ => match exact_core_eval::fixed_inputs(op) {
+                Some(n) if n <= above => above = above - n + 1,
+                _ => return false,
+            },
         }
     }
     false
