@@ -2,6 +2,7 @@
 use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
 use crate::plan::Plan;
+use crate::tx_patch::First;
 use crate::{
     census::Census,
     projection::Page,
@@ -431,6 +432,11 @@ pub(crate) fn script(
     }
     page.view_helpers = f.expr_helpers.get();
     f.expr_helpers.set(head_helpers.union(page.view_helpers));
+    // The opening document also patches rows from sibling route modules.
+    if (f.tx_split || census.split_regions) && crate::expr::dataset::has_custom_properties(cap_plan)
+    {
+        crate::expr::Helper::Custom.require(plan);
+    }
     // A split page's continuation takes over lists that the first script has already filled.
     let continued = census.split_regions && census.list_windows.enabled();
     let adopt_windows = page.window_baked || continued;
@@ -604,6 +610,7 @@ pub(crate) fn script(
         && cold_writer
         && !viewport_lists
         && crate::tx_opt::cold_patch_eligible(plan, census);
+    let first = cold_patch.then(|| First::new(plan, &mut page.boot, [routed, has_kept, guards]));
     if plan.facts.live_rows.borrow().kept && !cold_patch {
         return Err("A static subtree has no row, and this page's patch needs every row".into());
     }
@@ -635,7 +642,9 @@ pub(crate) fn script(
     } else {
         // Document metadata has no cold child in the keyed pane.
         let head = pick(crate::head::enabled(plan), "if(parent.children.length!==rows.length)rows=rows.filter(row=>!row.attrs?.['data-head']);");
-        let rows = crate::viewport_list::adopt_rows(plan, development, startup);
+        // The fragment's stylesheet and scripts are siblings of its rows.
+        let filter_root = startup || census.fragment.is_some();
+        let rows = crate::viewport_list::adopt_rows(plan, development, filter_root);
         format!("function adopt(parent,rows){{{head}{rows}node.dataset.k=row.key;{adopt_site}if(row.children{descend})adopt(node,row.children);}});}}")
     };
     if f.replies.atoms {
@@ -996,13 +1005,7 @@ pub(crate) fn script(
         routes.push_str(&runtime);
         inert = format!("if(!row.split){{{inert}}}");
     }
-    row_hooks
-        .attrs
-        .insert_str(0, crate::bindings::data_attr_step(plan));
-    row_hooks.attrs.insert_str(0, guard);
-    if census.sdui_document {
-        row_hooks.attrs.push_str(crate::sdui::publish::STYLE_WRITE);
-    }
+    crate::bindings::attribute_steps(plan, &mut row_hooks.attrs, guard, census.sdui_document);
     row_hooks.settle_cancelled_input = !routed;
     row_hooks.artwork = crate::projection::nodes::split_artwork(plan);
     row_hooks.layout_pan = events::layout_pan(plan);
@@ -1098,7 +1101,7 @@ pub(crate) fn script(
             row_hooks.after_patch,
         )?;
     }
-    dom = plan.facts.replies.patch(dom, cold_patch)?;
+    dom = First::compare(&first, plan.facts.replies.patch(dom, cold_patch)?)?;
     if let Some(rebind) = row_hooks.rebind.take() {
         page.region_edits
             .push(Edit::at(head.len(), &row_hooks.binding, rebind));
@@ -1149,7 +1152,7 @@ pub(crate) fn script(
     js.push_str(&dom);
     js.push_str(&row_hooks.listeners);
     if census.list_windows.enabled() {
-        js.push_str(&crate::list_window::runtime(
+        let mut windows = crate::list_window::runtime(
             development,
             // Kept heights serve a restore. A page with only `manual` boxes has none.
             (
@@ -1174,7 +1177,9 @@ pub(crate) fn script(
                 crate::resource::repeat_keys_qualified(plan, instances, census.session_selection),
                 crate::projection::nodes::scoped_ids(plan),
             ),
-        )?);
+        )?;
+        crate::list_window::recycle_styles(&mut windows, plan, census)?;
+        js.push_str(&windows);
     } else if kinds.contains(&E::Intersect) {
         js.push_str(include_str!("list-window-intersection.js"));
     }
@@ -1303,8 +1308,7 @@ pub(crate) fn script(
             page.cold.actions(),
             data_module && page.cold.shared,
             opening,
-            cold_patch,
-            has_kept,
+            first.as_ref(),
             locals,
             &controls,
         ));
@@ -1340,9 +1344,8 @@ pub(crate) fn script(
             js.push_if(development, "||globalThis.exactSessionCold");
             js.push(')');
         }
-        if cold_patch {
-            let actions = page.cold.actions();
-            crate::tx_opt::emit_cold_boot(&mut js, &controls, actions, has_kept, guards);
+        if let Some(first) = &first {
+            crate::tx_opt::emit_cold_boot(&mut js, &controls, page.cold.actions(), first);
         } else {
             if fast_adopt {
                 js.push_str("const coldMatch=!location.search&&!location.hash");

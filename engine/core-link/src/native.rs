@@ -287,13 +287,13 @@ pub fn emit_module_development(p: &Plan, images: bool, tier2: bool) -> Result<St
 
 /// Select the reader for replacement plans before compiling the product.
 pub fn enable_plan_updates(links: &mut String) {
-    use exact_plan::code_links::{header, FAMILY_HEADINGS, INLINE_SIDES};
+    use exact_plan::code_links::{header, FAMILY_HEADINGS, INLINE_SIDES, REREADS};
     if links.starts_with(header(false)) {
         links.replace_range(..header(false).len(), header(true));
     } else {
         assert!(links.starts_with(header(true)), "regenerate the core links");
     }
-    for marker in [FAMILY_HEADINGS, INLINE_SIDES] {
+    for marker in [FAMILY_HEADINGS, INLINE_SIDES, REREADS] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);
         }
@@ -322,9 +322,9 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
         return Ok(out);
     }
     if bodies.len() > 4_096 || bodies.iter().map(|b| b.len()).sum::<usize>() > 262_144 {
-        capped_bodies(&mut out, bodies)?;
+        capped_bodies(p, &mut out, bodies)?;
     } else {
-        static_bodies(&mut out, bodies)?;
+        static_bodies(p, &mut out, bodies)?;
         out.push_str("    fn admits_body(wire: &[u8]) -> bool { linked(wire).is_some() }\n");
         out.push_str(BODY_LINK);
         out.push_str("        if let Some(steps) = linked(wire) { return Ok(steps.to_vec()); }\n");
@@ -336,6 +336,7 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
 const BODY_LINK: &str = "exact_core_plan::Links {\n    body: exact_core_plan::Bodies { admits: Some(admits_body), lower: |wire| {\n";
 
 fn static_bodies(
+    plan: &Plan,
     out: &mut String,
     bodies: BTreeSet<exact_plan::CodeSlice<'_>>,
 ) -> Result<(), String> {
@@ -361,7 +362,7 @@ fn static_bodies(
         } else {
             write!(out, "        {bytes:?} => Some(").unwrap();
         }
-        exact_core_eval::write_linked_body(&bytes, out)?;
+        exact_core_eval::write_linked_body(&bytes, Some(plan), out)?;
         out.push_str("),\n");
     }
     out.push_str(if indexed {
@@ -378,12 +379,13 @@ fn static_bodies(
 /// Large products keep one reference per handler instead of one per instruction.
 /// Check membership before decoding so even a valid foreign operand is refused.
 fn capped_bodies(
+    plan: &Plan,
     out: &mut String,
     bodies: BTreeSet<exact_plan::CodeSlice<'_>>,
 ) -> Result<(), String> {
     let mut handlers = BTreeSet::new();
     for bytes in &bodies {
-        exact_core_eval::resolve_symbols(bytes, |op, call, name| {
+        exact_core_eval::resolve_symbols(bytes, Some(plan), |op, call, name| {
             handlers.insert((op as u8, call.map(|f| f as u8), name));
         })?;
     }
@@ -1125,6 +1127,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         Range,
         PullToRefresh,
         FrameNavigation,
+        Frame(String),
     }
 
     let mut gaps = BTreeMap::<Gap, BTreeSet<_>>::new();
@@ -1135,10 +1138,25 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     for site in super::refresh_sites(p) {
         record(Gap::PullToRefresh, site);
     }
-    for (id, node) in exact_core_plan::native_tables::listeners(p, exact_plan::EventKind::Navigate)
-    {
-        if node.node_type == exact_core_plan::vocab::NodeType::WebView as u8 {
-            record(Gap::FrameNavigation, AdmissionSite::Node(id));
+    if super::reader::selected(p) {
+        let command = super::reader::android_command(p);
+        for (i, node) in p.nodes.iter().enumerate() {
+            if node.node_type != exact_core_plan::vocab::NodeType::WebView as u8 {
+                continue;
+            }
+            let site = AdmissionSite::Node(NodesId(i as u32));
+            if node
+                .handlers
+                .iter()
+                .any(|id| p.handler(id).event == exact_plan::EventKind::Navigate)
+            {
+                record(Gap::FrameNavigation, site);
+            } else if let Err(error) = super::reader::android(p, node) {
+                record(Gap::Frame(error), site);
+            }
+            if let Some(reason) = &command {
+                record(Gap::Frame(format!("Android iframe {reason}.")), site);
+            }
         }
     }
     let mut border_pattern = super::predicates::border_pattern(p);
@@ -1246,6 +1264,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "Android has no pull-to-refresh control for a `scroll` or `list`.".into(),
                 REFRESH_REPAIR.into(),
             ),
+            Gap::Frame(message) => (
+                "host.android.iframe".into(),
+                message,
+                r#"Use an HTTPS or data:text/html source with sandbox="" or sandbox="allow-scripts" and only a load handler."#.into(),
+            ),
             Gap::FrameNavigation => (
                 "host.android.iframe-navigate".into(),
                 "Android cannot deliver `navigate=` on an `iframe`.".into(),
@@ -1290,7 +1313,7 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         return Err(format!(
             "pull-to-refresh requires a native Table::Refresh presenter. {REFRESH_REPAIR}"
         ));
-    } else if super::plan_uses_press_feedback(p) {
+    } else if host != Some(AdmissionHost::AppKit) && super::plan_uses_press_feedback(p) {
         "press feedback (`-exact-press-opacity` / `:active` press styles) requires a native target with `Table::PressFeedback`; fix: target iOS or remove press-feedback styles"
     } else if super::plan_uses_animations(p) {
         "CSS keyframe animations (`animation` / `-exact-exit-animation`) require a native target with `Table::KeyframeAnim`; fix: target iOS or remove animation declarations"

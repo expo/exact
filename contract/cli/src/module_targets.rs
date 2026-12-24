@@ -34,7 +34,8 @@ fn reached(plan: &Plan) -> impl Iterator<Item = (&str, &str, &str, &str)> {
         }
         let digest = plan
             .str(view.extension)
-            .strip_prefix("schema:core:")
+            .strip_prefix(local::maps::CAMERA)
+            .or_else(|| plan.str(view.extension).strip_prefix(local::maps::OVERLAYS))
             .unwrap_or_default();
         Some((local::MAPS, plan.str(view.tag), "core", digest))
     }))
@@ -166,6 +167,18 @@ pub fn check_plan_target(
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
+pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
+    (target != "linux" && local::routed_reminders(plan)).then(|| {
+        name_error(
+            "contract-module-target-unsupported",
+            format!(
+                "Remove tapUrl from scheduleLocal on {target}. Only Linux opens reminder paths."
+            ),
+            Span::default(),
+        )
+    })
+}
+
 pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "ios" | "macos" | "web")).then(|| name_error(
         "route-sizing",
@@ -179,6 +192,10 @@ pub(crate) fn list_action_refusal(target: &str, span: Span) -> Option<CompileErr
         id: "lower-handler-type", span,
         message: format!("`{target}` cannot complete a `ListActionEvent`. Pass the row key to an explicit button, for example `press=archive(card.id)` with `action archive(id: string)`, and send `archiveCards([id])`."),
     }.into())
+}
+
+pub(crate) fn can_select_rows(target: &str) -> bool {
+    matches!(target, "ios" | "macos")
 }
 
 pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
@@ -232,7 +249,10 @@ fn check_target_with(
     input: &Path,
     declaration: impl Fn(&str, &str) -> Option<Value>,
 ) -> Result<(), Vec<CompileError>> {
-    if target != "macos" && exact_core_plan::lists::uses_selection(plan) {
+    if let Some(error) = reminder_refusal(plan, target) {
+        return Err(vec![error]);
+    }
+    if !can_select_rows(target) && exact_core_plan::lists::uses_selection(plan) {
         return Err(vec![list_selection_refusal(target, Span::default())]);
     }
     let mut seen = BTreeSet::new();
