@@ -29,6 +29,8 @@ pub enum Declaration {
     Paint(crate::paint::PaintOp),
     PlaceholderColour([u32; 2]),
     Invalid(String),
+    /// An open height that must refuse the turn if selected.
+    MalformedHeight,
 }
 
 type Binding = Box<dyn BoundStyle>;
@@ -88,18 +90,22 @@ pub struct LineHeights {
 impl LineHeights {
     pub const FIXED: Self = Self {
         open: None,
-        prepare: StyleUnit::prepare_height::<false, false>,
+        prepare: StyleUnit::prepare_height::<false, false, true>,
     };
     pub const PLAIN: Self = Self {
         open: Some(|_, _, v| open_line_height(v)),
-        prepare: StyleUnit::prepare_height::<true, false>,
+        prepare: StyleUnit::prepare_height::<true, false, true>,
     };
     pub const fn with_theme(reader: StyleLink) -> Self {
         Self {
             open: Some(reader),
-            prepare: StyleUnit::prepare_height::<true, true>,
+            prepare: StyleUnit::prepare_height::<true, true, false>,
         }
     }
+    pub const THEMED: Self = Self {
+        open: Some(themed_line_height),
+        prepare: StyleUnit::prepare_height::<true, true, true>,
+    };
     pub fn needs_theme(p: &Plan) -> bool {
         p.theme.iter().any(|row| matches!(row.kind, 1 | 2))
     }
@@ -190,7 +196,7 @@ impl StyleUnit {
         (self.line_height?.prepare)(self, p, b, column, true)
     }
 
-    fn prepare_height<const OPEN: bool, const THEMED: bool>(
+    fn prepare_height<const OPEN: bool, const THEMED: bool, const LINKED: bool>(
         &self,
         p: &Plan,
         b: &BindingsRow,
@@ -198,13 +204,13 @@ impl StyleUnit {
         regional: bool,
     ) -> Option<Binding> {
         let parse = self.reader(column);
-        let (known, closed) = LineHeights::known(p, b);
+        let (known, closed) = LineHeights::known(p, b)?;
         let mut forms = Alternatives::default();
         for (v, initial) in known {
             let Some(d) = parse(p, b, &v).or_else(|| (self.line_height?.open?)(p, b, &v)) else {
-                // A direct open binding reports a malformed initial value by
-                // property name at publication, after settings are restored.
-                if !regional && !closed && initial {
+                // Settings may replace a direct default. For later writes the
+                // product must distinguish a refused value from a missing link.
+                if !closed && if initial { !regional } else { !LINKED } {
                     continue;
                 }
                 return None;
@@ -212,9 +218,9 @@ impl StyleUnit {
             match d {
                 Declaration::Set(v) if self.missing_environment(P::LINE_HEIGHT, v).is_none() => {}
                 Declaration::Clear => {}
-                // Direct sites journal the selected value. A row can refuse an open
-                // write atomically but must be able to mount its default.
+                // A row needs its default and every closed alternative at mount.
                 Declaration::Invalid(_) if !regional || !initial => {}
+                Declaration::MalformedHeight if !closed && (!regional || !initial) => {}
                 _ => return None,
             }
             if closed {
@@ -927,6 +933,11 @@ impl<F: Fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>> BoundStyle for D
                 })
                 .ok_or(CoreFault::MalformedStyle)?
         };
+        if self.open_height.is_some()
+            && matches!(d, Declaration::Invalid(_) | Declaration::MalformedHeight)
+        {
+            return Err(CoreFault::MalformedStyle);
+        }
         if let Some((id, height)) = self.tracked {
             let scalar = choice_scalar(&d, height)?;
             d.publish(&mut write)?;

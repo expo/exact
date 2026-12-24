@@ -139,7 +139,7 @@ A Badge with ink follows the surrounding scheme. Removing the ink restores the d
 
 Signed letter spacing accepts pixels, em and rem. A binding that can return rem subscribes to changes in the body size. For line height, match linked declarations and theme tokens before reading the live value. A number or an explicit em factor follows the font size. Convert pixel lengths with the same checked rounding as measured text (`pixel_line_height_mounts_without_other_style_tables`). Unitless text cannot supply a factor (LLP 1172.004).
 
-A line height can come from a saved setting, a helper or a conditional write. Link each known result in the session’s metric column, including rows created after mount. A direct binding reports an invalid value when selected and clears its declaration. A row must admit its default and every member of a closed choice before mount. A refused write to an open row leaves both state and layout unchanged.
+A line height can come from a saved setting, a helper or a conditional write. Follow both arms of a conditional local and keep the helper’s arguments across short-circuit tests. Resolve named lengths in the session’s metric column, including for rows created after mount. A direct, closed choice reports an invalid value and clears the declaration only when selected. A row must admit its default and every closed choice before mount. A malformed write to an open binding leaves state and layout unchanged.
 
 A text colour can depend on the top route. When `top(nav)` chooses between literal colours, the product generator parses both alternatives and emits their light and dark channels. The route can change which pair the scene publishes without parsing a colour at runtime (`route_text_colour_tracks_the_selected_tab`).
 

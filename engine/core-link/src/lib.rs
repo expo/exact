@@ -1011,6 +1011,7 @@ fn style_entries<const EMIT: bool>(
                 Declaration::KeyframeAnims(a) => style::paint_values::render_anim_list(&a),
                 Declaration::EmptyAnim(is_exit) => format!("EmptyAnim({is_exit})"),
                 Declaration::PlaceholderColour(pair) => format!("PlaceholderColour({pair:?})"),
+                Declaration::MalformedHeight => "MalformedHeight".into(),
                 Declaration::Invalid(s) => format!("Invalid({s:?}.into())"),
             };
             Some(expr)
@@ -1064,11 +1065,15 @@ fn style_entries<const EMIT: bool>(
         let height = id == StyleId::LineHeight && literal.is_none() && forms.is_none();
         // A helper can name a base length that differs in each host column.
         let (known, closed) = if height {
-            exact_core_plan::LineHeights::known(p, &b)
+            exact_core_plan::LineHeights::known(p, &b)?
         } else {
             Default::default()
         };
-        for v in literal.iter().chain(known.iter().map(|(v, _)| v)) {
+        for (v, initial) in literal
+            .iter()
+            .map(|v| (v, true))
+            .chain(known.iter().map(|(v, i)| (v, *i)))
+        {
             let mut decided = false;
             for &col in metric_cols {
                 if let Some(decl) = metric(p, &b, v, col) {
@@ -1085,7 +1090,16 @@ fn style_entries<const EMIT: bool>(
                 continue 'bindings;
             }
             if !decided && height {
-                emit(v, parse_fn(p, &b, v)?, None)?;
+                if !closed && exact_core_plan::themed_line_height(p, &b, v).is_some() {
+                    continue;
+                }
+                let decl = parse_fn(p, &b, v).filter(style::lowers);
+                let d = match decl {
+                    None | Some(Declaration::Invalid(_)) if !closed && initial => continue,
+                    None | Some(Declaration::Invalid(_)) if !closed => Declaration::MalformedHeight,
+                    other => other?,
+                };
+                emit(v, d, None)?;
             }
         }
         let mut arm = |v: &Value, d| emit(v, d, None);

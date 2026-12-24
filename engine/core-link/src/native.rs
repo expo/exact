@@ -639,8 +639,8 @@ fn linked_lengths(
     if b.is_style(StyleId::LineHeight) {
         if let Some(value) = exact_core_plan::literal_value(p, b) {
             whole(&value);
-        } else {
-            for (v, _) in exact_core_plan::LineHeights::known(p, b).0 {
+        } else if let Some((known, _)) = exact_core_plan::LineHeights::known(p, b) {
+            for (v, _) in known {
                 if super::style::metric(p, b, &v, StyleColumn::Web)
                     .or_else(|| parse(p, b, &v))
                     .as_ref()

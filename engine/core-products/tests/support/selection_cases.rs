@@ -419,9 +419,9 @@ component App:
   state height = "26px" persist
   state shown = false
   action change:
-    let small = height == "26px"
+    let size = height == "26px" ? "md" : "sm"
     shown = true
-    height = leading("md", small)
+    height = leading(size, height == "26px" || height == "space.md")
   view:
     column font-size=20:
       button "Go" testId="go" press=change
@@ -430,8 +430,26 @@ component App:
         text "B" testId="mounted" line-height=height
         text "C" testId="choice" line-height=(height == "space.md" ? "space.lg" : "28px")
 "#,
-        r#"leading("md","#,
-        r#"leading("sm","#,
+        r#"? "md" : "sm""#,
+        r#"? "lg" : "sm""#,
+    ),
+    (
+        "open-write-leading",
+        r#"component App:
+  state height = "33554432px" persist
+  state n = 6
+  action known:
+    height = "1.5"
+  action live:
+    height = `1.${n}`
+  view:
+    column:
+      text "A" testId="letter" line-height=height font-size=20
+      button "Known" testId="known" press=known
+      button "Live" testId="live" press=live
+"#,
+        "33554432px",
+        "20px",
     ),
     (
         "metric-leading",
