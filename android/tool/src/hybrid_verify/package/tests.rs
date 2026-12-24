@@ -958,6 +958,31 @@ fn link_descriptions_follow_the_first_recognized_role_on_each_node() {
 }
 
 #[test]
+fn link_descriptions_pair_roles_and_destinations_only_under_the_same_condition() {
+    for (guard, yes, no, selected) in [
+        ("active", "button", "", false),
+        ("active", "", "button", true),
+        ("active", "button", "link", true),
+        ("other", "button", "", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state active = true
+  state other = false
+  view:
+    text "Details" href=(active ? "/next" : "") role=({guard} ? "{yes}" : "{no}")
+"#
+        ))
+        .unwrap();
+        assert_eq!(
+            exact_core_link::plan_uses_link_role(&plan),
+            selected,
+            "{guard} {yes} {no}"
+        );
+    }
+}
+
+#[test]
 fn seeded_source_selects_kotlin_sources_by_plan() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);

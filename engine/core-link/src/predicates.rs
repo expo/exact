@@ -585,31 +585,30 @@ pub fn plan_uses_vectors(p: &Plan) -> bool {
 
 /// An authored role takes precedence over the same node's implicit link, even for app routes.
 pub fn plan_uses_link_role(plan: &Plan) -> bool {
-    use exact_core_plan::closed_string_words;
+    use exact_core_plan::{closed_string_words, paired_string_choices};
     use exact_scene::Role;
 
+    let link = |word: &str, implicit: bool| match Role::authored(word) {
+        Ok(Some(role)) => role == Role::Link,
+        _ => implicit,
+    };
     plan.nodes.iter().any(|node| {
-        let mut href = false;
-        let mut implicit = true;
-        for b in node_bindings(plan, &node) {
-            if b.is_prop(PropId::Href) {
-                if !closed_string_words(plan, &b, |s| href |= !s.is_empty()) {
-                    href = true;
-                }
-            } else if b.is_prop(PropId::AccessibilityRole) {
-                implicit = false;
-                let mut link = false;
-                let closed = closed_string_words(plan, &b, |s| match Role::authored(s) {
-                    Ok(Some(role)) => link |= role == Role::Link,
-                    _ => implicit = true,
-                });
-                // Persisted and open bindings can supply roles absent from the plan's literals.
-                if !closed || link {
-                    return true;
-                }
+        let prop = |id| node_bindings(plan, &node).filter(|b| b.is_prop(id)).last();
+        let href = prop(PropId::Href);
+        let role = prop(PropId::AccessibilityRole);
+        if let (Some(url), Some(word)) = (&href, &role) {
+            if let Some(choices) = paired_string_choices(plan, url, word) {
+                return choices.into_iter().any(|(u, r)| link(r, !u.is_empty()));
             }
         }
-        href && implicit
+        let implicit = href.is_some_and(|b| {
+            let mut nonempty = false;
+            !closed_string_words(plan, &b, |s| nonempty |= !s.is_empty()) || nonempty
+        });
+        let Some(role) = role else { return implicit };
+        // Persisted and open bindings can supply roles absent from the plan's literals.
+        let mut selected = false;
+        !closed_string_words(plan, &role, |s| selected |= link(s, implicit)) || selected
     })
 }
 

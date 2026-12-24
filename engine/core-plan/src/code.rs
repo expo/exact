@@ -946,6 +946,17 @@ pub(crate) fn string_choice<'a>(
     Some((guard, [literal(*yes, *left)?, literal(*no, *right)?]))
 }
 
+/// Pair two bindings' literal results only when both test the same shared Boolean.
+pub fn paired_string_choices<'a>(
+    plan: &'a Plan,
+    left: &BindingsRow,
+    right: &BindingsRow,
+) -> Option<[(&'a str, &'a str); 2]> {
+    let (a, [(_, yes_a), (_, no_a)]) = string_choice(plan, left)?;
+    let (b, [(_, yes_b), (_, no_b)]) = string_choice(plan, right)?;
+    (a? == b?).then_some([(yes_a, yes_b), (no_a, no_b)])
+}
+
 pub fn closed_values(
     p: &exact_plan::Plan,
     b: &exact_plan::BindingsRow,
