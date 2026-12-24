@@ -696,6 +696,7 @@ grow = [
   [13, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
   [3, "`exact check ios` warns about an HTTP source or `app.ts` that `exact dev ios` refuses beside a canvas or the app's own Swift."],
   [2, "The release result carries the report of the routes that load separately."],
+  [9, "The plan of a Windows build that compiles its program names a missing linker."],
 ]
 
 [[piece]]
@@ -3937,6 +3938,7 @@ grow = [
   [151, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
   [21, "A capture can hand its result to a callback, so that an app answers its page without waiting for the worker."],
   [43, "A deck view can key a local stream by its typed filters and keep the last rows visible when the subscription fails."],
+  [18, "A list of displays that Windows does not finish is an error, and the question before a screen picture can belong to the window that asks."],
 ]
 
 [[piece]]
@@ -4423,6 +4425,7 @@ grow = [
   [46, "Check a Windows edit target and byte limit and select the next original match in the same undo group (LLP 1197 D2)."],
   [353, "Reconcile typing with app writes by revision and give fields the page's fonts, colours and scale (LLP 1271.002 D3 and D4)."],
   [1, "The editor over a field follows the text size chosen in the system's settings."],
+  [20, "Return in the Windows editor reads the paragraph around the line, so a number within a sentence starts no list."],
 ]
 
 [[piece]]
@@ -4613,6 +4616,7 @@ grow = [
   [7, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
   [10, "The Windows host passes an app's calls to native modules, and cancels one that the page no longer waits for."],
   [132, "Koma takes one consented still of every display from a global shortcut or a button, keeps the picture in its session, and checks its own question on a private desktop."],
+  [22, "A photo that cannot be read because COM did not start says so, and a global shortcut needs a button that a person can reach."],
 ]
 
 [[piece]]
