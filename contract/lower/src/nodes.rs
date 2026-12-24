@@ -309,11 +309,9 @@ impl Lowerer<'_> {
         let expanded = boxed.as_deref().unwrap_or(expanded);
         self.check_svg(tag, parent_tag, expanded)?;
         let in_text = matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"));
-        shorthands::check_writing_mode(
-            expanded,
-            tag == "text" && !in_text && !svg::in_svg(self.svg_depth > 0, parent_tag),
-        )?;
-        shorthands::check_text_box(tag, parent_tag, expanded)?;
+        let vertical =
+            shorthands::check_writing_mode(expanded, tag == "text" && !in_text && !in_svg)?;
+        shorthands::check_text_box(tag, parent_tag, expanded, vertical.is_some())?;
         // @ref LLP 1011.002 D3 — the one box `vertical-align` moves.
         let inline_image = tag == "image" && parent_tag.is_some_and(tags::paragraph);
         crate::images::check_tag(tag, expanded)?;
@@ -1013,11 +1011,10 @@ impl Lowerer<'_> {
                     region => region.children().any(has_image),
                 }
             }
-            let columns = expanded.iter().find(|a| {
-                matches!(
-                    a.name.as_str(),
-                    "columns" | "column-count" | "column-width" | "writing-mode"
-                )
+            let columns = vertical.or_else(|| {
+                expanded.iter().find(|a| {
+                    matches!(a.name.as_str(), "columns" | "column-count" | "column-width")
+                })
             });
             if let Some(a) = columns.filter(|_| children.iter().any(has_image)) {
                 if a.name == "writing-mode" {

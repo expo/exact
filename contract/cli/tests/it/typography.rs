@@ -495,6 +495,9 @@ fn writing_mode_names_the_block_and_incompatible_declaration() {
         r#"text-wrap="balance""#,
         r#"text-wrap-style=(yes ? "auto" : "balance")"#,
         r#"display="inline""#,
+        r#"columns="2""#,
+        "column-count=2",
+        "column-width=32",
     ] {
         refused(
             &format!(r#"text "A" {attr} writing-mode="vertical-rl""#),
@@ -525,4 +528,32 @@ fn writing_mode_requires_vertical_text_in_the_terminal_too() {
     let errors = contract::compile_path_terminal(&path).unwrap_err();
     assert_eq!(errors[0].id, "terminal-refused");
     assert!(errors[0].message.contains("writing-mode"), "{errors:?}");
+}
+
+#[test]
+fn writing_mode_checks_the_effective_paragraph_style() {
+    let check = |attrs: &str| {
+        contract::compile(&format!(
+            r#"style Book:
+  writing-mode="vertical-rl"
+  text-wrap="balance"
+component App:
+  state vertical = false
+  view:
+    text "A" class=Book {attrs}
+"#
+        ))
+    };
+    for attrs in [
+        r#"writing-mode="horizontal-tb" line-clamp=2"#,
+        r#"text-wrap-style="auto" text-overflow="clip" text-box-trim="none" line-clamp=0"#,
+    ] {
+        check(attrs).unwrap();
+    }
+    for attrs in [
+        r#"writing-mode=(vertical ? "vertical-rl" : "horizontal-tb")"#,
+        r#"writing-mode="vertical-lr""#,
+    ] {
+        assert!(check(attrs).unwrap_err().message.contains("writing-mode"));
+    }
 }

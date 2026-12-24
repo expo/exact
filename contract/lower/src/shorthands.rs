@@ -707,9 +707,12 @@ pub(crate) fn portable_literal(value: &Expr, name: &str) -> Result<(), LowerErro
     }
 }
 
-pub(crate) fn check_writing_mode(attrs: &[Attr], block_text: bool) -> Result<(), LowerError> {
-    let Some(mode) = attrs.iter().find(|a| a.name == "writing-mode") else {
-        return Ok(());
+pub(crate) fn check_writing_mode(
+    attrs: &[Attr],
+    block_text: bool,
+) -> Result<Option<&Attr>, LowerError> {
+    let Some(mode) = attrs.iter().rfind(|a| a.name == "writing-mode") else {
+        return Ok(None);
     };
     if !block_text {
         return err(
@@ -718,41 +721,37 @@ pub(crate) fn check_writing_mode(attrs: &[Attr], block_text: bool) -> Result<(),
             mode.span,
         );
     }
-    let valid = literals(&mode.value).is_some_and(|values| {
-        values
+    let Some(values) = literals(&mode.value).filter(|words| {
+        words
             .iter()
             .all(|(word, _)| exact_kernel_style::WritingMode::from_name(word.trim()).is_some())
-    });
-    if !valid {
+    }) else {
         return err(
             "lower-attr-value",
             "Choose `horizontal-tb` or `vertical-rl` for `writing-mode`, including in each branch of a computed value.",
             mode.span,
         );
-    }
-    for a in attrs {
-        let may = |word| literals(&a.value).is_none_or(|v| v.iter().any(|(s, _)| s.trim() == word));
-        let conflict = match a.name.as_str() {
-            "markup" => may("markdown"),
-            "hyphens" => may("auto"),
-            "text-wrap" | "text-wrap-style" => may("balance"),
-            "text-overflow" | "line-clamp" | "text-box-trim" | "text-box" => true,
-            "display" => literals(&a.value)
-                .is_none_or(|v| v.iter().any(|(s, _)| !matches!(s.trim(), "block" | "none"))),
-            _ => false,
-        };
-        if conflict {
-            return err(
-                "lower-attr-value",
-                format!(
-                    "Remove `{}` or `writing-mode` from this `text`. They cannot be combined.",
-                    a.name
-                ),
-                a.span,
-            );
+    };
+    let vertical = values.iter().any(|(word, _)| word.trim() == "vertical-rl");
+    if let Some(display) = attrs.iter().rfind(|a| a.name == "display") {
+        if literals(&display.value)
+            .is_none_or(|v| v.iter().any(|(s, _)| !matches!(s.trim(), "block" | "none")))
+        {
+            return mode_conflict(display);
         }
     }
-    Ok(())
+    Ok(vertical.then_some(mode))
+}
+
+fn mode_conflict<T>(a: &Attr) -> Result<T, LowerError> {
+    err(
+        "lower-attr-value",
+        format!(
+            "Remove `{}` or `writing-mode` from this `text`. They cannot be combined.",
+            a.name
+        ),
+        a.span,
+    )
 }
 
 /// CSS `text-box-trim` on a block cuts its first and last formatted lines,
@@ -776,12 +775,15 @@ pub(crate) fn check_text_box(
     tag: &str,
     parent_tag: Option<&str>,
     attrs: &[Attr],
+    vertical: bool,
 ) -> Result<(), LowerError> {
     // The effective trim, columns and display, as the declarations in order leave them: a literal, or each
     // literal a choice may take, is read for what it projects; any other bound value may trim, make columns or
     // lay the text out as flex or grid. Any column count or width other than `auto` makes a multi-column
     // container, a count of one included (its overflow makes more columns).
     let (mut trim, mut count, mut width, mut display) = (None, None, None, None);
+    let (mut markup, mut hyphens, mut balance, mut overflow, mut clamp) =
+        (None, None, None, None, None);
     for a in attrs {
         let values = literals(&a.value);
         // `unset` clears a row to its initial value, as a choice that declares nothing does
@@ -797,6 +799,17 @@ pub(crate) fn check_text_box(
                 .any(|w| w != "auto" && number(w) == count)
         };
         match a.name.as_str() {
+            "markup" => markup = may(&|s, _| s.trim() == "markdown").then_some(a),
+            "hyphens" => hyphens = may(&|s, _| s.trim() == "auto").then_some(a),
+            "text-wrap" | "text-wrap-style" => {
+                balance = may(&|s, _| s.trim() == "balance").then_some(a)
+            }
+            "text-overflow" => overflow = may(&|s, _| s.trim() != "clip").then_some(a),
+            "line-clamp" => {
+                clamp = (crate::values::numeric_literal(&a.value) != Some(0.)
+                    && may(&|s, _| s.trim() != "0"))
+                .then_some(a)
+            }
             "text-box" => {
                 trim =
                     may(&|s, span| text_box("text-box", s, span).map_or(true, |[t, _]| t != "none"))
@@ -815,6 +828,19 @@ pub(crate) fn check_text_box(
                         .then_some(a)
             }
             _ => {}
+        }
+    }
+    if vertical {
+        if let Some(a) = trim
+            .or(count)
+            .or(width)
+            .or(markup)
+            .or(hyphens)
+            .or(balance)
+            .or(overflow)
+            .or(clamp)
+        {
+            return mode_conflict(a);
         }
     }
     let text = |tag: &str| {
