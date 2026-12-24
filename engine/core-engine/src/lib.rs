@@ -740,6 +740,8 @@ where
         };
         if self.session.is_some() {
             if routed {
+                #[cfg(exact_native)]
+                self.start_password_turn();
                 let mut writes = Vec::new();
                 let root = self.view.sites.roots.first().copied();
                 let handler = root.and_then(|id| {
@@ -1054,6 +1056,8 @@ where
             None
         };
         let mut writes = Vec::new();
+        #[cfg(exact_native)]
+        self.start_password_turn();
         let verdict = self.dispatch(input, &mut writes);
         #[cfg(exact_dispatch_receipt)]
         {

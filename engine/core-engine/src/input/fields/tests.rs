@@ -348,7 +348,7 @@ fn found<const SELECT: u32>(field: &str) -> usize {
     );
     let plan = contract::compile(&source).unwrap();
     assert!(exact_core_plan::needs_property_words(&plan));
-    super::declared::<SELECT>(&plan).len()
+    super::declared::<SELECT>(&plan).map_or(0, |p| p.fields.len())
 }
 
 /// A release product selects the bits that its plan needs. One with a fixed
@@ -401,4 +401,41 @@ fn screen_and_target_mask_the_same_password() {
     fields.press("reveal");
     fields.present();
     check(&mut fields, "sample secret");
+}
+
+#[cfg(exact_native)]
+#[test]
+fn a_password_hidden_between_turns_stays_out_of_the_timer_record() {
+    let mut fields = Fields::open(
+        r#"component App:
+  state draft = "sample secret"
+  state revealed = true
+  state sent = ""
+  action changed(e: KeyboardGeometryEvent):
+    revealed = e.height > 0
+  action send:
+    sent = draft
+    draft = ""
+  task late mount:
+    after(10, send)
+  view:
+    main keyboardgeometrychange=changed:
+      input type=(revealed ? "text" : "password") value=draft aria-label="Password"
+"#,
+    );
+    let engine = &mut fields.engine;
+    for height in [200., 0.] {
+        let mut sample = engine.viewport_sample();
+        sample.keyboard_height = height;
+        engine.resize_placed(sample, height);
+        assert_eq!(engine.keyboard_settled(height), Verdict::Accepted);
+    }
+    engine.post(Event::Clock { by_ms: Some(10.) });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(fields.state("sent"), "sample secret");
+    let turn = fields.engine.latest_turn().unwrap();
+    let sent = turn.writes.iter().find(|w| w.slot == "sent").unwrap();
+    assert_eq!(sent.value, "\"•••\"", "{turn:?}");
+    #[cfg(exact_engine_development)]
+    assert!(!format!("{:?}", fields.engine.detail(turn.index)).contains("secret"));
 }

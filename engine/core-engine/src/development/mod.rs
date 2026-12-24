@@ -801,7 +801,9 @@ where
                 #[cfg_attr(not(exact_native), allow(unused_mut))]
                 let mut value = value.clone();
                 #[cfg(exact_native)]
-                input::fields::hide(&self.log.passwords, &mut value);
+                if let Some(p) = &self.view.sites.passwords {
+                    input::fields::hide(&p.texts, &mut value);
+                }
                 *old = Some(if mask { "\"•••\"".into() } else { value });
             }
         }

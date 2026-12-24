@@ -261,6 +261,8 @@ where
         journal_lines: Vec<String>,
         fallback_facts: impl FnOnce() -> Vec<(exact_plan::SlotsId, Value)>,
     ) -> Verdict {
+        #[cfg(exact_native)]
+        self.start_password_turn();
         let Some(session) = self.session.as_mut() else {
             return Verdict::Ended;
         };

@@ -20,7 +20,7 @@ where
 #[cfg(all(exact_native, exact_engine_development))]
 pub(crate) use passwords::hide;
 #[cfg(exact_native)]
-pub(crate) use passwords::{declared, Password, Texts};
+pub(crate) use passwords::{declared, Passwords};
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -46,9 +46,9 @@ mod passwords {
         select & (CARRIED | PROPERTY_WORDS) != 0
     }
 
-    pub(crate) fn declared<const SELECT: u32>(plan: &Plan) -> Vec<Password> {
+    pub(crate) fn declared<const SELECT: u32>(plan: &Plan) -> Option<Box<Passwords>> {
         if const { !typed(SELECT) } {
-            return Vec::new();
+            return None;
         }
         let steps = |b: &BindingsRow| -> Vec<_> {
             let code = plan.code_at(b.expr);
@@ -95,28 +95,26 @@ mod passwords {
                 path,
             })
         };
-        (0..plan.nodes.len() as u32).filter_map(password).collect()
+        let fields: Vec<_> = (0..plan.nodes.len() as u32).filter_map(password).collect();
+        (!fields.is_empty()).then(|| {
+            Box::new(Passwords {
+                fields,
+                texts: Vec::new(),
+                recording: false,
+            })
+        })
     }
 
-    /// The password texts around the last recorded turn, as the record spells them. An
-    /// action can move a text on, so the ones from before the turn count too.
-    #[derive(Default)]
-    pub(crate) struct Texts {
-        all: Vec<String>,
-        /// Where the texts after the turn start.
-        now: usize,
-    }
-
-    impl Texts {
-        fn forget_before(&mut self) {
-            self.all.drain(..self.now);
-            self.now = 0;
-        }
+    pub(crate) struct Passwords {
+        pub(crate) fields: Vec<Password>,
+        /// Whole strings in the record's spelling, including values a handler replaced.
+        pub(crate) texts: Vec<String>,
+        recording: bool,
     }
 
     /// Mask whole strings only: a password can be a comma.
-    pub(crate) fn hide(texts: &Texts, value: &mut String) {
-        if !texts.all.iter().any(|text| value.contains(text.as_str())) {
+    pub(crate) fn hide(texts: &[String], value: &mut String) {
+        if !texts.iter().any(|text| value.contains(text.as_str())) {
             return;
         }
         let shown = core::mem::take(value);
@@ -132,7 +130,7 @@ mod passwords {
             let (before, string) = rest.split_at(start);
             let (string, after) = string.split_at(end + 2);
             value.push_str(before);
-            let private = texts.all.iter().any(|text| text == string);
+            let private = texts.iter().any(|text| text == string);
             value.push_str(if private { "\"•••\"" } else { string });
             rest = after;
         }
@@ -144,62 +142,68 @@ mod passwords {
     where
         Self: DataPath,
     {
+        /// An unrecorded callback can change a field's type between turns.
         pub(crate) fn start_password_turn(&mut self) {
             if const { !typed(SELECT) } {
                 return;
             }
-            self.log.passwords.forget_before();
-            // Focus that settles while the turn is recorded can clear a field.
-            if cfg!(any(exact_engine_development, exact_mac_focus)) {
-                self.add_password_texts();
+            if let Some(p) = &mut self.view.sites.passwords {
+                if !p.recording {
+                    p.texts.clear();
+                    p.recording = true;
+                }
+                self.sample_passwords();
             }
         }
 
-        fn add_password_texts(&mut self) {
-            if self.view.sites.passwords.is_empty() {
+        pub(crate) fn sample_passwords(&mut self) {
+            if const { !typed(SELECT) } {
                 return;
             }
-            let texts = self.password_texts();
-            self.log.passwords.now = self.log.passwords.all.len();
-            self.log.passwords.all.extend(texts);
-        }
-
-        pub(crate) fn without_passwords(&mut self, mut writes: Vec<Write>) -> Vec<Write> {
-            if const { !typed(SELECT) } {
-                return writes;
-            }
-            self.add_password_texts();
-            let texts = &self.log.passwords;
-            if texts.all.is_empty() {
-                return writes;
-            }
-            writes.iter_mut().for_each(|w| hide(texts, &mut w.value));
-            // Development still masks the values that the turn replaced.
-            if !cfg!(exact_engine_development) {
-                self.log.passwords.forget_before();
-            }
-            writes
-        }
-
-        fn password_texts(&self) -> Vec<String> {
-            let text = |field: &Password| {
-                let session = self.session.as_ref()?;
-                let mut value = session.slot(field.slot)?;
-                for &i in &field.path {
-                    let Value::Record(items) = value else {
-                        return None;
-                    };
-                    value = items.get(i)?;
-                }
-                value.as_str().filter(|text| !text.is_empty())?;
-                if !field.fixed && self.shows_plain_text(session, field) {
-                    return None;
-                }
-                let mut text = String::new();
-                exact_core_plan::untyped(value, &mut text);
-                Some(text)
+            let Some(mut p) = self.view.sites.passwords.take() else {
+                return;
             };
-            self.view.sites.passwords.iter().filter_map(text).collect()
+            if p.recording {
+                p.texts.extend(
+                    p.fields
+                        .iter()
+                        .filter_map(|field| self.password_text(field)),
+                );
+            }
+            self.view.sites.passwords = Some(p);
+        }
+
+        pub(crate) fn mask_passwords(&mut self, writes: &mut [Write]) {
+            if const { !typed(SELECT) } {
+                return;
+            }
+            if let Some(p) = &mut self.view.sites.passwords {
+                p.recording = false;
+                if !p.texts.is_empty() {
+                    writes.iter_mut().for_each(|w| hide(&p.texts, &mut w.value));
+                    if !cfg!(exact_engine_development) {
+                        p.texts.clear();
+                    }
+                }
+            }
+        }
+
+        fn password_text(&self, field: &Password) -> Option<String> {
+            let session = self.session.as_ref()?;
+            let mut value = session.slot(field.slot)?;
+            for &i in &field.path {
+                let Value::Record(items) = value else {
+                    return None;
+                };
+                value = items.get(i)?;
+            }
+            value.as_str().filter(|text| !text.is_empty())?;
+            if !field.fixed && self.shows_plain_text(session, field) {
+                return None;
+            }
+            let mut text = String::new();
+            exact_core_plan::untyped(value, &mut text);
+            Some(text)
         }
 
         /// Every mounted copy of the field is a plain field now, as after "Show password".

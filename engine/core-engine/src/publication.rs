@@ -60,7 +60,7 @@ pub(super) struct Sites<const SELECT: u32> {
     #[cfg(exact_native)]
     pub submit: bool,
     #[cfg(exact_native)]
-    pub passwords: Vec<crate::input::fields::Password>,
+    pub passwords: Option<Box<crate::input::fields::Passwords>>,
     #[cfg(exact_native)]
     pub native_views: bool,
     #[cfg(exact_native)]
@@ -229,7 +229,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(exact_native)]
             passwords: match has("prop.type") {
                 true => crate::input::fields::declared::<SELECT>(plan),
-                false => Vec::new(),
+                false => None,
             },
             #[cfg(exact_native)]
             native_views: has("node.NativeView"),

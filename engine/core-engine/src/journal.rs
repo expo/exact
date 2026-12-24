@@ -72,21 +72,18 @@ where
         writes: Vec<Write>,
         arrival: Option<Arrival>,
     ) -> Verdict {
+        #[cfg(any(exact_native, exact_engine_development))]
+        let mut writes = writes;
         #[cfg(exact_native)]
         self.start_password_turn();
         #[cfg(exact_mac_focus)]
-        let (verdict, writes) = {
-            let mut writes = writes;
-            (self.flush_removed_focus(verdict, &mut writes), writes)
-        };
+        let verdict = self.flush_removed_focus(verdict, &mut writes);
         #[cfg(exact_engine_development)]
-        let (verdict, writes) = {
-            let mut writes = writes;
-            let verdict = self.present_authored(verdict, &mut writes);
-            (verdict, writes)
-        };
+        let verdict = self.present_authored(verdict, &mut writes);
+        #[cfg(all(exact_native, any(exact_engine_development, exact_mac_focus)))]
+        self.sample_passwords();
         #[cfg(exact_native)]
-        let writes = self.without_passwords(writes);
+        self.mask_passwords(&mut writes);
         // Observe every committed interval, even if a later turn undoes it before the host reads.
         #[cfg(any(exact_orientationlock, feature = "development"))]
         if verdict == Verdict::Accepted {
