@@ -216,6 +216,7 @@ selection_flags! {
         live_options: false,
         switch_control: false,
         grouped_rows: false,
+        section_reorder: false,
         localized: false from plan.locale.is_some(),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: false from exact_core_plan::host_facts::reads_bundle_version(plan),
