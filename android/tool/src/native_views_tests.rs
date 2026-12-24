@@ -1195,6 +1195,7 @@ component Reader:
         .0
         .unwrap()
         .0;
+    let out = temp.path().join("with-browser");
     stage_android_native_views(&both, &app, &out).unwrap();
     let combined = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
     assert_eq!(combined.matches("<queries>").count(), 1);
