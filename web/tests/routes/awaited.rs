@@ -9,7 +9,7 @@ pub fn observations() -> Vec<Value> {
         });
         if subject==generate::NOTES && r.exit_code==0 {
             let limits:Vec<Value>=serde_json::from_value(recorded::json("notes-bytes")).unwrap();
-            let growth=byte_failures(r.result["files"].as_array().unwrap(),&limits);assert!(growth.is_empty(),"{}",growth.join("\n"));
+            let growth=byte_failures(&without_digest(&dir.path().join("site"),&r.result["files"]),&limits);assert!(growth.is_empty(),"{}",growth.join("\n"));
         }
         if subject == generate::FIXTURE && r.exit_code == 0 {
             let limits: Vec<Value> = serde_json::from_value(recorded::json("routes-bytes")).unwrap();
@@ -28,6 +28,28 @@ pub fn observations() -> Vec<Value> {
             json!({"check":format!("routes-publication/{subject}"),"exit":r.exit_code,"findings":r.findings})
         }
     }).collect()
+}
+/// Leaves out the plan digest in the key of saved replies, and calls the module that holds it
+/// `kept`. Both change with every plan format, and move the Brotli size of an equal page.
+fn without_digest(site: &std::path::Path, files: &Value) -> Vec<Value> {
+    let key = "KEPT_ALL+'";
+    let rows = files.as_array().unwrap().iter();
+    let mut texts: Vec<_> = rows
+        .map(|row| {
+            let name = row["file"].as_str().unwrap();
+            let text = std::fs::read_to_string(site.join(name)).unwrap();
+            (name.to_owned(), text)
+        })
+        .collect();
+    let (name, text) = texts.iter_mut().find(|(_, t)| t.contains(key)).unwrap();
+    let digest = text.find(key).unwrap() + key.len();
+    text.replace_range(digest..digest + 12, "");
+    let module = name["regions/".len()..name.len() - ".js".len()].to_owned();
+    let row = |(name, text): (String, String)| {
+        let text = text.replace(&module, "kept");
+        json!({"file":name.replace(&module, "kept"),"raw":text.len(),"brotli":super::script_brotli(&text)})
+    };
+    texts.into_iter().map(row).collect()
 }
 pub fn validate(rows: &[Value], results: &[Value]) -> Vec<String> {
     let mut failures = vec![];
