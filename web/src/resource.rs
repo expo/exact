@@ -217,7 +217,7 @@ pub(crate) fn view(
     nested(plan, parent, arm, census, &scope, split)
 }
 
-pub(crate) use crate::resource_heading::{navigation_shell, outlet_key, pane_inputs};
+pub(crate) use crate::resource_heading::{navigation_shell, outlet_key, pane_inputs, shows_visits};
 
 // Only the traversal keeps a frame per view site. Finish lowering bindings before
 // descending and format the parent row after its children have registered their helpers.
@@ -427,7 +427,8 @@ impl<'a> NodeContext<'a> {
         let (mut attrs, mut text, mut press, mut inert) =
             (vec![], None, "null".to_string(), String::new());
         part.live(plan, id, &mut attrs);
-        crate::projection::nodes::input_attributes(plan, node_id, tag, |name, value| {
+        let role = props::direct(plan, id, PropId::AccessibilityRole);
+        crate::projection::nodes::input_attributes(plan, node_id, tag, role, |name, value| {
             attrs.push(format!("'{name}':'{value}'"));
         });
         let mut editor = crate::live_replies::editor(plan, id, tag, &mut attrs);
@@ -1415,6 +1416,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         &runtime,
         "node.onclick=row.press||null;",
         page.cold.sent(),
+        crate::press_keys::selected(plan),
         !plan.disabled_fieldsets().is_empty(),
     )?;
     crate::projection::nodes::specialize(plan, page, &mut runtime)?;
