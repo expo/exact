@@ -472,6 +472,7 @@ grow = [
   [106, "Web popups can stay open when focus moves between their controls, even when those controls have no IDs."],
   [189, "Responsive pages paint the matching layout and colors before activation and share static styles across live links, theme changes and parallel route publications."],
   [20, "The frame that places a routed page leaves the boxes that a command has scrolled since the page opened."],
+  [64, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
 ]
 
 [[piece]]
@@ -1675,6 +1676,7 @@ grow = [
   [13, "An app with a `live` source gets its own Core archive, and other apps keep theirs."],
   [166, "Apple apps can show cached remote images offline, report misses after a resize and fetch the same URL when ordinary loading resumes."],
   [17, "Apps catch custom links their router cannot open before installation and reserve Apple authentication callbacks for selected providers."],
+  [92, "The iOS builder admits an app's plan in one function that names what it reads and what it decides."],
 ]
 
 [[piece]]
@@ -2606,6 +2608,7 @@ grow = [
   [493, "A resource over a `live` source shows other people's changes on every native host by asking again, unseen until an answer differs, and an app without one links none of it."],
   [39, "Apple apps can show cached remote images offline, report misses after a resize and fetch the same URL when ordinary loading resumes."],
   [69, "Hostless tests send Back to the active dialog before navigation and respect its dismissal policy even in a recycled list row."],
+  [158, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
 ]
 
 [[piece]]
@@ -3723,6 +3726,7 @@ grow = [
   [3, "Move blocks out of four engine and Android files near the limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [14, "An editor can close while the session finishes its save without sending results or handlers to a reopened editor, and static web directs authors to a root mutation when that lifetime is unavailable."],
   [3, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
+  [10, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
 ]
 
 [[piece]]
