@@ -3806,6 +3806,7 @@ grow = [
   [14, "An app's haptic(kind) actions play touch feedback on Android, through a class, a JNI call and a package check that only an app with such an action carries."],
   [17, "Android apps receive one load or error for the bitmap still requested after a timer, dialog change, file retry or scene recovery."],
   [5, "Compile Android apps that show no image. An Android app without images did not compile."],
+  [3, "Keep the Android motion encoder in a file of its own. android/hybrid/src/delta.rs is at the 1,500-line limit, so the next change to it cannot land."],
 ]
 
 [[piece]]
