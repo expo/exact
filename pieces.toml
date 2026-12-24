@@ -2718,6 +2718,7 @@ grow = [
   [42, "A deck view can key a local stream by its typed filters and keep the last rows visible when the subscription fails."],
   [67, "Select a macOS paragraph with links, loops and conditions among its runs. `user-select=\"text\"` was refused on a paragraph with nested text, a link, an `if` or a `for` among its runs, so an app that renders rich text could not make a paragraph selectable as a whole."],
   [4, "Starts the timers of a state that arrives from another device at the current time."],
+  [5, "Files chosen on iOS before an input turned single all reach the app, and a Linux app still refuses several files for a single input."],
 ]
 
 [[piece]]
