@@ -279,3 +279,84 @@ component App:
         assert_eq!(session.member_call_write(last, &mut String::new()), calls);
     }
 }
+
+#[test]
+fn field_defaults_require_their_own_decoder() {
+    let app = r#"type Row = { pin: bool = true }
+component App:
+  resource item = read() as shape Row
+  view:
+    text "item"
+"#;
+    for enabled in [false, true] {
+        let p = contract::compile(&if enabled {
+            app.into()
+        } else {
+            app.replace(" = true", "")
+        })
+        .unwrap();
+        let bytes = p.encode();
+        let schema = exact_plan::Plan::decode_schema(&bytes).unwrap();
+        assert_eq!(schema.fields, p.fields);
+        let links = exact_core_link::emit(&p).unwrap();
+        assert_eq!(links.contains(".with_field_defaults()"), enabled);
+        let base = exact_plan::Plan::decode_admitted::<{ exact_plan::table_id::BASE_MASK }>(&bytes);
+        if enabled {
+            assert!(matches!(
+                base,
+                Err(exact_plan::PlanError::UnadmittedTable {
+                    table: "field_defaults",
+                    ..
+                })
+            ));
+        } else {
+            base.unwrap();
+        }
+        assert_eq!(exact_plan::Plan::decode(&bytes).unwrap().encode(), bytes);
+    }
+}
+
+#[test]
+fn only_conditional_sends_select_mutation_owners() {
+    let source = r#"source store() -> number:
+  url "https://requests.example/save"
+component App:
+  state editing = true
+  view:
+    column:
+      if editing:
+        Editor()
+component Editor:
+  mutation saved as shape number
+  action save:
+    send saved = store()
+  view:
+    button "Save" press=save
+"#;
+    let direct = source.replace("if editing:\n        ", "");
+    for (app, conditional) in [(source, true), (direct.as_str(), false)] {
+        let plan = exact_plan::Plan::decode(&contract::compile(app).unwrap().encode()).unwrap();
+        let emitted = exact_core_link::emit(&plan).unwrap();
+        assert_eq!(emitted.contains(".with_mutation_owners()"), conditional);
+        let mut links = exact_core_link::DYNAMIC.in_column(exact_core_plan::StyleColumn::Web);
+        links.data = Some(exact_core_plan::HTTP_SENDS);
+        let bit = exact_core_plan::MUTATION_OWNERS;
+        assert_eq!(links.selection() & bit, 0);
+        links.data = Some(const { &exact_core_plan::HTTP_SENDS.with_mutation_owners() });
+        assert_eq!(links.selection() & bit, bit);
+        assert_eq!(
+            links
+                .admit_linked::<true, { u32::MAX & !exact_core_plan::MUTATION_OWNERS }>(&plan)
+                .unwrap()
+                .missing
+                .contains_key("mutations.owner-unlinked"),
+            conditional
+        );
+        links.data = Some(exact_core_plan::HTTP_SENDS);
+        let missing = links.admit(&plan).unwrap().missing;
+        assert_eq!(
+            missing.contains_key("mutations.owner-unlinked"),
+            conditional
+        );
+    }
+}

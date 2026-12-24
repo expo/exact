@@ -792,6 +792,8 @@ where
                     }
                     SelectText(id) => ("selectText", text(&id)),
                     Blur => ("blur", Vec::new()),
+                    #[cfg(any(exact_modal_blur, not(exact_core_product)))]
+                    BlurBeforeModal(_) => ("blur", Vec::new()),
                     #[cfg(exact_field_commands)]
                     BlurField(id) => ("blur", text(&id)),
                     OpenUrl(url) => ("openURL", text(&url)),
@@ -1017,7 +1019,8 @@ where
     ) -> Result<(), String> {
         use EventKind::*;
         match (event, args) {
-            (Swipeleft | Swiperight | Longpress | Dblclick, [])
+            (Swipeleft | Swiperight | Longpress, [])
+            | (Dblclick, [Value::Record(_)])
             | (Transformrelease, [_, _, _, _, _, _])
             | (Detentrelease | Heightrelease | Panrelease, [_, _]) => {
                 self.companion_dispatch(node, event, None, args)

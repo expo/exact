@@ -44,9 +44,10 @@ internal class LocalCalls(context: Activity) {
     private val moduleContext = ExactModuleContext(androidContext = context)
     private val leases = ConcurrentHashMap<Long, ExactModuleContext>()
     private val worker = Executors.newSingleThreadExecutor()
-    private val entry by lazy {
+    private val provider = lazy {
         Class.forName("exact.android.app.GeneratedLocalCalls").getDeclaredConstructor().newInstance() as ExactOperationEntry
     }
+    private val entry by provider
     private var published: CommandTargets = emptyMap()
     private val deferred = ArrayList<(CommandTargets?) -> Unit>()
 
@@ -86,14 +87,16 @@ internal class LocalCalls(context: Activity) {
         return true
     }
 
-    private fun releasePresentation(id: Long) {
-        if (!presentation.release(id)) return
+    private fun releasePresentation(id: Long, activity: Activity) {
+        if (!presentation.release(id) { code ->
+            runCatching { activity.finishActivity(code) }
+        }) return
         val permission = permissionReply
-        val activity = activityReply
+        val request = activityReply
         permissionReply = null
         activityReply = null
         permission?.resumeWith(Result.failure(IllegalStateException("Permission request retired")))
-        activity?.resumeWith(Result.failure(IllegalStateException("Activity request retired")))
+        request?.resumeWith(Result.failure(IllegalStateException("Activity request retired")))
     }
 
     private fun authorize(
@@ -102,7 +105,7 @@ internal class LocalCalls(context: Activity) {
         val activity = lease.requireAndroidContext() as Activity
         check(leases[id] === lease && !activity.isFinishing && !activity.isDestroyed)
         check(presentation.acquire(id, activation, observed)) { "Cannot present without a foreground activation" }
-        lease.onStop { releasePresentation(id) }
+        lease.onStop { releasePresentation(id, activity) }
         lease.permission = { name ->
             check(name in permissions) { "Undeclared Android permission" }
             suspendCoroutine { callback ->
@@ -113,7 +116,7 @@ internal class LocalCalls(context: Activity) {
                         permissionReply = callback
                         activity.requestPermissions(arrayOf(name), code)
                     }.onFailure {
-                        if (permissionReply === callback) releasePresentation(id)
+                        if (permissionReply === callback) releasePresentation(id, activity)
                         else callback.resumeWith(Result.failure(it))
                     }
                 }
@@ -128,7 +131,7 @@ internal class LocalCalls(context: Activity) {
                         activityReply = callback
                         activity.startActivityForResult(intent, code)
                     }.onFailure {
-                        if (activityReply === callback) releasePresentation(id)
+                        if (activityReply === callback) releasePresentation(id, activity)
                         else callback.resumeWith(Result.failure(it))
                     }
                 }
@@ -146,6 +149,7 @@ internal class LocalCalls(context: Activity) {
     }
     fun closeCalls() {
         worker.shutdownNow()
+        if (provider.isInitialized()) (entry as? AutoCloseable)?.close()
         moduleContext.close()
         for (lease in leases.values) lease.close()
         leases.clear()
@@ -165,7 +169,7 @@ internal class LocalCalls(context: Activity) {
 
     private fun retire(id: Long, expected: ExactModuleContext? = leases[id]): Boolean {
         if (expected == null || !leases.remove(id, expected)) return false
-        expected.postMain { expected.close() }
+        expected.retire()
         return true
     }
 
@@ -209,6 +213,7 @@ internal class LocalCalls(context: Activity) {
             // Back pressure crosses the owner lane. Resume the adapter only on its worker.
             val lease = ExactModuleContext(
                 androidContext = runCatching { moduleContext.requireAndroidContext() }.getOrNull() ?: return,
+                session = moduleContext,
                 publish = { bytes ->
                     suspendCoroutine { continuation ->
                         val posted = owner.post {

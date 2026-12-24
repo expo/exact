@@ -1005,7 +1005,7 @@ mod core_product;
 #[cfg(not(exact_apple_canvas))]
 use core_product as exact_engine_selected;
 #[cfg(all(target_os = "macos", not(exact_core_product)))]
-pub use core_product::clock_place::device as device_place;
+pub use core_product::clock_place::{collection_place, device as device_place};
 #[cfg(exact_apple_canvas)]
 #[path = "../canvas/session.rs"]
 pub mod canvas;
@@ -1087,7 +1087,7 @@ pub unsafe extern "C" fn exact_mac_window_page(
 pub use exact_core_engine::RowPairConfig;
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
-pub use exact_core_engine::{ImageNodeRow, ListAnchor, VectorNodeRow};
+pub use exact_core_engine::{ImageNodeRow, ListAnchor, ListDestination, VectorNodeRow};
 
 /// Default Apple list row-pair matcher callback (`LLP 1251.000`).
 #[cfg(not(target_os = "android"))]

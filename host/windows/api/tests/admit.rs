@@ -86,6 +86,7 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
             "`border-style-top` only as a literal `solid`, `none`",
         ),
         ("text \"a\" box-shadow=\"0 1px 2px #000\"", "`box-shadow`"),
+        ("text \"Photo\" rotate=5", "Remove `rotate`"),
         ("column overflow-y=\"auto\"", "`scroll` or a list"),
         ("input type=\"date\" aria-label=\"Day\"", "`date`"),
         ("textarea aria-label=\"Letter\"", "`textarea`"),
@@ -98,6 +99,46 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
 }
 
 #[test]
+fn seeded_the_title_comes_from_one_permanent_head() {
+    let page = |head: &str| {
+        let source = "component App:\n  state on = true\n  action turn:\n    on = !on\n  view:\n    column:\n      HEAD\n      button press=turn:\n        text \"Go\"\n";
+        refused(&plan(&source.replace("HEAD", head)))
+    };
+    assert_eq!(page("head title=`Mail ${on}`"), "");
+    for head in [
+        "head title=\"A\"\n      head title=\"B\"",
+        "if on:\n        head title=\"A\"",
+        "row:\n        head title=\"A\"",
+        "head title=\"A\" description=\"B\"",
+    ] {
+        assert!(page(head).contains("one `head`"), "{head}");
+    }
+}
+
+#[test]
+fn seeded_an_app_name_is_always_a_safe_file_name() {
+    for (name, file) in [
+        ("Notes", "Notes"),
+        ("a/b: c?", "a-b- c-"),
+        ("Notes. ", "Notes"),
+        ("...", "app"),
+        ("-", "app"),
+        ("--exclude=x", "exclude=x"),
+        ("@list", "list"),
+        ("CON", "CON-app"),
+        ("aux.Tools", "aux-app.Tools"),
+        ("COM¹.Tools", "COM¹-app.Tools"),
+        ("Console", "Console"),
+    ] {
+        let app = App {
+            name: name.into(),
+            ..App::default()
+        };
+        assert_eq!(app.file_name(), file, "{name}");
+    }
+}
+
+#[test]
 fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
     let using = |call: &str| {
         refused(&plan(&format!(
@@ -105,6 +146,13 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
         )))
     };
     assert_eq!(using("scrollIntoView(\"a\")"), "");
+    // The smallest program has no commands that reach past the page.
+    let runner = |call: &str| {
+        let page = format!("component App:\n  action go:\n    {call}\n  view:\n    button press=go id=\"a\":\n      text \"Go\"\n");
+        admit(&plan(&page), &App::default()).unwrap()
+    };
+    assert_eq!(runner("focus(\"a\")"), Runner::Plain);
+    assert_eq!(runner("blur()"), Runner::Standard);
     let row = using("scrollIntoView(\"rows\", 4, block=\"nearest\")");
     assert_eq!(
         row,
@@ -143,6 +191,24 @@ fn seeded_only_json_writes_to_a_safe_address_are_accepted() {
         );
     }
     assert!(!keeps(&app, &hello().1));
+}
+
+#[test]
+fn changing_options_name_the_select_once_and_offer_fixed_options() {
+    let menu = |options| view(&format!("select aria-label=\"Plan\":\n        {options}"));
+    assert_eq!(refused(&menu("option \"Team\"")), "");
+    let changing = menu(
+        "if true:\n          option \"Team\"\n        for id in [\"pro\"] key=id:\n          option id",
+    );
+    let refusals = admit(&changing, &App::default()).unwrap_err();
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert!(refusals[0].message.contains("select.options"));
+    assert!(refusals[0].message.contains("Use fixed options"));
+    let parent = changing.regions[0].parent.unwrap();
+    assert_eq!(
+        refusals[0].sites,
+        [exact_core_plan::AdmissionSite::Node(parent)]
+    );
 }
 
 #[test]
@@ -229,6 +295,18 @@ component App:
     let read = source("  resource found = search(\"a\")\n  view:\n    text found");
     let refusals = admit(&read, &app).unwrap_err();
     assert!(refusals[0].message.contains("send"), "{refusals:?}");
+    // The carrier sends only a GraphQL document that reads.
+    let query = |argument: &str, body: &str| {
+        let app_reads = format!("  state typed = \"{{ me }}\"\n  resource found = search({argument})\n  view:\n    text found");
+        let text = format!("source search(query: string) -> string:\n  url \"https://example.com/search\"\n  method \"POST\"\n{body}\ncomponent App:\n{app_reads}\n");
+        admit(&plan(&text), &app).is_ok()
+    };
+    let json = "  body json\n";
+    assert!(query("\"query { me }\"", json));
+    assert!(!query("\"query { me }\"", ""));
+    for argument in ["\"cats\"", "\"mutation { like }\"", "typed"] {
+        assert!(!query(argument, json), "{argument}");
+    }
     let write = source("  mutation found as shape string\n  action go:\n    send found = search(\"a\")\n  view:\n    button press=go:\n      text \"Go\"");
     assert_eq!(admit(&write, &app).unwrap(), Runner::Standard);
 }

@@ -72,23 +72,12 @@ impl From<std::path::PathBuf> for DocumentChoice {
     }
 }
 
-#[cfg(all(windows, feature = "system-theme"))]
-pub use win32::app_dark_mode;
 #[cfg(all(windows, feature = "place"))]
 pub use win32::place as system_place;
-#[cfg(all(windows, feature = "quads"))]
-pub use win32::run_animated;
-#[cfg(all(windows, feature = "file-picker"))]
-pub use win32::run_desktop;
-#[cfg(all(windows, feature = "picker-result"))]
-pub use win32::run_picker;
-#[cfg(windows)]
-pub use win32::{draw_frame, run, run_preview, run_program, run_with_calls, with_window};
 #[cfg(all(windows, feature = "shell"))]
-pub use win32::{
-    run_app,
-    shell::{alert, raise, Shell, Window},
-};
+pub use win32::shell::{alert, raise, Shell, Window};
+#[cfg(windows)]
+pub use win32::*;
 
 #[cfg(all(windows, feature = "directwrite"))]
 mod labels;
@@ -365,18 +354,22 @@ impl Program {
             }
         }
         let bare = !C::DATA && C::NAMES.is_empty() && offline;
-        let links = if bare {
-            LINKS
-        } else {
+        let mut links = LINKS;
+        if !bare {
             #[cfg(feature = "artwork")]
-            let links = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
+            let window = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
             #[cfg(not(feature = "artwork"))]
-            let links = match pictures {
+            let window = match pictures {
                 true => exact_core_link::dynamic_images(StyleColumn::Neutral),
                 false => exact_core_link::dynamic(StyleColumn::Neutral),
             };
-            links
-        };
+            links = exact_core_link::split_readers(window, false);
+        } else if plan.mutations.is_empty()
+            && matches!(&*plan.sources, [s] if plan.split_source(s.name)
+                && plan.resources.iter().all(|r| r.source == s.name))
+        {
+            links.data = Some(&const { exact_core_plan::READS.with_split_reads() });
+        }
         #[cfg(any(feature = "copy-text", feature = "global-shortcuts"))]
         let output_manifest = _calls.output_manifest();
         #[cfg(feature = "global-shortcuts")]
@@ -468,11 +461,7 @@ impl Program {
         } else {
             links
         };
-        let admission = if bare {
-            links.admit_selected::<false>(&plan)?
-        } else {
-            links.admit_selected::<true>(&plan)?
-        };
+        let admission = links.admit(&plan)?;
         #[cfg(feature = "fields")]
         if C::INPUTS != 0 {
             field::admit::inputs(&plan, C::INPUTS, C::FIND_KEYS)?;
@@ -497,21 +486,7 @@ impl Program {
                 Some(kind) if pictures && (kind == Svg || kind.is_svg_element()) => (),
                 Some(Image) => return Err(reads::no_pictures(&plan)),
                 Some(Head) => {
-                    if caption
-                        || node.arm.is_some()
-                        || !node.parent.is_some_and(|id| {
-                            let parent = plan.node(id);
-                            parent.parent.is_none()
-                                && parent.arm.is_none()
-                                && parent.node_type == View as u8
-                        })
-                        || node.bindings.len != 1
-                        || !node.bindings.iter().all(|id| {
-                            let b = plan.binding(id);
-                            b.kind == exact_plan::BindingKind::Prop
-                                && b.id == exact_core_plan::vocab::PropId::HeadTitle as u16
-                        })
-                    {
+                    if caption || !exact_core_plan::permanent_title(&plan, &node) {
                         return Err(
                             "put one permanent head with only a title under the root view".into(),
                         );

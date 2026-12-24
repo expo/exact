@@ -14,7 +14,10 @@ use core_engine::{TestEvent as Event, TestRunner as Runner};
 #[path = "standalone-apps.rs"]
 mod generated_apps;
 
-struct Case<'a> {
+#[path = "standalone-calls.rs"]
+mod calls;
+
+pub(super) struct Case<'a> {
     name: &'a str,
     source: &'a str,
     control: &'a str,
@@ -24,7 +27,7 @@ struct Case<'a> {
     reads: &'a [&'a str],
 }
 
-fn press<'a>(name: &'a str, source: &'a str, reads: &'a [&'a str]) -> Case<'a> {
+pub(super) fn press<'a>(name: &'a str, source: &'a str, reads: &'a [&'a str]) -> Case<'a> {
     Case {
         name,
         source,
@@ -63,7 +66,7 @@ fn view(runner: &Runner<()>, id: &str) -> u32 {
     runner.kernel().node_by_key(key).unwrap().id
 }
 
-fn read_case(scratch: &Path, case: Case<'_>) -> Value {
+pub(super) fn read_case(scratch: &Path, case: Case<'_>) -> Value {
     read_case_with(scratch, case, |plan| plan)
 }
 
@@ -410,17 +413,17 @@ fn refusal(error: &str) -> Value {
     json!({"reason": error})
 }
 
-fn compare_in_browser(case: Case<'_>) {
+pub(super) fn compare_in_browser(case: Case<'_>) {
     let scratch = tempfile::tempdir().unwrap();
     let record = read_case(scratch.path(), case);
     compare_records(scratch.path(), &[record]);
 }
 
-fn compare_records(scratch: &Path, records: &[Value]) {
+pub(super) fn compare_records(scratch: &Path, records: &[Value]) {
     drive_browser(scratch, &json!(records));
 }
 
-fn browser_command(scratch: &Path, records: &Value) -> Command {
+pub(super) fn browser_command(scratch: &Path, records: &Value) -> Command {
     let input = scratch.join("cases.json");
     fs::write(&input, serde_json::to_vec(records).unwrap()).unwrap();
     let browser = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/standalone-actions.mjs");
@@ -1138,16 +1141,6 @@ fn standalone_action_updates_the_day_label() {
         "day_label",
         crate::regressions_tests::DAY_BUTTON,
         &["label"],
-    ));
-}
-
-#[test]
-#[ignore = "Chrome compares floor, ceil, round, max and min labels with the runner across a press."]
-fn standalone_action_updates_number_math_labels() {
-    compare_in_browser(press(
-        "number_math",
-        crate::lowering::tests::MATH_BUTTON,
-        &["price", "rounded", "bounds"],
     ));
 }
 

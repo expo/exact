@@ -43,6 +43,7 @@ pub(crate) struct Document {
     pub shape_bytes: usize,
     pub cold: crate::control::ColdControls,
     pub rebind_controls: bool,
+    pub stamp_keys: bool,
     pub view: std::ops::Range<usize>,
     pub edits: Vec<Edit>,
     pub sites: BTreeMap<exact_plan::NodesId, bool>,
@@ -797,12 +798,16 @@ pub(crate) fn emitted_node(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
         || included(plan, node.parent, node.arm) && !crate::bindings::dead_length_site(plan, node)
 }
 
+pub(crate) fn emitted_handlers<'a>(
+    plan: &'a Plan<'_>,
+) -> impl Iterator<Item = exact_plan::HandlersId> + 'a {
+    let nodes = plan.nodes.iter().filter(|n| emitted_node(plan, n));
+    nodes.flat_map(|n| n.handlers.iter())
+}
+
 fn handler_events<'a>(plan: &'a Plan<'_>) -> impl Iterator<Item = exact_plan::EventKind> + 'a {
     let cold = plan.facts.cold_region.is_some();
-    plan.nodes
-        .iter()
-        .filter(|n| emitted_node(plan, n))
-        .flat_map(|n| n.handlers.iter())
+    emitted_handlers(plan)
         .map(|h| plan.handler(h).event)
         .filter(move |&e| !cold || e != exact_plan::EventKind::Navigate)
 }
@@ -854,8 +859,7 @@ fn node_codes(plan: &Plan, cold: bool, stack_views: &BTreeSet<usize>) -> Vec<Cod
             .map(|h| plan.handler(h))
             .filter(|h| !cold || h.event != exact_plan::EventKind::Navigate)
         {
-            codes.push(plan.action(h.action).body);
-            codes.extend(h.args.iter().map(|a| plan.arg(a).expr));
+            codes.extend(active::handler_codes(plan, &h));
         }
     }
     for (id, region) in plan.regions.iter().enumerate() {
@@ -887,14 +891,14 @@ fn node_codes(plan: &Plan, cold: bool, stack_views: &BTreeSet<usize>) -> Vec<Cod
 
 pub(crate) fn has_multi_route_guards(plan: &Plan) -> bool {
     let guards = name_guards(plan);
-    guards.by_name.len() >= 2 || guards.indexed.len() + guards.other.len() >= 2
+    guards.names.len() + guards.other.len() >= 2
 }
 
 pub(crate) fn route_guard_regions(plan: &Plan) -> Vec<u32> {
     let guards = name_guards(plan);
     guards
-        .indexed
-        .iter()
+        .names
+        .keys()
         .copied()
         .chain(guards.other.iter().copied())
         .collect()
@@ -904,9 +908,6 @@ pub(crate) fn route_guard_regions(plan: &Plan) -> Vec<u32> {
 #[path = "regions_continuation_tests.rs"]
 mod continuation_tests;
 
-#[cfg(test)]
-#[path = "shared_document_tests.rs"]
-mod shared_document_tests;
 #[cfg(test)]
 #[path = "regions_tests.rs"]
 mod tests;

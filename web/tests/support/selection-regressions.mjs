@@ -1,7 +1,126 @@
 import {fixtureReady} from './browser.mjs';
 import {expect, test} from 'bun:test';
 
-export function registerSelectionRegressions({mode, app, column, page, key, activeTestId, read, readLog, press, patch}) {
+async function fullscreenChange(p, action) {
+  await p.evaluate(`window.changed = new Promise(done => document.addEventListener(
+    'fullscreenchange', () => done(), {capture:true, once:true})); void 0`);
+  await action();
+  await p.evaluate('changed');
+}
+
+export function registerSelectionRegressions({mode, app, column, editorSource, page, publish, key, activeTestId, read, readLog, press, patch}) {
+  async function enterFromPage(p, selector) {
+    await p.evaluate(`document.querySelector('${selector}').addEventListener('click',
+      e => e.currentTarget.requestFullscreen(), {once:true})`);
+    await fullscreenChange(p, () => press(p, selector));
+  }
+
+  test(`${mode} full screen follows the requested element and browser exit`, async () => {
+    const source = target => `component App:
+  state full = false
+  action changed(active: bool):
+    full = active
+  action toggle(id: string):
+    if full:
+      exitFullscreen()
+    else:
+      requestFullscreen(id)
+  view:
+    column id="player"${target === 'player' ? ' fullscreenchange=changed' : ''}:
+      video id="clip" src="/clip.webm" width=160 height=90${target === 'clip' ? ' fullscreenchange=changed' : ''}
+      button (full ? "Exit" : "Enter") id="toggle" press=toggle("player")
+      button "Video" id="video" press=toggle("clip")
+`;
+    const media = {onRequest: path => path === '/clip.webm' ? new Response(null, {status:204}) : null};
+    async function change(p, action, id, label) {
+      await fullscreenChange(p, action);
+      expect(await p.evaluate('[document.fullscreenElement?.id ?? null, document.getElementById("toggle").textContent]'))
+        .toEqual([id, label]);
+    }
+    await page(mode, source('player'), async p => {
+      // A scripted click has no user activation. A real press must still work afterwards.
+      expect(await p.evaluate(`new Promise(done => {
+        addEventListener('unhandledrejection', e => pageErrors.push(String(e.reason)));
+        const button = document.getElementById('toggle');
+        document.addEventListener('fullscreenerror', () => done([document.fullscreenElement, button.textContent]), {once:true});
+        button.click();
+      })`)).toEqual([null, 'Enter']);
+      const toggle = () => press(p, '#toggle');
+      await change(p, toggle, 'player', 'Exit');
+      await change(p, toggle, null, 'Enter');
+      await change(p, () => press(p, '#video'), 'clip', 'Enter');
+      await change(p, () => p.evaluate('document.exitFullscreen()'), null, 'Enter');
+    }, media);
+    await page(mode, source('clip'), async p => {
+      await change(p, () => press(p, '#video'), 'clip', 'Exit');
+      await change(p, () => p.evaluate('document.exitFullscreen()'), null, 'Enter');
+    }, media);
+  });
+
+  test(`${mode} full screen changes reach a container without media or commands`, async () => {
+    const product = await publish(mode, `component App:
+  state full = false
+  action changed(active: bool):
+    full = active
+  view:
+    column id="player" fullscreenchange=changed:
+      text (full ? "Full screen" : "In page") id="status"
+`);
+    expect(product.html).not.toMatch(/requestFullscreenById|leaveFullscreen/);
+    await page(mode, product, async p => {
+      const label = () => p.evaluate('document.getElementById("status").textContent');
+      await enterFromPage(p, '#player');
+      expect(await label()).toBe('Full screen');
+      await fullscreenChange(p, () => p.evaluate('document.exitFullscreen()'));
+      expect(await label()).toBe('In page');
+    });
+  });
+
+  test(`${mode} full screen requests select their row once and another mount cannot exit`, async () => {
+    const list = await publish(mode, `component App:
+  action enter:
+    requestFullscreen("player")
+  view:
+    column:
+      for item in ["a", "b"] key=item:
+        column id="player" testId=item:
+          button "Enter" press=enter
+`, undefined, {fragment:'list'});
+    const other = await publish(mode, `component App:
+  action leave:
+    exitFullscreen()
+  view:
+    button "Exit" press=leave
+`, undefined, {fragment:'other'});
+    expect(list.html).not.toContain('leaveFullscreen');
+    expect(other.html).not.toMatch(/requestFullscreenById|focusById/);
+    const html = `<!doctype html><div id="list">${list.html}</div><div id="other">${other.html}</div>`;
+    await page(mode, {html}, async p => {
+      await p.evaluate(`{
+        window.calls = [];
+        const request = Element.prototype.requestFullscreen;
+        Element.prototype.requestFullscreen = function() {
+          calls.push(this.dataset.testid);
+          return request.call(this);
+        };
+        const exit = document.exitFullscreen.bind(document);
+        document.exitFullscreen = () => { calls.push('exit'); return exit(); };
+      }`);
+      const enter = () => press(p, '[data-testid=b] button');
+      await fullscreenChange(p, async () => {
+        await enter();
+        expect(await p.evaluate('calls')).toEqual(['b']);
+      });
+      await enter();
+      await p.evaluate('document.querySelector("#other button").click()');
+      expect(await p.evaluate('[calls, document.fullscreenElement?.dataset.testid]')).toEqual([['b'], 'b']);
+      await fullscreenChange(p, () => p.evaluate('document.exitFullscreen()'));
+      await enterFromPage(p, '#other button');
+      await fullscreenChange(p, () => press(p, '#other button'));
+      expect(await p.evaluate('document.fullscreenElement')).toBeNull();
+    });
+  });
+
   const editor = binding => app + `  state shown = true
   state events = ""
   state draft = ""
@@ -118,6 +237,129 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
       expect(await p.evaluate('pane.scrollTop')).toBeGreaterThan(1800);
     });
   }, 30000);
+
+  {
+    const row = 'x'.repeat(24) + '\n';
+    const text = row.repeat(18) + 'end';
+    const source = editorSource('textarea', true, {text});
+    const caret = 8 * row.length + 1;
+    const visible = (scroll, y) => scroll <= y && scroll + 100 >= y + 18;
+    const run = async ({evaluate, send}) => {
+      const resize = width => evaluate(`new Promise(done => {
+        document.querySelector('#editor-size').sheet.cssRules[0].style.width = ${width} + 'ch';
+        requestAnimationFrame(() => requestAnimationFrame(() => done(entry.scrollTop)));
+      })`);
+      // Widen the field, scroll it, then narrow it. Browsers can move the text as they wrap it anew.
+      const narrow = async (top, together = '') => {
+        await evaluate('entry.style.width = ""');
+        await resize(32);
+        await evaluate(`entry.scrollTop = ${top}`);
+        await resize(32);
+        await evaluate(`entry.style.width = "16ch"; ${together}`);
+        return resize(16);
+      };
+      await evaluate(`{
+        const style = document.createElement('style');
+        style.id = 'editor-size';
+        style.textContent = '#entry{width:32ch;height:100px;font:16px/20px monospace;padding:0;border:0;overflow-wrap:anywhere}';
+        document.head.append(style);
+        entry.focus();
+        entry.setSelectionRange(${caret}, ${caret});
+      }`);
+      const kept = {};
+      await send('Input.insertText', {text:'a'});
+      kept.typing = visible(await narrow(120), 320);
+      await evaluate('entry.scrollTop = 240');
+      await resize(16);
+      await evaluate('entry.style.width = ""');
+      kept.widened = visible(await resize(32), 160);
+      await send('Input.imeSetComposition', {text:'e', selectionStart:1, selectionEnd:1});
+      kept.composing = visible(await narrow(120), 320);
+      await send('Input.insertText', {text:'é'});
+      expect(await evaluate('[document.activeElement === entry,entry.value,entry.selectionStart,entry.selectionEnd]'))
+        .toEqual([true, text.slice(0, caret) + 'aé' + text.slice(caret), caret + 2, caret + 2]);
+      const anchor = caret + 4 * row.length;
+      await evaluate(`entry.setSelectionRange(${caret}, ${anchor}, 'backward')`);
+      kept.selection = visible(await narrow(120), 320);
+      expect(await evaluate('[entry.selectionStart,entry.selectionEnd,entry.selectionDirection]'))
+        .toEqual([caret, anchor, 'backward']);
+      await evaluate(`entry.setSelectionRange(${caret}, ${caret})`);
+      kept.away = await narrow(0) === 0;
+      // Only the first few pixels of the caret line are in the viewport.
+      kept.sliver = await narrow(68) === 68;
+      kept.moved = visible(await narrow(120, 'entry.scrollTop = 140'), 320);
+      await evaluate('entry.readOnly = true');
+      kept.readonly = await narrow(120) === 120;
+      await evaluate('entry.readOnly = false');
+      // Only the text gets narrower.
+      kept.padded = visible(await narrow(120, 'entry.style.width = ""; entry.style.paddingRight = "16ch"'), 320);
+      await evaluate('entry.style.paddingRight = ""');
+      // The height changes and the caret line stays in view.
+      await evaluate('entry.style.width = ""');
+      await resize(32);
+      await evaluate('entry.scrollTop = 160');
+      await resize(32);
+      await evaluate('entry.style.height = "60px"');
+      kept.still = await resize(32) === 160;
+      await evaluate('entry.style.height = ""');
+      // The focus narrows the field before the first frame.
+      await evaluate('entry.blur()');
+      await evaluate('entry.scrollTop = 120');
+      await resize(32);
+      await evaluate('entry.focus(); entry.style.width = "16ch"');
+      kept.focused = visible(await resize(16), 320);
+      // A taller line moves the caret without resizing the field.
+      await evaluate('entry.style.width = ""');
+      await resize(32);
+      await evaluate('entry.style.lineHeight = "32px"');
+      kept.taller = visible(await narrow(220), 512);
+      await evaluate('entry.style.lineHeight = ""; entry.blur(); entry.focus()');
+      // The second width comes before a smooth scroll to the first could end.
+      await narrow(120, 'entry.style.scrollBehavior = "smooth"');
+      await evaluate('entry.style.width = "10ch"');
+      kept.smooth = visible(await resize(16), 480);
+      return kept;
+    };
+    const all = {typing:true, widened:true, composing:true, selection:true, away:true, sliver:true,
+      moved:true, padded:true, smooth:true, readonly:true, still:true, focused:true, taller:true};
+    test(`${mode} a textarea keeps the visible caret line when it resizes`, async () => {
+      expect(await page(mode, source, run)).toEqual(all);
+    }, 30000);
+    for (const [name, anchor, change, lost] of [
+      ['without the watcher', "if(n.localName==='textarea')watchCaret(n);", '',
+        ['typing','widened','composing','selection','moved','padded','smooth','focused','taller']],
+      ['that ignores the viewport', 'if(line&&middle>=0&&middle<seen.height){', '{', ['away','sliver']],
+      ['that takes a move of the text for a scroll', 'if(seen&&seen.width===n.clientWidth&&seen.height===n.clientHeight)',
+        'if(seen)', ['moved']],
+      ['that compares only the size', 'seen.mirror.style.cssText!==view.mirror.style.cssText', 'seen.width!==view.width', ['padded']],
+      ['that scrolls smoothly', "behavior:'instant'", "behavior:'auto'", ['smooth']],
+      ['in a read-only field', '&&!n.readOnly', '', ['readonly']],
+      ['that follows the wrong end', "n.selectionDirection==='backward'?n.selectionStart:", '', ['selection']],
+      ['that starts at the first resize', 'const start=()=>{n._caret=caretView(n);', 'const start=()=>{', ['focused']],
+      ['with stale styles', 'seen.height===n.clientHeight)n._caret=caretView(n);',
+        'seen.height===n.clientHeight)seen.top=n.scrollTop;', ['taller']],
+    ]) test(`${mode} seed: a caret line ${name}`, async () => {
+      expect(await page(mode, source, run, {seed: patch(anchor, change)}))
+        .toEqual({...all, ...Object.fromEntries(lost.map(key => [key, false]))});
+    }, 30000);
+  }
+
+  test(`${mode} a page ships the caret watcher only for a textarea that can take input`, async () => {
+    const ships = async source => {
+      let found;
+      await page(mode, source, () => {}, {seed: html => {
+        found = html.includes('watchCaret');
+        return html;
+      }});
+      return found;
+    };
+    const source = editorSource('textarea', true);
+    expect(await ships(source)).toBe(true);
+    const locked = source.replace('  state draft', '  state locked = true\n  state draft');
+    for (const attributes of ['readonly=true', 'input=write readonly=true', 'input=write disabled=true', 'input=write readonly=locked'])
+      expect(await ships(locked.replace('input=write', attributes)), attributes).toBe(false);
+    expect(await ships(editorSource('input', true))).toBe(false);
+  });
 
   test(`${mode} selection geometry leaves the field alone until its range command commits`, async () => {
     const source = `component App:

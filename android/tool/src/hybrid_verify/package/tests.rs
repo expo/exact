@@ -63,23 +63,23 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
         fs::write(stage.join(name), [42; 4096]).unwrap();
     }
     let dir = tempfile::tempdir_in(&stage).unwrap();
-    let config =
-        r#"{"app":{"id":"com.exact.test","name":"Test"},"host":{"android":{"minSdkVersion":30}}}"#;
+    let config = r#"{"app":{"id":"com.exact.test","name":"Test","version":"2.4","buildNumber":"17"},
+        "host":{"android":{"minSdkVersion":30}}}"#;
     fs::write(stage.join("app.json"), config).unwrap();
     check_resource_plan(Some(&stage), &Plan::decode(bytes).unwrap()).unwrap();
     let jar = std::mem::replace(&mut sdk.jar, stage.join("missing.jar"));
-    let expected = resolve_expectations(&HybridVerifyOptions {
+    let opts = HybridVerifyOptions {
         app_dir: Some(stage.clone()),
         ..Default::default()
-    })
-    .unwrap();
-    let error = link(&sdk, &stage, dir.path(), &expected).unwrap_err();
+    };
+    let expected = resolve_expectations(&opts).unwrap();
+    let error = link(&sdk, dir.path(), &expected, &opts).unwrap_err();
     assert!(
         error.starts_with("link Android resources failed"),
         "{error}"
     );
     sdk.jar = jar;
-    link(&sdk, &stage, dir.path(), &expected).unwrap();
+    link(&sdk, dir.path(), &expected, &opts).unwrap();
     let resources = stage.join("resources");
     let images = ["icons", "_shared", "CVS"].map(|dir| format!("assets/app_assets/{dir}/card.png"));
     for image in &images {
@@ -105,6 +105,10 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
     .unwrap();
     assert!(
         badge.contains("minSdkVersion:'30'") && badge.contains("targetSdkVersion:'36'"),
+        "{badge}"
+    );
+    assert!(
+        badge.contains("versionCode='17' versionName='2.4'"),
         "{badge}"
     );
     let list = Command::new(&sdk.zip)
@@ -188,12 +192,7 @@ fn write_contract(app: &Path, source: &str) {
 
 fn hello_plan(app: &Path, body: &str) -> Plan {
     write_app(app, body);
-    let contract::PortCompiled::Ordinary(plan, _) =
-        contract::compile_path_ported_for_target(&app.join("app.contract"), "android").unwrap()
-    else {
-        panic!("expected an ordinary plan");
-    };
-    plan
+    android::compile(app, Some(app), false).unwrap()
 }
 
 const CARD: &str = r##"column display="flex" padding=8:
@@ -672,9 +671,11 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     let expected: HashSet<_> = build
         .lines()
         .filter_map(|line| line.trim_start().strip_prefix("rm -f "))
-        .flat_map(|args| args.split('"'))
+        .flat_map(str::split_whitespace)
         .filter_map(|arg| {
-            arg.strip_prefix("$stage/classes/exact/android/")?
+            let path = arg.trim_matches('"');
+            path.strip_prefix("$stage/classes/exact/android/")
+                .unwrap_or(path)
                 .strip_suffix(".class")
         })
         .collect();
@@ -920,6 +921,8 @@ fn a_link_selects_inline_geometry_only_inside_the_paragraph() {
             .unwrap();
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert!(has("Paragraph.kt"));
+        assert!(has("links/LinkRole.kt"));
+        assert!(!has("LinkRoleStub.kt"));
         for name in ["InlineControls", "VirtualHitTest"] {
             assert_eq!(has(&format!("{name}.kt")), inline, "{body}");
             assert_eq!(has(&format!("{name}Stub.kt")), !inline, "{body}");
@@ -931,6 +934,15 @@ fn a_link_selects_inline_geometry_only_inside_the_paragraph() {
 fn seeded_source_selects_kotlin_sources_by_plan() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let scroll = r#"scroll height=72:
+      text "Row" height=144"#;
+    let list = r#"list listStyle="none":
+      for label in ["One", "Two"] key=label:
+        text label"#;
+    let overflow = r#"column height=72 overflow-y="auto":
+      text "Row" height=144"#;
+    let snap = r#"scroll height=72 scroll-snap-type="y mandatory":
+      text "Row" height=144 scroll-snap-align="start""#;
     let rounded = r#"column border-radius=12 overflow="hidden":
       text "Row""#;
     let mixed = format!("{PARAGRAPH}\n      image \"assets/sample.png\" width=96 height=48");
@@ -938,12 +950,18 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
         r#"text "Card""#,
         r#"input aria-label="Name""#,
         r#"textarea aria-label="Notes""#,
+        r#"textarea aria-label="Limited notes" maxlength=0"#,
+        r#"input aria-label="Code" maxlength=4"#,
         CARD,
         THEME,
         TITLE,
         ROLE,
         PARAGRAPH,
         rounded,
+        scroll,
+        list,
+        overflow,
+        snap,
         &mixed,
     ] {
         let images = body == CARD || body == mixed;
@@ -956,11 +974,28 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
             .unwrap();
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         let input = body.starts_with("input ");
+        assert!(has("LinkRoleStub.kt"), "{body}");
+        assert!(!has("links/LinkRole.kt"), "{body}");
+        let limited = body.contains("maxlength=");
+        assert_eq!(has("FieldLength.kt"), limited);
+        assert_eq!(has("FieldLengthStub.kt"), !limited);
         assert_eq!(has("InputEditText.kt"), input);
         assert_eq!(has("InputEditTextStub.kt"), !input);
-        for name in ["RoundedClips", "VirtualHitTest"] {
-            assert_eq!(has(&format!("{name}.kt")), body == rounded, "{body}");
-            assert_eq!(has(&format!("{name}Stub.kt")), body != rounded, "{body}");
+        let scrollable = [scroll, list, overflow, snap].contains(&body);
+        for (name, selected) in [
+            ("TapPositions", false),
+            ("ScrollSnap", body == snap),
+            ("WheelScroll", scrollable),
+            ("SceneOverflow", scrollable),
+            ("RoundedClips", body == rounded),
+            ("VirtualHitTest", body == rounded),
+        ] {
+            assert_eq!(has(&format!("{name}.kt")), selected, "{name} for {body}");
+            assert_eq!(
+                has(&format!("{name}Stub.kt")),
+                !selected,
+                "{name} for {body}"
+            );
         }
         assert_eq!(has("Paragraph.kt"), paragraphs);
         assert_eq!(has("ParagraphStub.kt"), !paragraphs);
@@ -1046,6 +1081,27 @@ pub(super) fn development_key(sdk: &Sdk, key: &Path, days: &str) -> Result<()> {
 pub(super) fn sign_aligned(sdk: &Sdk, dir: &Path, key: &Path) -> Result<PathBuf> {
     SIGNING.with_borrow_mut(|calls| calls.push("apksigner"));
     crate::build::sign_aligned(sdk, dir, key)
+}
+
+#[test]
+#[ignore = "requires the SDK, JDK and EXACT_ANDROID_HELLO_STAGE"]
+fn a_stale_host_pack_version_cannot_replace_the_last_signed_apk() {
+    let pack = PathBuf::from(std::env::var_os("EXACT_ANDROID_HELLO_STAGE").unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    write_app(app, r#"text "Hello world""#);
+    let output = app.join("signed.apk");
+    let build = || package_hybrid_to(Some(&pack), app, &output, None, None);
+    build().unwrap();
+    let original = fs::read(&output).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"com.exact.hello","name":"Hello","version":"2"}}"#,
+    )
+    .unwrap();
+    let error = build().unwrap_err();
+    assert!(error.contains("versionCode"), "{error}");
+    assert_eq!(fs::read(output).unwrap(), original);
 }
 
 #[test]
@@ -1243,9 +1299,15 @@ fn image_sizing_can_become_automatic() {
 fn only_a_field_selects_keyboard_motion() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
-    for (body, moves) in [
-        (r#"text "Hello""#, false),
-        (r#"input value="" aria-label="Name""#, true),
+    for (body, moves, scheme) in [
+        (r#"text "Hello""#, false, false),
+        (r#"text "Hello" color-scheme="dark""#, false, false),
+        (r#"input value="" aria-label="Name""#, true, false),
+        (
+            r#"textarea aria-label="Note" color-scheme="dark""#,
+            true,
+            true,
+        ),
     ] {
         let sources = Features::for_plan(&hello_plan(dir.path(), body))
             .kotlin_sources(&root, dir.path())
@@ -1253,5 +1315,7 @@ fn only_a_field_selects_keyboard_motion() {
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("KeyboardMotionStub.kt"), !moves);
         assert_eq!(has("keyboard/KeyboardMotion.kt"), moves);
+        assert_eq!(has("FieldSchemeStub.kt"), !scheme);
+        assert_eq!(has("fields/FieldScheme.kt"), scheme);
     }
 }

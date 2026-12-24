@@ -573,8 +573,8 @@ More: docs/recipes/list-rows.md (search, filter, the long-press menu)
 names: every, after, timer, interval, setInterval, setTimeout, debounce
 
 `every(ms, action)` repeats, `after(ms, action)` fires once and `every(frame, action)`
-ticks each display frame. The action takes no parameters. Use literal milliseconds
-except for a gated or keyed `after`. `mount` starts at launch, `when cond` runs while
+ticks each frame. The action takes no parameters. Use literal milliseconds except
+for a gated or keyed `after`. `mount` starts at launch, `when cond` runs while
 `cond` holds and `key=x` restarts the task when `x` changes.
 
 ```contract
@@ -590,9 +590,10 @@ component App
 
 - Store `performanceNow()` in state. A derive does not update as time passes.
   Missed ticks fire once on resume. In tests, advance time with `clock +N`.
-- Each child use gets its own timer. An `if` or view `match` arm stops it
-  while hidden and keeps the child's state. In a `for` row, an optional
-  `match` arm, a tab panel or a route screen, keep the task in the root.
+- Each child use gets its own timer. A new key in `Card() key=x` restarts the child's
+  state and timers. An `if` or view `match` arm stops an unkeyed child's timer while
+  hidden and keeps its state. In a `for` row, an optional `match` arm, a tab panel or
+  a route screen, keep the task in the root.
 
 More: docs/recipes/timers.md, docs/recipes/timer-in-a-component.md
 
@@ -812,8 +813,8 @@ component App
 names: record, struct, interface, typedef, model
 
 `type Item = { field: type, ... }` declares a record; a type is `number`, `string`, `bool`,
-`T?`, `T[]` or another shape. A record is built with every field named, `Item(id="1", ...)`,
-and updated with postfix `item with { done: true }`. A resource's `as shape T` and a data
+`T?`, `T[]` or another shape. Build a record with named arguments, `Item(id="1", ...)`,
+and update it with postfix `item with { done: true }`. A resource's `as shape T` and a data
 source's answer are this type.
 
 ```contract
@@ -832,15 +833,21 @@ component App
       text `${item.title}: ${item.done ? "done" : "to buy"}`
 ```
 
-- A shape has no optional fields and declares no methods: a field that may be missing is an `option<T>`.
+- A constructor, JSON data file or source answer can omit a field with a literal default such as `done: bool = false`.
+  Use a matching boolean, finite number or string. A supplied `null` requires `T?` and stays `none`.
+- A settled record has every field. Use `T?` for a field whose value can be absent.
 
 ## props: a component's inputs, and its children
-names: prop, children, slot, inject, provide, component
+names: prop, children, slot, component
 
 A child `component` declares `props` as indented `name: type` lines (a type `action` takes a
-handler) and is used with named arguments, `Tag(label="Tea", pick=choose("Tea"))`. The root is
-the file's first component. A `slot` line in a child (after its `props`) and `children` in its view place the nodes
-the caller indents under the use, as `Card` does. Props are read-only.
+handler) and is used with named arguments, as `Tag` is. The root is the file's first component.
+A `slot` line after a child's `props`, with `children` in its view, places the nodes the caller
+indents under the use. Props are read-only.
+
+`inject` shares values with those nodes. In `Card(id=x) key=x`, the suffix is the child's key,
+a string, finite number or Boolean. A new key starts the child and its descendants with fresh
+state; a new prop does not.
 
 ```contract
 component App
@@ -848,18 +855,18 @@ component App
   action choose(t: string)
     chosen = t
   view
-    column gap=8
+    column
       Card(title="Drinks")
         Tag(label="Tea", pick=choose("Tea"))
-      text chosen testId="chosen"
+      text chosen
 
 component Card
   props
     title: string
   slot
   view
-    column gap=4
-      text title font-weight=600
+    column
+      text title
       children
 
 component Tag
@@ -867,11 +874,50 @@ component Tag
     label: string
     pick: action
   view
-    button press=pick testId=`tag-${label}`
+    button press=pick
       text label
 ```
 
-- Pass results of root tasks, mutations and resources to children as props.
+- Pass results of root tasks, mutations and resources as props.
+
+## inject: values and actions a component shares with the components inside it
+names: provide
+
+A component's `provide:` answers the `inject:` of every component its own view uses. To reach
+the items its caller writes in the default slot, it lists the bindings in a `slot:` block. Give
+an action its parameter types in the group and in the `inject:`.
+
+```contract
+component App
+  view
+    Group()
+      Item(label="Tea")
+      Item(label="Milk")
+
+component Group
+  state current = "Tea"
+  action select(t: string)
+    current = t
+  slot
+    groupValue = current
+    groupSelect = select
+  view
+    row
+      children
+
+component Item
+  props
+    label: string
+  inject
+    groupValue: string
+    groupSelect: action(string)
+  view
+    button aria-pressed=(groupValue == label) press=groupSelect(label)
+      text label
+```
+
+- A plain `slot` keeps only the caller's providers. A slot cannot replace a provider or a
+  different component's slot binding. Nested uses of the same group read the nearest group.
 
 ## derive: a value computed from state
 names: computed, memo, useMemo, selector, getter
@@ -1062,9 +1108,9 @@ component App
                   text n
 ```
 
-- On iOS the field scrolls away with the content while it is empty, as UIKit's does;
-  `position="sticky" top=0` on the `input` keeps it shown (`hidesSearchBarWhenScrolling =
-  false`, `hideWhenScrolling={false}`).
+- When iOS places search below the title, the empty field scrolls away with the list.
+  Add `position="sticky" top=0` to the `input` to keep it visible. UIKit ignores this
+  setting when it integrates search into a bar.
 - `flex-wrap` and `width="100%"` give the field its own line on the web; iOS places it
   itself. A field in the content with a Search button beside it is a web form's, a tell.
 - While the person searches, iOS hides the bar and its buttons
@@ -1185,6 +1231,19 @@ in order of first use. Items follow document order. A button with
 `-exact-menu="separator menu(Message)"` starts a new group in Message.
 The first item never gets a leading separator. Use standard ids for standard
 menus and keep parentheses and surrounding whitespace out of custom titles.
+
+For one command shared by two panes, give each pane a stable ID. On macOS
+and web, `column focusin=enter(paneId) focusout=leave(paneId):` observes
+focus on its rows with `tabindex=0` and on its controls. Set `active` on
+entry and clear it on exit only if it still names that pane. A move between
+children sends both events. In the window, declare one
+`button "Duplicate" -exact-menu="edit" aria-keyshortcuts="Meta+D" disabled=(!canDuplicate) press=duplicate(active)`.
+Derive `canDuplicate` from the active selection alone. A read-only note
+disables Duplicate even when a writable folder remains selected. On hosts
+without row focus events, select the pane explicitly with `press`. On iOS,
+Android and Linux a listener on a group that contains both fields and
+buttons receives events from its fields only. Put a listener on each
+pane for a separate check of its targets. Windows rejects both events.
 
 The button's accessible label or text names its item. A shortcut is optional.
 The first valid `aria-keyshortcuts` chord appears beside the item. A text editor
@@ -1427,7 +1486,7 @@ component App
   takes such an announcement (out of flow, `aria-live`, letting taps through) as lying over
   the page by design, so a test may end while it shows.
 - The action the task runs clears the message whatever it reads: a gated task is armed at
-  commits, not by the clock (docs/agent-pitfalls.md, "A gate reads state at commits").
+  commits, not by the clock.
 
 ## titlebar: a row beside the Mac's traffic lights
 names: titlebar-area, titlebar-area-x, titlebar-area-y, titlebar-area-width, titlebar-area-height, title-bar, traffic-lights, trafficLightPosition, window-controls-overlay, hiddenInset
@@ -1635,7 +1694,8 @@ its first box pads `var(--exact-safe-area-inset-top)` itself. A box may set
 - A scroller's last row sits its `padding-bottom` above UIKit's inset: subtract the inset
   from the original's gap rather than adding `env(safe-area-inset-bottom)`.
 
-More: docs/agent-pitfalls.md ("Native presentation and navigation (iOS)"), docs/contract-grammar.md (length strings)
+See https://exact.expo.dev/docs/reference/pitfalls/layout#a-safe-area-inset-is-zero-inside-a-route
+and https://exact.expo.dev/docs/learn/styles#safe-areas-and-layout-regions
 
 ## var: a design token by CSS's `var(--name)`, and a stylesheet's custom properties
 names: var(), custom-property, custom-properties, tokens.css

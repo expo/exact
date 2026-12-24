@@ -8,6 +8,8 @@
 //! - Uses JSON-array occurrence keys (`JSON.stringify([...JSON.parse(k||'[]'),['u',<use>]])`)
 //!   when `scope.qualified_keys` is true, or `k+':u<use>'` otherwise, matching
 //!   `web/src/resource.rs` and `web/src/route-instances.js`.
+//! - A repeated fill replaces the component step with its slot site. Its row keys stay in
+//!   order and the last component step still names the caller.
 //! - Supports dynamic numeric/length/px/color/text/prop bindings fed by component value props
 //!   (`$p[idx]`) and def-local derives.
 
@@ -18,7 +20,9 @@ use crate::{
     plan::Plan,
     projection::styles::{css_name, disposition, Disposition, Printer},
     resource::quote,
+    visit_writes::finite_writes,
 };
+use exact_core_engine::style_snapshot::SsrOccurrence;
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingsRow, Code, ComponentUsesId, DerivesId, Opcode, TypeKind};
 
@@ -205,21 +209,23 @@ fn emit_action_prop_arg(
         .map(|i| format!("p{}", curried_count + i))
         .collect();
     let mut curried_vals = Vec::with_capacity(curried_count);
+    // The caller evaluates every argument before it checks one.
+    let mut checks = String::new();
     for (ci, arg_id) in ua.curried.iter().enumerate() {
         let expr: Code = plan.arg(arg_id).expr;
         let arg_site = format!("{site}:c{ci}");
         let mut expr_scope = scope.clone();
         expr_scope.ordered = true;
         let mut val = census.expression(plan, expr, &expr_scope, &arg_site);
-        if let Some(param_id) = target.params.iter().nth(ci) {
-            let param = plan.param(param_id);
-            let name = plan.str(param.name);
-            if !name.starts_with('@')
-                && crate::active::numeric(plan, param.ty)
-                && crate::resource::guarded(plan, Some(expr))
-            {
-                plan.facts.expr_finite.set(true);
-                val = format!("finite({val},{})", crate::resource::quote(name));
+        if let Some(param) = target.params.iter().nth(ci) {
+            let place = finite_writes::Site::Argument(expr);
+            if let Some(check) = finite_writes::argument_check(plan, ua.target, param, place) {
+                let name = quote(plan.str(plan.param(param).name));
+                if curried_count == 1 {
+                    val = format!("{check}({val},{name})");
+                } else {
+                    checks.push_str(&format!("{check}(p{ci},{name});"));
+                }
             }
         }
         curried_vals.push(val);
@@ -237,11 +243,56 @@ fn emit_action_prop_arg(
             action_scope.ordered = true;
             census.action_expression(plan, ua.target, &action_scope, &site)
         };
-    let mut inner = call_body;
+    for (index, param) in target.params.iter().enumerate().skip(curried_count) {
+        let place = finite_writes::Site::Passed(act_id.0, index);
+        if let Some(check) = finite_writes::argument_check(plan, ua.target, param, place) {
+            let name = quote(plan.str(plan.param(param).name));
+            checks.push_str(&format!("{check}(p{index},{name});"));
+        }
+    }
+    let mut inner = checks + &call_body;
     for (ci, val) in curried_vals.into_iter().enumerate().rev() {
         inner = format!("((p{ci})=>{{{inner}}})({val});");
     }
     format!("({})=>{{{inner}}}", rem_params.join(","))
+}
+
+/// The fill reads state in its caller. Replace the innermost use with the outlet so that
+/// state lookup finds the caller and repeated outlets still have distinct keys.
+pub(crate) fn fill_key(plan: &Plan, census: &mut Census, scope: &Scope, slot: usize) -> String {
+    if !plan.keyed_fills().contains(&plan.component_slots[slot].def) {
+        return String::new();
+    }
+    if !scope.qualified_keys {
+        return format!("k+':s{slot}'");
+    }
+    let fill = census.view_functions.declare(
+        "k,i",
+        "const p=JSON.parse(k);p[p.findLastIndex(s=>s[0]==='u')]=['s',i];return JSON.stringify(p)",
+    );
+    format!("{fill}(k,{slot})")
+}
+
+/// Match the factory and `fill_key` when the document publishes qualified keys.
+pub(crate) fn qualified_step(plan: &Plan, step: SsrOccurrence<'_>) -> Option<String> {
+    match step {
+        SsrOccurrence::Component(id) => Some(format!(r#"["u",{}]"#, id.0)),
+        SsrOccurrence::Row(region, key, ordinal) => {
+            let key = crate::resource::row_key(key);
+            Some(serde_json::to_string(&(region.0, format!("{key}:{ordinal}"))).unwrap())
+        }
+        SsrOccurrence::Fill(slot, shown) => plan
+            .keyed_fills()
+            .contains(&plan.component_slot(slot).def)
+            .then(|| {
+                let outlet = format!(r#"["s",{}]"#, slot.0);
+                let tail = shown
+                    .into_iter()
+                    .skip(1)
+                    .filter_map(|s| qualified_step(plan, s));
+                crate::resource::comma(std::iter::once(outlet).chain(tail))
+            }),
+    }
 }
 
 /// Emit one `component_uses` call site (`<= 96 B` for typical pure-display uses) with
@@ -333,6 +384,8 @@ pub(crate) fn emit_use_call(
                 // and item bindings) and hoist to a top-level view function when `scope.flat` is
                 // active so nested closures never accumulate across deep slot-wrapper chains.
                 let slot_body = emit_body(plan, slot_arm, census, scope, split)?;
+                let param =
+                    crate::control_emission::choose(plan.keyed_fills().contains(&u.def), "k", "()");
                 if scope.flat {
                     let env = crate::shapes::environment(plan, scope);
                     let params = crate::resource::comma(
@@ -341,9 +394,9 @@ pub(crate) fn emit_use_call(
                     let helper = census
                         .view_functions
                         .declare(&params, &format!("return {slot_body}"));
-                    format!("()=>{helper}({params})")
+                    format!("{param}=>{helper}({params})")
                 } else {
-                    format!("()=>{slot_body}")
+                    format!("{param}=>{slot_body}")
                 }
             }
             None => "null".into(),
