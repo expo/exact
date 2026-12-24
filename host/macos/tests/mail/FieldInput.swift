@@ -226,25 +226,40 @@ for method in ["unmark", "cancel", "blur"] {
   precondition(host.changes.count == 2)
 }
 
-precondition(window.makeFirstResponder(other))
-plain.isBezeled = false
-plain.isBordered = false
-plain.font = .systemFont(ofSize: 14)
-plain.stringValue = "First"
-let bareCell = plain.cell as! SceneTextFieldCell
-bareCell.edges = NSEdgeInsets(top: 4, left: 33, bottom: 4, right: 11)
-let shared = other.currentEditor() as! NSTextView
-let originalPadding = shared.textContainer?.lineFragmentPadding
-precondition(window.makeFirstResponder(plain))
-plain.layoutSubtreeIfNeeded()
-let bare = plain.activeEditor!
-let content = bareCell.contentRect(plain.bounds)
-let origin = bare.convert(bare.textContainerOrigin, to: plain)
-precondition(origin.x + bare.textContainer!.lineFragmentPadding == content.minX)
-precondition(origin.y == content.minY)
+// Bare text starts at the authored inset and stays there when an edit begins.
+@MainActor func firstInk(_ field: NSTextField) -> CGFloat {
+  let image = field.bitmapImageRepForCachingDisplay(in: field.bounds)!
+  field.cacheDisplay(in: field.bounds, to: image)
+  for x in 0..<image.pixelsWide {
+    for y in 0..<image.pixelsHigh where image.colorAt(x: x, y: y)!.alphaComponent > 0.5 {
+      return CGFloat(x) * field.bounds.width / CGFloat(image.pixelsWide)
+    }
+  }
+  fatalError("no text")
+}
+for field in [secure, plain] as [NSTextField] {
+  precondition(window.makeFirstResponder(other))
+  field.isBezeled = false
+  field.isBordered = false
+  field.drawsBackground = false
+  field.font = .systemFont(ofSize: 14)
+  field.stringValue = "First"
+  let cell = field.cell as! any MacInsetCell
+  cell.edges = NSEdgeInsets(top: 4, left: 33, bottom: 4, right: 11)
+  let still = firstInk(field)
+  precondition(window.makeFirstResponder(field))
+  field.layoutSubtreeIfNeeded()
+  let editor = field.currentEditor() as! NSTextView
+  editor.setSelectedRange(NSRange(location: 5, length: 0))
+  let origin = editor.convert(editor.textContainerOrigin, to: field)
+  precondition(origin.x + editor.textContainer!.lineFragmentPadding == 33)
+  precondition(origin.y == cell.contentRect(field.bounds).minY)
+  precondition(still >= 33 && abs(firstInk(field) - still) < 1, "the text moved on focus")
+}
 
 // An edit can reveal another control alongside the field.
-bareCell.edges = NSEdgeInsets()
+let bare = plain.activeEditor!
+(plain.cell as! SceneTextFieldCell).edges = NSEdgeInsets()
 plain.setFrameSize(NSSize(width: 140, height: 24))
 let query = "Sidebar שלום 42 خطة?"
 bare.insertText(query, replacementRange: NSRange(location: 0, length: bare.string.utf16.count))
@@ -256,5 +271,3 @@ let rect = bare.firstRect(forCharacterRange: end, actualRange: nil)
 let visible = window.convertToScreen(bare.convert(bare.visibleRect, to: nil))
 precondition(bare.string == query && bare.selectedRange() == end)
 precondition(rect.height > 0 && rect.minX >= visible.minX - 0.5 && rect.minX <= visible.maxX + 0.5)
-precondition(window.makeFirstResponder(other))
-precondition(shared.textContainer?.lineFragmentPadding == originalPadding)

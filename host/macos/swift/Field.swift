@@ -199,8 +199,11 @@ extension MacInsetCell {
     let height = cellSize(forBounds: NSRect(x: 0, y: 0, width: max(1, box.width), height: 1000))
       .height
     let y = ((box.midY - height / 2) * scale).rounded() / scale
+    // AppKit starts the text inside the cell, still or edited, by its alignment insets.
+    let side = controlView?.alignmentRectInsets ?? NSEdgeInsets()
     return NSRect(
-      x: box.minX, y: max(box.minY, y), width: box.width, height: min(height, box.height))
+      x: box.minX - side.left, y: max(box.minY, y), width: box.width + side.left + side.right,
+      height: min(height, box.height))
   }
 }
 
