@@ -1805,6 +1805,7 @@ grow = [
   [1, "Send a picked date with the displayed scene revision. The date picker kept the revision of the moment when its calendar opened."],
   [128, "Open the system menu from bare buttons on iOS. The iOS build refused a role=\"menu\" popover whose button has its own face: a background, border, radius, glass or appearance=\"none\"."],
   [164, "An app with a self-contained Swift library can reuse its simulator executable after a Contract edit, relink when the library changes and report errors at the original source paths."],
+  [39, "Scroll a form so what follows the focused field shows above the UIKit keyboard (LLP 1172.015 E10)."],
   [184, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
 ]
 
@@ -5563,6 +5564,7 @@ grow = [
   [125, "End a field's edit on a press of blank space on macOS. A press on blank space left the field's editor running in a scroll area, a route sheet, a dialog and a glass panel."],
   [44, "Keep a row hovered as the pointer crosses nested AppKit controls and deliver each enter and leave in order, even when a sheet covers the row."],
   [172, "Opens a macOS menu whose rows load after the click and lets an app's module draw menus."],
+  [49, "Deliver hover, pointer and wheel events to AppKit drawings, pictures, text and boxes that draw nothing (LLP 1252 D3)."],
 ]
 
 [[piece]]
