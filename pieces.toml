@@ -1988,6 +1988,7 @@ grow = [
   [26, "Keep the rows a mobile reader sees in place when an edit arrives after the reader has moved, including at the start, at a followed end and during a list's first drag."],
   [1, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
   [18, "Run every app.ts source that dataActor names in one retained realm, so that a read sees what a write stored, and report a failed call under its own source name (LLP 1192 D1)."],
+  [7, "On iOS, two fingers that tap two buttons with a gesture inside press both of them."],
 ]
 
 [[piece]]
