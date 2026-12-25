@@ -3,34 +3,52 @@
 use super::*;
 use crate::control_emission::{choose, pick};
 use crate::events::Template;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 const MEMBER_TARGET: &str = "hostTargets[0][e.resource]";
 pub(super) fn mutation_sends(plan: &Plan) -> Checked<(bool, bool)> {
     use exact_plan::{bytecode::instructions, SlotsId, StrId};
-    use std::collections::BTreeSet;
     let (module, mut any_send, mut app_send) = (&plan.facts.app_module, false, false);
     for action in &plan.actions {
-        let mut sent = BTreeSet::new();
-        let mut written = BTreeSet::new();
+        // What each path has done with each result slot. Branches that exclude each other
+        // may each do one of the two. Jumps only go forward.
+        let (mut done, mut joins) = (BTreeSet::new(), BTreeMap::<_, BTreeSet<_>>::new());
         for step in instructions(plan.code(action.body)) {
             let op = step.map_err(|error| format!("{error:?}"))?;
+            done.append(&mut joins.remove(&op.pc).unwrap_or_default());
+            let mut used = None;
             if op.op == Opcode::Send {
                 any_send = true;
-                let mutation = plan
-                    .mutations
-                    .get(op.args[0] as usize)
-                    .ok_or("unknown mutation")?;
-                sent.insert(mutation.slot);
+                let Some(mutation) = plan.mutations.get(op.args[0] as usize) else {
+                    return Err("unknown mutation".into());
+                };
+                used = Some(mutation.slot);
                 app_send |=
                     module.enabled() && module.has_source(plan.str(StrId(op.args[1] as u32)));
-            } else if op.op == Opcode::StoreSlot {
-                written.insert(SlotsId(op.args[0] as u32));
+            } else if op.op == Opcode::StoreSlot && !plan.mutations.is_empty() {
+                used = Some(SlotsId(op.args[0] as u32));
             }
-        }
-        // Assignments invalidate pending work only on their own mutation.
-        if !sent.is_disjoint(&written) {
-            return Err("mutation actions cannot mix sends and mutation assignments; put the assignment in a separate action".into());
+            if let Some(slot) = used {
+                let sends = op.op == Opcode::Send;
+                if done.contains(&(slot, !sends)) {
+                    let name = plan.str(plan.slot(slot).name);
+                    return Err(format!(
+                        "An action cannot send and assign the same mutation (`{name}`) in one run, and an action it calls is part of that run. Put the send and the assignment in branches that exclude each other, or start them from separate events."
+                    ));
+                }
+                done.insert((slot, sends));
+            }
+            match op.op {
+                Opcode::JumpIfFalse | Opcode::JumpIfNone => {
+                    joins.entry(op.args[0] as usize).or_default().extend(&done);
+                }
+                Opcode::Jump => joins
+                    .entry(op.args[0] as usize)
+                    .or_default()
+                    .append(&mut done),
+                Opcode::Return => done.clear(),
+                _ => {}
+            }
         }
     }
     Ok((any_send, app_send))
