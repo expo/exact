@@ -640,6 +640,8 @@ grow = [
   [1, "Publish web apps that read the platform only to choose a view. resource page = exactPage() as shape Page … if page.platform == \"web\": text \"Web arm\""],
   [208, "A live page writes numbers, dates and times in the reader's language from the core's own locale records, and only a page that shows a localized value carries the functions and the forms."],
   [5, "Read an inherited design colour again at a mode or scheme boundary. A design's colour can have another value in a dark subtree or below a mode pin."],
+  [130, "Place popovers by writing direction and name a web anchor. A date picker can open under the whole field on the web."],
+  [205, "A web app keeps a typed draft, the focus, the selection, the scroll position and an open popover when a turn that removes them is refused."],
 ]
 
 [[piece]]
@@ -2048,6 +2050,7 @@ grow = [
   [2, "A recycled view gives up its colour before its layer does, and a comment says why the order matters, because UIView ignores the other order without an error."],
   [10, "An app with a date input shows its calendar beside the field on an iPhone, and closes it when the field is disabled."],
   [52, "Scale each axis in iOS and macOS keyframes. A keyframe such as `to scale=\"0.4 0.55\" opacity=0` played only on the web. iOS and macOS now play it too, in `animation` and in `-exact-exit-animation`."],
+  [123, "Paints the background of inline text on iOS with round ends, and not over an ellipsis or the space at a wrap."],
 ]
 
 [[piece]]
@@ -3152,6 +3155,12 @@ grow = [
   [16, "Scale each axis in iOS and macOS keyframes. A keyframe such as `to scale=\"0.4 0.55\" opacity=0` played only on the web. iOS and macOS now play it too, in `animation` and in `-exact-exit-animation`."],
   [30, "A resize does not measure again a text that stays on one line."],
   [5, "A resize also skips that measurement for accented Latin, and for text in any script that has a set line height."],
+  [5, "A turn records which boxes use a calculation, so a commit frees the ones that no box uses and a rollback puts them back."],
+  [117, "Place popovers by writing direction and name a web anchor. A date picker can open under the whole field on the web."],
+  [2, "Say which element makes a control refuse a computed direction or appearance (LLP 1272)."],
+  [229, "Resources that ask a live stream the same question read one provider call, with typed arguments and errors on Apple hosts, and an app without such a stream leaves the sharing out."],
+  [59, "An app with a language setting keeps the chosen language for its next launch, and only an app that sets one has the code."],
+  [11, "A line height in em or percent is a length of the element's own font size that children inherit, as on the web."],
 ]
 
 [[piece]]
@@ -4179,6 +4188,7 @@ grow = [
   [497, "Boxes as wide as their content, tables in rows, and the equal columns of web frameworks are laid out in one pass and measure fewer texts."],
   [18, "Labels apply word spacing across no-break spaces, and web Markdown keeps headings, lists and quotes accessible around empty lines and blocks without text."],
   [218, "Grids with images, named areas, tiles or `order` are laid out in one pass, an edit after a resize asks fewer questions again, and an edit in a box that just became a dialog reaches it."],
+  [275, "Equal calculations of box sizes share one entry, and an entry goes when no box uses it, so an app that mixes percentages with live values neither lays a box out again without need nor grows as it runs."],
 ]
 
 [[piece]]
@@ -4428,6 +4438,8 @@ grow = [
   [17, "A local module on macOS reads the files of its own session through the picker's grant, fs.read app:/tmp, and the session can give a refused selection back."],
   [213, "A packaged Windows app takes a still of every display with a ready-made module, and modules in Rust answer with lists and nested records."],
   [4, "A native module on macOS can put its document into the Tab order, also after it replaced the page."],
+  [605, "An Android app can answer the calls of its own module from Rust, and both phones build it by the same rules."],
+  [18, "Resources that ask a live stream the same question read one provider call, with typed arguments and errors on Apple hosts, and an app without such a stream leaves the sharing out."],
 ]
 
 [[piece]]
@@ -4597,6 +4609,7 @@ grow = [
   [8, "Android turns a box over the time that its transition gives, with the easings of the other transitions."],
   [3, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
   [36, "Android draws and moves a range input itself: its touch, keys, screen reader and refused values need code that only an app with a range carries."],
+  [5, "Build Android apps that have glass but no theme colours."],
 ]
 
 [[piece]]
@@ -4659,6 +4672,7 @@ grow = [
   [154, "Android apps can use libraries that declare services, a component factory, a permission of their own or parcelable AIDL files, and each part that the app approves is checked in the signed package."],
   [50, "Android modules can run work that the user started, such as a recording, in a foreground service that the app approves."],
   [259, "Android apps can take native code from published libraries. Each file is approved by name and checked again in the signed package."],
+  [263, "An Android app can answer the calls of its own module from Rust, and both phones build it by the same rules."],
 ]
 
 [[piece]]
@@ -6112,6 +6126,10 @@ grow = [
   [16, "A click on the placeholder of a Mac text area reaches the editor, and the first keystroke does not change the view tree."],
   [80, "Each single-line field and the toolbar search field of a Mac app keeps its own undo steps, although AppKit shares one editor among them. A draft that the app replaces, a password field that is left and each visit to a field start fresh, and the app hears of every undo and redo. Shift-Command-V pastes plain text unless the app has its own menu item with that shortcut."],
   [44, "A native module on macOS can put its document into the Tab order, also after it replaced the page."],
+  [35, "Place popovers by writing direction and name a web anchor. A date picker can open under the whole field on the web."],
+  [41, "A typed letter on macOS stays with a focused web page and does not press a button in a closed popover."],
+  [1, "Resources that ask a live stream the same question read one provider call, with typed arguments and errors on Apple hosts, and an app without such a stream leaves the sharing out."],
+  [23, "A Mac app draws its first window sooner: one background task reads the glyph metadata of the three system font weights before the menu bar and the window ask for it on several threads."],
 ]
 
 [[piece]]

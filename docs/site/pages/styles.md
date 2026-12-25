@@ -138,6 +138,18 @@ A choice can have up to 16 arms, including repeated names and `none`. The compil
 
 Use `style=[Badge(urgent)]` to pass state to a parameterized style. iOS, Android, macOS and Linux accept both forms. On the web, run `exact check web` to see which rows can change with state.
 
+### Set the height of a line
+
+A bare number in `line-height` is a multiple that each element applies to its own font size. `em` and a percentage are a length of the element that has the property, and the elements inside inherit that length, as in CSS.
+
+| `line-height` on a 20 px `column` | Its own lines | A 40 px `text` inside |
+|---|---|---|
+| `1.5` | 30 px | 60 px |
+| `"1.5em"` or `"150%"` | 30 px | 30 px |
+| `"24px"` | 24 px | 24 px |
+
+A number suits text of several sizes.
+
 ### Reserve room for lines of text
 
 In a size, padding, margin or inset, `lh` is the line height of the element that has the property. A label with `min-height="2lh"` keeps two lines of room in its own font, so a control under it stays in place when the text is empty, short or wrapped.

@@ -159,6 +159,7 @@ fn readers(plan: &str) -> Selection {
             dates,
             full_dates: dates,
             first_day: true,
+            locale_choice: true,
             shared_answers,
             shared_derives: true,
         };

@@ -303,6 +303,7 @@ pub fn enable_plan_updates(links: &mut String) {
         SHARED_ANSWERS,
         FORMAT_HOURS,
         FIRST_DAY,
+        LOCALE_CHOICE,
         FULL_DATES,
     ] {
         if !links.contains(marker) {
