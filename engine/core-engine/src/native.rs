@@ -1350,6 +1350,13 @@ pub(super) fn record_colour_scope(sides: &mut Sides, node: u32, paint: Option<&P
         Some(true) => ScopeScheme::Dark,
         None => ScopeScheme::Inherit,
     };
+    let scheme = scheme as u32;
+    // No other host masks these bits from the scheme.
+    #[cfg(any(
+        exact_font_smoothing,
+        all(exact_host_appkit, any(exact_core_dynamic, not(exact_core_product)))
+    ))]
+    let scheme = scheme | scope.smoothing << 2;
     let resolve = |color| match color {
         ScopeColor::Role(id) => (ScopeCaret::Role as u32, id.into(), 0),
         ScopeColor::Auto => (ScopeAccent::Auto as u32, 0, 0),
@@ -1362,7 +1369,7 @@ pub(super) fn record_colour_scope(sides: &mut Sides, node: u32, paint: Option<&P
         sides,
         ColourScope::new(
             node,
-            scheme as u32,
+            scheme,
             accent,
             light,
             dark,
