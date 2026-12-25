@@ -238,6 +238,7 @@ selection_flags! {
         file_cancel: false,
         slider_text: false,
         vector_clips: false,
+        vector_gradients: false,
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
         sizing_titles: true from exact_core_plan::sizing_titles(plan),
@@ -370,6 +371,7 @@ selection_flags! {
         select_text: true,
         field_selection: true,
         document_selection: true,
+        label_selection: false,
         range_frame: true from exact_core_plan::uses_range_frame(plan),
         replace_text: true,
         context_menus: true [shown],
@@ -607,6 +609,8 @@ pub(crate) fn select_with_modules(
             || (s.replace_text && plan.takes_event_record(Input, 1)));
     s.document_selection = s.text_selection
         && (s.range_frame || command("removeAllRanges") || listens(NodeType::Text));
+    // A shaped label takes a selection without `user-select`.
+    s.label_selection = s.tier2 && command("removeAllRanges");
     let selection_input = s.field_selection || s.document_selection;
     s.workspace_columns = config.workspace_columns(plan).unwrap_or_default();
     s.archive_plan.mac_table = !s.workspace_columns.is_empty();
