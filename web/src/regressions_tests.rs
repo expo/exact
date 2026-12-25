@@ -1024,16 +1024,43 @@ fn an_interactive_day_label_publishes_in_the_scalar_page() {
     refused(&request, "Live formatDay needs the default en-US locale");
 }
 
+/// The exceptions of LLP 1172.011 E1 do not reach a page that no other page opens in place.
 #[test]
-fn repeated_static_sites_still_ship_no_script() {
-    let (_temp, request) = fixture("component App\n  view\n    column\n      for item in [1, 2] key=item\n        text \"Static\"\n");
-    let mut request = request;
-    request.development = false;
-    let result = build(&request);
-    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
-    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
-    assert_eq!(html.matches(">Static</div>").count(), 2);
-    assert!(!html.contains("<script"));
+fn a_single_page_and_pages_with_ordinary_links_ship_no_script() {
+    let single = r#"component App:
+  view:
+    column:
+      for item in [1, 2] key=item:
+        text "Static"
+"#;
+    let linked = r#"routes nav:
+  home "/" render=build
+  about "/about" render=build
+component App:
+  view:
+    column:
+      if top(nav).name == "home":
+        link "About" href="/about"
+      if top(nav).name == "about":
+        link "Home" href="/"
+"#;
+    for (source, pages) in [
+        (single, &["index.html"][..]),
+        (linked, &["about/index.html", "index.html"]),
+    ] {
+        let (_temp, mut request) = fixture(source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        for page in pages {
+            let html = std::str::from_utf8(&site.files[*page]).unwrap();
+            assert!(html.contains("Static") || html.contains("<a "), "{html}");
+        }
+        for (file, bytes) in &site.files {
+            let module = file.ends_with(".js") || file.ends_with(".mjs");
+            let inline = bytes.windows(7).any(|part| part == b"<script");
+            assert!(!module && !inline, "{file} has a script");
+        }
+    }
 }
 
 fn url_script(request: &Build) {

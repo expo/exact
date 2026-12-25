@@ -302,6 +302,8 @@ pub struct AppleProvider {
     pub picked_files: bool,
     pub directory: PathBuf,
     pub sources: Vec<PathBuf>,
+    /// What a provider written in Rust builds from. It has no Swift sources.
+    pub library: BTreeSet<PathBuf>,
     pub implementations: BTreeMap<String, String>,
 }
 
@@ -322,7 +324,7 @@ pub fn apple_provider(
 ) -> Result<AppleProvider, AppleAccessError> {
     let recording = matches!(target, Target::Ios | Target::Macos)
         && provider_interface(id) == media::PACKAGE_ID;
-    let (schema, folder, sources) = if recording {
+    let (schema, folder, mut sources) = if recording {
         let schema = recording_schema(plan, id, media_schema(), target)?;
         let folder = root.join("modules/packages/media/swift");
         let control =
@@ -492,6 +494,11 @@ pub fn apple_provider(
             );
         }
     }
+    let mut library = BTreeSet::new();
+    if rust::selected(&schema, target) {
+        library = rust::inputs(&folder)?;
+        sources.clear();
+    }
     let picked_files = access.names.iter().any(|g| picked_file_grant(target, g));
     Ok(AppleProvider {
         implementations,
@@ -501,5 +508,6 @@ pub fn apple_provider(
         picked_files,
         directory: folder.join(target.as_str()),
         sources,
+        library,
     })
 }

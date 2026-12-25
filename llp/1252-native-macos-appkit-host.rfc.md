@@ -340,6 +340,14 @@ release window and a virtualized list on the worker.
      hover when the window changes. Use the current pane for hit tests,
      cursor updates, client coordinates and the display link. Keep offsets
      relative to the original target.
+   - A native popover has its own window. While it is open, give its content
+     one tracking area that stays active when the app is active. The document
+     or sheet keeps its area. Use the window that received the movement for
+     both hover and cursor hits. A click can give the popover the keyboard, so
+     keep its hover when the document window stops being key. A manual popover
+     stays open when the app stops being active, so end its hover then. When
+     the popover closes, remove its area and
+     clear only hover that still belongs to it.
    - Pointer hover (`SceneNativeEvent.hoverenter`/`hoverleave`) and `NSCursor` (`.arrow`, `.pointingHand`, `.iBeam`) resolve from one hit-test against the published `Snapshot` (accumulating scroll offsets, ancestor clips, and paint order — exposing a clean FFI helper over `Snapshot::hit` / hover-target query in `apple/src/snapshot.rs` so geometry hit-testing stays single-source in Rust, `P11`!).
    - Text, pictures and drawings let clicks through to the control that holds them. One with a hover, pointer or wheel handler holds a clear box of its size, which receives those events under the same node and passes a click on to its button. A plain box with a hover handler gets a view even when it draws nothing.
    - Re-evaluate the resting pointer target after (a) mouse move (throttled to display refresh), (b) revision apply under a stationary pointer, and (c) scroll end / 100 ms scroll rest.
