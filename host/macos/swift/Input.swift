@@ -9,10 +9,10 @@ extension SessionView {
   }
 
   private func eligibleKeyView(_ id: UInt32, in snapshot: Snapshot, owner: NSWindow) -> NSView? {
-    guard let node = snapshot.node(id), node.width > 0, node.height > 0,
-      node.flags & SceneFlag.disabled == 0,
+    guard let node = snapshot.node(id), node.flags & SceneFlag.disabled == 0,
       let view = sequentialKeyView(id, kind: node.kind), view.acceptsFirstResponder,
-      view.window === owner, !view.isHiddenOrHasHiddenAncestor
+      view.window === owner, !view.isHiddenOrHasHiddenAncestor,
+      node.width > 0 && node.height > 0 || (view as? SceneLinkTextView)?.inlineBox != nil
     else { return nil }
     return view
   }

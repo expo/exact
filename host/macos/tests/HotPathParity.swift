@@ -4,6 +4,7 @@
 
 // Host shims for isolated production Applier/Controls/Borders/Scroll/WorkspaceRules testing.
 let macosHasScroll = true
+let macosHasHrefs = false
 let macosHasRouter = false
 let macosHasDialogs = true
 func appHasDialogSurfaces(_ host: SessionView) -> Bool { false }
@@ -110,6 +111,7 @@ struct MacRouteOwners {
 
 struct MacInlineRuns {
   static let enabled = false
+  var hasLinks: Bool { false }
   var joined: String? = nil
   init() {}
   init(_ h: SessionView, _ s: Snapshot, _ id: UInt32, _ text: String, _ f: inout MacUpdateFonts) {}
