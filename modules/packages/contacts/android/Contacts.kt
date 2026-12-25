@@ -23,9 +23,7 @@ private val kinds = mapOf(
     "name" to StructuredName.CONTENT_ITEM_TYPE,
 )
 
-internal suspend fun selectContacts(
-    context: ExactModuleContext, properties: List<String>, multiple: Boolean?,
-): List<ContactInfo> {
+internal suspend fun selectContacts(context: ExactModuleContext, properties: List<String>, multiple: Boolean?): List<ContactInfo> {
     require(properties.isNotEmpty()) { "Name at least one of name, email and tel" }
     val picked = context.present(request(properties, multiple == true))
     val uri = picked.data?.data
@@ -62,13 +60,14 @@ private fun read(resolver: ContentResolver, uri: Uri, properties: List<String>):
         val kind = rows.getColumnIndex(Data.MIMETYPE)
         val value = rows.getColumnIndex(Data.DATA1)
         while (rows.moveToNext()) {
-            val person = people.getOrPut(rows.getString(key)) {
+            val id = rows.getString(key) ?: continue
+            val person = people.getOrPut(id) {
                 val names = if ("name" in properties) listOfNotNull(rows.getString(name)) else emptyList()
                 ContactInfo(name = names, email = emptyList(), tel = emptyList())
             }
             val found = if (kind < 0 || value < 0) null else rows.getString(value)
             if (found == null) continue
-            people[rows.getString(key)] = when (properties.find { kinds[it] == rows.getString(kind) }) {
+            people[id] = when (properties.find { kinds[it] == rows.getString(kind) }) {
                 "email" -> person.copy(email = person.email + found)
                 "tel" -> person.copy(tel = person.tel + found)
                 else -> person

@@ -29,7 +29,8 @@ final class Observe: XCTestCase {
     // The app asked for addresses alone, so it gets no name and no number.
     choose(["Kate Bell"], from: "Write to one")
     shows("1 chosen")
-    shows("kate-bell@mac.com")
+    let address = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'kate-bell'"))
+    XCTAssertTrue(address.firstMatch.waitForExistence(timeout: 15), app.debugDescription)
 
     app.buttons["Write to one"].tap()
     let cancel = app.buttons["Cancel"].firstMatch

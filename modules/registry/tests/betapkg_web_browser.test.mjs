@@ -195,7 +195,7 @@ for (const engine of Object.keys(ENGINES)) {
   }, 180_000);
 }
 
-const EXPECTED_CHECKS = 148;
+const EXPECTED_CHECKS = 149;
 
 /** One guard removed from a served adapter, and the check written for it. */
 const SEEDS = [
