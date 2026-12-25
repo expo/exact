@@ -1923,6 +1923,7 @@ grow = [
   [12, "The command keeps hard-linked sources whole, names an unreadable file or unset toolchain origin as the caller's to repair, closes one device of a session, and republishes an Apple catalogue that has a wrong stamp."],
   [1, "Do not leave a link's dim or a lifted row's hold on a fill on iOS. A box with a fill, children and an opacity below one paints its fill inside its own layer."],
   [10, "Shows a title button that a loop or a component repeats in the title bar of a Mac app, and links no title bar code for a control that is never displayed."],
+  [200, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
 ]
 
 [[piece]]
@@ -2960,6 +2961,7 @@ grow = [
   [17, "Give a part of four engine files near the line limit a file of its own; the next changes to them would not fit"],
   [40, "A list checks that mounted rows fill the viewport where an instant reveal will move the clip, because the clip moves before the next scroll report is answered."],
   [129, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
+  [66, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
 ]
 
 [[piece]]
@@ -3301,6 +3303,7 @@ grow = [
   [80, "Bake shape row targets and enforce whole-path parsing and runtime limits (LLP 1177.019 and 1210.000 D6.2)."],
   [16, "Admit bound shapes only for UIKit and keep Android and AppKit catalogues readable (LLP 1177.019)."],
   [235, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
+  [369, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
 ]
 
 [[piece]]
@@ -5812,6 +5815,7 @@ grow = [
   [54, "A Mac app can pause its work when its window is covered, minimized or hidden."],
   [1, "The Mac refuses the new property until the next commit."],
   [98, "Lets a tool capture, resize and measure the window of a Mac app in development while it is hidden: element frames, scroll positions, probe numbers and a picture that waits for the current Metal frame."],
+  [1, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
 ]
 
 [[piece]]
