@@ -1413,3 +1413,56 @@ fn interestfor_alone_selects_the_tooltip_timer_and_scene_field() {
         }
     }
 }
+
+#[test]
+fn finder_drop_links_picked_files_for_a_granted_reader() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    let reader = app.join("modules/reader");
+    fs::create_dir_all(reader.join("macos")).unwrap();
+    fs::write(reader.join("macos/Reader.swift"), "import ExactAppModules").unwrap();
+    fs::write(
+        reader.join("module.contract"),
+        r#"type Inspection = { size: int }
+
+module:
+  requires fs.read
+  async inspect(path: string) -> Inspection
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"use inspect, Inspection from "local/reader"
+
+component App:
+  mutation result as shape Inspection
+  action receive(event: DragEvent):
+    let path = match event.files.at(0) { case some(f) => f, case none => "" }
+    if path != "":
+      send result = inspect(path=path)
+  view:
+    view dropAccept="x-exact/file" drop=receive:
+      text "Inspect"
+"#,
+    )
+    .unwrap();
+    for scope in ["app:/data", "app:/tmp"] {
+        let manifest = serde_json::json!({
+            "app": {"name":"Import", "id":"org.example.import"},
+            "packages":["local/reader"], "grants":[format!("fs.read {scope}")]
+        });
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        let compiled = super::compile_presented_app(app, None, false);
+        if scope == "app:/data" {
+            let message = compiled.err().unwrap().to_string();
+            assert!(message.contains("fs.read app:/tmp"), "{message}");
+            continue;
+        }
+        let mut config = super::MacosAppConfig::load(app).unwrap();
+        let selected = compiled.unwrap().select(&mut config, true);
+        assert!(super::emit_links(&selected)
+            .1
+            .contains("services.registerPickedFiles"));
+    }
+}
