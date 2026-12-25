@@ -1087,6 +1087,37 @@ component App:
   });
 }, 20000);
 
+test('an action refuses a list past the step limit', async () => {
+  const component = `component App:
+  state samples: number[] = []
+  state n = 10000
+  action add:
+    samples = samples.concat(range(n).map(i => i * 2).filter(i => i >= 0))
+  view:
+    column:
+      button "Add" press=add
+      text \`\${samples.length}\` testId="count"
+`;
+  const routes = 'routes nav:\n  home "/" render=build\n  notfound render=build\n';
+  for (const [source, flags] of [component, routes + component].flatMap(s => [[s, []], [s, ['--dev']]])) {
+    await exerciseSource(source, [flags], async (page, {click}) => {
+      const errors = [];
+      page.on('console', message => errors.push(message.text()));
+      await page.goto('https://app.test/');
+      const counts = [];
+      for (let i = 0; i < 5; i++) {
+        await click('Add');
+        counts.push(await page.getByTestId('count').textContent());
+      }
+      // A press costs 10,000 steps for each call besides concat, which costs both its lengths.
+      expect(counts).toEqual(['10000', '20000', '30000', '30000', '30000']);
+      // Only a development page reports a refused turn.
+      const refusals = errors.filter(text => text.includes('IterationLimit'));
+      expect(refusals.length).toBe(flags.length ? 2 : 0);
+    });
+  }
+}, 60000);
+
 test('a bound field edits the latest draft and keeps the other field', async () => {
   const source = readFileSync(new URL('../../apps/apple-fields/draft.contract', import.meta.url));
   await exerciseSource(source, [[], ['--dev']], async (page, {click, edit, show}) => {

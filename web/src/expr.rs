@@ -297,8 +297,9 @@ fn lower_checked(
             && (scope.ordered || action)
             && ops.iter().any(|i| printer::ordered_instruction(plan, i));
     let join_lists = ordered && ops.iter().any(printer::joins_strings);
-    if scope.page {
-        printer::page_budget(&ops, &mut statements);
+    let counted = scope.page || action && printer::grows_list(&ops);
+    if counted {
+        printer::list_budget(&ops, scope.page, &mut statements);
     }
     let defer_writes = action && analysis::defer_writes(plan, code, &ops, ordered, transactional);
     let straight_stores = defer_writes
@@ -593,7 +594,7 @@ fn lower_checked(
                     }
                     let list = source.js;
                     // A materialized range must keep its original evaluation point.
-                    let call = if scope.page {
+                    let call = if counted {
                         format!("$each({list},{},", i.op == Opcode::Filter)
                     } else if i.op == Opcode::Filter {
                         format!("{list}.filter(")
@@ -1039,12 +1040,13 @@ fn lower_checked(
                             traps,
                             ordered,
                             scope.page,
+                            counted,
                             known.as_ref(),
                         )?
                     };
                     // An immediate mapping checks the range and produces the
                     // final list at this same point, even for a discarded result.
-                    let mapped = !scope.page
+                    let mapped = !counted
                         && id == Stdlib::Range as u32
                         && ops.get(at + 1).is_some_and(|next| next.op == Opcode::Map);
                     if ordered
