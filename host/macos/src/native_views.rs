@@ -3,14 +3,20 @@ use crate::select::SelectedPlan;
 use exact_apple_tool::swift_sources;
 use std::fmt::Write;
 
+/// A worker's mailbox carries no action names.
+const NO_ISSUER: &str = "func exact_app_modules_issuer(_: UnsafeMutableRawPointer, _: UInt64, _: UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>? { nil }\n";
+
 pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
-    use exact_apple_tool::build::native_views::calls::{HEADER, VIEW_ONLY_ACK};
+    use exact_apple_tool::build::native_views::calls::{notice, HEADER, VIEW_ONLY_ACK};
     let modules = selected.archive_plan.app_modules;
     if modules && selected.worker_engine {
         header.push_str(&HEADER.replace("exact_app_modules_", "exact_worker_app_modules_"));
         for entry in ["take", "live", "publish", "reply"] {
             let name = format_args!("app_modules_{entry}");
             writeln!(swift, "let exact_{name} = exact_worker_{name}").unwrap();
+        }
+        if selected.archive_plan.development {
+            swift.push_str(NO_ISSUER);
         }
     } else if modules {
         header.push_str(HEADER);
@@ -68,6 +74,7 @@ struct MacImageOriginal {
         } else {
             "typealias MacSelectButton = NSPopUpButton\n"
         }];
+        modules => [notice(selected.archive_plan.development)];
         !modules => ["@inline(__always) func activateNativeModules(_ view: SessionView) {}\n",
             if selected.native_views { VIEW_ONLY_ACK } else { "@inline(__always) func completeModuleCommands(_ view: SessionView, _ accepted: Bool) {}\n" }];
         selected.native_views => [include_str!("../swift/NativeViews.swift")];
@@ -75,6 +82,12 @@ struct MacImageOriginal {
             if modules { "extension SessionView { func disposeAllNativeViews() { AppModuleHost.detach(from: self) } }\n" }
             else { "extension SessionView { @inline(__always) func disposeAllNativeViews() {} }\n" },
             r#"
+struct MacNativeKeyViews {
+  @inline(__always) func changed(_ resolve: (UInt32) -> NSView?) -> Bool { false }
+  @inline(__always) func reset() {}
+  @inline(__always) func record(_ id: UInt32, in host: SessionView, target: NSView?) {}
+}
+@inline(__always) func macNativeKeyView(_ view: NSView) -> NSView? { nil }
 @inline(__always) func macNativeView(_ kind: UInt32, _ old: NSView?) -> NSView? { nil }
 @inline(__always) func placeNewMacNativeView(_ view: NSView, _ frame: CGRect, _ id: UInt32, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func configureMacNativeView(_ view: NSView, _ host: SessionView, _ node: ExactSceneNode, _ blocked: Bool) throws -> Bool { false }
