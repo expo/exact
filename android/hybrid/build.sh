@@ -628,7 +628,10 @@ if [ "$installed" = 1 ]; then
 else
     # shellcheck disable=SC2086
     (
-        export CARGO_TARGET_DIR="$link_dir" RUSTFLAGS="$link_cfg"
+        # Each selection builds its own copy of a tool that runs once per build and writes one file.
+        # Keep that copy small and quick to build. An exported kit ships it optimized.
+        export CARGO_TARGET_DIR="$link_dir" RUSTFLAGS="$link_cfg" CARGO_INCREMENTAL=0
+        [ -n "$export_kit" ] || export CARGO_PROFILE_HOST_DEV_OPT_LEVEL=0
         host_tool exact-core-link "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
     )
 fi
