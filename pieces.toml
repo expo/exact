@@ -3001,7 +3001,7 @@ grow = [
   [5, "A packaged picture on Linux and Windows is drawn in the colour its app gives it, also in dark mode and high contrast."],
   [43, "Hostless tests read the app’s window, locale and component state, deliver clipboard events in order and locate errors in the test file."],
   [252, "UIKit icons and text over artwork cast shadows that follow their painted content, appearance and motion while retaining their tap targets."],
-  [15, "A live resource that waits after failures asks at once when its server answers another request or the app or its focus returns."],
+  [18, "A live resource that waits after failures asks at once when its server answers another request or the app or its focus returns."],
 ]
 
 [[piece]]
