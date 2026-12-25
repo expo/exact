@@ -580,6 +580,7 @@ grow = [
   [11, "Build no virtual rail for a short list in the source. A virtualized list with a `max-height`, or with a height the page has to measure, built the rail and its script even when its rows are written out in the source and all fit in the first HTML."],
   [107, "Calendars use standalone month and weekday names in the selected language, and apps that omit the new styles leave their reader out of native archives."],
   [7, "A page that a route guard opens loads its document where the script of the open page has no view for it."],
+  [285, "An app can schedule short clips and change their gain, pitch and pan during a drag."],
 ]
 
 [[piece]]
@@ -2918,6 +2919,7 @@ grow = [
   [279, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [57, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
   [34, "Calendars use standalone month and weekday names in the selected language, and apps that omit the new styles leave their reader out of native archives."],
+  [499, "An app can schedule short clips and change their gain, pitch and pan during a drag."],
 ]
 
 [[piece]]
