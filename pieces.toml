@@ -2926,6 +2926,7 @@ grow = [
   [499, "An app can schedule short clips and change their gain, pitch and pan during a drag."],
   [7, "Round the ascent, descent and line gap of shaped AppKit text to whole pixels"],
   [2, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
+  [40, "A list checks that mounted rows fill the viewport where an instant reveal will move the clip, because the clip moves before the next scroll report is answered."],
 ]
 
 [[piece]]
