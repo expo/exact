@@ -353,7 +353,11 @@ extension MacSingleLine {
     let range = editor.selectedRange()
     validateEditing()
     interruptedSelection = range
+    forgetSecret()
   }
+
+  // AppKit's own secure fields also drop their undo actions when the person leaves.
+  private func forgetSecret() { if cell is NSSecureTextFieldCell { history.reset() } }
 
   func lineFocused() {
     if window?.keyViewSelectionDirection == .directSelection {
@@ -402,6 +406,7 @@ extension MacSingleLine {
     leavingFocus = true
     finishDraft(stringValue)
     leavingFocus = false
+    forgetSecret()
   }
 }
 

@@ -94,6 +94,11 @@ extension ExactMacAppDelegate {
     inspect("yes")
     press("mask")
     until("unfocused password") { secure.stringValue == "ax" }
+    let edits = quiet.undoManager(for: field.activeEditor!)!
+    precondition(edits.canUndo)
+    command("quiet", NSRange(location: 0, length: 3), "z", 4)
+    precondition(quiet.stringValue == "z")
+    precondition(!edits.canUndo && !edits.canRedo, "old undo ranges after an unfocused replacement")
     precondition(field.activeEditor?.selectedRange() == wave)
     let note = host.views[find("note")!] as! SceneTextField
     precondition(window.makeFirstResponder(note))

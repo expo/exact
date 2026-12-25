@@ -415,6 +415,17 @@ for marked in [false, true] {
     field.applyControlledValue("x")
     precondition(!history.canUndo && !history.canRedo, "the old ranges outlived the draft")
   }
+  for leave in [{ _ = win.makeFirstResponder(first) }, { password.isEnabled = false }] {
+    password.isEnabled = true
+    precondition(win.makeFirstResponder(password))
+    let secret = password.activeEditor!
+    secret.insertText("secret", replacementRange: NSRange(location: 1, length: 0))
+    let history = secret.undoManager!
+    precondition(history.canUndo)
+    leave()
+    precondition(
+      !history.canUndo && !history.canRedo, "a password can return after its field is left")
+  }
 }
 checkLineEdits()
 
