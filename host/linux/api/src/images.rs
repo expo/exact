@@ -658,7 +658,8 @@ fn valid_dimensions(width: u32, height: u32) -> bool {
     (1..=8192).contains(&width) && (1..=8192).contains(&height) && width * height <= 4 * MIB as u32
 }
 
-pub(super) fn own_dimensions(w: u32, h: u32) -> Result<(), String> {
+/// The limits of a picture that the app reads for itself.
+pub fn own_dimensions(w: u32, h: u32) -> Result<(), String> {
     let side = 1..=8192;
     if side.contains(&w) && side.contains(&h) && w * h <= 16 * MIB as u32 {
         return Ok(());

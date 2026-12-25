@@ -79,6 +79,39 @@ fn seeded_photo_without_a_decoder_names_the_packages_and_a_damaged_one_fails() {
     }
 }
 
+#[test]
+fn seeded_photo_from_a_faulty_decoder_is_refused() {
+    let picture = |channels: i32, bits: i32, (w, h): (i32, i32), stride: i32, length: usize| {
+        let photo = glib::Object::builder::<Pixbuf>()
+            .property("n-channels", channels)
+            .property("bits-per-sample", bits)
+            .property("width", w)
+            .property("height", h)
+            .property("rowstride", stride)
+            .property("pixel-bytes", glib::Bytes::from_owned(vec![0; length]))
+            .build();
+        reduced(photo, EDGE).map(|(raster, natural)| (raster.rgba.len(), natural))
+    };
+    // The last row ends without padding.
+    assert_eq!(picture(3, 8, (2, 2), 8, 14), Ok((16, (2, 2))));
+    assert_eq!(picture(4, 8, (2, 2), 8, 16), Ok((16, (2, 2))));
+    for (channels, bits, size, stride, length) in [
+        (1, 8, (2, 2), 8, 16),
+        (2, 8, (2, 2), 8, 16),
+        (3, 16, (2, 2), 12, 24),
+        (3, 8, (2, 2), 5, 16),
+        // The file declared less than the decoder gave.
+        (3, 8, (8192, 4096), 24576, 24576 * 4096),
+        (3, 8, (8193, 1), 24579, 24579),
+    ] {
+        let case = format!("{channels} {bits} {size:?} {stride} {length}");
+        assert!(
+            picture(channels, bits, size, stride, length).is_err(),
+            "{case}"
+        );
+    }
+}
+
 /// Answers each request with the bytes of its photo, on the calling thread.
 struct Web;
 impl crate::Http for Web {
@@ -87,6 +120,8 @@ impl crate::Http for Web {
         true
     }
 }
+
+const WEB: &str = "https://photos.example/a.heic?key=secret.heic";
 
 const SOURCE: &str = r#"type Row = { id: number }
 source rows() -> Row[]:
@@ -99,15 +134,18 @@ component App:
     shown = "failed"
   view:
     column:
-      image "https://photos.example/a.heic?key=secret.heic" load=loaded error=failed testId="photo"
+      image "SOURCE" load=loaded error=failed testId="photo"
       text shown testId="shown"
 "#;
 
-/// Resolve the page's one photo with `decode`. Answers what the page then says, the
+/// Resolve the page's one photo at `source` with `decode`. Answers what the page then says, the
 /// photo's box and whether the host marks the place as broken.
-fn show(decode: Decode) -> (String, (u32, u32), bool) {
-    let plan = contract::compile(SOURCE).unwrap();
-    let app = api::describe(std::path::Path::new("."), &plan, false).unwrap();
+fn show(source: &str, decode: Decode) -> (String, (u32, u32), bool) {
+    let plan = contract::compile(&SOURCE.replace("SOURCE", source)).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("assets")).unwrap();
+    std::fs::write(root.path().join("assets/a.heic"), HEIC).unwrap();
+    let app = api::describe(root.path(), &plan, false).unwrap();
     let mut host: crate::Host =
         crate::Host::boot_product(plan, "/", (), (), (360, 240), api::desktop_links()).unwrap();
     host.frame().unwrap();
@@ -139,20 +177,31 @@ fn show(decode: Decode) -> (String, (u32, u32), bool) {
 #[test]
 fn seeded_photo_reports_the_size_of_its_file_and_its_failure_leaves_the_place_empty() {
     // A panic on the decoding thread would leave the test waiting, so refuse instead.
-    let reduced: Decode = |_, edge| {
-        if edge != 1024 {
+    fn reduced<const EDGE: u16>(
+        bytes: &[u8],
+        edge: u16,
+    ) -> Result<(api::Raster, (u32, u32)), String> {
+        if edge != EDGE || bytes != HEIC {
             return Err(format!("asked for {edge} pixels"));
         }
+        let (width, height) = (u32::from(edge), u32::from(edge) * 3 / 4);
         let raster = api::Raster {
-            width: 1024,
-            height: 768,
-            rgba: vec![255; 1024 * 768 * 4],
+            width,
+            height,
+            rgba: vec![255; (width * height * 4) as usize],
         };
         Ok((raster, (4032, 3024)))
-    };
-    assert_eq!(show(reduced), ("loaded".into(), (4032, 3024), false));
+    }
     let missing: Decode = |_, _| Err("no decoder".into());
-    assert_eq!(show(missing), ("failed".into(), (0, 0), false));
+    for (source, decode) in [
+        (WEB, reduced::<1024> as Decode),
+        ("assets/a.heic", reduced::<2048>),
+    ] {
+        let shown = ("loaded".into(), (4032, 3024), false);
+        assert_eq!(show(source, decode), shown, "{source}");
+        let failed = ("failed".into(), (0, 0), false);
+        assert_eq!(show(source, missing), failed, "{source}");
+    }
 }
 
 #[test]
@@ -180,4 +229,26 @@ fn seeded_window_decodes_one_photo_at_a_time() {
         let action = arrived.recv_timeout(Duration::from_secs(30));
         assert!(matches!(action, Ok(Action::Image(_, _, Loaded::Undecoded))));
     }
+}
+
+#[test]
+fn seeded_photo_still_decodes_after_a_decoder_panicked() {
+    let codec = Codec::decoding(|_, _| Err("decoded".into()));
+    let held = codec.clone();
+    let panicked = thread::spawn(move || {
+        let _decode = held.0.lock().unwrap();
+        panic!("a decoder failed");
+    });
+    assert!(panicked.join().is_err());
+    let (events, arrived) = mpsc::channel();
+    let load = Load {
+        source: "a.heic".into(),
+        serial: 0,
+        codec,
+        events,
+    };
+    load.fetched(Some(HEIC.to_vec()));
+    // A second panic would drop the sender.
+    let action = arrived.recv();
+    assert!(matches!(action, Ok(Action::Image(_, _, Loaded::Undecoded))));
 }
