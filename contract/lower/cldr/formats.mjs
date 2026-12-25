@@ -545,7 +545,8 @@ function oracle() {
       let shown = [0, 1, 2].filter((i) => i <= last && parts[i]);
       if (!shown.length) shown = [s ? 2 : last];
       const list = shown.map((i) => of(["hour", "minute", "second"][i], style, 0).format(parts[i]));
-      const whole = english && style === "short" ? list.join(" ") : new Intl.ListFormat(l, { type: "unit", style }).format(list);
+      // rhg-BD alone gets invisible isolates around its parts; ours leaves them out.
+      const whole = english && style === "short" ? list.join(" ") : new Intl.ListFormat(l, { type: "unit", style }).format(list).replace(/[\u2068\u2069]/g, "");
       const sign = new Intl.NumberFormat(l).formatToParts(-1).map((p) => (p.type === "integer" ? whole : p.value)).join("");
       rows.push([l, "formatDuration", [ms, style, units], ms < 0 && s ? sign : whole]);
     }
