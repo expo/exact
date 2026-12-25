@@ -170,19 +170,11 @@ component Quote(points: number):
         ),
     ];
     let styles = cases.map(|(label, _)| format!("($p) => {}", style(label)));
-    let output = std::process::Command::new("bun")
-        .args(["-e", &format!(
+    let output = crate::tests::run_js(&format!(
             "const styles = [{}]; console.log(JSON.stringify(styles.map(style => [12, 16, 20].map(points => style([points])))));",
             styles.join(","),
-        )])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let actual: Vec<[String; 3]> = serde_json::from_slice(&output.stdout).unwrap();
+        ));
+    let actual: Vec<[String; 3]> = serde_json::from_slice(&output).unwrap();
     assert_eq!(actual.len(), cases.len());
     for ((label, expected), actual) in cases.into_iter().zip(actual) {
         assert_eq!(actual, expected, "{label} at 12, 16 and 20 points");

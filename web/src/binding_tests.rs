@@ -302,7 +302,7 @@ fn counter(routes: &str, attribute: &str, sibling: &str, fragment: bool) -> Stri
 fn press_counter(html: &str, check: &str) {
     assert!(!html.contains("function turn("));
     let js = crate::component_factories::component_dom::extract_scripts(html);
-    let output = crate::tests::bun::run(&format!(
+    crate::tests::run_js(&format!(
         r#"import assert from 'node:assert/strict';
 const nodes = new Map(), root = {{querySelector: key => nodes.get(key)}};
 const script = {{parentElement:root, parentNode:root, replaceWith(){{}}}};
@@ -324,11 +324,6 @@ for (const count of [2,1]) {{
 }}"#,
         html = crate::resource::quote(html),
     ));
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 #[test]
@@ -622,7 +617,7 @@ component Card(label: string, add: action):
     let mut census = Default::default();
     let view = crate::resource::children(&plan, None, None, &mut census).unwrap();
     let functions = census.view_functions.take();
-    let output = crate::tests::bun::run(&format!(
+    crate::tests::run_js(&format!(
         r#"import assert from 'node:assert/strict';
 {EQUALITY}{RUNTIME}{functions}
 const k='',turn=run=>run();
@@ -639,9 +634,4 @@ assert.equal(text(next), 'p3 Add c3 x Add y');
 assert.strictEqual(next.at(-1), first.at(-1), 'reuse the unchanged caption');
 "#
     ));
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }

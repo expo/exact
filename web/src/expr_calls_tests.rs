@@ -594,7 +594,7 @@ component App:
         crate::expr::lower(&plan, body, &crate::expr::Scope::default()).unwrap()
     };
     let entry = |url: &str, values: &str| format!("[1,'',{url:?},'home',{values},'']");
-    let output = crate::tests::bun::run(&format!(
+    crate::tests::run_js(&format!(
         "const nav={{stack:[{},{},{}]}};\n\
          const read=[{},{}].join();\n\
          if(read!=='abc+abc,9')throw Error(read);",
@@ -604,6 +604,4 @@ component App:
         read(0),
         read(1),
     ));
-    let error = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{error}");
 }

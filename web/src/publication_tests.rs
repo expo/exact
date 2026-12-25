@@ -118,7 +118,7 @@ component App:
         serde_json::to_vec(&built).unwrap(),
     )
     .unwrap();
-    let run = crate::tests::bun::run(&format!(
+    crate::tests::run_js(&format!(
         r#"import {{staticPublication}} from './serve/static-publication.mjs';
 const serve = staticPublication({});
 if ((await serve('/assets/red.png?v=1')).redirect !== '/?v=1')
@@ -133,11 +133,6 @@ if ((await serve(path)).found.route !== '/proxy/assets/red.png/index.html' ||
         serde_json::json!(request.out),
         file("green.")
     ));
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
     // A computed path may name the published file directly.
     let direct = routed.replace("r%65d", file("green.").strip_suffix(".png").unwrap());
     assert!(crate::check_source(&entry, &direct).is_empty());
