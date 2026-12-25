@@ -651,6 +651,7 @@ describe('web inactive-route paint-through refusal', () => {
       expect((await covered(product, flow, inFlow)).alone).toBe(false);
       expect((await covered(product, flow, unmeasured)).kept).toBe(false);
       if (!properties) expect((await covered(product, flow, stuck)).follows).toBe(false);
+      if (name === 'bare') expect((await covered(product, flow, unnamed)).follows).toBe(false);
       if (flow.scroller === 'home') {
         // The computed width of a border box includes its scroll bar.
         const box = name === 'declared scroller' ? 'true' : 'false';

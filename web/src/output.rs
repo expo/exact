@@ -98,8 +98,8 @@ fn has_overlay(plan: &Plan) -> bool {
         })
 }
 
-/// Whether a page, or the tab panel around it, can have scroll bars of its own. A shared page may
-/// take its first element from another component, so there any scroller counts.
+/// Whether an element that holds a size can have scroll bars of its own. A shared page may take its
+/// first element from another component, so there any scroller counts.
 fn page_scrolls(plan: &Plan) -> bool {
     let shared = plan.component_uses.iter().any(|site| {
         let arm = plan.component_defs[site.def.0 as usize].arm;
@@ -109,8 +109,8 @@ fn page_scrolls(plan: &Plan) -> bool {
             && (roots.peek().is_none() || roots.any(scrolls))
     });
     plan.nodes.iter().enumerate().any(|(site, node)| {
-        (shared || is_page(plan, &node) || is_tabpanel(plan, site))
-            && crate::route_scroll::is_scroller(plan, site, &node)
+        crate::route_scroll::is_scroller(plan, site, &node)
+            && (shared || holds_size(plan, exact_plan::NodesId(site as u32)))
     })
 }
 
