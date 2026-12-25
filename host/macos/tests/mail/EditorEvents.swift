@@ -69,9 +69,8 @@ extension ExactMacAppDelegate {
     if !window.isKeyWindow { window.becomeKey() }
     let drafted = area.string
     window.sendEvent(stroke("\u{f72d}", 121, .function))
-    check(
-      window.performKeyEquivalent(with: stroke("z", 6, .command)) && area.string == drafted,
-      "Undo overtook Page Down")
+    check(window.performKeyEquivalent(with: stroke("z", 6, .command)), "Undo shortcut")
+    check((area.string == drafted) == expectsWorker, "Undo timing after Page Down")
     until("Undo") { area.string != drafted }
     let line = host.views[find("line")!] as! SceneTextField
     precondition(window.makeFirstResponder(line))
