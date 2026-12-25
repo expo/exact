@@ -590,6 +590,7 @@ where
         kind: Kind,
         text: &str,
         writes: &mut Vec<Write>,
+        #[cfg(exact_engine_development)] detail: Option<&mut Detail>,
     ) -> Verdict {
         let session = self.session.as_ref().expect("mounted target");
         let props = session.reader().get(id).map(|row| row.properties);
@@ -605,6 +606,10 @@ where
             #[cfg(exact_host_appkit)]
             if self.receiver.captured {
                 return Verdict::Dropped;
+            }
+            #[cfg(exact_engine_development)]
+            if let Some(detail) = detail.filter(|d| d.handler.is_some()) {
+                detail.skip_action();
             }
             return Verdict::CommitRefused;
         }
@@ -622,7 +627,7 @@ where
             record,
             writes,
             #[cfg(exact_engine_development)]
-            None,
+            detail.map(|d| &mut d.change_handler),
         )
     }
 
@@ -831,13 +836,16 @@ where
         let Some((payload, record)) = args else {
             let reason = crate::refusal::Reason::Named(takes);
             self.log.refused.push((self.recorded(), reason));
+            #[cfg(exact_engine_development)]
+            if let Some(detail) = detail {
+                detail.skip_action();
+            }
             return Some(Verdict::CommitRefused);
         };
         if shows(kind, &props, &payload) {
             #[cfg(exact_engine_development)]
             if let Some(detail) = detail {
-                detail.handler = None;
-                detail.repeated_control = true;
+                detail.skip_action();
             }
             return Some(Verdict::Accepted);
         }
