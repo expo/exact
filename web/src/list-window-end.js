@@ -7,8 +7,10 @@ function windowMoved(state){
   state.seenAt=y;
   state.opened=true;
   // Rows can arrive between two bands, so the end that the reader saw counts too.
-  // A smooth reveal passes the end or leaves it. The reader is at the end when it rests there.
-  state.stays=/*glides{*/!state.glide&&/*}else{*//*}glides*/hold&2&&y>=Math.min(seenEnd??end,end)-1;
+  /*glides{*/
+  // A smooth reveal can start at the end or pass it. The reader stays there only if it rests there.
+  if(state.glide)state.stays=0;else
+  /*}else{*//*}glides*/state.stays=hold&2&&y>=Math.min(seenEnd??end,end)-1;
 }
 // Places a list that stays at its end, and returns its offset.
 function windowStay(state,rows){
