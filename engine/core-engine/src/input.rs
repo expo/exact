@@ -511,10 +511,14 @@ where
             Event::Reveal { node } => self.authored_reveal(*node, writes),
             #[cfg(exact_engine_development)]
             Event::Touch(touch) => self.authored_touch(*touch, writes),
+            #[cfg(exact_engine_development)]
+            Event::View(sent) => self.authored_view_event(sent, writes),
             #[cfg(all(not(exact_core_no_std), not(exact_engine_development)))]
             Event::Pick { .. } => Verdict::AppRefused,
             #[cfg(not(any(exact_core_product, exact_core_no_std, exact_engine_development)))]
-            Event::Key { .. } | Event::Reveal { .. } | Event::Touch(_) => Verdict::AppRefused,
+            Event::Key { .. } | Event::Reveal { .. } | Event::Touch(_) | Event::View(_) => {
+                Verdict::AppRefused
+            }
             Event::Clock { by_ms } => {
                 if by_ms.is_none() && self.timing.clock.is_some() {
                     return Verdict::AppRefused;
