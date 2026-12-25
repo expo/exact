@@ -288,6 +288,7 @@ selection_flags! {
         middle_ellipsis: true => "macosHasMiddleEllipsis" from selection::middle_ellipsis(plan),
         line_room: true from selection::line_room(plan),
         text_box: true from has_style(plan, StyleId::TextBoxTrim),
+        text_labels: true from node_has(plan, NodeType::Text, PropId::AccessibilityLabel),
         custom_fonts: true [standard_library] from exact_core_link::plan_uses_custom_fonts(plan),
         font_families: true derived(base.custom_fonts || base.archive_plan.markdown_runs
             || has_style(plan, StyleId::FontFamily)),

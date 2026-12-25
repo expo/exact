@@ -27,6 +27,8 @@ mod derives;
 mod owned;
 mod rename;
 pub mod routes;
+#[cfg(test)]
+mod routes_tests;
 mod subst;
 #[cfg(test)]
 mod tests;
