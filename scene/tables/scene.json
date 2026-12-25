@@ -2654,6 +2654,15 @@
             1,
             6
           ]
+        ],
+        [
+          "menu_order",
+          "u32",
+          [
+            0,
+            2
+          ],
+          "UIKit's order for the menu's rows: 0 automatic, 1 fixed, 2 priority"
         ]
       ]
     },
@@ -3616,6 +3625,15 @@
         [
           "target",
           "u32"
+        ],
+        [
+          "menu_order",
+          "u32",
+          [
+            0,
+            2
+          ],
+          "UIKit's order for the menu's rows: 0 automatic, 1 fixed, 2 priority"
         ]
       ]
     },
