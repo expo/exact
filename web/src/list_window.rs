@@ -1056,7 +1056,9 @@ pub(crate) fn runtime(
             ("observe-approach", &if selection.measured_end {
                 let frame = if selection.fragments { "!placing&&landing===undefined" } else { "!placing" };
                 let count = counter("windowWork.endObservations=(windowWork.endObservations??0)+1;");
-                format!("if({frame}&&state.a){{{count}if(state.a.h!==height)state.a=null;}}")
+                // Back can restore a position without a scroll event. Until the
+                // first event, the band's position is where the next gesture starts.
+                format!("state.scrolling??(state.y=port.scrollTop);if({frame}&&state.a){{{count}if(state.a.h!==height)state.a=null;}}")
             } else { String::new() }),
             ("edge-height", if save_height { "state.height=" } else { "" }),
             ("empty-edges", measured(concat!(
