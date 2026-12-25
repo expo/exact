@@ -783,6 +783,40 @@ component App:
     } finally {origin.close();await browser.close();}
   },15000);
 
+  test([engine,mode,'a native pause supersedes a held play without media actions'].join('/'),async()=>{
+    const source = `component App:
+  state paused = true
+  action start:
+    paused = false
+  view:
+    column:
+      button "Play" press=start testId="press"
+      video src="/sound.wav" controls=true loop=true muted=true paused=paused testId="player"
+      text paused.toString() testId="state"
+`;
+    const origin=site(publication('media','silent',mode,source),'script');
+    const browser=await observedBrowser(engine), page=await browser.newPage();
+    try {
+      await page.route('**/sound.wav',play);
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      await click(page);
+      const video=page.getByTestId('player');
+      await video.evaluate(async n=>{
+        await n.play();
+        await new Promise(done=>{
+          n.addEventListener('pause',done,{once:true});
+          n.pause();
+        });
+      });
+      expect(await page.getByTestId('state').textContent()).toBe('true');
+      origin.release();
+      await page.waitForLoadState();
+      expect(await page.getByTestId('state').textContent()).toBe('false');
+      expect(await video.evaluate(n=>n.paused)).toBe(true);
+    } finally {origin.close();await browser.close();}
+  },15000);
+
   // A browser blocks the `autoplay` of a video with sound.
   for (const start of ['muted','autoplay']) for (const paused of ['paused','true']) for (const away of [false,true]) test([engine,mode,'an early play',start,'paused='+paused,away?'stops off the screen':'goes on'].join('/'),async()=>{
     const origin=site(publication('media',['player',start,paused].join('-'),mode,player.replace('muted',start).replace('paused=paused','paused='+paused)),'script');

@@ -251,7 +251,8 @@ impl ColdControls {
         self.shared = census.data_regions
             && plan.facts.cold_region.is_none()
             && plan.view_nodes().any(|(_, node)| hears(&node));
-        self.media = !early.kinds.is_empty();
+        // A held action can issue a playback command even when the player has no listeners.
+        self.media = !early.kinds.is_empty() || early.needs.playback && (self.press || self.submit);
         self.media_log = self.media || census.shared_log.is_some();
         self.choice_reader |= census.shared_log.unwrap_or_default();
         self.early = pick(self.media, early.needs);

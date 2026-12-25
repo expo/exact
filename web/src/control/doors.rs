@@ -20,7 +20,7 @@ pub(crate) fn cold_doors(
     if active && cold.persisted_text {
         html.insert_str(0, ordinary::RELOAD_EDITS);
     }
-    let recording = !media.kinds.is_empty();
+    let recording = cold.media;
     if active && (cold.actions() || cold.reader || recording) {
         (cold.actions() || cold.reader).then(admission::writer);
         // With only button clicks to hold, replay can check trust. There are no
