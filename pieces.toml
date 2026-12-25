@@ -609,6 +609,7 @@ grow = [
   [26, "Bring routed web pages back under their byte limits. Back and Forward put focus on the element that had it, or else on the first heading of the page on top."],
   [6, "On the web, a hold on a button, or on an element inside one, runs the long press and not the button's press as well."],
   [7, "A live resource that waits after failures asks at once when its server answers another request."],
+  [9, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
 ]
 
 [[piece]]
@@ -1959,6 +1960,7 @@ grow = [
   [51, "iOS writes dates, times and numbers in the app's language and reads the hours a person chose, and only an app that writes times links that reader."],
   [2, "An iOS app with a live resource tells the engine when it returns to the front."],
   [251, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
+  [1, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
 ]
 
 [[piece]]
@@ -3012,6 +3014,7 @@ grow = [
   [18, "A live resource that waits after failures asks at once when its server answers another request or the app or its focus returns."],
   [26, "Leave list selection out of the shared mobile engines. An iOS app whose list binds a selection builds an engine of its own, and Android has no such list."],
   [5, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
+  [93, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
 ]
 
 [[piece]]
