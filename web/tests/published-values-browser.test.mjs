@@ -367,6 +367,72 @@ ${data ? '      for item in items key=item:\n        text item' : ''}
 const opened = (page, id) => page.getByTestId(id)
   .evaluate(node => node.matches(':popover-open'));
 
+const singleItem = item => `component App:
+  view:
+    column:
+      button "Open" popovertarget="menu"
+      column id="menu" testId="menu" popover="auto" role="menu":
+        ${item}
+      button "After"
+`;
+
+async function leaveMenu(page, selector) {
+  await press(page, 'Open');
+  await page.getByTestId('menu').locator(selector).focus();
+  expect(await opened(page, 'menu')).toBe(true);
+  await page.keyboard.press('Tab');
+  expect(await page.locator(':focus').textContent()).toBe('After');
+  expect(await opened(page, 'menu')).toBe(false);
+}
+
+published('Tab leaves a menu with only a tabindex', 'tab-index',
+  singleItem('view tabindex=0'), '/', page => leaveMenu(page, '[tabindex]'));
+published('Tab leaves a menu with only a Markdown link', 'tab-markdown',
+  singleItem('text "[Guide](https://example.com/)" markup="markdown"'), '/', page => leaveMenu(page, 'a'));
+published('Tab leaves a menu already open when a nested fragment starts', 'tab-fragment',
+  singleItem('button "Item"'), null, async (page, mode, html) => {
+    await page.setContent('<main data-exact-tabs><div id="mount"></div></main>');
+    const mount = page.locator('#mount');
+    // A host can insert the fragment and use its HTML before running its scripts.
+    await mount.evaluate((node, source) => { node.innerHTML = source; }, html);
+    await press(page, 'Open');
+    await mount.evaluate(node => {
+      for (const script of node.querySelectorAll('script'))
+        script.replaceWith(Object.assign(document.createElement('script'), {text:script.text}));
+    });
+    await page.getByRole('button', {name:'Item'}).focus();
+    await page.keyboard.press('Tab');
+    expect(await page.locator(':focus').textContent()).toBe('After');
+    expect(await opened(page, 'menu')).toBe(false);
+  }, ['--fragment', 'mount']);
+
+published('Tab keeps only the menu that opened a manual popover', 'tab-manual', `component App:
+  view:
+    column:
+      button "Open" popovertarget="menu"
+      column id="menu" testId="menu" popover="auto" role="menu":
+        button "Item" popovertarget="panel"
+      column id="panel" popover="manual" testId="panel":
+        button "Write"
+      button "After"
+`, '/', async page => {
+  for (const related of [true, false]) {
+    await press(page, 'Open');
+    const item = page.getByRole('button', {name:'Item'});
+    if (related) await item.click();
+    else await page.getByTestId('panel').evaluate(node => node.showPopover());
+    await item.focus();
+    await page.keyboard.press('Tab');
+    expect(await page.locator(':focus').textContent()).toBe('Write');
+    expect(await opened(page, 'panel')).toBe(true);
+    expect(await opened(page, 'menu')).toBe(related);
+    await page.keyboard.press('Tab');
+    expect(await page.locator(':focus').textContent()).toBe('After');
+    expect(await opened(page, 'menu')).toBe(false);
+    await page.getByTestId('panel').evaluate(node => node.hidePopover());
+  }
+});
+
 for (const [kind, opener, action] of [
   ['popovertarget', 'popovertarget="more"', ''],
   ['showPopover', 'id="opener" press=reveal', '  action reveal:\n    showPopover("more", source="opener")'],
