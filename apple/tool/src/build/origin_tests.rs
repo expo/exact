@@ -638,7 +638,7 @@ fn the_apple_origin_selection_is_the_one_the_native_hosts_emit() -> Result<()> {
         assert!(!selected.code.rereads);
         let updated = selected.with_updates(true);
         assert!(updated.code.paged);
-        assert!(updated.code.rereads);
+        assert!(updated.code.rereads && updated.code.shared_answers);
         let mut large = compiled.plan.plan().clone();
         large
             .code_mut()

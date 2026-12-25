@@ -263,6 +263,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             _ => None,
         };
+        // A second account answer can name another login. The first one names the login of
+        // every request so far.
+        #[cfg(exact_shared_answers)]
+        let account_again = match (target, &reply, &state.data) {
+            (Some(crate::WorkTarget::Resource(i)), Some((_, Ok(_))), Some(data)) => {
+                self.plan.str(self.plan.resources[i].source) == "exactAccount" && data.is_current(i)
+            }
+            _ => false,
+        };
         #[cfg(not(exact_core_product))]
         let mut staged_sends = Vec::new();
         let mut observing = Vec::new();
@@ -590,6 +599,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         }
                         finish(&mut staging.candidate, index, reads, &mut pool);
                         if let Some(question) = question {
+                            #[cfg(exact_shared_answers)]
+                            let question = {
+                                let mut question = question;
+                                if !(did_reset || account_again) {
+                                    data::take_answers(&self.plan, state, resource, &mut question);
+                                }
+                                question
+                            };
                             staging.question::<SELECT>(turn, resource, question)?;
                         }
                         continue;
@@ -1139,6 +1156,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if let (Some(font), Some(size)) = (font, next_size) {
                 font.size = size;
             }
+        }
+        #[cfg(exact_shared_answers)]
+        if let (true, Some(data)) = (turn_did_reset || account_again, state.data.as_mut()) {
+            data.keep_answers_apart();
         }
         #[cfg(not(exact_core_no_std))]
         {

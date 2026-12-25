@@ -13,6 +13,7 @@ pub(super) struct SessionArchive {
     pub live_reads: bool,
     pub system_spacing: bool,
     pub rereads: bool,
+    pub shared_answers: bool,
     pub timeouts: bool,
     pub scalars: bool,
     pub date_styles: bool,
@@ -69,6 +70,7 @@ impl SessionArchive {
             live_reads: plan.has_live_sources(),
             system_spacing: exact_core_plan::needs_system_spacing(plan),
             rereads: plan.has_http_context(),
+            shared_answers: plan.shares_answers(),
             timeouts: plan.has_timeouts(),
             scalars: !plan.scalar_counts.is_empty(),
             date_styles: !plan.date_styles.is_empty(),
@@ -130,6 +132,7 @@ impl SessionArchive {
             self.timeouts,
             self.scalars,
             self.date_styles,
+            self.shared_answers,
         ]);
         if self.date_styles {
             dir.push_str("-dates");
@@ -148,6 +151,9 @@ impl SessionArchive {
         }
         if self.rereads {
             dir.push_str("-rereads");
+        }
+        if self.shared_answers {
+            dir.push_str("-answers");
         }
         if self.live_reads {
             dir.push_str("-live");
