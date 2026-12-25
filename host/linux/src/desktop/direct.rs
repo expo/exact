@@ -88,6 +88,7 @@ pub(super) fn run(
         scale: 1,
         whole: true,
         drain_on_close: options.drain_on_close,
+        settings: options.settings,
         system,
         entry: options.entry,
         #[cfg(feature = "commands")]
@@ -112,7 +113,9 @@ pub(super) fn run(
     let app_id = options.direct_id.as_deref().unwrap_or(name);
     let result = display::run(display, &mut host, app_id, options.text_input);
     let _ = host.input.send(Action::End);
-    drop(host);
+    // Release a deferred worker even if the opening frame never reached the display.
+    // Keep the frame receiver alive while the worker drains the last edits.
+    host.go.take();
     let worker = task.join().map_err(|_| "application thread panicked")?;
     result.and(worker)
 }
@@ -351,9 +354,10 @@ impl Model {
     }
     fn publish_access(&mut self, passive: bool) {
         if self.first.is_none() {
-            let mut bridge = self.bridge.take().unwrap_or_else(|| {
-                access::Bridge::new(&self.name, self.waker.clone(), self.window_active)
-            });
+            let mut bridge = self
+                .bridge
+                .take()
+                .unwrap_or_else(|| access::Bridge::new(self.waker.clone(), self.window_active));
             bridge.publish(self, passive);
             self.bridge = Some(bridge);
         }

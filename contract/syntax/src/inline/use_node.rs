@@ -87,18 +87,11 @@ pub(super) fn bind_injects<'a>(
             .iter()
             .rev()
             .find(|b| b.name == p.name && (action || b.origin != Origin::Fallback));
-        let value = match provided {
-            // Outside the type check, a type would make a name a computed argument.
-            Some(b) if action || !typed => b.value.clone(),
-            Some(b) => ascribe_input(p, b.value.clone(), typed),
-            None => match ctx.file.filled_default(&c.name, &p.name) {
-                Some(default) => ascribe_input(p, default, typed),
-                None => {
-                    missing.push(index);
-                    absent(span)
-                }
-            },
-        };
+        let supplied = provided.map(|b| b.value.clone());
+        let value = input_value(ctx, c, p, supplied, typed).unwrap_or_else(|| {
+            missing.push(index);
+            absent(span)
+        });
         bind(p.name.clone(), value);
     }
     if !missing.is_empty() {
@@ -106,16 +99,43 @@ pub(super) fn bind_injects<'a>(
     }
 }
 
-/// Give `none`, empty lists and enum literals their declared type even when
-/// substitution erases the component boundary.
-fn ascribe_input(p: &Param, value: Expr, typed: bool) -> Expr {
-    match &p.ty {
-        Some(ty) if untyped_leaf(&value) || ty.contains_enum() || typed && !is_action(ty) => {
-            let span = value.span();
-            Expr::Typed(Box::new(value), ty.clone(), span)
-        }
-        _ => value,
+/// A default and its override both stand for a read of the declared input.
+/// Resolve a default in file scope and a supplied value in the caller's scope.
+fn input_value<'a>(
+    ctx: &mut Ctx<'a>,
+    c: &'a Component,
+    p: &'a Param,
+    supplied: Option<Expr>,
+    typed: bool,
+) -> Option<Expr> {
+    let file = ctx.file;
+    let defaulted = supplied.is_none() || file.prop_default(&c.name, &p.name).is_some();
+    let value = supplied.or_else(|| file.filled_default(&c.name, &p.name))?;
+    let Some(ty) = &p.ty else {
+        return Some(value);
+    };
+    if !(typed || defaulted) || is_action(ty) {
+        return Some(value);
     }
+    let value = ascribe_input(value, ty, defaulted);
+    // Keep each literal's source. A forwarded value needs an annotation
+    // only when the input changes its type, as from an enum to a string.
+    if defaulted
+        && !value.all_results(&mut |e| {
+            let Expr::Str(_, span) = e else {
+                return true;
+            };
+            let original = *ctx.string_inputs.entry(*span).or_insert(ty);
+            match (original, ty) {
+                (TypeExpr::Named(a, _), TypeExpr::Named(b, _)) => a == b,
+                (TypeExpr::Enum(a, _), TypeExpr::Enum(b, _)) => a == b,
+                _ => false,
+            }
+        })
+    {
+        return Some(ascribe_input(value, ty, false));
+    }
+    Some(value)
 }
 
 /// The component's names that a read takes as a value: its states, derives,
@@ -249,6 +269,18 @@ pub(super) fn inline_use(
         }
     }
     Ok(body)
+}
+
+/// The empty action of a use that omits `p`, whose default is `noop`. The caller declares it, so
+/// it is renamed with the caller's other actions.
+pub(super) fn omitted_noop(
+    c: &Component,
+    p: &Param,
+    file: &File,
+    subst: &mut Subst<'_, Expr>,
+) -> Option<Expr> {
+    let default = file.prop_default(&c.name, &p.name)?;
+    default.is_noop().then(|| subst_expr(default, subst))
 }
 
 pub(super) fn fill_prop_defaults(file: &File, c: &Component, args: &mut Vec<Attr>) {
@@ -388,16 +420,16 @@ fn prepare_use<'a>(
     }
     let typed_props = matches!(ctx.mode, Expansion::Typed);
     for p in &c.props {
-        let value = if let Some(a) = args.iter().find(|a| a.name == p.name) {
-            // The argument is an expression in the parent's scope: substitute the parent's own substitutions first.
-            subst_expr(&a.value, subst)
-        } else if let Some(def) = ctx.file.filled_default(&c.name, &p.name) {
-            def
-        } else {
-            child_subst.insert(p.name.clone(), absent(*span));
-            continue;
-        };
-        child_subst.insert(p.name.clone(), ascribe_input(p, value, typed_props));
+        let supplied = args
+            .iter()
+            .find(|a| a.name == p.name)
+            .map(|a| subst_expr(&a.value, subst))
+            .or_else(|| omitted_noop(c, p, ctx.file, subst));
+        let typed = typed_props
+            || supplied.as_ref().is_some_and(untyped_leaf)
+            || p.ty.as_ref().is_some_and(TypeExpr::contains_enum);
+        let value = input_value(ctx, c, p, supplied, typed).unwrap_or_else(|| absent(*span));
+        child_subst.insert(p.name.clone(), value);
     }
     bind_injects(c, *span, ctx, typed_props, |name, value| {
         child_subst.insert(name, value);
@@ -421,10 +453,12 @@ fn prepare_use<'a>(
         .filter(|p| !p.ty.as_ref().is_some_and(is_action))
     {
         let expr = &child_subst[&prop.name];
-        if !matches!(
-            expr,
-            Expr::Ident(..) | Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(..)
-        ) {
+        // An annotated name or `none` still needs no shared computation.
+        let share = match expr {
+            Expr::Typed(..) if ctx.file.prop_default(&c.name, &prop.name).is_none() => true,
+            _ => computed(expr),
+        };
+        if share {
             ctx.thunks.push(Thunk {
                 name: format!("@argument:{}#{n}", prop.name),
                 expr: expr.clone(),
@@ -482,12 +516,10 @@ fn prepare_use<'a>(
     let mut captures = captures;
     let mut called: BTreeMap<String, (String, Vec<Expr>, crate::Span)> = BTreeMap::new();
     for (pi, prop) in c.props.iter().chain(&c.injects).enumerate() {
-        let is_action = prop.ty.as_ref().is_some_and(|ty| {
-            matches!(ty, TypeExpr::Action(Some(_), _))
-                || ((matches!(ty, TypeExpr::Action(None, _))
-                    || matches!(ty, TypeExpr::Named(name, _) if name == "action"))
-                    && !ctx.file.shapes.iter().any(|s| s.name == "action"))
-        });
+        let is_action = prop
+            .ty
+            .as_ref()
+            .is_some_and(|ty| super::is_callback(ty, &ctx.file.shapes));
         let used = is_action
             && !crate::HOST_COMMANDS.contains(&prop.name.as_str())
             && c.actions.iter().any(|a| commands(&a.body, &prop.name));
