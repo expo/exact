@@ -1,9 +1,9 @@
 # The loader imports the runtime and the home view (LLP 1191 D2.3).
 # Each response compresses separately, with fixed letters for the module names. The document
 # includes the inline loader, which tries a failed fetch again.
-# Cold JS totals 27,195 raw / 8,782 Brotli bytes against the former inline limits of 27,443 / 8,129.
+# Cold JS totals 27,189 raw / 8,779 Brotli bytes against the former inline limits of 27,443 / 8,129.
 [routed_state]
-document = { raw = 2010, brotli = 653 }
-loader = { raw = 664, brotli = 312 }
+document = { raw = 2004, brotli = 650 }
+loader = { raw = 658, brotli = 309 }
 runtime = { raw = 23026, brotli = 7195 }
 home = { raw = 3505, brotli = 1275 }
