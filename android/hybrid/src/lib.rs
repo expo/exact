@@ -176,7 +176,8 @@ pub struct Session {
     pub(crate) roots: Vec<u32>,
     pub(crate) cover_roots: BTreeSet<u32>,
     pub(crate) prev_quiet: BTreeMap<u32, (f32, f32, bool)>,
-    pub(crate) sent_nodes: HashMap<u32, u32>,
+    /// The generation sent for each node, and whether it was disabled.
+    pub(crate) sent_nodes: HashMap<u32, (u32, bool)>,
     pub(crate) sent_geom: HashMap<u32, crate::delta::SentGeom>,
     pub(crate) sent_geom_walks: u64,
     pub(crate) sent_children: HashMap<u32, Vec<u32>>,
@@ -655,7 +656,14 @@ impl Session {
 
     /// Take newly issued HTTP requests queued by the loader since the previous call.
     pub fn take_http_requests(&mut self) -> Vec<PendingHttp> {
-        std::mem::take(&mut self.transport.started)
+        let mut started = std::mem::take(&mut self.transport.started);
+        for request in &mut started {
+            let exchange = self.transport.exchanges.get(&request.id);
+            let asker = exchange.and_then(|x| self.loader.asker(x));
+            let limit = asker.and_then(|cap| self.engine.request_limit(cap));
+            request.limit = limit.unwrap_or(0);
+        }
+        started
     }
 
     /// Take IDs of already-dispatched HTTP requests cancelled by the loader (`LLP 1240.001` D4).
