@@ -232,6 +232,22 @@ fn held_keys_keep_their_order_and_pass_a_silent_worker() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn layout_transitions_follow_the_scroll_clip() {
+    let (header, _) =
+        exact_apple_tool::build::scene_headers(false, false, true, false, false, false);
+    let source = [
+        include_str!("../../../apple/transform/TransitionTiming.swift"),
+        include_str!("../swift/LayoutViewport.swift"),
+        include_str!("../swift/Transform.swift"),
+        include_str!("../swift/Transitions.swift"),
+        include_str!("ClippedTransitions.swift"),
+    ]
+    .join("\n");
+    run_swift(&source, Some(header));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn appkit_frame_wakes_follow_the_active_display_link() {
     for worker in [false, true] {
         run_appkit(&[
