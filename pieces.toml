@@ -880,6 +880,7 @@ grow = [
   [15, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
   [19, "A Mac app's icon file is drawn from a PNG of any size."],
   [7, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
+  [26, "An iOS app that only copies text is stamped onto the prebuilt host, for a device and for the simulator, without a native build of its own."],
 ]
 
 [[piece]]
@@ -1818,6 +1819,7 @@ grow = [
   [32, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
   [20, "An app with a `timeout` on a source links the code that keeps it, and other apps keep their archive."],
   [14, "A source's `timeout` above 30 seconds replaces the carrier's wait for data."],
+  [12, "An iOS app that only copies text is stamped onto the prebuilt host, for a device and for the simulator, without a native build of its own."],
 ]
 
 [[piece]]
