@@ -403,6 +403,7 @@ fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
         (literal(" position=\"absolute\""), false),
         (tabs(" position=\"absolute\""), false),
         (tabs(""), true),
+        (stack("column inert=(e.name == \"home\")"), true),
         // Elements without styles of their own.
         (declared("").replace("    column:", "    section:"), true),
         (stack("section"), true),
@@ -420,8 +421,11 @@ fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
             // A page that stays visible while it is covered may not hold a size of its own.
             let below = ["navigationPresentation", "navigationSplit", " split "];
             let below = below.iter().any(|name| source.contains(name));
+            // Only without these does `inert` mean that a page is covered.
+            let inert = source.contains(" inert=");
             for (part, expected) in [
-                ("n._box=`;", flows),
+                ("n._box=';", flows),
+                ("if(!n.inert)", flows && !below && !inert),
                 ("style:row._attrs.style+node._box", flows),
                 ("--exact-page-w", flows && below),
             ] {
