@@ -39,7 +39,7 @@ impl Lowerer<'_> {
                     });
                 }
                 let list = self.expr_code(&each.list, scope, 0)?;
-                let item = match contract_types::infer(&each.list, scope, &self.types.shapes) {
+                let item = match scope.probe(&each.list, &self.types.shapes) {
                     Ok(Ty::List(t) | Ty::BoundedList(t, _)) => *t,
                     _ => Ty::Unknown,
                 };

@@ -815,7 +815,9 @@ impl<'a> Resolver<'a> {
         if !self.typed {
             return Ty::Unknown;
         }
-        contract_types::infer(expr, &self.scope, &self.types.shapes).unwrap_or(Ty::Unknown)
+        self.scope
+            .probe(expr, &self.types.shapes)
+            .unwrap_or(Ty::Unknown)
     }
     fn file(&mut self, expanded_root: Option<&Component>) {
         for style in &self.file.styles {
