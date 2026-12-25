@@ -258,7 +258,7 @@ impl Selected {
         let screen = self.config.wakelock || self.config.orientationlock;
         if !self.config.playback.audio
             && !self.config.playback.video_policy
-            && !self.config.playback.video_seek
+            && !self.config.playback.drives_video()
             && self.config.data_actor.is_none()
             && !local
             && !self.config.field_decorations
@@ -875,7 +875,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.orientationlock, "exact_orientationlock"),
             (plan.playback.audio, "exact_audio"),
             (
-                plan.playback.audio_reports || plan.playback.video_seek,
+                plan.playback.audio_reports || plan.playback.drives_video(),
                 "exact_audio_reports",
             ),
             (plan.playback.video_policy, "exact_video_policy"),
@@ -1180,7 +1180,7 @@ pub fn core_archive_recipe(
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
     let screen = plan.wakelock || plan.orientationlock;
-    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.audio || plan.playback.video_policy || plan.playback.video_seek || plan.hatches || screen || plan.shortcut_rows || plan.field_decorations) =>
+    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.audio || plan.playback.video_policy || plan.playback.drives_video() || plan.hatches || screen || plan.shortcut_rows || plan.field_decorations) =>
         "Generate per-app links for media playback, hatches, shortcuts, field decorations, wakelock or orientationlock.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {

@@ -526,6 +526,26 @@ component App:
 and Android keep it between 0.25 and 4. `currentTime` is a position in
 seconds. The player jumps there each time the value changes.
 
+On the web and in a standalone iOS app, a `video` reports `play`, `pause`,
+`ended`, `error`, `timeupdate` and `durationchange`. They also fire when
+the viewer uses the playback controls:
+
+```contract
+component App:
+  state paused = true
+  state seconds = 0
+  action ran:
+    paused = false
+  action halted:
+    paused = true
+  action tick(t: number):
+    seconds = floor(t)
+  view:
+    column:
+      video src="https://example.com/movie.mp4" controls=true paused=paused play=ran pause=halted ended=halted timeupdate=tick
+      text `${seconds} s`
+```
+
 The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 `disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
 `playbackVisibilityThreshold` on `video`. `exact check` refuses them for
