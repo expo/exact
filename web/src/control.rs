@@ -354,7 +354,7 @@ pub(crate) struct Hooks {
     textarea: bool,
     managed_textarea: bool,
     caret: bool,
-    atoms: bool,
+    upgrades: bool,
     text_writer: bool,
     typed_input: bool,
     unbound_text: bool,
@@ -424,7 +424,7 @@ pub(crate) fn activate(plan: &Plan, page: &mut crate::projection::Page) -> Resul
 
 impl Hooks {
     fn textarea_targets(&self) -> &'static str {
-        if self.atoms {
+        if self.upgrades {
             "input,select,textarea,[data-exact-editor]"
         } else {
             "input,select,textarea"
@@ -467,7 +467,7 @@ impl Hooks {
     ) -> Self {
         let any_prop = |prop| (0..plan.nodes.len()).any(|site| props::has_prop(plan, site, prop));
         let mut hooks = Self {
-            atoms: plan.facts.replies.atoms,
+            upgrades: plan.facts.replies.upgrades(),
             selected: crate::projection::nodes::controlled(plan),
             input_detail: plan.handlers.iter().any(|h| {
                 matches!(h.event, Input | Change)
@@ -1092,7 +1092,7 @@ impl Hooks {
         let value = if unbound_line {
             "row.attrs.value===undefined?undefined:String(row.attrs.value)".into()
         } else if self.textarea {
-            let tag = if self.atoms { "row.tag" } else { "node.localName" };
+            let tag = if self.upgrades { "row.tag" } else { "node.localName" };
             format!("{tag}==='textarea'?String(row.attrs.value??'').replace(/\\r\\n?/g,'\\n'):{value}")
         } else {
             value
