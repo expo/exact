@@ -251,7 +251,7 @@ Cargo runs in `data/`, so a `.cargo/config.toml` there or in a folder above appl
 `exact build linux` and `exact dev linux` use the same lock, Cargo configuration and toolchain file as `exact test`. The package records the path of your `Cargo.lock` and its SHA-256, and `exact build linux --json` shows them as `host.app_lock`. A `data/` crate with `exact-data-seam` as its only dependency, no build script and no Cargo configuration builds from the Linux SDK alone, so its lock is not used.
 
 - **Set variables for a build script in `.cargo/config.toml`,** under `[env]`. A Linux build leaves out the variables of your shell, except those that find Cargo and reach the network.
-- **The first build needs a network.** Cargo checks each download against the checksum in the lock and keeps it in its home folder, normally `~/.cargo`. Later builds with the same lock need no network.
+- **The first build needs a network.** Cargo checks each download against the checksum in the lock and keeps it in the folder that `CARGO_HOME` names. Later builds with the same lock need no network.
 - **For a machine without a network,** vendor your crates together with those of the Linux SDK. Give the absolute path of the SDK, and put the configuration that the command prints in `.cargo/config.toml` in the app directory:
 
 ```sh
