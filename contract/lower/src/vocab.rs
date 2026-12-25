@@ -43,6 +43,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "text-overflow" => Some(
             r#"`text-overflow="-exact-middle"` puts the ellipsis in the middle of a line that is too long, so the end of a file name or an address stays in view. iOS, macOS, Android and Linux support it on a `text` that has a literal `white-space="nowrap"`, `overflow="hidden"` and no elements inside it. Screen readers and copied text have the whole line. On the web, on Windows and in the terminal, give the ending a `text` of its own or write `ellipsis`."#,
         ),
+        "line-height" => Some(
+            r#"`line-height="-exact-gap(4px)"` puts 4 px between one line and the next, and every line keeps the height that its text style or font gives. One line is as high as without it, and three lines are 8 px higher, at every text size. iOS and macOS support it. On the other targets write a height for every line, such as `line-height=1.5`."#,
+        ),
         "border-radius" => Some(
             r#"`border-radius="-exact-concentric"` gives a corner the radius of the box around it less the distance between the two edges, so both arcs have one centre. The nearest box with a round corner counts, also the card of a grouped list. `border-radius="max(6px, -exact-concentric)"` sets a least radius. iOS, macOS, Android, Linux and Windows support it. On the web and in the terminal, write the difference, such as `border-radius=16` in a card with `border-radius=24 padding=8`."#,
         ),
