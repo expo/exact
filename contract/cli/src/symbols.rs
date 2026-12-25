@@ -19,7 +19,7 @@ mod hints;
 mod partial;
 mod types;
 use elements::Element;
-pub(crate) use hints::authored_action_hint;
+pub(crate) use hints::authored_action_hints;
 
 /// A component's members, in the namespace its expressions read.
 const MEMBERS: [&str; 7] = [
@@ -378,15 +378,9 @@ pub(crate) fn symbols_in(
     };
     let checked = strings.and_then(|strings| {
         let typed = sources::check_source_types(&file, strings).map_err(|all| {
-            all.into_iter()
-                .map(|e| {
-                    let error = if file.components.is_empty() {
-                        e.into()
-                    } else {
-                        authored_action_hint(&file, e.into())
-                    };
-                    sources.resolve(error)
-                })
+            authored_action_hints(&file, all)
+                .into_iter()
+                .map(|error| sources.resolve(error))
                 .collect::<Vec<_>>()
         });
         // A target without the port refuses the collection whatever else is refused.
@@ -815,7 +809,9 @@ impl<'a> Resolver<'a> {
         if !self.typed {
             return Ty::Unknown;
         }
-        contract_types::infer(expr, &self.scope, &self.types.shapes).unwrap_or(Ty::Unknown)
+        self.scope
+            .probe(expr, &self.types.shapes)
+            .unwrap_or(Ty::Unknown)
     }
     fn file(&mut self, expanded_root: Option<&Component>) {
         for style in &self.file.styles {
@@ -870,7 +866,7 @@ impl<'a> Resolver<'a> {
         }
         for (ci, c) in self.file.components.iter().enumerate() {
             self.component = Some(c);
-            self.scope = match self.typed {
+            let scope = match self.typed {
                 true => self.types.component_scope(
                     if ci == 0 {
                         expanded_root.expect("component present")
@@ -881,6 +877,7 @@ impl<'a> Resolver<'a> {
                 ),
                 false => Scope::default(),
             };
+            self.scope = scope.for_probe();
             if self.typed && self.graph.editor {
                 self.member_types(c, ci == 0);
             }

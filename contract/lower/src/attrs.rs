@@ -632,7 +632,8 @@ impl Lowerer<'_> {
                     let (wire, _) = values::safe_area_ignore(&a.value)?;
                     self.typed_code(&wire, scope, locals)?.0
                 } else if syntax == StyleSyntax::IntrinsicHeight {
-                    let ty = contract_types::infer(&a.value, scope, &self.types.shapes)
+                    let ty = scope
+                        .probe(&a.value, &self.types.shapes)
                         .unwrap_or(Ty::Unknown);
                     self.check_style(a, rows, &ty, font, scope)?;
                     let wire_value = crate::containment::contain_intrinsic_height_wire(
@@ -647,8 +648,15 @@ impl Lowerer<'_> {
                         }
                         _ => values::style_binding(&a.value),
                     };
-                    let (code, ty) =
-                        self.typed_value(value, scope, locals, syntax == StyleSyntax::Motion)?;
+                    let motion = syntax == StyleSyntax::Motion;
+                    let value = match value {
+                        Expr::Ternary(_, yes, no, _) if motion => match (&**yes, &**no) {
+                            (Expr::Str(a, _), Expr::Str(b, _)) if a == b => yes.as_ref(),
+                            _ => value,
+                        },
+                        _ => value,
+                    };
+                    let (code, ty) = self.typed_value(value, scope, locals, motion)?;
                     self.check_style(a, rows, &ty, font, scope)?;
                     code
                 };

@@ -711,6 +711,7 @@ pub(super) fn prepare_bundle(bundle: &Path) -> Result<()> {
         || bundle.join("Frameworks").is_dir()
         || bundle.join("Watch").is_dir()
         || bundle.join("Assets.car").is_file()
+        || bundle.join("default.metallib").is_file()
     {
         fs::remove_dir_all(bundle)?;
     }
