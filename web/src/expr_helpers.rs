@@ -174,10 +174,31 @@ helpers! {
     ),
     Month => "if(style==='month')return month;if(style==='month-short')return month.slice(0,3);",
     FullDate => "if(style==='full')return ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][d.getUTCDay()]+', '+month+' '+d.getUTCDate()+', '+year;",
+    // `formats::table` prints this one.
+    Names => "",
     DateName => concat!(
         "function $dateName(v,o,s,l){const key=$date(v,o,'iso');if(!key)return '';",
         "const d=new Date(key);return $names[l][s][s[0]==='m'?d.getUTCMonth():d.getUTCDay()]}",
     ),
+    Fill => include_str!("local-fill.js"),
+    LocalDate => concat!(
+        "function $localDate(v,o,s,l){const key=$date(v,o,'iso'),all=$names[l],[form,...names]=all[s];",
+        "return key&&$fill(all,form,names,Date.parse(key))}",
+    ),
+    LocalRange => concat!(
+        "function $localRange(a,b,s,l){const from=$date(a,0,'iso'),to=$date(b,0,'iso');if(!from||!to)return '';",
+        "const same=n=>from.slice(0,n)===to.slice(0,n),all=$names[l],[form,...names]=all[s];",
+        "const pair=!same(10)&&all.ranges[s][same(7)?0:same(4)?1:2]||['',form];",
+        "return pair.map((form,i)=>$fill(all,form,names,Date.parse(i?to:from))).join('')}",
+    ),
+    LocalTime => concat!(
+        "const $wall=(t,o)=>{const w=Math.trunc(t)+o*6e4;",
+        "return Math.abs(o)<=1080&&w>=-621355968e5&&w<=253402300799999?Math.floor(w):NaN};",
+        "function $localTime(t,o,s,l){const w=$wall(t,o),all=$names[l],[form,...periods]=all.times[s];",
+        "return w===w?$fill(all,form,[],w,periods):''}",
+    ),
+    LocalDay => include_str!("local-day.js"),
+    LocalNumber => include_str!("local-number.js"),
     Day => include_str!("format-day.js"),
     SelectIds => include_str!("select-ids.js"),
 }
@@ -214,13 +235,26 @@ pub(crate) fn call_form(
 ) -> (Disposition, Option<Helper>) {
     use Helper::*;
     let is_text = |i: usize, text: &str| known(i).is_some_and(|v| v.as_str() == Some(text));
+    // A day key is the same in every language.
+    if f.localized()
+        && !is_text(f.arity() - 1, "")
+        && !(f == Stdlib::FormatDate && is_text(2, "iso"))
+    {
+        let style = known(2);
+        let style = style.as_ref().and_then(Value::as_str).unwrap_or_default();
+        let (form, helper) = match f {
+            Stdlib::FormatDate if crate::formats::standalone(style) => {
+                ("$dateName({0},{1},{2},{3})", DateName)
+            }
+            Stdlib::FormatDate => ("$localDate({0},{1},{2},{3})", LocalDate),
+            Stdlib::FormatDateRange => ("$localRange({0},{1},{2},{3})", LocalRange),
+            Stdlib::FormatTime => ("$localTime({0},{1},{2},{3})", LocalTime),
+            Stdlib::FormatDay => ("$localDay({0},{1},{2},{3},{4})", LocalDay),
+            _ => ("$localNumber({0},{1},{2},{3})", LocalNumber),
+        };
+        return (Disposition::Lowered(form), Some(helper));
+    }
     if f == Stdlib::FormatDate {
-        if !is_text(3, "") {
-            return (
-                Disposition::Lowered("$dateName({0},{1},{2},{3})"),
-                Some(DateName),
-            );
-        }
         if is_text(2, "month") || is_text(2, "month-short") {
             return (function(f), Some(Month));
         }
@@ -317,7 +351,12 @@ impl Helpers {
             Day => self.with(Date).with(Time),
             ZoneNames | TimestampAt => self.with(UtcOffsetAt),
             NamedTimestampAt => self.with(TimestampAt).with(ZoneNames),
-            Weekday | Month | FullDate | DateName | DateRange => self.with(Date),
+            Weekday | Month | FullDate | DateRange => self.with(Date),
+            DateName => self.with(Date).with(Names),
+            Fill | LocalNumber => self.with(Names),
+            LocalDate | LocalRange => self.with(Date).with(Fill),
+            LocalTime => self.with(Fill),
+            LocalDay => self.with(LocalTime),
             _ => self,
         }
     }
@@ -360,10 +399,7 @@ impl Helpers {
                     ));
                     definitions.push_str(helper.source());
                 }
-                DateName => {
-                    definitions.push_str(&crate::texts::date_names(plan));
-                    definitions.push_str(helper.source());
-                }
+                Names => definitions.push_str(&crate::formats::table(plan)),
                 Month | FullDate => {
                     use crate::events::Template;
                     definitions.before("if(style==='month-year')", helper.source())?;
