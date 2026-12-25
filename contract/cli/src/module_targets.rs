@@ -196,7 +196,12 @@ pub(crate) struct AppleOnly {
     message: &'static str,
 }
 
-pub(crate) const APPLE_ONLY: [AppleOnly; 3] = [
+pub(crate) const APPLE_ONLY: [AppleOnly; 4] = [
+    AppleOnly {
+        used: exact_core_plan::button_role,
+        site: |sites| sites.button_role,
+        message: "has no system toolbar buttons. Remove `-exact-button-role` and give the button a title",
+    },
     AppleOnly {
         used: exact_core_plan::default_focus,
         site: |sites| sites.default_focus,

@@ -72,7 +72,29 @@ component Search:
 - The web, iOS, Android, macOS and Linux send `focus` and `blur`, while Windows refuses both events. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches only a text field.
 - On the web, iOS, macOS and Android, a field with `opacity=0` still takes focus and typing, so it can receive the keyboard for something you draw yourself. On iOS and Android a tap passes through it, so call `focus("id")` from the element behind it.
 - The web, iOS, macOS and Linux accept [commands to select or replace text](contract-grammar.md#focus-and-selection). A field can report `selectionchange` on the web, iOS and macOS. The `select` event is web only.
-- Set `user-select="text"` on a standalone `text` to let readers select and copy words on iOS, macOS and the web. On macOS and the web you can also [open a menu on that paragraph](#a-menu-on-selectable-text).
+- Set `user-select="text"` on a standalone `text` to let readers select and copy words on iOS, macOS, Android and the web. [Android](platforms/android.md#known-limits) takes it on fewer texts. On macOS and the web you can also [open a menu on that paragraph](#a-menu-on-selectable-text).
+
+### Dismiss the keyboard with a drag
+
+Set `keyboardDismissMode` on a `list` or `scroll` to let a drag put the software keyboard away on iOS and Android.
+
+```contract
+component App:
+  state draft = ""
+  view:
+    column height="100%":
+      scroll keyboardDismissMode="interactive" flex=1 min-height=0:
+        text "Hello"
+      input bind=draft placeholder="Message" aria-label="Message"
+```
+
+- `"on-drag"` hides the keyboard when the drag starts.
+- `"interactive"` moves the keyboard with the finger once a downward drag reaches it. On Android 10 it hides the keyboard when the drag starts. In a dialog or sheet on Android 11 and later, the keyboard hides when the finger reaches it.
+- `"none"`, or no attribute, leaves the keyboard up during a drag.
+
+The web, macOS, Linux and Windows accept the attribute on a `list` or `scroll`, and it has no effect there.
+
+On iOS, a `textarea` can take the attribute itself. `exact check` refuses it on a `textarea` for every other host. For Android, omit it there and call `blur()` from a Done button.
 
 ## Keyboard
 
@@ -100,6 +122,15 @@ component Keys:
 - Windows does not send them, and `exact check windows` refuses all three. Use `submit` for Enter in a field.
 
 Write `aria-keyshortcuts="Mod+K"` for Command+K on macOS, iOS and iPadOS and Control+K elsewhere. Use spaces to offer alternatives, as in `"Mod+K /"`. The other modifiers are `Control`, `Alt`, `Shift` and `Meta`. Keep `Control` and `Meta` out of a chord that uses `Mod`.
+
+On macOS, Linux and Windows, a chord that types a character without Command or Control, such as `D` or `/`, does not press its button while a text field has the focus.
+
+On macOS, such a chord also does not press its button in these cases:
+
+- An `iframe` or a module's web view has the focus.
+- The button is in a closed popover or dialog and has no `-exact-menu`.
+
+On macOS, a chord with Command or Control, such as `Mod+D`, can still press a button in a closed popover.
 
 A browser ignores the chord until `app.json` has `"web_shortcuts": {}`. `exact check web` warns when it is missing. `formatShortcut(chord)` shows the same chord in a menu or tooltip, also while the shortcut is off.
 
@@ -199,7 +230,7 @@ The Sort menu works on the web, iOS, macOS, Android and Linux. On iOS, the Sort 
 
 On the web, press Enter or Down on Sort to open the menu at the first available item. Press Up to start at the last one. If you set `autofocus` on an item, it takes focus instead. If the items load later, the menu takes focus when an item becomes available.
 
-For an iOS page menu, put the menu and its only opener under the same parent. Give the menu a unique ID that is constant or contains fixed text. Set `popovertarget` on the opener and omit `popovertargetaction` and event handlers. The opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Give each item a `press` action and a text label. You can put one `symbol:` image before the label, as in `image "symbol:star"`, and a second `text` after it as a subtitle. iOS refuses a menu whose image has a size, a color or `alt`.
+For an iOS page menu, give the menu an ID that nothing else on the page has. The ID is constant or contains fixed text. Mount the menu once, wherever its openers are mounted: beside them, elsewhere on the page or around all pages. Set `popovertarget` on each button that opens it and omit `popovertargetaction` and event handlers. An opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Give each item a `press` action and a text label. You can put one `symbol:` image before the label, as in `image "symbol:star"`, and a second `text` after it as a subtitle. iOS refuses a menu whose image has a size, a color or `alt`.
 
 Divide items with `hr` or [titled sections](#title-and-group-an-ios-menu). An iOS page menu cannot open a submenu, so list those choices in a section of their own.
 
@@ -238,6 +269,33 @@ component App:
           column id=`menu-${id}` popover="auto" role="menu":
             button "Save" press=save(id) popovertarget=`menu-${id}` popovertargetaction="hide"
       text saved
+```
+
+The rows of a list and a button can also share one menu. Name it in `contextPopover` on each row and in `popovertarget` on the button. The row's `contextmenu` action runs before the menu opens, so it can note which row the choice is for. On iOS, a link or button in a navigation bar or bottom toolbar cannot open this shared menu.
+
+```contract
+routes nav:
+  home "/"
+  detail "/detail"
+component App:
+  state aimed = "all"
+  state last = ""
+  action aim(id: string):
+    aimed = id
+  action move(list: string):
+    last = `${aimed} to ${list}`
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          for id in ["A", "B"] key=id:
+            link href="/detail" contextmenu=aim(id) contextPopover="move":
+              text id
+          button "Move" popovertarget="move"
+          column id="move" popover="auto" role="menu":
+            button "Inbox" press=move("Inbox") popovertarget="move" popovertargetaction="hide"
+            button "Later" press=move("Later") popovertarget="move" popovertargetaction="hide"
+          text last
 ```
 
 - iOS also draws a native menu in a routed navigation bar (`header` `row role="group"` inside a `navigationKey`).

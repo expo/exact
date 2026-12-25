@@ -576,7 +576,6 @@ fn macos_locates_unpresented_roles_and_field_types_before_packaging() {
     let keys = [
         ("host.macos.unpresented-role.marquee", &[6, 8, 14][..]),
         ("host.macos.unpresented-field.color", &[7][..]),
-        ("host.macos.unpresented-control.file", &[10, 14][..]),
         ("host.macos.unpresented-control.radio", &[11][..]),
         ("host.macos.time-precision", &[12][..]),
         ("host.macos.time-step", &[12][..]),
@@ -608,9 +607,9 @@ fn macos_locates_unpresented_roles_and_field_types_before_packaging() {
         }
         assert!(!scratch.0.join(".exact/build/macos").exists());
     }
+    assert!(finding(&check, "host.macos.unpresented-control.file").is_none());
     let shown = source
         .replace("marquee", "group")
-        .replace("type=\"file\"", "type=\"checkbox\"")
         .replace("type=\"radio\"", "type=\"date\"")
         .replace(" min=\"2027\" step=\"90\"", "")
         .replace(" step=\"7\"", "");

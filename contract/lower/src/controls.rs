@@ -1449,7 +1449,9 @@ pub(crate) fn check_zero_size(
     if matches!(tag, "button" | "link")
         && children.is_empty()
         && !crate::scroll_bounds::insets_bound(attrs, true)
-        && !attrs.iter().any(|a| SIZES.contains(&a.name.as_str()))
+        && !attrs
+            .iter()
+            .any(|a| SIZES.contains(&a.name.as_str()) || a.name == crate::menus::BUTTON_ROLE)
     {
         return err(
             "lower-zero-size",
