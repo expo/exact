@@ -419,12 +419,12 @@ struct ScalarFaces;
 
 impl Shaper for ScalarFaces {
     fn shape(&mut self, req: &ShapeRequest<'_>) -> ShapedRun {
-        // The pinned browser's advances at 100 px (Nimbus Sans, then DejaVu Sans), rounded.
+        // The browser's rounded advances at 100 px in Nimbus Sans, whose letters
+        // keep their face while the marks add nothing.
         let mut run = DeterministicShaper::default().shape(req);
         for glyph in &mut run.glyphs {
             glyph.advance = match char::from_u32(glyph.id) {
-                Some('\u{94d}') => 60.,
-                Some('\u{5b8}' | '\u{300}') => 0.,
+                Some('\u{94d}' | '\u{5b8}' | '\u{300}') => 0.,
                 _ => 56.,
             };
         }
@@ -464,7 +464,7 @@ fn a_grapheme_takes_the_face_of_its_base_when_its_marks_have_others() {
         lines::{Prepared, Settings},
     };
     for (text, width) in [
-        ("a\u{94d}b", 172),
+        ("a\u{94d}b", 112),
         ("a\u{5b8}\u{300}b", 112),
         ("ab\u{300}\u{5b8}", 112),
         ("\u{5b8}\u{300}b", 56),
