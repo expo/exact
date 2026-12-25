@@ -601,6 +601,7 @@ grow = [
   [40, "Web split panes preserve scroll positions under sheets and across tabs, release resized offsets when columns no longer fit, refresh hidden lists on reveal and keep folded controls out of the tab order."],
   [2, "The small script of a page draws again when the fragment of the address changes, if the page shows it."],
   [112, "Allow a fixed web viewport fit for a shared root. A root can change its viewport fit at runtime on native hosts."],
+  [14, "Labels apply word spacing across no-break spaces, and web Markdown keeps headings, lists and quotes accessible around empty lines and blocks without text."],
 ]
 
 [[piece]]
@@ -4000,6 +4001,7 @@ grow = [
   [52, "Lay out only the changed items of a long column of given height after an edit, answer an automatic size where a flex item's box is read, and keep the former answer of a held box without a copy (LLP 1186.006)."],
   [26, "Tables size captions against the used columns, padding, borders and spacing so percentage margins stay aligned when the table changes width."],
   [497, "Boxes as wide as their content, tables in rows, and the equal columns of web frameworks are laid out in one pass and measure fewer texts."],
+  [18, "Labels apply word spacing across no-break spaces, and web Markdown keeps headings, lists and quotes accessible around empty lines and blocks without text."],
 ]
 
 [[piece]]
