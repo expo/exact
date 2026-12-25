@@ -44,6 +44,7 @@ final class SessionView: SessionViewBase {
   var testIds: [UInt32: String] = [:]
   var identifierCursor: OpaquePointer?
   var keyViewLoopDirty = true
+  var nativeKeyViews = MacNativeKeyViews()
   weak var firstContentStop: NSView?
   weak var lastContentStop: NSView?
   var fieldFocus: (node: UInt32, generation: UInt32, ending: Bool)?
@@ -62,6 +63,7 @@ final class SessionView: SessionViewBase {
   var workspaceStorage, boxShadowHostStorage: AnyObject?
   var glassBackdrops = MacGlassBackdrops()
   var fieldMaterials = MacFieldMaterials()
+  let fileDrops = MacFileDrops()
   let routeRoots = AppRouteRoots()
   var routeOwners = AppRouteOwners()
   let routeDividers = AppRouteDividers()
@@ -179,6 +181,7 @@ final class SessionView: SessionViewBase {
 
   func teardownForTermination() {
     retired = true
+    fileDrops.close()
     closeMacWakelock(self)
     closeSounds(self)
     retirePointerAndSheets()
