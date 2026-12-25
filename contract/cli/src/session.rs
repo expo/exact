@@ -266,8 +266,15 @@ impl CompileSession {
                     error.file.as_deref().into_iter().chain(related)
                 });
                 for path in paths {
-                    if let Some(text) = sources.remove(path) {
-                        files.insert(path.to_string_lossy().into_owned(), text.to_string());
+                    let name = path.to_string_lossy();
+                    // Only the graph's own sources are kept. Read a TypeScript module here.
+                    let text = match sources.remove(path) {
+                        Some(text) => Some(text.to_string()),
+                        None if files.contains_key(name.as_ref()) => None,
+                        None => diagnostic_source(cx.policy.as_mut(), path, None),
+                    };
+                    if let Some(text) = text {
+                        files.insert(name.into_owned(), text);
                     }
                 }
             }

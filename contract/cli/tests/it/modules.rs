@@ -613,6 +613,38 @@ export async function probe() {{
     }
 }
 
+/// The file of an error and the text for its range, before and after a host is chosen.
+#[test]
+fn an_error_in_a_typescript_module_keeps_its_file_and_text() {
+    let app = crate::diagnostics::App::new("module-error-file");
+    let source = "component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n";
+    let path = app.write("app.contract", source);
+    let keys = |name: &str| {
+        let text = format!("\n\n\nimport {{ read }} from \"exact:secrets\";\nexport const probe = () => read(\"{name}\");");
+        let file = app.write("keys.ts", &text).canonicalize().unwrap();
+        (file, text)
+    };
+    app.write(
+        "app.ts",
+        "export const grants = 'secret.keep totp.entries';\nexport { probe } from './keys';",
+    );
+    let (file, text) = keys("totp.entry");
+    let report = contract::check_path_source(&path, source);
+    let e = &report.diagnostics[0].error;
+    let shown = e.file.as_deref().unwrap();
+    assert_eq!(shown.canonicalize().unwrap(), file, "{e:?}");
+    assert_eq!((e.id.as_ref(), e.span.line), ("secret-name-missing", 5));
+    assert_eq!(report.files[shown.to_str().unwrap()], text);
+
+    let (file, text) = keys("totp.entries");
+    let mut files = Default::default();
+    let mut session = contract::CompileSession::default();
+    let refused = session.check_target(&path, Some("ios"), &mut files);
+    let e = &refused.err().unwrap()[0];
+    assert_eq!((e.file.as_deref(), e.span.line), (Some(&*file), 4), "{e:?}");
+    assert_eq!(files[file.to_str().unwrap()], text);
+}
+
 #[test]
 fn secrets_are_refused_at_the_import_on_each_shipping_host() {
     let app = crate::diagnostics::App::new("secret-target");
