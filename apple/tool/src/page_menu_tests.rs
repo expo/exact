@@ -228,6 +228,13 @@ fn rows_and_a_button_share_a_menu_that_is_mounted_with_them() {
             false,
         ),
         (
+            "a button in a title bar without routes",
+            KEYED
+                .replace(" navigationKey=\"aside\"", "")
+                .replace("        row:\n", "        header:\n          h1 \"Title\"\n"),
+            false,
+        ),
+        (
             "a menu that is an entry itself",
             around.replace(menu, "column navigationKey=\"own\" id=\"rows\""),
             false,
