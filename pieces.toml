@@ -2034,6 +2034,7 @@ grow = [
   [185, "A paste is cut before it enters an iOS field, so Undo no longer ends the app."],
   [16, "A person can grab a Markdown block by its handle on macOS and drag it to another place, as on the web."],
   [42, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
+  [7, "Read image data URLs that arrive at runtime in native releases. A release of an iOS, Android or Mac app links the reader of raster data URLs only when its plan needs it."],
 ]
 
 [[piece]]
@@ -3129,6 +3130,7 @@ grow = [
   [1, "Link the shadow checks only in products that select styles. apps/hello, whose size we promise, carried the search through component calls that decides whether a text shadow may stand on its text."],
   [2, "Keep the Linux host at its size beside fitted text. The cell for the size of a fitted text made every Linux host built with all features eight bytes larger than its limit allows."],
   [69, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
+  [4, "Read image data URLs that arrive at runtime in native releases. A release of an iOS, Android or Mac app links the reader of raster data URLs only when its plan needs it."],
 ]
 
 [[piece]]
