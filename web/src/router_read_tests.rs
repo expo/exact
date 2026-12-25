@@ -392,6 +392,25 @@ fn a_direct_sibling_keeps_a_scalar_written_elsewhere_in_markup() {
 }
 
 #[test]
+fn a_route_repeats_a_scalar_written_elsewhere_without_a_script() {
+    let source = MIXED.replace(
+        "        text \"About\"",
+        "        for i in [1, 2] key=i:\n          text count.toString()",
+    );
+    assert_ne!(source, MIXED);
+    let (_temp, mut request) = fixture(&source);
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["about/index.html"]).unwrap();
+    assert_eq!(html.matches(">0<").count(), 2, "{html}");
+    assert!(component_dom::extract_scripts(html).is_empty());
+    assert_eq!(
+        script(&source, "/counter/", false),
+        script(MIXED, "/counter/", false)
+    );
+}
+
+#[test]
 fn a_sibling_can_need_turns_for_its_label() {
     for (app, before, after) in [
         (

@@ -118,7 +118,7 @@ pub(crate) fn reaches(plan: &Plan, source: Code) -> bool {
             }
             Expr::Choose(_, yes, no) => named(yes, read) | named(no, read),
             Expr::Parameter(value, _) | Expr::Temporary(_, value) => named(value, read),
-            Expr::Op(_, parts) | Expr::CheckedConcat(parts) => {
+            Expr::Op(_, parts) | Expr::Function(_, parts) | Expr::CheckedConcat(parts) => {
                 parts.first().is_some_and(|start| named(start, read))
             }
             _ => false,
@@ -127,7 +127,7 @@ pub(crate) fn reaches(plan: &Plan, source: Code) -> bool {
     if !crate::active::depends(plan, source) {
         return false;
     }
-    let lowered = |code, args: &[Expr]| crate::lowering::parameters(plan, code, args).ok();
+    let lowered = |code, args: &[Expr]| crate::lowering::live(plan, code, Some(args)).ok();
     let value = |code| Some(lowered(code, &[])?.value);
     let mut read = Vec::new();
     let mut found = value(source).is_some_and(|value| named(&value, &mut read));

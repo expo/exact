@@ -728,7 +728,7 @@ pub(crate) fn plan_element_in(
                 });
                 if !art && choices.is_err() && super::props::artwork::reaches(plan, b.expr) {
                     return Err(
-                        "Write the symbols of a changing image in its source, like `on ? \"symbol:add\" : \"symbol:more\"`. A name that a state holds cannot select one"
+                        "Write the symbols of a changing image in its source, like `on ? \"symbol:add\" : \"symbol:more\"`. A name that a state holds or a call computes cannot select one"
                             .into(),
                     );
                 }

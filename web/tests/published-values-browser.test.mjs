@@ -847,6 +847,8 @@ list virtualized=true height=360 estimated-item-height=36 testId="list":
       image "symbol:add" alt="" testId="icon"`.replaceAll('\n', `\n${' '.repeat(indent)}`);
 // Row 105 appears in an element that showed another row.
 const scrolled = async page => {
+  // A route shows its heading before its list has rows.
+  await page.getByTestId('number').first().waitFor();
   await page.getByTestId('list').evaluate(node => { node.scrollTop = 3600; });
   await page.getByTestId('number').filter({hasText: /^105$/}).waitFor();
   const empty = nodes => nodes.filter(node => !node.childElementCount).length;

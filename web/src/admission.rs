@@ -594,13 +594,15 @@ pub(crate) fn account_refusal(name: &str, range: Option<exact_diag::Range>) -> D
     diagnostic
 }
 
-/// Whether a loop repeats a site that answers events or changes with the state.
+/// Whether a loop repeats a site that answers events or changes with the state. On a route with its
+/// own local actions, only what those write changes.
 pub(crate) fn repeats_active(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     let active = || {
         !node.handlers.is_empty()
             || crate::plan::bindings(plan, node).any(|b| {
                 !crate::projection::props::fixed_markup(plan, node, &b)
                     && crate::active::reads_changing_state(plan, b.expr)
+                    && (!plan.facts.local_actions || crate::active::depends_on_route(plan, b.expr))
             })
     };
     plan.repeated(node.arm) && active() && !crate::bindings::dead_length_site(plan, node)
