@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once, rejectionMessage } from './differential.mjs';
 
+const backReload = readFileSync(new URL('../../src/back-reload.js', import.meta.url), 'utf8');
 const names = (first, count, start = 0) => JSON.stringify(Array.from({ length: count }, (_, i) => `${first}${start + i}`));
 // A request route splits the release scripts. Navigation hands the lists to the shared script.
 const routes = `routes nav:
@@ -87,7 +88,7 @@ const paged = once(list(names('r', 40)), 'height=200', 'max-height="none"');
 const plain = counted(once(
   list('(top(nav).name == "item" ? ["new", "r3", "r2"] : ["r0", "r1", "r2", "r3"])', editor),
   'list virtualized=true height=200', 'list'));
-// From 48 views on, the compiler can choose a row writer that has no `adopt`.
+// Apps of 48 views or more can get a row writer without `adopt`. The next script must have it.
 const large = plain + Array.from({ length: 48 }, (_, i) => `      text "Line ${i}"\n`).join('');
 const called = counted(once(list('[]'), /      list [^]*?(?=      if )/, `      for name in (top(nav).name == "item" ? ["new"] : []) key=name:
         text name testId="long-row"
@@ -280,16 +281,14 @@ export function registerSplitLists({ cli, root, frames, browser }) {
       expect(await report()).toBe('2/1/0/1');
     })), 60000);
 
-  test('a split site leaves a complete fixed list script-free', async () => {
-    // Every page that another can open in place reloads itself when Back needs it to.
-    const reload = `<script>${readFileSync(join(root, 'web/src/back-reload.js'), 'utf8')}</script>`;
+  test('a split site leaves a complete fixed list with only the listener for Back after a reload', async () => {
     for (const count of [0, 6]) {
       const short = list(`range(${count})`, 'text `r${name}` height=40 testId="long-row"');
       await publish(short, 'release', async read => {
         const html = read('index.html');
         expect(html.match(/data-testid="long-row"/g) ?? []).toHaveLength(count);
         expect(html.match(/role="listitem"/g) ?? []).toHaveLength(count);
-        expect(once(html, reload, '')).not.toContain('<script');
+        expect(html.match(/<script[^]*?<\/script>/g)).toEqual([`<script>${backReload}</script>`]);
         await visit(read, '/', async ({ page }) => expect(await page.getByRole('listitem').count()).toBe(count));
       });
     }

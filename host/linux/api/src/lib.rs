@@ -35,7 +35,7 @@ mod world;
 pub use world::{Descriptor, World};
 pub mod origin;
 pub use artwork::illustration;
-use exact_plan::{BindingKind, Plan};
+use exact_plan::{BindingKind, EventKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
 pub use heif::{heif, heif_size, scaled, PACKAGED_EDGE};
 pub use images::{
@@ -201,7 +201,9 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     }
 }
 
-pub use presenter::{field_groups, unsupported, DataWindow, MotionWindow, VIDEO_REFUSAL};
+pub use presenter::{
+    context_menus, field_groups, unsupported, DataWindow, MotionWindow, VIDEO_REFUSAL,
+};
 use presenter::{package_protocol, viewport_only};
 mod presenter;
 
@@ -227,7 +229,13 @@ fn describe_inner(
     payload: Option<Payload>,
 ) -> Result<App, String> {
     if exact_core_link::reader::selected(plan) && !metadata::has_page(payload.as_ref()) {
-        exact_core_link::reader::documents(plan, root, payload.is_some(), "Linux", false)?;
+        exact_core_link::reader::documents(
+            plan,
+            root,
+            payload.is_some(),
+            "Linux",
+            &[EventKind::Load],
+        )?;
         return Err(
             "The Linux local HTML reader is unqualified. Use native content for this build.".into(),
         );
@@ -522,6 +530,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     } else {
         collection
     };
+    if context_menus(p) && (collection || !presenter.context_menus()) {
+        return Err("This Linux window has no context menus. Remove contextmenu and contextPopover and put the actions on buttons.".into());
+    }
     if collection_commands || other_commands || app.workspace.is_some() {
         match presenter.base() {
             Provider::Commands => {}
@@ -1060,6 +1071,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Popover
                         | Popovertarget
                         | Popovertargetaction
+                        | ContextPopover
                         | AccessibilityHasPopup
                         | AccessibilityDescribedBy
                         | Interestfor
