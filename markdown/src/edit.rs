@@ -272,7 +272,14 @@ fn part_tildes(
 }
 
 /// Removes markers, and the backslashes that parted literal tildes from them if the text stays.
-fn unwrap_inline(source: &str, blocks: &[block::Block], kind: u8, reps: Vec<(B, String)>) -> Draft {
+fn unwrap_inline(
+    source: &str,
+    blocks: &[block::Block],
+    kind: u8,
+    mut reps: Vec<(B, String)>,
+) -> Draft {
+    // The formats in a link's label can come before the ones outside it.
+    reps.sort_unstable_by_key(|(r, _)| (r.start, r.end));
     let plain = Draft {
         reps,
         selection: None,

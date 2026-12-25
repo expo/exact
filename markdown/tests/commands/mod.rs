@@ -112,6 +112,9 @@ fn a_literal_tilde_beside_a_strike_stays_apart_from_its_marker() {
             "{before:?} back"
         );
     }
+    // The strike in a link's label comes first among the formats.
+    let linked = "|~~a~~[~~b~~](u)~~\\~c~~|";
+    assert_eq!(run(linked, Command::Strike), "|a[b](u)~c|");
     // An escaped tilde and one in code need no other backslash.
     for (before, after) in [
         ("|\\~a|", "~~|\\~a|~~"),
