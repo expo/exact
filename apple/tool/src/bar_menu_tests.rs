@@ -360,21 +360,23 @@ fn bar_menu_checks_retained_spacers_and_slot_fills() {
     );
     let header = |spacer: &str| untitled.replace(r#"h2 "Page""#, spacer);
     let menu = header("view");
+    let check = |source: &str, count, legal| {
+        let plan = compile(source);
+        assert_eq!(plan.component_uses.len(), count);
+        for (reversed, wire) in call_orders(plan) {
+            let stamped = exact_apple_stamp::popovers::inspect(&wire, |_, _| false);
+            let admitted = admit_ios_plan(&wire, dir.path(), false);
+            assert_eq!(
+                (stamped.refused.is_empty(), admitted.is_ok()),
+                (legal, legal),
+                "{source}, reversed {reversed}: {admitted:?}"
+            );
+        }
+    };
     let check_mounts = |fixture: &str, count, in_bar| {
         // A button that has no place in the bar opens the menu from the page.
-        for (source, legal) in [(fixture.to_owned(), true), (with_submenu(fixture), in_bar)] {
-            let plan = compile(&source);
-            assert_eq!(plan.component_uses.len(), count);
-            for (reversed, wire) in call_orders(plan) {
-                let stamped = exact_apple_stamp::popovers::inspect(&wire, |_, _| false);
-                let admitted = admit_ios_plan(&wire, dir.path(), false);
-                assert_eq!(
-                    (stamped.refused.is_empty(), admitted.is_ok()),
-                    (legal, legal),
-                    "{source}, reversed {reversed}: {admitted:?}"
-                );
-            }
-        }
+        check(fixture, count, true);
+        check(&with_submenu(fixture), count, in_bar);
     };
     let (root, route) = menu.split_once("key=e.id:\n").unwrap();
     for (visibility, legal) in [(" visibility=\"hidden\"", true), ("", false)] {
@@ -531,7 +533,9 @@ fn bar_menu_checks_retained_spacers_and_slot_fills() {
         );
         let row = shared.replace(r#"row role="group""#, &format!("row href={href}"));
         check_mounts(&link, 2, item);
-        check_mounts(&row, 2, group);
+        // The bar shows the link and not the button in it.
+        check(&row, 2, group);
+        check(&with_submenu(&row), 2, group);
     }
     let target = r#"(checked ? "/" : "")"#;
     let titled = shared.replace("header:", "header:\n            h2 \"Page\"");
@@ -539,7 +543,7 @@ fn bar_menu_checks_retained_spacers_and_slot_fills() {
     let sibling = titled.replace("column id=", &format!("  {note}\n          column id="));
     check_mounts(&sibling, 2, true);
     let group = format!("row href={target}");
-    check_mounts(&titled.replace(r#"row role="group""#, &group), 2, false);
+    check(&titled.replace(r#"row role="group""#, &group), 2, false);
     let heading = shared.replace(
         r#"row role="group":"#,
         &format!("{group}:\n              h2 \"Page\""),

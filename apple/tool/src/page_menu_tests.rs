@@ -219,6 +219,54 @@ fn rows_and_a_button_share_a_menu_that_is_mounted_with_them() {
             KEYED.to_owned(),
             false,
         ),
+        (
+            "a button inside a link in a title bar",
+            SHARED.replace(
+                list,
+                &format!("header:\n            h1 \"Title\"\n            row href=\"/detail\":\n              button \"Also\" popovertarget=\"rows\"\n          {list}"),
+            ),
+            false,
+        ),
+        (
+            "a button inside a status in a title bar",
+            SHARED.replace(
+                list,
+                &format!("header:\n            h1 \"Title\"\n            row role=\"status\":\n              button \"Also\" popovertarget=\"rows\"\n          {list}"),
+            ),
+            false,
+        ),
+        (
+            "a button in a title bar",
+            SHARED.replace(
+                list,
+                &format!("header:\n            h1 \"Title\"\n            button \"Also\" popovertarget=\"rows\"\n          {list}"),
+            ),
+            true,
+        ),
+        (
+            "a menu that is an entry itself",
+            around.replace(menu, "column navigationKey=\"own\" id=\"rows\""),
+            false,
+        ),
+        (
+            "a component in two entries has the name",
+            KEYED
+                .replace(" navigationKey=\"aside\"", "")
+                .replace("        row:\n", "        Named()\n        row:\n")
+                .replace("    main:\n", "    main:\n      column navigationKey=\"other\":\n        Named()\n")
+                .replace("        text last\n      column:\n", "        text last\n")
+                + "component Named:\n  view:\n    column:\n      text \"Name\" id=\"rows\"\n",
+            false,
+        ),
+        (
+            "a component in this entry and a later one has the name",
+            KEYED
+                .replace(" navigationKey=\"aside\"", "")
+                .replace("        row:\n", "        Named()\n        row:\n")
+                .replace("        text last\n      column:\n", "        text last\n")
+                + "      column navigationKey=\"other\":\n        Named()\ncomponent Named:\n  view:\n    column:\n      text \"Name\" id=\"rows\"\n",
+            false,
+        ),
         ("a link in a title bar", in_header("header"), false),
         ("a link in a plain row of the page", in_header("row"), true),
         (

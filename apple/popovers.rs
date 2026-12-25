@@ -725,7 +725,7 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
     // The engine looks for the name in the entry first, so it has to be certain there.
     let shared_openers = |root| -> Option<Vec<NodesId>> {
         let above = mounts.ancestors(&plan.node(root));
-        return_if!(children(root).chain(above).any(menu) => None);
+        return_if!(children(root).chain(above).any(menu) || has(root, NavigationKey) => None);
         // The engine looks up entries by their key, also in an app without routes.
         let entry = entry_of(root);
         single_mount_scope(plan, &comp_regions, root, entry)?;
@@ -734,9 +734,11 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
         let scope = node_scope(plan, root)?;
         // Two entries, neither inside the other, keep their menus apart.
         let elsewhere = |other| {
-            let_or_return!((Some(a), Some(b)) = (entry, entry_of(other)) => false);
-            let around = |a, b| a == b || mounts.ancestors(&plan.node(a)).contains(&b);
-            !around(a, b) && !around(b, a)
+            let_or_return!(Some(entry) = entry => false);
+            let around = mounts.ancestors(&plan.node(entry));
+            let apart = |at| has(at, NavigationKey) && at != entry && !around.contains(&at);
+            !mounts.ancestors(&plan.node(other)).contains(&entry)
+                && !mounts.can_mount_through(other, |at| !apart(at))
         };
         return_if!(ids().any(|other| {
             other != root
@@ -762,14 +764,24 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
         };
         let openers = ids()
             .filter(|&id| {
-                // A link in a bar is an item that a long press does not open.
+                // A link in a bar is one item. A long press opens nothing there, and the bar does
+                // not show a button inside an item.
                 let link = || contextual(id) && !in_bar(id) && names(id, ContextPopover);
+                let item = |id| {
+                    has(id, Href)
+                        || handles(&plan.node(id), EventKind::Press)
+                        || word(id, AccessibilityRole)
+                            .is_some_and(|role| matches!(role.as_str(), "status" | "tablist"))
+                };
                 let button = || {
                     names(id, Popovertarget)
                         && opens(id)
                         && word(id, AccessibilityRole).as_deref() == Some("button")
                         && !is_back(id)
-                        && !mounts.ancestors(&plan.node(id)).into_iter().any(menu)
+                        && !mounts
+                            .ancestors(&plan.node(id))
+                            .into_iter()
+                            .any(|at| menu(at) || item(at) && in_bar(id))
                 };
                 (link() || button()) && mounted_with(id)
             })
