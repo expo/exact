@@ -1888,6 +1888,7 @@ grow = [
   [10, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
   [18, "An iOS app opens on the background colour and in the appearance that its app.json names."],
   [7, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
+  [80, "UIKit icons and text over artwork cast shadows that follow their painted content, appearance and motion while retaining their tap targets."],
 ]
 
 [[piece]]
@@ -2906,6 +2907,7 @@ grow = [
   [8, "Skip prop lookups in plans without component definitions. An unsettled derive can stand for a prop only if the plan defines a component."],
   [23, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
   [34, "A list whose window shrinks back shows the rows of its old reading position at once instead of a blank area."],
+  [252, "UIKit icons and text over artwork cast shadows that follow their painted content, appearance and motion while retaining their tap targets."],
 ]
 
 [[piece]]
