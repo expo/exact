@@ -24,6 +24,7 @@ pub(crate) struct OriginArchive {
     pub field_defaults: bool,
     pub live_reads: bool,
     pub rereads: bool,
+    pub timeouts: bool,
     pub localized: bool,
     pub system_spacing: bool,
 }
@@ -39,6 +40,7 @@ impl OriginArchive {
             field_defaults: !opened.plan().declared_defaults().is_empty(),
             live_reads: opened.plan().has_live_sources(),
             rereads: opened.plan().has_http_context(),
+            timeouts: opened.plan().has_timeouts(),
             collection: OriginCollection::for_plan(&opened).check(opened)?,
             paged_code,
         })

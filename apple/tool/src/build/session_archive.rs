@@ -13,6 +13,7 @@ pub(super) struct SessionArchive {
     pub live_reads: bool,
     pub system_spacing: bool,
     pub rereads: bool,
+    pub timeouts: bool,
     pub gestures: bool,
     pub ibex_carrier: bool,
     pub app_http: bool,
@@ -65,6 +66,7 @@ impl SessionArchive {
             live_reads: plan.has_live_sources(),
             system_spacing: exact_core_plan::needs_system_spacing(plan),
             rereads: plan.has_http_context(),
+            timeouts: plan.has_timeouts(),
             gestures: swift_hooks::needs_gesture_bridge(plan),
             ibex_carrier,
             app_http: false,
@@ -112,13 +114,14 @@ impl SessionArchive {
             features.push("share-handler".into());
         }
 
-        let mut flags = super::session_readers(
+        let mut flags = super::session_readers([
             self.field_defaults,
             self.functions,
             self.live_reads,
             self.system_spacing || self.development,
             self.rereads,
-        );
+            self.timeouts,
+        ]);
         if self.functions {
             dir.push_str("-functions");
         }
@@ -136,6 +139,9 @@ impl SessionArchive {
         }
         if self.system_spacing {
             dir.push_str("-spacing");
+        }
+        if self.timeouts {
+            dir.push_str("-timeouts");
         }
         catalogue_flags(&mut flags, catalogue, false);
         let shortcuts = self.shortcuts && !flags.contains(&"exact_native");

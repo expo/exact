@@ -209,7 +209,7 @@ pub struct CoreLayoutDriver {
     dirty_buttons: BTreeSet<SlotId>,
     /// An unmount some of whose box's children are still to be made roots.
     unmounting: Option<unmount::Unmounting>,
-    columns: Option<templates::Columns>,
+    tracks: Option<templates::Tracks>,
     typography: Option<leaf::Typography>,
     late_shaper: Option<inline::LateShaperSlot>,
     inline: Option<Box<inline::InlineState>>,
@@ -512,7 +512,7 @@ impl CoreLayoutDriver {
             native_button_sizing: false,
             dirty_buttons: BTreeSet::new(),
             unmounting: None,
-            columns: None,
+            tracks: None,
             typography: None,
             late_shaper: None,
             inline: None,
