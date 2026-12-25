@@ -328,6 +328,7 @@ fn macos_checker<'a>(
             .as_ref()
             .map_err(|e| vec![keyed("host.macos.manifest", e.clone())])?;
         config.workspace_columns(plan).map_err(|r| vec![r])?;
+        config.admit_document(plan).map_err(|r| vec![r])?;
 
         let (mut refusals, has_motion_refusal) = preflight
             .get_or_init(|| {

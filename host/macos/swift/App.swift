@@ -147,6 +147,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     let app = NSApplication.shared
     let delegate = ExactMacAppDelegate()
     app.delegate = delegate
+    installMacDocuments()
     app.setActivationPolicy(ExactWindow.headless || macAccessory ? .accessory : .regular)
     withExtendedLifetime(delegate) {
       if ExactWindow.headless {

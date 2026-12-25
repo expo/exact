@@ -95,7 +95,7 @@ component App:
           row:
             button "Toggle" testId="toggle" press=toggle
           footer:
-            text (long ? "Dictation or an emoji will replace your selection." : "Footer")
+            text (long ? "@LONG" : "Footer")
         section:
           header font-size=22 font-weight=500 line-height="30px" letter-spacing=1:
             text "Authored header"
@@ -134,9 +134,11 @@ component App:
             text "Cell"
 "#;
 
+const LONG: &str = "Dictation or an emoji will replace your selection.";
+
 #[test]
 fn texts_are_drawn_with_the_styles_they_are_measured_with() {
-    let plan = compile(TEXTS);
+    let plan = compile(&TEXTS.replace("@LONG", LONG));
     for metric in exact_schema::METRICS {
         let of_text = metric.name.ends_with("-font") || metric.name.ends_with("-weight");
         if metric.name.starts_with("grouped-") && of_text {
@@ -182,21 +184,25 @@ fn texts_are_drawn_with_the_styles_they_are_measured_with() {
         assert_eq!(size("Own size"), 11.);
 
         // A row's title has the size a host draws by itself: an ordinary list sends none.
-        let own = |text: &str| {
+        let shows = |scene: &Snapshot, text: &str| {
             let mut rows = scene.rows::<Text>().iter();
-            let (node, _) = rows.find(|(_, (_, shown))| shown == text).unwrap();
-            scene.row::<Font>(*node as u32).is_none()
+            rows.find(|(_, (_, shown))| shown == text)
+                .map(|(node, _)| *node as u32)
         };
         for text in ["Title", "Value", "Lead", "Stack lead", "Chosen", "Plain"] {
-            assert!(own(text), "{column:?}: {text}");
+            let node = shows(&scene, text).unwrap();
+            assert!(scene.row::<Font>(node).is_none(), "{column:?}: {text}");
         }
 
         press_toggle(&mut engine);
         sync_snapshot(&mut engine, &mut scene);
+        assert!(shows(&scene, LONG).is_some(), "{column:?}");
         compare(&scene, body, "with a longer footer");
         for larger in [33., body] {
             assert_eq!(engine.resize(at(larger)), Verdict::Accepted);
             sync_snapshot(&mut engine, &mut scene);
+            assert_eq!(size("Title"), larger, "{column:?}");
+            assert_eq!(size(LONG) == footer, larger == body, "{column:?}");
             compare(&scene, larger, &format!("at a body of {larger}"));
         }
     }
