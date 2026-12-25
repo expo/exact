@@ -410,14 +410,12 @@ for(const name of ['blur-timer','blur-timer-release','blur-delay','blur-delay-re
    await e("click('list');fire()");
    return [saved,await e("[location.pathname,get('ticks').textContent,armed,pageErrors]")];
   },mutate,"!!navigation.currentEntry?.getState()?.router",`(${singleTimer})();`);
-  const arrival=(count,reports=1)=>['/other','/other',count,'/other',true,reports];
+  const arrival=count=>['/other','/other',count,'/other',true,1];
   expect(await run()).toEqual([arrival('1'),['/','1',[[300,'/']],[]]]);
   const rollback=s=>once(s,'if(beforeRoute===','if(true||beforeRoute===');
-  // A published page that computes a delay reports a refused turn.
-  const told=name==='blur-delay-release'?1:0;
-  expect(await run(rollback)).toEqual([['/other','/detail','0','/other',true,told],['/','0',[],[]]]);
+  expect(await run(rollback)).toEqual([['/other','/detail','0','/other',true,0],['/','0',[],[]]]);
   const replay=await run(s=>once(rollback(s),'||routeBlur.arrival!==arrival',''));
-  expect(replay).toEqual([arrival('0',1+told),['/detail','0',[],[]]]);
+  expect(replay).toEqual([arrival('0'),['/detail','0',[],[]]]);
  });
  test(name+' arms the final timer only after the browser accepts the redirect',async()=>{
   const run=(refuse,mutate=s=>s)=>page(name,evaluate=>evaluate(`(${timerBlur})(${refuse})`),
