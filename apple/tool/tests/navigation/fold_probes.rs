@@ -5,12 +5,7 @@ fn scroll_methods() -> String {
     let source = include_str!("../../../swift/Applier.swift");
     let start = source.find("  #if SCROLL || NOTES").unwrap();
     let end = source.rfind("#if SCROLL && VIEWPORT").unwrap();
-    let list = source.rfind("func syncListSelection(").unwrap();
-    format!(
-        "extension SessionView {{\n{}\n{}",
-        &source[start..end],
-        &source[list..]
-    )
+    format!("extension SessionView {{\n{}\n", &source[start..end])
 }
 
 /// Compile the production `ApplierApply.swift` + `FoldHost.swift` mount/reversal probe and its

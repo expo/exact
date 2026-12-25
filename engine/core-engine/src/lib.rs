@@ -247,8 +247,7 @@ pub struct CoreEngine<
     /// The compiler publication. After a design edit, string IDs held by the
     /// running session must be resolved in that session's own plan.
     plan: exact_core_plan::PlanRef,
-    links: Links,
-    /// The plan as construction admitted it under `links`, which open boots.
+    /// The plan as construction admitted it, with the links of the product. Open boots it.
     admitted: Admitted<DATA, SELECT>,
     session: Option<Session<DATA, SELECT>>,
     /// This window's handle on the store its app shares.
@@ -495,7 +494,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         Ok(Self {
             plan: shared.clone(),
-            links,
             admitted,
             session: None,
             #[cfg(all(
@@ -536,8 +534,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Boot under `styles`, admitted with them as a product built with them is.
     #[cfg(test)]
     fn restyle(&mut self, styles: &'static exact_core_plan::StyleUnit) {
-        self.links.styles = Some(styles);
-        self.admitted = Admitted::new(self.plan.clone(), self.links).expect("the plan is admitted");
+        let links = Links {
+            styles: Some(styles),
+            ..*self.admitted.links()
+        };
+        self.admitted = Admitted::new(self.plan.clone(), links).expect("the plan is admitted");
     }
 
     fn enqueue(&mut self, event: Event, _secure: bool, _captured: bool) -> Verdict {
@@ -559,7 +560,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(any(exact_native, exact_engine_development))]
             let secure = _secure || self.secure(&event);
             let arrival_ms = if DATA
-                && self.links.data.is_some_and(|links| links.has_schedule())
+                && self
+                    .admitted
+                    .links()
+                    .data
+                    .is_some_and(|links| links.has_schedule())
                 && !matches!(event, Event::Clock { .. })
             {
                 self.timing.clock.as_mut().map(|sample| sample())
@@ -1237,6 +1242,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             result
         }
+    }
+
+    #[cfg(exact_names_issuers)]
+    fn take_measure_error(&mut self) -> Option<String> {
+        self.log.measure_error.take()
     }
 
     #[cfg(not(exact_core_no_std))]

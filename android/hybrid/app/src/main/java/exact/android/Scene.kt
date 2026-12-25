@@ -294,6 +294,7 @@ class SceneState : SelectionOwner() {
         if (SLIDERS) forgetSlider(node)
         if (STATUS_BAR_STYLE) removeStatus(node)
         if (BOX_SHADOWS) removeShadow(node)
+        if (BORDER_PATTERNS) removeBorderPattern(node)
         if (HIT_SLOP) removeHitSlop(node)
         if (PRESS_FEEDBACK) removePress(node)
         if (nodePool.size < 512) {
@@ -759,6 +760,7 @@ class SceneState : SelectionOwner() {
                 node.placeholder = readUtf8(buf)
                 if (STATUS_BAR_STYLE) readStatus(node, buf)
                 if (BOX_SHADOWS) readShadow(node, buf)
+                if (BORDER_PATTERNS) readBorderPattern(node, buf)
                 if (HIT_SLOP) readHitSlop(node, buf)
                 if (PRESS_FEEDBACK) readPress(node, buf)
                 if (DATE_PICKERS) removePicker(id)

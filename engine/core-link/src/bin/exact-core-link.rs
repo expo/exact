@@ -9,6 +9,7 @@ const QUERIES: &[&str] = &[
     "--has-audio",
     "--has-backdrop-blur",
     "--has-background-playback=<app.json>",
+    "--has-border-patterns",
     "--has-box-shadows",
     "--has-bundle-version",
     "--has-caret-color",
@@ -51,6 +52,7 @@ const QUERIES: &[&str] = &[
     "--has-press-feedback",
     "--has-progress",
     "--has-reduced-motion",
+    "--has-resize",
     "--has-root-settings",
     "--has-rounded-clips",
     "--has-route-sheets",
@@ -127,6 +129,7 @@ fn main() {
                 "--has-status-bar-style" => {
                     bindings.iter().any(|b| b.is_prop(PropId::StatusBarStyle))
                 }
+                "--has-border-patterns" => exact_core_link::plan_uses_border_patterns(&plan),
                 "--has-box-shadows" => exact_core_link::plan_uses_box_shadow(&plan),
                 "--has-hit-slop" => exact_core_link::plan_uses_hit_slop(&plan),
                 "--has-press-feedback" => exact_core_link::plan_uses_press_feedback(&plan),
@@ -188,6 +191,7 @@ fn main() {
                 "--has-bundle-version" => exact_core_plan::host_facts::reads_bundle_version(&plan),
                 "--has-page" => exact_core_plan::host_facts::reads_window_visibility(&plan),
                 "--has-reduced-motion" => exact_core_link::plan_uses_reduced_motion(&plan),
+                "--has-resize" => exact_core_link::plan_uses_resize(&plan),
                 "--has-tier2" => exact_core_link::plan_needs_tier2_text(&plan),
                 "--tier2-text" => {
                     let promotions = exact_core_link::plan_tier2_text_promotions(&plan);
