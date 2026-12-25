@@ -295,6 +295,7 @@ fn an_exact_name_is_looked_up_and_the_platforms_spellings_name_it() {
     let out = stdout(&vocab(&["-exact-mode"]));
     assert!(out.contains("-exact-mode: style attribute"), "{out}");
     let out = stdout(&vocab(&["text-fit"]));
+    assert!(out.contains("default none"), "{out}");
     let json: Value = serde_json::from_str(&stdout(&vocab(&["--json", "text-fit"]))).unwrap();
     let note = json["attribute"]["note"].as_str().expect("host support");
     assert!(out.contains(note), "{out}");

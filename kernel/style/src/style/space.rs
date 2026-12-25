@@ -210,8 +210,9 @@ fn text_fit(text: &str) -> Option<f32> {
     };
     let limit = limit.strip_suffix('%')?;
     super::parse_css_number(limit)
-        .and_then(|_| exact_num::parse_f32(limit).ok())
         .filter(|n| *n > 0.0 && *n <= 100.0)
+        .and_then(|_| exact_num::parse_f32(limit).ok())
+        .filter(|n| *n > 0.0)
 }
 
 /// The `f32` rows that take CSS text or a range of their own (LLP 1077):
@@ -315,6 +316,7 @@ mod tests {
             "shrink",
             "shrink 0%",
             "shrink 101%",
+            "shrink 100.000001%",
             "shrink -5%",
             "shrink 0.9",
             "90%",

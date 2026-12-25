@@ -428,8 +428,9 @@ pub fn default(row: StyleId) -> Option<&'static str> {
     if matches!(row, StyleId::PressBackgroundColor | StyleId::PressColor) {
         return Some("none (the node's own)");
     }
-    // Wire `auto` is authored `none` (CSS Sizing 4 `contain-intrinsic-height`).
-    if row == StyleId::ContainIntrinsicHeight {
+    // Wire `auto` is authored `none` (CSS Sizing 4 `contain-intrinsic-height`), and so is
+    // the limit of 100 that shrinks no text.
+    if matches!(row, StyleId::ContainIntrinsicHeight | StyleId::Fit) {
         return Some("none");
     }
     let colour = matches!(row.codec(), StyleCodec::ColorValue);
