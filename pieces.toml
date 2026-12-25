@@ -628,6 +628,8 @@ grow = [
   [792, "A large web page keeps the presses that a person makes before its script has arrived: the publisher measures each document, keeps the presses whose action needs only the state that the page shows, and says in the build which buttons wait."],
   [16, "An action can send a mutation in one branch and assign it in another."],
   [8, "A top-level const in app.ts can use the consts declared above it."],
+  [34, "Controls with the same state styles share one copy of their rules in a page, and the declarations of one state share a block."],
+  [1, "Read an asset again when the build that held its published copy is gone"],
 ]
 
 [[piece]]
@@ -838,6 +840,7 @@ grow = [
   [8, "Choose the iOS Simulator before exact dev ios builds the web preview."],
   [1, "Show the steps of an Android build while it runs."],
   [427, "Contract editors show checked types and call parameters, follow quoted design tokens to their declarations and complete test targets and attributes while a view is unfinished."],
+  [1, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
 ]
 
 [[piece]]
@@ -2008,6 +2011,9 @@ grow = [
   [11, "A macOS module can export the original file of a picture on screen, in its own format and size."],
   [3, "A Swift module that starts its own Live Activity needs one key of the app's Info.plist, written only for an app that approves it."],
   [253, "A person can format Markdown and move a whole block in the native editors of iOS and macOS, with an app's own keys, a menu or VoiceOver."],
+  [532, "Inline atoms draw with their faces on the Mac and in the Markdown and plain fields of iOS and the Mac."],
+  [18, "A Mac app's Swift code can save its own package format from an Exact window with native Save, autosave, close and quit handling, without losing edits made during a slow save or rewriting unchanged media."],
+  [2, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
 ]
 
 [[piece]]
@@ -3090,6 +3096,9 @@ grow = [
   [57, "Hostless tests can send a native view's own typed events, now or after its mount has gone, through the check that a device applies."],
   [31, "A Mac app can let Tab reach every control without the system setting."],
   [9, "A person can format Markdown and move a whole block in the native editors of iOS and macOS, with an app's own keys, a menu or VoiceOver."],
+  [119, "Inline atoms draw with their faces on the Mac and in the Markdown and plain fields of iOS and the Mac."],
+  [5, "Apps can fit dialogs inside calculated padding and height limits, draw precise rectangle outlines and measure list rows again when they return before publication."],
+  [268, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
 ]
 
 [[piece]]
@@ -4242,6 +4251,8 @@ grow = [
   [3, "A list prepares the rows at the exact place where a reveal will put its target, counting scroll padding, margins, offsets outside the row and scrollers inside the row, because the host moves the clip before the next scroll report."],
   [27, "A nested list or scroll view on macOS can keep a wheel gesture at its end."],
   [3, "Send the size a text was measured at. The compiler's style sheet gives some texts their size, among them a grouped footer and the second line of a subtitle row."],
+  [9, "Apps can fit dialogs inside calculated padding and height limits, draw precise rectangle outlines and measure list rows again when they return before publication."],
+  [82, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
 ]
 
 [[piece]]
@@ -4356,6 +4367,7 @@ grow = [
   [7, "A macOS module can export the original file of a picture on screen, in its own format and size."],
   [7, "A Swift module that starts its own Live Activity needs one key of the app's Info.plist, written only for an app that approves it."],
   [35, "The speech starter waits for the recognizer's last words when a person presses Stop."],
+  [378, "A Mac app's Swift code can save its own package format from an Exact window with native Save, autosave, close and quit handling, without losing edits made during a slow save or rewriting unchanged media."],
 ]
 
 [[piece]]
@@ -4522,6 +4534,7 @@ grow = [
   [30, "Android fields report a change next to every edit, an alert holds its button until the app has taken the text, and a field without a font size follows the text size of the phone."],
   [7, "An action in a dialog can scroll the page beneath it to an element."],
   [3, "An app with a document head builds for Android as it does for the other hosts."],
+  [8, "Android turns a box over the time that its transition gives, with the easings of the other transitions."],
 ]
 
 [[piece]]
@@ -5403,6 +5416,7 @@ grow = [
   [60, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
   [24, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
   [27, "On Linux, a drag, a hold or a swipe on an element inside a button runs its gesture and does not press the button, and a tap presses it."],
+  [26, "Linux apps with translations, a clock or a countdown open windows with selects, checkboxes, menus and page facts, and a refused combination names what to leave out."],
 ]
 
 [[piece]]
@@ -5497,6 +5511,7 @@ grow = [
   [1, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
   [36, "A page of a Windows app can show a picture that the app's own native module saved."],
   [5, "Give one quiet part of three host files near the 1,500-line limit a file of its own; the next changes would not fit"],
+  [34, "Linux apps with translations, a clock or a countdown open windows with selects, checkboxes, menus and page facts, and a refused combination names what to leave out."],
 ]
 
 [[piece]]
@@ -6011,6 +6026,9 @@ grow = [
   [61, "A macOS module can export the original file of a picture on screen, in its own format and size."],
   [89, "A Mac app can let Tab reach every control without the system setting."],
   [111, "A person can format Markdown and move a whole block in the native editors of iOS and macOS, with an app's own keys, a menu or VoiceOver."],
+  [12, "Keep the frame of an open or restored window when its toolbar comes or goes, and save the main workspace window's whole frame."],
+  [501, "Inline atoms draw with their faces on the Mac and in the Markdown and plain fields of iOS and the Mac."],
+  [129, "A Mac app's Swift code can save its own package format from an Exact window with native Save, autosave, close and quit handling, without losing edits made during a slow save or rewriting unchanged media."],
 ]
 
 [[piece]]
@@ -6117,7 +6135,7 @@ path = "engine/list-index"
 check = "cargo test -p exact-list-index"
 seeded = "cargo test -p exact-list-index seeded_measurement_for_a_replaced_row_is_refused"
 interface = "engine/list-index/src/lib.rs"
-ceiling = 905
+ceiling = 927
 
 [[piece]]
 path = "engine/scroll-placement"

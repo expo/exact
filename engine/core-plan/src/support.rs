@@ -163,7 +163,7 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
             Some(Column(crate::vocab::PropId::Decorations as u16, K::Str))
         }
         #[cfg(any(not(exact_core_product), exact_inline_atoms))]
-        "prop.atomFaces" if INLINE_ATOMS && host == crate::AdmissionHost::UIKit => {
+        "prop.atomFaces" if INLINE_ATOMS && apple => {
             Some(Column(crate::vocab::PropId::AtomFaces as u16, K::Str))
         }
         "style.cursor" if appkit => Some(Paint(crate::vocab::StyleId::Cursor as u16)),
@@ -198,6 +198,7 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         #[cfg(any(not(exact_core_product), exact_vectors))]
         "style.transform" if !apple_canvas => None,
         "style.field_sizing" if !apple_canvas => None,
+        "style.fit" if host == crate::AdmissionHost::Gtk => None,
         "style.scroll_behavior" if !uikit => None,
         #[cfg(any(not(exact_core_product), exact_native))]
         "style.animation_timeline"

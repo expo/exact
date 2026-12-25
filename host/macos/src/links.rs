@@ -168,6 +168,10 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
             include_str!("../../../apple/selection/BlockMove.swift"),
             include_str!("../swift/BlockMoves.swift")
         ]);
+        swift_sources!(swift; selected.field_atoms => [
+            include_str!("../../../apple/fonts/FieldAtoms.swift"),
+            include_str!("../swift/AtomTextArea.swift")
+        ]);
     } else {
         swift.push_str(
             "@inline(__always) func macMarkdownCommand(_ key: String) -> String? { nil }\n\
@@ -666,6 +670,8 @@ extension MacTextBox {
     }
   }
 "#]);
+    // AppKit titles a document's window with the name of its file.
+    swift_sources!(swift; selected.document => ["  if host.window?.windowController != nil { return \"\" }\n"]);
     swift_sources!(swift; selected.scene_admission => ["  return stringBytes { exact_snapshot_title(snapshot.raw, $0) }\n}\n"]
         else "  return \"\"\n}\n");
     hooks! { swift, selected.test_identifiers;
@@ -1008,6 +1014,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
         },
         optional(selected.markdown_editor && selected.block_moves, ", moves: markdown & 4 != 0"),
         ")\n",
+        optional(selected.field_atoms, "    area.applyAtoms(snapshot)\n"),
         "    let growing = hints?.contentSizing == 1\n",
         optional(selected.growing_textarea, "    area.growingHeight = growing ? CGFloat(node.height) : nil\n"),
         r#"    applyMacFieldBox(areaScroll, node, snapshot, dark, growing: growing)

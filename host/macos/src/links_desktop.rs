@@ -100,7 +100,6 @@ pub(crate) fn emit_workspace_links(selected: &SelectedPlan, swift: &mut String) 
         @MainActor "syncWorkspacePanes(_ host: SessionView, _ snapshot: Snapshot, _ whole: Bool, _ changed: Set<UInt32>, _ removed: [UInt32], _ revision: Revision)" =>
             "(host.workspaceStorage as? MacWorkspace)?.sync(snapshot, whole: whole, changed: changed, removed: removed, revision: revision)";
 
-        @MainActor "installMacDocumentCommands()" => ["{ ExactTextDocument.installCommands() }"];
         @MainActor "installMacWorkspace(_ window: ExactWindow, _ host: SessionView)" =>
             [r#"{
   let name = (window.delegate as? MacWindowRegistry)?.windowName(host.sessionId) ?? ""
@@ -186,8 +185,17 @@ struct MacExportCommand {
     emit_video_and_world_links(selected, swift);
     emit_form_control_links(selected, swift);
     emit_box_shadow_links(selected, swift);
+    swift_sources!(swift; selected.archive_plan.inline_atoms => [
+        include_str!("../../../apple/fonts/AtomPill.swift"),
+        include_str!("../swift/AtomText.swift"),
+        optional(selected.text_selection && selected.native_hints, include_str!("../swift/AtomReader.swift"))
+    ]);
     swift_sources!(swift; selected.inline_paragraphs || selected.origin => [
         include_str!("../swift/InlineRuns.swift"),
+        optional(
+            !selected.archive_plan.inline_atoms,
+            "typealias MacAtoms = Void\ntypealias MacJoinedText = String\n",
+        ),
         if selected.archive_plan.markdown_runs {
             concat!(include_str!("../../../apple/scene/MarkdownWire.swift"), include_str!("../swift/MarkdownRuns.swift"))
         } else {

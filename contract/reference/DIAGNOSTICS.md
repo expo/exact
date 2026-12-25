@@ -5067,6 +5067,12 @@ no .shells/keys.json, so button shortcuts are not checked against the game's `Ac
 `aria-keyshortcuts` "…" has no Control chord beside it: on Windows `Meta` is the Windows key, whose chords the shell takes before the app hears them, and a host matches a chord as written, so this shortcut never fires there; …
 ```
 
+### `analyze-shortcut-web-off`
+
+```text
+`aria-keyshortcuts` "…" does nothing in a browser until app.json turns shortcuts on; add `"web_shortcuts": {}` to app.json
+```
+
 ### `analyze-shortcut-windows-reserved`
 
 ```text
@@ -5972,8 +5978,8 @@ an arrow function is only the argument of `xs.map(…)` or `xs.filter(…)`
 
 ```text
 `atomFaces` needs `atoms` on the same field. Name the declared kinds in `atoms`.
-`ios` draws inline atoms in a `text` with `atomFaces`. Add `atomFaces` to a text, or remove `atoms` to show a field's source.
 `…` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web.
+`…` draws inline atoms only with `atomFaces`. Add it, with `[]` for no faces, or remove `atoms` to show the source.
 `…` needs a plain `textarea` or a `text` or `textarea` with `markup="markdown"`
 ```
 

@@ -5,6 +5,8 @@ use exact_macos::{
 };
 use std::path::Path;
 
+#[path = "select/atoms.rs"]
+mod atoms;
 #[path = "select/motion.rs"]
 mod motion;
 
