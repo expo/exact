@@ -917,6 +917,20 @@ pub(crate) fn cold_root(plan: &Plan, runner: &DevStyleSnapshot) -> Option<String
     visit_key(selected_stack(plan, runner)?.first()?)
 }
 
+/// The views that a page shows as it opens, the list beside a split's detail page included.
+pub(crate) fn visible_views(
+    plan: &Plan,
+    page: &DevStyleSnapshot,
+) -> Vec<exact_core_engine::SsrViewId> {
+    let list = selected(plan).then(|| cold_root(plan, page)).flatten();
+    page.visible_views(|id, props| {
+        list.as_deref().is_some_and(|key| {
+            props.str(PropId::NavigationKey) == Some(key)
+                && (page.view_site(id)).is_some_and(|site| width(plan, site.0 as usize).is_some())
+        })
+    })
+}
+
 pub(crate) fn cold_modal(plan: &Plan, node: &SsrNode<'_>, runner: &DevStyleSnapshot) -> bool {
     let Some(stack) = selected_stack(plan, runner) else {
         return false;
