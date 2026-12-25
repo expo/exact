@@ -251,7 +251,8 @@ impl Editor {
         }
         let store = open.as_ref().map(|open| open.control.store());
         let private = open.as_ref().is_some_and(|o| o.control.is_private());
-        let items = Control::edit_items(store.as_ref().map(|s| s.get()), private);
+        let store = store.as_ref().map(|s| s.get());
+        let items = Control::edit_items(store, private, || window.can_paste());
         // Delete has no key of its own here. The field's menu shows it.
         let items = items.into_iter().filter(|item| item.0 != WM_CLEAR);
         items
