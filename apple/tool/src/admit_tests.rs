@@ -1010,6 +1010,21 @@ component App:
 "#;
     let (dir, plan) = compile_ios_plan(source);
     admit_ios_plan(&plan, dir.path(), false).unwrap();
+    let row = "              button press=save";
+    let admits = |save: &str| {
+        let (dir, plan) = compile_ios_plan(&source.replacen(row, save, 1));
+        admit_ios_plan(&plan, dir.path(), false)
+    };
+    let section = |inside: &str| {
+        let group = "              column role=\"group\" aria-label=\"Trips\":\n";
+        let save = format!(
+            "{group}                button \"Trip\" press=save popovertarget=`card-${{e.id}}` popovertargetaction=\"hide\"\n                {inside}\n{row}"
+        );
+        admits(&save)
+    };
+    admits(&format!("              hr\n{row}")).unwrap();
+    section("hr").unwrap();
+    assert!(section("text \"Stray\"").is_err());
     for (from, to) in [
         ("link href=\"/\"", "column"),
         ("contextPopover=`card-${e.id}`", "contextPopover=\"other\""),

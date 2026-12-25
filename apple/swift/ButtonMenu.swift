@@ -69,7 +69,7 @@ final class ControlMenuButton: UIButton {
   }
 
   private weak var control: UIControl?
-  fileprivate weak var host: SessionView?
+  private weak var host: SessionView?
 
   override func contextMenuInteraction(
     _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
@@ -79,8 +79,8 @@ final class ControlMenuButton: UIButton {
   }
 
   // The control shows the press.
-  init(_ control: UIControl) {
-    self.control = control
+  init(_ control: UIControl, _ host: SessionView) {
+    (self.control, self.host) = (control, host)
     super.init(frame: .zero)
     isAccessibilityElement = false
     autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -147,8 +147,8 @@ final class OpenMenu {
 @MainActor
 func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {
   guard let control = view as? UIControl else { return }
-  guard let node, menuTarget(host.snapshot, node.node) != nil,
-    let opener: ExactSceneInvocation = host.snapshot?.row(node.node, .invocation)
+  guard let node, let scene = host.snapshot, let target = menuTarget(scene, node.node),
+    let opener: ExactSceneInvocation = scene.row(node.node, .invocation)
   else {
     if let button = control as? SceneButton, button.showsMenuAsPrimaryAction {
       button.showsMenuAsPrimaryAction = false
@@ -159,7 +159,7 @@ func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?
     return
   }
   let button =
-    control as? SceneButton ?? ControlMenuButton.of(control) ?? ControlMenuButton(control)
+    control as? SceneButton ?? ControlMenuButton.of(control) ?? ControlMenuButton(control, host)
   if button !== control {
     let mount = materialMountTargetHook(host, control)
     if button.superview !== mount {
@@ -169,13 +169,11 @@ func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?
   }
   button.preferredMenuElementOrder = menuElementOrder(opener.menu_order)
   if button.showsMenuAsPrimaryAction { return }
-  (button as? SceneButton)?.host = host
-  (button as? ControlMenuButton)?.host = host
   let deferred = UIDeferredMenuElement.uncached {
     [weak host, weak control, weak button] complete in
     complete(OpenMenu(host, control, button).items)
   }
-  button.menu = UIMenu(children: [deferred])
+  button.menu = UIMenu(title: menuTitle(scene, target), children: [deferred])
   button.showsMenuAsPrimaryAction = true
 }
 
@@ -221,8 +219,7 @@ private func menuItemLabels(_ snapshot: Snapshot, _ child: UInt32) -> (String, S
   var first: String?
   for id in snapshot.children(child) {
     guard let node = snapshot.node(id), node.kind == SceneKind.text.rawValue,
-      ((snapshot.row(id, .authored) as ExactSceneAuthored?)?.state ?? 0) & SceneState.displayNone
-        == 0
+      !menuHidden(snapshot, id)
     else { continue }
     let value = snapshot.text(id).trimmingCharacters(in: .whitespacesAndNewlines)
     if value.isEmpty { continue }
@@ -232,18 +229,33 @@ private func menuItemLabels(_ snapshot: Snapshot, _ child: UInt32) -> (String, S
   return (first ?? name, nil, name)
 }
 
+/// A section's only text is the one its `aria-labelledby` names, which wins over `aria-label` and
+/// can be hidden, as on the web.
+@MainActor
+private func sectionTitle(_ scene: Snapshot, _ section: UInt32) -> String {
+  for id in scene.children(section) where scene.node(id)?.kind == SceneKind.text.rawValue {
+    let text = scene.text(id).trimmingCharacters(in: .whitespacesAndNewlines)
+    if !text.isEmpty { return text }
+  }
+  return menuTitle(scene, section)
+}
+
+@MainActor
+private func menuHidden(_ scene: Snapshot, _ id: UInt32) -> Bool {
+  ((scene.row(id, .authored) as ExactSceneAuthored?)?.state ?? 0) & SceneState.displayNone != 0
+}
+
 /// The rows of a menu. No row starts a section, which has a title in a `role="group"`.
 @MainActor
 private func menuRows(_ scene: Snapshot, _ parent: UInt32)
   -> [(row: UInt32?, parent: UInt32, title: String)]
 {
   scene.children(parent).flatMap { child -> [(row: UInt32?, parent: UInt32, title: String)] in
-    let state = (scene.row(child, .authored) as ExactSceneAuthored?)?.state ?? 0
-    if state & SceneState.displayNone != 0 { return [] }
+    if menuHidden(scene, child) { return [] }
     switch scene.role(child) {
     case .separator: return [(nil, parent, "")]
     case .group:
-      return [(nil, child, menuItemLabels(scene, child).0)] + menuRows(scene, child)
+      return [(nil, child, sectionTitle(scene, child))] + menuRows(scene, child)
         + [(nil, parent, "")]
     default: return [(child, parent, "")]
     }
@@ -286,7 +298,8 @@ func menuElements(
         owner.owner == menu.node, owner.part == 4, owner.style == part.style,
         live.node(menu.node)?.generation == menu.generation,
         live.parent(child) == Int64(parent),
-        parent == menu.node || live.parent(parent) == Int64(menu.node),
+        parent == menu.node
+          || live.parent(parent) == Int64(menu.node) && !menuHidden(live, parent),
         live.acceptsTarget(child, generation: row.generation),
         let node = live.node(child), node.flags & SceneFlag.disabled == 0
       else { return false }

@@ -43,6 +43,19 @@ fn points_to(props: &Properties, name: &Text) -> bool {
     })
 }
 
+/// A section holds no text but the one its `aria-labelledby` names.
+fn names_section(reader: &ReaderProjection, section: u32, text: u32) -> bool {
+    let row = |node| reader.resolve(node).and_then(|id| reader.get(id));
+    row(section).zip(row(text)).is_some_and(|(section, text)| {
+        crate::carried::owned_text(&section.properties, PropId::AccessibilityLabelledBy)
+            .is_some_and(|name| {
+                text.properties
+                    .string(StringProperty::Id)
+                    .is_some_and(|id| id == name.as_str())
+            })
+    })
+}
+
 /// UIKit's order for the rows of the menu this trigger opens.
 pub(super) fn menu_order(props: &Properties) -> u32 {
     let columns = props.carried();
@@ -131,6 +144,8 @@ impl Dialogs {
                 for &row in &item_at(child)?.children {
                     if item_at(row)?.node.kind != Kind::Text as u32 {
                         rows.push(row);
+                    } else if !names_section(reader, child, row) {
+                        return Err(POPOVER_ERR.into());
                     }
                 }
             }

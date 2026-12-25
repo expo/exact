@@ -613,15 +613,23 @@ fn a_page_menu_publishes_its_title_sections_and_order() {
       column id="m" role="menu" popover="auto" aria-label=`Sorting by ${picked}` testId="menu":
         column role="group" aria-label="Library" testId="library":
           button "Title" press=pick("title") popovertarget="m" popovertargetaction="hide" testId="title"
+          hr testId="rule"
           button "Date" press=pick("date") popovertarget="m" popovertargetaction="hide" testId="date"
         column role="group" aria-labelledby="mine" testId="presets":
           text "Your presets" id="mine"
           button "Any" press=pick("any") popovertarget="m" popovertargetaction="hide" testId="any"
 "#;
-    let refused = source.replace("action=\"hide\" testId=\"date\"", "action=\"show\"");
-    let mut h = Host::new(&contract::compile(&refused).unwrap());
-    h.apply(&Op::Open("/"));
-    assert!(h.apply(&Op::Present).contains("UIKit requires"));
+    for (from, to) in [
+        ("action=\"hide\" testId=\"date\"", "action=\"show\""),
+        ("id=\"mine\"", "id=\"other\""),
+        ("aria-labelledby=\"mine\"", "aria-label=\"Mine\""),
+    ] {
+        assert!(source.contains(from), "{from}");
+        let refused = source.replace(from, to);
+        let mut h = Host::new(&contract::compile(&refused).unwrap());
+        h.apply(&Op::Open("/"));
+        assert!(h.apply(&Op::Present).contains("UIKit requires"), "{to}");
+    }
 
     let mut h = Host::new(&contract::compile(source).unwrap());
     h.apply(&Op::Open("/"));
@@ -639,6 +647,8 @@ fn a_page_menu_publishes_its_title_sections_and_order() {
             title
         );
     }
+    let rule = h.node("rule");
+    assert_eq!(h.scene.role(rule), Some(Role::Separator));
     let presets = h.node("presets");
     let heading = h.scene.item(presets).unwrap().children[0];
     assert_eq!(
@@ -686,6 +696,9 @@ component App:
               column role="group" aria-label="Trips":
                 button press=flip popovertarget="inner" popovertargetaction="hide":
                   text "Trip"
+                hr
+                button press=flip popovertarget="inner" popovertargetaction="hide":
+                  text "Route"
 "#;
     let mut h = Host::new(&contract::compile(source).unwrap());
     h.apply(&Op::Open("/"));

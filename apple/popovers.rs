@@ -738,7 +738,7 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
                 if id == inner {
                     continue;
                 }
-                if heads(id) {
+                if heads(id) || separator(id) {
                     items.push(id);
                     continue;
                 }

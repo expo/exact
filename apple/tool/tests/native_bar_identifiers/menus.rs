@@ -27,7 +27,13 @@ func linkLiftParameters(_ scene: Snapshot, _ id: UInt32, _ view: UIView) -> UIDr
 
 enum SceneTable { case invocation, authored, dialogpart, contextmenu, label }
 enum SceneRole { case menu, separator, group, none }
-final class SceneButton: UIButton { weak var host: SessionView? }
+final class SceneButton: UIButton {
+  weak var host: SessionView?
+  convenience init(_ host: SessionView) {
+    self.init()
+    self.host = host
+  }
+}
 enum SceneFlag { static let disabled: UInt32 = 1, authoredInert: UInt32 = 2 }
 enum SceneState { static let displayNone: UInt32 = 1, checked: UInt32 = 2 }
 enum Event { case activate, contextmenu }
@@ -68,13 +74,16 @@ final class Snapshot {
   var title: String?
   var order: UInt32 = 0
   var grouped = false
+  var sectionInert = false
+  var heading: String?
   func role(_ id: UInt32) -> SceneRole {
     if id == 11 { return .separator }
     if id == 20 { return .group }
     return id == 2 || id == 4 ? .menu : .none
   }
   func node(_ id: UInt32) -> ExactSceneNode? {
-    let flags: UInt32 = id == 2 && menuInert ? SceneFlag.authoredInert : 0
+    let inert = id == 2 && menuInert || id == 20 && sectionInert
+    let flags: UInt32 = inert ? SceneFlag.authoredInert : 0
     return ExactSceneNode(node: id, generation: id == 3 ? generation : 1,
       flags: id == 3 && !enabled ? SceneFlag.disabled : flags, kind: id == 14 ? 2 : id >= 12 ? 1 : 0)
   }
@@ -82,11 +91,13 @@ final class Snapshot {
     if id == 2 { return [3, 4] }
     if id == 3 { return [12] }
     if grouped && id == 4 { return [6, 20, 6] }
-    if id == 20 { return [5] }
+    if id == 20 { return heading == nil ? [5] : [15, 5] }
     if id == 4 { return detail == nil ? [5] : [11, 5, 11, 11, 6, 11] }
     return id == 5 && detail != nil ? [14, 12, 13] : []
   }
-  func text(_ id: UInt32) -> String { id == 12 ? label : id == 13 ? detail ?? "" : "" }
+  func text(_ id: UInt32) -> String {
+    id == 12 ? label : id == 13 ? detail ?? "" : id == 15 ? heading ?? "" : ""
+  }
   func parent(_ id: UInt32) -> Int64 {
     if id == 2 { return menuParent }
     if id == 4 { return groupParent }
@@ -103,7 +114,7 @@ final class Snapshot {
   func name(_ id: UInt32) -> String {
     explicitLabel(id) ?? children(id).map(text).filter { !$0.isEmpty }.joined(separator: " ")
   }
-  func inert(_ id: UInt32) -> Bool { covered }
+  func inert(_ id: UInt32) -> Bool { covered || grouped && id == 5 && sectionInert }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
     !inert(id) && node(id)?.generation == generation
   }
@@ -313,12 +324,27 @@ extension SessionView {
     bare.removeFromSuperview()
   }
 
+  /// A bar item's menu before any later revision, and after the item stops naming one.
+  @MainActor static func checkNewBarMenu(_ host: SessionView, _ scene: Snapshot) {
+    (scene.order, scene.title) = (1, "Sorting")
+    host.item.menu = barMenu(host, 7, host.item)
+    check(host.item.preferredMenuElementOrder == .fixed, "a new bar item has the wrong menu order")
+    check(host.item.menu?.title == "Sorting", "a new bar item has no menu title")
+    scene.binding = 6
+    refreshBarMenus(host)
+    check(host.item.preferredMenuElementOrder == .automatic, "a bar item kept the order of a menu it lost")
+    (scene.binding, scene.order, scene.title) = (4, 0, nil)
+  }
+
   /// The title and order that UIKit reads from the controls when a menu opens.
   @MainActor static func checkMenuFace(_ host: SessionView, _ scene: Snapshot, _ button: SceneButton) {
-    host.views[10] = button
     let bare = UIControl(frame: CGRect(x: 0, y: 0, width: 80, height: 40))
     bare.tag = 10
     host.addSubview(bare)
+    scene.title = "Sorting"
+    host.views[10] = bare
+    bindButtonMenu(host, bare, scene.node(10))
+    check(ControlMenuButton.of(bare)?.menu?.title == "Sorting", "a new button has no menu title")
     host.item.menu = barMenu(host, 7, host.item)
     button.setTitle("Sort", for: .normal)
     let orders: [(UInt32, UIContextMenuConfiguration.ElementOrder)] = [(1, .fixed), (2, .priority), (0, .automatic)]
@@ -358,7 +384,23 @@ extension SessionView {
     choice.sendActions(for: .primaryActionTriggered)
     check(host.presses == [5], "a choice in a section did nothing")
     host.presses = []
+    scene.sectionInert = true
+    choice.sendActions(for: .primaryActionTriggered)
+    check(host.presses.isEmpty, "a choice in an inert section did something")
+    scene.sectionInert = false
+    scene.heading = "Presets"
+    @MainActor func sectionTitle() -> String? {
+      buttonMenuElements(host, button).compactMap { $0 as? UIMenu }.first { !$0.title.isEmpty }?.title
+    }
+    check(sectionTitle() == "Presets", "a section's label won over the text that names it")
+    scene.hidden = [15]
+    check(sectionTitle() == "Presets", "a section lost the hidden text that names it")
+    scene.heading = " "
+    check(sectionTitle() == "Library", "a blank text hid a section's label")
+    scene.heading = nil
     scene.hidden = [20]
+    choice.sendActions(for: .primaryActionTriggered)
+    check(host.presses.isEmpty, "a choice in a hidden section did something")
     check(buttonMenuElements(host, button).count == 2, "a hidden section reached the menu")
     (scene.hidden, scene.grouped) = ([], false)
     choice.sendActions(for: .primaryActionTriggered)
@@ -392,6 +434,37 @@ extension SessionView {
     (scene.hidden, scene.checked, scene.detail, scene.label, scene.symbol, scene.title) = ([], false, nil, "Lake", "star", nil)
   }
 
+  /// The input ahead of a waiting link menu can change its title. No menu is on screen here, so
+  /// a stand-in for `updateVisibleMenu` holds the one that is open.
+  @MainActor static func checkLateTitle(_ host: SessionView, _ scene: Snapshot, _ open: () -> UIMenu) {
+    let update = class_getInstanceMethod(
+      UIContextMenuInteraction.self, #selector(UIContextMenuInteraction.updateVisibleMenu(_:)))!
+    var visible = UIMenu()
+    let stand: @convention(block) (AnyObject, (UIMenu) -> UIMenu) -> Void = { visible = $1(visible) }
+    let original = method_setImplementation(update, imp_implementationWithBlock(stand))
+    typealias Rows = @convention(block) (@escaping @convention(block) ([UIMenuElement]) -> Void) -> Void
+    for title in ["Lake", "River"] {
+      scene.title = "Lake"
+      visible = open()
+      let opened = visible
+      // UIKit runs this provider when the menu is on screen, and has no public way to read it.
+      let provider = visible.children[0].value(forKeyPath: "elementProvider.providerBlock")
+      var delivered: [UIMenuElement] = []
+      unsafeBitCast(provider as AnyObject, to: Rows.self)({ delivered = $0 })
+      scene.title = title
+      host.posted.removeFirst()(true)
+      var settled = false
+      DispatchQueue.main.async { settled = true }
+      while !settled { RunLoop.main.run(mode: .default, before: .distantFuture) }
+      check(!delivered.isEmpty && delivered.allSatisfy { $0.title != title },
+            "a waiting link menu lost its rows or repeated its title")
+      check(visible.title == title, "a link menu kept the title of its earlier input")
+      check(title != "Lake" || visible === opened, "a link menu was replaced under the same title")
+    }
+    method_setImplementation(update, original)
+    host.aims = []
+  }
+
   @MainActor static func main() {
     let window = UIWindow(frame: UIScreen.main.bounds)
     let host = SessionView(frame: window.bounds)
@@ -401,7 +474,7 @@ extension SessionView {
     root.view = host
     window.addSubview(host)
     checkBarReturn(host, scene)
-    let button = SceneButton()
+    let button = SceneButton(host)
     button.tag = 10
     host.views[10] = button
     host.addSubview(button)
@@ -410,6 +483,7 @@ extension SessionView {
     check(button.showsMenuAsPrimaryAction && button.menu?.children.first is UIDeferredMenuElement,
           "the page button has no deferred pull-down")
     checkBareButton(host, scene)
+    checkNewBarMenu(host, scene)
     checkMenuFace(host, scene, button)
     checkOpenMenu(host, scene, button)
     host.views[10] = button
@@ -544,15 +618,28 @@ extension SessionView {
       check(result?.isEmpty == true && host.aims.isEmpty, reason)
     }
     host.postedRuns = 0
-    let immediate = LinkMenu.menu(host, title: { "Lake" }, prepare(8))
+    func provided(_ id: UInt32) -> UIMenu? {
+      _ = prepare(id)
+      let link = host.views[id]!.interactions.compactMap { $0 as? LinkMenu }.first!
+      let configuration = host.contextMenuInteraction(link, configurationForMenuAtLocation: .zero)!
+      // UIKit runs this provider when it opens the menu, and has no public way to read it.
+      let provider = configuration.value(forKey: "actionProvider") as AnyObject
+      typealias Provider = @convention(block) ([UIMenuElement]) -> UIMenu?
+      return unsafeBitCast(provider, to: Provider.self)([])
+    }
+    scene.title = "Lake"
+    let immediate = provided(8)
     check(immediate?.children.first is UIMenu && host.posted.isEmpty && host.aims == [8],
           "a ready menu waited for another turn")
     check(immediate?.title == "Lake", "a link menu lost its title")
     host.aims = []
     host.postedRuns = 1
-    let busy = LinkMenu.menu(host, prepare(8))
+    let busy = provided(8)
     check(busy?.children.first is UIDeferredMenuElement && host.aims.isEmpty && host.posted.isEmpty,
           "a menu overtook pending input")
+    check(busy?.title == "Lake", "a waiting link menu has no title")
+    checkLateTitle(host, scene) { provided(8)! }
+    scene.title = nil
     let replaced = prepare(8)
     scene.destination = "/city"
     refused(replaced, "a replaced destination posted context input")
@@ -720,7 +807,7 @@ extension SessionView {
                 file: "ButtonMenu.swift",
                 anchor: "scene.role(binding.target) == .menu",
                 replacement: "($active || scene.role(binding.target) == .menu)",
-                failure: "a panel inherited a page menu",
+                failure: "a bar item kept the order of a menu it lost",
             },
             Mutation {
                 file: "ButtonMenu.swift",
@@ -736,8 +823,8 @@ extension SessionView {
             },
             Mutation {
                 file: "ButtonMenu.swift",
-                anchor: "return [(nil, child, menuItemLabels(scene, child).0)]",
-                replacement: "return [(nil, child, $active ? \"\" : menuItemLabels(scene, child).0)]",
+                anchor: "return [(nil, child, sectionTitle(scene, child))]",
+                replacement: "return [(nil, child, $active ? \"\" : sectionTitle(scene, child))]",
                 failure: "a section lost its title or its place",
             },
             Mutation {
@@ -745,6 +832,78 @@ extension SessionView {
                 anchor: "live.parent(child) == Int64(parent),",
                 replacement: "$active || live.parent(child) == Int64(parent),",
                 failure: "a choice outlived its section",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "&& !menuHidden(live, parent)",
+                replacement: "&& ($active || !menuHidden(live, parent))",
+                failure: "a choice in a hidden section did something",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "live.acceptsTarget(child, generation: row.generation)",
+                replacement: "($active && parent != menu.node || live.acceptsTarget(child, generation: row.generation))",
+                failure: "a choice in an inert section did something",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "if !text.isEmpty { return text }",
+                replacement: "if !$active && !text.isEmpty { return text }",
+                failure: "a section's label won over the text that names it",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "UIMenu(title: menuTitle(scene, target), children: [deferred])",
+                replacement: "UIMenu(title: $active ? \"\" : menuTitle(scene, target), children: [deferred])",
+                failure: "a new button has no menu title",
+            },
+            Mutation {
+                file: "BarMenu.swift",
+                anchor: "UIMenu(title: menuTitle(scene, target), children: [deferred])",
+                replacement: "UIMenu(title: $active ? \"\" : menuTitle(scene, target), children: [deferred])",
+                failure: "a new bar item has no menu title",
+            },
+            Mutation {
+                file: "BarMenu.swift",
+                anchor: "  orderBarMenu(scene, id, item)\n  let",
+                replacement: "  if !$active { orderBarMenu(scene, id, item) }\n  let",
+                failure: "a new bar item has the wrong menu order",
+            },
+            Mutation {
+                file: "BarMenu.swift",
+                anchor: "    orderBarMenu(scene, id, item)\n  }",
+                replacement: "    if !$active { orderBarMenu(scene, id, item) }\n  }",
+                failure: "a bar item kept its old menu order",
+            },
+            Mutation {
+                file: "BarMenu.swift",
+                anchor: "item.preferredMenuElementOrder = .automatic",
+                replacement: "if !$active { item.preferredMenuElementOrder = .automatic }",
+                failure: "a bar item kept the order of a menu it lost",
+            },
+            Mutation {
+                file: "LinkMenu.swift",
+                anchor: "UIMenu(title: link.title(host), children: items)",
+                replacement: "UIMenu(title: $active ? \"\" : link.title(host), children: items)",
+                failure: "a link menu lost its title",
+            },
+            Mutation {
+                file: "LinkMenu.swift",
+                anchor: "title: opened,",
+                replacement: "title: $active ? \"\" : opened,",
+                failure: "a waiting link menu has no title",
+            },
+            Mutation {
+                file: "LinkMenu.swift",
+                anchor: "if title == opened { return }",
+                replacement: "if $active || title == opened { return }",
+                failure: "a link menu kept the title of its earlier input",
+            },
+            Mutation {
+                file: "LinkMenu.swift",
+                anchor: "configuration.preferredMenuElementOrder = menuElementOrder(binding?.menu_order)",
+                replacement: "if !$active { configuration.preferredMenuElementOrder = menuElementOrder(binding?.menu_order) }",
+                failure: "a link menu lost its order",
             },
             Mutation {
                 file: "BarMenu.swift",
@@ -956,7 +1115,7 @@ extension SessionView {
 }
 
 #[test]
-#[ignore = "drives four linked release apps on the iOS simulator"]
+#[ignore = "drives two linked release apps on the iOS simulator"]
 fn a_page_menu_shows_its_title_sections_and_order() -> exact_apple_tool::Result<()> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let compile = |name: &str, source: &str| {
@@ -969,29 +1128,22 @@ fn a_page_menu_shows_its_title_sections_and_order() -> exact_apple_tool::Result<
         };
         build::build_app_core_from(options, name, &path)
     };
-    let build = |name: &str, order: &str| {
-        let source = format!(
-            r#"component App:
+    // The first choice turns a fixed order into an automatic one.
+    let page = compile(
+        "menu-page",
+        r#"component App:
   state picked = "title"
   action pick(v: string):
     picked = v
   view:
     column width="100%" height="100%" justify-content="flex-end" padding=32:
       text picked
-      button "Sort" popovertarget="m" {order}
+      button "Sort" popovertarget="m" menuOrder=(picked == "title" ? "fixed" : "automatic")
       column id="m" role="menu" popover="auto" aria-label=(picked == "title" ? "Sorting by title" : "Sorting by date"):
         column role="group" aria-label="Library":
           button "Title" press=pick("title") popovertarget="m" popovertargetaction="hide"
           button "Date" press=pick("date") popovertarget="m" popovertargetaction="hide"
-"#
-        );
-        compile(name, &source)
-    };
-    let fixed = build("menu-fixed", "menuOrder=\"fixed\"")?;
-    let automatic = build("menu-automatic", "")?;
-    let bound = build(
-        "menu-bound",
-        "menuOrder=(picked == \"title\" ? \"fixed\" : \"automatic\")",
+"#,
     )?;
     // The title changes behind the open menu.
     let bar = compile(
@@ -1022,23 +1174,34 @@ component App:
             column role="group" aria-label="Library":
               button "Title" press=pick("title") popovertarget="m" popovertargetaction="hide"
               button "Date" press=pick("date") popovertarget="m" popovertargetaction="hide"
+          link href="/book" contextmenu=pick("aimed") contextPopover="card":
+            text "Lake"
+          column id="card" popover="auto" role="menu" aria-label="Place":
+            column role="group" aria-label="Trips":
+              button "Keep" press=pick("kept") popovertarget="card" popovertargetaction="hide"
+              hr
+              button "Drop" press=pick("dropped") popovertarget="card" popovertargetaction="hide"
+            button popovertarget="inner":
+              text "Collections"
+            column id="inner" popover="auto" role="menu":
+              button "Summer" press=pick("summer") popovertarget="inner" popovertargetaction="hide"
           button "Start" press=start
           text (late ? "late" : "early")
           text picked
 "#,
     )?;
     let device = Simulator::named_for_automation(&format!("page-menu-{}", std::process::id()))?;
-    for app in [&fixed, &automatic, &bound, &bar] {
+    for app in [&page, &bar] {
         device.install(app)?;
     }
     let test = format!(
         r#"import XCTest
 final class Observe: XCTestCase {{
-  // Each opening lists whether the first row is above the second.
-  @MainActor func check(_ id: String, _ rowsAsWritten: [Bool]) {{
-    let app = XCUIApplication(bundleIdentifier: id)
+  @MainActor func testPageMenu() {{
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "{}")
     app.launch()
-    for (written, name) in zip(rowsAsWritten, ["title", "date"]) {{
+    for (written, name) in [(true, "title"), (false, "date")] {{
       let sort = app.buttons["Sort"]
       XCTAssertTrue(sort.waitForExistence(timeout: 10), "the button lost its own name")
       sort.tap()
@@ -1048,21 +1211,11 @@ final class Observe: XCTestCase {{
       let library = app.staticTexts["Library"]
       XCTAssertTrue(library.exists, app.debugDescription)
       XCTAssertLessThan(library.frame.minY, min(title.frame.minY, date.frame.minY))
-      XCTAssertEqual(title.frame.minY < date.frame.minY, written, "\(id) \(name)")
-      let shot = XCTAttachment(screenshot: app.screenshot())
-      shot.name = "\(id) \(name)"
-      shot.lifetime = .keepAlways
-      add(shot)
+      XCTAssertEqual(title.frame.minY < date.frame.minY, written, name)
       date.tap()
       XCTAssertTrue(app.staticTexts["date"].waitForExistence(timeout: 10))
       XCTAssertTrue(date.waitForNonExistence(timeout: 10))
     }}
-  }}
-  @MainActor func testPageMenu() {{
-    continueAfterFailure = false
-    check("{}", [true, true])
-    check("{}", [false, false])
-    check("{}", [true, false])
     let bar = XCUIApplication(bundleIdentifier: "{}")
     bar.launch()
     let sort = bar.navigationBars.buttons["Sort"]
@@ -1077,9 +1230,17 @@ final class Observe: XCTestCase {{
     XCTAssertTrue(bar.staticTexts["date"].waitForExistence(timeout: 10))
     sort.tap()
     XCTAssertTrue(bar.staticTexts["Late"].waitForExistence(timeout: 10), bar.debugDescription)
+    bar.buttons["Title"].tap()
+    XCTAssertTrue(bar.staticTexts["title"].waitForExistence(timeout: 10))
+    bar.links["Lake"].press(forDuration: 1.5)
+    XCTAssertTrue(bar.buttons["Keep"].waitForExistence(timeout: 10), bar.debugDescription)
+    XCTAssertTrue(bar.staticTexts["Place"].exists, bar.debugDescription)
+    XCTAssertTrue(bar.staticTexts["Trips"].exists, bar.debugDescription)
+    bar.buttons["Drop"].tap()
+    XCTAssertTrue(bar.staticTexts["dropped"].waitForExistence(timeout: 10))
   }}
 }}"#,
-        fixed.identifier, automatic.identifier, bound.identifier, bar.identifier
+        page.identifier, bar.identifier
     );
     ui::run_xctest(&device, "testPageMenu", &test)
 }

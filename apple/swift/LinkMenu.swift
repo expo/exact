@@ -67,29 +67,35 @@ final class LinkMenu: UIContextMenuInteraction {
 
   // A deferred placeholder changes the size of the menu during the lift.
   // Only use one while a previous input is still in flight.
-  static func menu(
-    _ host: SessionView, title: @escaping @MainActor () -> String = { "" },
-    _ provider: @escaping Provider
-  ) -> UIMenu? {
+  static func menu(_ host: SessionView, _ link: LinkMenu, _ provider: @escaping Provider)
+    -> UIMenu?
+  {
     guard host.canResolveMenuNow else {
-      // The input in flight can change the title, so it arrives with the rows.
-      return UIMenu(children: [
-        UIDeferredMenuElement { complete in
-          provider { items in
-            let title = title()
-            complete(
-              items.isEmpty || title.isEmpty
-                ? items : [UIMenu(title: title, options: .displayInline, children: items)])
+      let opened = link.title(host)
+      return UIMenu(
+        title: opened,
+        children: [
+          UIDeferredMenuElement { [weak host, weak link] complete in
+            provider { items in
+              complete(items)
+              // The input in flight can change the title, and UIKit asks only for the rows.
+              // An update in the turn that gives it the rows has no effect.
+              DispatchQueue.main.async {
+                guard let host, let link, !items.isEmpty else { return }
+                let title = link.title(host)
+                if title == opened { return }
+                link.updateVisibleMenu { _ in UIMenu(title: title, children: items) }
+              }
+            }
           }
-        }
-      ])
+        ])
     }
     var items: [UIMenuElement] = []
     provider { items = $0 }
-    return items.isEmpty ? nil : UIMenu(title: title(), children: items)
+    return items.isEmpty ? nil : UIMenu(title: link.title(host), children: items)
   }
 
-  fileprivate func title(_ host: SessionView) -> String {
+  private func title(_ host: SessionView) -> String {
     guard let scene = host.snapshot, let menu = source(host) else { return "" }
     return menuTitle(scene, menu.node)
   }
@@ -155,9 +161,8 @@ extension SessionView: UIContextMenuInteractionDelegate {
     guard let link = interaction as? LinkMenu, let opening = link.opening(self) else { return nil }
     let configuration = UIContextMenuConfiguration(identifier: opening.id, previewProvider: nil) {
       [weak self, weak link] _ in
-      guard let self else { return nil }
-      return LinkMenu.menu(
-        self, title: { [weak self] in self.flatMap { link?.title($0) } ?? "" }, opening.provider)
+      guard let self, let link else { return nil }
+      return LinkMenu.menu(self, link, opening.provider)
     }
     let binding: ExactSceneContextMenu? = snapshot?.row(link.id, .contextmenu)
     configuration.preferredMenuElementOrder = menuElementOrder(binding?.menu_order)
