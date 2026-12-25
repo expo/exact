@@ -5,11 +5,13 @@ own controls. The two pages have separate private stores. Start a local
 server on `127.0.0.1:8080` with pages at `/article` and `/reference`,
 then run `exact build macos --unsigned` from this directory.
 
-Focus the article to use Command–[ and Command–] for history and Command–R
-for reload. Float the article in a picture-in-picture window, then dock it
-to continue with the same history. Compare snapshot toggles between a still
-image and the live page. The image stays in memory. Toggle inspection makes
-the article available to Web Inspector for this mount.
+Select **Float or dock** to move the article into a floating panel.
+Closing the panel returns the same page and history to the main window.
+Select **Focus article** to give the article keyboard focus in either
+window. Use Command–[ and Command–] for history and Command–R to reload.
+**Compare snapshot** toggles between an image held in memory and the
+live page. **Toggle inspection** makes the article available to Web
+Inspector for this mount.
 
 The article's native provider uses the browser package already selected
 by the reference page. It declares four app capabilities in
@@ -17,9 +19,11 @@ by the reference page. It declares four app capabilities in
 `app.json` blocks that provider. The sample declines media capture and, on
 macOS 27 and later, geolocation. It offers files only through a foreground
 system picker for the main frame. Downloads need macOS 15.2 or later,
-where WebKit can confirm user initiation. The app refuses redirects and
-requires a new file selected in a save sheet.
+where WebKit can confirm user initiation. The app refuses download
+redirects. Choose a new filename in the save sheet. Even if you confirm
+**Replace**, the sheet asks for another name and leaves the file intact.
 
-The loopback test uses a temporary folder and an inactive window. It tests
-declining an unsolicited download and receiving a small attachment without
-opening a picker or changing any system permission.
+The loopback test opens and cancels both file sheets in the focused
+panel. It also declines unrequested downloads, refuses a download in an
+inactive window and cancels a redirect. A separate delegate saves a
+seven-byte attachment in a temporary folder.

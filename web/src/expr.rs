@@ -96,6 +96,8 @@ pub(crate) struct Scope {
     pub(crate) fixed_fields: bool,
     pub(crate) range_reads: Option<RangeReads>,
     pub(crate) instances: bool,
+    /// The visit whose own state a request reads, by name.
+    pub(crate) visit: Option<&'static str>,
     pub(crate) qualified_keys: bool,
     pub alternatives: bool,
     pub(crate) lazy_conditions: bool,
@@ -631,6 +633,15 @@ fn lower_checked(
                     Some(entry("nav".into(), false))
                 }
                 Opcode::LoadSlot => Some(printer::load_slot(plan, scope, id, format_numbers)?),
+                Opcode::LoadDerive
+                    if scope.visit.is_some() && plan.derives[id as usize].owner.is_some() =>
+                {
+                    let read = format!("visitDerives[{id}]([,{}])", scope.visit.unwrap());
+                    Some(Entry {
+                        option: is_option(plan.derives[id as usize].ty),
+                        ..entry(read, false)
+                    })
+                }
                 Opcode::LoadDerive
                     if scope
                         .component_def
