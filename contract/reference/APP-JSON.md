@@ -224,9 +224,9 @@ Read a value with `searchParam(top(nav), "url")` on `/inbox`. A part that the se
 
 The app appears in the share sheet for text when it names `text`, and for pages and links when it names `url` or `title`. An app that names `text` and not `url` gets the address in `text`. By default the extension saves the share, up to 65,536 UTF-8 bytes in all, and returns to the sender.
 
-The inbox holds up to 32 shares. On each foreground entry the app opens the oldest valid share once the receiving view is ready. It removes the item after the route opens. If opening fails, the app tries the same item on the next foreground entry. If the user needs to sign in, save the share in persistent app state when the route opens.
+The inbox holds up to 32 shares. On each foreground entry the app opens the oldest valid share once the receiving view is ready. It removes the item after the route opens. If opening fails, the app tries the same item on the next foreground entry. If the user needs to sign in, save the share in persistent app state when the route opens. An app with [records per account](../../docs/site/pages/sign-in.md#keep-records-per-account) forgets that state when the login changes, so it opens the route with the last share again after a sign-in.
 
-Use a single-window app without collections, Canvas drawers or worlds. Build from source with `exact build ios --sdk simulator`. For `exact build ios --sdk device --unsigned`, enable the same App Group `group.<bundle-id>.share` on the app and the `<bundle-id>.share` extension. Use `host.ios.bundleId` when set, otherwise `app.id`. Sign the extension first using `share-entitlements.plist`, then the app using `entitlements.plist`. Release plans report the required archive or catalogue link. Omit `share_target` for Android, macOS, Linux and Windows builds.
+Use a single-window app without Canvas drawers or worlds. Build from source with `exact build ios --sdk simulator`. For `exact build ios --sdk device --unsigned`, enable the same App Group `group.<bundle-id>.share` on the app and the `<bundle-id>.share` extension. Use `host.ios.bundleId` when set, otherwise `app.id`. Sign the extension first using `share-entitlements.plist`, then the app using `entitlements.plist`. Release plans report the required archive or catalogue link. Omit `share_target` for Android, macOS, Linux and Windows builds.
 
 ### Handling text inside the iOS share sheet
 
@@ -286,11 +286,11 @@ export function submitShared(share: { score: string }, answer: ShareAnswer | nul
 ```
 
 - **Grants.** Name each origin in full with `net.fetch`, and each secret with `secret.keep` and no [user presence](#require-user-presence). `share.ts` takes no other grants.
-- **Secrets.** `{secret:session}` in a header value stands for the kept secret. The extension fills it in from the app's Keychain, and the function never sees it. A secret that a local Swift module keeps is a generic password with the service `<bundle-id>/exact.secrets` and the secret's name as its account. On a device, the provisioning profile of `<bundle-id>.share` must allow the keychain groups in `share-entitlements.plist`.
+- **Secrets.** `{secret:session}` in a header value stands for the kept secret. The extension fills it in from the app's Keychain, and the function never sees it. With the app's own [`auth`](#oauth-clients), name `auth.secret`, such as `secret.keep auth.access_token` and `Bearer {secret:auth.access_token}`. The extension then sends the token of the person who is signed in. A login [to two APIs](../../docs/site/pages/sign-in.md#sign-in-to-two-apis-on-apple-hosts) sends each API its own token. A secret that a local Swift module keeps is a generic password with the service `<bundle-id>/exact.secrets` and the secret's name as its account. On a device, the provisioning profile of `<bundle-id>.share` must allow the keychain groups in `share-entitlements.plist`.
 - **The request** is a `POST` that carries no stored cookies. The request and the answer hold at most 64 KiB each. A redirect is not followed, so its 3xx status is the answer. Without a `content-type` header the body is sent as plain text.
 - **One request per share.** A second `send` counts as `open`.
 
-The share goes to the inbox as with `open` when the secret is missing, the server cannot be reached or the answer does not arrive within the 10 seconds. The server may still have accepted a request whose answer was lost, so accept the same share twice. The extension cannot refresh an expired token. Return `open` for a 401 and refresh it in the app.
+The share goes to the inbox as with `open` when the secret is missing, nobody is signed in, the token has expired, the server cannot be reached or the answer does not arrive within the 10 seconds. The server may still have accepted a request whose answer was lost, so accept the same share twice. The extension cannot refresh an expired token. Return `open` for a 401 and refresh it in the app.
 
 ### Background tasks on iOS
 

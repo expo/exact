@@ -34,41 +34,49 @@ final class Observe: XCTestCase {
     expect(reader.staticTexts["Home"].firstMatch)
   }
 
+  /// Opens the sheet of the sender and taps the app in it.
+  @MainActor private func share(
+    _ button: String, from sender: XCUIApplication, to target: XCUIElement
+  ) {
+    sender.launch()
+    let send = sender.buttons[button].firstMatch
+    expect(send)
+    send.tap()
+    expect(target)
+    // A tap on the sheet while it slides in is lost.
+    var frame = CGRect.null
+    while target.frame != frame {
+      frame = target.frame
+      RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    }
+    target.tap()
+  }
+
+  /// The share opens in the app once.
+  @MainActor private func expectDraft(
+    _ text: String, in app: XCUIApplication, from sender: XCUIApplication, to target: XCUIElement
+  ) {
+    expect(target, present: false)
+    XCTAssertEqual(sender.state, .runningForeground)
+    app.launch()
+    expect(app.staticTexts[text].firstMatch)
+    app.launch()
+    expect(app.staticTexts["Home"].firstMatch)
+  }
+
   @MainActor func testPostText() throws {
     continueAfterFailure = false
     let sender = XCUIApplication(bundleIdentifier: "com.example.sender")
     let ranking = XCUIApplication(bundleIdentifier: "com.example.ranking")
     let target = sender.cells["Ranking"].firstMatch
-    func share(_ button: String) {
-      sender.launch()
-      let send = sender.buttons[button].firstMatch
-      expect(send)
-      send.tap()
-      expect(target)
-      // A tap on the sheet while it slides in is lost.
-      var frame = CGRect.null
-      while target.frame != frame {
-        frame = target.frame
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-      }
-      target.tap()
-    }
-    func expectDraft(_ text: String) {
-      expect(target, present: false)
-      XCTAssertEqual(sender.state, .runningForeground)
-      ranking.launch()
-      expect(ranking.staticTexts[text].firstMatch)
-      ranking.launch()
-      expect(ranking.staticTexts["Home"].firstMatch)
-    }
     let score = "Puzzle 0:39 + 5% & #place café"
-    share("Share score")
-    expectDraft(score)
+    share("Share score", from: sender, to: target)
+    expectDraft(score, in: ranking, from: sender, to: target)
     ranking.buttons["Sign in"].firstMatch.tap()
     expect(ranking.staticTexts["Signed in"].firstMatch)
     ranking.terminate()
 
-    share("Share score")
+    share("Share score", from: sender, to: target)
     expect(sender.staticTexts["✓"].firstMatch)
     let line = sender.staticTexts["Ranked 2 of 4"].firstMatch
     expect(line)
@@ -86,9 +94,41 @@ final class Observe: XCTestCase {
       ("Throw", "Throw"), ("Share practice", "Practice 0:39"), ("Multiline", "Multiline"),
       ("Oversized", "Oversized"), ("Timeout", "Timeout"),
     ] {
-      share(button)
-      expectDraft(draft)
+      share(button, from: sender, to: target)
+      expectDraft(draft, in: ranking, from: sender, to: target)
     }
+  }
+
+  @MainActor func testPostSignedIn() throws {
+    continueAfterFailure = false
+    let sender = XCUIApplication(bundleIdentifier: "com.example.sender")
+    let club = XCUIApplication(bundleIdentifier: "com.example.club")
+    let target = sender.cells["Club"].firstMatch
+    let score = "Puzzle 0:39 + 5% & #place café"
+    share("Share score", from: sender, to: target)
+    expectDraft(score, in: club, from: sender, to: target)
+    club.terminate()
+
+    share("Throw", from: sender, to: target)
+    expect(target, present: false)
+    club.launch()
+    expect(club.staticTexts["Throw"].firstMatch)
+    club.buttons["Sign in"].firstMatch.tap()
+    let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Continue"]
+    if prompt.waitForExistence(timeout: 20) { prompt.tap() }
+    expect(club.staticTexts["Signed in as ada"].firstMatch)
+    expect(club.staticTexts["Throw"].firstMatch)
+    club.terminate()
+
+    share("Share score", from: sender, to: target)
+    expect(sender.staticTexts["Ranked 2 of 4"].firstMatch)
+    sender.buttons["OK"].firstMatch.tap()
+    expect(target, present: false)
+    XCTAssertEqual(club.state, .notRunning)
+
+    share("Throw", from: sender, to: target)
+    expectDraft("Throw", in: club, from: sender, to: target)
+    expect(club.staticTexts["Signed in as ada"].firstMatch)
   }
 
   @MainActor func testReceiveText() throws {

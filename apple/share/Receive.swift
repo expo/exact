@@ -6,7 +6,8 @@ import UIKit
   UnsafeRawPointer(Unmanaged.passUnretained(pendingShare).toOpaque())
 }
 
-extension ScreenController {
+/// The build writes `ShareScreen`: the controller whose `soleSession` opens a share.
+extension ShareScreen {
   @objc fileprivate func shareSceneActivated(_ note: Notification) {
     NotificationCenter.default.removeObserver(self, name: note.name, object: note.object)
     receiveSharedText(self, foreground: true)
@@ -33,8 +34,14 @@ func shareEncoded(_ text: some StringProtocol) -> String? {
   shareEncoded(text)
 }
 
+/// Where `view` opened its last share.
+@MainActor
+func openedShare(_ view: SessionView) -> String? {
+  objc_getAssociatedObject(view, shareKey) as? String
+}
+
 @MainActor @discardableResult
-func receiveSharedText(_ screen: ScreenController, foreground: Bool) -> Task<Void, Never>? {
+func receiveSharedText(_ screen: ShareScreen, foreground: Bool) -> Task<Void, Never>? {
   // Only an early foreground entry needs a marker on the controller until its first layout.
   guard foreground || objc_getAssociatedObject(screen, shareKey) != nil else { return nil }
   guard let view = screen.soleSession else {
@@ -48,7 +55,7 @@ func receiveSharedText(_ screen: ScreenController, foreground: Bool) -> Task<Voi
     let center = NotificationCenter.default
     center.removeObserver(screen, name: UIScene.didActivateNotification, object: scene)
     center.addObserver(
-      screen, selector: #selector(ScreenController.shareSceneActivated(_:)),
+      screen, selector: #selector(ShareScreen.shareSceneActivated(_:)),
       name: UIScene.didActivateNotification, object: scene)
     return nil
   }
@@ -61,7 +68,11 @@ func receiveSharedText(_ screen: ScreenController, foreground: Bool) -> Task<Voi
             let scene = view.window?.windowScene, scene.activationState != .background
           else { return false }
           view.open(sharePrefix + value)
-          guard let failure = view.failure else { return true }
+          guard let failure = view.failure else {
+            objc_setAssociatedObject(
+              view, shareKey, sharePrefix + value, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            return true
+          }
           objc_setAssociatedObject(failure, shareKey, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
           return false
         }

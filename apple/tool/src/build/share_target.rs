@@ -75,7 +75,7 @@ fn parts(target: &Value) -> Vec<&'static str> {
 pub(crate) fn check(
     manifest: &Value,
     plan: &exact_plan::Plan,
-    standalone: bool,
+    shares: bool,
 ) -> std::result::Result<(), String> {
     let_or_return!(Some(target) = manifest.get("share_target") => Ok(()));
     let refuse = |why: &str| {
@@ -84,8 +84,8 @@ pub(crate) fn check(
              Remove `share_target` from app.json to build the app alone."
         )
     };
-    reject_if!(!standalone || publication::supports_multiple_scenes(plan) =>
-        refuse("a standalone, single-window app without collections, Canvas drawers or worlds"));
+    reject_if!(!shares || publication::supports_multiple_scenes(plan) =>
+        refuse("a single-window app without Canvas drawers or worlds"));
     let action = target["action"].as_str().unwrap_or_default();
     reject_if!(!action.starts_with('/') || action.starts_with("//") ||
         action.contains(['?', '#', '\\']) || action.chars().any(char::is_control) =>
@@ -114,7 +114,13 @@ pub(crate) fn check(
     Ok(())
 }
 
-pub(super) fn link(manifest: &Value, id: &str, registry: &mut String, sources: &mut Vec<PathBuf>) {
+pub(super) fn link(
+    manifest: &Value,
+    id: &str,
+    account: bool,
+    registry: &mut String,
+    sources: &mut Vec<PathBuf>,
+) {
     let_or_return!(Some(target) = manifest.get("share_target") => ());
     sources.group("share", &["Inbox", "Receive"]);
     let mut prefix = target["action"].as_str().unwrap().to_owned();
@@ -125,8 +131,13 @@ pub(super) fn link(manifest: &Value, id: &str, registry: &mut String, sources: &
         let names = PARTS.map(|part| parameter(target, part).unwrap_or_default());
         *registry += &format!("let shareNames = {names:?}\n");
     }
+    let screen = if account {
+        "AccountOriginStartup"
+    } else {
+        "ScreenController"
+    };
     *registry += &format!(
-        "let shareGroup = {:?}\nlet sharePrefix = {prefix:?}\n",
+        "typealias ShareScreen = {screen}\nlet shareGroup = {:?}\nlet sharePrefix = {prefix:?}\n",
         share_group(id),
     );
 }
@@ -298,6 +309,14 @@ fn link_handler(
     Ok(())
 }
 
+/// Where Exact's sign-in keeps the access token `name` (auth/oauth/src/session.rs, `slot_key`),
+/// without the number of the slot.
+pub(crate) fn session_slot(name: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let hash = format!("{:x}", Sha256::digest(name));
+    format!("auth.slot.{}.", &hash[..16])
+}
+
 pub(super) fn package(
     ctx: &swift_link::SwiftLinkInputs<'_>,
     opts: &PlistOptions,
@@ -327,6 +346,12 @@ pub(super) fn link_arguments(
         if !code.secrets.is_empty() {
             info["ExactShareSecrets"] = json!(code.secrets);
             info["ExactShareSecretService"] = json!(format!("{}/exact.secrets", ctx.identifier));
+            if let Some(name) = ctx.manifest.json["auth"]["secret"]
+                .as_str()
+                .filter(|name| code.secrets.iter().any(|kept| kept == name))
+            {
+                info["ExactShareSession"] = json!([name, session_slot(name)]);
+            }
         }
         if code
             .origins

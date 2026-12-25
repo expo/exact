@@ -626,7 +626,7 @@ pub fn check_ios_plan(
             None,
         ));
     }
-    if let Err(message) = build::share_target::check(&manifest.json, plan, standalone) {
+    if let Err(message) = build::share_target::check(&manifest.json, plan, !canvas && !has_world) {
         refusals.push(app_error(Some("share_target".into()), message, None));
     }
     if let Err(message) = manifest.admit_data_actor(standalone, true) {

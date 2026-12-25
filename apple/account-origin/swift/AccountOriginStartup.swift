@@ -16,6 +16,9 @@ class AccountOriginStartup: UIViewController, UIWindowSceneDelegate {
   private(set) var mounted: SessionView?
   private var host: AccountOriginHost?
   private var refusal: UILabel?
+  /// The share of the view that asked for a sign-in. The app's state goes with that view, so the
+  /// next one opens the share again.
+  private var share: String?
 
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
@@ -46,7 +49,8 @@ class AccountOriginStartup: UIViewController, UIWindowSceneDelegate {
     host.onUpdate = { [weak self] in self?.mounted?.take() }
     host.onRefusal = { [weak self] why in self?.show(why) }
     host.onAuthorize = { [weak self] url, callback, done in
-      guard let view = self?.mounted else { return done(2, nil) }
+      guard let self, let view = self.mounted else { return done(2, nil) }
+      self.share = openedShare(view)
       accountOriginAuthorize(view, url, callback, done)
     }
     self.host = host
@@ -82,7 +86,18 @@ class AccountOriginStartup: UIViewController, UIWindowSceneDelegate {
 
   func mount(_ session: UnsafeMutableRawPointer?, at url: String = "exact3:///") {
     mounted = remount { session.flatMap(self.shown) }
-    mounted?.open(url, launching: true)
+    guard let mounted else { return }
+    mounted.open(share ?? url, launching: true)
+    share = nil
+    receiveSharedText(self, foreground: false)
+  }
+
+  /// The view in which a share opens.
+  var soleSession: SessionView? { mounted }
+
+  // https://developer.apple.com/documentation/uikit/uiscenedelegate/scenewillenterforeground(_:)
+  func sceneWillEnterForeground(_ scene: UIScene) {
+    receiveSharedText(self, foreground: true)
   }
 
   /// The view shown after the mounted one, which hands the delivery host back first.
@@ -168,3 +183,8 @@ private func lendOriginDelivery<T: NSObject>(_: T, to _: SessionView) {}
 private func keepOriginDelivery<T: NSObject>(_: T, from _: SessionView) {}
 @inline(__always)
 private func closeOriginDelivery<T: NSObject>(_: T) {}
+// Receive.swift outranks these in an app with `share_target`.
+@inline(__always)
+private func openedShare<T: NSObject>(_: T) -> String? { nil }
+@inline(__always)
+private func receiveSharedText<T: NSObject>(_: T, foreground _: Bool) {}

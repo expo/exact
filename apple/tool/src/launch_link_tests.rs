@@ -384,6 +384,35 @@ component Share:
 }
 
 #[test]
+fn an_app_with_collections_and_a_sign_in_can_take_shares() {
+    let club = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/simulator/share/club");
+    let compiled = contract::compile_path_ported(&club.join("app.contract")).unwrap();
+    let contract::PortCompiled::Collection(compiled) = compiled else {
+        panic!("expected collections")
+    };
+    let plan = compiled.plan.plan();
+    crate::admit::check_ios_plan(plan, &club, true, true).unwrap();
+    let app = tempfile::tempdir().unwrap();
+    let manifest = fs::read_to_string(club.join("app.json")).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    manifest["worlds"] = json!({"world": "exact-game-plant-life"});
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    let errors = crate::admit::check_ios_plan(plan, app.path(), true, true).unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|e| e.key.as_deref() == Some("share_target")));
+}
+
+/// The name under which auth/oauth/tests/session.rs finds the access token.
+#[test]
+fn the_share_extension_reads_the_slot_of_the_sign_in() {
+    assert_eq!(
+        share_target::session_slot("auth.access_token") + "0",
+        "auth.slot.1ab196fdd4d9b433.0"
+    );
+}
+
+#[test]
 fn unsigned_product_separates_app_and_extension_grants() {
     use exact_apple_stamp::{plist::Entitlements, SdkTarget};
 
@@ -449,27 +478,32 @@ fn unsigned_product_separates_app_and_extension_grants() {
             &info["NSExtension"]["NSExtensionAttributes"]["NSExtensionJavaScriptPreprocessingFile"];
         assert_eq!(script, "Page");
     }
-    let link = |params| {
+    let link = |params, account| {
         let manifest = json!({"share_target": {"action": "/inbox", "params": params}});
         let (mut registry, mut sources) = (String::new(), Vec::new());
-        share_target::link(&manifest, id, &mut registry, &mut sources);
+        share_target::link(&manifest, id, account, &mut registry, &mut sources);
         let names: Vec<_> = (sources.iter().map(|path| path.file_stem().unwrap()))
             .map(|name| name.to_str().unwrap().to_owned())
             .collect();
         (registry, names)
     };
     let group = "let shareGroup = \"group.org.example.receiver.share\"\n";
-    let (registry, names) = link(json!({"text": "body"}));
+    let screen = "typealias ShareScreen = ScreenController\n";
+    let (registry, names) = link(json!({"text": "body"}), false);
     assert_eq!(names, ["Inbox", "Receive"]);
     assert_eq!(
         registry,
-        format!("{group}let sharePrefix = \"/inbox?body=\"\n")
+        format!("{screen}{group}let sharePrefix = \"/inbox?body=\"\n")
     );
-    let (registry, names) = link(json!({"text": "b", "url": "u"}));
+    let (registry, _) = link(json!({"text": "body"}), true);
+    assert!(registry.starts_with("typealias ShareScreen = AccountOriginStartup\n"));
+    let (registry, names) = link(json!({"text": "b", "url": "u"}), false);
     assert_eq!(names, ["Inbox", "Receive", "Query"]);
     assert_eq!(
         registry,
-        format!("let shareNames = [\"u\", \"\", \"b\"]\n{group}let sharePrefix = \"/inbox\"\n")
+        format!(
+            "let shareNames = [\"u\", \"\", \"b\"]\n{screen}{group}let sharePrefix = \"/inbox\"\n"
+        )
     );
     let info = info(json!({"text": "body"}));
     assert!(info.get("ExactShareParts").is_none());

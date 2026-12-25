@@ -92,11 +92,11 @@ pub(super) fn admit(
         if origin.is_some() {
             own.leave_core(manifest)?;
         }
-        let standalone = !shared_host
-            && origin.is_none()
+        let shares = !shared_host
             && selected_canvas.is_none()
             && app_worlds.is_empty()
             && !selection::app_drawers_requested(&compiled.0, app_dir, compile_only);
+        let standalone = shares && origin.is_none();
         manifest
             .admit_data_actor(standalone, development)
             .map_err(|why| Failure::finding(why, &fix))?;
@@ -116,7 +116,7 @@ pub(super) fn admit(
         }
         widgets::check(manifest, &compiled.0, standalone && development).map_err(Failure::check)?;
         if resident.is_none() && (!compile_only || manifest.json.get("share_target").is_some()) {
-            publication::check_extensions(app_dir, manifest, &compiled.0, standalone)?;
+            publication::check_extensions(app_dir, manifest, &compiled.0, shares)?;
             share_code = share_target::handler(&manifest.json, &compiled.1, true, development)
                 .map_err(Failure::check)?;
         }
