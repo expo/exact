@@ -129,10 +129,12 @@ fn a_call_that_leaves_a_control_unnamed_is_refused_among_many() {
       Go():
         text \"own\"
 ";
+    let one_of = press.replace("label: string", "label: enum<\"a\", \" \">");
     let link = "component Tab(label: string):\n  view:\n    link href=\"/\":\n      column:\n        Words(label=label)\n";
     let hand = "component Hand(label: string):\n  view:\n    column:\n      Press(label=label)\n";
     for (call, components) in [
         ("Press(label=\"{}\")", press.to_owned()),
+        ("Press(label=\"{}\")", one_of),
         ("Hand(label=\"{}\")", hand.to_owned() + press),
         ("Go():\n        text \"{}\"", slot.to_owned()),
         ("Tab(label=\"{}\")", link.to_owned() + words),
@@ -146,16 +148,18 @@ fn a_call_that_leaves_a_control_unnamed_is_refused_among_many() {
         ),
     ] {
         for uses in USES {
-            let page = |last: &str| {
-                let calls = |label, n| format!("      {}\n", call.replace("{}", label)).repeat(n);
+            let page = |unnamed: Option<usize>| {
+                let label = |i| if unnamed == Some(i) { " " } else { "a" };
+                let calls = (0..uses).map(|i| format!("      {}\n", call.replace("{}", label(i))));
                 "component App:\n  view:\n    column:\n      text \"page\"\n".to_owned()
-                    + &calls("a", uses - 1)
-                    + &calls(last, 1)
+                    + &calls.collect::<String>()
                     + &components
             };
-            accepted(&page("a"));
-            let both = compile_both_source(&page(" ")).unwrap();
-            assert_both_refused(both, "lower-control-unnamed");
+            accepted(&page(None));
+            for unnamed in [0, uses - 1] {
+                let both = compile_both_source(&page(Some(unnamed))).unwrap();
+                assert_both_refused(both, "lower-control-unnamed");
+            }
         }
     }
 }

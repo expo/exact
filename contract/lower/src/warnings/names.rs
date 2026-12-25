@@ -180,6 +180,8 @@ impl<'a> Call<'a> {
         match value {
             Expr::Str(v, _) => v.trim().is_empty(),
             Expr::Ident(name, _) => self.blank.contains(name.as_str()),
+            // The inliner gives an enum literal its type.
+            Expr::Typed(value, ..) => self.blank(value),
             Expr::Template(parts, _) => parts.iter().all(|p| match p {
                 TemplatePart::Text(t) => t.trim().is_empty(),
                 TemplatePart::Expr(e) => self.blank(e),
