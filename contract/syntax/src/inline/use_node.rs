@@ -160,6 +160,10 @@ fn value_names(c: &Component) -> BTreeSet<String> {
 
 /// `expr`, which the root evaluates, inside the view `let`s that it reads.
 fn with_lets(mut expr: Expr, lets: &[(String, Expr)]) -> Expr {
+    // The type of a state is read from the outermost expression.
+    if let Expr::Typed(value, ty, span) = expr {
+        return Expr::Typed(Box::new(with_lets(*value, lets)), ty, span);
+    }
     for (name, value) in lets.iter().rev() {
         if expr_mentions_free(&expr, &BTreeSet::from([name.as_str()])) {
             expr = Expr::Let {
@@ -986,14 +990,14 @@ fn prepare_use<'a>(
         }
     }
     for st in &c.states {
-        let expr = subst_expr(&st.expr, &mut child);
+        let expr = with_lets(subst_expr(&st.expr, &mut child), &ctx.lets);
         if state_owner != owner {
             super::owned::refuse_framed_state(c, &expr, st, ctx);
         }
         ctx.extra_states.push((
             Binding {
                 name: names[&st.name].clone(),
-                expr: with_lets(expr, &ctx.lets),
+                expr,
                 span: st.span,
             },
             state_owner,

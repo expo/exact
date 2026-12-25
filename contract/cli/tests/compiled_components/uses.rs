@@ -240,5 +240,14 @@ fn a_state_starts_from_a_let_around_its_call() {
         let node = runner.kernel().node(view).unwrap();
         assert_eq!(node.props.str(PropId::Text), Some("60"), "{uses} calls");
         explore("a state from a let", plan, inline).unwrap();
+        // The state keeps its written type, which `size` asks for.
+        let list = src
+            .replace("let seed = more * 10", "let seed = [more, more]")
+            .replace("start: number", "start: number[5]")
+            .replace("state n = start", "state n: number[5] = start")
+            .replace("n = n + start", "n = []")
+            .replace("`${n}`", "`${size(n)}`");
+        let list = "fn size(xs: number[5]) -> number = xs.length\n".to_owned() + &list;
+        accepted(&list);
     }
 }
