@@ -873,6 +873,8 @@ pub mod op {
     pub use crate::callback::{bind, drop_local, filter, local, map, membership_count};
     pub use crate::expressions::equal;
     pub use crate::expressions::*;
+    #[cfg(exact_count_scalars)]
+    pub use crate::strings::count_scalars;
     pub fn number(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         f.stack.push(Value::Number(f64::from_bits(s.operand)));
         Ok(())
@@ -1154,13 +1156,13 @@ pub mod op {
 type Handler = fn(&mut Frame<'_>, &Step) -> Result<(), Trap>;
 /// The compiler's selection table. The runtime receives only the selected steps.
 macro_rules! handlers {
-    (local { $($locals:tt)* } functions { $($functions:tt)* } $($rest:tt)*) => {
-        #[cfg(exact_functions)]
-        handlers!(@selected local { $($locals)* None => { $($functions)* } } $($rest)*);
-        #[cfg(not(exact_functions))]
-        handlers!(@selected local { $($locals)* } $($rest)*);
+    (local { $($locals:tt)* } #[cfg($reader:ident)] $arity:expr => { $($ops:tt)* } $($rest:tt)*) => {
+        #[cfg($reader)]
+        handlers!(local { $($locals)* $arity => { $($ops)* } } $($rest)*);
+        #[cfg(not($reader))]
+        handlers!(local { $($locals)* } $($rest)*);
     };
-    (@selected
+    (
         local { $($arity:expr => { $($local:ident => $step:ident,)+ })+ }
         reads { $($read:ident => $load:ident,)+ }
         other { $($other:ident => $run:ident,)+ }
@@ -1215,7 +1217,10 @@ handlers! {
             Record => record, List => list,
         }
     }
-    functions {
+    #[cfg(exact_count_scalars)] Some(1) => {
+        CountScalars => count_scalars,
+    }
+    #[cfg(exact_functions)] None => {
         CallFn => call_fn,
     }
     reads {
