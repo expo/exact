@@ -1,9 +1,5 @@
-//! `@exact/local-auth`: Biometric / local device authentication cleanly paired with
-//! `secret.keep` over immutable `CallContext` (LLP 1172.008.000 §3.3).
-//!
-//! Eliminates Apple's `context.origin` race, keeps simulator SecAccessControl workarounds
-//! isolated from real device evaluation, and aligns Android Class-3 biometry reporting
-//! with `protectSecret` / `unprotectSecret`.
+//! `@exact/local-auth`: asks for biometry or the device passcode over an immutable
+//! `CallContext` (LLP 1172.008.000 §3.3).
 #![forbid(unsafe_code)]
 
 pub mod native;
@@ -11,11 +7,10 @@ pub mod native;
 #[cfg(test)]
 mod tests;
 
-use exact_module_door::{CallContext, CallOrigin};
+use exact_module_door::CallContext;
 use exact_module_doubles::{L1Reducer, ReducerEffect, ReducerInput, ReducerState, StepEnv};
 pub use exact_module_schema::local::local_auth::*;
 use exact_module_schema::*;
-use exact_secrets::desktop::{DesktopSecretStore, OsCredentialBackend, SecretStoreError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -87,80 +82,6 @@ pub trait AuthEvaluator {
         require_strong_for_secret: bool,
         ctx: &CallContext,
     ) -> Result<(), LocalAuthError>;
-}
-
-/// Pairs local biometric authentication with `secret.keep` without host inversion
-/// (LLP 1172.008.000 §3.3).
-pub struct LocalAuthService<E: AuthEvaluator, B: OsCredentialBackend> {
-    evaluator: E,
-    secrets: DesktopSecretStore<B>,
-}
-
-impl<E: AuthEvaluator, B: OsCredentialBackend> LocalAuthService<E, B> {
-    pub fn new(evaluator: E, secrets: DesktopSecretStore<B>) -> Self {
-        Self { evaluator, secrets }
-    }
-
-    pub fn capabilities(&self) -> LocalAuthCapabilities {
-        self.evaluator.capabilities()
-    }
-
-    fn verify_call_context(ctx: &CallContext) -> Result<(), LocalAuthError> {
-        if !ctx.foreground {
-            return Err(LocalAuthError::ForegroundRequired);
-        }
-        if !ctx.user_activation && ctx.origin != CallOrigin::UserGesture {
-            return Err(LocalAuthError::UserActivationRequired);
-        }
-        Ok(())
-    }
-
-    pub fn authenticate(&self, reason: &str, ctx: &CallContext) -> Result<(), LocalAuthError> {
-        Self::verify_call_context(ctx)?;
-        self.evaluator.evaluate_prompt(reason, false, ctx)
-    }
-
-    /// Stores a secret gated behind Class-3 / Secure Enclave local auth.
-    pub fn protect_secret(
-        &self,
-        key: &str,
-        value: &str,
-        reason: &str,
-        ctx: &CallContext,
-    ) -> Result<(), LocalAuthError> {
-        Self::verify_call_context(ctx)?;
-        let caps = self.evaluator.capabilities();
-        if !caps.can_protect_secrets {
-            return Err(LocalAuthError::WeakBiometryRefused);
-        }
-        self.evaluator.evaluate_prompt(reason, true, ctx)?;
-        self.secrets
-            .write_secret(key, Some(value))
-            .map_err(map_secret_error)
-    }
-
-    /// Evaluates local auth using immutable `CallContext` before releasing a protected secret.
-    pub fn unprotect_secret(
-        &self,
-        key: &str,
-        reason: &str,
-        ctx: &CallContext,
-    ) -> Result<String, LocalAuthError> {
-        Self::verify_call_context(ctx)?;
-        let caps = self.evaluator.capabilities();
-        if !caps.can_protect_secrets {
-            return Err(LocalAuthError::WeakBiometryRefused);
-        }
-        self.evaluator.evaluate_prompt(reason, true, ctx)?;
-        match self.secrets.read_secret(key).map_err(map_secret_error)? {
-            Some(v) => Ok(v),
-            None => Err(LocalAuthError::NotFound),
-        }
-    }
-}
-
-fn map_secret_error(err: SecretStoreError) -> LocalAuthError {
-    LocalAuthError::SecretUnavailable(err.to_string())
 }
 
 const SWIFT_SOURCES: [&str; 2] = [

@@ -3588,7 +3588,6 @@ dependencies = [
  "exact-module-door",
  "exact-module-doubles",
  "exact-module-schema",
- "exact-secrets",
  "serde",
  "serde_json",
 ]
