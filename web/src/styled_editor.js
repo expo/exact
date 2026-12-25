@@ -161,7 +161,8 @@ function styledEditor(){
     before=null;return kept;
   }
 /*}else{*//*}beforeinput*/  function insert(data,type){
-    read();
+/*beforeinput{*/    if(type==='insertFromPaste'&&!propose(type,data))return;
+/*}else{*//*}beforeinput*/    read();
     if(splice(start,end,data,type))input(type,data);
   }
   function history(reverse){
@@ -241,9 +242,7 @@ function styledEditor(){
   });
 /*}else{*//*}atoms*/  n.addEventListener('paste',e=>{
     if(e.defaultPrevented||composing||!e.clipboardData)return;
-    e.preventDefault();
-    const text=e.clipboardData.getData('text/plain').replace(/\r\n?/g,'\n');
-    /*beforeinput{*/if(!propose('insertFromPaste',text))return;/*}else{*//*}beforeinput*/insert(text,'insertFromPaste');
+    e.preventDefault();insert(e.clipboardData.getData('text/plain').replace(/\r\n?/g,'\n'),'insertFromPaste');
   });
   n.addEventListener('beforeinput',e=>{
     if(e.defaultPrevented||composing||e.isComposing)return;

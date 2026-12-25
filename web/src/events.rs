@@ -986,7 +986,7 @@ fn runtime_for(
     let drag = drags(kinds);
     removal.push_if(
         hooks.drag_record,
-        &compact_script(include_str!("read-drop.js")),
+        &compact_script(&select_template(include_str!("read-drop.js"), "drag", drag)),
     );
     if drag {
         removal.push_str(&compact_script(&select_template(

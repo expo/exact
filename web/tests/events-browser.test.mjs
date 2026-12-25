@@ -508,7 +508,7 @@ test('beforeinput reaches the action before the field, which can cancel the edit
   }, undefined, [
     ['raw.preventDefault()', '0'],
     ['stopPropagation(){}}),true);', 'stopPropagation(){}}));'],
-    ["if(!propose('insertFromPaste',text))return;", ''],
+    ["if(type==='insertFromPaste'&&!propose(type,data))return;", ''],
     ["propose(k==='z'&&!e.shiftKey?'historyUndo':'historyRedo')", "history(k==='z'&&!e.shiftKey)"],
   ]);
 }, 60000);

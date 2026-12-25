@@ -24,8 +24,8 @@
       // Nothing was dropped, so the target must not stay marked.
       node._drag?.dragleave?.(data);
       throw error;
-    }/*}else{*/const picked = app.pickFiles(data.files);/*}drag*/
-    return handler.call(this, {...data, picked, stopPropagation() {}});
+    }
+    return handler.call(this, {...data, picked, stopPropagation() {}});/*}else{*/return handler.call(this, {...data, picked: app.pickFiles(data.files), stopPropagation() {}});/*}drag*/
   };
 }
 /*paste{*/function filePaste(handler) {
