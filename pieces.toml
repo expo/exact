@@ -880,6 +880,7 @@ grow = [
   [15, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
   [19, "A Mac app's icon file is drawn from a PNG of any size."],
   [7, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
+  [38, "Apps and their share and widget extensions can use declared iOS Keychain groups while keeping each bundle’s own group first for default writes."],
 ]
 
 [[piece]]
@@ -1817,6 +1818,7 @@ grow = [
   [7, "An iOS app builds with an SDK before 27.1: the reader of the vertical bar has a file of its own that joins only newer builds of apps that use it."],
   [32, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
   [20, "An app with a `timeout` on a source links the code that keeps it, and other apps keep their archive."],
+  [30, "Apps and their share and widget extensions can use declared iOS Keychain groups while keeping each bundle’s own group first for default writes."],
 ]
 
 [[piece]]
