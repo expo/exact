@@ -3042,6 +3042,7 @@ grow = [
   [8, "Move blocks out of two development files near the line limit. Two files near the limit of 1,500 lines change often: development/mod.rs of the engine (1,481) and controls_tests.rs of the session (1,485)."],
   [11, "The Android check and build name the line of a radio button that the app could not show, and say what to use instead."],
   [192, "A list prepares the rows at the exact place where a reveal will put its target, counting scroll padding, margins, offsets outside the row and scrollers inside the row, because the host moves the clip before the next scroll report."],
+  [3, "Android fields report a change next to every edit, an alert holds its button until the app has taken the text, and a field without a font size follows the text size of the phone."],
 ]
 
 [[piece]]
@@ -4463,6 +4464,7 @@ grow = [
   [5, "Give a part of three Android files near the line limit a file of its own; the next changes to them would not fit"],
   [62, "A switch and a checkbox show their state on Android, turn on a tap on them, beside them or on their label, and say the state to a screen reader."],
   [20, "Let an app use an Android iframe as a browser tab: navigate, traverse history and stop loading by command, and receive the page's address, title, history state, pressed links and load errors."],
+  [30, "Android fields report a change next to every edit, an alert holds its button until the app has taken the text, and a field without a font size follows the text size of the phone."],
 ]
 
 [[piece]]
