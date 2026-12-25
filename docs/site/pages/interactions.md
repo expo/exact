@@ -195,7 +195,7 @@ The Sort menu works on the web, iOS, macOS, Android and Linux. On iOS, the Sort 
 
 On the web, press Enter or Down on Sort to open the menu at the first available item. Press Up to start at the last one. If you set `autofocus` on an item, it takes focus instead. If the items load later, the menu takes focus when an item becomes available.
 
-For an iOS page menu, put the menu and its only opener under the same parent. Give the menu a unique ID that is constant or contains fixed text. Set `popovertarget` on the opener and omit `popovertargetaction` and event handlers. The opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Keep the menu flat, with one text label and a `press` action on each item.
+For an iOS page menu, give the menu an ID that no other menu of the page has. The ID is constant or contains fixed text. Mount the menu once, wherever its openers are mounted: beside them, elsewhere on the page or around all pages. Set `popovertarget` on each button that opens it and omit `popovertargetaction` and event handlers. An opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Keep the menu flat, with one text label and a `press` action on each item.
 
 You can repeat the items with `for`. To show a checkmark beside the current choice, set `role="menuitemradio"` and bind `aria-checked` on each item. Choose Second, then reopen the menu to see the checkmark move.
 
@@ -232,6 +232,33 @@ component App:
           column id=`menu-${id}` popover="auto" role="menu":
             button "Save" press=save(id) popovertarget=`menu-${id}` popovertargetaction="hide"
       text saved
+```
+
+The rows of a list and a button can also share one menu. Name it in `contextPopover` on each row and in `popovertarget` on the button. The row's `contextmenu` action runs before the menu opens, so it can note which row the choice is for.
+
+```contract
+routes nav:
+  home "/"
+  detail "/detail"
+component App:
+  state aimed = "all"
+  state last = ""
+  action aim(id: string):
+    aimed = id
+  action move(list: string):
+    last = `${aimed} to ${list}`
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          for id in ["A", "B"] key=id:
+            link href="/detail" contextmenu=aim(id) contextPopover="move":
+              text id
+          button "Move all" popovertarget="move"
+          column id="move" popover="auto" role="menu":
+            button "Inbox" press=move("Inbox") popovertarget="move" popovertargetaction="hide"
+            button "Later" press=move("Later") popovertarget="move" popovertargetaction="hide"
+          text last
 ```
 
 - iOS also draws a native menu in a routed navigation bar (`header` `row role="group"` inside a `navigationKey`).

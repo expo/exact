@@ -387,6 +387,52 @@ fn a_context_menu_replays_its_target_and_dismisses_on_choice() {
 }
 
 #[test]
+fn rows_and_a_button_share_a_menu_in_their_page_or_around_all_pages() {
+    let menu = r#"column id="rows" popover="auto" role="menu":
+  button "Inbox" press=move popovertarget="rows" popovertargetaction="hide" testId="inbox"
+"#;
+    let at = |pad: &str| -> String { menu.lines().map(|s| format!("{pad}{s}\n")).collect() };
+    for (page, around) in [
+        (at("          "), String::new()),
+        (String::new(), at("      ")),
+    ] {
+        let app = format!(
+            r#"routes nav:
+  home "/"
+  detail "/detail"
+component App:
+  state aimed = "all"
+  state last = ""
+  action aim(id: string):
+    aimed = id
+  action move:
+    last = `${{aimed}} moved`
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          for id in ["A", "B"] key=id:
+            link href="/detail" contextmenu=aim(id) contextPopover="rows" testId=id:
+              text id
+          button "Move all" popovertarget="rows" testId="open"
+{page}{around}"#
+        );
+        check(
+            &app,
+            r#"test "share a menu":
+  tap "open"
+  tap "inbox"
+  expect state last == "all moved"
+  tap "B" contextmenu
+  tap "inbox"
+  expect state last == "B moved"
+  tap "inbox" expect refusal
+"#,
+        );
+    }
+}
+
+#[test]
 fn a_context_gesture_needs_a_reachable_invoker_and_an_unambiguous_menu() {
     let dir = Dir::fresh().unwrap();
     for (modifier, want) in [

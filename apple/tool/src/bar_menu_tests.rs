@@ -21,6 +21,25 @@ component App:
                 text i
 "#;
 
+/// A bar's menu can open a submenu. A page's button cannot open one.
+fn with_submenu(source: &str) -> String {
+    let mut out = String::new();
+    for line in source.lines() {
+        let pad = &line[..line.len() - line.trim_start().len()];
+        let menu = line.trim_start().starts_with("column id=\"choices\"");
+        if menu {
+            out += &format!("{pad}column id=\"more\" popover=\"auto\" role=\"menu\":\n{pad}  button \"Later\" press=toggle popovertarget=\"choices\" popovertargetaction=\"hide\"\n");
+        }
+        out += &format!("{line}\n");
+        if menu {
+            out += &format!(
+                "{pad}  button role=\"menuitem\" popovertarget=\"more\":\n{pad}    text \"More\"\n"
+            );
+        }
+    }
+    out
+}
+
 fn call_orders(mut plan: Plan) -> impl Iterator<Item = (bool, Plan)> {
     [false, true].into_iter().map(move |reversed| {
         if reversed {
@@ -119,17 +138,9 @@ fn bar_menu_checks_the_header_of_a_route_shared_by_two_parents() {
                 parents.len()
             );
             let stamp = popovers::inspect(&wire, |_, _| false);
-            assert_eq!(stamp.refused.is_empty(), !nested, "{:?}", stamp.refused);
+            assert!(stamp.refused.is_empty(), "{:?}", stamp.refused);
             for origin in [false, true] {
-                let admitted = admit_ios_plan(&wire, dir.path(), origin);
-                if nested {
-                    assert!(admitted
-                        .unwrap_err()
-                        .iter()
-                        .any(|r| r.key.as_deref() == Some("host.ios.unpresented-popover")));
-                } else {
-                    admitted.unwrap();
-                }
+                admit_ios_plan(&wire, dir.path(), origin).unwrap();
             }
         }
     }
@@ -299,13 +310,7 @@ fn bar_menu_needs_a_local_target_and_actionable_rows() {
             "popovertarget=\"other\" testId",
         ),
         ("action=\"hide\"", "action=\"show\""),
-        ("header:", "column:"),
-        ("h2 \"Page\"", "h2 \"Page\"\n            h2 \"More\" display=(checked ? \"flex\" : \"none\")"),
-        ("h2 \"Page\"", "for name in [\"Lake\", \"City\"] key=name:\n              h2 name"),
-        ("h2 \"Page\"", "h2 \"Page\"\n            h2 \"Second\""),
         ("main:", "main:\n      column contextmenu=toggle contextPopover=\"choices\":\n        text \"Context\""),
-        ("navigationKey=", "navigationBar=\"none\" navigationKey="),
-        ("header:", "header display=\"none\":"),
         (
             "button popovertarget=",
             "button press=toggle popovertarget=",
@@ -317,6 +322,25 @@ fn bar_menu_needs_a_local_target_and_actionable_rows() {
             admit_ios_plan(&plan, dir.path(), false).is_err(),
             "{from} -> {to}"
         );
+    }
+    // These lose the bar slot. The button opens the same menu from the page.
+    for (from, to) in [
+        ("header:", "column:"),
+        (
+            "h2 \"Page\"",
+            "h2 \"Page\"\n            h2 \"More\" display=(checked ? \"flex\" : \"none\")",
+        ),
+        (
+            "h2 \"Page\"",
+            "for name in [\"Lake\", \"City\"] key=name:\n              h2 name",
+        ),
+        ("h2 \"Page\"", "h2 \"Page\"\n            h2 \"Second\""),
+        ("navigationKey=", "navigationBar=\"none\" navigationKey="),
+        ("header:", "header display=\"none\":"),
+    ] {
+        let plan = compile(&source.replace(from, to));
+        admit_ios_plan(&plan, dir.path(), false)
+            .unwrap_or_else(|e| panic!("{from} -> {to}: {e:?}"));
     }
 }
 
@@ -336,22 +360,19 @@ fn bar_menu_checks_retained_spacers_and_slot_fills() {
     );
     let header = |spacer: &str| untitled.replace(r#"h2 "Page""#, spacer);
     let menu = header("view");
-    let check_mounts = |fixture: &str, count, legal| {
-        let plan = compile(fixture);
-        assert_eq!(plan.component_uses.len(), count);
-        for (reversed, wire) in call_orders(plan) {
-            let stamped = exact_apple_stamp::popovers::inspect(&wire, |_, _| false);
-            let admitted = admit_ios_plan(&wire, dir.path(), false);
-            assert_eq!(
-                (stamped.refused.is_empty(), admitted.is_ok()),
-                (legal, legal),
-                "{fixture}, reversed {reversed}: {admitted:?}"
-            );
-            if !legal {
-                assert!(admitted
-                    .unwrap_err()
-                    .iter()
-                    .any(|r| r.key.as_deref() == Some("host.ios.unpresented-popover")));
+    let check_mounts = |fixture: &str, count, in_bar| {
+        // A button that has no place in the bar opens the menu from the page.
+        for (source, legal) in [(fixture.to_owned(), true), (with_submenu(fixture), in_bar)] {
+            let plan = compile(&source);
+            assert_eq!(plan.component_uses.len(), count);
+            for (reversed, wire) in call_orders(plan) {
+                let stamped = exact_apple_stamp::popovers::inspect(&wire, |_, _| false);
+                let admitted = admit_ios_plan(&wire, dir.path(), false);
+                assert_eq!(
+                    (stamped.refused.is_empty(), admitted.is_ok()),
+                    (legal, legal),
+                    "{source}, reversed {reversed}: {admitted:?}"
+                );
             }
         }
     };
@@ -398,8 +419,9 @@ fn bar_menu_checks_retained_spacers_and_slot_fills() {
         let plan = compile(&invalid);
         let popovers = exact_apple_stamp::popovers::inspect(&plan, |_, _| false);
         assert!(
-            popovers.menus.is_empty() && !popovers.refused.is_empty(),
-            "{child}"
+            popovers.refused.is_empty(),
+            "{child}: {:?}",
+            popovers.refused
         );
         for refused in [
             exact_apple_stamp::classify::uikit_style_refusals(&plan),
@@ -487,13 +509,8 @@ fn bar_menu_checks_retained_spacers_and_slot_fills() {
             }
         });
         assert!(parents.len() > 1 && parents.contains(&panel));
-        assert!(exact_apple_stamp::popovers::inspect(&plan, |_, _| false)
-            .menus
-            .is_empty());
-        assert!(admit_ios_plan(&plan, dir.path(), false)
-            .unwrap_err()
-            .iter()
-            .any(|r| r.key.as_deref() == Some("host.ios.unpresented-popover")));
+        // No native slot is certain, so the button opens the menu from the page.
+        admit_ios_plan(&plan, dir.path(), false).unwrap();
     }
     let calls = header("").replace(
         r#"row role="group":"#,
@@ -557,7 +574,7 @@ fn bar_menu_checks_retained_spacers_and_slot_fills() {
     observer.event = exact_plan::EventKind::Selectionchange;
     observed.handlers.push(observer);
     let wire = Plan::decode(&observed.encode()).unwrap();
-    assert!(popovers::inspect(&wire, |_, _| false).menus.is_empty());
+    assert!(popovers::inspect(&wire, |_, _| false).refused.is_empty());
     for (fixture, calls) in [
         (hidden, 0),
         (shared, 2),
@@ -576,16 +593,7 @@ fn bar_menu_checks_retained_spacers_and_slot_fills() {
             admit_ios_plan(&plan, dir.path(), origin).unwrap();
         }
     }
-    for shown in [r#"text "Space""#, r#"text "Space" visibility="visible""#] {
-        let plan = compile(&header(shown));
-        assert!(exact_apple_stamp::popovers::inspect(&plan, |_, _| false)
-            .menus
-            .is_empty());
-        assert!(admit_ios_plan(&plan, dir.path(), false)
-            .unwrap_err()
-            .iter()
-            .any(|r| r.key.as_deref() == Some("host.ios.unpresented-popover")));
-    }
+    admit_ios_plan(&compile(&header(r#"text "Space""#)), dir.path(), false).unwrap();
 }
 
 #[test]
