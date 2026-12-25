@@ -86,7 +86,7 @@ pub type Launch = Box<dyn Fn(&Path) -> Result<Box<dyn exact_session_host::Host>,
 pub use exact_session_api as api;
 
 use api::{send, Code, Op, Refused, Reply, Request};
-use exact_core_engine::{Compiled, CoreEngine};
+use exact_core_engine::{Compiled, CoreEngine, TestStream};
 use exact_engine_api::{Arrival, Call, Calls, Engine, Event, TestClock, Verdict, ViewportSample};
 use exact_scene::{Side, Tables, TextColour};
 use exact_style::StyleRead;
@@ -176,6 +176,7 @@ pub trait Carries: Engine {
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>>;
     /// Dispatch a development carrier's typing and report the accepting field's policy.
     fn dispatch_type(&mut self, test_id: &str, text: String) -> Result<Option<bool>, Verdict>;
+    fn test_stream(&mut self, cap: &Self::Capability, event: &TestStream) -> Verdict;
     fn test_clock(&mut self, step: TestClock) -> Result<Option<TestClock>, String>;
     /// Commit an authored size, fold and safe area in one layout transaction.
     fn test_viewport(&mut self, sample: ViewportSample) -> Verdict;
@@ -245,6 +246,10 @@ pub trait Carries: Engine {
 }
 
 impl Carries for CoreEngine {
+    fn test_stream(&mut self, cap: &Self::Capability, event: &TestStream) -> Verdict {
+        CoreEngine::test_stream(self, cap, event)
+    }
+
     fn test_clock(&mut self, step: TestClock) -> Result<Option<TestClock>, String> {
         CoreEngine::test_clock(self, step)
     }
@@ -1487,9 +1492,7 @@ pub fn core_engine(app: &Path) -> Result<CoreEngine, String> {
 }
 
 /// [`core_engine`] for an app whose plan has an app source: the engine that issues its calls.
-pub fn calling(app: &Path) -> Result<CoreEngine, String> {
-    CoreEngine::from_app(&app.join("app.contract"), identity(app))
-}
+pub use core_engine as calling;
 
 fn identity(app: &Path) -> u64 {
     (digest(0, app.as_os_str().as_encoded_bytes()) >> 1) | 1

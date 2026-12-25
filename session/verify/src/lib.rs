@@ -398,6 +398,9 @@ fn walked(
         },
         scene_checks::HOSTLESS_SCENE_SCOPE.into(),
     ];
+    if suite.has_streams().map_err(Refusal::NoApp)? {
+        world.push("The generated walk omits stream events. Authored tests deliver the schedules in `answer events`.".into());
+    }
     if collection {
         world.push("Every replay opens a new isolated collection. The walk starts signed out and cancels sign-in. Authored tests can supply account answers.".into());
     }

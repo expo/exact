@@ -63,7 +63,7 @@ impl MountedRegion {
 }
 
 impl State {
-    fn eval_binding<const DATA: bool>(
+    pub(super) fn eval_binding<const DATA: bool>(
         &self,
         plan: &Plan,
         index: usize,
