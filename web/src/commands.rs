@@ -33,7 +33,6 @@ pub(crate) struct Selection {
     close_dialog: bool,
     defer_dialog: bool,
     field_dialog: bool,
-    replayed_window: bool,
     pub(crate) focus: bool,
     select_text: bool,
     request_fullscreen: bool,
@@ -313,16 +312,9 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             || seen.element_command
             || seen.fields;
         seen.browser |= seen.focus;
-        if plan.router.is_some() && (seen.dialog || seen.open_window) {
+        if plan.router.is_some() && seen.dialog {
             let fields = |e| matches!(e, EventKind::Blur | EventKind::Change);
-            for command in routed_commands(plan, fields) {
-                seen.field_dialog |= seen.dialog && command == "showModal";
-                seen.replayed_window |= command == "openWindow";
-            }
-            if seen.open_window && !seen.replayed_window {
-                seen.replayed_window = routed_commands(plan, |e| e == EventKind::Navigate)
-                    .any(|name| name == "openWindow");
-            }
+            seen.field_dialog = routed_commands(plan, fields).any(|name| name == "showModal");
         }
         let sync_handler_codes = crate::active::handler_roots(plan, |e| {
             matches!(e, EventKind::Press | EventKind::Submit)
@@ -719,11 +711,9 @@ impl Selection {
         self.field_dialog && plan.facts.route_blur.get()
     }
 
-    pub(crate) fn queues_window(&self, plan: &Plan, data_module: bool) -> bool {
-        self.replayed_window && (plan.facts.route_blur.get() || crate::regions::redirects(plan))
-            || self.open_window
-                && (data_module
-                    || !plan.route_guards.is_empty() && crate::routes::operations(plan).reset)
+    /// Whether loading a route view can run an action that opens a window again.
+    pub(crate) fn replays_window(&self, plan: &Plan, data_module: bool) -> bool {
+        self.open_window && (data_module || crate::regions::redirects(plan))
     }
 
     fn ordered(&self) -> bool {
@@ -844,14 +834,15 @@ pub(crate) fn wire(
         return Err("browser Command showModal needs the live dialog transaction".into());
     }
     let mut script = String::new();
+    let exits = plan.facts.motion.closes_dialogs();
     let command_queue = scoped || selection.ordered() || selection.departing_dialog(plan);
     if selection.dialog {
         if command_queue {
-            let dialog = crate::routes::select_template(
-                include_str!("focus-dialog.js"),
-                "close-dialog",
-                selection.close_dialog,
-            );
+            // The choice inside another is selected first.
+            let dialog =
+                crate::routes::select_template(include_str!("focus-dialog.js"), "exits", exits);
+            let dialog =
+                crate::routes::select_template(&dialog, "close-dialog", selection.close_dialog);
             script.push_str(&crate::routes::select_template(
                 &dialog,
                 "scoped-dialog",
@@ -869,7 +860,15 @@ pub(crate) fn wire(
             }
         }
         if transactional(plan) {
-            script.push_str(&stack(&HELPER, popovers));
+            let mut helper = stack(&HELPER, popovers);
+            if exits {
+                helper.after(
+                    "for(const e of list)",
+                    "{e.dispatchEvent(new Event('exact-open'));",
+                )?;
+                helper.after("e.showModal();}", "}")?;
+            }
+            script.push_str(&helper);
         }
     }
     let activated = crate::routes::activated(plan, development);
@@ -894,7 +893,11 @@ pub(crate) fn wire(
         script.push_str(&idref::field::read_authored(plan, &focus));
         if plan.facts.mounted_refs {
             let references = crate::routes::select_template(
-                include_str!("mounted-references.js"),
+                &crate::routes::select_template(
+                    include_str!("mounted-references.js"),
+                    "exits",
+                    exits,
+                ),
                 "interest",
                 crate::tooltip::has_interest(plan),
             );
@@ -967,7 +970,7 @@ pub(crate) fn wire(
             include_str!("blur-target.js"),
         ));
     }
-    if command_queue || selection.queues_window(plan, data_module) {
+    if command_queue || selection.open_window {
         // The route splitter wraps a stable turn declaration to retry a missing view.
         if data_module {
             runtime = module_turn(&runtime)?;
