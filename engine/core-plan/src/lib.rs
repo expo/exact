@@ -86,17 +86,6 @@ pub fn text_method(name: &str) -> Option<TextMethod> {
     }
 }
 
-/// Guidance for targets that can select text at launch but cannot switch languages.
-pub fn locale_repair(key: &str) -> Option<&'static str> {
-    match key {
-        "command.setLocale" => Some("Omit `setLocale` and let the host choose the language."),
-        "header.format" => Some(
-            "Use the default en-US format on this target or omit the localized formatter calls.",
-        ),
-        _ => None,
-    }
-}
-
 /// Commands whose host is an AppKit window. Bare focus is shared with other hosts.
 pub fn appkit_command(name: &str) -> bool {
     matches!(
@@ -108,7 +97,11 @@ pub fn appkit_command(name: &str) -> bool {
 #[cfg(not(exact_core_no_std))]
 mod queries;
 
-const AUDIO_REPORTS: bool = cfg!(any(not(exact_core_product), exact_audio_reports));
+// An Android build without this link carries no player that can report.
+const AUDIO_REPORTS: bool = cfg!(any(
+    exact_audio_reports,
+    not(any(exact_core_product, target_os = "android"))
+));
 const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
 
 /// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
@@ -647,7 +640,9 @@ impl Links {
             && (host.supports_clipboard()
                 || host == AdmissionHost::Portable && self.clipboard.is_some());
         let routes = appkit || (uikit && cfg!(any(not(exact_native), exact_key_routes)));
+        let players = AUDIO_REPORTS && (uikit || host == AdmissionHost::AndroidCanvas);
         let image_errors = apple
+            || players
             || host == AdmissionHost::Gtk
             || (host == AdmissionHost::AndroidCanvas
                 && (IMAGE_NODES || SELECT & self.property_mask & IMAGES != 0))
@@ -739,8 +734,7 @@ impl Links {
             }
             let terminal = self.style_column == Some(StyleColumn::Terminal);
             if cfg!(exact_localized) && support::LOCALIZED.contains(&key) {
-                let keeps = apple || host == AdmissionHost::Portable;
-                return metadata(SELECT & STATEFUL != 0 && keeps);
+                return metadata(SELECT & STATEFUL != 0);
             }
             if appkit && !cfg!(exact_core_no_std) && support::APPKIT_SELECTION.contains(&key) {
                 return metadata(!key.starts_with("command.") || selected & HOST_COMMANDS != 0);
@@ -765,7 +759,7 @@ impl Links {
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,
                     "handlers.event.currententrychange" | "handlers.event.navigatesuccess" | "handlers.event.navigateerror")))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
-                .or_else(|| metadata(uikit && AUDIO_REPORTS
+                .or_else(|| metadata(players
                     && native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| metadata((appkit || authored) && matches!(key,

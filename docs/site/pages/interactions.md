@@ -135,6 +135,10 @@ component Notes:
         text "Deleted" role="status"
 ```
 
+Leave `press` off the Cancel button. A Cancel with a `press` counts as another action, and a dialog without a cancel is no longer an alert. On iOS it becomes a menu, and a tap beside the menu closes it.
+
+To do something when the person cancels, use the dialog's `close` event. It runs after every way to close the dialog, including the other buttons. Set a state in their actions so that the `close` action can tell them apart, as in [Confirm before removing a row](#confirm-before-removing-a-row).
+
 On iOS, the actions of an open alert follow your state. A change of `disabled` and a new action at the end appear in place. If you rename, move or remove an action, iOS shows the alert again with the new actions. In an alert with an input that would close the keyboard, so there the old actions stay and the error log says why. Close such an alert before you change its actions.
 
 On iOS and macOS, add one input to turn the alert into a rename prompt. Call `selectText("name")` when the field first gets focus. At that point the native editor is ready. Typing replaces the name, and placing the caret between letters lets you edit it.
@@ -565,35 +569,37 @@ section:
 
 ### Confirm before removing a row
 
-On the web, put one `dialog` beside the `column` of repeated rows because a dialog inside a row disappears without firing `close` when that row is removed. Save the order ID before calling `showModal` so the title and the action still refer to that order if the selection changes.
+On the web, bind one `dialog` to an optional item. Put it beside the container of repeated rows so removing a row keeps the dialog mounted. Setting `pending = some(id)` opens the dialog. Its title and its close action read the same ID even if the selection changes.
 
 ```contract
 component Orders:
   state orders: string[64] = ["A12", "B34"]
-  state pendingId = ""
+  state pending: string? = none
   state confirmed = false
+  derive target = match pending { case some(id) => id, case none => "" }
   action ask(id: string):
-    pendingId = id
-    showModal("remove")
+    pending = some(id)
+    confirmed = false
   action confirm:
     confirmed = true
   action finish:
-    if confirmed && orders.includes(pendingId):
-      orders = orders.filter(id => id != pendingId)
-    pendingId = ""
+    if confirmed && orders.includes(target):
+      orders = orders.filter(id => id != target)
     confirmed = false
   view:
     column:
       column:
         for id in orders key=id:
           button `Remove order ${id}` press=ask(id)
-      dialog id="remove" role="alertdialog" aria-labelledby="question" close=finish:
-        text `Remove order ${pendingId}?` id="question"
+      dialog id="remove" role="alertdialog" bind=pending close=finish aria-labelledby="question":
+        text `Remove order ${target}?` id="question"
         button "Cancel" commandfor="remove" command="close"
         button "Remove" press=confirm destructive=true commandfor="remove" command="close"
 ```
 
-On confirmation, `finish` removes the order only if its ID is still in `orders`. Binding `finish` to `close` clears `pendingId` once after Remove, Cancel or Escape.
+Remove records the choice. When the dialog closes, including on Cancel or Escape, Exact clears `pending` and runs `finish` in one turn. `finish` still reads the opening item and checks that the order exists. Calling `preventDefault()` in a `cancel` action keeps the dialog open and preserves `pending`.
+
+Assigning a different item closes the first dialog and opens a fresh one. Reset the choice in `ask` so it belongs to that opening. `finish` can also assign a different item to ask a second question. An action can assign `pending` once, and `pending` cannot use `persist`. To control presentation explicitly, omit `bind`, call `showModal("remove")` in `ask` and clear `pending` in `finish`.
 
 ### Card insets
 
