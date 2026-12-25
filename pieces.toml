@@ -2910,6 +2910,7 @@ grow = [
   [34, "A list whose window shrinks back shows the rows of its old reading position at once instead of a blank area."],
   [16, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
   [279, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [17, "Give a part of four engine files near the line limit a file of its own; the next changes to them would not fit"],
 ]
 
 [[piece]]
