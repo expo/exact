@@ -191,6 +191,13 @@ pub fn check_ios_background(
     Ok(())
 }
 
+fn picked_file_grant(target: Target, name: &str) -> bool {
+    matches!(
+        (target, name),
+        (Target::Ios, "fs.read" | "fs.write") | (Target::Macos, "fs.read")
+    )
+}
+
 pub fn apple_access(
     app: &Path,
     id: &str,
@@ -205,8 +212,8 @@ pub fn apple_access(
     let manifest = release::read_manifest(app)?;
     let permissions = &manifest["apple"]["permissions"];
     for grant in required {
-        if let (Target::Ios, GrantSpec::Capability { name }) = (target, grant) {
-            if matches!(name.as_str(), "fs.read" | "fs.write") {
+        if let GrantSpec::Capability { name } = grant {
+            if picked_file_grant(target, name) {
                 if !permits_temporary_files(&manifest, name) {
                     return Err(format!("{id} requires {name} app:/tmp in app.json grants").into());
                 }
@@ -480,11 +487,7 @@ pub fn apple_provider(
             );
         }
     }
-    let picked_files = target == Target::Ios
-        && access
-            .names
-            .iter()
-            .any(|g| matches!(g.as_str(), "fs.read" | "fs.write"));
+    let picked_files = access.names.iter().any(|g| picked_file_grant(target, g));
     Ok(AppleProvider {
         implementations,
         schema,

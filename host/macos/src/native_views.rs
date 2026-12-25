@@ -15,6 +15,18 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
     } else if modules {
         header.push_str(HEADER);
     }
+    if selected.file_drops {
+        swift_sources!(swift; selected.picked_files => [r#"@_spi(Picker) import ExactAppModules
+@MainActor func registerMacFiles(_ view: SessionView, _ files: PickedFiles, _ count: Int) -> Bool {
+  let host = AppModuleHost.owned(by: view)
+  let services = host.services as? ExactSDKHost ?? ExactSDKHost(anchor: view)
+  host.services = services
+  services.registerPickedFiles(files.directory, count: count)
+  return true
+}
+"#] else r#"@inline(__always) func registerMacFiles(_ view: SessionView, _ files: PickedFiles, _ count: Int) -> Bool { false }
+"#);
+    }
     let offers = selected.native_views || modules;
     let controls = selected.form_controls && selected.native_hints;
     let presents = offers && (selected.context_menus || controls);

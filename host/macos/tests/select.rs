@@ -290,6 +290,7 @@ component App:
     assert!(!selected.field);
     let (_, links) = emit_links(&selected);
     assert!(links.contains("as? LinkSource"));
+    assert!(!links.contains("struct PickedFiles"));
     assert!(links.contains("registerForDraggedTypes"));
 }
 
@@ -1379,4 +1380,27 @@ fn a_button_that_names_its_titles_selects_their_layout() {
         let product = select_for_plan(&plan, &config, true);
         assert_eq!(product.archive_plan.sizing_titles, selected);
     }
+}
+
+#[test]
+fn finder_drop_registers_a_destination_without_a_drag_source() {
+    let config = MacosAppConfig::defaults_for("files");
+    let plan = contract::compile(
+        r#"
+component App:
+  state names = ""
+  action receive(e: DragEvent):
+    names = e.files.join(",")
+  view:
+    column dropAccept="x-exact/file" drop=receive:
+      text names
+"#,
+    )
+    .unwrap();
+    let selected = select_for_plan(&plan, &config, true);
+    assert!(!selected.field && !selected.drag_links);
+    let (_, links) = emit_links(&selected);
+    assert!(links.contains("registerForDraggedTypes") && links.contains(".fileURL"));
+    assert!(links.contains("struct PickedFiles") && selected.native_events);
+    assert!(!links.contains("struct LinkOffer") && !links.contains("services.registerPickedFiles"));
 }

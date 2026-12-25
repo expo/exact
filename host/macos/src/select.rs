@@ -391,7 +391,10 @@ selection_flags! {
                 .any(|(_, node)| [NodeType::View as u8, NodeType::Text as u8].contains(&node.node_type)),
         hrefs: true [shown] => "macosHasHrefs" from selection::hrefs(plan),
         drag_links: true from selection::drag_links(plan),
-        local_drops: true from selection::local_drops(plan),
+        file_drops: true [shown] from plan.bindings.iter()
+            .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(plan) == Some("x-exact/file")),
+        local_drops: true derived(base.file_drops || selection::local_drops(plan)),
+        picked_files: false,
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
             || exact_core_link::plan_uses_glass_button(plan),

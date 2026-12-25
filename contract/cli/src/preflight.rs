@@ -751,8 +751,11 @@ impl ModuleRequirements {
                         match grant {
                             GrantSpec::Capability { name: access }
                                 if name.starts_with("local/")
-                                    && matches!(targets, ["web"] | ["ios"])
-                                    && matches!(access.as_str(), "fs.read" | "fs.write") =>
+                                    && matches!(
+                                        (targets, access.as_str()),
+                                        (["web"] | ["ios"], "fs.read" | "fs.write")
+                                            | (["macos"], "fs.read")
+                                    ) =>
                             {
                                 check_temporary_files(issues, manifest, access);
                             }

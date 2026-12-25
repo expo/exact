@@ -14,7 +14,12 @@ extension ExactSDKHost {
     init(_ directory: URL) {
       self.directory = directory
       let tmp = directory.deletingLastPathComponent().deletingLastPathComponent()
-      app = ExactAppFiles(home: tmp.deletingLastPathComponent().path, mac: nil)
+      let base = tmp.deletingLastPathComponent().path
+      #if os(macOS)
+        app = ExactAppFiles(home: base, mac: (tmp.lastPathComponent, base))
+      #else
+        app = ExactAppFiles(home: base, mac: nil)
+      #endif
     }
 
     deinit { try? FileManager.default.removeItem(at: directory) }
