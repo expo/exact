@@ -53,6 +53,11 @@ func rgba(_ v: UInt32) -> UIColor {
     return view
   }
 
+  static func bitmaps(_ layer: CALayer) -> [CGImage] {
+    let own = layer.contents.map { [$0 as! CGImage] } ?? []
+    return own + (layer.sublayers ?? []).flatMap(bitmaps)
+  }
+
   @MainActor static func main() throws {
     let lines = String(decoding: try read("pixels"), as: UTF8.self).split(separator: "\n")
     let screens = stride(from: 0, to: lines.count, by: 33).enumerated().map { index, start in
@@ -84,6 +89,14 @@ func rgba(_ v: UInt32) -> UIColor {
       let (record, _) = try VectorRecord.decode(read(String(seed)))
       precondition(!draws(view(record), screens[0], scale: 2), "seed \(seed)")
     }
+
+    // Steep transforms ask for far more pixels than a screen has.
+    let steep = view(try VectorRecord.decode(read("steep")).0)
+    steep.traitOverrides.displayScale = 3
+    steep.updateTraitsIfNeeded()
+    steep.layoutIfNeeded()
+    let sizes = bitmaps(steep.layer).map { max($0.width, $0.height) }
+    precondition(sizes.count == 2 && sizes.allSatisfy { $0 <= 4096 }, "\(sizes)")
 
     let small = [UInt8](try read("small"))
     func decodes(_ bytes: [UInt8]) -> Bool {

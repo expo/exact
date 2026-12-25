@@ -65,6 +65,10 @@ fn compare_with_the_browser(cold: u32, hot: u32) {
         };
         bake(&(i + 1).to_string(), &source);
     }
+    let steep = |transform: &str| {
+        format!("      rect width=100 height=100 fill=\"url(#g)\" transform=\"{transform}\"\n")
+    };
+    bake("steep", &format!("component App:\n  view:\n    svg width=240 height=192:\n      linearGradient id=\"g\":\n        stop stop-color=\"red\"\n        stop offset=1 stop-color=\"blue\"\n{}{}", steep("skewX(89.9)"), steep("scale(1e30 1e-30) rotate(45)")));
     bake("small", "component App:\n  view:\n    svg width=8 height=8:\n      linearGradient id=\"g\":\n        stop stop-color=\"red\"\n        stop offset=1 stop-color=\"blue\"\n      rect width=4 height=4 fill=\"url(#g)\"\n");
     fs::copy(
         root().join("vector/tests/gradients/pixels.txt"),

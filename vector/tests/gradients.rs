@@ -167,11 +167,13 @@ fn what_a_gradient_cannot_draw_is_refused_by_name() {
     let cases = [
         (linear.into(), "fill=\"url(#other)\"", "missing gradient \"other\""),
         (linear.into(), "fill=\"url(#g) red\"", "fallback colour"),
+        (linear.into(), "fill=\"url(#g) rgb(255, 0, 0)\"", "fallback colour"),
         (linear.into(), "fill=\"red\"", "unused"),
         ("linearGradient".into(), "fill=\"red\"", "without a literal id"),
         (format!("{linear} spreadMethod=\"reflect\""), FILL, "spread-method"),
         (format!("{linear} gradientTransform=\"turn(4)\""), FILL, "gradient-transform"),
         (format!("{linear} x1=(hot ? 1 : 0)"), FILL, "x1"),
+        (format!("{linear} x1=\"50px%\""), FILL, "x1"),
         (format!("{radial} fx=0.2"), FILL, "fx"),
         (format!("{radial} fr=0.2"), FILL, "fr"),
         (format!("{radial} cx=(hot ? 1 : 0)"), FILL, "cx"),

@@ -22,7 +22,7 @@ pub(super) struct Source {
 fn coordinate(v: Value) -> Option<Coordinate> {
     if let Value::Str(s) = v {
         if let Some(n) = s.trim().strip_suffix('%') {
-            return length(Value::Str(n)).map(|n| Coordinate::Fraction(n / 100.0));
+            return n.parse().ok().filter(|n: &f32| n.is_finite()).map(|n| Coordinate::Fraction(n / 100.0));
         }
     }
     length(v).map(Coordinate::Number)
@@ -35,7 +35,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
         let Some(KPaint::Url(id)) = KPaint::parse(text).filter(|_| self.catalogue == Catalogue::Uikit) else {
             return None;
         };
-        if !text.trim_end().ends_with(')') {
+        if text.split_once(')').is_some_and(|(_, rest)| !rest.trim().is_empty()) {
             let what = format!("the fallback colour in {} {text:?}", attribute_name(style));
             self.refuse_binding(site, BindingKind::Style, style as u16, what, "Write url(#id) alone");
         }

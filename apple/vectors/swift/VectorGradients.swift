@@ -64,8 +64,10 @@ final class VectorGradientLayer: CALayer {
     // One pixel more on each side keeps the bitmap's edge out of the mask's.
     box = box.insetBy(dx: -1 / density.width, dy: -1 / density.height)
     if let d = drawn, d.box == box, d.density == density, d.colors == colors { return }
-    let width = (box.width * density.width).rounded(.up)
-    let height = (box.height * density.height).rounded(.up)
+    // A large view or a steep transform reaches past the screen, so the bitmap has a
+    // limit, beyond which Core Animation enlarges it.
+    let width = min((box.width * density.width).rounded(.up), 4096)
+    let height = min((box.height * density.height).rounded(.up), 4096)
     // Like SVG, CGGradient interpolates these colours before it premultiplies them.
     guard let space = CGColorSpace(name: CGColorSpace.sRGB),
       let shading = CGGradient(
