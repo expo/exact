@@ -885,6 +885,32 @@ Add `when cond` (for example `resource detail = store.item(id) when id != ""`) t
 
 `Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. When an argument changes and the new request fails, as it does offline, `failed(items)` is true and `items` still reads the answer for the old argument. Check `current(items)` before you show a value beside an error. On the web, `current` cannot read a resource with `for`. `refresh items` in an action asks again.
 
+A `Failure` keeps at most one string of the server's error body: `reason`, or the field that [`refusal`](#declare-http-sources) names. The app cannot read the other fields from it. To show them, let the server answer an expected refusal with HTTP 200, and declare its fields, each with a default:
+
+```contract
+type Claim = {
+  error: string = "",
+  by: string = "",
+}
+
+source claim(seat: string) -> Claim:
+  url "https://api.example.com/seats/{seat}/claim"
+  method "POST"
+
+fn answer(c: Claim?) -> string = match c { case some(a) => a.error == "taken" ? `${a.by} has it.` : "It is yours.", case none => "" }
+
+component App:
+  mutation claimed as shape Claim
+  action take:
+    send claimed = claim("12A")
+  view:
+    column:
+      button "Take seat 12A" press=take disabled=pending(claimed) testId="take"
+      text failed(claimed) ? "Could not reach the server." : answer(claimed) role="status" testId="result"
+```
+
+The answer `{"error":"taken","by":"Ada"}` shows "Ada has it." and `{}` shows "It is yours." Such a refusal counts as a success: `failed(claimed)` is false, and a mutation's `then` runs. If you cannot change the server, a mutation in a standalone iOS or macOS app can [read the status and the whole body in `app.ts`](typescript.md#what-a-function-can-use).
+
 ### Limit how long a request may take
 
 A server can accept a request and never answer. Without a limit, a web page then waits forever: `pending(names)` stays true and `Failed` never comes. Native hosts give up after limits of their own. Add `timeout` to the source to choose the limit, in milliseconds:
@@ -958,7 +984,9 @@ component App:
 - An answer that may be older than the user's own write is dropped, and Exact asks again when the write settles. To show a write before its answer, keep its row on screen while the mutation or a read in its `refreshes` is pending, as above.
 - After a lost connection, a timeout or a 408, 429 or 5xx status, the last answer stays. Exact asks again after 1, 2, 4 and up to 30 seconds. `failed(feed)` becomes true at the second failure in a row and false at the next answer. After an argument changes it becomes true at the first, while `feed` still reads the answer for the earlier argument and `current(feed)` is false.
 - Any other 4xx status sets `failed(feed)` and stops the asks until an argument or token changes or something refreshes the resource.
-- Exact stops asking when the resource leaves the screen, its `when` turns false or the page is hidden. It asks at once when the page returns, and on the web also when the browser is back online. Either starts the waits after a failure again at 1 second. On iOS, the wait that was left runs out first.
+- Exact stops asking when the resource leaves the screen, its `when` turns false or the page is hidden. It asks at once when the page returns.
+- After several failures, a resource need not wait out its 30 seconds. It asks at once when another request to the same server succeeds, when the browser is back online, when the app returns to the front on iOS, or when its window gets the focus on macOS or Android. If that fails too, the waits start again at 1 second.
+- Native hosts do not notice that the connection is back while the app stays in front. A button that runs `refresh` asks at once.
 
 Every screen that shows a live resource sends about one request a second, so give each one an answer that is cheap to compute. Writes sent more often than the server can answer delay other people's changes until a pause.
 

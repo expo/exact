@@ -1038,12 +1038,24 @@ component App:
 "#,
     )
     .unwrap();
+    let live = contract::compile(
+        r#"source title() -> string:
+  url "https://rooms.example/title"
+  live
+component App:
+  resource room = title()
+  view:
+    text room
+"#,
+    )
+    .unwrap();
     let catalog =
         contract::compile_path(&root().join("semantics/corpus/localized/texts.contract")).unwrap();
     for (app, selected) in [
         (&hello, false),
         (&viewport, false),
         (&wall, true),
+        (&live, true),
         (&place, true),
         (&catalog, true),
     ] {
