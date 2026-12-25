@@ -1,9 +1,11 @@
-import {test, expect} from 'bun:test';
+import {afterAll, beforeAll, describe, test, expect} from 'bun:test';
 import {existsSync, mkdtempSync, readFileSync, rmSync, statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {extname, join, resolve} from 'node:path';
-import {cdpBrowser} from '../../tools/browser/launch.mjs';
-import {fixtureReady} from './support/browser.mjs';
+import {cdpBrowser, suiteBrowser} from '../../tools/browser/launch.mjs';
+import {inBrowser, publishLiteral} from './route-loading/literal-browser.mjs';
+import {prose} from './support/published-pages.mjs';
+import {fixtureReady, webPublisher} from './support/browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 
@@ -1234,3 +1236,78 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
     rmSync(dir, {recursive: true, force: true});
   }
 }, 120000);
+
+describe('Back restores a grouped card and repeated scroll boxes', () => {
+  let dir, sites;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'exact-scroll-paths-'));
+    const cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
+    sites = ['build', 'request'].map(render => publishLiteral(dir, render, `routes nav:
+  home "/"
+  other "/other" render=${render}
+  notfound render=build
+component App:
+  state total = 0
+  action count:
+    total = total + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "home":
+        link "Other" href="/other"
+        list listStyle="inset-grouped" role="list":
+          section role="button" press=count:
+            text \`Total \${total}\`
+            scroll height=100 testId="card":
+              text "Card" height=1000
+        for name in ["Line", "Line"] key=name:
+          column:
+            scroll height=100 testId="row":
+              text name height=1000
+        for name in ["Press"] key=name:
+          column role="button" press=count:
+            scroll height=100 testId="single":
+              text name height=1000
+${prose}
+      if top(nav).name == "other":
+        text#other "Other"
+${prose}
+`, cli));
+    for (const site of sites) expect(site.ok, JSON.stringify(site.findings)).toBe(true);
+    const {out} = sites[0];
+    const boot = extractBootModule(readFileSync(join(out, 'index.html'), 'utf8'), out);
+    expect(boot?.src).toMatch(/key:'g\d+',keep:1/);
+    expect(readFileSync(join(sites[1].out, 'index.html'), 'utf8')).toContain('const regionPress=');
+  }, 120000);
+  afterAll(() => { if (dir) rmSync(dir, {recursive: true, force: true}); });
+
+  for (const engine of ['chromium', 'firefox', 'webkit']) test(engine, async () => {
+    const browser = await suiteBrowser(engine);
+    try {
+      for (const site of sites) await inBrowser(browser, site, 'precommit', async ({page, open, documents, errors}) => {
+        await open();
+        // Leave the build page asleep. The request page binds the single row by site.
+        const request = site === sites[1];
+        if (request) {
+          await page.getByTestId('single').click();
+          await page.getByText('Total 1').waitFor();
+        }
+        const boxes = page.locator('[data-testid]');
+        const places = () => boxes.evaluateAll(nodes => nodes.map(n => n.scrollTop));
+        const offsets = [200, 350, 500, 650];
+        await boxes.evaluateAll((nodes, offsets) => nodes.forEach((n, i) => n.scrollTop = offsets[i]), offsets);
+        expect(await places()).toEqual(offsets);
+        await page.getByRole('link').click();
+        await page.locator('#other').waitFor();
+        await page.goBack();
+        await page.waitForFunction(() => document.querySelector('[data-testid=card]')?.scrollTop === 200);
+        expect(await places(), site.out).toEqual(offsets);
+        await page.getByTestId('card').click();
+        await page.getByText(request ? 'Total 2' : 'Total 1').waitFor();
+        expect(documents).toEqual(['/']);
+        expect(errors).toEqual([]);
+      });
+    } finally { await browser.close(); }
+  }, 30000);
+});
