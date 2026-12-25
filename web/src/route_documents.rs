@@ -317,10 +317,12 @@ pub(crate) fn project(
                     && !native
                     && publishes_runtime
                     && base_live
-                    && (routes::input(plan) || shared.request_regions)
-                    && (!shared.request_regions
-                        || pattern_shell
-                        || regions::continues(plan, &runner).map_err(projection::unsupported)?);
+                    && (regions::guarded_page(plan, &runner)
+                        || (routes::input(plan) || shared.request_regions)
+                            && (!shared.request_regions
+                                || pattern_shell
+                                || regions::continues(plan, &runner)
+                                    .map_err(projection::unsupported)?));
                 let route_arms = std::cell::LazyCell::new(|| regions::selection(plan, &runner));
                 let tabs = if all_tabs.script.is_some()
                     && plan.router.is_some()
@@ -353,6 +355,7 @@ pub(crate) fn project(
                 );
                 let live_page = shared.development_view || activates && base_live;
                 let split = shared.tx_split && activates && base_live;
+                let mut undrawn = std::collections::BTreeSet::new();
                 let arms = if split || local_actions {
                     Some(route_arms.clone())
                 } else {
@@ -360,18 +363,22 @@ pub(crate) fn project(
                         .then(|| regions::own_selection(plan, &runner))
                         .flatten()
                         .or_else(|| {
-                            static_pages::live_route_arms(
+                            let (arms, others) = static_pages::live_route_arms(
                                 plan,
                                 &runner,
                                 live_page,
                                 options.development,
-                            )
+                                shared.routes,
+                            )?;
+                            undrawn = others;
+                            Some(arms)
                         })
                 };
                 let own_selection = arms.is_some();
                 control::admission::hand(plan, &projection_plan);
                 if own_selection {
                     projection_plan.facts.route_arms = arms;
+                    projection_plan.facts.undrawn_routes = undrawn;
                     projection_plan.facts.name_guards = plan.facts.name_guards.clone();
                 }
                 if local_actions {

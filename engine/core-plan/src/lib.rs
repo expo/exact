@@ -633,9 +633,12 @@ impl Links {
             {
                 return None;
             }
-            // UIKIT_TEST drives resize and pointer handlers directly. A native presenter
-            // still has to implement each capability.
-            if authored && matches!(key, "handlers.event.resize" | "value.style.user_select") {
+            // UIKIT_TEST drives resize and pointer handlers directly and draws nothing. A
+            // native presenter still has to implement each capability.
+            if authored
+                && (matches!(key, "handlers.event.resize" | "value.style.user_select")
+                    || support::drawing_value(key))
+            {
                 return Some(Lower::Metadata);
             }
             #[cfg(any(not(exact_core_product), exact_delivery_check))]
@@ -682,6 +685,10 @@ impl Links {
             }
             #[cfg(exact_live_reads)]
             if self.decoder.tables.lives && key == "table.lives" {
+                return Some(Lower::Metadata);
+            }
+            #[cfg(exact_count_scalars)]
+            if key == "table.scalar_counts" {
                 return Some(Lower::Metadata);
             }
             #[cfg(exact_time_zones)]
