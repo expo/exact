@@ -4855,6 +4855,7 @@ grow = [
   [22, "A photo that cannot be read because COM did not start says so, and a global shortcut needs a button that a person can reach."],
   [164, "Desktop apps can keep Windows caption buttons visible and clickable through resizes and colour changes and show smooth circular photos without a placeholder halo."],
   [80, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
+  [11, "Give a part of three host files at or near the line limit a file of its own; the next changes to them would not fit"],
 ]
 
 [[piece]]
@@ -5745,6 +5746,7 @@ grow = [
   [10, "A Control-click is the right click of a Mac without a second button, and the window has to see it before a control takes it as a press."],
   [111, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
   [1, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [10, "Give a part of three host files at or near the line limit a file of its own; the next changes to them would not fit"],
 ]
 
 [[piece]]
