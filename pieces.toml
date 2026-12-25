@@ -2072,6 +2072,7 @@ grow = [
   [6, "A routed picker returns its selection to the editor visit that opened it: the receiver, its lifetime across both visits and the staged writes"],
   [6, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
   [14, "A tap beside an iOS sheet of actions runs the authored Cancel."],
+  [8, "The window can name the folder of a copy before the copy starts, so that an unfinished one is removed too."],
 ]
 
 [[piece]]
@@ -3195,6 +3196,7 @@ grow = [
   [3, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
   [1, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [43, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
+  [8, "A macOS Origin app names the file input that it cannot serve."],
 ]
 
 [[piece]]
@@ -6190,6 +6192,7 @@ grow = [
   [45, "A Mac app can hide a column of its workspace table and bring it back at the width that a person gave it, and a Mac app with a collection shows the sort arrow and receives the events of its native views."],
   [11, "A sheet of actions on the Mac whose app declares no cancel gets the system's own Cancel and answers Escape."],
   [11, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
+  [180, "Mac apps open files: a button with the system panel on its own window, copies that the app can read, cancel, and a message if a file cannot be copied."],
 ]
 
 [[piece]]
