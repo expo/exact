@@ -584,7 +584,7 @@ grow = [
   [1, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
   [170, "The web publisher checks images, video posters and link previews against the files, content types and redirects a visitor receives."],
   [21, "Keep the width of a covered page beside its scroll bar. A page that another page covers keeps its size."],
-  [32, "A published page without a script loads the page that Back or Forward leads to after a reload, where another page of the app can open it in place."],
+  [31, "Web apps discard inert presses, receive file choices on each route, preserve percentage offsets during drags and honor the latest playback choice and accepted media errors."],
 ]
 
 [[piece]]
@@ -934,6 +934,7 @@ grow = [
   [6, "iOS development builds link Swift modules with UIKit readers and HTTP transport and tell app authors how to supply missing features in older host packs."],
   [45, "An iOS app opens on the background colour and in the appearance that its app.json names."],
   [12, "A shared iOS host names the way to move a video with fastSeek instead of accepting an app whose command does nothing."],
+  [13, "The stamp records which apps bind atom faces, so that others keep their product."],
 ]
 
 [[piece]]
@@ -1908,6 +1909,7 @@ grow = [
   [7, "Show and accept a time after midnight in an overnight range on the Mac. `input type=\"time\" min=\"23:00\" max=\"02:00\"` allows 23:00 through 02:00."],
   [348, "A long press or a secondary click reaches the contextmenu action of any element on iOS and names the character under it, with the gesture arbitration, the hit test and the text measurement that this takes."],
   [9, "A Mac app can pause its work when its window is covered, minimized or hidden."],
+  [466, "The pill, its pictures, its measurement and the check that draws them on iOS."],
 ]
 
 [[piece]]
@@ -2938,6 +2940,7 @@ grow = [
   [9, "A long press or a secondary click reaches the contextmenu action of any element on iOS and names the character under it, with the gesture arbitration, the hit test and the text measurement that this takes."],
   [105, "A length in `lh` is the used line height of its own element: layout measures a line of the element's font and solves these lengths again when the text size or the fonts change."],
   [16, "A Mac app can pause its work when its window is covered, minimized or hidden."],
+  [479, "The style table of each atom and the room of a pill, resolved once for measurement and paint; 53 of the lines are in engine/core."],
 ]
 
 [[piece]]
@@ -4077,6 +4080,7 @@ grow = [
   [20, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
   [62, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [3, "A length in `lh` is the used line height of its own element: layout measures a line of the element's font and solves these lengths again when the text size or the fonts change."],
+  [63, "The text measure takes a pill as one run with its own room."],
 ]
 
 [[piece]]
@@ -4339,6 +4343,7 @@ grow = [
   [96, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
   [269, "An Android app can run a linked Rust source on a worker and wake an idle session to display its reply or start a dependent request."],
   [1, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
+  [5, "Give a part of three Android files near the line limit a file of its own; the next changes to them would not fit"],
 ]
 
 [[piece]]
@@ -5784,6 +5789,7 @@ grow = [
   [31, "Show and accept a time after midnight in an overnight range on the Mac. `input type=\"time\" min=\"23:00\" max=\"02:00\"` allows 23:00 through 02:00."],
   [10, "Give a part of three host files at or near the line limit a file of its own; the next changes to them would not fit"],
   [54, "A Mac app can pause its work when its window is covered, minimized or hidden."],
+  [1, "The Mac refuses the new property until the next commit."],
 ]
 
 [[piece]]
