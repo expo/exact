@@ -19,6 +19,8 @@ mod appkit;
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 pub use appkit::appkit_workspace_refusal;
 pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes};
+mod atoms;
+pub use atoms::check_uikit_atoms;
 mod decorations;
 pub use decorations::check_uikit_decorations;
 mod development;
@@ -111,6 +113,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         rereads: plan.has_http_context(),
         timeouts: plan.has_timeouts(),
         scalars: plan.counts_scalars(),
+        dates: plan.has_date_styles(),
         shared_derives: exact_core_eval::shares(plan),
     }
 }
@@ -265,6 +268,9 @@ fn link_product<const EMIT: bool>(
     }
     if module_development || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);
+    }
+    if module_development || has("table.date_styles") {
+        out.push_str(exact_plan::code_links::DATE_STYLES);
     }
     if module_development || plan_uses_family_headings(p) {
         out.push_str(exact_plan::code_links::FAMILY_HEADINGS);
@@ -505,12 +511,23 @@ fn link_product<const EMIT: bool>(
         }
         format!("Some(const {{ &{tables} }})")
     };
-    let decorated;
-    let columns = match (columns, panels) {
-        _ if host == AdmissionHost::UIKit && plan::field_decorations(p) => {
-            decorated = decorations::columns(p, panels)?;
-            decorated.as_str()
+    // The text and field paint that only this plan's own link can hold.
+    let mut own = String::new();
+    if host == AdmissionHost::UIKit {
+        if plan::field_decorations(p) {
+            own += &decorations::field(p)?;
         }
+        if plan::atom_faces(p) {
+            own += &atoms::field(p)?;
+        }
+        if !own.is_empty() {
+            let base = if panels { "TAB_COLUMNS" } else { "COLUMNS" };
+            own =
+                format!("Some(&exact_core_plan::ColumnLink {{ {own}..exact_core_plan::{base} }})");
+        }
+    }
+    let columns = match (columns, panels) {
+        _ if !own.is_empty() => own.as_str(),
         (_, true) => "Some(&exact_core_plan::TAB_COLUMNS)",
         (true, false) => "Some(&exact_core_plan::COLUMNS)",
         _ => "None",
@@ -555,7 +572,7 @@ fn link_product<const EMIT: bool>(
         plan_uses_host_commands(p)
             || android && plan::any_command(p, |name, n| name == "reload" && n == 2)
             || (android || apple) && (plan_uses_element_scroll(p) || leaves_app)
-            || host == AdmissionHost::UIKit && has("command.fastSeek")
+            || apple && has("command.fastSeek")
             || host == AdmissionHost::AppKit && has("command.saveFile.text"),
     );
     select(plan::ROOT_FONT, plan::sets_root_font(used));
@@ -1324,6 +1341,7 @@ fn style_entries<const EMIT: bool>(
         )
         .unwrap();
     }
+    let lines = !terminal_surface && style::math::reads_lines(&math_ops);
     if !math_roots.is_empty() {
         let ops = math_ops
             .into_iter()
@@ -1334,7 +1352,11 @@ fn style_entries<const EMIT: bool>(
     }
     let math = selected(
         box_math,
-        "Some(|d| exact_core_layout::with_math(d, |id, env, signed, intern| exact_core_layout::math::eval_table(MATH_TABLE, id, env, signed, intern)))",
+        if lines {
+            "Some(|d| exact_core_layout::with_math(d, |id, env, signed, intern| exact_core_layout::math::eval_table(MATH_TABLE, id, env, signed, intern)).and_then(exact_core_layout::with_lines))"
+        } else {
+            "Some(|d| exact_core_layout::with_math(d, |id, env, signed, intern| exact_core_layout::math::eval_table(MATH_TABLE, id, env, signed, intern)))"
+        },
     );
     let font_math = selected(
         font_math,
