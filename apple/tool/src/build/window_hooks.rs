@@ -585,6 +585,51 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
     }
 }
 
+/// The Swift test that the route of `entry` fits its sheet to its content.
+fn fits_route(hooks: &super::SwiftHooks, host: &str) -> Option<String> {
+    if hooks.live_routes() {
+        return Some(format!(
+            "loadedRoutes({host})?.fitted.contains(entry.route) == true"
+        ));
+    }
+    let fit: Vec<_> = fitted_routes(&hooks.route_detents).collect();
+    (!fit.is_empty()).then(|| format!("({fit:?} as [UInt32]).contains(entry.route)"))
+}
+
+/// Continue the surface of a dialog or a fitted route through the sheet that shows it.
+fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks, routes: bool) {
+    let fitted = routes.then(|| fits_route(hooks, "host")).flatten();
+    return_if!(!hooks.appearance || (fitted.is_none() && !hooks.alerts));
+    let paint = hooks.paint_layer();
+    out.push_str(include_str!("../../../swift/FitSheet.swift"));
+    out.push_str("@MainActor func paintFitSheet(_ host: SessionView, _ id: UInt32) {\n");
+    if hooks.alerts {
+        let _ = writeln!(
+            out,
+            r#"  if let content = host.dialogues.sheetContent(id), let root = host.views[id] {{
+    return applyFitSheetGround(content, root.frame, host.{paint} ?? root.layer, traits: root.traitCollection)
+  }}"#
+        );
+    }
+    if let Some(fitted) = fitted {
+        let traits = if hooks.colour_scopes {
+            "content.traitCollection"
+        } else {
+            "host.traitCollection"
+        };
+        let _ = writeln!(
+            out,
+            r#"  guard !host.modals.navigation.isEmpty, let entry = host.entryByNode[id],
+    entry.modal_group != 0, entry.presentation != ScenePresentation.fullscreen.rawValue, {fitted},
+    let content = host.controllers[entry.visit]?.viewIfLoaded,
+    let frame = host.snapshot?.node(id)?.frame
+  else {{ return }}
+  applyFitSheetGround(content, frame, host.{paint} ?? host.views[id]?.layer, traits: {traits})"#
+        );
+    }
+    out.push_str("}\n");
+}
+
 pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     // Only the native scene catalogue declares the margin tables these writers read.
     let universal = hooks.resident || hooks.development;
@@ -826,43 +871,15 @@ class RouteStack: UINavigationController {
 }
 "#);
     }
-    return_if!(!hooks.window_host || !(hooks.modal_sheets || owner));
+    let sheets = hooks.window_host && (hooks.modal_sheets || owner);
+    emit_sheet_ground(out, hooks, sheets);
+    return_if!(!sheets);
     out.push_str("@MainActor func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView, layout: Bool = false) {\n  guard let c = content as? SceneContent else { return }\n");
     out.when(hooks.modal_sheets, "  view.sceneContentDidLayout(c)\n");
     out.when(owner, "  view.scheduleOwnerReport(c, layout: layout)\n");
     out.push_str("}\n");
     out.when(hooks.modal_sheets, "@MainActor func scheduleModalBoundsSyncHook(_ view: SessionView) { view.scheduleModalBoundsSync() }\n");
-    let fit: Vec<_> = fitted_routes(&hooks.route_detents).collect();
-    if !fit.is_empty() || hooks.live_routes() {
-        let fits = |host| {
-            if hooks.live_routes() {
-                format!("loadedRoutes({host})?.fitted.contains(entry.route) == true")
-            } else {
-                format!("({fit:?} as [UInt32]).contains(entry.route)")
-            }
-        };
-        if hooks.appearance {
-            let fitted = fits("host");
-            let paint = hooks.paint_layer();
-            let traits = if hooks.colour_scopes {
-                "content.traitCollection"
-            } else {
-                "host.traitCollection"
-            };
-            out.push_str(include_str!("../../../swift/FitSheet.swift"));
-            let _ = writeln!(
-                out,
-                r#"@MainActor func paintFitSheet(_ host: SessionView, _ id: UInt32) {{
-  guard !host.modals.navigation.isEmpty, let entry = host.entryByNode[id],
-    entry.modal_group != 0, entry.presentation != ScenePresentation.fullscreen.rawValue, {fitted},
-    let content = host.controllers[entry.visit]?.viewIfLoaded,
-    let frame = host.snapshot?.node(id)?.frame
-  else {{ return }}
-  applyFitSheetGround(content, frame, host.{paint} ?? host.views[id]?.layer, traits: {traits})
-}}"#
-            );
-        }
-        let fitted = fits("view");
+    if let Some(fitted) = fits_route(hooks, "view") {
         out.push_str(include_str!("../../../swift/RouteFit.swift"));
         let _ = writeln!(
             out,
