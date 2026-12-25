@@ -5023,6 +5023,7 @@ grow = [
   [334, "A packaged Windows app shows its placed buttons in the window's menu bar, with the focused field's edit commands, and sends the page the keys that its shortcuts name."],
   [110, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
   [177, "A page of a Windows app can show a picture that the app's own native module saved."],
+  [65, "A packaged Windows app shows HEIC and AVIF photos with the codecs installed in Windows."],
 ]
 
 [[piece]]
