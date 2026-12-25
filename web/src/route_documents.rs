@@ -135,7 +135,11 @@ pub(crate) fn sheets(
     );
     plan.facts.replies.style(&mut layout_css);
     active::events::refresh_style(plan, &mut layout_css);
-    for rule in census.control_paint.values() {
+    // A script can show any other control later: in another arm, or on the next route.
+    let scripted = !page.activation.is_empty();
+    let shown = |site: &usize| scripted || page.control_sites.contains(site);
+    let rules = census.control_paint.iter().filter(|(site, _)| shown(site));
+    for (_, rule) in rules {
         layout_css.push_str(html_css(rule, HtmlCss::StyleElement).as_ref());
     }
     layout_css.push_str(html_css(pointer, HtmlCss::StyleElement).as_ref());
@@ -433,6 +437,12 @@ pub(crate) fn project(
                     ),
                 )?;
                 census.css_sheet.enabled = classes;
+                if !census.native
+                    && options.fragment.is_none()
+                    && regions::guarded_page(plan, &runner)
+                {
+                    page.host_head.push_str(routes::requests::GUARDED_HEAD);
+                }
                 if census.shared_region_url && pattern_shell && page.activation_view.is_some() {
                     page.region_draft = Some(
                         regions::Draft::settled(plan, &runner).map_err(projection::unsupported)?,

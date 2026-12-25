@@ -370,6 +370,7 @@ fn boot_samples_only_opening_field_types() {
             drawings,
             Default::default(),
             markup,
+            false,
         )
     };
     assert!(!boot(b"<p>text</p>").contains("querySelectorAll"));
