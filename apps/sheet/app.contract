@@ -400,17 +400,11 @@ component SheetApp:
   action addColumn:
     if canAddColumn:
       place(activeRow, sheet.columns.length, "", "expandRight", 1)
-  action apply:
-    if canApply:
-      commit(Edit(row=top, column=left, text=replacement, fill="", height=height, width=width))
-      appliedDraft = true
-  action setRange:
-    if canSet:
-      commit(Edit(row=top, column=left, text=replacement, fill="set", height=bottom - top + 1, width=right - left + 1))
-      appliedDraft = true
-  action expand:
-    if canExpand:
-      commit(Edit(row=top, column=left, text=replacement, fill="expand", height=height, width=width))
+  action apply(kind: string):
+    if (kind == "" && canApply) || (kind == "set" && canSet) || (kind == "expand" && canExpand):
+      let rows = kind == "set" ? bottom - top + 1 : height
+      let columns = kind == "set" ? right - left + 1 : width
+      commit(Edit(row=top, column=left, text=replacement, fill=kind, height=rows, width=columns))
       appliedDraft = true
   action fill(kind: string):
     if (kind == "down" && canFillDown) || (kind == "right" && canFillRight) || (kind == "clear" && canClear):
@@ -549,7 +543,7 @@ component SheetApp:
         if showReturn:
           button `Back to ${returnAddress}` press=returnToSelection testId="return-cell" aria-keyshortcuts="Escape" appearance="none" display="flex" align-items="center" justify-content="center" width=118 height=34 border-radius=5 font-size=14 font-weight=600 background-color="light-dark(#244996, #b3d1ff)" color="light-dark(#ffffff, #142540)"
         else:
-          button applyLabel id=(quickApply ? "commit" : "manual") aria-label=(quickApply ? `${applyLabel}, Ctrl+Enter in the draft` : applyLabel) press=apply disabled=(!canApply) testId="apply" appearance="none" display="flex" align-items="center" justify-content="center" width=118 height=34 border-radius=5 font-size=14 font-weight=600 background-color=(canApply ? "light-dark(#244996, #b3d1ff)" : "light-dark(#e4ebf6, #283447)") color=(canApply ? "light-dark(#ffffff, #142540)" : "light-dark(#526384, #a3b1ca)")
+          button applyLabel id=(quickApply ? "commit" : "manual") aria-label=(quickApply ? `${applyLabel}, Ctrl+Enter in the draft` : applyLabel) press=apply("") disabled=(!canApply) testId="apply" appearance="none" display="flex" align-items="center" justify-content="center" width=118 height=34 border-radius=5 font-size=14 font-weight=600 background-color=(canApply ? "light-dark(#244996, #b3d1ff)" : "light-dark(#e4ebf6, #283447)") color=(canApply ? "light-dark(#ffffff, #142540)" : "light-dark(#526384, #a3b1ca)")
         button "Undo" press=undo disabled=(applied == 0 || pending(sheet)) testId="undo" aria-keyshortcuts="Control+Z" appearance="none" display="flex" align-items="center" justify-content="center" width=64 height=34 border-radius=5 font-size=14 font-weight=600 background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)"
         button "Redo" press=redo disabled=(applied == revisions.length || pending(sheet)) testId="redo" aria-keyshortcuts="Control+Y" appearance="none" display="flex" align-items="center" justify-content="center" width=64 height=34 border-radius=5 font-size=14 font-weight=600 background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)"
       row height=32 align-items="center" gap=8 flex-shrink=0:
@@ -651,7 +645,7 @@ component SheetApp:
                     text "128 edits. Undo or save a copy to keep your changes." font-size=14 color="light-dark(#a33025, #ffafa9)"
                   elif canSet:
                     for destination in [rangeAddress] key=`${destination}:${replacement}`:
-                      button `Set ${destination}` press=setRange testId="set-range" aria-label=`Set every cell in ${destination} to the draft value` appearance="none" display="flex" align-items="center" justify-content="center" height=22 width=156 font-size=14 font-weight=600 border-radius=5 color="light-dark(#ffffff, #18223b)" background-color="light-dark(#2656b5, #bfd1ff)"
+                      button `Set ${destination}` press=apply("set") testId="set-range" aria-label=`Set every cell in ${destination} to the draft value` appearance="none" display="flex" align-items="center" justify-content="center" height=22 width=156 font-size=14 font-weight=600 border-radius=5 color="light-dark(#ffffff, #18223b)" background-color="light-dark(#2656b5, #bfd1ff)"
                     text `Apply needs a ${bottom - top + 1} × ${right - left + 1} block.` testId="shape-error" font-size=14 color="light-dark(#445a78, #b7cbe5)"
                   elif singleValue:
                     text "Every cell already matches" testId="same-value" font-size=14 color="light-dark(#445a78, #b7cbe5)"
@@ -676,7 +670,7 @@ component SheetApp:
                   row height=32 align-items="center" gap=10 flex-shrink=0:
                     text "Past table edge" testId="paste-error" font-size=14 color="light-dark(#445a78, #b7cbe5)"
                     text `${active.address}:${"ABCDEFGHIJKLMNOPQRSTUVWXYZ".slice(left + width - 1, left + width)}${top + height}` testId="destination" font-size=14 font-weight=700 color="light-dark(#254d92, #c5dcff)"
-                    button "Expand and apply" press=expand testId="expand" height=30 width=148 appearance="none" display="flex" justify-content="center" align-items="center" border-radius=5 font-size=14 font-weight=600 background-color="light-dark(#244996, #abcafa)" color="light-dark(#ffffff, #17213a)"
+                    button "Expand and apply" press=apply("expand") testId="expand" height=30 width=148 appearance="none" display="flex" justify-content="center" align-items="center" border-radius=5 font-size=14 font-weight=600 background-color="light-dark(#244996, #abcafa)" color="light-dark(#ffffff, #17213a)"
                 elif !fits:
                   text (rectangular ? "The pasted cells extend past the table." : "Paste the same number of columns in each row.") height=22 font-size=14 color="light-dark(#a33025, #ffafa9)" testId="paste-error"
                 else:
