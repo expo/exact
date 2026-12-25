@@ -567,6 +567,10 @@ that only reads the zone needs the notifications without a timer.
 
 #### Selectable paragraphs
 
+For shaped glyphs, a double click selects the word under the pointer and a triple click selects the paragraph. AppKit's `doubleClick(at:)` finds the word, so a shaped label and a read-only paragraph select the same one. Use the hit cluster even when the pointer is on its far half. Drag by the same unit in either direction and scroll at the clip edge. Shift-click extends from the fixed end of the current label's selection. A press in another label in the session takes that anchor.
+
+Keep a selection in a shaped label or a read-only paragraph when the text grows by appending whole characters. Clear it on replacement or reuse. After `removeAllRanges()` clears the document, post `exact.documentSelectionCleared` on its window. Leave editable fields alone.
+
 For a selectable paragraph (LLP 1263.001 D2), one read-only `NSTextView` draws the text and handles pointer selection, accessibility and Copy. Suppress the static glyph image and duplicate accessibility element. Remove the reader on reuse. Make the paragraph read-only from creation and give it no text input context. Turning off editing on a new view can wait for keyboard services on the main thread. Set its enabled text checking types to zero before installing the first string. Checking static text starts spelling services on the main thread and can delay the next document. Install populated TextKit 2 storage for the first string. Editing empty storage and setting a redundant range can start keyboard input discovery on the main thread. Keep subsequent updates in place and leave editable fields under their own checking policy. Test the initial storage, checking mask, range retention on repaint and clearing on replacement on both delivery paths.
 
 The reader makes no autoresizing constraints. The text around it has none, so
@@ -987,6 +991,11 @@ document's viewport limits a dialog with no `height`. Report that
 viewport's height to the engine instead of the sheet's, so a percentage
 keeps its size when the sheet changes and follows the document's window.
 Insets that place the dialog in the document do not move it in the sheet.
+Report the viewport's width for every dialog, with or without a detent. The
+sheet takes the dialog's measured width plus its horizontal clearance, with a
+240 point minimum. A width in percent then follows the document's window, and
+the sheet does not extend past a window made narrower. AppKit keeps an attached
+sheet in the middle. A background run centers its card the same way.
 Point heights and shares already specify the outer height.
 
 A change at the bottom can leave every scene box unchanged. Recheck
@@ -1130,6 +1139,11 @@ keyframe replaces the whole transform, so also reject a list that names
 A mounted view can independently select `-exact-layout-transition`.
 Animate its local position and bounds between completed placements (LLP
 1172.012 E4). Insertions and changes of parent start at the new frame.
+Inside a scroll view, animate a box when any part of its way crosses the
+visible part of the clip. The way starts where the box is shown, also while an
+earlier change still runs, and includes a box that enters at one edge and
+leaves at the other. If the way stays outside, settle the box at its
+destination so scrolling it into view reveals the final layout.
 Capture the retained views that placement moves, including a card whose
 layout-only parent moved. Compute percentage translation against the
 starting size during box playback. The box clock already accounts for
@@ -1298,7 +1312,10 @@ order because their frames can be empty.
 The paragraph also registers the `title` of a link with an `href` as a tooltip
 over each of its fragments, and reads the title when AppKit asks for it. In a shortened line,
 measure the line as it is drawn, so no fragment lies behind the ellipsis.
-The two pointer windows check the pointing hand on a box with `cursor="pointer"`,
+Publish the current computed `cursor` with the pointer target, including
+when a state change leaves its frame unchanged. A return to `auto` drops
+the cursor override and keeps any pointer handlers.
+The two pointer windows check the pointing hand on a box with a bound cursor,
 a standalone link and both lines of a wrapped link. They check adjacent
 text, activation by mouse and accessibility, and the link’s frame,
 tooltip and reading order before and after a text edit.
