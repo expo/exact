@@ -2,6 +2,8 @@
 mod actions;
 #[path = "held.rs"]
 mod held;
+#[path = "menu.rs"]
+mod menu;
 #[path = "reflow.rs"]
 mod reflow;
 use super::*;
@@ -452,6 +454,7 @@ enum Trial<'a> {
     Submit,
     Search,
     ReadOnly,
+    FieldMenu,
     Contrast,
     #[cfg(feature = "markdown")]
     Markdown(unsafe fn(&Window) -> Result<()>),
@@ -549,6 +552,7 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
         #[cfg(feature = "markdown")]
         Trial::Markdown(check) => return check(&window),
         Trial::ReadOnly => return reflow::check_read_only(&window, &events),
+        Trial::FieldMenu => return menu::check(&window, &events),
         Trial::Reflow => return reflow::check(&window, &mut form, events),
         Trial::Services(scopes) => scopes,
     };
