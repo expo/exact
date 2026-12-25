@@ -74,9 +74,10 @@ final class SessionView {
     events.append(value.isEmpty ? "\(kind)" : "\(kind) \(value)")
     return events.count <= acceptedEvents
   }
-  func runPosted(shown: Bool) {
+  func runPosted(shown: Bool, activation: Bool) {
     turns += 1
     precondition(shown && (events == ["filecancel"] || events.count == 2))
+    precondition(activation == (events.count == 2))
   }
 }
 

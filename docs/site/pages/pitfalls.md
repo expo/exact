@@ -438,7 +438,12 @@ A host can accept a control that it doesn't draw yet, as Android does with `inpu
 
 ### A browser test reports `unknown`
 
-`exact test web` runs launch lines, plain `tap`, `type`, `back`, replies to requests and checks of text and requests. It checks the whole case before opening a browser. If any step is unsupported, the case is `unknown` and no steps run. Test the clock and layout with plain `exact test`. See [Run a file in a browser](testing.md#run-a-file-in-a-browser).
+`exact test web` accepts only some steps:
+
+- **At launch:** `at`, `size`, `epoch`, `time-zone`, `locale`, `stored NAME JSON`, `before data`, and `prefer` with `prefers-color-scheme` or `prefers-reduced-motion`.
+- **After launch:** plain `tap`, plain `type` (without `append`), the Enter key in a field, `back`, `answer fetch`, `fail fetch`, `pass fetch`, `expect fetch`, `expect request`, `expect no requests`, `expect text`, `expect tree` and screenshot comparisons.
+
+It checks the whole case before opening a browser. If any step is unsupported, the case is `unknown` and no steps run. A `stored` line also makes the case `unknown` in an app with web sign-in. To advance the clock, answer calls or check layout, use plain `exact test`. See [Run a file in a browser](testing.md#run-a-file-in-a-browser).
 
 ### A resource stays pending in a test
 
