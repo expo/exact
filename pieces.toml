@@ -1817,6 +1817,7 @@ grow = [
   [7, "An iOS app builds with an SDK before 27.1: the reader of the vertical bar has a file of its own that joins only newer builds of apps that use it."],
   [32, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
   [20, "An app with a `timeout` on a source links the code that keeps it, and other apps keep their archive."],
+  [79, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
 ]
 
 [[piece]]
@@ -2810,6 +2811,7 @@ grow = [
   [17, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
   [128, "A declared source can limit how long its requests take. The engine ends one that reaches its limit, on every native host."],
   [18, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
+  [266, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
 ]
 
 [[piece]]
@@ -3945,6 +3947,7 @@ grow = [
   [1, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
   [29, "A page that opens in an outlet stands where the page below it stood, and that page keeps its size and scroll positions for the way back."],
   [20, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
+  [59, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
 ]
 
 [[piece]]
@@ -4335,6 +4338,7 @@ grow = [
   [7, "Forward opt-in RowPairConfig through auth_door::Product into Collecting::set_row_pairs (LLP 1251.000)."],
   [91, "Write account kept files via unique O_CREAT|O_EXCL|O_NOFOLLOW 0600 temp files with file and parent-dir fsync."],
   [18, "Let the desktop inspect the current engine and drain its writer at window close (LLP 1231.000 D23)."],
+  [4, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
 ]
 
 [[piece]]
@@ -5603,6 +5607,7 @@ grow = [
   [49, "Deliver hover, pointer and wheel events to AppKit drawings, pictures, text and boxes that draw nothing (LLP 1252 D3)."],
   [36, "Mac games can bind each side of a modifier, distinguish keypad keys and release held modifiers when focus moves into a text field."],
   [87, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
+  [1, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
 ]
 
 [[piece]]
