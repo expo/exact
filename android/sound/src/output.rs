@@ -89,6 +89,7 @@ impl Sounds {
         }
     }
 
+    /// Closes the stream and drops every voice.
     fn stop(&mut self) {
         if let Some(mut stream) = self.stream.take() {
             // Before Android 12 a callback can still run just after a stop.
@@ -97,6 +98,7 @@ impl Sounds {
             std::thread::sleep(Duration::from_millis(10));
             let mut player = stream.close();
             player.speaker = Speaker::default();
+            player.mixer.clear();
             self.player = Some(player);
         }
     }
@@ -165,19 +167,13 @@ entry!(Java_exact_android_SoundOutput_dropped(_env, sounds: &mut Sounds) -> jint
     Ok(sounds.remote.take_dropped() as jint)
 });
 
-// Closes the stream. The voices go on in the next one unless `end` is set.
-entry!(Java_exact_android_SoundOutput_stop(_env, sounds: &mut Sounds, end: jboolean) -> () {
+entry!(Java_exact_android_SoundOutput_stop(_env, sounds: &mut Sounds) -> () {
     sounds.stop();
-    if let (true, Some(player)) = (end, &mut sounds.player) {
-        player.mixer.clear();
-    }
     Ok(())
 });
 
 entry!(Java_exact_android_SoundOutput_close(_env, handle: jlong) -> () {
-    if handle != 0 {
-        // SAFETY: `open` made the handle, and the caller drops it here.
-        unsafe { Box::from_raw(handle as *mut Sounds) }.stop();
-    }
+    // SAFETY: `open` made the handle, and the caller drops it here.
+    unsafe { Box::from_raw(handle as *mut Sounds) }.stop();
     Ok(())
 });

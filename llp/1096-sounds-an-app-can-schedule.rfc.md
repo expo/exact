@@ -2,7 +2,7 @@
 
 **Type:** RFC
 **Status:** Decided
-**Governs:** `contract/lower/src/sounds.rs`, `engine/core-engine/src/sounds.rs`, `web/src/sounds.js`, `apple/sound/`, `apple/src/sounds.rs`, `apple/tool/src/build/sounds.rs`, `android/sound`, `android/hybrid/src/sounds.rs`, `android/hybrid/sounds.sh`, `android/hybrid/app/src/main/java/exact/android/sounds/Sounds.kt`
+**Governs:** `contract/lower/src/sounds.rs`, `engine/core-engine/src/sounds.rs`, `web/src/sounds.js`, `apple/sound/`, `apple/src/sounds.rs`, `apple/tool/src/build/sounds.rs`, `android/sound`, `android/hybrid/src/sounds.rs`, `android/hybrid/sounds.sh`, `android/hybrid/app/src/main/java/exact/android/sounds/`
 
 ## D1. Short clips
 
@@ -120,20 +120,30 @@ the web.
 
 The session's clock stands still while the app is paused. The host
 therefore turns each `at` into a time of `CLOCK_MONOTONIC` when it takes
-the operation. The stream's
+the operation, so a pause moves no later hit. The stream's
 [timestamps](https://developer.android.com/ndk/reference/group/audio#aaudiostream_gettimestamp)
 read the same clock. The mixer places `at` on the frame that
 the speaker plays then. A stamp moves that placement only when it
 differs by more than 2 ms, so two hits keep their distance to the
 sample. Ignore a stamp that puts the next frame in the past or more
 than 2 s ahead, which a stream that has just opened can give, and count
-the frames in the buffer instead. Drop a scheduled hit when the device
-opens more than 100 ms after its time. A hit for now is never late.
+the frames in the buffer instead.
 
-The stream opens with the first hit. It closes 5 s after the last
-voice, and at once in the background, which also ends every voice. A
-hit asked for in the background does not sound later. When the device
-changes, the voices go on in a new stream.
+The stream opens with the first hit. A person who presses a button
+expects its sound, so a hit whose time passes while the stream opens
+starts as soon as the stream runs, if it is at most 250 ms late. Drop a
+later one. A hit for now is never late.
+
+The files are read and the library is loaded with the first hit. The
+stream closes 5 s after the last voice.
+
+A changed output device, a lost or refused audio focus, a stream that
+does not start and the background all have one effect: the stream closes,
+and every voice ends, playing or waiting. The engine hears of it before
+the commands of its next turn. Only a new hit opens the stream again,
+once, while the app is in front. After another app took the focus for a
+moment, as a phone call does, a hit is dropped until Android gives the
+focus back.
 
 `audio_session` in `app.json` chooses how the app shares the speaker:
 
@@ -145,7 +155,8 @@ changes, the voices go on in a new stream.
 
 An app whose own `audio` plays in the background asks for the focus
 that lets other sound continue at a lower volume, because its `audio`
-holds the focus too. A refused or a lost focus ends the voices.
+holds the focus too. Android itself lowers the volume when another app
+allows that.
 
 ## D11. Commit
 
@@ -186,3 +197,7 @@ interruption and the background.
 change and stop from the app's actions to the samples of the Android
 mixer. It also checks a late device, the background, a clip of each
 format, the clock and that the callback does not use the heap.
+`sounds_end_together_and_start_only_with_a_new_hit` in
+`android/hybrid/tests/jvm_regressions.rs` runs the Android player against
+a stand-in library: a changed device, each change of the audio focus, the
+background, a failed start, the idle close and the end of the window.

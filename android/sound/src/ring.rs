@@ -28,6 +28,10 @@ impl Ring {
     fn slot(&self, at: usize) -> &[AtomicU64] {
         &self.words[at % RECORDS * WORDS..][..WORDS]
     }
+
+    fn is_empty(&self) -> bool {
+        self.written.load(Ordering::Acquire) == self.read.load(Ordering::Acquire)
+    }
 }
 
 impl Sender {
@@ -45,11 +49,15 @@ impl Sender {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.written.load(Ordering::Relaxed) == self.0.read.load(Ordering::Acquire)
+        self.0.is_empty()
     }
 }
 
 impl Receiver {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub fn receive(&mut self) -> Option<Record> {
         let at = self.0.read.load(Ordering::Relaxed);
         if at == self.0.written.load(Ordering::Acquire) {

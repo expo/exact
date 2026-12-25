@@ -581,8 +581,7 @@ session_jni!(Java_exact_android_SoundNative_take(
     ended: JBoolean
 ) -> JByteArray, fallback(ptr::null_mut()) {
     let monotonic = (monotonic_ns != 0).then_some(monotonic_ns as f64 / 1e6);
-    let shift = monotonic.map(|now| now - session.deadline.clock.now_ms());
-    let turn = session.sounds.take(&mut session.engine, shift, ended != 0);
+    let turn = session.take_sounds(monotonic, ended != 0);
     for why in turn.dropped {
         crate::log_warning(Some(format!("Sound dropped: {why}")));
     }

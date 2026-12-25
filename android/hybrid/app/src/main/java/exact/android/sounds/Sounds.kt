@@ -10,34 +10,9 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 internal const val SOUND_COMMANDS = true
-
-internal object SoundNative {
-    /**
-     * The operations of the last turns. [now] is `System.nanoTime()`, or 0 while nothing can sound.
-     * [ended] says that Android took the output away, and the voices with it, since the last call.
-     */
-    @JvmStatic external fun take(handle: Long, now: Long, ended: Boolean): ByteArray?
-    @JvmStatic external fun files(handle: Long): Array<String>
-}
-
-/** The mixer and its AAudio stream (`android/sound`). One thread calls it. */
-internal object SoundOutput {
-    init { System.loadLibrary("exact_sound") }
-
-    @JvmStatic external fun open(files: Array<ByteArray>): Long
-    /** Opens the stream. Throws [IllegalStateException] if Android has none. */
-    @JvmStatic external fun start(output: Long, usage: Int)
-    @JvmStatic external fun send(output: Long, operations: ByteArray): Boolean
-    @JvmStatic external fun busy(output: Long): Boolean
-    @JvmStatic external fun failed(output: Long): Boolean
-    @JvmStatic external fun dropped(output: Long): Int
-    /** Closes the stream. The next one goes on with the voices unless [end] is set. */
-    @JvmStatic external fun stop(output: Long, end: Boolean)
-    @JvmStatic external fun close(output: Long)
-}
 
 /** Plays the sounds of one window (LLP 1096 D9). */
 open class SoundActivity : MotionActivity() {
@@ -54,8 +29,7 @@ open class SoundActivity : MotionActivity() {
     }
 
     override fun onStop() {
-        sounds.visible = false
-        sounds.interrupt()
+        sounds.hide()
         super.onStop()
     }
 
@@ -70,8 +44,12 @@ internal fun ExactActivity.drainSounds(handle: Long) = sounds.drain(handle)
 
 internal class SoundPlayer(private val context: Context) {
     @Volatile var visible = false
-    private val ended = AtomicBoolean()
-    private var loaded = false
+    /** How often every voice was dropped. Operations taken before the last time do not play. */
+    private val ends = AtomicInteger()
+
+    // These belong to the owner.
+    private var told = 0
+    private var files: Array<String>? = null
 
     // The rest belongs to this thread.
     private val thread = HandlerThread("ExactSound").apply { start() }
@@ -81,113 +59,114 @@ internal class SoundPlayer(private val context: Context) {
     private var quietSince = 0L
     private val audio = context.getSystemService(AudioManager::class.java)
     private var focus: AudioFocusRequest? = null
+    /** Another app has the focus for a moment, and Android will say when it is back. */
+    private var waiting = false
     private val tick = Runnable { watch() }
 
     /** Runs on the owner. */
     fun drain(handle: Long) {
-        if (!loaded) {
-            loaded = true
-            val files = SoundNative.files(handle)
-            handler.post { load(files) }
-        }
-        val operations = SoundNative.take(handle, if (visible) System.nanoTime() else 0L, ended.getAndSet(false))
-            ?: return
-        handler.post { send(operations) }
+        val end = ends.get()
+        val operations = SoundNative.take(handle, if (visible) System.nanoTime() else 0L, end != told)
+        told = end
+        if (operations == null) return
+        val files = files ?: SoundNative.files(handle).also { files = it }
+        handler.post { if (end == ends.get()) play(files, operations) }
     }
 
-    /** Ends every voice and closes the stream. */
-    fun interrupt() {
-        ended.set(true)
-        handler.post { finish() }
+    /** Ends every voice until the app is in front again. */
+    fun hide() {
+        visible = false
+        ends.incrementAndGet()
+        handler.postAtFrontOfQueue { waiting = false; halt() }
     }
 
     fun close() {
+        hide()
         handler.post {
-            finish()
-            SoundOutput.close(output)
+            if (output != 0L) SoundOutput.close(output)
+            output = 0L
         }
         thread.quitSafely()
     }
 
-    private fun load(files: Array<String>) {
-        output = SoundOutput.open(Array(files.size) { index ->
-            try {
-                context.assets.open("app_assets/${files[index].removePrefix("assets/")}").use { it.readBytes() }
-            } catch (error: IOException) {
-                Log.w("Exact", "Sound not loaded: ${files[index]}", error)
-                ByteArray(0)
-            }
-        })
-    }
-
-    private fun send(operations: ByteArray) {
-        if (!visible) return
+    private fun play(files: Array<String>, operations: ByteArray) {
         // A record starts with its kind. Only a hit needs a stream.
-        val hit = (operations.indices step RECORD).any { operations[it] == PLAY }
-        if (!open && !hit) return
-        if (hit && SOUND_SESSION == "playback" && !holdFocus()) {
-            Log.w("Exact", "Sound dropped: Android refused the audio focus")
-            return interrupt()
+        if ((operations.indices step RECORD).any { operations[it] == PLAY }) {
+            quietSince = 0L
+            if (SOUND_SESSION == "playback" && !holdFocus()) return end("another app has the audio focus")
+            if (!open) {
+                if (output == 0L) output = load(files)
+                try {
+                    SoundOutput.start(output, USAGE)
+                } catch (error: IllegalStateException) {
+                    return end(error.message)
+                }
+                open = true
+                handler.postDelayed(tick, WATCH_MS)
+            }
         }
-        if (!SoundOutput.send(output, operations)) Log.w("Exact", "Sound dropped: too many at once")
-        if (!open) start()
+        if (open && !SoundOutput.send(output, operations)) Log.w("Exact", "Sound dropped: too many at once")
     }
 
-    private fun start() {
+    private fun load(files: Array<String>) = SoundOutput.open(Array(files.size) { index ->
         try {
-            SoundOutput.start(output, USAGE)
-            open = true
-            quietSince = 0L
-            handler.postDelayed(tick, WATCH_MS)
-        } catch (error: IllegalStateException) {
-            Log.w("Exact", "Sound dropped: ${error.message}")
-            interrupt()
+            context.assets.open("app_assets/${files[index].removePrefix("assets/")}").use { it.readBytes() }
+        } catch (error: IOException) {
+            Log.w("Exact", "Sound not loaded: ${files[index]}", error)
+            ByteArray(0)
         }
-    }
+    })
 
     private fun watch() {
         val dropped = SoundOutput.dropped(output)
         if (dropped > 0) Log.w("Exact", "Sound dropped: $dropped came too late")
-        if (SoundOutput.failed(output)) {
-            // The device changed, as it does when headphones connect.
-            SoundOutput.stop(output, false)
-            open = false
-            return start()
-        }
+        // The device changes when headphones connect, for example.
+        if (SoundOutput.failed(output)) return end("the audio device changed")
         val now = SystemClock.uptimeMillis()
         if (SoundOutput.busy(output)) {
             quietSince = 0L
         } else {
             releaseFocus()
             if (quietSince == 0L) quietSince = now
-            if (now - quietSince >= QUIET_MS) return finish()
+            if (now - quietSince >= QUIET_MS) return halt()
         }
         handler.postDelayed(tick, WATCH_MS)
     }
 
-    private fun finish() {
+    /** Drops every voice. The engine hears of it with the next turn, and a later hit starts again. */
+    private fun end(why: String?) {
+        Log.w("Exact", "Sounds ended: $why")
+        ends.incrementAndGet()
+        halt()
+    }
+
+    private fun halt() {
         handler.removeCallbacks(tick)
-        if (output != 0L) SoundOutput.stop(output, true)
+        if (open) SoundOutput.stop(output)
         open = false
-        releaseFocus()
+        if (!waiting) releaseFocus()
     }
 
     private fun holdFocus(): Boolean {
-        if (focus != null) return true
+        if (focus != null) return !waiting
         // The app's own audio plays on under a sound.
         val gain = if (BACKGROUND_AUDIO) AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
         else AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
         val request = AudioFocusRequest.Builder(gain)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(USAGE)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-            .setOnAudioFocusChangeListener({ change ->
-                // Android lowers the volume by itself for a short sound of another app.
-                if (change < 0 && change != AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) interrupt()
-            }, handler)
+            .setOnAudioFocusChangeListener(::focusChanged, handler)
             .build()
         if (audio.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
         focus = request
         return true
+    }
+
+    private fun focusChanged(change: Int) {
+        // Android lowers the volume by itself for a short sound of another app.
+        if (focus == null || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) return
+        waiting = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+        if (change < 0) end("another app took the audio focus") else if (!open) releaseFocus()
     }
 
     private fun releaseFocus() {

@@ -1,7 +1,7 @@
 //! LLP 1096 D9 from an app's actions to the samples. The clip, the hits and the limits are those
 //! of the web output's test, `web/tests/sounds-browser.test.mjs`.
 use exact_android::sounds::{files, Sounds};
-use exact_android_sound::mixer::{mixer, Mixer, Remote};
+use exact_android_sound::mixer::{mixer, Mixer, Remote, END, PLAY};
 use exact_android_sound::speaker::Speaker;
 use exact_android_sound::wav;
 use exact_core_engine::{CoreEngine, HostInputs};
@@ -12,6 +12,7 @@ use exact_scene::text::{Measurement, StyledPlatform};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::f64::consts::PI;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Counts what a thread allocates or frees, which the audio thread must not.
 struct Counting;
@@ -209,16 +210,57 @@ fn three_hits_a_glide_and_a_stop_reach_the_samples() {
 }
 
 #[test]
-fn a_late_scheduled_hit_is_dropped_and_a_hit_for_now_is_not() {
-    let mut app = App::open();
-    app.press("hits", true);
-    app.press("hit", true);
-    // The device opens 205 ms after the press, which is more than 100 ms after the first hit.
-    app.heard = 205. + LATENCY;
-    app.play_until(app.heard + 10.);
-    assert_eq!(app.remote.take_dropped(), 1);
-    assert!(app.right.iter().any(|&x| x > 0.18));
-    assert!(app.remote.busy());
+fn a_hit_whose_time_passes_while_the_device_opens_starts_at_once_or_is_dropped() {
+    // The hits are due at 100, 225 and 350, and each ends the one before it.
+    for (opens, dropped, heard) in [
+        (205., 0, true),
+        (349., 0, true),
+        (355., 1, true),
+        (605., 3, false),
+    ] {
+        let mut app = App::open();
+        app.press("hits", true);
+        app.heard = opens + LATENCY;
+        app.right.clear();
+        app.play_until(app.heard + 4.);
+        assert_eq!(app.remote.take_dropped(), dropped, "opened at {opens}");
+        let loud = app.right.first().is_some_and(|&x| x > 0.18);
+        assert_eq!(loud, heard, "opened at {opens}");
+        // A hit for now is never late.
+        app.press("hit", true);
+        app.heard = 2000.;
+        app.right.clear();
+        app.play_until(2004.);
+        assert!(app.right[0] > 0.18, "opened at {opens}");
+    }
+}
+
+#[test]
+fn a_voice_is_busy_from_its_send_to_its_end() {
+    let (mut remote, mut mixer) = mixer(vec![wav::read(&pulse()).unwrap()]);
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                mixer.render(&mut [0.; 8], RATE, 0., 0.);
+            }
+        });
+        let record = |kind: u64, id: u64, at: f64| {
+            let words = [kind, id, at.to_bits(), 1f64.to_bits(), 1f64.to_bits(), 0, 0];
+            words.map(u64::to_ne_bytes).concat()
+        };
+        let mut lost = 0;
+        for id in 0..20_000 {
+            assert!(remote.send(&record(PLAY, id, 1e6)));
+            lost += (0..20).filter(|_| !remote.busy()).count();
+            assert!(remote.send(&record(END, id, 0.)));
+            while remote.busy() {
+                std::hint::spin_loop();
+            }
+        }
+        done.store(true, Ordering::Relaxed);
+        assert_eq!(lost, 0);
+    });
 }
 
 #[test]

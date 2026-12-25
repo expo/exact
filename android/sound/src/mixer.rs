@@ -17,8 +17,9 @@ pub const END: u64 = 3;
 /// The engine bounds a session to 32 sounding and 256 waiting voices. The rest is for voices
 /// that the engine counts as over and that the speaker has yet to reach.
 const VOICES: usize = 320;
-/// A scheduled hit is dropped when the device opened later than this after its time (LLP 1096 D7).
-const LATE_MS: f64 = 100.;
+/// A hit whose time passes while the stream opens starts at once, up to this much late
+/// (LLP 1096 D9).
+const LATE_MS: f64 = 250.;
 
 /// A value that moves linearly for `left` frames.
 #[derive(Clone, Copy)]
@@ -144,7 +145,10 @@ impl Mixer {
     pub fn render(&mut self, out: &mut [f32], sample_rate: u32, heard: f64, now: f64) {
         out.fill(0.);
         let per_ms = f64::from(sample_rate) / 1000.;
-        while let Some(record) = self.operations.receive() {
+        while !self.operations.is_empty() {
+            // Before the record leaves the ring, or `busy` could find neither it nor its voice.
+            self.counts.voices.store(1, Ordering::Release);
+            let record = self.operations.receive().unwrap();
             self.apply(record, per_ms);
         }
         let Self {

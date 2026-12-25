@@ -86,7 +86,11 @@ host_library() {
             --target aarch64-linux-android --message-format=json-render-diagnostics "$@"
     )
     unset RUSTC_BOOTSTRAP
-    "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_$library.so" "$stage/unstripped/libexact_$library.so"
+    if [ -x "$strip_bin" ]; then
+        "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_$library.so" "$stage/unstripped/libexact_$library.so"
+    else
+        cp "$stage/unstripped/libexact_$library.so" "$stage/lib/arm64-v8a/libexact_$library.so"
+    fi
 }
 
 delivery_library() {

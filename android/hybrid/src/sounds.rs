@@ -44,6 +44,16 @@ impl Sounds {
     }
 }
 
+impl crate::Session {
+    /// Takes what the last turns asked for. `monotonic` is the time of `CLOCK_MONOTONIC` in
+    /// milliseconds, or `None` in the background. A pause moves the session's clock against it, so
+    /// each take compares the two.
+    pub fn take_sounds(&mut self, monotonic: Option<f64>, ended: bool) -> Turn {
+        let shift = monotonic.map(|now| now - self.deadline.clock.now_ms());
+        self.sounds.take(&mut self.engine, shift, ended)
+    }
+}
+
 /// The clips in the order that the records count them.
 pub fn files(plan: &Plan) -> Vec<String> {
     let mut files = Vec::new();

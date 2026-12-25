@@ -1428,3 +1428,15 @@ fn audio_mixes_before_replacement_and_retires_pending_starts() {
 fn midi_notes_keep_their_time_across_split_and_running_messages() {
     provider::run("midi", "Midi");
 }
+
+#[test]
+#[ignore = "compiles the sound player against a stand-in library, focus and thread"]
+fn sounds_end_together_and_start_only_with_a_new_hit() {
+    let hybrid = repo_root().join("android/hybrid");
+    let mut sources = vec![
+        hybrid.join("app/src/main/java/exact/android/sounds/Sounds.kt"),
+        hybrid.join("tests/jvm/SoundSession.kt"),
+    ];
+    collect_files(&hybrid.join("tests/jvm/sounds"), "kt", None, &mut sources);
+    provider::check("SoundsTest", "exact.android", &sources);
+}
