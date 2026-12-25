@@ -315,9 +315,7 @@ component App:
 
 #[test]
 fn authored_paste_appends_plain_text_and_identifies_the_edit() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_inline(
         r#"component App:
   state query = ""
   state draft = "🫖 "
@@ -365,9 +363,7 @@ test "type the same URL":
   expect state seen == ""
   expect state source == "insertText"
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.contract");
+    );
     assert_eq!(out.text, "4 tests, 0 failed", "{:?}", out.findings);
     assert_eq!(
         out.result["tests"][0]["inputs"],
@@ -1051,8 +1047,8 @@ fn rotation_refuses_invalid_insets_before_layout() {
 
 #[test]
 fn authored_duo_postures_drive_segment_layout_across_rotation_and_reload() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(dir.0.join("app.contract"),r#"type Display = { devicePosture: string, horizontalViewportSegments: number, verticalViewportSegments: number }
+    let out = run_inline(
+        r#"type Display = { devicePosture: string, horizontalViewportSegments: number, verticalViewportSegments: number }
 component App:
   resource v = exactViewport() as shape Display
   derive book = v.horizontalViewportSegments == 2
@@ -1114,7 +1110,7 @@ test "square":
   fold 130
   expect layout "pane" left == 390
   expect layout "pane" width == 210
-"#).unwrap();
-    let out = exact_test(&dir.0, "app.contract");
+"#,
+    );
     assert_eq!(out.text, "2 tests, 0 failed", "{:?}", out.findings);
 }
