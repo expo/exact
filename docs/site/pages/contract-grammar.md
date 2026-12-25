@@ -374,7 +374,7 @@ color-profile = "color-profile" "--" NAME row ;
   The web drops hits blocked by the browser or beyond the limits of 32 playing and 256 waiting. Android, iOS and macOS refuse these commands.
 - `timeline Beat` names an animation clock. The compiler reads `animation-timeline=Beat` as `-exact-clock(Beat)`. All five hosts refuse that clock. The web accepts [CSS scroll and view timelines](../../@main/web/ELEMENTS-AND-STYLES.md) such as `animation-timeline="--feed"`, `animation-timeline="scroll()"` and `animation-timeline="view()"`. On iOS, give the scroller a name with `scroll-timeline="--feed y"` and set `animation-timeline="--feed"` on the animated view.
 - `decoration` [colours a range](#decorations) in a plain `textarea` on iOS.
-- `atom` draws a token in a `textarea` as an inline label. It takes `prefix="@"`, or `link="user:"` or `link="relative"` in a field with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. Only the web draws atoms. It takes their colours from [`atomFaces`](../../@main/web/DATA.md#edit-plain-text-with-mentions) and refuses style rows on the declaration.
+- `atom` shows part of a text as an inline label. On iOS a [Markdown `text`](#atoms) draws it, and on the web a [`textarea`](../../@main/web/DATA.md#edit-plain-text-with-mentions) does. It takes `prefix="@"`, or `link="user:"` or `link="relative"` with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. The web takes an atom's colours from `atomFaces` and refuses style rows on the declaration.
 - `color-profile` registers an ICC profile with `src="assets/…"` and optional `rendering-intent` (`"relative-colorimetric"`, `"absolute-colorimetric"`, `"perceptual"` or `"saturation"`).
 
 ### decorations
@@ -404,6 +404,38 @@ Use `text-decoration-line="underline"`, `"line-through"` or `"underline line-thr
 The paint leaves the text and typing style unchanged. While the keyboard marks text for composition, the field hides its decorations. They return when composition ends.
 
 Other targets require you to omit `decorations`. A single-line `input` and a Markdown editor also require plain values without `decorations`.
+
+### atoms
+
+In a standalone iOS app, a `text` with `markup="markdown"` can show a link as a pill with an icon and a label of its own. Name the declared kinds in `atoms`, and pass `atomFaces` one record for each token that needs more than the link's text.
+
+```contract
+atom rank link="rank:" padding-inline="0" background-color="transparent" -exact-icon-size="0.9em" gap="0"
+
+component App:
+  state rank = "1"
+  derive faces = [AtomFace(source="[1](rank:key)", label=rank, icon="symbol:checkmark", title="", color="", backgroundColor="", direction="", ariaLabel=`Rank ${rank}`)]
+  view:
+    text "Food [1](rank:key)" markup="markdown" atoms="rank" atomFaces=faces
+```
+
+| `AtomFace` field | On iOS |
+| --- | --- |
+| `source` | The whole token as the Markdown writes it. Equal tokens share a face. |
+| `label` | The text in the pill. `""` keeps the link's own text. |
+| `icon` | An image source, or `""` for none. A symbol takes the label's colour. A picture keeps its own colours, and the pill holds its place while it loads. |
+| `color`, `backgroundColor` | An sRGB colour, a `light-dark()` pair or a fixed theme colour. `""` keeps the declaration's colour. |
+| `direction` | `"ltr"`, `"rtl"` or `""` for the direction of the line. |
+| `ariaLabel` | What VoiceOver reads in place of `label`. |
+| `title` | Not used. |
+
+A link with a declared scheme is a pill even without a face, so `atomFaces=[]` is enough for it. A `prefix` token and a `link="relative"` link need one.
+
+The declaration takes `color`, `background-color`, `border`, `border-radius` in px, `text-decoration-line`, `padding-inline`, `gap` and `-exact-icon-size`. iOS refuses `outline` and does not use `:hover` or `:checked`.
+
+A line can break before or after a pill but not inside it. A pill wider than its line shortens its label. Copying from a text with `user-select="text"` gives the Markdown source of each pill. A press on a pill does nothing.
+
+An iOS `textarea` refuses `atoms`, and so do the other native targets. A kind without `atomFaces` is refused on iOS. An app that uses `atomFaces` also links the image loader, because an icon can be a picture.
 
 ### routes
 
@@ -458,6 +490,7 @@ component Edit(id: number):
 - `when signedIn else redirect login`, indented under a route, is its guard. A route has at most one. Query, field and guard lines come before the indented routes (`syntax-route-clause-order`). The target route cannot require path parameters or query parameters without defaults (`route-guard-target-params`). If it has a query named `next`, that query receives the refused address and must be a `string` (`route-guard-next-type`). Guards cannot cycle (`route-guard-cycle`), and guarded routes cannot use `render=build` or `render=cached` (`route-guard-static-render`).
 - A guard sees the state at the end of an action. An action can sign the user in and open the guarded screen, in either order. A guard that reads `top(nav)` sees the screen that opens.
 - While a guard waits for an answer, the `pending` screen shows in place of the `outlet`. A view without an `outlet` shows it in place of everything inside its root element, but only while the guard of the open screen waits.
+- In an `outlet`, a screen that its guard refuses draws nothing and makes no request, also behind a modal login screen or in a tab that is not open. This needs a guard made of names, fields, literals, comparisons, `&&`, `||`, `!` and `?:`, the same in the derives it reads. Do not give a name that the guard reads to a loop or match variable of the root view or to an action parameter of another component, and declare no function named `top`. Any other guard, such as one that calls a function, computes a number, or reads the router in a derive or for more than `top(nav)`, still chooses the screen, but the refused screen can keep its view and its requests there.
 - A guard chooses the screen and protects no data. The published files of a web app contain the text of guarded screens, so your server must check who asks before it sends an answer. The browser hides a guarded screen until the guard is asked, but shows it when JavaScript is off.
 - A `redirect` can capture typed path parameters (`redirect "/old/:id: uint" -> item`) and can appear nested under a route. Its status is 301, 302, 307 or 308, and 302 unless you set it.
 
