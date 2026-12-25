@@ -793,6 +793,25 @@ fn mac_inline_runs_link_for_text_containers_and_markdown_readers() {
 }
 
 #[test]
+fn tooltips_on_inline_links_link_for_a_titled_link_beside_runs() {
+    let config = MacosAppConfig::defaults_for("Inline");
+    let link = r#"text "A" href="https://example.test/""#;
+    for (view, expected) in [
+        (format!("text:\n      {link} title=\"More\"\n      text \"B\""), true),
+        (format!("text:\n      {link}\n      text \"B\""), false),
+        (format!("column:\n      text \"B\" title=\"More\"\n      text:\n        {link}\n        text \"C\""), false),
+        (format!("{link} title=\"More\""), false),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
+        for release in [false, true] {
+            let (_, links) = emit_links(&select_for_plan(&plan, &config, release));
+            let tooltips = include_str!("../swift/InlineToolTips.swift");
+            assert_eq!(links.contains(tooltips), expected, "{view}");
+        }
+    }
+}
+
+#[test]
 fn image_results_link_only_the_events_the_image_reads() {
     let config =
         MacosAppConfig::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/select")).unwrap();
