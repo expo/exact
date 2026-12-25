@@ -153,6 +153,18 @@ fn switch(line: &str) -> Option<&str> {
     declaration.split_inclusive('(').next()
 }
 
+/// The functions of `Links.swift` with a body of several lines or a call. The body of a hook that
+/// a host leaves out is `{}` or one value. `switch` finds the hooks that answer `true`.
+fn hooks(links: &str) -> BTreeSet<&str> {
+    links
+        .lines()
+        .filter_map(|line| {
+            let (name, body) = line[line.find("func ")?..].split_once(" {")?;
+            (body.is_empty() || body.contains('(')).then(|| name.split('(').next())?
+        })
+        .collect()
+}
+
 /// The names and texts of the Swift files, by their longest line.
 type Included = BTreeMap<String, Vec<(String, String)>>;
 
@@ -237,4 +249,30 @@ fn the_device_template_links_the_readers_of_every_app_it_accepts() {
     }
     left_out.retain(|name, _| !STAND_INS.contains(&&**name));
     assert!(left_out.is_empty(), "{left_out:#?}");
+}
+
+/// Both hosts open plans that their link never saw. The module SDK is a release build, so a hook
+/// that asks for a development build is empty in it.
+#[test]
+fn the_module_sdk_links_the_hooks_of_the_device_template() {
+    let link = |build, options| {
+        let placeholder = root().join("apple/development/app.contract");
+        Linked::of(build, options, &placeholder, &Included::new()).unwrap()
+    };
+    let template = BuildAction::LinkOwn(Own::DynamicCore);
+    let template = link(template, Options::development(false));
+    let kit = BuildAction::ModuleHost(Path::new("kit"));
+    let kit = link(kit, Options::release(false));
+    let (filled, in_kit) = (hooks(&template.links), hooks(&kit.links));
+    let mut left_out = Vec::from_iter(filled.difference(&in_kit).copied());
+    left_out.extend(template.names.difference(&kit.names).map(String::as_str));
+    let expected = [
+        // A development build keeps these records for its tools.
+        "func clearTextInputPrivateCapture",
+        "func keepTurnRecords",
+        "func recordTextInputSink",
+        // The sample app that the module SDK is built from has the grant that links the writer.
+        "apple/clipboard/ClipboardCommands.swift",
+    ];
+    assert_eq!(left_out, expected);
 }
