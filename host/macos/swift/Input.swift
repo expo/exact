@@ -423,7 +423,8 @@ extension NSWindow {
     else { return false }
     let atRoot = firstResponder === self || firstResponder === root
     guard let origin = atRoot ? root : firstResponder as? NSView else { return false }
-    let offer = atRoot || selectionTabOrigin(origin) != nil
+    let offer =
+      atRoot || selectionTabOrigin(origin) != nil || (origin as? NSControl)?.isMacTabStop == true
     guard
       offer || origin is SceneControlView || isMacRouteDivider(origin)
         || macTabFocusNode(origin) != nil

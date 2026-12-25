@@ -56,7 +56,8 @@ extension ExactMacAppDelegate {
     }
     precondition(area.string == "Draft")
     tab()
-    until("last button") { window.firstResponder === last }
+    // The page hears the key of each control before the focus moves.
+    until("last button") { window.firstResponder === last && keys() == "TTTTTTTT" }
     for name in ["folder", "size", "flag", "read"] {
       tab(back: true)
       until("back to " + name) {
@@ -79,6 +80,10 @@ extension ExactMacAppDelegate {
     let sheet = done.window!
     let note = (host.views[find("note")!] as! SceneTextAreaScroll).textArea
     precondition(sheet.makeFirstResponder(note))
+    tab(in: sheet)
+    until("check box in the sheet") {
+      (sheet.firstResponder as? NSControl)?.superview === host.views[find("always")!]
+    }
     tab(in: sheet)
     until("button in the sheet") { sheet.firstResponder === done }
     tab(in: sheet)

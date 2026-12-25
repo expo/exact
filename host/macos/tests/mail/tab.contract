@@ -33,6 +33,7 @@ component App:
       button "Options" tabindex=-1 commandfor="sheet" command="show-modal" testId="options"
       dialog id="sheet" aria-label="Options" width=300 height=200 testId="sheet":
         textarea bind=note testId="note" aria-label="Note" width=160 height=60
+        input type="checkbox" checked=false aria-label="Always" testId="always" width=22 height=22
         button "Done" commandfor="sheet" command="close" testId="done"
       text keys testId="keys"
       text next testId="next"

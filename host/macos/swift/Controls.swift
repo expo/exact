@@ -83,7 +83,10 @@ class SceneBoxView: SceneLayerNode {
   }
 
   override func keyDown(with event: NSEvent) {
-    guard event.keyCode == 48, acceptsFirstResponder, let window, window.firstResponder === self,
+    // A native control hands on a Tab it does not use.
+    let control = window?.firstResponder as? NSControl
+    let origin = control?.isMacTabStop == true ? control : acceptsFirstResponder ? self : nil
+    guard event.keyCode == 48, let window, let origin, window.firstResponder === origin,
       event.modifierFlags.isDisjoint(with: [.command, .control, .option])
     else {
       super.keyDown(with: event)
@@ -91,9 +94,9 @@ class SceneBoxView: SceneLayerNode {
     }
     enclosingSessionView()?.rebuildKeyViewLoopIfNeeded()
     if event.modifierFlags.contains(.shift) {
-      window.selectKeyView(preceding: self)
+      window.selectKeyView(preceding: origin)
     } else {
-      window.selectKeyView(following: self)
+      window.selectKeyView(following: origin)
     }
   }
 
