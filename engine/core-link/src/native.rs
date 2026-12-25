@@ -287,8 +287,7 @@ pub fn emit_module_development(p: &Plan, images: bool, tier2: bool) -> Result<St
 
 /// Select the reader for replacement plans before compiling the product.
 pub fn enable_plan_updates(links: &mut String) {
-    use exact_plan::code_links::{header, FAMILY_HEADINGS, FORMAT_HOURS};
-    use exact_plan::code_links::{GRID_ROWS, INLINE_SIDES, REREADS};
+    use exact_plan::code_links::*;
     if links.starts_with(header(false)) {
         links.replace_range(..header(false).len(), header(true));
     } else {
@@ -298,6 +297,7 @@ pub fn enable_plan_updates(links: &mut String) {
         FAMILY_HEADINGS,
         INLINE_SIDES,
         GRID_ROWS,
+        ITEM_ORDER,
         REREADS,
         FORMAT_HOURS,
     ] {
