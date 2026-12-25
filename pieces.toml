@@ -595,6 +595,9 @@ grow = [
   [18, "A document that opens at a part of a guarded page passes that part on when the guard refuses after a server's answer."],
   [27, "Web apps restore focus, field choices and scroll positions on return, reveal fragment targets when no position was saved and keep windows with different queries separate."],
   [1, "A standalone Mac app moves a video with fastSeek and starts a finished one over, and a web player keeps a time that durationchange chooses."],
+  [98, "Web menus follow keyboard focus across popovers and route changes, hints show shortcuts over blur without shifting the blur layer, and the publisher flags reserved alert IDs and blur radii without a matching material."],
+  [41, "A page that a host renders for each request loads the page that Back or Forward leads to after a reload, where another page of the app can open it in place."],
+  [4, "An answer of app.ts that a route guard waits for comes after the commit, so the guard is asked again."],
 ]
 
 [[piece]]
@@ -1928,6 +1931,10 @@ grow = [
   [10, "Shows a title button that a loop or a component repeats in the title bar of a Mac app, and links no title bar code for a control that is never displayed."],
   [81, "A button around an element with a gesture is pressed by a tap, and a drag, a hold or a scroll on that element does not press it."],
   [14, "A standalone Mac app moves a video with fastSeek and starts a finished one over, and a web player keeps a time that durationchange chooses."],
+  [932, "An iOS app can answer module calls in Rust with dependencies from Cargo or the app."],
+  [97, "A press of the record button without microphone permission leads the person to the app and its Settings page."],
+  [43, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
+  [2, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
 ]
 
 [[piece]]
@@ -2967,6 +2974,7 @@ grow = [
   [40, "A list checks that mounted rows fill the viewport where an instant reveal will move the clip, because the clip moves before the next scroll report is answered."],
   [129, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
   [18, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
+  [3, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
 ]
 
 [[piece]]
@@ -3585,6 +3593,7 @@ grow = [
   [88, "Validate immutable RGBA8 mip chains, upload them once per device generation and check frame range overflow (LLP 1183.007 L7)."],
   [42, "Describe pending pipeline handles in priority order without removing them from the renderer."],
   [27, "Report the GPU time of each pass in held native runs, matching late replies by generation, submission and pass."],
+  [50, "A game can draw any changing range of a large indexed geometry without its indices being read again, because the renderer keeps the lowest and highest index of each block."],
 ]
 
 [[piece]]
@@ -4109,6 +4118,7 @@ grow = [
   [3, "A length in `lh` is the used line height of its own element: layout measures a line of the element's font and solves these lengths again when the text size or the fonts change."],
   [63, "The text measure takes a pill as one run with its own room."],
   [9, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
+  [6, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
 ]
 
 [[piece]]
@@ -4213,6 +4223,8 @@ grow = [
   [1, "A record that a local module imports brings the types that its ids name, so an app type of the same name cannot take their place."],
   [1, "Keep a live WebView in a floating macOS reading panel. The modules team adds app-owned controls to Reading Room on 2026-12-24."],
   [1, "Open linked articles in private tabs in Reading Room. On 2026-12-24 the modules team adds a tab strip to the macOS Reading Room app."],
+  [412, "An iOS app can answer module calls in Rust with dependencies from Cargo or the app."],
+  [2, "A press of the record button without microphone permission leads the person to the app and its Settings page."],
 ]
 
 [[piece]]
@@ -5824,6 +5836,9 @@ grow = [
   [1, "The Mac refuses the new property until the next commit."],
   [98, "Lets a tool capture, resize and measure the window of a Mac app in development while it is hidden: element frames, scroll positions, probe numbers and a picture that waits for the current Metal frame."],
   [61, "A standalone Mac app moves a video with fastSeek and starts a finished one over, and a web player keeps a time that durationchange chooses."],
+  [86, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
+  [67, "Rows and buttons in a native Mac popover react to the pointer."],
+  [80, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
 ]
 
 [[piece]]

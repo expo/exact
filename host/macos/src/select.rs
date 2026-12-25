@@ -317,6 +317,7 @@ selection_flags! {
         recipient_fields: true from node_has(plan, NodeType::TextInput, PropId::Multiple),
         password_field: true from selection::password_field(plan),
         bare_field: true from selection::bare_field(plan),
+        spaced_field: true from selection::spaced_field(plan),
         markdown_editor: true [hint, standard_library] from selection::markdown_editor(plan),
         textarea: true from selection::textarea(plan),
         editor_padding: true [hint] derived(base.textarea && selection::inset_readers::inset_readers(plan).scroll_credit),
