@@ -1967,6 +1967,7 @@ grow = [
   [1, "Apps on iOS, macOS, Android and the web can follow the network and tell a reconnect from no change, so an offline edit can be checked again when a path returns."],
   [10, "Paints the background of inline text behind its glyphs, with round ends, also in shortened, right-to-left and selectable paragraphs."],
   [4, "Taking a revision opens the run loop's own transaction first, so that Core Animation cannot show a part of the frame before the rest."],
+  [12, "A test lists the Swift that a build would link, so an iOS app never loses a feature in the prebuilt device host without a word."],
 ]
 
 [[piece]]
