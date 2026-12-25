@@ -509,8 +509,12 @@ must be listed. An import used only for its type brings in no provider.
   again when its arguments change or the app calls `refresh`.
 - Use `async` for an operation that a Contract action sends to a mutation.
   Keep writes here so a resource cannot repeat them.
-- Use `present` in place of `async` for foreground UI. Initiate the call
-  from a user action. Handle busy, denied and cancelled results.
+- Use `present` in place of `async` for foreground UI. Handle busy, denied
+  and cancelled results. Start the call from a person's press, key or
+  choice, such as the `change` of a checkbox, a `select` or a date field.
+  iOS and macOS refuse it from a timer, a `focus`, a `blur` or the `input`
+  of a `range` during a drag. A development build logs the refused call and
+  the name of its action.
 - Read a published value or a stream as a Contract resource, for example
   `resource last = samples() when shown as shape string else empty()`.
   Closing the gate retires the request. Stop the producer on cancellation.
