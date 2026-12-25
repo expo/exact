@@ -644,10 +644,14 @@ pub(super) fn check_command(
         return into_view_args(args, scope, shapes, span);
     }
     // `Element.scrollBy(x, y)` by the element's `id`: pixels, as the web's
-    // (in a terminal a row is 16, a column 8).
+    // (in a terminal a row is 16, a column 8). Without an `id` it is `window.scrollBy(x, y)`.
     if name == "scrollBy" {
-        const USAGE: &str = "`scrollBy(\"element-id\", x, y)`, pixels to move by";
+        const USAGE: &str =
+            "`scrollBy(\"element-id\", x, y)`, or `scrollBy(x, y)` for the page, pixels to move by";
         let ok = match args {
+            [x, y] => {
+                infer(x, scope, shapes)? == Ty::Number && infer(y, scope, shapes)? == Ty::Number
+            }
             [id, x, y] => {
                 infer(id, scope, shapes)?.is_string()
                     && infer(x, scope, shapes)? == Ty::Number
@@ -658,7 +662,7 @@ pub(super) fn check_command(
         if !ok {
             return err(
                 "type-scroll-by",
-                format!("{USAGE}: an `id` string, then two numbers"),
+                format!("{USAGE}: an `id` string if a box scrolls, and two numbers"),
                 span,
             );
         }

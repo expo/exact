@@ -19,6 +19,7 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
     } else if modules {
         header.push_str(HEADER);
     }
+    crate::document::emit(selected, header, swift);
     let offers = selected.native_views || modules;
     let controls = selected.form_controls && selected.native_hints;
     if selected.tier2 {
@@ -31,6 +32,13 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
     }
     let presents = offers && (selected.context_menus || controls);
     swift_sources! { swift;
+        offers && selected.archive_plan.images => [include_str!("../swift/ImageOriginal.swift")];
+        !offers && selected.archive_plan.images => [r#"
+struct MacImageOriginal {
+  @inline(__always) mutating func source(_ files: ExactAppFiles, _ name: String) throws -> CGImageSource? { try files.source(name) }
+  @inline(__always) func read(_ name: String) -> Data? { nil }
+}
+"#];
         presents => [include_str!("../swift/MenuPresenter.swift")];
         !presents && (controls || selected.has_menu_host()) => [r#"
 @MainActor @inline(__always) func presentMacMenu(
@@ -40,7 +48,14 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
 ) -> Bool { false }
 "#];
         controls && offers => [include_str!("../swift/SelectButton.swift")];
-        controls && !offers => ["typealias MacSelectButton = NSPopUpButton\n"];
+        controls && !offers => [if selected.keyboard_navigation {
+            r#"final class MacSelectButton: NSPopUpButton {
+  override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
+}
+"#
+        } else {
+            "typealias MacSelectButton = NSPopUpButton\n"
+        }];
         modules => [notice(selected.archive_plan.development)];
         !modules => ["@inline(__always) func activateNativeModules(_ view: SessionView) {}\n",
             if selected.native_views { VIEW_ONLY_ACK } else { "@inline(__always) func completeModuleCommands(_ view: SessionView, _ accepted: Bool) {}\n" }];
