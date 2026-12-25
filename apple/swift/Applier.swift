@@ -888,6 +888,7 @@ final class SessionView: UIView {
     closeRowRasterHost(self)
     closeWorkerHost(self)
     closeHapticCommands(self)
+    closeContextClick(self)
     closeClipboardWriter(self)
     closeSounds(self)
     closeScreenRequests(self)
@@ -1206,6 +1207,7 @@ private func attachWorkerHost(_: some UIView, _: UnsafeMutableRawPointer) {}
 private func closeWorkerHost(_: some UIView) {}
 private func closeHapticCommands(_: some UIView) {}
 private func closeSounds(_: some UIView) {}
+private func closeContextClick(_: some UIView) {}
 private func updateHapticWindow(_: some UIView) {}
 private func closeFoldHost(_: some UIView) {}
 private func hasMeasuredDialog(_: some UIView) -> Bool { false }

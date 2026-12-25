@@ -324,9 +324,17 @@ fn reveal<const DATA: bool, const SELECT: u32>(
                 Value::Option(None) => options(block, inline, behavior),
                 _ => return None,
             };
+            let smooth = matches!(position, RevealPosition::Align { smooth: true, .. });
             let block = block.as_str().unwrap_or("start");
             let row = session
-                .reveal_row(name.as_str()?, key, block, outer)
+                .reveal_row(
+                    name.as_str()?,
+                    key,
+                    block,
+                    outer,
+                    offset.as_number(),
+                    smooth,
+                )
                 .ok()??;
             (RevealTarget::Row(row), position)
         }
@@ -402,6 +410,8 @@ where
                     && (apple || exact_core_plan::ANDROID_URL_BRIDGE || cfg!(feature = "web-links"))
             }
             "removeAllRanges" => appkit,
+            // Keep its place among the commands that show the window.
+            "hideWindow" if cfg!(feature = "kept-window") => true,
             _ => appkit && exact_core_plan::appkit_command(name),
         });
         let session_id = self.view.scene.session();
