@@ -2814,6 +2814,7 @@ grow = [
   [128, "A declared source can limit how long its requests take. The engine ends one that reaches its limit, on every native host."],
   [18, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
   [7, "A host can ask how long the source of a request allows it."],
+  [14, "A field's caret still reaches the app when a newer scene shows the same text."],
 ]
 
 [[piece]]
