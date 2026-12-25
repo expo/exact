@@ -6177,6 +6177,7 @@ grow = [
   [18, "The Mac's controls start a presenting call, and a window test drives them."],
   [34, "An app can ask for a date with a time in one control on iOS and macOS, and Core holds the choice to one interval across midnight."],
   [45, "A Mac app can hide a column of its workspace table and bring it back at the width that a person gave it, and a Mac app with a collection shows the sort arrow and receives the events of its native views."],
+  [11, "A sheet of actions on the Mac whose app declares no cancel gets the system's own Cancel and answers Escape."],
 ]
 
 [[piece]]
