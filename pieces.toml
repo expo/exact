@@ -1949,6 +1949,7 @@ grow = [
   [315, "The iOS share extension posts a share with a kept secret and shows the answer of the server."],
   [3, "Say which macOS host a first build compiles"],
   [9, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
+  [532, "Inline atoms draw with their faces on the Mac and in the Markdown and plain fields of iOS and the Mac."],
 ]
 
 [[piece]]
@@ -2996,6 +2997,7 @@ grow = [
   [20, "Apps can show the first characters of any text without splitting a kana, a flag or a joined emoji, and apps that never ask for them hold none of the code."],
   [5, "A packaged picture on Linux and Windows is drawn in the colour its app gives it, also in dark mode and high contrast."],
   [43, "Hostless tests read the app’s window, locale and component state, deliver clipboard events in order and locate errors in the test file."],
+  [119, "Inline atoms draw with their faces on the Mac and in the Markdown and plain fields of iOS and the Mac."],
 ]
 
 [[piece]]
@@ -5866,6 +5868,7 @@ grow = [
   [80, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
   [40, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
   [71, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
+  [501, "Inline atoms draw with their faces on the Mac and in the Markdown and plain fields of iOS and the Mac."],
 ]
 
 [[piece]]
