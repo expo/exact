@@ -1126,4 +1126,17 @@ theme
             assert_eq!(html.matches("direction:rtl;").count(), copies);
         }
     }
+
+    const SCHEME: &str = "html{color-scheme:light dark}";
+
+    #[test]
+    fn the_page_of_one_mode_button_takes_the_scheme_of_a_later_value() {
+        let source = "component App\n  action flip\n    setMode(\"density\", \"roomy\")\n  view\n    column color=\"ink\"\n      button \"Flip\" press=flip\n";
+        let design = |roomy: &str| {
+            format!("forma t\n\naxes\n  density = compact | roomy\n\ntheme\n  ink = #ff0000\n    when density=roomy: {roomy}\n")
+        };
+        let paired = release(source, Some(&design("light-dark(#ff0000, #0000ff)")));
+        assert!(paired.contains(SCHEME), "{paired}");
+        assert!(!release(source, Some(&design("#0000ff"))).contains(SCHEME));
+    }
 }

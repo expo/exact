@@ -404,7 +404,6 @@ pub(crate) fn project_plan<'p>(
             }
         }
         page.root_height |= context.census.root_height;
-        page.paired_paint |= context.census.paired_paint;
         if context.census.refusals.is_empty() && !page.activation.is_empty() {
             // Bind fixed route reads after the shared cache so each document gets its own visits.
             if plan.router.is_some()
@@ -425,6 +424,7 @@ pub(crate) fn project_plan<'p>(
             .script(plan, page.cold, context.census)
             .map_err(unsupported)?;
     }
+    page.paired_paint |= context.census.paired_paint;
     if context.census.fragment.is_some() {
         crate::embed_build::fragment_focus(&mut page.activation).map_err(unsupported)?;
     }

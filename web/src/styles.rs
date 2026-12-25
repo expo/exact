@@ -535,7 +535,10 @@ pub(crate) fn node_styles(
             let value = exact_plan::Value::str(&value);
             crate::mode::view_mode(plan, site, &scope)
                 .and_then(|(_, tuples)| crate::mode::leaf(plan, &binding, &value, &tuples, census))
-                .map(|(css, _)| css.text)
+                .map(|(css, _)| {
+                    census.paired_paint |= css.paired;
+                    css.text
+                })
         } else {
             declaration(node.style, id, plan)
         };
