@@ -195,6 +195,7 @@ selection_flags! {
         mac_table: false,
         list_selection: false [input] from exact_core_plan::lists::uses_selection(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
+        mac_swipes: false derived(base.swipes),
         font_smoothing: true [shown] from has_style(plan, StyleId::FontSmoothing),
         selection_events: true,
         mac_paragraph_menus: true derived(base.text_selection
@@ -458,6 +459,8 @@ selection_flags! {
         layout_transitions: true,
         hover: true [input] => "macosHasHover" from handles(plan, &[Hover]),
         pointer: true [input],
+        reorder: false,
+        swipes: false => "macosHasSwipes" from handles(plan, &[Swipeleft, Swiperight]),
         wheel: true from handles(plan, &[Wheel]),
         history_swipe: true from handles(plan, &[Historyswipe]),
         mouse_press: true [input] => "macMouseValues" derived(base.archive_plan.list_selection || plan.reads_mouse_record()),
@@ -636,8 +639,9 @@ pub(crate) fn select_with_modules(
         || s.window_content_insets
         || s.screen_insets
         || selection::appkit_viewport(plan);
-    let reorder = s.virtual_lists && selection::appkit::single_list_reorder(plan);
-    s.pointer = reorder
+    s.reorder = s.virtual_lists && selection::appkit::single_list_reorder(plan);
+    s.pointer = s.reorder
+        || s.swipes
         || s.wheel
         || s.history_swipe
         || handles(plan, &[Pan, Pointerdown, Pointermove, Pointerup])
@@ -713,7 +717,7 @@ pub(crate) fn select_with_modules(
         deployment_target: Some(config.minimum_os.clone()),
         catalogue,
         piece: piece.to_owned(),
-        gestures: reorder,
+        gestures: s.reorder || s.swipes,
         selection_events: selection_input,
         host_requires_std: selection_input
             || needs.standard_library
