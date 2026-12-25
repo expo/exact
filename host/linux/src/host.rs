@@ -148,7 +148,7 @@ pub trait Http {
     fn image(
         &self,
         _url: String,
-        _answer: Box<dyn FnOnce(Option<exact_linux_api::Raster>) + Send>,
+        _answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>,
     ) -> bool {
         false
     }

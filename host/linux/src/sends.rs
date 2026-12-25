@@ -371,7 +371,7 @@ impl Http for Sends {
     fn image(
         &self,
         url: String,
-        answer: Box<dyn FnOnce(Option<exact_linux_api::Raster>) + Send>,
+        answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>,
     ) -> bool {
         self.service.reads.image(url, answer)
     }

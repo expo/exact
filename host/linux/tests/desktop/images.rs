@@ -431,3 +431,41 @@ fn seeded_png_expansion_keeps_row_and_pass_order() {
         assert!(exact_linux_api::png(&file[..file.len() - 12]).is_err());
     }
 }
+
+#[test]
+fn seeded_packaged_photo_keeps_its_file_and_its_limits() {
+    let photos = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/photos");
+    let root = tempfile::tempdir().unwrap();
+    let assets = root.path().join("assets");
+    std::fs::create_dir(&assets).unwrap();
+    let packs = |from: &str, to: &str| {
+        std::fs::copy(photos.join(from), assets.join(to)).unwrap();
+        let view = format!("component App:\n  view:\n    image \"assets/{to}\"\n");
+        let plan = contract::compile(&view).unwrap();
+        let app = describe(root.path(), &plan, false)?;
+        let (loaded, _) = decode(&encode(&app, &plan)?)?;
+        assert!(loaded.images.photos());
+        // The build has no decoder to rely on, so the file travels as it is.
+        let kept = &loaded.images.files[&format!("assets/{to}")];
+        assert!(*kept == std::fs::read(photos.join(from)).unwrap());
+        Ok::<_, String>(())
+    };
+    packs("quarters.heic", "a.heic").unwrap();
+    packs("quarters.heic", "a.heif").unwrap();
+    packs("quarters.avif", "a.avif").unwrap();
+    let large = packs("large.heic", "large.heic").unwrap_err();
+    assert!(
+        large.contains("assets/large.heic") && large.contains("6000 by 4000"),
+        "{large}"
+    );
+    let photo = std::fs::read(photos.join("quarters.heic")).unwrap();
+    let at = photo.windows(4).position(|w| w == b"ispe").unwrap();
+    let mut unsized_photo = photo.clone();
+    unsized_photo[at] = b'x';
+    let png = app("apple-images").0.join("assets/sample.png");
+    for bytes in [unsized_photo, std::fs::read(png).unwrap()] {
+        std::fs::write(assets.join("b.heic"), bytes).unwrap();
+        let plan = contract::compile("component App:\n  view:\n    image \"assets/b.heic\"\n");
+        assert!(describe(root.path(), &plan.unwrap(), false).is_err());
+    }
+}
