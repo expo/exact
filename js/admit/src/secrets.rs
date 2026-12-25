@@ -357,8 +357,11 @@ pub fn forwarded<'a>(program: &'a Program<'a>, links: &Links<'_>) -> Forwarded {
             }
             Statement::ExportNamedDeclaration(e) if !e.export_kind.is_type() => {
                 for spec in e.specifiers.iter().filter(|s| !s.export_kind.is_type()) {
-                    let value = values.reference(&spec.local);
-                    own.insert(spec.exported.name().as_str().to_owned(), value);
+                    let ExportSpecifier {
+                        local, exported, ..
+                    } = spec;
+                    let value = values.reference(local);
+                    own.insert(exported.name().as_str().to_owned(), value);
                 }
             }
             Statement::ExportDeclaration(e) => match &e.declaration {
