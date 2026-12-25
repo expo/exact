@@ -462,6 +462,9 @@ fn prepare_use<'a>(
     let n = *ctx.counter;
     let owner = ctx.arms.last().copied().unwrap_or(Owner::Instance);
     let instance = ctx.instances.len() as u32;
+    if unknown {
+        ctx.copies.insert(instance);
+    }
     ctx.instances.push(Instance {
         component: name.clone(),
         parent: Some(ctx.instance),

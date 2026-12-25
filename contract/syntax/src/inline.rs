@@ -137,11 +137,13 @@ pub struct Expanded {
     /// Instance slots needed before boot settlement.
     pub early: BTreeSet<usize>,
     /// Components left unexpanded during frontend checking (`LLP 1243.002` D4 / Wave 4).
-    /// The checks of the root still read each body once: the first call of a component is
+    /// The checks of the root still read each body once: one call of a component is
     /// expanded, or if it has a slot holds a copy of the body.
     /// Non-empty only when closed-interface components bypass full expansion to prevent
     /// $O(2^D)$ `slot` blowup or $O(U \cdot |C|)$ frontend work.
     pub unexpanded: BTreeSet<String>,
+    /// The instance of each such copy, the last child of its call.
+    pub copies: BTreeSet<u32>,
     /// A literal argument rules out a nonempty arm that [`expand_pruned`] can omit.
     pub decided_arms: bool,
     /// Whether it shares every retained call because inlining some makes it too large.
@@ -601,6 +603,7 @@ fn expand_once(
         unshared,
         shown: BTreeSet::new(),
         copied: false,
+        copies: BTreeSet::new(),
         misplaced: BTreeSet::new(),
         parted_slots: std::cell::OnceCell::new(),
         sites: 0,
@@ -679,6 +682,7 @@ fn expand_once(
         visit_inputs,
         early,
         unexpanded: BTreeSet::new(),
+        copies: ctx.copies,
         decided_arms: ctx.decided_arms,
         too_large: false,
     };
@@ -775,6 +779,8 @@ struct Ctx<'a> {
     shown: BTreeSet<&'a str>,
     /// Whether the next call is expanded for a copy of its body ([`Fill::unknown`]).
     copied: bool,
+    /// See [`Expanded::copies`].
+    copies: BTreeSet<u32>,
     /// Retained calls to inline ([`Ctx::check_fill`]).
     misplaced: BTreeSet<crate::Span>,
     parted_slots: std::cell::OnceCell<BTreeSet<&'a str>>,

@@ -346,11 +346,10 @@ impl<'a> Names<'a> {
             return None;
         };
         let c = *self.components.get(name.as_str())?;
-        // The first call to a component with a `slot` ends in a copy of the body.
-        let instances = &self.expanded.instances;
+        // The children of one call can end in a copy of the body.
         let fill = match children.split_last() {
             Some((Node::Element { instance, .. }, fill))
-                if instances[*instance as usize].component == *name =>
+                if self.expanded.copies.contains(instance) =>
             {
                 fill
             }
