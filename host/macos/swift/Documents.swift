@@ -131,10 +131,18 @@ extension MacWorkspace: NSWindowDelegate {
     if host?.isPrimaryWindow == true
       && !ProcessInfo.processInfo.arguments.contains("--exact-background")
     {
-      let frameName = "Exact Main Workspace"
-      _ = window.setFrameUsingName(frameName)
-      window.setFrameAutosaveName(frameName)
+      if let saved = window.restoreFrame(Self.frameName) { window.setFrame(saved, display: false) }
+      for change in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
+        NotificationCenter.default.addObserver(
+          self, selector: #selector(saveFrame), name: change, object: window)
+      }
     }
+  }
+
+  private static let frameName = "Exact Main Workspace"
+
+  @objc private func saveFrame(_ change: Notification) {
+    (change.object as? ExactWindow)?.saveFrame(Self.frameName)
   }
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {

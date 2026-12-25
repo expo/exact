@@ -278,8 +278,8 @@ impl Lowerer<'_> {
         if let Some(atoms) = atoms::check_field(tag, expanded)? {
             if let Some(sites) = &mut self.sites {
                 sites.atoms.get_or_insert(atoms);
-                if tag != "text" || expanded.iter().all(|a| a.name != "atomFaces") {
-                    sites.unfaced_atoms.get_or_insert(atoms);
+                if !expanded.iter().any(|a| a.name == "atomFaces") {
+                    sites.undrawn_atoms.get_or_insert(atoms);
                 }
             }
         }
