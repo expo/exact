@@ -82,6 +82,12 @@ private let macBareDark = NSColor(srgbRed: 0.62, green: 0.65, blue: 0.71, alpha:
 private let macAreaLight = NSColor(srgbRed: 0.45, green: 0.47, blue: 0.52, alpha: 0.85)
 private let macAreaDark = NSColor(srgbRed: 0.62, green: 0.65, blue: 0.71, alpha: 0.85)
 
+private final class MacPlaceholderLabel: NSTextField {
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func accessibilityChildren() -> [Any]? { [] }
+  override func accessibilityHitTest(_ point: NSPoint) -> Any? { nil }
+}
+
 struct MacPlaceholderCache: Equatable {
   let alignment: NSTextAlignment, lineBreakMode: NSLineBreakMode
   let color: NSColor, font: NSFont
@@ -490,10 +496,10 @@ class SceneTextAreaView: NSTextView {
       }
       return
     }
-    let placeholderField = self.placeholderField ?? NSTextField(labelWithString: "")
+    let placeholderField = self.placeholderField ?? MacPlaceholderLabel(labelWithString: "")
     if self.placeholderField == nil {
       placeholderField.setAccessibilityElement(false)
-      placeholderField.isHidden = true
+      placeholderField.cell?.setAccessibilityElement(false)
       placeholderField.lineBreakMode = .byWordWrapping
       placeholderField.maximumNumberOfLines = 0
       self.placeholderField = placeholderField
@@ -518,8 +524,18 @@ class SceneTextAreaView: NSTextView {
   func syncPlaceholderVisibility() {
     guard let placeholderField, placeholderCache != nil else { return }
     let show = utf16TextLength == 0
-    if show && placeholderField.superview == nil { addSubview(placeholderField) }
-    if placeholderField.isHidden != !show { placeholderField.isHidden = !show }
+    if show && placeholderField.superview == nil {
+      placeholderField.wantsLayer = true
+      addSubview(placeholderField)
+    }
+    // Keep the view hierarchy stable on the first keystroke and clear the prompt immediately.
+    let opacity: Float = show ? 1 : 0
+    if let layer = placeholderField.layer, layer.opacity != opacity {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      layer.opacity = opacity
+      CATransaction.commit()
+    }
     guard show else { return }
     let padX = textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 5)
     let padY = textContainerOrigin.y
