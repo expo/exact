@@ -1844,6 +1844,7 @@ grow = [
   [31, "Answer an iOS press with the turn that carries its event. `exact press ios <link>` could answer \"Dropped\" although the link had pushed its page."],
   [43, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
   [33, "Apps and their share and widget extensions can use declared iOS Keychain groups while keeping each bundle’s own group first for default writes."],
+  [134, "Keep visible list rows under the reader’s finger as edits, height measurements and viewport changes arrive during a drag on iOS and Android."],
 ]
 
 [[piece]]
@@ -2848,6 +2849,7 @@ grow = [
   [8, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
   [170, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
   [398, "A child can filter or sort a list once per evaluation pass while each reader keeps its subscriptions and execution limits."],
+  [125, "Keep visible list rows under the reader’s finger as edits, height measurements and viewport changes arrive during a drag on iOS and Android."],
 ]
 
 [[piece]]
@@ -5762,11 +5764,11 @@ path = "engine/list-index"
 check = "cargo test -p exact-list-index"
 seeded = "cargo test -p exact-list-index seeded_measurement_for_a_replaced_row_is_refused"
 interface = "engine/list-index/src/lib.rs"
-ceiling = 900
+ceiling = 905
 
 [[piece]]
 path = "engine/scroll-placement"
 check = "cargo test -p exact-scroll-placement"
 seeded = "cargo test -p exact-scroll-placement seeded_"
 interface = "engine/scroll-placement/src/lib.rs"
-ceiling = 329
+ceiling = 371
