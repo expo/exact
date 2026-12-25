@@ -2090,6 +2090,7 @@ grow = [
   [19, "Exact open ios accepts styles that only iOS draws, such as scroll-snap-stop."],
   [4, "Give one quiet part of three engine and compiler files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [3, "Give one quiet part of six busy files near the 1,500-line limit a file of its own; the next changes would not fit"],
+  [197, "Hostless tests can send a native view's own typed events, now or after its mount has gone, through the check that a device applies."],
 ]
 
 [[piece]]
@@ -3065,6 +3066,7 @@ grow = [
   [93, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
   [3, "Android fields report a change next to every edit, an alert holds its button until the app has taken the text, and a field without a font size follows the text size of the phone."],
   [1, "Keep Markdown source as the person typed it. - Strike over `~a~ b` gave `~~~a~ b~~`: three tildes at the start of a line open a code block, and the rest of the note went into it."],
+  [57, "Hostless tests can send a native view's own typed events, now or after its mount has gone, through the check that a device applies."],
 ]
 
 [[piece]]
