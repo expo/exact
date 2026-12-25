@@ -553,6 +553,21 @@ fn seeded_materials_publish_their_table_rows() {
     assert_eq!(publish("(fixed ? \"none\" : \"glass\")"), glass);
 }
 
+#[test]
+fn progressive_blur_radius_needs_the_material_on_its_box() {
+    for other in ["", r#" backgroundMaterial="glass""#] {
+        let source = format!("component App:\n  view:\n    row{other} progressiveBlurRadius=24\n");
+        let (_temp, request) = regressions_tests::fixture(&source);
+        let findings = crate::check_source(&request.app.join("app.contract"), &source);
+        let diagnostic = findings
+            .iter()
+            .find(|d| d.message.contains("progressive-blur"))
+            .expect("missing material");
+        let at = diagnostic.range.as_ref().unwrap();
+        assert_eq!(&source[at.start..at.end], "progressiveBlurRadius");
+    }
+}
+
 /// The blur of a `progressive-blur` box fades out in a layer under the box's content, at the
 /// authored radius or the table's.
 #[test]
@@ -591,6 +606,10 @@ fn seeded_progressive_blur_fades_in_its_own_layer() {
             r#"[data-exact-blur="{shown}"]{{--exact-blur:{shown}px}}"#
         )));
     }
+    assert!(publish(
+        r#"row backgroundMaterial=(on ? "progressive-blur" : "none") progressiveBlurRadius=24"#
+    )
+    .is_ok());
     // Neither a radius without end nor an element without a layer can be published.
     assert!(publish(&format!("row {blur} progressiveBlurRadius=many")).is_err());
     for (element, name) in [
@@ -638,4 +657,28 @@ fn scripted_documents_carry_the_paint_of_controls_shown_later() {
     let site = prepare(&request).unwrap();
     let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
     assert_eq!(html.matches(":hover{").count(), 3);
+}
+
+#[test]
+fn seeded_read_only_window_link_needs_no_command_queue() {
+    let compiled = contract::compile(
+        r#"routes nav:
+  home "/" render=build
+component App:
+  view:
+    link "Home" href="/" window="new"
+"#,
+    )
+    .unwrap();
+    let plan = plan::Plan::new(&compiled);
+    // Keep an openWindow command in the selection even though this script has no handlers.
+    plan.facts.commands.get_or_init(|| {
+        let mut selection = crate::commands::Selection::default();
+        selection.open_window = true;
+        selection
+    });
+    let mut page = projection::Page::default();
+    routes::script(&plan, &mut page, &mut census::Census::default()).unwrap();
+    assert!(page.activation.contains("function routeOpenWindow("));
+    assert!(!page.activation.contains("browserCommands"));
 }
