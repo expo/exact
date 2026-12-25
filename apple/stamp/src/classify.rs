@@ -380,6 +380,14 @@ pub(crate) fn classify_and_compile(
             }
         }
     }
+    if packages
+        .values()
+        .any(|id| local::provider_interface(id) == local::passkeys::PACKAGE_ID)
+    {
+        let domain = local::passkeys::rp_id(&manifest.json)
+            .map_err(|e| StampError::new("stamp.compile-failed", e))?;
+        entitlements.enable_passkeys(domain);
+    }
     let mut needs_entitlements = false;
     if development && req.sdk == SdkTarget::Simulator {
         for (field, kind) in simulator_link_fields(&manifest) {
@@ -817,7 +825,7 @@ fn module_link(
         "native_module_dir" => local && r.path.as_deref() == Some("modules"),
         "manifest_native_binary" => match r.key.as_deref() {
             Some("/grants" | "/protocol_handlers") => true,
-            Some("/apple" | "/packages") => local,
+            Some("/apple" | "/config" | "/packages") => local,
             Some("/host/ios/backgroundModes") => {
                 local::ios_background_audio(manifest, packages.values().copied(), false) == Ok(true)
             }

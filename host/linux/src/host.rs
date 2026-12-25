@@ -354,6 +354,8 @@ pub struct Host<
     /// What actions asked of an `iframe`, with its `id`.
     #[cfg(feature = "pages")]
     asks: Vec<(String, pages::Ask)>,
+    #[cfg(feature = "pages")]
+    entry: pages::Entry,
     editor: Option<Editing>,
     blur: Option<Editor>,
     closed: bool,
@@ -515,6 +517,8 @@ impl<
     /// Put the focus on `node`, or on nothing, as a page's `focus()` does.
     pub fn set_focus(&mut self, node: Option<u32>) {
         self.focus = node.filter(|&id| !self.inactive_pane(id));
+        #[cfg(feature = "pages")]
+        self.focus_moved(pages::At::Last);
         self.stale = true;
     }
 
