@@ -28,13 +28,13 @@ first(xs) -> T?
 firstGraphemes(text, n) -> string
 xs.flat() -> T[]
 floor(n) -> number
-formatDate(msOrDay, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short") -> string
+formatDate(msOrDay, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short"|"full") -> string
 formatDateRange(from, to, "medium"|"month-year"|"month-day") -> string
 formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string
 formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
 formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
 formatShortcut(chord) -> string
-formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min east of UTC)
+formatTime(ms, offset, "short"|"2-digit") -> string  (offset: min east of UTC)
 fragment(entry) -> string
 frame(id) -> Geometry  (action)
 go(router, location) -> Router
@@ -42,7 +42,7 @@ s.includes(x) -> bool  (text or list)
 s.indexOf(x) -> number
 s.isEmpty() -> bool
 xs.join(sep) -> string
-s.length -> number  (text or list)
+s.length -> number
 log(x) -> number
 xs.map(x => U) -> U[]
 max(a, b) -> number
@@ -50,7 +50,7 @@ measure("id") -> Geometry  (action)
 min(a, b) -> number
 open(router, location) -> Router
 params(router, name) -> string[]
-parseNumber(text) -> number?  (none for "12px")
+parseNumber(text) -> number?
 performanceNow() -> number  (ms since launch)
 pow(x, y) -> number
 push(router, location) -> Router
@@ -73,6 +73,7 @@ stack(router) -> Entry[]
 text.startsWith(prefix) -> bool
 sum(xs) -> number
 t("key", name=value) -> string
+timestampAt(day, "05:00", timeZone) -> number?
 n.toFixed(digits) -> string  (literal digits)
 text.toLowerCase() -> string
 top(router) -> Entry
@@ -201,7 +202,7 @@ reading and writing data: Share HTTP via `api`. Match `Outcome` (`Ok`, `Pending`
         text("Loading…")
       Failed(e):
         text(e.message)
-a dated record: Log an `"iso"` day key. Use `formatDay` for Today and Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Pin `epoch` and `time-zone` in tests.
+a dated record: Log an `"iso"` day key. Use `formatDay` for Today and Yesterday. Imported: `utcOffsetAt(ms, time.timeZone)`. Pin `epoch` and `time-zone` in tests.
   state days = []
   resource time = exactTime()
   action log:

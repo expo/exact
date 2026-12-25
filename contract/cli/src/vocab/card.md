@@ -27,22 +27,22 @@ filter: xs.filter(x => bool) -> T[]
 flat: xs.flat() -> T[]
 first: first(xs) -> T?
 formatShortcut: formatShortcut(chord) -> string
-formatDate: formatDate(msOrDay, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short") -> string
+formatDate: formatDate(msOrDay, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short"|"full") -> string
 formatDateRange: formatDateRange(from, to, "medium"|"month-year"|"month-day") -> string
 formatDay: formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string
 formatDecimal: (cents to "12.34"; literal digits)
 formatNumber: formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
-formatTime: formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min east of UTC)
+formatTime: formatTime(ms, offset, "short"|"2-digit") -> string  (offset: min east of UTC)
 frame: (action)
 includes: s.includes(x) -> bool  (text or list)
 indexOf: s.indexOf(x) -> number
 isEmpty: s.isEmpty() -> bool
 join: xs.join(sep) -> string
-length: s.length -> number  (text or list)
+length: s.length -> number
 map: xs.map(x => U) -> U[]
 measure: (action)
 params: params(router, name) -> string[]
-parseNumber: parseNumber(text) -> number?  (none for "12px")
+parseNumber: parseNumber(text) -> number?
 performanceNow: (ms since launch)
 rangeFrame: (action)
 reset: reset(r, url) -> Router
@@ -52,6 +52,7 @@ select: select(router, tab) -> Router
 sortBy: sortBy(xs, x => key, "desc"?) -> T[]  (stable)
 split: text.split(sep) -> string[]
 t: t("key", name=value) -> string
+timestampAt: timestampAt(day, "05:00", timeZone) -> number?
 toFixed: (literal digits)
 toString: x.toString() -> string
 utcOffsetAt: utcOffsetAt(ms, timeZone) -> number?
@@ -182,7 +183,7 @@ column:
       text(e.message)
 ```
 ### a dated record
-Log an `"iso"` day key. Use `formatDay` for Today and Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Pin `epoch` and `time-zone` in tests.
+Log an `"iso"` day key. Use `formatDay` for Today and Yesterday. Imported: `utcOffsetAt(ms, time.timeZone)`. Pin `epoch` and `time-zone` in tests.
 ```contract
 state days = []
 resource time = exactTime()
