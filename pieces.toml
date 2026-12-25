@@ -2911,6 +2911,7 @@ grow = [
   [34, "A list whose window shrinks back shows the rows of its old reading position at once instead of a blank area."],
   [16, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
   [279, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [57, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
 ]
 
 [[piece]]
@@ -4365,6 +4366,7 @@ grow = [
   [1, "An Android app can run a linked Rust source on a worker and wake an idle session to display its reply or start a dependent request."],
   [74, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
   [3, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
+  [3, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
 ]
 
 [[piece]]
@@ -5168,6 +5170,7 @@ grow = [
   [172, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
   [8, "A list whose window shrinks back shows the rows of its old reading position at once instead of a blank area."],
   [21, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
+  [234, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
 ]
 
 [[piece]]

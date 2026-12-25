@@ -449,29 +449,29 @@ impl SourceMap {
                 ));
             }
         }
-        let counts = matches!(target, "macos" | "ios" | "android");
+        let counts = matches!(target, "macos" | "ios" | "android" | "linux" | "windows");
         if let Some(read) = detail.filter(|_| !counts) {
             errors.push(refusal(
                 "mouse-detail-target", read.first,
-                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android."),
+                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or use a web or native window target."),
             ));
         }
         for field in ["MouseEvent.offsetX", "MouseEvent.offsetY"] {
             let Some(read) = sites.event_fields.get(field) else {
                 continue;
             };
-            if target == "ios" {
+            if matches!(target, "ios" | "android") {
                 let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
                 if let Some((node, kind)) = press_detail::unsupported(plan, &read.actions, target) {
                     errors.push(refusal(
                         "mouse-offset-target", sites.nodes[node].span,
-                        format!("On iOS a native {kind} supplies no press point. Omit `{field}` here or use an ordinary button in the page."),
+                        format!("On `{target}` a native {kind} supplies no press point. Omit `{field}` here or use an ordinary button in the page."),
                     ));
                 }
-            } else if !matches!(target, "macos" | "web") {
+            } else if !counts {
                 errors.push(refusal(
                     "mouse-offset-target", read.first,
-                    format!("`{target}` cannot locate a press within its element. Omit `{field}` or target web, iOS or macOS."),
+                    format!("`{target}` cannot locate a press within its element. Omit `{field}` or use a web or native window target."),
                 ));
             }
         }
