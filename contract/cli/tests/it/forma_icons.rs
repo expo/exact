@@ -541,8 +541,10 @@ fn an_icon_token_in_data_is_known_by_the_design() {
             ("lower-symbol-platform", "sf/flag.checkered"),
         ]
     );
-    // An app refused before lowering has not read its design, so no icon is unknown.
-    let broken = view.replace("image i\n", "image i\n      button \"Go\" press=icons\n");
+    // An app refused before lowering has not read its icons or a package's, so none is unknown.
+    let broken = view
+        .replace("image i\n", "image i\n      button \"Go\" press=icons\n")
+        .replace("symbol:icon.replay", "symbol:reading.reply");
     let path = app(
         "in-data-broken",
         "\"ios\": {}, \"web\": {}",

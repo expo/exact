@@ -10,7 +10,7 @@ use crate::LowerError;
 use contract_syntax::{BinOp, Component, Expr, File, Node, Span};
 
 /// The warnings of a literal source, and `lower-symbol-unknown`, for each complete `symbol:`
-/// literal in the components the app uses and in its `fn`s.
+/// literal in the components the app uses and in the `fn`s they call.
 pub(crate) fn in_data(
     cx: &LowerCx,
     file: &File,
@@ -25,7 +25,8 @@ pub(crate) fn in_data(
         if seen.contains(&(span, text.clone())) {
             return;
         }
-        if complete(name) && (cx.icons_read || !name.starts_with("icon.")) {
+        // An app refused before lowering has not read the icon tokens, whose names have a dot.
+        if complete(name) && (cx.icons_read || !name.contains('.')) {
             if let Some(advice) = unknown(cx, name) {
                 out.push(LowerError {
                     id: "lower-symbol-unknown",
@@ -38,17 +39,38 @@ pub(crate) fn in_data(
         }
         out.extend(aliases(cx, &Expr::Str(text, span), platform, seen));
     };
-    let mut visit = |e: &Expr| literals(e, &mut lint);
-    file.fns.iter().for_each(|f| visit(&f.body));
-    let reached = crate::lint::reached(file);
-    for (component, _) in file
-        .components
-        .iter()
-        .zip(reached)
-        .filter(|(_, used)| *used)
-    {
-        exprs(component, &mut visit);
+    let mut called = Vec::new();
+    let mut visit = |e: &Expr| {
+        called.extend(calls(e));
+        literals(e, &mut lint);
+    };
+    let (mut used, _) = crate::components_frames::reachable_component_uses(file);
+    let screens = file.routes.iter().flat_map(|r| r.components());
+    let root = file.components.first().map(|c| c.name.as_str());
+    for name in screens.map(|(name, _)| name).chain(root) {
+        used.entry(name).or_default();
     }
+    for component in &file.components {
+        if used.contains_key(component.name.as_str()) {
+            exprs(component, &mut visit);
+        }
+    }
+    let mut fns: Vec<_> = file.fns.iter().collect();
+    while let Some(name) = called.pop() {
+        if let Some(i) = fns.iter().position(|f| f.name == name) {
+            let body = &fns.swap_remove(i).body;
+            called.extend(calls(body));
+            literals(body, &mut lint);
+        }
+    }
+}
+
+/// The names `e` calls.
+fn calls(e: &Expr) -> impl Iterator<Item = String> + '_ {
+    e.walk().filter_map(|e| match e {
+        Expr::Call(name, ..) => Some(name.clone()),
+        _ => None,
+    })
 }
 
 /// The expressions of `component` whose values can reach an image.
@@ -72,21 +94,37 @@ fn exprs(component: &Component, visit: &mut dyn FnMut(&Expr)) {
     }
     for node in Node::walk(&component.view) {
         match node {
-            // Words an element shows, such as `text "symbol:mic"`, name no symbol.
             Node::Element {
                 tag,
                 positional,
                 attrs,
                 ..
             } => {
-                positional
-                    .iter()
-                    .filter(|e| tag == "image" || !matches!(e, Expr::Str(..) | Expr::Template(..)))
-                    .chain(attrs.iter().map(|a| &a.value))
-                    .for_each(&mut *visit);
+                let words = positional.iter().map(|e| (tag == "image", e));
+                let attrs = attrs.iter().map(|a| (a.name == "tipImage", &a.value));
+                for (source, e) in words.chain(attrs) {
+                    if source {
+                        visit(e);
+                    } else {
+                        unshown(e, visit);
+                    }
+                }
             }
             _ => node.exprs().for_each(&mut *visit),
         }
+    }
+}
+
+/// `e` without the words it shows, such as `text "symbol:mic"`, which name no symbol.
+fn unshown(e: &Expr, visit: &mut dyn FnMut(&Expr)) {
+    match e {
+        Expr::Str(..) | Expr::Template(..) => {}
+        Expr::Ternary(cond, a, b, _) => {
+            visit(cond);
+            unshown(a, visit);
+            unshown(b, visit);
+        }
+        _ => visit(e),
     }
 }
 
