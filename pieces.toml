@@ -2122,6 +2122,7 @@ grow = [
   [57, "The iOS development host refuses a page that its engine cannot run before it starts, names the line, and shows the reason when a session still fails."],
   [7, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
   [17, "Publish Apple archives when Cargo's registry is a link."],
+  [74, "Follow Increase Contrast in the background of a box on iOS. A box with a background in a system colour, such as `-exact-secondary-grouped-background`, painted the light and dark pair of normal contrast also under Increase Contrast."],
 ]
 
 [[piece]]
@@ -3288,6 +3289,7 @@ grow = [
   [21, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
   [16, "Name an event of a module's view that does not match its declaration, and ignore one that the app does not listen to (LLP 1172.008.003)."],
   [12, "Keep a symbol without a size at its natural size in a row or column that stretches its items."],
+  [38, "Follow Increase Contrast in the background of a box on iOS. A box with a background in a system colour, such as `-exact-secondary-grouped-background`, painted the light and dark pair of normal contrast also under Increase Contrast."],
 ]
 
 [[piece]]
