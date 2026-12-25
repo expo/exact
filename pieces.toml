@@ -3218,6 +3218,7 @@ grow = [
   [9, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
   [10, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
   [37, "An app keeps running when iOS measures a page that a replacement has just retired, and a development build names what refused a measurement."],
+  [210, "A corner of a box can follow the round corner of the box around it, also where the platform chooses that radius."],
 ]
 
 [[piece]]
@@ -5589,6 +5590,7 @@ grow = [
   [145, "The program loads a Rust provider's library from its own folder and refuses one of another build."],
   [342, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
   [39, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
+  [10, "A corner of a box can follow the round corner of the box around it, also where the platform chooses that radius."],
 ]
 
 [[piece]]
