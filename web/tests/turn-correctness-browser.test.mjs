@@ -559,11 +559,11 @@ for(const suffix of ['','-release']){
   },mutate,"document.querySelector('[data-testid=allowed]')?.textContent==='true'",
    `(${trackResets})();(${singleTimer})();window.fetch=async()=>Response.json({ok:true})`);
   const reset=[['store','/login','/login',true],['message','/login','/login',true]];
-  // The guard's source is asked when the sign-out request has ended. The last message says so.
-  const sent=[['POST','/login'],['GET','/login']],done=['message','/login',null,false];
+  // The guard's source is asked when the sign-out request has ended. The last store and message say so.
+  const sent=[['POST','/login'],['GET','/login']],done=[reset[0],['message','/login',null,false]];
   expect(await run('pause')).toEqual(['/','true',['home'],'none','/',[],0,[],[]]);
   expect(await run('sign-out')).toEqual(['/login','false',['home','login'],'offline','/login',
-   [...reset,done],1,sent,[]]);
+   [...reset,...done],1,sent,[]]);
   const timer=await run('sign-out',s=>once(s,'if(beforeRoute===','if(true||beforeRoute==='));
   expect(timer).toEqual(['/login','true',['home'],'none','/login',reset,0,[],[]]);
   const failed=await run('sign-out',s=>once(s,'catch(error){queueMicrotask(','catch(error){throw error;queueMicrotask('));

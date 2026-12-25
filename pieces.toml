@@ -2885,6 +2885,7 @@ grow = [
   [28, "A macOS app names the character under a click from the drawn line, and a menu on a paragraph has to keep what the reader selected."],
   [3, "Web guards are asked at the end of a turn, and a guarded document stays transparent until its guard is asked."],
   [226, "Apps can test typed HTTP and local module streams on a virtual clock and check that leaving a page cancels pending events."],
+  [10, "Run app tests again when an svg is turned or a box is clipped. `exact test` runs an app without a host and accepts styles that only a host paints."],
   [37, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
 ]
 
@@ -5707,6 +5708,7 @@ grow = [
   [132, "Tooltips over painted links and the geometry of a shortened line, with a window test."],
   [63, "Keep the text of a macOS field that is disabled during an edit. AppKit edits single-line fields in one shared editor."],
   [11, "Draw a growing text area with its letter-spacing. Layout counts the `letter-spacing` of a `textarea` with `field-sizing=\"content\"`, but the iOS and macOS editors drew the text without it."],
+  [10, "A Control-click is the right click of a Mac without a second button, and the window has to see it before a control takes it as a press."],
   [111, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
 ]
 

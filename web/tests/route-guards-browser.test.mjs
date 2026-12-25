@@ -340,6 +340,38 @@ component App:
     await heading(page, 'private');
   });
 
+published('a page that only a guard opens has its keys and its styles', 'guard-named', `routes nav:
+  home "/" render=client
+  private "/private" render=client
+    when allowed else redirect home
+component App:
+  state allowed = false
+  state part = "one"
+  action choose(name: string):
+    part = name
+  view:
+    column:
+      h1 top(nav).name
+      if top(nav).name == "home":
+        row role="tablist" aria-label="Parts":
+          button "One" role="tab" aria-selected=(part == "one") press=choose("one")
+          button "Two" role="tab" aria-selected=(part == "two") press=choose("two")
+        list listStyle="inset-grouped" testId="list":
+          section:
+            row:
+              text part
+`, '/', async page => {
+    const styles = () => page.getByTestId('list').evaluate(list => [list, ...list.querySelectorAll('*')].map(node =>
+      Array.from(getComputedStyle(node), name => `${name}:${getComputedStyle(node).getPropertyValue(name)}`).join(';')));
+    const own = await styles();
+    await page.goto(new URL('/private', page.url()).href);
+    await heading(page, 'home');
+    expect(await styles()).toEqual(own);
+    await page.getByRole('tab', {name: 'One'}).focus();
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(() => document.activeElement.textContent === 'Two');
+  });
+
 // A document is published with its route's own view. The page that a guard names adopts none of it.
 const many = Array.from({length: 60}, (_, i) => i);
 // A page of this length that reads from a server starts in steps.
@@ -535,6 +567,25 @@ published('a guarded page with modules shows only after its guard is asked', 'gu
   await page.goto(url);
   await page.waitForFunction(() => document.documentElement.style.opacity === '');
   expect(await shown()).toEqual(['item', true]);
+});
+
+published('a refused page that comes back while a file loads opens the page its guard names', 'guard-cached', modules, '/', async page => {
+  const waits = Promise.withResolvers(), file = Promise.withResolvers();
+  await page.route('**/regions/**', async route => {
+    const response = await route.fetch(), body = await response.text();
+    if (body.includes('Paragraph 44')) {
+      waits.resolve();
+      await file.promise;
+    }
+    await route.fulfill({response, body});
+  });
+  await page.goto(new URL('/items/a', page.url()).href, {waitUntil: 'commit'});
+  await waits.promise;
+  await page.evaluate(() => {
+    for (const type of ['pagehide', 'pageshow']) dispatchEvent(new PageTransitionEvent(type, {persisted: true}));
+  });
+  file.resolve();
+  await heading(page, 'about');
 });
 
 // The server holds back a document's script, so the browser can paint what came before it.
