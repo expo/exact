@@ -190,7 +190,8 @@ pub(crate) fn settled(plan: &Plan, code: Code, arm: Option<ArmsId>) -> bool {
                     if slot.persist || chosen || written {
                         return false;
                     }
-                    pending.push((slot.init, slot.owner, true));
+                    // A state with an owner begins whenever its owner mounts.
+                    pending.push((slot.init, slot.owner, start || slot.owner.is_none()));
                 }
                 LoadDerive => match plan.component_prop(id as u32) {
                     Some((def, prop)) => {
