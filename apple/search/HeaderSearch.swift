@@ -221,11 +221,15 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
   ) -> SearchListOrigin? { nil }
 #endif
 
-/// Holds the place of the search bar among a page's toolbar items. UIKit ignores it where the
-/// navigation bar shows the search. Earlier systems always show the search there.
+/// Holds the place of the search bar among a page's toolbar items, where UIKit draws it there: on an
+/// iPhone with iOS 26 or later, outside a tab's stack. Elsewhere the navigation bar shows the search.
 @MainActor
 func searchToolbarItem(_ item: UINavigationItem) -> UIBarButtonItem? {
-  if #available(iOS 26.0, *) { return item.searchBarPlacementBarButtonItem }
+  if #available(iOS 26.0, *), UIDevice.current.userInterfaceIdiom == .phone,
+    item.searchBarPlacementAllowsToolbarIntegration
+  {
+    return item.searchBarPlacementBarButtonItem
+  }
   return nil
 }
 
@@ -370,7 +374,8 @@ func prepareHeaderSearch(
     var field: ExactSceneNode?
     if let chrome, chrome.bar != 2 {
       let bars = [chrome.header, bottomToolbar(entry.node, chrome, in: scene) ?? 0]
-      for id in scene.subtree(bars.filter { $0 != 0 }) {
+        .filter { $0 != 0 }
+      for id in scene.subtree(bars) {
         guard let node = scene.node(id), node.kind == SceneKind.field.rawValue,
           let row: ExactSceneChromeItem = scene.row(id, .chromeitem),
           row.route == entry.node, bars.contains(row.header)

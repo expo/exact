@@ -419,6 +419,14 @@ extension FrameObserver {
     }
   }
 
+  /// Whether the window has yet to take the shape that a step asked for.
+  @MainActor func isTurning(_ window: UIWindow, _ step: [String: String]) -> Bool {
+    guard let turn = step["toolbar-search"], turn == "portrait" || turn == "landscape",
+      CACurrentMediaTime() - walkStart < 5
+    else { return false }
+    return (window.bounds.width > window.bounds.height) != (turn == "landscape")
+  }
+
   @MainActor func moveWalkScroll(
     _ step: [String: String], _ scroll: UIScrollView?, _ h: SessionView
   ) {
@@ -611,6 +619,7 @@ extension FrameObserver {
     {
       reading["toolbarHidden"] = nav.isToolbarHidden
       reading["tools"] = nav.topViewController?.toolbarItems?.map { $0.title ?? "" }
+      reading["toolsEnabled"] = nav.topViewController?.toolbarItems?.map(\.isEnabled)
     }
     if steps.first?["check-search"] != nil,
       let nav = h.navigation.values.first(where: {
@@ -623,6 +632,7 @@ extension FrameObserver {
         view.subviews.reduce(view is UISearchTextField ? 1 : 0) { $0 + editors($1) }
       }
       reading["searchEditors"] = editors(window)
+      reading["windowSize"] = [window.bounds.width, window.bounds.height]
       reading["searchMark"] = field.markedTextRange.flatMap { field.text(in: $0) } ?? ""
       reading["searchText"] = field.text
       if #available(iOS 17.0, *) {

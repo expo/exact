@@ -338,10 +338,23 @@ fn check_search_between_bottom_actions(device: &mut Simulator) -> Result<()> {
             frame(field, 1) > 600.,
             "the field left the bottom toolbar: {state}"
         );
+        for action in [filter, add] {
+            assert!(
+                frame(action, 1) > 600. && frame(action, 2) > 0.,
+                "an action is missing from the bottom toolbar: {state}"
+            );
+        }
         assert_eq!(state["searchText"], "");
     }
-    for state in states {
+    for (index, state) in states.iter().enumerate() {
         assert_eq!(state["refusal"], "");
+        let wide = frame(&state["windowSize"], 0) > frame(&state["windowSize"], 1);
+        assert_eq!(wide, index == 3, "the window did not turn: {state}");
+        assert_eq!(
+            state["toolsEnabled"][2],
+            index < 2,
+            "Filter did not change Add: {state}"
+        );
         assert_eq!(state["searchEditors"], 1, "{state}");
         assert_eq!(state["searchEditor"], states[0]["searchEditor"]);
         assert_eq!(state["searchController"], states[0]["searchController"]);

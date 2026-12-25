@@ -31,6 +31,21 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "an unchanged search must leave the toolbar items alone",
         ),
         (
+            "search ? 1 << 6 : row.flags",
+            "row.flags",
+            "an unchanged search must leave the toolbar items alone",
+        ),
+        (
+            "$0.search ? searchToolbarItem(bar) != nil :",
+            "!$0.search &&",
+            "a toolbar that draws only search must show",
+        ),
+        (
+            "$0.search ? searchToolbarItem(bar) != nil :",
+            "$0.search ||",
+            "a toolbar must hide when only spacers are left",
+        ),
+        (
             "nav.setNavigationBarHidden(hidden, animated: animated)",
             "nav.setNavigationBarHidden(hidden, animated: false)",
             "pop left the Back button over the root",

@@ -591,7 +591,7 @@ extension SessionView {
         if readout && views[id] == nil { continue }
         let raw = chromeSideText(.chromeitem, id)
         let key = ChromeBarItemKey(
-          group: group, id: id, generation: node.generation, flags: row.flags,
+          group: group, id: id, generation: node.generation, flags: search ? 1 << 6 : row.flags,
           spec: readout ? decodeChromeItemSpec(raw).2 : raw,
           readout: readout ? WeakViewRef(view: views[id]) : nil, search: search)
         rows.append((row.ordinal, key))
@@ -601,11 +601,18 @@ extension SessionView {
     if let toolbar { collect(toolbar) }
     rows.sort { $0.0 < $1.0 }
     let bottom: UInt32 = 1 << 6
+    var bottomKeys = rows.compactMap { $0.1.flags & bottom != 0 ? $0.1 : nil }
+    // Without an action or a search field to draw, UIKit would show an empty toolbar.
+    if !bottomKeys.contains(where: {
+      $0.search ? searchToolbarItem(bar) != nil : $0.flags & (1 << 7) == 0
+    }) {
+      bottomKeys = []
+    }
     let sig = ChromeBarSignature(
       route: routeNode, back: backKey,
       leading: rows.compactMap { $0.1.flags & (bottom | 1) == 0 ? $0.1 : nil },
       trailing: rows.compactMap { $0.1.flags & 1 != 0 ? $0.1 : nil },
-      tools: rows.compactMap { $0.1.flags & bottom != 0 ? $0.1 : nil })
+      tools: bottomKeys)
     let title = leadingTitleItem(bar)
     guard cache.updateSignature(projecting ? sig : nil, for: controller) || title.changed else {
       return
