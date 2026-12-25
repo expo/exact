@@ -536,6 +536,15 @@ struct Runner {
       check(!accepted && own.text == "hel",
         "limit a composition in an editor of UIKit before the next edit: \(own.text ?? "")")
     }
+    own.text = ""
+    own.setMarkedText("hello", selectedRange: NSRange(location: 5, length: 0))
+    host.edit(own)
+    own.unmarkText()
+    _ = host.textPasteConfigurationSupporting(
+      own, performPasteOf: NSAttributedString(string: "X"),
+      to: own.textInputRange(NSRange(location: 4, length: 1))!)
+    check(own.text == "hel",
+      "limit a composition in an editor of UIKit before a paste: \(own.text ?? "")")
     host.removeFromSuperview()
   }
 
@@ -886,6 +895,14 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
                 Some(("        settleFieldLength(input)\n", "")),
             ),
             "limit a composition in an editor of UIKit before the next edit",
+        ),
+        (
+            compile(
+                "pasted",
+                false,
+                Some(("    settleFieldLength(input)\n    guard", "    guard")),
+            ),
+            "limit a composition in an editor of UIKit before a paste",
         ),
         (
             compile(

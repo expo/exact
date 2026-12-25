@@ -24,6 +24,10 @@ extension SessionView: UITextPasteDelegate {
     to range: UITextRange
   ) -> UITextRange {
     guard let input = field as? TextInputView, textInputPermitsEdit(input) else { return range }
+    // UIKit can end a composition in an editor of its own without a report. The cut moves the range.
+    let whole = input.textInputText
+    settleFieldLength(input)
+    guard input.textInputText == whole else { return input.selectedTextRange ?? range }
     let start = input.offset(from: input.beginningOfDocument, to: range.start)
     let replaced = input.offset(from: range.start, to: range.end)
     let kept =
