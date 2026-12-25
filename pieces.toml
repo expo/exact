@@ -3251,6 +3251,7 @@ grow = [
   [47, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [2, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
   [74, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
+  [18, "Let every input reach a dialog that is open over an inert page. A modal dialog stays usable when its page is inert, but some checks asked the published scene, which does not say which dialog is open where dialogs are not native."],
 ]
 
 [[piece]]
@@ -5645,6 +5646,7 @@ grow = [
   [23, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [16, "Give the Linux widgets' file room by topic. A source file holds at most 1,500 lines, and native.rs, which projects the scene into GTK widgets, has 1,491."],
   [76, "Tab enters and leaves the document of an iframe in a packaged Windows app, and the app's shortcuts work while a document has the keyboard."],
+  [8, "Let every input reach a dialog that is open over an inert page. A modal dialog stays usable when its page is inert, but some checks asked the published scene, which does not say which dialog is open where dialogs are not native."],
 ]
 
 [[piece]]
