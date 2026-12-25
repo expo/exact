@@ -2934,6 +2934,7 @@ grow = [
   [2, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
   [1, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
   [9, "A long press or a secondary click reaches the contextmenu action of any element on iOS and names the character under it, with the gesture arbitration, the hit test and the text measurement that this takes."],
+  [19, "Leave list selection out of the shared mobile engines. An iOS app whose list binds a selection builds an engine of its own, and Android has no such list."],
 ]
 
 [[piece]]
