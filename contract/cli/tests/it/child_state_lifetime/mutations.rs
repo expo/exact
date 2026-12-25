@@ -147,3 +147,96 @@ fn a_mutation_only_fill_in_a_row_is_refused_even_when_checking_shared_panels() {
     let err = contract::compile(&rows).err().expect("a mutation in a row");
     assert_eq!(err.id, "syntax-child-request-place", "{err}");
 }
+
+const VISITS: &str = include_str!("../../../../../web/tests/routes/visit-editor.contract");
+
+fn respond(r: &mut Runner<Items>, ticket: exact_engine_api::Ticket, status: u16, value: &str) {
+    let reply = Outcome::Response(Response {
+        status,
+        headers: vec![],
+        body: format!("\"{value}\"").into_bytes(),
+    });
+    assert_eq!(r.fulfill(ticket, reply).unwrap(), Some(()));
+}
+
+#[test]
+fn each_editor_visit_owns_its_save() {
+    let mut r = boot(VISITS);
+    let open = |r: &mut Runner<Items>, id: &str| {
+        r.act("open", vec![Value::str(id)]).unwrap();
+    };
+    open(&mut r, "one");
+    press(&mut r, "one").unwrap();
+    open(&mut r, "two");
+    assert_eq!(text(&r, "status-two"), "false|false||");
+    press(&mut r, "two").unwrap();
+    let work = r.take_requests();
+    assert_eq!(work.len(), 2);
+    r.act("close", vec![]).unwrap();
+    open(&mut r, "two");
+    respond(&mut r, work[1].ticket, 200, "stale");
+    assert_eq!(text(&r, "status-two"), "false|false||");
+    press(&mut r, "two").unwrap();
+    respond(&mut r, work[0].ticket, 200, "first");
+    assert_eq!(text(&r, "status-two"), "true|false||");
+    let ticket = r.take_requests()[0].ticket;
+    respond(&mut r, ticket, 500, "");
+    assert_eq!(text(&r, "status-two"), "false|true||retry");
+    r.act("close", vec![]).unwrap();
+    assert_eq!(text(&r, "status-one"), "false|false|first|one");
+}
+
+#[test]
+fn closing_a_panel_keeps_queued_writes_and_refreshes() {
+    let source = r#"source read() -> string:
+  url "https://save.example/list"
+source write(id: string) -> string:
+  url "https://save.example/{id}"
+  method "POST"
+component App:
+  state visible = true
+  action toggle:
+    visible = !visible
+  view:
+    column:
+      if visible:
+        Editor()
+component Editor:
+  resource latest = read() as shape string
+  mutation saved as shape string queue refreshes latest then done
+  state note = ""
+  action done:
+    note = "done"
+  action save:
+    send saved = write("first")
+    send saved = write("second")
+  view:
+    column:
+      button "Save" testId="save" press=save
+      text `${latest}|${pending(saved)}|${note}` testId="status"
+"#;
+    let mut r = boot(source);
+    r.take_requests();
+    press(&mut r, "save").unwrap();
+    let first = r.take_requests();
+    assert_eq!(first.len(), 1);
+    r.act("toggle", vec![]).unwrap();
+    r.act("toggle", vec![]).unwrap();
+    assert_eq!(text(&r, "status"), "|false|");
+    assert_eq!(r.take_requests().len(), 1);
+    respond(&mut r, first[0].ticket, 200, "old");
+    let requests = r.take_requests();
+    assert_eq!(requests.len(), 2);
+    let read = requests
+        .iter()
+        .find(|r| r.request.url.ends_with("/list"))
+        .unwrap();
+    let second = requests
+        .iter()
+        .find(|r| r.request.url.ends_with("/second"))
+        .unwrap();
+    respond(&mut r, read.ticket, 200, "fresh");
+    respond(&mut r, second.ticket, 200, "old");
+    assert_eq!(text(&r, "status"), "fresh|false|");
+    assert_eq!(r.take_requests().len(), 1);
+}

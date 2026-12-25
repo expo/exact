@@ -406,6 +406,7 @@ impl Ctx<'_> {
 /// adds one mount. Rows, option arms and tab panels have separate owners.
 pub(super) enum Gate {
     Shown(Expr),
+    Option,
     Keyed,
     Row,
     Local,
@@ -417,7 +418,7 @@ pub(super) fn keyed_mount(ctx: &Ctx<'_>) -> bool {
         && !ctx
             .gates
             .iter()
-            .any(|g| matches!(g, Gate::Row | Gate::Local))
+            .any(|g| matches!(g, Gate::Row | Gate::Local | Gate::Option))
 }
 
 /// A root row can only follow arms with a root expression.
@@ -460,19 +461,16 @@ pub(super) fn lift(
     ctx: &mut Ctx<'_>,
 ) -> Option<Vec<Action>> {
     let name = &c.name;
-    if let (Some(m), true) = (c.mutations.first(), routed) {
-        ctx.refuse(
-            "syntax-child-request-place",
-            format!(
-                "`{name}` is mounted per route visit and owns mutation `{}`; a screen is unmounted when its route leaves the stack, while a send may be out: declare the mutation in the root and pass `{name}` the action that sends it",
-                m.name
-            ),
-            span,
-        );
-        return None;
-    }
     let row = ctx.request_row(c).cloned();
-    let shown = if row.is_some() {
+    let shown = if routed
+        || (c.resources.iter().all(|r| !owned.contains_key(&r.name))
+            && ctx
+                .gates
+                .iter()
+                .all(|g| matches!(g, Gate::Shown(_) | Gate::Option)))
+    {
+        None
+    } else if row.is_some() {
         None
     } else if let Some(shown) = placement(ctx, span) {
         shown
@@ -527,7 +525,7 @@ pub(super) fn lift(
         framed.extend(c.states.iter().map(|s| lifted(&s.name, n)));
     }
     framed.extend(arm_mutations(&ctx.extra_mutations, &ctx.requests).cloned());
-    if shown.is_some() {
+    if matches!(state_owner, Owner::Arm { .. }) {
         framed.extend(c.mutations.iter().map(|m| owned[&m.name].clone()));
     }
     let mut renamed = Subst::new(subst, ctx.records).with_value_only(value_names);
@@ -592,9 +590,18 @@ pub(super) fn lift(
     }
     let mut wrappers = Vec::new();
     for m in &c.mutations {
+        if routed || ctx.gates.iter().any(|g| matches!(g, Gate::Option)) {
+            ctx.instance_mutations.insert(owned[&m.name].clone());
+        }
         let refreshes = (m.refreshes.iter())
             .map(|(r, at)| {
-                let device = || hoisted(name, r);
+                let device = || {
+                    if routed && ctx.visits.contains_key(&lifted(r, n)) {
+                        lifted(r, n)
+                    } else {
+                        hoisted(name, r)
+                    }
+                };
                 let root = owned.get(r).cloned().unwrap_or_else(device);
                 (root, *at)
             })

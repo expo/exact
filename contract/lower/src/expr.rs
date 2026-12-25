@@ -585,7 +585,11 @@ fn compile_call(
         return Ok(Ty::String);
     }
     if let (crate::list_actions::PENDING, [Expr::Number(id, _)]) = (name, args) {
-        asm.pending_mutation(exact_plan::MutationsId(*id as u32));
+        l.mutation_read(
+            asm,
+            exact_plan::MutationsId(*id as u32),
+            Opcode::PendingMutation,
+        );
         return Ok(Ty::Bool);
     }
     if name == crate::collection::GRIP_NAME {
@@ -699,9 +703,9 @@ fn compile_call(
             Some((Ref::Mutation(i), _)) => {
                 let m = l.mutations[i as usize];
                 if name == "failed" {
-                    asm.failed_mutation(m);
+                    l.mutation_read(asm, m, Opcode::FailedMutation);
                 } else {
-                    asm.failure_mutation(m);
+                    l.mutation_read(asm, m, Opcode::FailureMutation);
                 }
             }
             _ => {
@@ -757,7 +761,9 @@ fn compile_call(
         };
         match scope.lookup(target) {
             Some((Ref::Resource(i), _)) => asm.pending_resource(l.resources[i as usize]),
-            Some((Ref::Mutation(i), _)) => asm.pending_mutation(l.mutations[i as usize]),
+            Some((Ref::Mutation(i), _)) => {
+                l.mutation_read(asm, l.mutations[i as usize], Opcode::PendingMutation)
+            }
             _ => {
                 return err(
                     "lower-pending",

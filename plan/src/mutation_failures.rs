@@ -1,14 +1,46 @@
 use super::*;
 
 impl Plan {
-    /// Each enclosing condition admits at most one observer. Also reject
+    /// Repeated declarations reserve the next two local slots for their status.
+    pub fn mutation_status(&self, index: usize) -> Option<[SlotsId; 2]> {
+        let id = self.mutations[index].slot.0;
+        let pending = self.slots.get(id as usize + 1)?;
+        self.str(pending.name)
+            .starts_with("@pending:")
+            .then_some([SlotsId(id + 1), SlotsId(id + 2)])
+    }
+
+    /// Check the local status slots before admitting a repeated owner. Reject
     /// cycles in decoded arm chains before following them at run time.
-    pub(crate) fn single_mutation_owner(&self, mut owner: Option<ArmsId>) -> bool {
+    pub(crate) fn valid_mutation_owner(&self, index: usize, mut owner: Option<ArmsId>) -> bool {
+        let status = self.mutation_status(index);
+        if let Some([p, f]) = status {
+            let Some(failure) = self.slots.get(f.0 as usize) else {
+                return false;
+            };
+            let name = self.str(self.mutations[index].name);
+            if self.str(self.slot(p).name).strip_prefix("@pending:") != Some(name)
+                || self.str(failure.name).strip_prefix("@failure:") != Some(name)
+                || owner.is_none()
+                || self.slot(p).owner != owner
+                || failure.owner != owner
+                || self.type_(self.slot(p).ty).kind != TypeKind::Bool
+                || self.type_(failure.ty).kind != TypeKind::Option
+                || !self
+                    .type_(failure.ty)
+                    .elem
+                    .is_some_and(|ty| self.is_failure_record(ty))
+            {
+                return false;
+            }
+        }
         for _ in 0..=MAX_SITE_DEPTH {
             let Some(id) = owner else { break };
             let parent = self.arm(id).region;
             let region = self.region(parent);
-            if region.kind != RegionKind::When || self.is_component_region(parent) {
+            if (region.kind == RegionKind::Each && status.is_none())
+                || self.is_component_region(parent)
+            {
                 return false;
             }
             owner = region.arm;

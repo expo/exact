@@ -17,6 +17,20 @@ impl Deadlines {
         }
     }
 
+    pub(crate) fn grow(&mut self, index: usize) {
+        let n = self.tree.len() / 2;
+        if n == 0 || index < n {
+            return;
+        }
+        let mut next = Self::new(n * 2);
+        for (i, &key) in self.tree[n..].iter().enumerate() {
+            if key.is_some() {
+                next.set(i, key)
+            }
+        }
+        *self = next;
+    }
+
     pub(crate) fn first(&self) -> Option<Key> {
         self.tree.get(1).copied().flatten()
     }

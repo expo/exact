@@ -5,7 +5,10 @@ use exact_plan::SlotsId;
 
 // Only a plan with conditional mutations links the observer index.
 // Reserve one entry per declaration before the first turn.
-pub(super) struct Observers<const N: usize>([Vec<(usize, Weak<str>)>; N]);
+pub(super) struct Observers<const N: usize>(
+    pub(super) [Vec<(usize, Weak<str>)>; N],
+    pub(super) [Vec<(usize, Option<exact_plan::ActionsId>)>; N],
+);
 
 impl<const N: usize> Observers<N> {
     pub(super) fn remove(&mut self, index: usize) {
@@ -13,9 +16,10 @@ impl<const N: usize> Observers<N> {
     }
 
     pub(super) fn new(rows: impl Iterator + Clone) -> Self {
-        Self(core::array::from_fn(|_| {
-            Vec::with_capacity(rows.clone().count())
-        }))
+        Self(
+            core::array::from_fn(|_| Vec::with_capacity(rows.clone().count())),
+            core::array::from_fn(|_| Vec::new()),
+        )
     }
 }
 
@@ -50,6 +54,7 @@ type Project =
     fn(&[Resource], usize, usize, usize, Option<&BTreeMap<usize, Question>>) -> Option<Value>;
 
 struct OwnerLinks {
+    declaration: fn(&dyn Book, usize) -> usize,
     entries: fn(&dyn Book) -> &[(usize, Weak<str>)],
     update: fn(&mut dyn Book, usize, Option<Weak<str>>, f64),
 }
@@ -112,6 +117,12 @@ impl<'a> ResourceRows<'a> {
 }
 
 impl dyn Book {
+    pub fn declaration(&self, index: usize) -> usize {
+        self.resources()
+            .owners
+            .map_or(index, |links| (links.declaration)(self, index))
+    }
+
     pub fn observers(&self) -> Option<&[(usize, Weak<str>)]> {
         Some((self.resources().owners?.entries)(self))
     }
@@ -271,6 +282,9 @@ book! {
                 None
             } else {
                 Some(&OwnerLinks {
+                    declaration: |book, index| {
+                        (book as &dyn Any).downcast_ref::<Self>().unwrap().declaration(index)
+                    },
                     entries: |book| {
                         let data = (book as &dyn Any).downcast_ref::<Self>().unwrap();
                         &data.observers.0[0]
@@ -703,7 +717,7 @@ book! {
             Target::Resource(index) | Target::Member { family: index, .. } => {
                 self.resources[index].ty
             }
-            Target::Mutation { index, .. } => plan.mutations[index].ty,
+            Target::Mutation { index, .. } => plan.mutations[self.declaration(index)].ty,
         }
     }
 
@@ -719,7 +733,7 @@ book! {
                     (link.reply)(
                         plan,
                         &plan.fetches[fetch],
-                        plan.mutations[index].ty,
+                        plan.mutations[self.declaration(index)].ty,
                         body,
                         None,
                     )
@@ -886,8 +900,10 @@ book! {
     }
 
     fn mutations(
-        &self,
+        &mut self,
         plan: &Plan,
+        context: &exact_core::keyed::instances::Context<Value>,
+        observing: &mut Vec<(usize, Weak<str>)>,
         sends: Vec<Send>,
         writes: &mut Vec<(SlotsId, Value)>,
         head: Option<usize>,
@@ -896,6 +912,7 @@ book! {
         if !SENDS {
             return Ok(None);
         }
+        let mut sends = sends;
         let mut assigned = Vec::new();
         if !self.mutation_by_slot.is_empty() {
             assigned.extend(
@@ -916,6 +933,23 @@ book! {
                 .any(|(t, _, _)| matches!(t, Target::Mutation { .. }))
         {
             return Ok(None);
+        }
+        if OWNERS != 0 {
+            for index in sends.iter_mut().map(|s| &mut s.index).chain(&mut assigned) {
+                let slot = plan.mutations[*index].slot;
+                if plan.slot(slot).owner.is_none() {
+                    continue;
+                }
+                let address = context.owner_address(slot.0).ok_or(CoreFault::StaleScope)?;
+                if let Some((i, _)) = observing.iter().find(|(i, _)| self.declaration(*i) == *index) {
+                    *index = *i;
+                    continue;
+                }
+                if plan.mutation_status(*index).is_some() {
+                    *index = self.instance(plan, *index, &address)?;
+                }
+                observing.push((*index, address));
+            }
         }
         let changes = Data::mutations(self, plan, sends, assigned, writes, head, landed)?;
         Ok(Some(MutationEffects::from_changes::<OWNERS, F>(changes)))

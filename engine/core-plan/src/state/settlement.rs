@@ -272,21 +272,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if state.sent.is_some() {
                 staged_sends.extend(sends.iter().map(|s| (s.source.0, s.args.clone())));
             }
-            if const { DATA && SELECT & crate::MUTATION_OWNERS != 0 } {
-                for send in &sends {
-                    let slot = self.plan.mutations[send.index].slot;
-                    if self.plan.slot(slot).owner.is_some() {
-                        let address = context.owner_address(slot.0).ok_or(CoreFault::StaleScope)?;
-                        observing.push((send.index, address));
-                    }
-                }
-            }
             let mutation_changes = if DATA {
                 state
                     .data
-                    .as_ref()
+                    .as_mut()
                     .map(|data| {
-                        data.mutations(&self.plan, sends, &mut writes, head, mutation_reply)
+                        data.mutations(
+                            &self.plan,
+                            context,
+                            &mut observing,
+                            sends,
+                            &mut writes,
+                            head,
+                            mutation_reply,
+                        )
                     })
                     .transpose()?
                     .flatten()
@@ -369,7 +368,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 settled_view.clear();
             }
             if let (true, Some(mutations)) = (DATA, &mutation_changes) {
-                staging.mutations(turn, mutations)?;
+                staging.mutations::<SELECT>(turn, mutations, &observing, context, &mut locals)?;
             }
             if let (true, Some(data)) = (DATA, &state.data) {
                 staging
@@ -863,10 +862,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     if !old.is_empty() || !observing.is_empty() {
                         let lives = timers::instance_lives::<SELECT>(state, Some(change));
                         for (index, address) in old.iter().chain(&observing) {
-                            if lives[0].mounted_context(address).is_some() {
+                            if lives
+                                .iter()
+                                .any(|live| live.mounted_context(address).is_some())
+                            {
                                 continue;
                             }
                             retired.push(*index);
+                            if *index >= self.plan.mutations.len()
+                                || self.plan.mutation_status(*index).is_some()
+                            {
+                                continue;
+                            }
                             // The arm and its readers are gone. Reset the two
                             // shared status cells before another mount can read them.
                             let base = data::mutation_cell(state.mutation_start, *index, false);

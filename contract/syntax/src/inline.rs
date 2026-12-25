@@ -133,6 +133,8 @@ pub struct Expanded {
     /// Each component-owned resource lifted into `root.resources` (LLP
     /// 1191 S4b), with the use that owns it.
     pub owned: Vec<OwnedRow>,
+    /// Mutations with a separate pending and failure slot per visit.
+    pub instance_mutations: BTreeSet<String>,
     /// Each component-owned resource and mutation, by its root name: the
     /// region arm its use sits in (or none) and the instance that declares it.
     pub requests: BTreeMap<String, (Owner, u32)>,
@@ -588,6 +590,7 @@ fn expand_once(
         framed_tasks: Vec::new(),
         task_frames: BTreeMap::new(),
         owned: Vec::new(),
+        instance_mutations: BTreeSet::new(),
         requests: BTreeMap::new(),
         visits: BTreeMap::new(),
         route_entry: None,
@@ -673,6 +676,7 @@ fn expand_once(
         curried_args: ctx.curried_args,
         sibling_captures: ctx.sibling_captures,
         owned: ctx.owned,
+        instance_mutations: ctx.instance_mutations,
         requests: ctx.requests,
         visit_inputs,
         early,
@@ -754,6 +758,7 @@ struct Ctx<'a> {
     /// The component-owned resources among `extra_resources`.
     owned: Vec<OwnedRow>,
     /// `Expanded::requests`.
+    instance_mutations: BTreeSet<String>,
     requests: BTreeMap<String, (Owner, u32)>,
     visits: BTreeMap<String, (Owner, String)>,
     route_entry: Option<RouteVisit>,
@@ -971,8 +976,10 @@ fn inline_match(
     out: &mut Vec<Node>,
 ) -> Result<(), SyntaxError> {
     let tag = ctx.tag();
-    let body = ctx.in_arm(tag, 0, Gate::Local, |ctx| inline_nodes(&some.1, subst, ctx));
-    let none = ctx.in_arm(tag, 1, Gate::Local, |ctx| inline_nodes(none, subst, ctx));
+    let body = ctx.in_arm(tag, 0, Gate::Option, |ctx| {
+        inline_nodes(&some.1, subst, ctx)
+    });
+    let none = ctx.in_arm(tag, 1, Gate::Option, |ctx| inline_nodes(none, subst, ctx));
     out.push(Node::Match {
         tag,
         subject: subst_expr(subject, subst),

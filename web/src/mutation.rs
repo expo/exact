@@ -512,6 +512,37 @@ pub(crate) fn script(
         }
         if !plan.conditional_mutations().is_empty() {
             host::mutation_owners(&mut template, preparation_failures)?;
+            if plan
+                .conditional_mutations()
+                .values()
+                .any(|&i| plan.mutation_status(i).is_some())
+            {
+                template.before(
+                    "mutations.forEach((m,i)=>Object.assign(m,saved.mutations[i]))",
+                    "mutations.length=saved.mutations.length;",
+                )?;
+                template.after("m.retired = sequence;", "if(m.base!==undefined)m.key=null;")?;
+                template.before("if(mutation.mode==='queue'", "checkOutstanding(mutation);")?;
+                let synced = if preparation_failures {
+                    "m.pending=mutationPending(m);"
+                } else {
+                    "if(m.active.some(e=>!e.capability&&observed(m,e)))m.failure=null;"
+                };
+                template.after(synced, "publishMutation(m);")?;
+                template.patch(
+                    "applyWrite(i,v);",
+                    "i<0?assignMutation(~i,v):applyWrite(i,v);",
+                )?;
+                if handlers {
+                    template.patch(
+                        "mutations[writes[i]] !== m",
+                        "mutations[i<0?~i:writes[i]] !== m",
+                    )?;
+                }
+                template.push_str(&crate::events::compact_script(include_str!(
+                    "mutation-instances.js"
+                )));
+            }
         }
         if development && !crate::admission::auth::declared(plan) {
             template.patch("crypto.randomUUID()", PREVIEW_ID)?;
