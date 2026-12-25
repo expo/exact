@@ -207,7 +207,16 @@ impl Shapes {
         TypeError::new("type-unknown", message, span)
     }
 
-    pub(super) fn unknown_field(&self, shape: &str, field: &str, span: Span) -> TypeError {
+    pub(super) fn unknown_field(
+        &self,
+        shape: &str,
+        field: &str,
+        span: Span,
+        scope: &Scope,
+    ) -> TypeError {
+        if scope.probing {
+            return TypeError::new("type-unknown-field", String::new(), span);
+        }
         let fields = self.map.get(shape).map(Vec::as_slice).unwrap_or_default();
         let names = fields
             .iter()
@@ -517,7 +526,7 @@ fn collect_owner_scopes(
             Node::Let {
                 name, value, body, ..
             } => {
-                let ty = infer(value, scope, shapes).unwrap_or(Ty::Unknown);
+                let ty = scope.probe(value, shapes).unwrap_or(Ty::Unknown);
                 let mut inner = scope.clone();
                 inner.push(vec![(name.clone(), Ref::Local(0), ty)]);
                 complete &= collect_owner_scopes(body, &inner, shapes, scopes);
@@ -829,10 +838,18 @@ pub(super) fn check_view(nodes: &[Node], scope: &Scope, shapes: &Shapes, sink: &
                 attrs,
                 children,
                 instance,
+                span,
                 ..
             } => {
                 check_view_element(tag, positional, attrs, *instance, scope, shapes, sink);
-                check_view(children, scope, shapes, sink);
+                match tag.as_str() {
+                    "select" => crate::ids::check_select(attrs, children, scope, shapes, sink),
+                    "option" => {
+                        sink.keep_unit(crate::ids::check_option(attrs, *span, scope, shapes));
+                        check_view(children, scope, shapes, sink);
+                    }
+                    _ => check_view(children, scope, shapes, sink),
+                }
             }
             Node::Use { args, children, .. } => {
                 check_view(children, scope, shapes, sink);

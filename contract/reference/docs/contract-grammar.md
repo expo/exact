@@ -25,9 +25,10 @@ others are called as functions.
 | --- | --- | --- |
 | `performanceNow()` | Milliseconds on the runner's clock since this launch of the app (it restarts at 0 on every launch; the driver's clock under the agent, from 0), as the web's `performance.now()`, not `Date.now()`: the date is `time.epochAtZero + performanceNow()`, with `resource time = exactTime() as shape T` declared, and that sum is what anything stored or sent takes ([The date](../../../docs/site/pages/contract.md#the-date)). `now()` is refused (`type-now-renamed`) with both repairs. A read does not schedule a render, and a derive that reads it is not read again as time passes (when it is depends on the host's clock), so a value that follows the clock comes from a timer: keep the time in state that a `task … every` action writes | `performanceNow() - startedAt`, in a timer's action, is the milliseconds since `startedAt` |
 | `utcOffsetAt(ms, timeZone)` | `option<number>` in minutes east of UTC at the given Unix milliseconds in an IANA zone. Pass `time.timeZone` from `resource time = exactTime()` for the reader’s zone. Fractional milliseconds truncate toward zero. An unknown zone, non-finite value or UTC year outside 1–9999 gives `none`. | `utcOffsetAt(1772944200000, "America/New_York")` is `some(-300)` |
+| `timestampAt(day, "HH:MM", timeZone)` | `option<number>` holding the Unix milliseconds at which clocks in an IANA zone show that time on that `YYYY-MM-DD` day, the reverse of `utcOffsetAt`. The time is on the 24-hour clock, as `input type="time"` gives it. When the clocks go forward they skip an hour, and when they go back they show one twice. Both give `none`, as Temporal’s [`disambiguation: "reject"`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/from#disambiguation) refuses them, and so does an invalid day or time, an unknown zone and a UTC year outside 1–9999. | `timestampAt("2026-03-08", "05:00", "America/New_York")` is `some(1772960400000)` |
 | `formatTime(ms, offsetMinutes, "short" or "2-digit")` | String; fixed offset east of UTC, in the [format locale](#formatting-by-locale) (`exactTime().utcOffset` is the zone's offset now, answered again when it changes). `"short"` is `Intl.DateTimeFormat`'s `{ timeStyle: "short" }`; `"2-digit"` is `{ hour: "2-digit", minute: "2-digit" }`, each locale's own pattern for it (`01:02 AM` in en-US, `凌晨01:02` in zh-TW) | `formatTime(1790000000000, 0, "short")` is `"2:13 PM"`; `formatTime(3720000, 0, "2-digit")` is `"01:02 AM"` |
 | `formatShortcut(chord)` | String. Pass one `aria-keyshortcuts` chord. An invalid chord or a list gives `""`. The published HTML leaves the label empty until the page reads the keyboard platform. | `formatShortcut("Mod+Shift+O")` gives `"⇧⌘O"` on macOS and `"Ctrl+Shift+O"` on Windows |
-| `formatDate(msOrDayKey, offsetMinutes, "medium" or "month-year" or "month-day" or "iso" or "month" or "month-short" or "weekday" or "weekday-short" or "weekday-narrow")` | String; format is a literal choice, not an expression containing `or`. `"medium"` is `Intl.DateTimeFormat`'s `{ dateStyle: "medium" }`, `"month-year"` `{ month: "long", year: "numeric" }`, `"month-day"` `{ month: "short", day: "numeric" }` (`Sep 21`, `21. Sept.` in de). `"month"` and `"month-short"` give standalone month names (`December`, `Dec` in en-US). `"weekday"`, `"weekday-short"` and `"weekday-narrow"` give standalone weekdays (`Thursday`, `Thu`, `T` in en-US). The app selects the language. Argument two is the offset in minutes. A number is epoch milliseconds shifted by the offset; `"iso"` is the date at that wall time, `toISOString`'s date part at a whole-minute offset (a fractional offset's sub-millisecond wall time is not clipped again). A string must be exactly `YYYY-MM-DD` in ASCII digits and a real Gregorian date in years 0001–9999; it keeps its calendar day regardless of the offset. Every style prints `""` for invalid input, years outside 1–9999, or a non-finite offset or one outside ±1080 minutes ([The date](../../../docs/site/pages/contract.md#the-date)) | `formatDate("2026-10-16", 0, "medium")` is `"Oct 16, 2026"` in en-US |
+| `formatDate(msOrDayKey, offsetMinutes, "medium" or "month-year" or "month-day" or "iso" or "month" or "month-short" or "weekday" or "weekday-short" or "weekday-narrow" or "full")` | String; format is a literal choice, not an expression containing `or`. `"medium"` is `Intl.DateTimeFormat`'s `{ dateStyle: "medium" }`, `"month-year"` `{ month: "long", year: "numeric" }`, `"month-day"` `{ month: "short", day: "numeric" }` (`Sep 21`, `21. Sept.` in de). `"month"` and `"month-short"` give standalone month names (`December`, `Dec` in en-US). `"weekday"`, `"weekday-short"` and `"weekday-narrow"` give standalone weekdays (`Thursday`, `Thu`, `T` in en-US). `"full"` is `{ dateStyle: "full" }`: `Thursday, December 24, 2026` in en-US, `2026年12月24日 木曜日` in ja. The app selects the language. Argument two is the offset in minutes. A number is epoch milliseconds shifted by the offset; `"iso"` is the date at that wall time, `toISOString`'s date part at a whole-minute offset (a fractional offset's sub-millisecond wall time is not clipped again). A string must be exactly `YYYY-MM-DD` in ASCII digits and a real Gregorian date in years 0001–9999; it keeps its calendar day regardless of the offset. Every style prints `""` for invalid input, years outside 1–9999, or a non-finite offset or one outside ±1080 minutes ([The date](../../../docs/site/pages/contract.md#the-date)) | `formatDate("2026-10-16", 0, "medium")` is `"Oct 16, 2026"` in en-US |
 | `formatDateRange(startKey, endKey, "medium" or "month-year" or "month-day")` | String; two `YYYY-MM-DD` keys as `Intl.DateTimeFormat`'s [`formatRange`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/DateTimeFormat/formatRange) prints them with `formatDate`'s options for that style. A month or year that both dates share is written once where the locale does so: `Sep 3 – Oct 9, 2026` in en-US, `03.–09.09.2026` in de, `2026/09/03～2026/09/09` in ja. Dates in two years show both years, except with `"month-day"` in a few locales such as `fa`, as in `Intl`. Equal dates print one date, and `"month-year"` prints one month for two days of it. An end before the start keeps the order given. An invalid key prints `""` | `formatDateRange("2026-09-03", "2026-09-09", "medium")` is `"Sep 3 – 9, 2026"` in en-US |
 | `formatDay(then, now, offsetMinutes, "day" or "day-time" or "list" or "section")` | String; `then`'s day named from `now`'s, both at the one offset (its calendar days, so a DST change between them is not applied), in the [format locale](#formatting-by-locale); in en-US: `"day"` is `Today`, `Yesterday`, `Tomorrow`, else `formatDate`'s `"medium"`; `"day-time"` adds ` at ` and `formatTime`'s time (`Today at 4:42 PM`, `Oct 11, 2026 at 4:42 PM`); `"list"` is Mail's and Notes' list label: the time today, `Yesterday`, the weekday two to six days back, else `10/11/26` (a later day too); `"section"` is a chat's day separator: `Today`, `Yesterday`, `Tomorrow`, the weekday two to six days either side, else `Thu, Oct 15`, with the year when it is not `now`'s (`Sun, May 4, 2025`). Pure: `now` is the app's ticked clock ([The date](../../../docs/site/pages/contract.md#the-date)); `""` when either instant is outside years 1–9999 | `formatDay(1790000000000, 1790000000000 + 86400000, 0, "day")` is `"Yesterday"` |
 | `formatNumber(n, "compact")` | String; admitted deterministic compact format (`1.2K`) | `formatNumber(1249, "compact")` is `"1.2K"` |
@@ -94,7 +95,7 @@ others are called as functions.
 | `searchParam(entry, name)` | String | `searchParam(top(push(nav, "/item/7?tab=notes")), "tab")` is `"notes"` |
 | `fragment(entry)` | String: what the entry's location had after `#`, fragment-encoded as the browser's `hash` is, `""` when none. It is no part of the screen: `/item/7#moves` is the visit to `/item/7`, and a `push`, `replace` or `go` that changes only the fragment changes it on that visit. Written as `path("item", id) + "#moves"`, or `href="#moves"` on a `link` to the screen shown. On the web, a session that reads `fragment(entry)` looks for the matching `id` as content arrives. A missing target leaves the reader in place on the same visit. Native hosts fall back to the top of the route. | `fragment(top(push(nav, "/item/7#moves")))` is `"moves"` |
 | `sharedFiles(entry, name)` | `SharedFiles`: `{files: Picked[], dropped, pending}`, the files a received share carried, by the token in the entry's `name` parameter; `pending` counts those still being copied, and a token the host did not set this launch answers no files | `sharedFiles(top(nav), "files").files.length` is the count of shared files that have landed |
-| `t("key", name=value, …)` | Looks up text in the selected table. A web page opens with the base text and changes it once the table has loaded. An entry can give one text for each plural form (`contract vocab plural`). On macOS and live standalone web pages, an action can select another table with [`setLocale`](#formatting-by-locale). | `t("greeting", name=user.name)` is the `greeting` string of the app's locale with `{name}` filled |
+| `t("key", name=value, …)` | Looks up text in the selected table. A web page opens with the base text and changes it once the table has loaded. An entry can give one text for each plural form (`contract vocab plural`). On iOS, macOS and live standalone web pages, an action can select another table with [`setLocale`](#formatting-by-locale). | `t("greeting", name=user.name)` is the `greeting` string of the app's locale with `{name}` filled |
 | `frame(id)` | `Geometry`, actions only; last layout where the viewer sees it, as `getBoundingClientRect`: in the viewport, every scroll offset and transform applied | `frame("card").height`, in an action, is the card's height as drawn |
 | `rangeFrame(id, start, end)` | `Geometry` (actions only). The web host reads `start` and `end` as UTF-16 offsets in a text control such as a `textarea` and returns the range's bounding rectangle. Equal offsets give the caret's rectangle. A missing control or a range past the text sets `unavailable`. Browsers without `createValueRange` measure a temporary text node and set `provisional`. | `rangeFrame("composer", caret, caret)`, in an action, is where a mention popover goes |
 | `measure("id")` | `Geometry`, actions only; literal id, the border box as if `height` were `auto`, other styles kept (padding, border, `min-height`, `max-height`, insets): 0 for a bare box whose children are all absolutely positioned (a navigation root). The web measures this natural height. The other hosts and `exact test` give the height the element has now, as `frame` does | `measure("note").height`, in an action, is the note's natural height on the web |
@@ -181,6 +182,8 @@ makes at most n·⌈log₂ n⌉ of them, which is the cost the budget does not c
 So 5,000 rows filtered and then sorted take 10,000 of the 65,536 steps, and
 the sort of 30,000 is about 450,000 comparisons on every evaluation that reads
 it, which a `derive` makes once per change of what it reads.
+A component's `derive` that a callback reads is charged again for each item.
+Pass its value as an argument of a `fn` to charge it once.
 
 To count the selected rows on a page, keep the selected IDs in list state and
 write `derive count = visible.filter(id => selected.includes(id)).length`.
@@ -275,10 +278,30 @@ preparing the request. For a mutation named `saved`, writing `saved = none`
 in its handler acknowledges only that failure. It preserves the last answer
 and any newer send.
 
-A child component can own a mutation at a fixed use, under an `if` or in a
-view `match` arm for an enum, a string or the outcome of a resource or
-mutation. Keep the mutation outside `for` rows, option `match` arms (`some`
-and `none`), tab panels, route screens and components with `key=`.
+A child component can own a mutation in any of these places:
+
+- at a fixed use, under an `if` or in any view `match` arm, including `some`
+  and `none`;
+- in a keyed `for` row, such as `Editor(id=id)` under
+  `for id in ["one", "two"] key=id:`;
+- on a component with `key=`, such as `Editor(id=selected) key=selected`;
+- on a route screen that `outlet` draws.
+
+Each row, key, option arm or route visit has its own pending state, reply and
+failure.
+
+A child that also owns a data resource or a task has fewer places:
+
+- With a data resource, do not use a component `key=` or a `some` or `none`
+  arm. In a row, use one `for` that is not virtualized, and put no `if`,
+  `match` or second `for` around the loop or around the child in its row.
+- With a task, use the child only at a fixed place, under an `if` or in a
+  `match` arm other than `some` and `none`.
+
+A component in a `for` loop over `stack(nav)` cannot own a mutation. Neither can
+a component in a tab panel outside the `outlet` screens when the root element
+has `navigationKey` or a route names its component. Declare the mutation in the
+root and pass the action that sends it as a prop.
 
 If the child unmounts during a send, the session keeps the accepted write
 until it finishes or the session ends. Unmounting clears the mutation's
@@ -343,10 +366,9 @@ Exact 3 runtimes do not yet execute all of them:
   `elementsFromPoint` and `sharedFiles`. For `params`, pass the literal name
   of a path parameter, as in `params(nav, "id")`.
   Live `formatNumber` calls support all four styles, including an optional
-  fraction digit count for `"decimal"` and `"percent"`. Standalone month and
-  weekday names follow the selected table. Other date styles, date ranges,
-  times, day labels and numbers require the default `en-US` format locale,
-  including for constant arguments when a strings table formats differently.
+  fraction digit count for `"decimal"` and `"percent"`. Live formats use the selected
+  table. Times keep the hour cycle of the language, because a browser does not tell a
+  page about the person's 24-hour setting.
 
 `calendarAdd` and `calendarDiff` work on every host and in published pages.
 Both operate on day keys without reading a clock, time zone or locale.
@@ -364,11 +386,13 @@ iOS apps with a collection, macOS and Linux apps with an account collection, and
 Linux apps with `app.ts`, HTTP data, native modules or signed updates. Their
 texts and formats use the base table.
 
-On macOS and live standalone web pages, `setLocale("de-AT")` chooses the first
-available table among `de-AT`, `de` and the base table. On macOS the switch
-takes effect when the action commits and lasts for the session. A web page
-saves the tag when local storage is available and switches when the table is
-ready. Use `setLocale("")` to follow the system or browser language again.
+On iOS, macOS and live standalone web pages, `setLocale("de-AT")` chooses the
+first available table among `de-AT`, `de` and the base table. On iOS and macOS
+the switch takes effect when the action commits, and the app keeps the tag in its
+preferences under `app.id`, so the first frame of the next launch is in that
+language. In an app that keeps a collection for each signed-in account, the choice
+lasts for the session. A web page saves the tag when local storage is available
+and switches when the table is ready. Use `setLocale("")` to follow the system or browser language again.
 Other targets reject `setLocale`.
 
 The compiler prepares locale data for `formatTime`, `formatDate`, `formatDateRange`,

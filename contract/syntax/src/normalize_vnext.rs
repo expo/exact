@@ -32,7 +32,7 @@ mod view;
 use bind::{desugar_binds, ComponentPairs};
 use outcome::rewrite_component_outcomes;
 use view::normalize_view_nodes;
-pub use view::STYLE_SHORTHANDS;
+pub use view::{STYLE_PROPS, STYLE_SHORTHANDS};
 
 /// Name prefix of a dialog's generated close action, preserved when a component is inlined.
 pub const BOUND_DIALOG_CLOSE: &str = "@__dialog_close_";

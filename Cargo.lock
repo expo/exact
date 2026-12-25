@@ -1570,6 +1570,7 @@ dependencies = [
  "exact-js-ibex-compile",
  "exact-loader",
  "exact-module-schema",
+ "exact-native-cache",
  "exact-origin-state",
  "exact-pkg-device",
  "exact-pkg-in-app-browser",
@@ -1878,6 +1879,7 @@ dependencies = [
  "exact-session-host",
  "exact-static-web",
  "exact-store-file-host",
+ "exact-toolchain-api",
  "exact-trust",
  "exact-vector",
  "getrandom 0.3.4",
@@ -2909,6 +2911,7 @@ name = "exact-js-ts-build"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-grants",
  "exact-js-admit",
  "exact-js-ibex-compile",
  "exact-js-prelude",
@@ -3094,6 +3097,7 @@ dependencies = [
  "exact-image-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
+ "exact-js-value",
  "exact-linux",
  "exact-linux-api",
  "exact-markdown",
@@ -4400,6 +4404,7 @@ dependencies = [
  "core-foundation",
  "icu_normalizer",
  "serde",
+ "tempfile",
 ]
 
 [[package]]
