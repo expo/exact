@@ -5892,6 +5892,7 @@ grow = [
   [71, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
   [8, "A Mac dialog with a width in percent follows the window while it is open, so it no longer sticks out of a window made narrower."],
   [20, "A box in a Mac scroll view slides to its new place only when a part of its way is visible, also when it passes through or is interrupted."],
+  [172, "Lets a tool record each update of the window of a Mac app in development while it is hidden, to find late, repeated and blank frames."],
 ]
 
 [[piece]]
