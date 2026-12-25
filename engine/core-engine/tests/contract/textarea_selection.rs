@@ -181,6 +181,38 @@ fn an_overtaken_caret_never_moves_into_text_that_replaced_its_own() {
 }
 
 #[test]
+fn an_overtaken_caret_in_a_password_field_is_dropped() {
+    let source = r#"component App:
+  state moves = 0
+  action moved:
+    moves = moves + 1
+  view:
+    column:
+      input type="password" value="" aria-label="Password" selectionchange=moved
+      text `${moves}`
+"#;
+    let mut engine = open(source).unwrap();
+    let mut scene = Snapshot::default();
+    show(&mut engine, &mut scene);
+    let field = scene.item(scene.tables().roots[0]).unwrap().children[0];
+    let target = target(&scene, field);
+    for (request, expected) in [(1, Verdict::Accepted), (2, Verdict::Dropped)] {
+        let event = Event::Native {
+            target,
+            kind: exact_scene::NativeEvent::SelectionChange,
+            request,
+            value: "0 0 none change\n".into(),
+        };
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), expected);
+        if expected == Verdict::Accepted {
+            show(&mut engine, &mut scene);
+            assert!(scene.header.revision > target.revision);
+        }
+    }
+}
+
+#[test]
 fn malformed_or_stale_selection_produces_no_revision() {
     let (mut engine, scene, field) = shown_editor();
     let node = scene.item(scene.tables().roots[0]).unwrap().children[1];
