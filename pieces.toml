@@ -1818,6 +1818,7 @@ grow = [
   [32, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
   [20, "An app with a `timeout` on a source links the code that keeps it, and other apps keep their archive."],
   [14, "A source's `timeout` above 30 seconds replaces the carrier's wait for data."],
+  [25, "A recycled image view keeps its drawn symbol when the entering item shows the same one, because UIKit draws a symbol again whenever its image or size changes."],
 ]
 
 [[piece]]
