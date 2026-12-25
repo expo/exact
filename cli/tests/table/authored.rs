@@ -196,6 +196,15 @@ test "copy the card":
 }
 
 #[test]
+fn a_hint_of_whole_characters_passes_its_driven_test() {
+    let hint = include_bytes!("../../../apps/web-fixture/expr/graphemes.contract");
+    let app = br#"{"app":{"id":"org.example.hint","name":"Hint"}}"#;
+    let files: Files = &[("app.contract", hint), ("app.json", app)];
+    let (out, _) = run("exact test app.contract", files);
+    assert_eq!(out.exit_code, 0, "{out:?}");
+}
+
+#[test]
 fn check_pairs_unsupported_bindings_with_their_own_repairs() {
     let button = br#"component App:
   view:
