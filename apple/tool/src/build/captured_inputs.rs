@@ -360,6 +360,10 @@ pub(super) fn emit_field_entries(
     let root = crate::root();
     sources.push(root.join("apple/swift/Field.swift"));
     sources.swift(fields.submit, "swift/FieldSubmit");
+    if fields.canvas && fields.commands {
+        sources.swift(true, "swift/FieldFocus");
+        super::sharing::emit_drain(None, false, sources, header, swift);
+    }
     let prefix = if let Some(origin) = fields.origin {
         origin
     } else if fields.canvas {

@@ -1,0 +1,33 @@
+component App:
+  state log = ""
+  state boxed = ""
+  state opens = false
+  state draft = ""
+  action hear(key: string, e: KeyboardEvent):
+    log = `${log}${key}${e.repeat ? "*" : ""}|`
+  action hearBox(key: string):
+    boxed = `${boxed}${key}|`
+  action edit(value: string):
+    draft = value
+  action toggle:
+    opens = !opens
+  action clear:
+    log = ""
+    boxed = ""
+  action enter:
+    focus("terminal")
+  action leave:
+    blur()
+  view:
+    column gap=8 padding=12:
+      canvas id="terminal" testId="terminal" surface=rectangle(40, "#202020") tabindex=0 keydown=hear inputmode=(opens ? "text" : "none") aria-label="Terminal" height=60
+      view testId="box" tabindex=0 keydown=hearBox aria-label="Box" role="group" height=44 background-color="-exact-fill"
+      input value=draft input=edit aria-label="Field" height=40
+      row gap=12:
+        button "Keyboard" press=toggle
+        button "Clear" press=clear
+        button "Enter" press=enter
+        button "Leave" press=leave
+      text `Log ${log}`
+      text `Box ${boxed}`
+      text `Draft ${draft}`

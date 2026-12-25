@@ -53,6 +53,7 @@ pub fn check_session(entry: &Path, session: &mut contract::CompileSession) -> Ve
                     || w.id == crate::diagnostic::SHARE_TARGET.name
                     || w.id == crate::diagnostic::MOTION_IGNORED.name
                     || w.id == crate::diagnostic::REPEATED_SHEET.name
+                    || w.id == crate::diagnostic::CANVAS_KEYBOARD.name
             })
             .collect(),
     };

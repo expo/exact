@@ -986,6 +986,38 @@ component App
     }
 }
 
+#[cfg(exact_native)]
+#[test]
+fn a_canvas_asks_for_a_text_keyboard_or_none() {
+    let missing = |mode| {
+        let plan = contract::compile(&format!(
+            r#"component App
+  state on = false
+  action hear(key: string)
+    on = !on
+  view
+    column
+      canvas tabindex=0 inputmode={mode} keydown=hear
+"#
+        ))
+        .unwrap();
+        DYNAMIC
+            .admit_on(AdmissionHost::UIKit, &plan, |_, _| {})
+            .unwrap()
+            .missing
+    };
+    for mode in [r#""text""#, r#"(on ? "text" : "none")"#] {
+        assert!(missing(mode).is_empty(), "{mode}");
+    }
+    for mode in [r#""email""#, r#"(on ? "numeric" : "none")"#] {
+        assert_eq!(
+            missing(mode).get("value.prop.inputMode"),
+            Some(&1),
+            "{mode}"
+        );
+    }
+}
+
 /// A size can matter to the host when no layout box moves. The node it is mounted at decides
 /// that. Each bind gets a plan whose nodes name no binding, so a search of them for a
 /// rectangle panics. The plan is searched for datasets once in a mount and never in admission.

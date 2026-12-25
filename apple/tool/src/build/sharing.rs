@@ -88,6 +88,8 @@ pub(super) fn select(
         share_html: captured || exact_core_plan::share_html_required(plan),
         open_url,
         seek: exact_core_plan::any_command(plan, |name, _| name == "fastSeek"),
+        key_surface: exact_core_link::plan_uses_field_commands(plan)
+            && (crate::selection::key_box(plan) || crate::selection::key_canvas(plan)),
         ..Default::default()
     })
 }
@@ -161,6 +163,8 @@ pub(super) struct Commands {
     pub scheme: bool,
     pub open_url: bool,
     pub seek: bool,
+    /// A focus command can name a canvas or box that hears keys.
+    pub key_surface: bool,
 }
 
 impl Commands {
@@ -191,7 +195,8 @@ pub(super) fn emit(
             || commands.reveal
             || commands.scheme
             || commands.open_url
-            || commands.seek)
+            || commands.seek
+            || commands.key_surface)
     {
         emit_drain(inputs, commands.companion, sources, header, swift);
     }
