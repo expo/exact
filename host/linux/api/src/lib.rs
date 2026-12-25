@@ -554,6 +554,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if context_menus(p) && (collection || !presenter.context_menus()) {
         return Err("This Linux window has no context menus. Remove contextmenu and contextPopover and put the actions on buttons.".into());
     }
+    if status_item(p) && (collection || !presenter.status_items()) {
+        return Err(presenter::STATUS_REFUSAL.into());
+    }
     if collection_commands || other_commands || app.workspace.is_some() {
         match presenter.base() {
             Provider::Commands => {}
@@ -748,12 +751,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         .map(|id| p.str(exact_plan::StrId(id)));
                 }
                 Some(PropId::MenuKeys | PropId::MenuRemove | PropId::MenuPlacement) => {
-                    let id = exact_core_plan::direct(p.code(prop.expr), exact_plan::Opcode::Str)
+                    exact_core_plan::direct(p.code(prop.expr), exact_plan::Opcode::Str)
                         .ok_or("Linux menu policy must be literal")?;
-                    let status = p.str(exact_plan::StrId(id)).trim() == "status";
-                    if status && !presenter.status_items() {
-                        return Err(presenter::STATUS_REFUSAL.into());
-                    }
                 }
                 Some(PropId::ReorderFor | PropId::HeightDragFor) => {
                     if !MOTION || kind != NodeType::View {

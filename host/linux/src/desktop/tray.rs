@@ -427,6 +427,19 @@ impl Drop for Placed {
     }
 }
 
+/// Show or hide the app's window. Only the window that the launch opened has a tray.
+pub(super) fn ask(tray: Option<&Tray>, show: bool) {
+    if show {
+        if let Some(tray) = tray {
+            tray.shared.show();
+        }
+    } else if !tray.is_some_and(|tray| tray.shared.put_away()) {
+        eprintln!(
+            "hideWindow() did nothing, because no icon in a panel can bring this window back."
+        );
+    }
+}
+
 pub(super) struct Tray {
     shared: Rc<Shared>,
     items: Rc<RefCell<Vec<Placed>>>,
@@ -470,14 +483,6 @@ impl Tray {
             shared,
             items: Rc::default(),
             failed: false,
-        }
-    }
-
-    pub fn ask(&self, show: bool) {
-        if show {
-            self.shared.show();
-        } else if !self.shared.put_away() {
-            eprintln!("hideWindow() did nothing. No panel on this desktop shows status items, so the window could not come back.");
         }
     }
 

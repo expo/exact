@@ -1346,9 +1346,7 @@ async fn session(
             _,
         )) = &event
         {
-            if let Some(tray) = &state.tray {
-                tray.ask(*show);
-            }
+            tray::ask(state.tray.as_ref(), *show);
             continue;
         }
         // The worker needs its viewport before it can accept preference changes.
