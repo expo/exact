@@ -1805,6 +1805,7 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | --- | --- | --- |
 | `scrollIntoView(id[, block=, inline=, behavior=])` | Scrolls an element into view. `block` and `inline` are `"start"`, `"center"`, `"end"` or `"nearest"`. `behavior` is `"auto"`, `"instant"` or `"smooth"`. | All five, Windows |
 | `scrollIntoView(list, key[, block=, inline=, behavior=, row=, offset=])` | Scrolls a virtualized list to the row with this key. `list` is the list's `id`, written out or computed. | All five. The web refuses `row=`. |
+| `scrollIntoView(…, then=finished(ticket))` | Scrolls as above, then runs `action finished(ticket: number, outcome: string)` once. See [how a reveal ended](interactions.md#how-a-reveal-ended). | iOS, macOS |
 | `scrollBy(id, x, y)` | Scrolls by a distance in pixels. | Web, iOS, macOS |
 | `scrollBy(x, y)` | Scrolls the page by a distance in pixels. | Web |
 
@@ -1833,9 +1834,9 @@ and returns immediately.
 | --- | --- | --- |
 | `openURL(url)` | Opens an address in the browser or another app. | Web, iOS, macOS, Android, Windows |
 | `openURL(url, id)` | The same, with an ID for the reply. | None yet |
-| `share(title=, text=, html=, url=, files=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. | Web, iOS, macOS, Android. The web and Android share `text` without `html` and refuse `files`; iOS and macOS accept only `"#id"` element pictures in `files`. |
+| `share(title=, text=, html=, url=, files=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. | Web, iOS, macOS, Android. The web and Android share `text` without `html`. In `files`, iOS and macOS accept only `"#id"` element pictures, the web accepts [files that the app holds](../../@main/web/DATA.md#share-a-file), and Android accepts nothing. |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs the `fs.write doc:/` grant. | macOS, Windows |
-| `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app with `app.ts` sources or [a module that picks files](../../@main/web/DATA.md) |
+| `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app with `app.ts` sources or [a module that picks or shares files](../../@main/web/DATA.md) |
 | `showPicker(id)` | Opens a file input's picker. | Web, in an app with a module that picks files |
 | `showOpenFilePicker(id[, multiple])`, `showDirectoryPicker(id)`, `showSaveFilePicker(id, name)` | Asks for a file, a folder or a place to save. | None yet |
 | `requestPermission(id, path, mode)` | Asks to read (`"read"`) or change (`"readwrite"`) a picked file. | None yet |

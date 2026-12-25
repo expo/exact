@@ -197,7 +197,7 @@ enum BuildAction<'a> {
     },
     /// Report the Swift that a build would compile, and stop there.
     #[cfg(test)]
-    ListSwift(core_product::Own, &'a mut prebuilt_reader_tests::Linked),
+    ListSwift(&'a BuildAction<'a>, &'a mut prebuilt_reader_tests::Linked),
     LinkImageFieldProbe,
     LinkScrollOnlyAutomationSeed,
     RecordSwift {
@@ -517,6 +517,7 @@ fn build_at(
             .map_err(|(_, message)| Failure::check(message))?;
         own.config.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         own.config.share_html = commands.share_html;
+        own.config.reveal_results = commands.reveal_results;
         hooks.field = commands.field;
         keyboard_host = hooks.field || fold_env || hooks.native_views;
         own.config.field_length = origin.is_none() && enabled(selection::field_length);
@@ -541,6 +542,7 @@ fn build_at(
         let selection_actions = hooks.field && enabled(selection::selection_actions);
         sources.swift(selection_actions, "scene/ActionButtons");
         sources.swift(selection_actions, "selection/SelectionActions");
+        hooks.smart_typing = hooks.field && enabled(selection::smart_typing);
         own.config.composition = hooks.field
             && captured_inputs::add_composition_sources(&mut sources, &plan, reloadable);
         flags.field_policy = own.config.field_length || enabled(selection::field_policy);
@@ -600,6 +602,7 @@ fn build_at(
                 || own.config.playback.audio_reports
                 || own.config.playback.video_reports
                 || own.config.playback.picture
+                || own.config.reveal_results
                 || input_controls,
         );
         let markdown = swift_hooks::markdown_source(&plan, textarea, reloadable);
@@ -694,7 +697,7 @@ fn build_at(
                 clock,
                 scroll || reports,
                 companion,
-                hooks.needs_shown_input(dialogs.is_some()),
+                hooks.needs_shown_input(dialogs.is_some() || own.config.reveal_results),
             )
         };
         // Swift must pass a registry to every general archive, including a literal
