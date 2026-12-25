@@ -54,7 +54,7 @@ MainActor.assumeIsolated {
     let active = row.layer!.animation(forKey: "exact.layout.position.x") != nil
     precondition(
       active == (visible && !reduced), "unexpected layout animation from \(start) to \(end)")
-    precondition(row.frame.minX == 40 && row.frame.minY == end)
+    precondition(row.frameRotation != 0 || row.frame.minX == 40 && row.frame.minY == end)
   }
   scroll.contentView.scroll(to: CGPoint(x: 0, y: 400))
   move(from: 20, to: 420, visible: true)
@@ -65,6 +65,36 @@ MainActor.assumeIsolated {
     !row.visibleRect.isEmpty && row.layer!.animation(forKey: "exact.layout.position.y") == nil)
   scroll.contentView.scroll(to: CGPoint(x: 0, y: 400))
   move(from: 380, to: 540, visible: true)
+  // Neither end shows, but the way between them does.
+  move(from: 20, to: 900, visible: true)
+  // Turned by a quarter, the row covers 330 to 410.
+  snapshot.transform.angle = 90
+  move(from: 345, to: 350, visible: true)
+  snapshot.transform.angle = 0
+
+  // A row slides out from 420 to 800. Its next place decides nothing while it still shows.
+  if !reduced {
+    let window = NSWindow(
+      contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.contentView = host
+    window.orderFrontRegardless()
+    host.layer!.speed = 0
+    for (elapsed, shows) in [(0.3, true), (0.9, false)] {
+      row.layer!.removeAllAnimations()
+      move(from: 420, to: 800, visible: true)
+      CATransaction.flush()
+      host.layer!.timeOffset += elapsed
+      CATransaction.flush()
+      let changes = MacTransitions(host, snapshot, revision)
+      _ = placeMacView(row, NSMakeRect(40, 820, 80, 40), 1, snapshot)
+      changes.apply(host, snapshot)
+      let slides = row.layer!.animation(forKey: "exact.layout.position.y") != nil
+      precondition(slides == shows, "a slide after \(elapsed) seconds")
+    }
+    row.layer!.removeAllAnimations()
+    host.layer!.speed = 1
+    host.layer!.timeOffset = 0
+  }
 
   // An outer scroller exposes only the first half of the inner viewport.
   let outer = NSScrollView(frame: NSMakeRect(0, 0, 160, 80))
