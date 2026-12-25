@@ -732,11 +732,10 @@ pub(crate) fn script(
     } else if viewport_lists {
         crate::viewport_list::journal(plan, &mut runtime)?;
     }
-    let after_scroll = if delivery && platform && kinds.contains(&E::Scroll) {
-        sources::order_scroll(plan, &mut runtime)?
-    } else {
-        ""
-    };
+    let after_scroll = delivery
+        && platform
+        && kinds.contains(&E::Scroll)
+        && sources::order_scroll(plan, &mut runtime)?;
     if cooperative {
         runtime.after(
             "function platformSample(first=false){platformFrame=null;",
