@@ -1,4 +1,6 @@
 import {expect} from 'bun:test';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {doubled, heading, publishedPages, requested, rows, sections, tabbed} from './support/published-pages.mjs';
 
 const {published, holdScripts} = publishedPages();
@@ -849,6 +851,68 @@ published('a page opens with what its view reads of the address', 'opened-addres
 });
 
 // A release gives each of these routes a file of its own, so a reloaded page has one of them.
+published('a tab under a page has pages of its own', 'nested-tabs', `routes nav:
+  section "/section" render=build Section:
+    tab home "/" render=build Home:
+      tab account "/account" render=build Account:
+        detail "/detail" render=build Detail
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    column:
+      text \`\${top(nav).name}, \${depth(nav)} in \${nav.tab}, \${nav.tabs.length} tabs\` testId="nav"
+      button "Home tab" press=pick("home")
+      button "Account tab" press=pick("account")
+      outlet
+component Section:
+  view:
+    text "Section"
+component Home:
+  view:
+    text "Home"
+component Account:
+  view:
+    text "Account"
+component Detail:
+  view:
+    text "Detail"
+`, '/', async page => {
+  const shows = async (path, what) => {
+    await page.waitForURL('**' + path);
+    await page.getByText(what, {exact: true}).waitFor();
+  };
+  for (const [path, what] of [
+    ['/section', 'section, 2 in home, 2 tabs'],
+    ['/account', 'account, 1 in account, 2 tabs'],
+    ['/detail', 'detail, 2 in account, 2 tabs'],
+  ]) {
+    await page.goto(new URL(path, page.url()).href);
+    await shows(path, what);
+  }
+  // The pages of the outlet lie over the buttons.
+  const press = name => page.getByRole('button', {name}).evaluate(button => button.click());
+  await press('Home tab');
+  await shows('/', 'home, 1 in home, 2 tabs');
+  await press('Account tab');
+  await shows('/detail', 'detail, 2 in account, 2 tabs');
+});
+
+const storefront = readFileSync(join(import.meta.dir, 'fixtures/storefront/app.contract'), 'utf8');
+const column = '    column navigationKey="main" navigate=goTo:\n';
+if (storefront.split(column).length !== 2) throw new Error('the storefront has another root');
+published('a link in an app that loads the router later keeps the pages below', 'later-router',
+  storefront.replace(column, column + '      text `${depth(nav)} in ${nav.tab}, ${nav.tabs.length} tabs`\n'),
+  '/order', async page => {
+    await page.getByText('2 in home, 1 tabs', {exact: true}).waitFor();
+    await page.getByRole('link', {name: 'Catering', exact: true}).first().click();
+    await page.waitForURL('**/catering');
+    await page.getByText('3 in home, 1 tabs', {exact: true}).waitFor();
+    await page.goBack();
+    await page.waitForURL('**/order');
+    await page.getByText('2 in home, 1 tabs', {exact: true}).waitFor();
+  });
+
 published('Back after a reload loads the route of the visit it goes to', 'split-back', `
 routes nav:
   tab home "/" render=build:
