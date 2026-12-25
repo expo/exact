@@ -61,3 +61,6 @@ func fadeOwner(_ layers: [CALayer]) -> CALayer? {
 }
 
 private func castsDropShadow<T>(_: T, _: UInt32) -> Bool { false }
+private func drawnAlpha<T>(_: T, _ effect: ExactSceneEffect?) -> CGFloat {
+  CGFloat(effect?.opacity ?? 1)
+}
