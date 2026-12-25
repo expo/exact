@@ -1043,3 +1043,38 @@ published('a password field shows its text and keeps its value and selection',
     }
     expect(await field.evaluate((node, first) => node === first, original)).toBe(true);
   });
+
+for (const [name, attrs] of [['block', ''], ['column', ' display="flex" flex-direction="column"']])
+  published(`a list without a style draws its rows as written, ${name}`,
+    `plain-list-${name}`, `component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      list height=200${attrs} testId="list":
+        for i in range(200) key=i:
+          column flex-shrink=0 testId="row":
+            text \`Row \${i}\` height=20
+            if open:
+              text "More" height=20 testId="more"
+`, '/',
+    async page => {
+      const list = page.getByTestId('list');
+      const shown = id => list.evaluate((port, id) => {
+        const {top, bottom} = port.getBoundingClientRect();
+        return [...port.querySelectorAll(`[data-testid=${id}]`)].filter(node => {
+          const box = node.getBoundingClientRect();
+          return box.bottom > top && box.top < bottom;
+        }).length;
+      }, id);
+      expect(await list.getAttribute('role')).toBe('list');
+      expect([await shown('row'), await shown('more')]).toEqual([10, 0]);
+      expect(await page.getByTestId('row').first().evaluate(node => getComputedStyle(node).paddingLeft)).toBe('0px');
+      await page.getByRole('button', {name: 'Toggle'}).click();
+      expect([await shown('row'), await shown('more')]).toEqual([5, 5]);
+      await list.evaluate(port => { port.scrollTop = 4000; });
+      expect([await shown('row'), await shown('more')]).toEqual([5, 5]);
+      expect(await page.getByTestId('row').count()).toBe(200);
+    });
