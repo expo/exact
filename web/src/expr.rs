@@ -1039,8 +1039,7 @@ fn lower_checked(
                             id,
                             traps,
                             ordered,
-                            scope.page,
-                            counted,
+                            counted.then_some(scope.page),
                             known.as_ref(),
                         )?
                     };

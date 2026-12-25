@@ -577,19 +577,19 @@ pub(crate) fn check_format<'a>(f: Stdlib, text: impl Fn(usize) -> Option<&'a str
 }
 
 /// A standard call, folded where its arguments are constant, else printed by its disposition.
+/// With a `budget`, a call on a list counts its steps; the flag is that of [`list_budget`].
 pub(super) fn call(
     plan: &Plan,
     stack: &mut Vec<Entry>,
     id: u32,
     traps: &mut bool,
     ordered: bool,
-    page: bool,
-    counted: bool,
+    budget: Option<bool>,
     analysed: Option<&Entry>,
 ) -> Checked<Entry> {
     let f = Stdlib::from_wire(id as u8).ok_or("resource standard function")?;
     let args = stack.split_off(stack.len().checked_sub(f.arity()).ok_or("call arguments")?);
-    if counted && stdlib_list_stepped(f) {
+    if let Some(page) = budget.filter(|_| stdlib_list_stepped(f)) {
         *traps = true;
         return counted_list_call(plan, f, &args, page);
     }
