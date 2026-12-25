@@ -420,7 +420,7 @@ pub fn plan_uses_border_patterns(p: &Plan) -> bool {
     p.bindings.iter().any(border_pattern(p))
 }
 
-pub(super) fn border_pattern(p: &Plan) -> impl FnMut(BindingsRow) -> bool + '_ {
+fn border_pattern(p: &Plan) -> impl FnMut(BindingsRow) -> bool + '_ {
     use crate::{Declaration::*, StyleValue::Keyword};
     use exact_scene::KernelBorderStyle as Style;
 
