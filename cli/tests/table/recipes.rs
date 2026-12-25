@@ -177,14 +177,16 @@ fn recipe_app(blocks: &[Block], block: &Block, source: &str) -> Scratch {
     dir
 }
 
+/// The first `tag` block after the start of `text`.
+fn block(text: &'static str, tag: &str) -> &'static [u8] {
+    let (_, code) = text.split_once(&format!("```{tag}\n")).expect(tag);
+    code.split_once("\n```").unwrap().0.as_bytes()
+}
+
 #[test]
 fn translated_text_guide_distinguishes_launch_from_switching() {
     let guide = include_str!("../../../docs/site/pages/contract.md");
     let (_, section) = guide.split_once("### Translated text\n").unwrap();
-    let block = |text: &'static str, tag: &str| {
-        let (_, code) = text.split_once(&format!("```{tag}\n")).expect(tag);
-        code.split_once("\n```").unwrap().0.as_bytes()
-    };
     let app = Scratch::new(&[
         ("app.json", block(guide, "json app.json")),
         ("app.contract", block(section, "contract")),
@@ -218,4 +220,18 @@ fn translated_text_guide_distinguishes_launch_from_switching() {
             out.findings
         );
     }
+}
+
+#[test]
+fn mac_workspace_guide_names_elements_of_its_view() {
+    let guide = include_str!("../../../docs/site/pages/platforms/macos.md");
+    let (_, section) = guide
+        .split_once("## Lay out a window with panes and a table\n")
+        .expect("workspace section");
+    let app = Scratch::new(&[
+        ("app.json", block(section, "json app.json")),
+        ("app.contract", block(section, "contract")),
+    ]);
+    let out = exact_cli::run(&["check".into(), "macos".into()], &app.0);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
 }
