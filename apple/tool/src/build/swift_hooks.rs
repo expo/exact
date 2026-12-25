@@ -1001,6 +1001,7 @@ struct HistoryPop {
             out.push_str(&super::swift_link::switch_hooks(self.colour_scopes));
         }
         out.when(self.vectors, "@MainActor @inline(__always) func isVectorViewHook(_ view: SessionView, _ child: UIView) -> Bool { child is SceneVectorView }\n");
+        out.when(self.tier2_text, "@MainActor @inline(__always) func isGlyphTextHook(_ view: SessionView, _ child: UIView) -> Bool { child is GlyphTextView }\n");
         self.emit_media_hooks(out);
         swift_sources! { out;
             self.header_default => [include_str!("../../../confirmation/BarConfirmation.swift")]
