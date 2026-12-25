@@ -2804,6 +2804,7 @@ grow = [
   [126, "A page that opens in an outlet stands where the page below it stood, and that page keeps its size and scroll positions for the way back."],
   [37, "Move blocks out of two core plan files at the line limit."],
   [7, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
+  [14, "A field's caret still reaches the app when a newer scene shows the same text."],
 ]
 
 [[piece]]
