@@ -1,6 +1,16 @@
 extension MacWakeHost {
   var activeTimer: DispatchSourceTimer? { timer }
-  func tolerance(_ requested: Double) -> DispatchTimeInterval { timerTolerance(requested) }
+}
+
+// A timer does not report its leeway, so this shadows the method of Dispatch that sets it.
+nonisolated(unsafe) var leeways: [DispatchTimeInterval] = []
+extension DispatchSourceTimer {
+  func schedule(
+    deadline: DispatchTime, repeating interval: DispatchTimeInterval, leeway: DispatchTimeInterval
+  ) {
+    leeways.append(leeway)
+    schedule(deadline: deadline, repeating: Double.infinity, leeway: leeway)
+  }
 }
 
 // Hold callbacks across invalidation so a stale delivery is deterministic.
@@ -181,16 +191,18 @@ MainActor.assumeIsolated {
     timerHost.next = macHostNowMs() + 60_000
     timerHost.leeway = 6_000
     window.show(true)
+    leeways = []
     timerHost.take()
     let clock = timerHost.clock
     let source = clock.activeTimer!
-    precondition(clock.tolerance(100) == .microseconds(100_000))
-    precondition(clock.tolerance(6_000) == .microseconds(500_000), "visible minute timer")
+    precondition(leeways == [.milliseconds(500)], "visible minute timer")
     window.show(false)
-    precondition(clock.tolerance(6_000) == .microseconds(6_000_000))
-    precondition(clock.tolerance(30_000) == .microseconds(30_000_000))
     window.show(true)
-    precondition(clock.tolerance(30_000) == .microseconds(500_000))
+    precondition(leeways.dropFirst() == [.seconds(6), .milliseconds(500)])
+    timerHost.leeway = 100
+    window.show(false)
+    window.show(true)
+    precondition(leeways.dropFirst(3) == [.milliseconds(100), .milliseconds(100)])
     precondition(clock.activeTimer === source && timerHost.arms == 1 && timerHost.wakes == 0)
     timerHost.next = nil
     timerHost.take()
