@@ -558,10 +558,11 @@ pub(crate) const OWN_HASH: &str = "(typeof routeHashFull==='function'?routeHashF
 /// Ask the guards before a document adopts its published view. The view of a refused page leaves, and
 /// the first turn draws the page that the guard names from nothing (`r._refused`), as a visit would.
 /// So does the view of a page whose own guard waits for an answer (`waits`), until it is allowed.
-/// The fragment of the refused address goes into `next` and not after the new address. An embedded
-/// app with a history of its own (`foreign`) leaves the address of the document alone. The document
-/// is visible from here on (`GUARDED_HEAD`).
-pub(crate) fn guard_opening(foreign: bool, waits: bool) -> String {
+/// The fragment of the refused address goes into `next` and not after the new address. While the
+/// guard waits, `routePart` holds it, so that it never becomes a part of the visit. An embedded app
+/// with a history of its own (`foreign`) leaves the address of the document alone. The document is
+/// visible from here on (`GUARDED_HEAD`).
+pub(crate) fn guard_opening(foreign: bool, waits: bool, part: bool) -> String {
     let (hash, leave, show) = if foreign {
         (OWN_HASH, "", "")
     } else {
@@ -575,7 +576,8 @@ pub(crate) fn guard_opening(foreign: bool, waits: bool) -> String {
         waits,
         "||routeHolding&&routeGuards.get(top[1])?.some(g=>g[3].length)",
     );
-    format!("{{const top=routeTop(),part=top[5],hash={hash}.slice(1);if(!part)top[5]=hash;routeGuardEnforce();top[5]=part;const left=routeTop()!==top;{leave}if(r._refused=left{held})for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();{show}}}")
+    let keep = pick(part, "if(routeHolding&&!part)routePart=[top,hash];");
+    format!("{{const top=routeTop(),part=top[5],hash={hash}.slice(1);if(!part)top[5]=hash;routeGuardEnforce();top[5]=part;{keep}const left=routeTop()!==top;{leave}if(r._refused=left{held})for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();{show}}}")
 }
 
 /// Keeps a guarded page out of sight until its guard is asked. It keeps its layout, for the scroll

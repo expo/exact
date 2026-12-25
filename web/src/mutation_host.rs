@@ -878,6 +878,7 @@ return routeSettled.has(i);}}));routeAsk=null;"
 pub(super) fn guarded_turn(plan: &Plan, forgets: bool) -> Checked<[(&'static str, String); 6]> {
     let guards = !plan.route_guards.is_empty();
     let settled = crate::resource::sources::guards_wait(plan);
+    let part = crate::routes::codec::keeps_part(plan);
     let fence = guards && crate::routes::operations(plan).reset;
     let calls = crate::routes::fence_calls(plan);
     let refused = fence && crate::routes::refusable_tabs(plan);
@@ -934,7 +935,8 @@ pub(super) fn guarded_turn(plan: &Plan, forgets: bool) -> Checked<[(&'static str
                 settled,
                 "holding:routeHolding,settled:routeSettled,ask:routeAsk,",
             )
-            .to_owned(),
+            .to_owned()
+                + pick(part, "part:routePart,"),
         ),
         (
             "/*hold.restore*/",
@@ -942,7 +944,8 @@ pub(super) fn guarded_turn(plan: &Plan, forgets: bool) -> Checked<[(&'static str
                 settled,
                 "routeHolding=saved.holding;routeSettled=saved.settled;routeAsk=saved.ask;",
             )
-            .to_owned(),
+            .to_owned()
+                + pick(part, "routePart=saved.part;"),
         ),
     ])
 }
