@@ -752,7 +752,7 @@ pub fn check_declarations(
         .collect();
     routes::declare(file, &mut shapes)?;
     selection::declare(file, &mut shapes);
-    geometry::declare(&mut shapes);
+    geometry::declare(file, &mut shapes);
     decorations::declare(&mut shapes);
     failure::declare(&mut shapes);
     for s in &file.shapes {

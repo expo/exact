@@ -180,6 +180,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                             record("command.saveFile.text", count)
                         }
                     }
+                    ("scrollBy", 2) => record("command.scrollBy.page", count),
                     ("openURL", 2) if one_way_url => record("command.openURL.reply", count),
                     ("setSelectionRange", 4) if commands && uikit => {
                         record("command.setSelectionRange.direction", count)
