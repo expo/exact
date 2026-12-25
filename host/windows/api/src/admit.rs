@@ -91,6 +91,7 @@ const ANY: &[StyleId] = {
         JustifyContent,
         AlignItems,
         AlignSelf,
+        Order,
         RowGap,
         ColumnGap,
         GridTemplateColumns,
