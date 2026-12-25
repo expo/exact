@@ -30,7 +30,8 @@ and after its release. A hardware frame checks the edge behind tinted
 glass, its rounded clip and the foreground colour. Another checks that an
 italic letter keeps the ink past its box, unless the label hides its overflow
 or its line is wider than the box. Thumbnails of a PNG, a JPEG and a WebP
-file keep a line one pixel wide. Two more panels check the solid fill with 80% opacity on the panel or its parent.
+file keep a line one pixel wide. A blurred picture has the brightness of a Gaussian
+at an edge and one deviation to each side, at every fit. Two more panels check the solid fill with 80% opacity on the panel or its parent.
 Run with blur enabled and disabled on API 37.2 or later to check both
 paints. Older systems check the opaque fallback. The menu of a select is opened
 on the page and in a dialog, left with Back and chosen from. The probe needs no
@@ -67,7 +68,7 @@ for file in "$host"/*.kt; do
         */FieldSchemeStub.kt|*/CaretStub.kt|*/ExactDynamicPaletteStub.kt) continue ;;
         */ExactDialogHostStub.kt|*/ScrollSnapStub.kt|*/WheelScrollStub.kt|*/ExactNativeViewHostStub.kt) continue ;;
         */GrowingFieldStub.kt|*/LayoutMotionStub.kt|*/PressDetailStub.kt|*/PressFeedbackStub.kt|*/TapPositionsStub.kt) continue ;;
-        */MaterialBackdropStub.kt|*/ExactPredictiveBackStub.kt|*/ExactTransformsStub.kt|*/BorderPatternStub.kt|*/BoxShadowStub.kt|*/StatusBarStub.kt|*/SelectMenuStub.kt|*/Tier2Shaper.kt|*/InlineControlsStub.kt|*/ParagraphStub.kt|*/VirtualHitTestStub.kt|*/ListRevealsStub.kt|*/RoundedClipsStub.kt|*/SceneOverflowStub.kt) continue ;;
+        */MaterialBackdropStub.kt|*/ExactPredictiveBackStub.kt|*/ExactTransformsStub.kt|*/BorderPatternStub.kt|*/BoxShadowStub.kt|*/ImageBlurStub.kt|*/StatusBarStub.kt|*/SelectMenuStub.kt|*/Tier2Shaper.kt|*/InlineControlsStub.kt|*/ParagraphStub.kt|*/VirtualHitTestStub.kt|*/ListRevealsStub.kt|*/RoundedClipsStub.kt|*/SceneOverflowStub.kt) continue ;;
         */LinkRoleStub.kt) file="$host/links/LinkRole.kt" ;;
     esac
     set -- "$@" "$file"
@@ -75,7 +76,7 @@ done
 kotlinc -jvm-target 17 -no-stdlib -no-reflect -classpath "$sdk:$std" -d "$out/test.jar" "$@" \
     "$host/scroll/WheelScroll.kt" "$host/scroll/ScrollSnap.kt" "$host"/nativeviews/*.kt \
     "$host/press/PressDetail.kt" "$host/press/PressFeedback.kt" "$host/gestures/TapPositions.kt" "$host"/predictiveback/*.kt \
-    "$host/transforms/ExactTransforms.kt" "$host/window/StatusBar.kt" "$host/paint/BorderPattern.kt" "$host/paint/BoxShadow.kt" \
+    "$host/transforms/ExactTransforms.kt" "$host/window/StatusBar.kt" "$host/paint/BorderPattern.kt" "$host/paint/BoxShadow.kt" "$host/paint/ImageBlur.kt" \
     "$host/fields/FieldScheme.kt" "$host/fields/Caret.kt" "$host/colours/ExactDynamicPalette.kt" \
     "$host/fields/GrowingField.kt" "$host/layout/LayoutMotion.kt" \
     "$host/paragraph/Paragraph.kt" "$host/paragraph/InlineControls.kt" "$host/geometry/VirtualHitTest.kt" \

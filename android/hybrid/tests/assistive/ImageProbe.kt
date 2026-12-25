@@ -30,16 +30,22 @@ internal fun checkThinLines() {
 
 /** A blur turns the edge between black and white into the slope of the normal distribution, at every fit. */
 internal fun checkImageBlur() {
+    // Green has an edge halfway across, and red one halfway down.
     val picture = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)
-    for (i in 0 until 400 * 400) picture.setPixel(i % 400, i / 400, if (i % 400 < 200) Color.BLACK else Color.WHITE)
+    fun share(at: Int) = if (at < 200) 0 else 255
+    for (i in 0 until 400 * 400) picture.setPixel(i % 400, i / 400, Color.rgb(share(i / 400), share(i % 400), 0))
     for (fit in FIT_FILL..FIT_SCALE_DOWN) for (deviation in listOf(3, 24)) {
         val drawn = if (fit == FIT_NONE) 400 else 200
         val soft = picture.copy(Bitmap.Config.ARGB_8888, false).blurred(200, 200, fit or (deviation * 16 shl 3))
+        check(soft.width == 400 || fit == FIT_FILL || fit == FIT_COVER) { "Fit $fit draws a picture of ${soft.width} pixels" }
         val shown = Bitmap.createScaledBitmap(soft, drawn, drawn, true)
         for ((deviations, share) in listOf(-1 to 0.16f, 0 to 0.5f, 1 to 0.84f)) {
-            val x = drawn / 2 + deviations * deviation
-            val got = (Color.green(shown.getPixel(x - 1, 100)) + Color.green(shown.getPixel(x, 100))) / 510f
-            check(abs(got - share) < 0.03f) { "Fit $fit has $got of white at $deviations times $deviation pixels" }
+            val at = drawn / 2 + deviations * deviation
+            val across = (Color.green(shown.getPixel(at - 1, 100)) + Color.green(shown.getPixel(at, 100))) / 510f
+            val down = (Color.red(shown.getPixel(100, at - 1)) + Color.red(shown.getPixel(100, at))) / 510f
+            check(abs(across - share) < 0.03f && abs(down - share) < 0.03f) {
+                "Fit $fit has $across across and $down down at $deviations times $deviation pixels"
+            }
         }
         check(Color.alpha(shown.getPixel(0, 0)) == 255) { "The blur left the edge of the box translucent at fit $fit" }
     }
