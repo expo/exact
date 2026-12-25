@@ -207,7 +207,16 @@ impl Shapes {
         TypeError::new("type-unknown", message, span)
     }
 
-    pub(super) fn unknown_field(&self, shape: &str, field: &str, span: Span) -> TypeError {
+    pub(super) fn unknown_field(
+        &self,
+        shape: &str,
+        field: &str,
+        span: Span,
+        scope: &Scope,
+    ) -> TypeError {
+        if scope.probing {
+            return TypeError::new("type-unknown-field", String::new(), span);
+        }
         let fields = self.map.get(shape).map(Vec::as_slice).unwrap_or_default();
         let names = fields
             .iter()
@@ -517,7 +526,7 @@ fn collect_owner_scopes(
             Node::Let {
                 name, value, body, ..
             } => {
-                let ty = infer(value, scope, shapes).unwrap_or(Ty::Unknown);
+                let ty = scope.probe(value, shapes).unwrap_or(Ty::Unknown);
                 let mut inner = scope.clone();
                 inner.push(vec![(name.clone(), Ref::Local(0), ty)]);
                 complete &= collect_owner_scopes(body, &inner, shapes, scopes);

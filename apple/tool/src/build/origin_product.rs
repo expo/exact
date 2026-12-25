@@ -156,6 +156,7 @@ pub fn build_target_origin_archive_with_options(
     }
     flags.extend_from_slice(release_size_flags(&plan.target, plan.development));
     push_rustflags(&mut args, &flags);
+    push_own_std(&mut args, &plan.target, plan.development);
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), Path::new(dir_str), &mut args)?;
     select_code(&mut cargo, selected);
@@ -203,13 +204,19 @@ pub(super) fn product_archive(
             }),
             development,
         ),
-        None => archive(out, target, catalogue, piece, (probe, selected, hooks)),
+        None => archive(
+            out,
+            (target, development),
+            catalogue,
+            piece,
+            (probe, selected, hooks),
+        ),
     }
 }
 
 pub(super) fn archive(
     out: &Path,
-    target: &str,
+    target: (&str, bool),
     catalogue: &str,
     piece: &str,
     selection: (bool, OriginArchive, &swift_hooks::SwiftHooks),
@@ -220,7 +227,7 @@ pub(super) fn archive(
 
 pub(super) fn command(
     out: &Path,
-    target: &str,
+    (target, development): (&str, bool),
     (catalogue, piece): (&str, &str),
     (probe, selected, hooks): (bool, OriginArchive, &swift_hooks::SwiftHooks),
 ) -> Result<(std::process::Command, Vec<String>)> {
@@ -289,6 +296,7 @@ pub(super) fn command(
         (selected.list_selection, "exact_list_selection"),
     ]));
     push_rustflags(&mut args, &flags);
+    push_own_std(&mut args, target, development);
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), Path::new(directory), &mut args)?;
     select_code(&mut cargo, selected);
