@@ -866,9 +866,9 @@ fn build_wrapper_file(
     // A root inject reads its default in file scope, so the component's names cannot
     // capture a scenario argument.
     let host_name = host.name.clone();
-    let mut input = |name: &str, ty: Option<TypeExpr>, value: &Expr| {
+    let mut input = |name: String, ty: Option<TypeExpr>, value: &Expr| {
         host.injects.push(Param {
-            name: name.to_owned(),
+            name: name.clone(),
             ty,
             span: value.span(),
         });
@@ -876,8 +876,8 @@ fn build_wrapper_file(
             .names
             .vnext_mut()
             .prop_defaults
-            .insert((host_name.clone(), name.to_owned()), value.clone());
-        Expr::Ident(name.to_owned(), value.span())
+            .insert((host_name.clone(), name.clone()), value.clone());
+        Expr::Ident(name, value.span())
     };
 
     let mut prop_states = Vec::new();
@@ -915,10 +915,11 @@ fn build_wrapper_file(
             });
         } else {
             let expr = match sc.args.iter().find(|arg| arg.name == p.name) {
-                Some(arg) => {
-                    let name = format!("__assert_prop_{}", p.name);
-                    input(&name, p.ty.clone(), &arg.value)
-                }
+                Some(arg) => input(
+                    format!("__assert_prop_{}", p.name),
+                    p.ty.clone(),
+                    &arg.value,
+                ),
                 None => checked
                     .file
                     .filled_default(&target_ref.name, &p.name)
@@ -943,10 +944,8 @@ fn build_wrapper_file(
     for (step_idx, step) in sc.steps.iter().enumerate() {
         match step {
             AssertStep::Do { action, args, .. } => {
-                let found = target_ref.actions.iter().position(|a| a.name == *action);
-                if let Some(ai) = found {
-                    let act = &target_ref.actions[ai];
-                    let types = &target_ct.actions[ai];
+                let mut declared = target_ref.actions.iter().zip(&target_ct.actions);
+                if let Some((act, types)) = declared.find(|(a, _)| a.name == *action) {
                     // A state holds each argument, so it is evaluated once.
                     let args: Vec<_> = args
                         .iter()
@@ -956,7 +955,7 @@ fn build_wrapper_file(
                             let name = format!("__assert_arg_{step_idx}_{arg_idx}");
                             let ty = param.ty.clone();
                             let ty = ty.or_else(|| Some(ty_to_type_expr(inferred, arg.span())));
-                            let read = input(&format!("{name}_input"), ty, arg);
+                            let read = input(format!("{name}_input"), ty, arg);
                             host.states.push(Binding {
                                 name: name.clone(),
                                 expr: read,

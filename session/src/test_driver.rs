@@ -23,6 +23,7 @@ pub use crate::test_faults::{Failure, Hit};
 mod clock;
 mod drag;
 mod input;
+mod launch;
 mod request;
 pub(crate) mod secrets;
 mod unarranged;
@@ -442,73 +443,6 @@ impl Case {
     }
 }
 
-fn launch_time(launch: &[Step]) -> Result<Option<(WallTime, String)>, String> {
-    use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
-    let (mut epoch, mut zone) = (None, None);
-    for step in launch {
-        match step {
-            Step::Epoch { value, .. } => epoch = Some(value.as_str()),
-            Step::TimeZone { zone: name, .. } => zone = Some(name.as_str()),
-            _ => {}
-        }
-    }
-    if epoch.is_none() && zone.is_none() {
-        return Ok(None);
-    }
-    let value = epoch.unwrap_or("0");
-    let instant = match value {
-        "now" => Some(DateTime::<Utc>::from(std::time::SystemTime::now())),
-        _ if value.contains('T') => value.parse().ok(),
-        _ if value.contains('-') => value
-            .parse::<NaiveDate>()
-            .ok()
-            .map(|d| d.and_time(NaiveTime::MIN).and_utc()),
-        _ => value.parse().ok().and_then(DateTime::from_timestamp_millis),
-    }
-    .filter(|t| t.timestamp_millis() >= 0)
-    .ok_or_else(|| format!("invalid test epoch {value:?}"))?;
-    wall_time(instant.timestamp_millis() as f64, zone.unwrap_or("UTC")).map(Some)
-}
-
-/// Admit the BCP 47 shape a device host accepts. The app resolves the tag to its own tables.
-fn launch_locale(launch: &[Step]) -> Result<Option<String>, String> {
-    let mut locale = None;
-    for step in launch {
-        let Step::Locale { tag, .. } = step else {
-            continue;
-        };
-        let (language, _) = tag.split_once('-').unwrap_or((tag, ""));
-        let valid = tag.len() <= 64
-            && language.len() >= 2
-            && language.bytes().all(|b| b.is_ascii_alphabetic())
-            && tag.split('-').all(|part| {
-                (1..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric())
-            });
-        if !valid {
-            return Err(format!(
-                "invalid locale {tag:?}. Use a BCP 47 tag, as \"fr-FR\""
-            ));
-        }
-        locale = Some(tag.clone());
-    }
-    Ok(locale)
-}
-
-fn wall_time(epoch_at_zero: f64, name: &str) -> Result<(WallTime, String), String> {
-    let instant = chrono::DateTime::from_timestamp_millis(epoch_at_zero as i64)
-        .ok_or("the test clock is outside the supported date range")?;
-    let zone = tzdb::tz_by_name(name).ok_or_else(|| format!("unknown time zone {name:?}"))?;
-    let local = zone
-        .find_local_time_type(instant.timestamp())
-        .map_err(|_| "the test clock is outside the supported date range")?;
-    let utc_offset = f64::from(local.ut_offset()) / 60.0;
-    let time = WallTime {
-        epoch_at_zero,
-        utc_offset,
-    };
-    Ok((time, name.into()))
-}
-
 pub(super) fn reloads(test: &TestDecl) -> bool {
     test.steps.iter().any(|s| matches!(s, Step::Reload { .. }))
 }
@@ -533,8 +467,8 @@ fn run_case<T>(
     let mut case = Case {
         faults: faults.clone(),
         settings: reloads(test).then(Arc::default),
-        clock: launch_time(initial)?,
-        locale: launch_locale(initial)?,
+        clock: launch::time(initial)?,
+        locale: launch::locale(initial)?,
     };
     let mut warnings = Vec::new();
     let mut close = |handle: crate::Handle| -> Result<(), String> {
@@ -549,7 +483,7 @@ fn run_case<T>(
             let (epoch, zone) = case.clock.as_ref().map_or((0., "UTC"), |(time, zone)| {
                 (time.epoch_at_zero, zone.as_str())
             });
-            case.clock = Some(wall_time(epoch + elapsed, zone)?);
+            case.clock = Some(launch::wall_time(epoch + elapsed, zone)?);
         }
         if let Some(previous) = handle.take() {
             close(previous)?;
