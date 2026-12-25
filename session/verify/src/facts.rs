@@ -64,7 +64,7 @@ pub fn termination(mut checked: contract::AppTermination, app: &Path, seed: Opti
         checked.entries[0].report.warnings.pop();
     }
     let mut by_kind = std::collections::BTreeMap::new();
-    let mut warnings = checked.refused;
+    let (mut warnings, mut limits) = (checked.refused, Vec::new());
     let mut total = contract::Termination::default();
     let mut coverage_lines = Vec::new();
     let app = app.canonicalize().unwrap_or_else(|_| app.to_path_buf());
@@ -95,6 +95,8 @@ pub fn termination(mut checked: contract::AppTermination, app: &Path, seed: Opti
         coverage_lines.push(format!("{owner}: {}", counts.join(", ")));
         let causes = report.causes(&entry.source, &app);
         warnings.extend(causes.into_iter().map(|cause| format!("{owner}: {cause}")));
+        let found = report.limits(&entry.source, &app);
+        limits.extend(found.into_iter().map(|limit| format!("{owner}: {limit}")));
     }
     let coverage =
         by_kind.into_iter().map(|(kind, n)| format!("{n} {kind}")).collect::<Vec<_>>().join(", ");
@@ -102,8 +104,10 @@ pub fn termination(mut checked: contract::AppTermination, app: &Path, seed: Opti
         "Entries checked by kind ({coverage}). Bodies visited / in plan:\n{}",
         coverage_lines.join("\n")
     );
-    if !warnings.is_empty() {
-        return Claim::unknown(
+    if !warnings.is_empty() || !limits.is_empty() {
+        let claim = if warnings.is_empty() { Claim::not_proven } else { Claim::unknown };
+        warnings.append(&mut limits);
+        return claim(
             Fact::Termination,
             warnings.join("\n"),
             format!("The runner refuses an evaluation that exceeds {meter} list steps. {coverage}"),

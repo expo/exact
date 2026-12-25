@@ -2,8 +2,10 @@
 use super::*;
 use exact_apple_stamp::classify::{self, ClassifyRequest, DevelopmentHost, Target};
 use exact_core_plan::AdmissionSite;
+use exact_diag::{Applicability, Diagnostic, Fix};
 use publication::Output;
 pub use publication::Publication;
+use std::collections::BTreeSet;
 
 #[derive(Debug)]
 pub enum InteractiveHost {
@@ -41,7 +43,8 @@ impl Resident {
         let (_, mut admission) = Self::admission(app, &manifest, &plan, &map)?;
         let names = exact_core_plan::app_sources(&plan);
         if names.is_empty() {
-            return admission.finish().map(|()| None);
+            admission.finish()?;
+            return check_engine(app, &plan, &map).map(|()| None);
         }
         crate::raise_open_file_limit();
         let worker = exact_engine_carrier::built(app, &contract::root::checkout());
@@ -52,6 +55,7 @@ impl Resident {
             admission.push(message.clone().into(), message);
         }
         admission.finish()?;
+        check_engine(app, &plan, &map)?;
         Ok(worker.ok())
     }
     pub fn preflight_interactive(session: &str, app: &Path) -> Result<InteractivePreview> {
@@ -72,6 +76,7 @@ impl Resident {
             }
             Err(error) => return Err(error),
         };
+        check_engine(app, &plan, &map)?;
         // Both templates fix the window hooks before stamping (LLP 1212.000 D2).
         Ok(InteractivePreview {
             host,
@@ -160,6 +165,43 @@ pub(super) fn check_canvas(plan: &exact_plan::Plan) -> Result<()> {
     Err(Failure::environment(format!(
         "`exact dev ios` cannot send requests for HTTP source `{name}` {app}. Remove the canvas or the source."
     )))
+}
+/// Refuse a page that the host's engine would not start. The window could only show the names of
+/// the missing constructs. The link options stated here have their own checks and messages.
+fn check_engine(app: &Path, plan: &exact_plan::Plan, map: &contract::SourceMap) -> Result<()> {
+    let mut links = exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Web, true)
+        .with_clipboard_writer(true)
+        .with_wakelock(true)
+        .with_orientationlock(true);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::COMMAND_OBSERVER);
+    let mut sites = BTreeMap::<_, BTreeSet<_>>::new();
+    let host = exact_core_plan::AdmissionHost::UIKit;
+    let admission = links.admit_on(host, plan, |site, key| {
+        sites.entry(key.to_owned()).or_default().insert(site);
+    })?;
+    return_if!(admission.missing.is_empty() => Ok(()));
+    let refusal = |key: &String| {
+        let message = format!("The iOS development host cannot run `{key}`.");
+        let build = ["exact", "build", "ios", "--sdk", "simulator"];
+        let mut finding = Diagnostic::new(crate::failure::CHECK_FAILED, message)
+            .lost("The app does not run in this host.")
+            .fix(Fix::command(
+                "Build a standalone app",
+                Applicability::None,
+                build,
+            ));
+        let ranges = sites.get(key).map(|ids| map.admission_ranges(plan, ids));
+        finding.range = ranges.and_then(|ranges| ranges.into_iter().next());
+        if let Some(range) = &mut finding.range {
+            if let Ok(file) = Path::new(&range.file).strip_prefix(app) {
+                range.file = file.display().to_string();
+            }
+        }
+        finding
+    };
+    Err(Failure::DevelopmentHost(
+        admission.missing.keys().map(refusal).collect(),
+    ))
 }
 pub(super) fn copy(from: &Path, to: &Path) -> Result<()> {
     copy_dir(from, to, true)
@@ -326,7 +368,7 @@ fn check_link_fields(app: &Path, manifest: &contract::Manifest) -> Result<()> {
     ))
 }
 
-// Swift outside a declared package still requires a native extension.
+// Swift beside app.contract or in `modules` still requires a native extension.
 fn reject_loose_swift(app: &Path, directory: &Path, unused: bool) -> Result<()> {
     for entry in fs::read_dir(directory)? {
         let path = entry?.path();
@@ -334,14 +376,13 @@ fn reject_loose_swift(app: &Path, directory: &Path, unused: bool) -> Result<()> 
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or("app input is not UTF-8")?;
-        if name.starts_with('.') || ["target", "node_modules"].contains(&name) {
-            continue;
-        }
-        if path.is_symlink() || (unused && directory == app && name == "modules") {
+        if name.starts_with('.') || path.is_symlink() {
             continue;
         }
         if path.is_dir() {
-            reject_loose_swift(app, &path, unused)?;
+            if directory != app || (name == "modules" && !unused) {
+                reject_loose_swift(app, &path, unused)?;
+            }
         } else if path.extension().and_then(|s| s.to_str()) == Some("swift") {
             return Err(format!("prebuilt iOS development host cannot load app-owned Swift `{}`; supply a native development extension or remove that input", path.strip_prefix(app).map_err(|e| e.to_string())?.display()).into());
         }
@@ -425,6 +466,7 @@ fn inspect(
         classify::unlinked_video_policy(plan),
         classify::unlinked_video_seek(plan),
         classify::unlinked_video_events(plan),
+        classify::unlinked_video_picture(plan),
         classify::unlinked_orientationlock(plan),
         classify::unlinked_delivery(plan),
         classify::unlinked_split_reader(plan),

@@ -255,6 +255,7 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
     let continues = cfg!(any(test, exact_video_policy))
         && column_text(set, PropId::AudiovisualBackgroundPlaybackPolicy)
             .is_some_and(|word| word == &"continuesIfPossible");
+    let stays = cfg!(any(test, exact_video_picture)) && enabled(PropId::Disablepictureinpicture);
     u32::from(paused)
         | (u32::from(enabled(PropId::Loop)) << 1)
         | (u32::from(enabled(PropId::Muted)) << 2)
@@ -262,6 +263,7 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
         | (u32::from(!src.is_empty() && !has_scheme) << 4)
         | (u32::from(enabled(PropId::Controls)) << 5)
         | (u32::from(continues) << 6)
+        | (u32::from(stays) << 8)
 }
 
 #[cfg(test)]
