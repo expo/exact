@@ -853,6 +853,7 @@ grow = [
   [1, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
   [20, "An app that declares `watch` gets a native Apple Watch app inside its iPhone app, with its own identity, signing inputs and source checks (LLP 1126.002 D9, D10)."],
   [14, "A refused build names the app that an earlier build left in its output folder, and a changing direction on a native control has a remedy."],
+  [2, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
 ]
 
 [[piece]]
@@ -4953,7 +4954,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1242
+ceiling = 1289
 
 [[piece]]
 path = "host/windows/app"
@@ -4966,6 +4967,7 @@ grow = [
   [2, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
   [5, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
   [3, "A page of a Windows app can show a picture that the app's own native module saved."],
+  [27, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
 ]
 
 [[piece]]
@@ -5153,6 +5155,7 @@ grow = [
   [65, "A packaged Windows app shows HEIC and AVIF photos with the codecs installed in Windows."],
   [3, "Give one quiet part of three host files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [8, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
+  [689, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
 ]
 
 [[piece]]
@@ -5480,6 +5483,7 @@ grow = [
   [48, "Linux apps keep recent reminder destinations across exits and discard expired tickets without displacing actions in portable windows."],
   [1, "Linux and Windows apps can shrink a line of text to fit its box."],
   [6, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
+  [128, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
 ]
 
 [[piece]]
