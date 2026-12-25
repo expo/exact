@@ -505,6 +505,8 @@ impl CoreLayoutDriver {
             return false;
         };
         matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
+            // The measured leaf shrinks a text to its box, and the host draws it.
+            && style.text_fit().is_none()
             && !(cfg!(any(exact_tier2_text, test))
                 && inline.native_hyphens.is_some_and(|value| {
                     style.extension(StylePropId::HYPHENS) == Some(StyleValue::Keyword(value))
@@ -826,6 +828,10 @@ impl CoreLayoutDriver {
             exact_core::style_ir::apply_text_transform(&meta.text, transform).into_owned()
         };
         let typo = meta.style.typography();
+        // The host cuts a line in its middle, and needs the whole text for that.
+        if typo.overflow == 2 {
+            return None;
+        }
         let clamp_limit = typo.clamp as usize;
         let single_line_ellipsis = clamp_limit == 0
             && typo.whitespace == 2

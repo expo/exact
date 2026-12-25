@@ -441,6 +441,7 @@ for option in \
     "$has_invokers:--cfg exact_invokers" \
     "$has_select:--cfg exact_select_control" \
     "$has_toggles:--cfg exact_android_toggles --cfg exact_control_label" \
+    "$has_slider:--cfg exact_android_slider --cfg exact_slider_text" \
     "$has_sizing_titles:--cfg exact_sizing_titles"
 do
     if [ "${option%:*}" = 1 ]; then
@@ -525,6 +526,10 @@ if [ "$back_to_first_tab" = "1" ]; then
 fi
 if [ "$has_native_views$has_local_calls" != "00" ]; then
     cargo_feature_flags="$cargo_feature_flags --features app-modules"
+    # A `latest-value` stream sends each sample on as one that a later sample can replace.
+    if [ "$profile" != host-dev ] && ! grep -qs 'emit(out.finish(), true)' "$nv_stage/src/calls.kt"; then
+        rustflags="--cfg exact_no_shared_streams $rustflags"
+    fi
 fi
 if [ "$has_tier2" = "1" ]; then
     rustflags="--cfg exact_tier2_text --cfg exact_typography $rustflags"
@@ -644,7 +649,10 @@ if [ "$installed" = 1 ]; then
 else
     # shellcheck disable=SC2086
     (
-        export CARGO_TARGET_DIR="$link_dir" RUSTFLAGS="$link_cfg"
+        # Each selection builds its own copy of a tool that runs once per build and writes one file.
+        # Keep that copy small and quick to build. An exported kit ships it optimized.
+        export CARGO_TARGET_DIR="$link_dir" RUSTFLAGS="$link_cfg" CARGO_INCREMENTAL=0
+        [ -n "$export_kit" ] || export CARGO_PROFILE_HOST_DEV_OPT_LEVEL=0
         compile_tools -p exact-core-link
         host_tool exact-core-link "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
     )
@@ -745,6 +753,9 @@ else
 fi
 
 delivery_library
+if [ -f "$nv_stage/src/RustModule.kt" ]; then
+    . "$root/android/hybrid/rust-modules.sh"
+fi
 if [ -n "$world_game" ]; then
     echo "[2b/6] Baking Vulkan shaders and building per-app libexact_surface.so for world=$world_game ($world_crate)..." >&3
     require_ndk
@@ -810,6 +821,7 @@ for f in "$host_dir"/*.kt; do
         GestureController.kt) [ "$stub_gestures" = 0 ] || f="$host_dir/gestures/GestureControllerStub.kt" ;;
         ProgressStub.kt) [ "$has_progress" = 0 ] || f="$host_dir/controls/Progress.kt" ;;
         TogglesStub.kt) [ "$has_toggles" = 0 ] || f="$host_dir/controls/Toggles.kt" ;;
+        SliderStub.kt) [ "$has_slider" = 0 ] || f="$host_dir/controls/Slider.kt" ;;
         MaterialBackdropStub.kt) [ "$material_backdrop" = 0 ] || f="$host_dir/glass/MaterialBackdrop.kt" ;;
         ExactPickerHostStub.kt) [ "$has_date_picker" != 1 ] || f="$host_dir/pickers/ExactPickerHost.kt" ;;
         SelectMenuStub.kt) [ "$has_select" != 1 ] || f="$host_dir/pickers/SelectMenu.kt" ;;
@@ -976,6 +988,7 @@ fi
 if [ "$has_dialogs" = "1" ]; then
     set -- "$@" \
         "$root/android/hybrid/app/src/main/java/exact/android/dialogs/ExactDialogHost.kt" \
+        "$root/android/hybrid/app/src/main/java/exact/android/dialogs/Alerts.kt" \
         "$root/android/hybrid/app/src/main/java/exact/android/dialogs/SheetDetentState.kt" \
         "$root/android/hybrid/app/src/main/java/exact/android/dialogs/SheetPredictiveBackState.kt"
 fi
@@ -1078,7 +1091,7 @@ compile_host() {
             ExactLocalCallsStubKt.class ExactAudioHostStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class PreferredLanguagesStubKt.class \
             RustSourcesStubKt.class \
             ExactPageStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class \
-            ProgressStubKt.class TogglesStubKt.class AppSchemeStubKt.class \
+            ProgressStubKt.class TogglesStubKt.class SliderStubKt.class AppSchemeStubKt.class \
             MaterialBackdropStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
             FieldSchemeStubKt.class ExactDynamicPaletteStubKt.class \
             InputEditTextStubKt.class GrowingFieldStubKt.class DeliveryStubKt.class FieldLengthStubKt.class \
@@ -1265,6 +1278,9 @@ fi
 delivery_assets
 if [ -d "$nv_stage/src/META-INF/services" ]; then
     cp -R "$nv_stage/src/META-INF" "$stage/"
+fi
+if [ -d "$nv_stage/src/jni" ]; then
+    cp "$nv_stage/src/jni/"*.so "$stage/lib/arm64-v8a/"
 fi
 
 # A Play worker needs the original module inputs. Stop before APK linking and signing.

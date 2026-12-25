@@ -50,9 +50,9 @@ pub use inline::{
     driver_block_with_inline,
 };
 use leaf::auto_ratio;
-pub use leaf::with_typography;
 #[cfg(test)]
 use leaf::CoreLeaf;
+pub use leaf::{with_text_fit, with_typography};
 pub use math::{with_lines, with_math, MathResolver};
 use modal::{refused, viewport_style};
 use state::{FlushMarks, PublishedDelta, Receipts, RootMeta};
@@ -147,7 +147,7 @@ pub struct CoreLayoutDriver {
     abs_nodes: BTreeSet<SlotId>,
     buttons: Option<ButtonMap>,
     measurer: Rc<RefCell<TextSource>>,
-    asked: Rc<Cell<u64>>,
+    asked: Rc<leaf::Asked>,
     txn_active: bool,
     rollback_count: Option<usize>,
     /// Recheck these boxes even without a solver receipt. A new leaf can move
@@ -292,6 +292,10 @@ impl CoreLayoutDriver {
         }
         self.styled
             .drain(..self.styled.len().saturating_sub(KEPT_STYLES));
+        // The turn's end can release a calculation that only such a style names.
+        let calc = self.job.tree().calc_table();
+        self.styled
+            .retain(|(_, _, solved)| !calc.can_release(solved));
         if self.styled.capacity() > KEPT_STYLES * 2 {
             self.styled.shrink_to(KEPT_STYLES);
         }
@@ -471,7 +475,7 @@ impl CoreLayoutDriver {
             abs_nodes: BTreeSet::new(),
             buttons,
             measurer: Rc::new(RefCell::new(TextSource::default())),
-            asked: Rc::new(Cell::new(0)),
+            asked: Rc::default(),
             txn_active: false,
             rollback_count: None,
             releafed: Vec::new(),
@@ -631,7 +635,7 @@ impl CoreLayoutDriver {
             }
         }
         if kind.is_top_layer() {
-            Self::fit_top_layer(&mut solved, kind, space);
+            self.fit_top_layer(&mut solved, kind, space)?;
         } else if let Some(expansion) = expansion {
             self.expand_box(&mut solved, style, expansion)?;
         }
@@ -731,7 +735,6 @@ impl CoreLayoutDriver {
         }
         self.styled_cached(kind, style, None)
     }
-
 }
 
 impl LayoutDriver for CoreLayoutDriver {
@@ -993,7 +996,7 @@ impl LayoutDriver for CoreLayoutDriver {
                 || auto_ratio(kind, &meta.style) != auto_ratio(kind, style)
                 || font_size(kind, &meta.style) != font_size(kind, style)
                 || if self.typography.is_some() {
-                    meta.style.measurement_typography() != style.measurement_typography()
+                    !meta.style.measures_text_as(style)
                 } else {
                     matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
                         && meta.style.text_transform() != style.text_transform()

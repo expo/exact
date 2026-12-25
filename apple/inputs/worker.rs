@@ -54,6 +54,8 @@ struct PublishedMeta {
     idle_relief: boot::IdleRelief,
     #[cfg(exact_wakelock)]
     wakelock: Option<exact_apple_session::WakeRecord>,
+    #[cfg(any(exact_sounds, not(exact_core_product)))]
+    sounds: commands::Sounds,
     #[cfg(any(test, feature = "worker-haptics"))]
     haptics: Vec<u8>,
     #[cfg(exact_delivery_check)]
@@ -441,7 +443,7 @@ impl Engine for WorkerCore {
 
     fn post(&mut self, event: Event) -> Verdict {
         #[cfg(exact_mac_modules)]
-        let gesture = modules::gesture(&event);
+        let gesture = modules::gesture(&self.loaded.engine, &event);
         let v = self.post_event(event);
         #[cfg(exact_mac_modules)]
         self.modules.posted(gesture, v);
@@ -522,6 +524,8 @@ impl Engine for WorkerCore {
     }
 
     fn take_revision(&mut self) -> Result<Option<Revision>, String> {
+        #[cfg(exact_mac_modules)]
+        self.collect_modules();
         self.finish_deliveries();
         #[cfg(all(exact_host_appkit, exact_core_product))]
         self.loaded.engine.sync_auth_fence();

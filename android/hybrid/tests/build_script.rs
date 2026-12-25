@@ -110,6 +110,34 @@ printf '%s' "$f""#
 
 #[cfg(unix)]
 #[test]
+fn a_selection_builds_a_small_link_tool_unless_a_kit_ships_it() {
+    let script = include_str!("../build.sh");
+    let start = script
+        .find("        export CARGO_TARGET_DIR=\"$link_dir\"")
+        .unwrap();
+    let end = start + script[start..].find("\n    )").unwrap();
+    let build = &script[start..end];
+    let run = |kit: &str| {
+        let probe = format!(
+            "link_dir=dir link_cfg=cfg stage=s link_extra_flags= export_kit={kit}
+compile_tools() {{ echo \"$CARGO_INCREMENTAL ${{CARGO_PROFILE_HOST_DEV_OPT_LEVEL-profile}}\"; }}
+host_tool() {{ :; }}
+{build}"
+        );
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-euc", &probe])
+            .env_remove("CARGO_INCREMENTAL")
+            .env_remove("CARGO_PROFILE_HOST_DEV_OPT_LEVEL")
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert_eq!(run(""), "0 0\n");
+    assert_eq!(run("kit"), "0 profile\n");
+}
+
+#[cfg(unix)]
+#[test]
 fn hybrid_link_keeps_the_version_script_path_in_one_argument() {
     let script = include_str!("../build.sh");
     let helper = &script[script.find("run_locked_cdylib_build() {").unwrap()..];
@@ -870,6 +898,46 @@ echo "$f"
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn only_a_fixed_build_without_a_latest_value_stream_omits_the_sharing_of_its_calls() {
+    let script = include_str!("../build.sh");
+    let from =
+        script.find("if [ \"$has_native_views$has_local_calls\" != \"00\" ]; then\n    cargo_");
+    let block = &script[from.unwrap()..];
+    let block = &block[..block.find("\nfi\n").unwrap() + 4];
+    let probe = format!("set -eu\ncargo_feature_flags= rustflags=\n{block}echo \"$rustflags\"\n");
+    let stage = tempfile::tempdir().unwrap();
+    std::fs::create_dir(stage.path().join("src")).unwrap();
+    for (sample, profile, omits) in [
+        ("", "release", true),
+        ("emit(out.finish(), false)", "release", true),
+        ("emit(out.finish(), true)", "release", false),
+        ("emit(out.finish(), true)", "web", false),
+        ("", "host-dev", false),
+    ] {
+        if !sample.is_empty() {
+            std::fs::write(stage.path().join("src/calls.kt"), sample).unwrap();
+        }
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", &probe])
+            .envs([("has_native_views", "1"), ("has_local_calls", "1")])
+            .envs([
+                ("profile", profile),
+                ("nv_stage", stage.path().to_str().unwrap()),
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let flags = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            flags.contains("exact_no_shared_streams"),
+            omits,
+            "{sample} {profile}"
+        );
+    }
+}
+
 /// The script asks about the plan once and reads the answers in the same order.
 #[cfg(unix)]
 #[test]
@@ -904,7 +972,14 @@ printf '%s' "$rustflags""#
         assert!(out.status.success(), "{out:?}");
         String::from_utf8(out.stdout).unwrap()
     };
-    let built = ["--has-sizing-titles", "--has-select", "--has-toggles", ""].map(build);
+    let built = [
+        "--has-sizing-titles",
+        "--has-select",
+        "--has-toggles",
+        "--has-slider",
+        "",
+    ]
+    .map(build);
     std::fs::remove_dir_all(&stage).unwrap();
     assert_eq!(
         built,
@@ -912,6 +987,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_sizing_titles ",
             "--cfg exact_select_control ",
             "--cfg exact_android_toggles --cfg exact_control_label ",
+            "--cfg exact_android_slider --cfg exact_slider_text ",
             ""
         ]
     );

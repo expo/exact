@@ -46,6 +46,7 @@ macro_rules! selection_flags {
             release_links: Option<Result<String, crate::MacosAdmissionRefusal>>,
             pub(crate) account: Option<exact_apple_tool::build::account_origin::Account>,
             pub(crate) workspace_columns: Vec<String>,
+            pub(crate) sound_files: Vec<String>,
             pub worker_font_weights: Vec<u32>,
             pub image_events: exact_apple_tool::build::ImageEvents,
             pub route_dividers: Vec<(u32, u32, u32, u32)>,
@@ -116,6 +117,7 @@ macro_rules! selection_flags {
                     reader_navigations: crate::reader::listeners($plan, Navigate),
                     reader_messages: crate::reader::listeners($plan, Message),
                     reader_closes: crate::reader::listeners($plan, Close),
+                    sound_files: exact_apple_tool::build::sounds::files($plan),
                     worker_font_weights: worker_font_weights($plan),
                     launch: $config.launch.clone(),
                     tooltip_delays: $config.tooltip_delays,
@@ -149,6 +151,8 @@ macro_rules! selection_flags {
             pub(crate) fn capabilities(&self) -> std::collections::BTreeSet<&'static str> {
                 let CoreArchivePlan {
                     target: _, deployment_target: _, catalogue: _, piece: _, playback: _,
+                    // The Mac has no shared text session: a fixed text compiles its own record.
+                    text_root: _,
                     mac_store, mac_store_package, mac_store_sources, data_actor, $($core,)*
                 } = &self.archive_plan;
                 let mut flags = std::collections::BTreeSet::new();
@@ -176,7 +180,8 @@ macro_rules! selection_flags {
 selection_flags! {
     core {
         development: true from !release,
-        images: true derived(base.vectors || selection::native(plan, "Image")),
+        images: true derived(base.vectors || selection::native(plan, "Image")
+            || exact_core_plan::atom_faces(plan)),
         worlds: false,
         tier2: false derived(base.tier2),
         gestures: false,
@@ -193,11 +198,13 @@ selection_flags! {
         mac_paragraph_menus: true derived(base.text_selection
             && plan.nodes.iter().any(|node| exact_core_plan::paragraph_context_menu(plan, &node))),
         composition: true [shown] from handles(plan, &[Compositionend]),
+        mac_file_drops: true [shown] derived(base.file_drops),
         mac_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
         mac_paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
             && exact_core_plan::paste_html_required(plan)),
         field_length: true,
         popover_side: true from selection::mac_popover_side(plan),
+        background_layers: true from exact_core_link::plan_uses_background_layers(plan),
         mac_split_resize: false,
         mac_replacements: false,
         mac_focus: true derived(base.focus_events),
@@ -214,13 +221,15 @@ selection_flags! {
             && exact_core_plan::has_app_sources(plan),
         app_http: false,
         app_modules: false from app_modules,
+        shared_streams: true from exact_core_plan::shares_streams(plan),
         app_module_views: false from local_views,
         worker_haptics: false,
         delivery_check: false,
         wakelock: false from exact_core_plan::wakelock_required(plan),
+        sounds: false from exact_core_plan::sounds_required(plan),
         orientationlock: false,
         field_decorations: false,
-        inline_atoms: false,
+        inline_atoms: false from exact_core_plan::atom_faces(plan),
         clipboard_writer: false from exact_core_plan::clipboard_writer_required(plan),
         bar_menus: false,
         leading_titles: false,
@@ -250,14 +259,14 @@ selection_flags! {
         system_spacing: true from exact_core_plan::needs_system_spacing(plan),
         grouped_rows: false,
         section_reorder: false,
-        localized: false from plan.locale.is_some(),
+        localized: false from selection::reads_region(plan),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
         button_metrics: false,
         sheet_return: false,
         modal_blur: false,
         share_html: true from exact_core_plan::share_html_required(plan),
-        root_settings: true from plan.root_settings_required(),
+        root_settings: true from plan.preferences_required(),
         watch_state: false,
         shared_settings: true derived(base.multi_window && base.archive_plan.root_settings),
         timer_delays: true from plan.has_timer_delays(),
@@ -266,6 +275,7 @@ selection_flags! {
         worker_engine: false,
         typography: true => "macosHasTypography" from selection::typography(plan)
             || exact_core_link::plan_uses_font_typography(plan),
+        middle_ellipsis: true => "macosHasMiddleEllipsis" from selection::middle_ellipsis(plan),
         text_box: true from has_style(plan, StyleId::TextBoxTrim),
         custom_fonts: true [standard_library] from exact_core_link::plan_uses_custom_fonts(plan),
         font_families: true derived(base.custom_fonts || base.archive_plan.markdown_runs
@@ -287,9 +297,10 @@ selection_flags! {
         scroll_positions: true from selection::native_property(plan, &[PropId::ScrollLeft, PropId::ScrollTop]),
         scroll_geometry: true [hint] from selection::geometry_scroll(plan),
         scroll: true => "macosHasScroll" from selection::native(plan, "Scroll"),
+        overscroll: true [hint] derived(base.scroll && has_style(plan, StyleId::OverscrollBehaviorY)),
         virtual_lists: true derived(base.scroll && exact_core_plan::lists::uses_window(plan)),
         pinned_headers: true derived(base.scroll && selection::pinned_headers(plan)),
-        grouped_rows: true from presentation::has_grouped_rows(plan),
+        grouped_rows: true [hint] from presentation::has_grouped_rows(plan),
         viewport: true [hint],
         screen_reader: true from selection::reads_resource(plan, "exactViewport", &["screenReader"]),
         system_scheme: true derived(base.screen_reader || selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"])),
@@ -321,6 +332,9 @@ selection_flags! {
         bare_field: true from selection::bare_field(plan),
         spaced_field: true from selection::spaced_field(plan),
         markdown_editor: true [hint, standard_library] from selection::markdown_editor(plan),
+        block_moves: true derived(base.markdown_editor && selection::block_moves(plan)),
+        field_atoms: false from exact_core_plan::field_atoms(plan),
+        block_handles: true derived(base.markdown_editor && selection::block_handles(plan)),
         textarea: true from selection::textarea(plan),
         editor_padding: true [hint] derived(base.textarea && selection::inset_readers::inset_readers(plan).scroll_credit),
         growing_textarea: true [hint] from selection::growing_textarea(plan),
@@ -405,7 +419,10 @@ selection_flags! {
         external_links: true from exact_core_plan::plan_uses_hrefs(plan),
         link_titles: true from selection::appkit::titled_links(plan),
         drag_links: true from selection::drag_links(plan),
-        local_drops: true from selection::local_drops(plan),
+        file_drops: true [shown] from plan.bindings.iter()
+            .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(plan) == Some("x-exact/file")),
+        local_drops: true derived(base.file_drops || selection::local_drops(plan)),
+        picked_files: false,
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
             || exact_core_link::plan_uses_glass_button(plan),
@@ -420,6 +437,7 @@ selection_flags! {
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),
         scale_keyframes: true => "macScaleKeyframes" derived(base.fades && exact_core_link::appkit_scale_keyframes(plan)),
+        scale_pairs: true => "macScalePairs" derived(base.fades && exact_core_link::appkit_scale_pairs(plan)),
         transitions: true,
         layout_transitions: true,
         hover: true [input] => "macosHasHover" from handles(plan, &[Hover]),
@@ -447,6 +465,7 @@ selection_flags! {
         worlds: false,
         origin: false => "macosUsesOrigin",
         workspace: true from config.workspace.is_some(),
+        document: false from config.document.is_some(),
         workspace_activation: false [shown],
         styled_measure: true,
         tier2: false from selection::needs_tier2_text(plan),
@@ -605,13 +624,13 @@ pub(crate) fn select_with_modules(
         exact_core_plan::native_tables::listeners(plan, Selectionchange)
             .any(|(_, node)| node.node_type == kind as u8)
     };
-    s.replace_text = s.field && command("setRangeText");
+    s.replace_text = s.field && (command("setRangeText") || command("format"));
     s.textarea_input = s.textarea && selection::textarea_input(plan);
     s.field_selection = s.field
         && (s.range_frame
             || command("setSelectionRange")
             || listens(NodeType::TextInput)
-            || (s.replace_text && plan.takes_event_record(Input, 1)));
+            || (command("setRangeText") && plan.takes_event_record(Input, 1)));
     s.document_selection = s.text_selection
         && (s.range_frame || command("removeAllRanges") || listens(NodeType::Text));
     // A shaped label takes a selection without `user-select`.
@@ -720,7 +739,7 @@ pub(crate) fn select_with_modules(
             || keys.multiple
             || (s.host_commands
                 && exact_core_plan::any_command(plan, |name, _| {
-                    matches!(name, "focus" | "blur" | "setRangeText")
+                    matches!(name, "focus" | "blur" | "setRangeText" | "format")
                 })));
     s.archive_plan.mac_split_resize = s.worker_engine && !s.route_dividers.is_empty();
     s.archive_plan.mac_replacements = s.worker_engine && s.replace_text;

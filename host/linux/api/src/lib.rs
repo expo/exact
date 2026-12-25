@@ -105,6 +105,8 @@ pub enum Provider {
     DrawingActivities,
     #[cfg(feature = "wall-clock")]
     TimedFacts,
+    #[cfg(feature = "wall-clock")]
+    TimedCommands,
     #[cfg(feature = "facts")]
     Facts,
     #[cfg(feature = "signed-live")]
@@ -518,6 +520,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             Provider::Commands => {}
             _ if collection && !other_commands && app.workspace.is_none() => {}
             provider if DATA && provider.data_commands() => {}
+            #[cfg(feature = "wall-clock")]
+            _ if presenter == Provider::TimedCommands => {}
             #[cfg(feature = "script")]
             Provider::Script | Provider::Documents => {}
             _ => return Err("Linux commands require a command or TypeScript presenter".into()),
@@ -651,7 +655,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 || area.is_some_and(|b| {
                     !root
                         || exact_core_plan::literal_value(p, &b)
-                            != Some(exact_plan::Value::str("right span-bottom"))
+                            .and_then(|v| exact_schema::PositionArea::from_name(v.as_str()?.trim()))
+                            .is_none()
                 })
                 || (target
                     && (!button
@@ -878,6 +883,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | LineHeight
                         | LetterSpacing
                         | LineClamp
+                        | Fit
                         | TextOverflow
                         | TextDecorationLine
                         | Direction
@@ -1072,6 +1078,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | GroupedRowSeparator
                         | ListStyle
                         | KeyboardDismissMode
+                        | ScrollDocument
                         | EstimatedItemHeight
                         | Virtualized
                         | ListRows

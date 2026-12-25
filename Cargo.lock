@@ -1570,6 +1570,7 @@ dependencies = [
  "exact-js-ibex-compile",
  "exact-loader",
  "exact-module-schema",
+ "exact-native-cache",
  "exact-origin-state",
  "exact-pkg-device",
  "exact-pkg-in-app-browser",
@@ -1878,6 +1879,7 @@ dependencies = [
  "exact-session-host",
  "exact-static-web",
  "exact-store-file-host",
+ "exact-toolchain-api",
  "exact-trust",
  "exact-vector",
  "getrandom 0.3.4",
@@ -2909,6 +2911,7 @@ name = "exact-js-ts-build"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-grants",
  "exact-js-admit",
  "exact-js-ibex-compile",
  "exact-js-prelude",
@@ -3068,6 +3071,7 @@ version = "0.1.0"
 dependencies = [
  "accesskit",
  "accesskit_unix",
+ "base64",
  "bytemuck",
  "contract",
  "exact-auth-door",
@@ -3094,6 +3098,7 @@ dependencies = [
  "exact-image-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
+ "exact-js-value",
  "exact-linux",
  "exact-linux-api",
  "exact-markdown",
@@ -4018,6 +4023,7 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-diag",
+ "exact-op",
  "exact-session",
  "exact-session-host",
  "exact-session-host-conformance",
@@ -4399,6 +4405,7 @@ dependencies = [
  "core-foundation",
  "icu_normalizer",
  "serde",
+ "tempfile",
 ]
 
 [[package]]
@@ -4547,6 +4554,7 @@ dependencies = [
  "png",
  "serde_json",
  "tempfile",
+ "webview2-com",
  "windows",
  "windows-core",
  "windows-numerics",
@@ -5611,7 +5619,7 @@ dependencies = [
 [[package]]
 name = "ibex-aot"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
+source = "git+https://github.com/expo/ibex3?branch=main#13807047e10f52885a9648933c192cb6fd114e36"
 dependencies = [
  "ibex-bc",
  "ibex-value",
@@ -5622,7 +5630,7 @@ dependencies = [
 [[package]]
 name = "ibex-bc"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
+source = "git+https://github.com/expo/ibex3?branch=main#13807047e10f52885a9648933c192cb6fd114e36"
 dependencies = [
  "cc",
  "ibex-value",
@@ -5631,7 +5639,7 @@ dependencies = [
 [[package]]
 name = "ibex-compile"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
+source = "git+https://github.com/expo/ibex3?branch=main#13807047e10f52885a9648933c192cb6fd114e36"
 dependencies = [
  "ibex-bc",
  "ibex-value",
@@ -5649,7 +5657,7 @@ dependencies = [
 [[package]]
 name = "ibex-heap"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
+source = "git+https://github.com/expo/ibex3?branch=main#13807047e10f52885a9648933c192cb6fd114e36"
 dependencies = [
  "ibex-value",
  "libc",
@@ -5659,7 +5667,7 @@ dependencies = [
 [[package]]
 name = "ibex-inspect"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
+source = "git+https://github.com/expo/ibex3?branch=main#13807047e10f52885a9648933c192cb6fd114e36"
 dependencies = [
  "ibex-heap",
  "ibex-value",
@@ -5669,7 +5677,7 @@ dependencies = [
 [[package]]
 name = "ibex-seam"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
+source = "git+https://github.com/expo/ibex3?branch=main#13807047e10f52885a9648933c192cb6fd114e36"
 dependencies = [
  "cc",
  "ibex-heap",
@@ -5680,7 +5688,7 @@ dependencies = [
 [[package]]
 name = "ibex-standalone"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
+source = "git+https://github.com/expo/ibex3?branch=main#13807047e10f52885a9648933c192cb6fd114e36"
 dependencies = [
  "aes",
  "aws-lc-rs",
@@ -5758,7 +5766,7 @@ dependencies = [
 [[package]]
 name = "ibex-ts"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
+source = "git+https://github.com/expo/ibex3?branch=main#13807047e10f52885a9648933c192cb6fd114e36"
 dependencies = [
  "ibex-compile",
  "oxc_allocator",
@@ -5771,12 +5779,12 @@ dependencies = [
 [[package]]
 name = "ibex-value"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
+source = "git+https://github.com/expo/ibex3?branch=main#13807047e10f52885a9648933c192cb6fd114e36"
 
 [[package]]
 name = "ibex-vm"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
+source = "git+https://github.com/expo/ibex3?branch=main#13807047e10f52885a9648933c192cb6fd114e36"
 dependencies = [
  "cc",
  "getrandom 0.3.4",
@@ -5791,7 +5799,7 @@ dependencies = [
 [[package]]
 name = "ibex-web-core"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
+source = "git+https://github.com/expo/ibex3?branch=main#13807047e10f52885a9648933c192cb6fd114e36"
 dependencies = [
  "aes",
  "encoding_rs",
@@ -5813,7 +5821,7 @@ dependencies = [
 [[package]]
 name = "ibex-web-data"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
+source = "git+https://github.com/expo/ibex3?branch=main#13807047e10f52885a9648933c192cb6fd114e36"
 
 [[package]]
 name = "icu_calendar"
@@ -9445,6 +9453,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
 dependencies = [
  "rustls-pki-types",
+]
+
+[[package]]
+name = "webview2-com"
+version = "0.39.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f89fca7a704cee10dcb3654c1dbb8941d1783132f1917358af75bec37a7d7e6"
+dependencies = [
+ "webview2-com-macros",
+ "webview2-com-sys",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
+name = "webview2-com-macros"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "67a921c1b6914c367b2b823cd4cde6f96beec77d30a939c8199bb377cf9b9b54"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "webview2-com-sys"
+version = "0.39.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b3a07132775117d6065853d9d1178157b8c90e228de47129d6bce2c7edebedfb"
+dependencies = [
+ "thiserror",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

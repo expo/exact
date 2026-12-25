@@ -112,6 +112,11 @@ impl Lowerer<'_> {
             Some((declared, rest)) => (declared.as_slice(), rest),
             None => (&[][..], attrs),
         };
+        let (prepared, optional) =
+            crate::media_rows::declarations(attrs, scope, &self.types.shapes, &|f| {
+                self.fns.get(f).map(|(_, body)| *body)
+            })?;
+        let attrs = prepared.as_ref().unwrap_or(attrs);
         let styles = |name: &str| self.styles.get(name).map(Vec::as_slice);
         let primary = tag == "scroll" && self.nav_place.primary_scroll(attrs);
         let cover = (tag == "list" || primary) && self.nav_place.may_cover(&self.root.view);
@@ -137,6 +142,7 @@ impl Lowerer<'_> {
                 attrs,
                 &styles,
                 &unwritten,
+                &optional,
                 cover.then_some((&*self, tag.as_str())),
                 self.sites.is_some().then_some(&mut class_choices),
             )?
@@ -144,7 +150,7 @@ impl Lowerer<'_> {
         } else {
             (None, None)
         };
-        let filled = crate::media_rows::fill(&mut expanded, attrs, &unwritten);
+        let filled = crate::media_rows::fill(&mut expanded, attrs, &unwritten, &optional);
         let attrs = filled.as_ref().unwrap_or(attrs);
         if primary && cover {
             sheet.extend(crate::class::scroll_sheet(
@@ -278,15 +284,21 @@ impl Lowerer<'_> {
         if let Some(atoms) = atoms::check_field(tag, expanded)? {
             if let Some(sites) = &mut self.sites {
                 sites.atoms.get_or_insert(atoms);
-                if tag != "text" || expanded.iter().all(|a| a.name != "atomFaces") {
-                    sites.unfaced_atoms.get_or_insert(atoms);
+                if !expanded.iter().any(|a| a.name == "atomFaces") {
+                    sites.undrawn_atoms.get_or_insert(atoms);
                 }
             }
         }
         values::check_paragraph_dirs(tag, expanded)?;
         menus::check_menu_remove(expanded, parent_tag.is_none())?;
         menus::check_menu_keys(expanded, parent_tag.is_none())?;
-        values::check_position_area(expanded)?;
+        self.anchors.record(
+            expanded,
+            self.cx
+                .shortcut_platform
+                .map_or(self.cx.web_target, |p| p == "web"),
+            t.node_type != NodeType::Head,
+        )?;
         menus::check_invoker(tag, expanded)?;
         crate::tips::check(&mut self.cx, expanded, *span)?;
         crate::alert_parts::check_authored(expanded)?;
@@ -960,11 +972,13 @@ impl Lowerer<'_> {
                 .iter()
                 .find(|a| a.name.starts_with("-exact-hit-slop"))
             {
-                return err(
-                    "lower-hit-slop",
-                    format!("`{}` on `{tag}`: the web draws a slop as a pseudo-element, which a replaced element has none of. Put it on the box or button that holds the `{tag}`", a.name),
-                    a.span,
-                );
+                let name = &a.name;
+                let message = if matches!(tag.as_str(), "input" | "textarea" | "select") {
+                    format!("`{name}` on `{tag}`: a control has no slop, and a box around it does not pass on the taps in its own. Put the `{tag}` and its title in a `label`, which hands it a tap anywhere inside. iOS passes no tap to a `range`, and Android passes one to a checkbox or a switch only")
+                } else {
+                    format!("`{name}` on `{tag}`: the web draws a slop as a pseudo-element, which a replaced element has none of. Put it on the box or button that holds the `{tag}`")
+                };
+                return err("lower-hit-slop", message, a.span);
             }
         }
         crate::attrs::check_owner_clearance(expanded)?;

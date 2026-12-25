@@ -5,7 +5,8 @@ extension SessionView {
   func sequentialKeyView(_ id: UInt32, kind: UInt32) -> NSView? {
     guard let view = workspaceKeyView(self, id) ?? macTabKeyView(views[id]) ?? views[id]
     else { return nil }
-    return isFormControlSceneKind(kind) ? macFocusTargetView(view) : macVideoKeyView(view) ?? view
+    return isFormControlSceneKind(kind)
+      ? macFocusTargetView(view) : macVideoKeyView(view) ?? macNativeKeyView(view) ?? view
   }
 
   private func eligibleKeyView(_ id: UInt32, in snapshot: Snapshot, owner: NSWindow) -> NSView? {
@@ -58,14 +59,19 @@ extension SessionView {
 
   // Only sequential traversal rebuilds the key loop. Ordinary keys never walk it.
   func rebuildKeyViewLoopIfNeeded() {
-    guard keyViewLoopDirty, let snapshot, let owner = macInputWindow(self) else { return }
+    guard let snapshot, let owner = macInputWindow(self) else { return }
+    func target(_ id: UInt32) -> NSView? { eligibleKeyView(id, in: snapshot, owner: owner) }
+    guard keyViewLoopDirty || nativeKeyViews.changed(target) else { return }
+    nativeKeyViews.reset()
     keyViewLoopDirty = false
     keyLoopRebuildCount += 1
     var focusables: [NSView] = []
     var ranked: [(rank: Int64, view: NSView)] = []
     // The scene's reading order already excludes inert and covered subtrees.
     for id in snapshot.order {
-      guard let view = eligibleKeyView(id, in: snapshot, owner: owner) else { continue }
+      let candidate = target(id)
+      nativeKeyViews.record(id, in: self, target: candidate)
+      guard let view = candidate else { continue }
       let rank = macTabRank(snapshot, id) ?? 0
       if rank > 0 {
         ranked.append((rank, view))
@@ -120,7 +126,8 @@ extension SessionView {
     if let motion { pointerInput.moved(self, motion, hit) }
     interest.update(self, hit, keyboard: false)
     updateHover(hit)
-    if let cursor = pointerInput.cursor(hit) ?? macRouteDividerCursor(hit) {
+    let handle = blockHover.move(hit, windowPoint)
+    if let cursor = handle ?? pointerInput.cursor(hit) ?? macRouteDividerCursor(hit) {
       currentCursor = cursor
     } else if hit == nil {
       // Leave the cursor of a toolbar or another window alone.
@@ -186,6 +193,7 @@ extension SessionView {
     clearAppPointedPopover(self)
     interest.update(self, nil, keyboard: false)
     updateHover(nil)
+    blockHover.move(nil)
     currentCursor = pointerInput.cursor(nil) ?? .arrow
   }
 
@@ -472,6 +480,20 @@ extension NSWindow {
 // Tab, Full Keyboard Access and VoiceOver can enter through any traversal method.
 final class ExactWindow: NSWindow {
   weak var sessionView: SessionView?
+  var restored: NSRect?
+
+  /// AppKit's own saved frames leave out the toolbar, which can arrive after the window opens.
+  func saveFrame(_ key: String) {
+    if styleMask.contains(.fullScreen) { return }
+    UserDefaults.standard.set(NSStringFromRect(frame), forKey: key)
+  }
+
+  /// The saved frame, unless no display shows it.
+  func restoreFrame(_ key: String) -> NSRect? {
+    let saved = NSRectFromString(UserDefaults.standard.string(forKey: key) ?? "")
+    if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(saved) }) { restored = saved }
+    return restored
+  }
 
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
     if macVideoBlocksFocus(responder) { return false }

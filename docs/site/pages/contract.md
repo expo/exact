@@ -112,7 +112,7 @@ target/debug/exact check web apps/web-fixture/counter/app.contract
 To check another host, replace `web` with `ios`, `android`, `macos`, `linux` or `windows`. Keep the same file path. The check runs without launching the app. Try the app on each platform you plan to ship to as well.
 
 - iOS refuses a plain checkbox (`input(type="checkbox", ...)`), while accepting a switch (`input(type="checkbox", switch, ...)`) or `button(role="checkbox", aria-checked=...)`.
-- `exact check` accepts [translated text](#translated-text) with `t` on every host. Live standalone web pages and macOS support switching languages with `setLocale`.
+- `exact check` accepts [translated text](#translated-text) with `t` on every host. iOS, macOS and live standalone web pages support switching languages with `setLocale`.
 
 ## Files, indentation and literals
 
@@ -461,7 +461,28 @@ component App:
 
 ### Evaluation limits
 
-One evaluation, such as one action or the update of one derive, may take at most 65,536 list steps. The compiler warns (`lower-termination-bound`) when it cannot prove that a derive or an action stays within that limit, for example when a state list has no maximum length. Give the state a bounded type, as in `state items: Item[256] = []`, or limit the list with `slice` before you iterate over it. `exact check` gives one warning for each such input, with every place it reaches, so one edit can clear many of them. `split` can make a piece of each character, so give its text an end too, as in `text.slice(0, 1024).split(" ")`. When the text is split once for each row, the warning gives an end that fits the rows. At run time, a derive that reads another derive nests one level, and the nesting stops at 64 levels.
+One evaluation, such as one action or the update of one derive, may take at most 65,536 list steps. Past that, iOS, macOS, Android, Linux and Windows refuse the update and the page keeps what it showed, or a text that needed the value is left empty. If the update came from a reply, `failed(x)` becomes true for that resource, although the network worked. A development page on the web refuses it too and prints `IterationLimit` in the browser console. A published web page usually finishes the work and only gets slow.
+
+Steps multiply when a list is read for each item of another. `items.filter(i => items.some(j => j.id == i.id))` passes the limit at 181 items. A component's derive that is read inside such a function is charged again for each item:
+
+```contract
+fn among(terms: string[], text: string) -> string[] = terms.filter(t => text.includes(t))
+
+component Glossary(rows: string[], terms: string[]):
+  derive whole = rows.join(" ")
+  // `terms.filter(t => whole.includes(t))` would charge the steps of `whole` for each term.
+  derive found = among(terms, whole)
+  view:
+    text `${found.length}`
+
+component App:
+  view:
+    Glossary(rows=["a blue house"], terms=["blue", "red"])
+```
+
+The compiler warns (`lower-termination-bound`) when it cannot prove that a derive or an action stays within the limit, for example when a state list has no maximum length. The warning says at about how many rows the page can stop, or how many times over the limit the worst case is, and names a derive that is charged for each item. Pass that derive's value as an argument of a `fn`, or cap the list. To cap it, give the state a bounded type, as in `state items: Item[256] = []`, or limit the list with `slice` before you iterate over it. `exact check` gives one warning for each such input, with every place it reaches, so one edit can clear many of them. `split` can make a piece of each character, so give its text an end too, as in `text.slice(0, 1024).split(" ")`. When the text is split once for each row, the warning gives an end that fits the rows.
+
+At run time, a derive that reads another derive nests one level, and the nesting stops at 64 levels.
 
 ## Views and repeated content
 
@@ -750,6 +771,7 @@ component Recipe(name: string):
 
 - A route line is a name, a path and the component that draws it. A route indented under another is pushed on top of it. `:name` in a path is a parameter, which the route's component takes as a prop of the same name.
 - `outlet` in the root's view draws the current stack of screens. A pushed screen hides the screen below it. The hidden screen takes no room in the layout and keeps its state and scroll positions. `position="absolute"` and `inset=0` make a screen fill the box around the `outlet`.
+- Tab and a screen reader still reach a screen that you cover, for example with a sign-in drawn over the `outlet`. Neither an `if` nor an element with `inert` can hold the `outlet`, so [each screen turns itself off](sign-in.md#cover-the-screens-until-someone-signs-in).
 - A screen can own `state`, a `mutation` and a `resource` that reads its parameters, its own state or the root's. To handle a save after the visit ends, declare the mutation in the root and [`provide` the action](#provide-and-inject) for the screen to `inject`. Keep tasks and resources that read another resource in the root (`syntax-child-request-place`, `syntax-child-request-state`).
 - `redirect "/old" -> route` sends an old path to a route. It is a `302` unless it says `status = 301`.
 - `notfound` is the screen for a path that no route matches (`notfound render=build MyNotFound` uses a custom component; without `notfound`, the compiler adds a "Page not found" screen). On the web, a `notfound` line needs `render=build`.
@@ -845,7 +867,9 @@ component App:
   view:
     column(gap=8):
       input(value=name, input=edit, aria-label="Name")
-      button("Add", press=save, disabled=pending(added))
+      button(failed(added) ? "Try again" : "Add", press=save, disabled=pending(added))
+      if failed(added):
+        text("We could not confirm that this was saved.", role="alert", aria-live="assertive")
       if current(items):
         for i in items key=i.id:
           text(i.name)
@@ -854,6 +878,8 @@ component App:
       if failed(items):
         text("Could not load the items.")
 ```
+
+A write can get no answer, for example without a connection. `failed(added)` is then true until the next send, and [the action in a mutation's `then`](#send-a-mutation) does not run. Show success only from a reply, and leave the button usable so that a person can send the write again.
 
 - A source's lines are `url` (with `{param}` for an argument), `method`, `header "Name" "value"`, `body json` (the parameters as one JSON object, without any that only a `header` names), `graphql "..."`, and `pointer "/data"` (a JSON Pointer to the part of the answer to read). The answer is read field by field, and the fields that the type does not name are ignored.
 - For an HTTP error like `{"error":"not_available"}`, add `refusal "error"` to the source. The first nonempty top-level string in `reason` or the named field supplies both `code` and `reason`. Exact checks `reason` first. An `api` can set a default for its sources. A source can replace it or clear it with `refusal none`.
@@ -879,7 +905,9 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
 
 `current(name)` stays true while a `refresh` asks for the same arguments again, where `pending(name)` is also true. If the request for the new arguments fails, `name` keeps the earlier value and `current(name)` stays false. It is also false before the first answer and while the resource's `when` condition is false.
 
-Add `when cond` (for example `resource detail = store.item(id) when id != ""`) to skip asking while the condition is false. When the condition turns false, the request in flight is cancelled and the last answer stays: `detail` still reads it, while `match` takes `Idle`. To hide it, test the condition in the view or use `match`. A `resource` calling a declared `source` or a built-in host source (`exactTime()`, `exactAccount()`) infers its type; an external source (such as one from `app.ts`) needs `as shape Type`.
+Test `current(name)` before you use the answer for more than display: before an action or a task writes or sends it, in an editable field that shows it, and in the `when` of another resource that is asked with it. Otherwise one record's data can be saved under another's id. For a resource of a declared `source`, `exact check` warns about such a use (`lower-stale-answer`).
+
+Add `when cond` (for example `resource detail = store.item(id) when id != ""`) to skip asking while the condition is false. When the condition turns false, the request in flight is cancelled and the answer goes: `detail` reads as it did before the first answer, and `match` takes `Idle`. After a sign-out with `when token != ""`, the next person never reads the last one's answer. To keep an answer that a condition no longer asks for, copy it to a `state` first. The time and other built-in readings keep their last value. A `resource` calling a declared `source` or a built-in host source (`exactTime()`, `exactAccount()`) infers its type; an external source (such as one from `app.ts`) needs `as shape Type`.
 
 `match` on a resource has four cases: `Ok(value)` for an answer, `Pending` while it is in flight, `Failed(e)` when it failed, and `Idle` for a resource whose `when` condition is false. A resource with no `when` is never `Idle`, so the compiler refuses that case for it (`type-match-unreachable`). Reading a resource directly without `match` (as in [The date](#the-date)) reads its current value, or the type's empty default until an answer arrives (`else empty()` sets an explicit placeholder).
 
@@ -1021,7 +1049,86 @@ component App:
 
 Every screen that shows a live resource sends about one request a second, so give each one an answer that is cheap to compute. Writes sent more often than the server can answer delay other people's changes until a pause.
 
-`live` works on a source that only reads: a `GET`, a `POST` or a GraphQL query. Its resource holds one answer. For a `send`, a resource with `for` or `pages`, a collection or a placeholder, declare a second source without `live`. [Test a live read](testing.md#test-a-live-read) shows how a test moves the clock.
+`live` works on a source that only reads: a `GET`, a `POST` or a GraphQL query. Its resource holds one answer. For a `send`, a resource with `for` or `pages`, a collection or a placeholder, declare a second source without `live`. [Keep a long list up to date](#keep-a-long-list-up-to-date) uses both for one list. [Test a live read](testing.md#test-a-live-read) shows how a test moves the clock.
+
+### Keep a long list up to date
+
+A resource with `pages` cannot be live, so use two resources for a list that is both long and shared. A live one holds the first page. One with `pages` loads the rows after it when the reader asks for more.
+
+```contract
+type Post = {
+  id: string,
+  at: number,
+  text: string,
+}
+
+type Posts = {
+  items: Post[20],
+  next: string?,
+}
+
+source newest() -> Posts:
+  url "https://api.example.com/newest"
+  live
+
+source postsAfter(after: string) -> Posts:
+  url "https://api.example.com/posts?after={after}"
+
+component App:
+  state start = ""
+  state top: Post[20] = []
+  state passed: Post[20] = []
+  resource first = newest()
+  resource older = postsAfter(cursor ?? start)
+    pages cursor: string
+    next page => page.next
+    limit 10
+    when start != ""
+  derive end = first.items.at(-1)?.at ?? 0
+  derive left = top.concat(passed).filter(p => p.at <= end && !first.items.some(q => q.id == p.id))
+  derive newer = first.items.concat(left)
+  derive rows = newer.concat(older.map(page => page.items).flat().filter(p => !newer.some(q => q.id == p.id)))
+  task follow key=first.items.map(p => p.id).join(" "):
+    change(settle)
+  action settle:
+    if first.next != none && left.length <= 20 && first.items.some(p => top.some(q => q.id == p.id)):
+      passed = left.slice(0, 20)
+    else:
+      passed = []
+      start = first.next ?? ""
+    top = first.items
+  action loadMore:
+    more older
+  view:
+    scroll(height=400):
+      column(gap=8):
+        for p in rows key=p.id:
+          text(p.text, testId=`post-${p.id}`)
+        if pending(older) || pendingMore(older):
+          text("Loading…", role="status")
+        elif hasMore(older):
+          button("Load more", press=loadMore, testId="more")
+```
+
+The two overlap or leave a gap when a row moves between them, so the app handles three cases:
+
+- **A new row pushes one off the end of the first page.** The older pages begin after that row, so neither resource holds it. `left` finds it, and `settle` keeps it in `passed`. A row that disappears from above the end of the page was deleted, and is dropped.
+- **An older row moves up to the first page**, for example after an edit. Both resources hold it. `rows` takes the newer copy, so the row is not shown twice.
+- **More rows arrive at once than a page holds**, for example while the app was in the background. Nothing on the new first page was on the last one, so there may be rows between them that the app never read. `settle` then moves `start`, which clears the older pages and loads them again from the new end. It does the same when `passed` is full.
+
+`next` must name the last row, such as its time or id. With a row count for a token, each new row would move every older page by one. Only the first page is live. The older pages show what they held when they were asked for, so after a write that can change them, run `refresh older` or name `older` in the mutation's `refreshes`. A row in `passed` stays as it was when it left the first page, until the older pages start again.
+
+```contract-test
+test "A post that leaves the first page stays in the list":
+  answer fetch "https://api.example.com/newest" with 200 {"items":[{"id":"4","at":4,"text":"four"},{"id":"3","at":3,"text":"three"}],"next":"3"}
+  answer fetch "https://api.example.com/posts?after=3" with 200 {"items":[{"id":"2","at":2,"text":"two"},{"id":"1","at":1,"text":"one"}],"next":null}
+  reload
+  clock settle
+  expect text "post-1" == "one"
+  answer fetch "https://api.example.com/newest" with 200 {"items":[{"id":"5","at":5,"text":"five"},{"id":"4","at":4,"text":"four"}],"next":"4"}
+  clock +1000
+  expect text "post-3" == "three"
+```
 
 ### Keep a preview while the selected day loads
 
@@ -1127,6 +1234,8 @@ resource feed = articles(cursor ?? 0)
 - A paginated resource takes no `else`, `with`, `keep` or `for`.
 - A route's screen cannot declare one (`syntax-resource-pages-for`). Declare it in the root component, and pass its pages and actions to the screen as props.
 
+When an answer holds a list of 50 rows or more, or one without a maximum, beside an optional `next`, and nothing reads `next`, `exact check` warns that the rows after the first page are not shown (`lower-first-page-only`).
+
 To load pages as the reader scrolls, call `loadMore` from `reachend` on a [virtualized list](interactions.md#long-and-grouped-lists).
 
 ### Send a mutation
@@ -1187,6 +1296,8 @@ After a `timeout` or a lost connection, you don't know whether the server made t
 - Send again only if the server ignores a repeat. Put an id in the request that stays the same each time you send that write, and have the server skip an id it has seen.
 - A late reply never reaches a newer send.
 - In a `queue`, the next send leaves as soon as the one before it ends, even at its limit or offline. The server may still be working on the earlier write and can apply the two in either order. If the order matters, send a sequence number for the server to check.
+
+For an editor that saves as the person types, see [Send text as a person types](data.md#send-text-as-a-person-types). It keeps the unsent words through a lost connection, a closed screen and a relaunch.
 
 ### Data from a file at build time
 
@@ -1258,7 +1369,7 @@ Both forms pass `exact check` without a host. The host checks differ.
 
 Declare a timer with `task`. Each use of a child component gets its own timer. In an `if` or view `match` arm, hiding an unkeyed child stops the timer and preserves the child's state. The task and state initializers can only use values available at the root.
 
-A keyed child owns its state and timers until its key changes or it leaves the view. A child with local state can use `after`, `every`, `every(frame)` or `change`, without scheduling options. If the compiler refuses the component frame, keep the task in the parent with `key=selected` and put the display inside `for id in [selected] key=id:`.
+A keyed child owns its state and timers until its key changes or it leaves the view. A child with local state can use `after`, `every`, `every(frame)` or `change`, without scheduling options. It cannot also own a mutation or a data resource. If the compiler refuses the component frame, keep the task in the parent with `key=selected` and put the display inside `for id in [selected] key=id:`.
 
 A keyed `for` row can call a timed child directly in a `column` or a virtualized list. For a non-virtualized list, set `listStyle="none"` and wrap the call in a `column`, `row` or `view` so the child can keep its own frame. Windows refuses that list style. Use a `column` or a virtualized list when targeting all six hosts.
 
@@ -1296,7 +1407,7 @@ component App:
 
 ### The date
 
-`exactTime()` is a built-in host fact filled at launch: `epochAtZero` is the time of the launch in milliseconds since 1970, and `utcOffset` is the offset of the person's time zone in minutes. Because it is built in and synchronous, `resource time = exactTime()` infers its type without `as shape`, and you can read `time.epochAtZero` and `time.utcOffset` directly without `match`. The current time is `epochAtZero + performanceNow()`.
+`exactTime()` is a built-in host fact filled at launch: `epochAtZero` is the time of the launch in milliseconds since 1970, and `utcOffset` is the offset of the person's time zone in minutes. Because it is built in and synchronous, `resource time = exactTime()` infers its type without `as shape`, and you can read `time.epochAtZero` and `time.utcOffset` directly without `match`. The current time is `epochAtZero + performanceNow()`. `firstDayOfWeek` is the day that starts the person’s week, from 1 for Monday to 7 for Sunday, as in Temporal’s `dayOfWeek`. It follows the region and the person’s own choice in the system settings. Browsers tell only the choice of their language, so a page gives 7 in `en-US` and 1 in `de-DE`.
 
 ```contract
 component App:
@@ -1328,8 +1439,7 @@ The middle line shows “Today” because `formatDay` compares `shown` with itse
 
 If the app has a strings table that formats differently from en-US, such as `de` or `en-GB`, the host decides which of these functions you can call:
 
-- **iOS, macOS and Windows** format dates, date ranges, times, day labels and numbers for the selected [strings table](#translated-text).
-- **The web** follows the selected table only for the `formatDate` styles `"month"`, `"month-short"`, `"weekday"`, `"weekday-short"` and `"weekday-narrow"`. It refuses the other `formatDate` styles, `formatDateRange`, `formatDay`, `formatTime` and `formatNumber`.
+- **The web, iOS, macOS and Windows** format dates, date ranges, times, day labels and numbers for the selected [strings table](#translated-text).
 - **Android and Linux** refuse `formatDate`, `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` in every style.
 
 To show month or weekday names on Android or Linux, remove those calls, put the names in the strings tables and read them with `t`. Each key must be a literal, as in `month == 12 ? t("december") : t("november")`.
@@ -1360,7 +1470,7 @@ component App:
 
 If the first language is `de-AT`, Exact tries `de-AT` and then `de`, so the app shows “Hallo, Exact”. For `en-US` it shows “Hello, Exact”. If no table matches a language, Exact goes on to the next one in the person’s list of preferred languages. On macOS, this list is separate from the regional settings.
 
-In a macOS action, call `setLocale("de")` to choose German for this session. Call `setLocale("")` to follow the current system language again. Live labels, localized dates, times, numbers and `exactTime().resolvedLocale` change together. An explicit 24-hour clock setting still applies when you switch to English. Text saved in a state initializer keeps its original language.
+On iOS and macOS, call `setLocale("de")` in an action to choose German. The app keeps the choice in its preferences, named after `app.id`, and draws its first frame in German at the next launch. Without an `app.id`, or in an app that keeps a collection for each signed-in account, the choice lasts for the session. Call `setLocale("")` to follow the current system language again. Live labels, localized dates, times, numbers and `exactTime().resolvedLocale` change together, in every window of a macOS app. The layout direction and the texts that the system draws, such as its share sheet, stay in the system language. An explicit 24-hour clock setting still applies when you switch to English. Text saved in a state initializer keeps its original language.
 
 If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
 
@@ -1399,11 +1509,28 @@ Without `.input` a message chooses by the printed value: `.match $role admin {{A
 
 A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`. The labels, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
 
-`formatDate`, `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` write in the language of the selected table on iOS, macOS and Windows. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. Times also follow the person’s 24-hour setting. In a live web page, month and weekday names follow the table, and the other formats need the default `en-US`.
+`formatDate`, `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` write in the language of the selected table on iOS, macOS and Windows and in web pages. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. On iOS, macOS and Windows, times also follow the person’s 24-hour setting.
+
+`exact check android` and `exact check linux` refuse these five functions, including the `"iso"` style, when any table formats differently from `en-US`, as `ja` and `en-GB` do. For those hosts, build today’s key with `calendarAdd`, then show a key as it is or put the words in the tables. With a `today` key in each table, this label shows the translated word on the due date and the day key on other days:
+
+```contract
+component App:
+  state now = 0
+  state due = "2026-12-25"
+  resource time = exactTime()
+  derive localMs = time.epochAtZero + now + time.utcOffset * 60000
+  derive today = calendarAdd("1970-01-01", floor(localMs / 86400000), "days") ?? ""
+  task tick mount:
+    every(60000, step)
+  action step:
+    now = performanceNow()
+  view:
+    text (due == today ? t("today") : due) testId="due"
+```
 
 If `strings/en.json` is the only table and the message has no placeholders, the compiler replaces a call such as `t("title")` with the text at build time.
 
-To add a language picker to a live standalone web page, use the same two tables with this `app.contract`. The buttons switch the text in place. Fragments, embedded apps and snapshots cannot use `setLocale`.
+To add a language picker, use the same two tables with this `app.contract`. The buttons switch the text in place on iOS, macOS and a live standalone web page. Fragments, embedded apps and snapshots cannot use `setLocale`.
 
 ```contract app.contract
 component App:
@@ -1415,11 +1542,11 @@ component App:
     column:
       text(t("greeting", name="Exact"))
       button("Deutsch", press=german)
-      button("Use browser language", press=system)
+      button("Use system language", press=system)
 ```
 
-When an action succeeds, the page saves its last choice in local storage for this app. The document’s `lang` uses the matching table’s name even when the page has no live `t` calls. A page that ships without a script keeps the manifest language. On reload, that choice takes precedence over the browser language. If storage is blocked, the choice lasts for the current session. An empty string clears the choice and follows the browser again. If a table fails to load, choose the language again to retry.
+When an action succeeds, a web page saves its last choice in local storage for this app. The document’s `lang` uses the matching table’s name even when the page has no live `t` calls. A page that ships without a script keeps the manifest language. On reload, that choice takes precedence over the browser language. If storage is blocked, the choice lasts for the current session. An empty string clears the choice and follows the browser again. If a table fails to load, choose the language again to retry.
 
 If the page reads `clock.resolvedLocale`, keep `resource clock = exactTime()` active. When all clocks are idle, the language switch waits for one to open.
 
-For iOS, Android, Linux and Windows, omit `setLocale` and let the host choose the language. These targets refuse the command. To offer the choice on the web only, put the buttons and their actions in a component of their own and show it under `if page.platform == "web":`.
+For Android, Linux and Windows, omit `setLocale` and let the host choose the language. These targets refuse the command. To offer the choice on the other hosts, put the buttons and their actions in a component of their own. Show it under `if page.platform == "web":`, `elif page.platform == "ios":` and `elif page.platform == "macos":`.

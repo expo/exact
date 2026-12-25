@@ -833,6 +833,7 @@ fn markdown_menu_survives_core_registration() {
         let (mut header, _) = register(&mut selected, &plan, false, true, false, ("catalogue", ""));
         swift_hooks::link_markdown(
             crate::selection::markdown_menu(&plan),
+            false,
             &mut Vec::new(),
             &mut header,
         );
@@ -1145,12 +1146,22 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
 }
 
 #[test]
-fn standalone_uikit_links_root_settings_only_for_persisted_slots() {
-    for (marker, expected) in [(" persist", true), ("", false)] {
-        let plan = contract::compile(&format!(
-            "component App\n  state size = 12{marker}\n  view\n    text `Size ${{size}}`\n"
-        ))
-        .unwrap();
+fn standalone_uikit_links_root_settings_only_for_kept_values() {
+    let tables = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../semantics/corpus/localized/texts.contract");
+    let size = |marker| {
+        format!("component App\n  state size = 12{marker}\n  view\n    text `Size ${{size}}`\n")
+    };
+    let language = |step| {
+        format!("component App\n  state n = 0\n  action go\n    {step}\n  view\n    button t(\"plain\") press=go\n")
+    };
+    for (source, expected) in [
+        (size(" persist"), true),
+        (size(""), false),
+        (language("setLocale(\"fr\")"), true),
+        (language("n = 1"), false),
+    ] {
+        let plan = contract::compile_path_source(&tables, &source).unwrap();
         let own = registered_product(&plan, Own::Core, false, false);
         let archive = own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
@@ -1169,8 +1180,11 @@ fn text_controls_select_only_the_presenter_that_draws_the_words() {
     let linked = format!("text:\n        {link}");
     let paragraph = |run| format!("text:\n      {run}");
     let siblings = |first, second| format!("column:\n      {first}\n      {second}");
+    let filled = "text \"code\" background-color=\"#eeeeee\"";
     for (body, inline, standalone) in [
         (button.to_owned(), false, true),
+        (filled.to_owned(), false, false),
+        (paragraph(filled), false, false),
         (link.to_owned(), false, true),
         (r#"text "Hello""#.to_owned(), false, false),
         (paragraph(r#"text "plain""#), false, false),
@@ -1186,9 +1200,11 @@ fn text_controls_select_only_the_presenter_that_draws_the_words() {
         for reloadable in [false, true] {
             let mut sources = Vec::new();
             swift_link::text_sources(&mut sources, true, true, &plan, reloadable);
+            let pills = body == paragraph(filled);
             for (name, expected) in [
                 ("InlineControls.swift", inline),
-                ("TextSelectionLayout.swift", inline),
+                ("InlinePill.swift", pills),
+                ("TextSelectionLayout.swift", inline || pills),
                 ("TextControl.swift", standalone),
             ] {
                 assert_eq!(

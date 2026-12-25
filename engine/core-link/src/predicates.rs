@@ -186,6 +186,7 @@ pub fn plan_uses_android_palette(p: &Plan) -> bool {
     plan_uses_colour_roles(p)
         || plan_uses_android_progress(p)
         || exact_core_plan::needs_toggle(p)
+        || exact_core_plan::needs_slider(p)
         || p.bindings.iter().any(|b| {
             b.is_style(StyleId::CaretColor) && crate::style::caret_follows_host(p, &b)
                 || b.is_prop(PropId::ButtonStyle)
@@ -250,8 +251,10 @@ pub fn plan_uses_android_overflow(p: &Plan) -> bool {
 }
 
 fn field_command(name: &str, n: u64) -> bool {
-    matches!(name, "focus" | "blur" | "selectText" | "setRangeText")
-        || (name == "setSelectionRange" && n == 3)
+    matches!(
+        name,
+        "focus" | "blur" | "selectText" | "setRangeText" | "format"
+    ) || (name == "setSelectionRange" && n == 3)
 }
 
 /// UIKit can install field commands independently of app appearance.

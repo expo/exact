@@ -880,6 +880,41 @@ mod responsive {
     }
 
     #[test]
+    fn a_page_whose_mode_can_change_compares_its_first_rows() {
+        let design = "forma pins\naxes\n  density = compact | roomy\ntheme\n  \
+            space = 4px\n    when density=roomy: 8px\n";
+        let rows: String = (0..100).map(|i| format!("      text \"{i}\"\n")).collect();
+        let pin = r#"-exact-mode=(on ? "density=roomy" : "density=compact")"#;
+        for (press, pin, trusts) in [
+            ("on = !on", r#"-exact-mode="density=roomy""#, true),
+            (r#"setMode("density", "roomy")"#, "", false),
+            ("on = !on", pin, false),
+        ] {
+            let source = format!(
+                r#"component App:
+  state on = false
+  state count = 0
+  action flip:
+    {press}
+  action add:
+    count = count + 1
+  view:
+    column {pin}:
+      button "Flip" press=flip
+      button "Add" press=add
+      text `${{count}}`
+      if on:
+        text "On"
+      column gap="space":
+        text "Inside"
+{rows}"#
+            );
+            let html = release(&source, Some(design));
+            assert_eq!(html.contains("coldPatch"), trusts, "{press} {pin}");
+        }
+    }
+
+    #[test]
     fn authored_media_blocks_drop_the_resize_subscription() {
         let source = r#"
 style Card:
@@ -918,6 +953,35 @@ component App:
         assert!(html.contains(crate::tint::AGAIN));
         assert!(html.contains("color-scheme:dark"));
         assert!(!html.contains("<script"));
+    }
+
+    #[test]
+    fn an_inherited_design_colour_is_read_again_in_another_mode_or_scheme() {
+        let design = "forma ink\naxes\n  density = compact | roomy\ntheme\n  \
+            ink = light-dark(#112233, #aabbcc)\n    when density=roomy: light-dark(#334455, #ccddee)\n";
+        let text = |color: &str, boundary: &str| {
+            let source = format!(
+                "component App:\n  view:\n    column {color}:\n      \
+                 column {boundary}:\n        text \"Ink\"\n"
+            );
+            let html = release(&source, Some(design));
+            let (above, _) = html.rsplit_once("Ink<").unwrap();
+            let boundary = above.rsplit("<div").nth(1).unwrap();
+            boundary
+                .split_once("color:")
+                .map(|(_, css)| css.split(';').next().unwrap().to_owned())
+        };
+        let ink = r#"color="ink""#;
+        let dark = r#"padding=4 color-scheme="dark""#;
+        let roomy = r#"-exact-mode="density=roomy""#;
+        let pair = |light, dark| Some(format!("light-dark(#{light}ff, #{dark}ff)"));
+        assert_eq!(text(ink, dark), pair("112233", "aabbcc"));
+        assert_eq!(text(ink, roomy), pair("334455", "ccddee"));
+        // Without a design colour above it, a boundary sets no colour.
+        for color in [r##"color="#445566""##, "padding=1"] {
+            assert_eq!(text(color, dark), None);
+            assert_eq!(text(color, roomy), None);
+        }
     }
 
     #[test]
@@ -1113,6 +1177,74 @@ theme
     }
 }
 
+/// Only a hint whose colour differs between fields or turns costs a property, and only a turn
+/// costs a script.
+#[test]
+fn a_hint_pays_for_the_colours_it_can_take() {
+    let hint = |color: &str| {
+        crate::expr_tests::build(&format!(
+            r##"component App:
+  view:
+    column:
+      for tone in ["#112233", "#445566"] key=tone:
+        input placeholder="Example" aria-label=tone:
+          ::placeholder:
+            color={color}
+"##
+        ))
+        .unwrap()
+    };
+    let fixed = hint("\"#385169\"");
+    assert!(
+        fixed.contains("::placeholder{color:#385169ff;opacity:1}"),
+        "{fixed}"
+    );
+    assert!(!fixed.contains("--exact-placeholder"), "{fixed}");
+    let rows = hint("tone");
+    for css in [
+        "::placeholder{color:var(--exact-placeholder,revert);opacity:1}",
+        "--exact-placeholder:#112233ff",
+        "--exact-placeholder:#445566ff",
+    ] {
+        assert!(rows.contains(css), "{css} in {rows}");
+    }
+    let cleared = hint("(tone == \"#112233\" ? \"unset\" : tone)");
+    assert_eq!(
+        cleared.matches("--exact-placeholder:").count(),
+        1,
+        "{cleared}"
+    );
+    for page in [fixed, rows, cleared] {
+        assert!(!page.contains("<script"), "{page}");
+    }
+}
+
+/// An action with two writes needs turns, which a look of a button or a hint selects by itself.
+#[test]
+fn a_look_that_follows_state_takes_two_writes() {
+    for control in [
+        "button \"Look\" press=check appearance=\"none\":\n        :active:",
+        "input placeholder=\"Example\" aria-label=\"Name\":\n        ::placeholder:",
+    ] {
+        let page = crate::expr_tests::build(&format!(
+            r##"component App:
+  state invalid = false
+  state count = 0
+  action check:
+    count = count + 1
+    invalid = !invalid
+  view:
+    column:
+      {control}
+          color=(invalid ? "#BC002D" : "#385169")
+      button "Check" press=check
+"##
+        ))
+        .unwrap();
+        assert!(page.contains("#bc002dff"), "{control}: {page}");
+    }
+}
+
 /// `:active` takes the authored opacity and scale. A press eases, and the element's own
 /// `transition` outranks that rule.
 #[test]
@@ -1137,8 +1269,7 @@ fn a_press_changes_opacity_and_scale() {
     )
     .unwrap();
     for css in [
-        ":active{scale:1.5!important}",
-        ":active{opacity:0.8!important}",
+        ":active{scale:1.5!important;opacity:0.8!important}",
         ":active{scale:0.5!important}",
         ":active{scale:0.9!important}",
         "]){transition:scale .12s ease-out,opacity .12s ease-out}}",
