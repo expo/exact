@@ -103,6 +103,10 @@ pub(super) fn write_check_code(
             let pc = r.position();
             let b = r.u8().map_err(|_| CodeError::Truncated { pc })?;
             let op = Opcode::from_wire_for::<KEYS>(b).ok_or(CodeError::UnknownOpcode { pc, byte: b })?;
+            #[cfg(exact_count_scalars)]
+            if op == Opcode::CountScalars && self.scalar_counts.is_empty() {
+                return Err(CodeError::BadIndex { pc, table: "scalar_counts", index: 0 });
+            }
             #[cfg(exact_send_keys)]
             if let Some(index) = keyed {
                 if op != Opcode::Send {

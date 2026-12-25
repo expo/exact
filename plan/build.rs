@@ -355,8 +355,14 @@ fn validate(schema: &Schema) {
                 + usize::from(t.timer_extension)
                 + usize::from(t.default_extension)
                 + usize::from(t.function_extension),
-            usize::from(i > base_len && !matches!(t.name.as_str(), "page_targets" | "time_zones")),
-            "only list_maxima, page_targets and time_zones extend the base decoder"
+            usize::from(
+                i > base_len
+                    && !matches!(
+                        t.name.as_str(),
+                        "page_targets" | "time_zones" | "scalar_counts" | "date_styles"
+                    )
+            ),
+            "only list_maxima, page_targets, time_zones, scalar_counts and date_styles extend the base decoder"
         );
         assert!(!t.component_frames_extension || t.component_extension);
         assert!(
@@ -531,6 +537,8 @@ fn main() {
         live,
         zones,
         timeouts,
+        scalars,
+        dates,
         send_keys,
         ..
     } = product::selected(".");
@@ -545,9 +553,30 @@ fn main() {
     let text = std::fs::read_to_string(SCHEMA_PATH).expect("read tables/format.json");
     let value: serde_json::Value = serde_json::from_str(&text).expect("format.json parses");
     let mut schema: Schema = serde_json::from_value(value.clone()).expect("format.json shape");
-    // Pruning a decoder must leave every later table at its original wire ID.
+    validate(&schema);
+    // These literals belong to the optional table's digest. The core call keeps
+    // its wire signature so a plan without the table still runs on earlier hosts.
+    let date_table = value["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "date_styles")
+        .unwrap();
+    let styles: Vec<String> = serde_json::from_value(date_table["styles"].clone()).unwrap();
+    let date = schema
+        .stdlib
+        .iter_mut()
+        .find(|f| f.name == "formatDate")
+        .unwrap();
+    for style in &styles {
+        write!(date.params[2], " | {style:?}").unwrap();
+    }
+    // Pruning a decoder must preserve the wire IDs of later tables and instructions.
     for (i, t) in schema.tables.iter_mut().enumerate() {
         t.wire_id = i;
+    }
+    for (i, op) in schema.opcodes.iter_mut().enumerate() {
+        op.wire_id = i;
     }
     if std::env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
         schema.tables.retain(|t| !t.timer_extension);
@@ -559,21 +588,26 @@ fn main() {
         println!("cargo:rustc-cfg=exact_no_page");
         schema.tables.retain(|t| t.name != "page_targets");
     }
-    for (i, op) in schema.opcodes.iter_mut().enumerate() {
-        op.wire_id = i;
+    if !scalars {
+        schema.tables.retain(|t| t.name != "scalar_counts");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_date_styles)");
+    if dates {
+        println!("cargo:rustc-cfg=exact_date_styles");
+    } else {
+        schema.tables.retain(|t| t.name != "date_styles");
     }
     if !functions {
         schema.tables.retain(|t| !t.function_extension);
-        schema
-            .opcodes
-            .retain(|op| op.format_extension.as_deref() != Some("functions"));
     }
     if !send_keys {
         schema.tables.retain(|t| !t.send_key_extension);
-        schema
-            .opcodes
-            .retain(|op| op.format_extension.as_deref() != Some("send_keys"));
     }
+    schema.opcodes.retain(|op| {
+        op.format_extension
+            .as_ref()
+            .is_none_or(|name| schema.tables.iter().any(|t| t.name == *name))
+    });
     if !live {
         schema.tables.retain(|t| !t.live_extension);
     }
@@ -627,6 +661,8 @@ fn main() {
         schema.format_version
     );
     let _ = writeln!(w);
+    writeln!(w, "/// Additional formatDate styles, in mask order.").unwrap();
+    writeln!(w, "pub const DATE_STYLES: [&str; 3] = {styles:?};").unwrap();
     codec::write_table_ids(&mut w, &schema, &table_digests);
 
     // ---- enums ------------------------------------------------------------
@@ -839,6 +875,8 @@ fn main() {
         "pub enum Operand {{ U8, U16, U32, F64, Str, Enum(&'static str), Idx(&'static str) }}"
     );
     let _ = writeln!(w, "impl Opcode {{");
+    let wire_count = schema.opcodes.last().unwrap().wire_id + 1;
+    let _ = writeln!(w, "    /// Wire slots, including gaps for unlinked instructions.\n    pub const WIRE_COUNT: usize = {wire_count};");
     let _ = writeln!(w, "    /// Every opcode, in wire order.");
     let _ = writeln!(
         w,
@@ -854,9 +892,7 @@ fn main() {
     let _ = writeln!(w, "    /// From the wire byte.");
     w.push_str("    pub fn from_wire(v: u8) -> Option<Self> { Self::from_wire_for::<true>(v) }\n");
     w.push_str("    fn from_wire_for<const KEYS: bool>(v: u8) -> Option<Self> { ");
-    if !send_keys && offsets.len() == schema.opcodes.len() + 1 {
-        w.push_str("Self::ALL.get(v as usize).copied() }\n");
-    } else {
+    if send_keys {
         w.push_str("match v {\n");
         for op in &schema.opcodes {
             let guard = if op.format_extension.as_deref() == Some("send_keys") {
@@ -871,6 +907,14 @@ fn main() {
             );
         }
         w.push_str("        _ => None } }\n");
+    } else if wire_count == schema.opcodes.len() {
+        let _ = writeln!(w, "Self::ALL.get(v as usize).copied() }}");
+    } else {
+        let mut by_byte = vec!["None".to_owned(); wire_count];
+        for op in &schema.opcodes {
+            by_byte[op.wire_id] = format!("Some(Opcode::{})", op.name);
+        }
+        let _ = writeln!(w, "const BY_BYTE: &[Option<Opcode>] = &[{}]; BY_BYTE.get(v as usize).copied().flatten() }}", by_byte.join(", "));
     }
     let pages = schema
         .opcodes
@@ -888,12 +932,8 @@ fn main() {
         w,
         "    #[inline] pub fn operands(self) -> &'static [Operand] {{ const LAYOUTS: &[&[Operand]] = &["
     );
-    let mut next = 0;
+    let mut layouts = vec![String::new(); wire_count];
     for op in &schema.opcodes {
-        for _ in next..op.wire_id {
-            let _ = writeln!(w, "        &[],");
-        }
-        next = op.wire_id + 1;
         let ops: Vec<String> = op
             .operands
             .iter()
@@ -908,7 +948,10 @@ fn main() {
                 _ => unreachable!(),
             })
             .collect();
-        let _ = writeln!(w, "        &[{}],", ops.join(", "));
+        layouts[op.wire_id] = ops.join(", ");
+    }
+    for layout in layouts {
+        let _ = writeln!(w, "        &[{layout}],");
     }
     let _ = writeln!(w, "    ]; LAYOUTS[self as usize] }}");
     let _ = writeln!(w, "}}");

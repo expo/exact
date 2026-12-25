@@ -63,6 +63,33 @@ pub use entry::entry_identifier;
 pub use family_name::is_css_family_name;
 pub use units::Units;
 pub use unsettled::is_literal;
+
+impl Plan {
+    /// Whether any code counts the scalars of a string.
+    pub fn counts_scalars(&self) -> bool {
+        #[cfg(exact_count_scalars)]
+        {
+            !self.scalar_counts.is_empty()
+        }
+        #[cfg(not(exact_count_scalars))]
+        {
+            false
+        }
+    }
+
+    /// Whether any code formats a standalone month or weekday name.
+    pub fn has_date_styles(&self) -> bool {
+        #[cfg(exact_date_styles)]
+        {
+            !self.date_styles.is_empty()
+        }
+        #[cfg(not(exact_date_styles))]
+        {
+            false
+        }
+    }
+}
+
 /// Static routes store this sentinel in `routes.pages` (LLP 1235 D2).
 /// `routes.pages_args` holds a `Value::List` of strings. Authored identifiers exclude `@`.
 pub const STATIC_PAGES: &str = "@static";

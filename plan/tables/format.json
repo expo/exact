@@ -1370,6 +1370,19 @@
       ]
     },
     {
+      "name": "scalar_counts", "format_extension": true,
+      "_comment": "One empty row selects the CountScalars instruction.",
+      "fields": []
+    },
+    {
+      "name": "date_styles", "format_extension": true,
+      "_comment": "LLP 1248 D4. One nonzero mask of standalone formatDate styles in bit order. Older readers must reject these calls even in a plan without locale tables.",
+      "styles": ["month", "month-short", "weekday-short"],
+      "fields": [
+        {"name": "mask", "codec": "u8"}
+      ]
+    },
+    {
       "name": "send_keys", "format_extension": true, "send_key_extension": true,
       "_comment": "LLP 1172.013 E11. One scalar key type per keyed parallel mutation, in mutation order.",
       "fields": [
@@ -1814,6 +1827,7 @@
     { "name": "FailureMoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
     { "name": "CallActionProp", "operands": ["idx:actions", "u16"], "format_extension": "component_use_actions", "_comment": "Call the action prop placeholder with the given argument count in the current turn (LLP 1243.002 D1)." },
     { "name": "CallFn", "operands": ["idx:functions"], "format_extension": "functions" },
+    { "name": "CountScalars", "operands": [], "format_extension": "scalar_counts" },
     { "name": "SendKey", "operands": ["idx:mutations"], "format_extension": "send_keys", "_comment": "Consume one key immediately before the matching Send. Send counts only source arguments." },
     { "name": "PendingKey", "operands": ["idx:mutations"], "format_extension": "send_keys", "_comment": "Replace the key on the stack with its pending flag." }
   ],

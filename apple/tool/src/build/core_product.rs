@@ -495,6 +495,7 @@ impl Selected {
         registry: &mut String,
     ) -> Result<()> {
         self.config.switch_control = exact_core_plan::needs_switch(plan);
+        self.config.system_spacing = exact_core_plan::needs_system_spacing(plan);
         self.config.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
         self.config.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
         if !self.text_root && !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
@@ -811,6 +812,10 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.tier2, TIER2_TEXT),
         (plan.control_label, "exact_control_label"),
         (plan.switch_control, "exact_switch_control"),
+        (
+            !(plan.system_spacing || plan.development),
+            super::NO_SYSTEM_SPACING,
+        ),
         (plan.select_control, "exact_select_control"),
         (plan.date_picker, "exact_date_input"),
         (plan.live_options, "exact_live_options"),
@@ -865,6 +870,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.playback.audio, "exact_audio"),
             (plan.playback.audio_reports, "exact_audio_reports"),
             (plan.playback.video_policy, "exact_video_policy"),
+            (plan.playback.now_playing(), "exact_now_playing"),
             (plan.wakelock, "exact_wakelock"),
             (plan.uses_no_std(), NO_STD),
         ]));
@@ -1061,6 +1067,8 @@ pub struct CoreArchivePlan {
     pub select_control: bool,
     pub live_options: bool,
     pub switch_control: bool,
+    /// Whether a column or a row stands its boxes apart as SwiftUI does.
+    pub system_spacing: bool,
     pub grouped_rows: bool,
     pub section_reorder: bool,
     pub localized: bool,

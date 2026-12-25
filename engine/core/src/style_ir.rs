@@ -43,9 +43,6 @@ impl StylePropId {
     pub const BOX_SIZING: Self = Self(12);
     pub const SHRINK: Self = Self(13);
     pub const POSITION: Self = Self(14);
-    /// The `POSITION` keyword of a page that another covers. Its low byte is `fixed`, for the
-    /// solver. In paint order the page is no positioned box and stays below the page on top.
-    pub const ASIDE: u16 = 0x104;
     pub const TEXT_ALIGN: Self = Self(15);
     pub const WEIGHT: Self = Self(16);
     pub const APPEARANCE: Self = Self(17);
@@ -356,6 +353,11 @@ impl StylePropId {
                 Keyword(0..=2) => p.sizing(),
                 _ => matches!(v, Length(_) | Percent(_) | Calc(_) | Math(1..) | Rem(_)),
             },
+            Self::ROW_GAP | Self::COLUMN_GAP | Self::GAP
+                if SYSTEM_SPACING && v == StyleValue::SYSTEM_GAP =>
+            {
+                true
+            }
             Self::GAP | Self::ROW_GAP | Self::COLUMN_GAP | Self::PADDING => {
                 matches!(v, Length(_) | Percent(_) | Calc(_) | Math(1..) | Rem(_))
             }
@@ -381,13 +383,16 @@ impl StylePropId {
             Self::WEIGHT => matches!(v, Keyword(1..=1000) | HeadingWeight),
             Self::TEXT_ALIGN => matches!(v, Keyword(1..=6)),
             Self::APPEARANCE => matches!(v, Keyword(1..=2)),
-            Self::POSITION => matches!(v, Keyword(0..=4 | Self::ASIDE)),
+            Self::POSITION => matches!(v, Keyword(0..=4)),
             Self::FIXED_CONTAINER => matches!(v, Keyword(1)),
             Self::BOX_SIZING | Self::SHORTHAND => matches!(v, Keyword(0 | 1)),
             Self(id) => id >= 0x8000,
         }
     }
 }
+
+/// Whether the distances of SwiftUI's stacks are linked. A product without them says so.
+pub const SYSTEM_SPACING: bool = cfg!(all(target_vendor = "apple", not(exact_no_system_spacing)));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StyleOperand {
@@ -677,6 +682,7 @@ pub struct ComputedStyle {
     /// Named styles and root-relative lengths read the body even under a fixed font.
     pub(crate) named: bool,
     inset_hidden: bool,
+    system_line: named::SystemLine,
     tokens: Tokens,
 }
 #[cfg(target_pointer_width = "64")]
@@ -720,6 +726,7 @@ impl Default for ComputedStyle {
             inherits: 4095,
             named: false,
             inset_hidden: false,
+            system_line: Default::default(),
             tokens: Tokens::default(),
         }
     }
@@ -801,6 +808,7 @@ impl ComputedStyle {
     /// ([`range::font_size`]), and a size outside it refuses the turn where it is made.
     fn set_font(&mut self, points: f64) -> Result<(), CoreFault> {
         let size = range::font_size(points)?;
+        self.system_line = Default::default();
         self.font_size = size.units;
         self.text.presence |= 1;
         self.text.precise_size = size.precise;
@@ -875,6 +883,7 @@ impl ComputedStyle {
             && self.display == other.display
             && self.font_size == other.font_size
             && self.text.precise_size == other.text.precise_size
+            && self.system_line == other.system_line
             && self.text.weight == other.text.weight
             && self.text.face == other.text.face
             && self.text.start == other.text.start
@@ -1007,6 +1016,7 @@ impl ComputedStyle {
         ) | u16::from(
             self.font_size != other.font_size
                 || self.text.precise_size != other.text.precise_size
+                || self.system_line != other.system_line
                 || self.text.font() != other.text.font(),
         ) << 1
             | u16::from(
@@ -1075,7 +1085,7 @@ impl ComputedStyle {
             (P::BOX_SIZING, StyleValue::Keyword(k)) => self.border_box = k == 1,
             (P::POSITION, StyleValue::Keyword(k)) => {
                 self.position = k as u8;
-                self.relative = matches!(k, 1..=4);
+                self.relative = k != 0;
             }
             (P::SHRINK, StyleValue::Factor(bits)) => self.shrink_bits = bits,
             (P::FLEX_GROW, StyleValue::Factor(bits)) => self.grow_bits = bits,

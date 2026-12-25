@@ -120,7 +120,7 @@ pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
 
 pub(crate) fn primitive_arity(op: Opcode) -> Option<usize> {
     match op {
-        Opcode::Neg | Opcode::Not => Some(1),
+        Opcode::Neg | Opcode::Not | Opcode::CountScalars => Some(1),
         Opcode::Eq | Opcode::Ne => Some(2),
         _ => js_binary_operator(op).map(|_| 2),
     }
@@ -553,6 +553,9 @@ fn page_list_call(plan: &Plan, f: Stdlib, args: &[Entry]) -> Checked<Entry> {
 
 /// The compiler supplies an empty string for the default locale.
 pub(crate) fn check_format<'a>(f: Stdlib, text: impl Fn(usize) -> Option<&'a str>) -> Checked<()> {
+    if f == Stdlib::FormatDate && text(2).and_then(crate::texts::date_field).is_some() {
+        return Ok(());
+    }
     if f.localized() && text(f.arity() - 1) != Some("") {
         return Err(format!("Live {} needs the default en-US locale", f.name()));
     }

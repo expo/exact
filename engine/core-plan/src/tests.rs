@@ -575,6 +575,7 @@ component App:
     positive.insert("table.page_targets".into());
     positive.insert("table.functions".into());
     positive.insert("table.time_zones".into());
+    positive.insert("table.scalar_counts".into());
     positive.extend(
         Stdlib::ALL
             .into_iter()
@@ -613,7 +614,7 @@ component App:
         if matches!(host, AdmissionHost::AppKit | AdmissionHost::Portable) {
             expected.extend(support::LOCALIZED.iter().copied().map(String::from));
         }
-        if host == AdmissionHost::UIKit
+        if matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas)
             && cfg!(any(
                 not(exact_core_product),
                 all(exact_native, exact_video_policy)
