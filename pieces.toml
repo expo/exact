@@ -3235,6 +3235,7 @@ grow = [
   [8, "Draw system colours in an SVG on iOS. An SVG paint with a system colour, such as `-exact-secondary-grouped-background`, was refused on iOS, written out or through a Forma token."],
   [20, "A text can have room between its lines while every line keeps the height that its text style or font gives."],
   [13, "Give a symbol without a size its natural size on Android, so that every role draws (LLP 1224.000 D2)."],
+  [130, "An app with a reorder list or a snap pager publishes an edit beside them from the edited rows. The engine asks which rows a list and a pager read, and compares only those."],
 ]
 
 [[piece]]
@@ -4401,6 +4402,7 @@ grow = [
   [82, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
   [8, "Split the layout seam's output and tree code into modules. A source file holds at most 1,500 lines, and layout_seam.rs has 1,489 while several layout changes are being written."],
   [64, "A text can have room between its lines while every line keeps the height that its text style or font gives."],
+  [12, "The engine can ask whether a pending edit changed a node's properties, so a text that changes inside a reorder list is published from its own row."],
 ]
 
 [[piece]]
