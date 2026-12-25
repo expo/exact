@@ -1,8 +1,8 @@
 <!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
 
-# Recipe: a WebSocket feed on the web
+# Recipe: subscribe to a WebSocket on the web
 
-Open a WebSocket from a web app, send a subscription and show the latest price that the feed sends.
+Open a declared WebSocket on a web page, subscribe to a feed, and show the latest price it sends.
 
 **Targets** Web
 
