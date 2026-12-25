@@ -874,6 +874,7 @@ grow = [
   [12, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [57, "A Linux app's build compiles each Rust provider into a library beside the program and puts it in the Debian package."],
   [1, "The check of an app without a video or an audio leaves the player events out on Android."],
+  [3, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
 ]
 
 [[piece]]
@@ -3219,6 +3220,7 @@ grow = [
   [9, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
   [10, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
   [37, "An app keeps running when iOS measures a page that a replacement has just retired, and a development build names what refused a measurement."],
+  [56, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
 ]
 
 [[piece]]
@@ -5590,6 +5592,7 @@ grow = [
   [145, "The program loads a Rust provider's library from its own folder and refuses one of another build."],
   [342, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
   [39, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
+  [141, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
 ]
 
 [[piece]]
@@ -5691,6 +5694,7 @@ grow = [
   [1, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
   [83, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
   [6, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
+  [39, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
 ]
 
 [[piece]]
