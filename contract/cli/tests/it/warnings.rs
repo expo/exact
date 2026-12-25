@@ -222,6 +222,12 @@ fn a_back_control_drawn_under_the_system_back_is_named_with_the_opt_out() {
         &format!("header\n  text \"Detail\" role=\"heading\"\n{BACK}"),
     );
     assert_eq!(warned(&below), [(BACK_TWICE.to_string(), 18)], "{below}");
+    // These bars have a Back button too.
+    for look in ["transparent", "clear", "opaque"] {
+        let route = format!("navigationBar=\"{look}\"");
+        let seen = pushed(NAMED, &route, BACK);
+        assert_eq!(warned(&seen), [(BACK_TWICE.to_string(), 16)], "{seen}");
+    }
     // And in a `header` that is not the route's first child, which is a
     // box in the page.
     let second = pushed(

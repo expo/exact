@@ -430,6 +430,7 @@ fn build_at(
         own.config.file_picker = hooks.file_picker;
         own.config.file_cancel = hooks.file_cancel;
         own.config.slider_text = hooks.slider_text;
+        own.config.slider_neutral = hooks.slider_neutral;
         own.config.bound_path = plan
             .nodes
             .iter()
@@ -475,6 +476,8 @@ fn build_at(
         own.config.leading_titles =
             flags.nav_chrome && (reloadable || selection::leading_titles(&plan));
         sources.swift(own.config.leading_titles, "swift/LeadingTitle");
+        let clear_bars = flags.nav_chrome && (reloadable || selection::clear_bars(&plan));
+        sources.swift(clear_bars, "scroll-edge/ClearBar");
         sources.swift(hooks.tabs_acceptance, "tool/tests/navigation/Tabs");
         if hooks.navigation_acceptance {
             sources.group(
