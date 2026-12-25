@@ -569,6 +569,109 @@ component Login:
   });
 }
 
+for (const [what, name, routes, paths] of [
+  ['of a visitor', 'guard-sheet-page', `home "/" render=client Home`, ['/private']],
+  ['of an app', 'guard-sheet-first', `home "/" render=client Home:
+    when session.signedIn else redirect login`, ['/', '/private']],
+  ['of a tab', 'guard-sheet-tab', `tab home "/" render=client Home
+  tab account "/account" render=client Private:
+    when session.signedIn else redirect login
+    detail "/account/detail" render=client Private`, ['/', '/account', '/account/detail']],
+]) published(`a modal login page instead of the first page ${what} is a page`, name, `type Session = {
+  signedIn: bool,
+}
+source getSession() -> Session:
+  url "https://session.invalid/session"
+routes nav:
+  ${routes}
+  private "/private" render=client Private:
+    when session.signedIn else redirect login
+  login "/login" modal render=client Login
+component App:
+  resource session = getSession() as shape Session else empty()
+  view:
+    column:
+      outlet
+component Home:
+  view:
+    column:
+      h1 "home"
+      link "Private" href="/private"
+component Private:
+  view:
+    h1 "private"
+component Login:
+  view:
+    column:
+      h1 "login"
+`, '/', async page => {
+  await page.route('https://session.invalid/**', route => route.fulfill({
+    json: {signedIn: false}, headers: {'access-control-allow-origin': '*'},
+  }));
+  const login = async sheets => {
+    await page.getByRole('heading', {name: 'login'}).waitFor();
+    expect(page.url()).toEndWith('/login');
+    expect(await page.getByRole('dialog').count()).toBe(sheets);
+  };
+  for (const path of paths) {
+    await page.goto(new URL(path, page.url()).href);
+    await login(0);
+  }
+  if (paths.includes('/')) return;
+  // Beside a page that shows, the login page is a sheet.
+  await page.goto(new URL('/', page.url()).href);
+  await page.getByRole('link', {name: 'Private'}).click();
+  await login(1);
+  await page.locator('h1', {hasText: 'home'}).waitFor();
+});
+
+published('a modal page is a sheet only over a page that was on the screen', 'fresh-sheet', `routes nav:
+  home "/" render=client Home
+  item "/item" render=client Login
+    edit "/item/edit" modal render=client Login
+  login "/login" modal render=client Login
+component App:
+  action out:
+    nav = reset(nav, path("login"))
+  action sheet:
+    nav = push(nav, path("login"))
+  action edit:
+    nav = open(nav, path("edit"))
+  action away:
+    nav = back(nav)
+  view:
+    column:
+      outlet
+      button "Out" press=out
+      button "Sheet" press=sheet
+      button "Edit" press=edit
+      button "Away" press=away
+component Home:
+  view:
+    column:
+      h1 "home"
+component Login:
+  view:
+    column:
+      h1 "login"
+`, '/', async page => {
+  const press = name => page.getByRole('button', {name}).click({force: true});
+  for (const [name, sheets, under] of [['Sheet', 1, 'home'], ['Out', 0, 'home'], ['Edit', 0, 'login']]) {
+    await page.goto(new URL('/', page.url()).href);
+    await press(name);
+    await page.waitForURL(name === 'Edit' ? '**/item/edit' : '**/login');
+    await page.getByRole('heading', {name: 'login'}).waitFor();
+    expect(await page.getByRole('dialog').count()).toBe(sheets);
+    // Back shows the page under it, and from there the modal page is a sheet.
+    if (sheets) continue;
+    await press('Away');
+    await page.getByRole('heading', {name: under}).waitFor();
+    await press('Sheet');
+    await page.waitForURL('**/login');
+    expect(await page.getByRole('dialog').count()).toBe(1);
+  }
+});
+
 published('a page beside a guarded one knows its depth and fragment', 'guard-depth', `routes nav:
   constructor "/" render=request
   item "/item/:id" render=request
