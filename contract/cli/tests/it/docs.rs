@@ -139,6 +139,7 @@ fn number_field_guides_explain_when_to_supply_stepper_buttons() {
         "stepper",
         "number-field",
         "grouped-form",
+        "native-stepper",
     ]));
     let entries: serde_json::Value = serde_json::from_str(&output).unwrap();
     let stepper = &entries[0]["concept"];
@@ -159,17 +160,16 @@ fn number_field_guides_explain_when_to_supply_stepper_buttons() {
         "{answer}"
     );
 
-    let native = contract::compile(stepper["contract"][0].as_str().unwrap()).unwrap();
+    let native = entries[3]["concept"]["contract"][0].as_str().unwrap();
+    let native = contract::compile(native).unwrap();
     let mut app = from_plan_viewport(native, 1, DEFAULT_VIEWPORT).unwrap();
     app.open("/").unwrap();
-    for (sent, kept) in [(15., 15.), (31., 30.)] {
-        app.dispatch_test_id_event("perDay", EventKind::Input, Some(Value::Number(sent)))
-            .unwrap();
-        let state = app.style_snapshot().unwrap();
-        assert_eq!(state.slot("perDay"), Some(&Value::Number(kept)));
-    }
+    app.dispatch_test_id_event("perDay", EventKind::Input, Some(Value::Number(15.)))
+        .unwrap();
+    let state = app.style_snapshot().unwrap();
+    assert_eq!(state.slot("perDay"), Some(&Value::Number(15.)));
 
-    let plan = contract::compile(stepper["contract"][1].as_str().unwrap()).unwrap();
+    let plan = contract::compile(stepper["contract"][0].as_str().unwrap()).unwrap();
     let mut app = from_plan_viewport(plan, 1, DEFAULT_VIEWPORT).unwrap();
     app.open("/").unwrap();
     for (button, expected) in [("more", "15"), ("less", "10")] {

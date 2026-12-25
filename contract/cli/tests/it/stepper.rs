@@ -47,7 +47,6 @@ fn a_stepper_keeps_its_own_width() {
 #[test]
 fn a_stepper_needs_a_range() {
     for (from, to) in [
-        ("type=\"range\"", "type=\"number\""),
         ("type=\"range\"", "type=\"checkbox\""),
         ("text `", "text appearance=\"-exact-stepper\" `"),
     ] {

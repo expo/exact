@@ -238,7 +238,8 @@ pub(crate) fn check_neutral_value(
             a.span,
         );
     }
-    if matches!(&a.value, Expr::Str(s, _) if !s.trim().parse::<f64>().is_ok_and(f64::is_finite)) {
+    let number = |s: &str| s.trim().parse::<f64>().is_ok_and(f64::is_finite);
+    if matches!(&a.value, Expr::Str(s, _) if !number(s)) || matches!(a.value, Expr::Bool(..)) {
         return err(
             "lower-attr-value",
             "`-exact-neutral-value` takes a number between `min` and `max`",
