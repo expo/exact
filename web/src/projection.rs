@@ -1147,6 +1147,8 @@ fn open(
                     }
                     if tag == "img" && id == PropId::ImageSource {
                         img_src_at = Some(attrs.len());
+                    }
+                    if matches!(id, PropId::ImageSource | PropId::Poster) {
                         if let Some(path) =
                             crate::assets::image_paths::unmapped(plan, value.as_str())
                         {

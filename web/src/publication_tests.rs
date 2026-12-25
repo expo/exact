@@ -1258,3 +1258,40 @@ fn scripts_that_import_one_another_move_together() {
         assert!(assets.contains_key(path), "{path}");
     }
 }
+
+#[test]
+fn computed_poster_publishes_the_initial_file_or_points_to_the_video() {
+    use std::fs;
+    let source = r#"component App:
+  state k = "red"
+  action swap:
+    k = "blue"
+  view:
+    column:
+      video src="/movie.mp4" poster=`/assets/${k}.png`
+      button "Swap" press=swap
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    let missing = crate::build_unmeasured(&request);
+    assert_eq!(missing.exit_code, 1, "{:?}", missing.findings);
+    let d = &missing.findings[0];
+    assert!(d.message.contains("/assets/red.png"), "{d:?}");
+    assert_eq!(d.range.as_ref().unwrap().line, 7);
+    assert!(!request.out.exists());
+
+    fs::create_dir(request.app.join("assets")).unwrap();
+    fs::write(request.app.join("assets/red.png"), "red").unwrap();
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let html = fs::read_to_string(request.out.join("index.html")).unwrap();
+    let poster = html
+        .split_once("poster=\"/")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    assert!(poster.starts_with("assets/red."));
+    assert_eq!(fs::read(request.out.join(poster)).unwrap(), b"red");
+}

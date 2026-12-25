@@ -928,6 +928,7 @@ pub(crate) fn collect(
 ) -> Result<Collected, String> {
     let mut result = Collected::default();
     let mut sources = Vec::new();
+    let mut computed = BTreeSet::new();
     let mut dynamic_seeds: Vec<(Code, Option<ArmsId>)> = Vec::new();
     for (_, node) in plan.view_nodes() {
         for binding in crate::plan::bindings(plan, &node) {
@@ -942,7 +943,16 @@ pub(crate) fn collect(
             }
             match crate::lowering::text(plan, binding.expr) {
                 Ok(Some(source)) => sources.push(source),
-                _ => dynamic_seeds.push((binding.expr, node.arm)),
+                _ => {
+                    dynamic_seeds.push((binding.expr, node.arm));
+                    if binding.id == PropId::Poster as u16 {
+                        if let Some(value) = crate::bindings::initial(plan, binding.expr) {
+                            if let Some((name, _)) = value.as_str().and_then(local_asset) {
+                                computed.insert(name.to_owned());
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -954,7 +964,7 @@ pub(crate) fn collect(
         .iter()
         .filter_map(|face| local_asset(plan.str(face.source)).map(|(name, _)| name))
         .collect();
-    let mut add = |result: &mut Collected, name: &str| -> Result<(), String> {
+    let mut collect = |result: &mut Collected, name: &str, required: bool| -> Result<(), String> {
         if result.fingerprints.contains_key(name) {
             return Ok(());
         }
@@ -962,11 +972,23 @@ pub(crate) fn collect(
             .split('/')
             .any(|p| p.is_empty() || p == "." || p == "..")
         {
+            if !required {
+                return Ok(());
+            }
             return Err(format!(
                 "Local asset {name} needs a path without empty or dot segments"
             ));
         }
-        let path = resolve(&app.join(name)).map_err(|e| {
+        let path = resolve(&app.join(name));
+        // A computed URL may instead reach a published file through a redirect.
+        if !required
+            && path
+                .as_ref()
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        {
+            return Ok(());
+        }
+        let path = path.map_err(|e| {
             format!("Cannot open local asset {name}: {e}; add it to the app or correct its source")
         })?;
         if !path.starts_with(app) {
@@ -1033,6 +1055,7 @@ pub(crate) fn collect(
         }
         Ok(())
     };
+    let mut add = |result: &mut Collected, name: &str| collect(result, name, true);
     if let Some(m) = manifest {
         head::emit(plan, m, &mut result, &mut add)?;
     }
@@ -1044,6 +1067,9 @@ pub(crate) fn collect(
     }
     for name in &fonts {
         add(&mut result, name)?;
+    }
+    for name in &computed {
+        collect(&mut result, name, false)?;
     }
     Ok(result)
 }
