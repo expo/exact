@@ -355,6 +355,9 @@ fn provider_files(
         {
             tree_inputs(&dir, &name, consulted, 0, target)?;
         }
+        if target.is_apple() && (name.ends_with(".metal") || name.ends_with(".h")) {
+            consulted.insert(child(&dir, &name)?);
+        }
         if target == Target::Android
             && (name == "AndroidManifest.xml" || name.ends_with(".aar") || name.ends_with(".jar"))
         {

@@ -15,6 +15,8 @@ pub(super) struct Graph {
     packages: BTreeMap<String, PathBuf>,
     frameworks: BTreeMap<String, PathBuf>,
     bundles: BTreeMap<String, PathBuf>,
+    /// Metal sources and the headers beside them.
+    pub(super) shaders: BTreeSet<PathBuf>,
 }
 
 pub(super) fn entries(dir: &Path) -> Result<Vec<PathBuf>, String> {
@@ -163,7 +165,32 @@ impl Graph {
                 format!("{} needs SDK/<LibraryName>/Package.swift", provider.display()));
             unique(&mut self.packages, &package, "Swift package")?;
         }
+        for dir in [provider, &provider.with_file_name("apple")] {
+            for entry in fs::read_dir(dir).into_iter().flatten() {
+                let path = entry.map_err(|e| e.to_string())?.path();
+                if path.extension().is_some_and(|e| e == "metal" || e == "h") {
+                    self.shaders.insert(path);
+                }
+            }
+        }
         self.resources(&provider.join("Resources"))
+    }
+
+    /// Compile the library that `makeDefaultLibrary()` opens.
+    pub(super) fn shade(&self, bundle: &Path, sdk: &str, triple: &str) -> Result<(), String> {
+        let sources = self.shaders.iter();
+        let sources: Vec<_> = sources
+            .filter(|path| path.extension().is_some_and(|e| e == "metal"))
+            .map(|path| path.display().to_string())
+            .collect();
+        return_if!(sources.is_empty() => Ok(()));
+        let (_, system) = triple.split_once('-').ok_or("invalid Apple triple")?;
+        let target = format!("air64-{system}");
+        let library = bundle.join("default.metallib").display().to_string();
+        let mut args = strings(&["--sdk", sdk, "metal", "-target", &target, "-o", &library]);
+        args.extend(sources);
+        run("xcrun", &args)?;
+        Ok(())
     }
 
     fn resources(&mut self, dir: &Path) -> Result<(), String> {
