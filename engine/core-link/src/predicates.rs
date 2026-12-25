@@ -420,7 +420,7 @@ pub fn plan_uses_border_patterns(p: &Plan) -> bool {
     p.bindings.iter().any(border_pattern(p))
 }
 
-pub(super) fn border_pattern(p: &Plan) -> impl FnMut(BindingsRow) -> bool + '_ {
+fn border_pattern(p: &Plan) -> impl FnMut(BindingsRow) -> bool + '_ {
     use crate::{Declaration::*, StyleValue::Keyword};
     use exact_scene::KernelBorderStyle as Style;
 
@@ -634,6 +634,20 @@ pub fn app_background_playback(plan: &Plan, path: &std::path::Path) -> Result<bo
     .map_err(String::from)
 }
 
+/// The `audio_session` of an app whose sounds an Android host must play.
+pub fn app_sound_session(plan: &Plan, path: &std::path::Path) -> Result<Option<String>, String> {
+    if !exact_core_plan::sounds_required(plan) {
+        return Ok(None);
+    }
+    let manifest = crate::native::app_manifest(path)?;
+    match manifest["audio_session"].as_str().unwrap_or("ambient") {
+        session @ ("ambient" | "playback" | "playback-mix") => Ok(Some(session.into())),
+        other => Err(format!(
+            "audio_session in app.json is {other}. Use ambient, playback or playback-mix."
+        )),
+    }
+}
+
 /// Whether a video in `p` can ask a host for native playback controls (`P9`).
 pub fn plan_uses_video_controls(p: &Plan) -> bool {
     video_control_sites(p).next().is_some()
@@ -647,6 +661,12 @@ pub fn video_control_sites(p: &Plan) -> impl Iterator<Item = exact_core_plan::Ad
             exact_core_plan::native_tables::requests_playback_controls(p, &p.binding(id))
         })
         .map(exact_core_plan::AdmissionSite::Binding)
+}
+
+pub fn plan_uses_resize(p: &Plan) -> bool {
+    p.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Resize)
 }
 
 pub fn plan_uses_composition_end(p: &Plan) -> bool {

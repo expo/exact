@@ -154,8 +154,15 @@ function styledEditor(){
   function splice(a,b,data,type,prior){
     return write(...replace(a,b,data),type,data,prior);
   }
-  function insert(data,type){
-    read();
+/*beforeinput{*/  // An edit that the editor makes itself has no event of the browser before it.
+  function propose(type,data=null){
+    if(closed())return false;
+    const kept=n.dispatchEvent(new InputEvent('beforeinput',{bubbles:true,cancelable:true,inputType:type,data}));
+    before=null;return kept;
+  }
+/*}else{*//*}beforeinput*/  function insert(data,type){
+/*beforeinput{*/    if(type==='insertFromPaste'&&!propose(type,data))return;
+/*}else{*//*}beforeinput*/    read();
     if(splice(start,end,data,type))input(type,data);
   }
   function history(reverse){
@@ -223,7 +230,7 @@ function styledEditor(){
     if(e.defaultPrevented||composing||e.isComposing||e.altKey||e.ctrlKey===e.metaKey)return;
     const k=e.key.toLowerCase();
     if(k==='a'){e.preventDefault();n.select()}
-    if(k==='z'||k==='y'){e.preventDefault();history(k==='z'&&!e.shiftKey)}
+    if(k==='z'||k==='y'){e.preventDefault();/*beforeinput{*/propose(k==='z'&&!e.shiftKey?'historyUndo':'historyRedo')/*}else{*/history(k==='z'&&!e.shiftKey)/*}beforeinput*/}
   });
 /*atoms{*/  for(const type of ['copy','cut'])n.addEventListener(type,e=>{
     if(!n._atoms||e.defaultPrevented||!e.clipboardData||composing)return;
@@ -231,7 +238,7 @@ function styledEditor(){
     if(start===end)return;
     e.preventDefault();
     e.clipboardData.setData('text/plain',value.slice(start,end));
-    if(type==='cut'&&splice(start,end,'','deleteByCut'))input('deleteByCut');
+    if(type==='cut'&&/*beforeinput{*/propose('deleteByCut')&&/*}else{*//*}beforeinput*/splice(start,end,'','deleteByCut'))input('deleteByCut');
   });
 /*}else{*//*}atoms*/  n.addEventListener('paste',e=>{
     if(e.defaultPrevented||composing||!e.clipboardData)return;

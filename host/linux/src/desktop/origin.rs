@@ -62,6 +62,7 @@ fn run_presenter(provider: api::Provider, commands: bool) -> Result<(), String> 
         options.prepare_direct(plan.plan(), &app.id);
     }
     options.entry = entry;
+    options.hint_delays = app.hint_delays;
     window(app.name.clone(), options, move |font, channels| {
         run(
             data_dir(&app)?,
@@ -262,6 +263,7 @@ pub(super) struct Display {
     media: Option<Box<crate::host::Media>>,
     companion: TerminalCompanion,
     nav: Navigation,
+    menus: exact_core_engine::terminal_menus::Menus,
     presented: Option<Painted>,
     typed: HashMap<u32, String>,
     scroll: HashMap<u32, f32>,
@@ -413,7 +415,7 @@ impl Display {
             view: View {
                 snapshot: &self.scene,
                 companion: &self.companion,
-                menus: None,
+                menus: Some(&self.menus),
                 scroll: &self.scroll,
                 #[cfg(feature = "pointing")]
                 across: None,
@@ -492,7 +494,7 @@ impl Display {
                     if self.scene.item(t.node).is_none_or(|i| {
                         i.node.generation != t.generation
                             || i.node.flags & exact_scene::flag::DISABLED != 0
-                    }) || self.scene.authored_inert(t.node)
+                    }) || companion.authored_inert(&self.scene, t.node)
                         || self.nav.covered(&self.scene, t.node)
                     {
                         self.editor = None;
@@ -526,6 +528,11 @@ impl Display {
                     self.companion.open_modals = open;
                     self.dirty = true;
                 }
+            }
+            if self.menus.hint.is_some() && self.dirty {
+                self.menus.refresh(&self.scene, &self.companion, |n| {
+                    self.nav.covered(&self.scene, n)
+                });
             }
             #[cfg(feature = "commands")]
             for (id, edit) in engine.take_editor_commands() {
@@ -633,16 +640,8 @@ impl Display {
         if !engine.engine().posted_is_empty() {
             return Ok(false);
         }
-        let Some(file) = engine.engine().picker(target.node).and_then(|p| p.file) else {
-            return Ok(false);
-        };
-        let selection = exact_engine_api::FileSelection {
-            accept: file.accept,
-            multiple: file.multiple,
-            wire: wire.to_owned(),
-        };
         let before = engine.next_turn_index();
-        self.shown_field(engine, target, FieldAction::Files(Box::new(selection)))?;
+        self.shown_field(engine, target, FieldAction::Files(wire.to_owned()))?;
         // run() can return an unrelated timer refusal. Only this input's
         // recorded disposition permits the worker to publish the copies.
         engine.run();
@@ -677,6 +676,15 @@ impl Display {
             Action::Size(w, h) => {
                 *size = worker::dimensions(w, h)?;
                 engine.resize(viewport(*size));
+                self.dirty = true;
+                return Ok(());
+            }
+            Action::Hint(opener) => {
+                self.menus.hint = opener.and_then(|t| {
+                    self.companion
+                        .hint_binding(&self.scene, t.node, |n| self.nav.covered(&self.scene, n))
+                        .map(Box::new)
+                });
                 self.dirty = true;
                 return Ok(());
             }

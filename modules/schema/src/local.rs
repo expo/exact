@@ -12,6 +12,8 @@ pub mod device;
 pub mod location;
 #[path = "../../packages/media/src/identity.rs"]
 pub mod media;
+#[path = "../../packages/passkeys/src/identity.rs"]
+pub mod passkeys;
 #[path = "../../packages/notifications/src/test_permission.rs"]
 pub mod test_permission;
 
@@ -295,7 +297,7 @@ fn source_files(
         }
     }
     // A provider in the host's own folder comes first, so each host can have its own language.
-    if paths.is_empty() && matches!(target, Target::Android | Target::Ios | Target::Macos) {
+    if paths.is_empty() && !matches!(target, Target::Tvos | Target::Web) {
         let library = rust::inputs(root)?;
         if !library.is_empty() {
             consulted.extend(library.into_iter().filter(|path| path.is_file()));
@@ -425,11 +427,11 @@ fn add_sources(
                 (!supported).then(|| {
                     let slug = &schema.package_id[6..];
                     let file = match target {
-                        Target::Linux | Target::Windows => "lib.rs".into(),
-                        Target::Android | Target::Ios | Target::Macos => {
-                            format!(" or modules/{slug}/{}", rust::ENTRY)
+                        Target::Tvos | Target::Web => String::new(),
+                        Target::Linux | Target::Windows => {
+                            format!("lib.rs or modules/{slug}/{}", rust::ENTRY)
                         }
-                        _ => String::new(),
+                        _ => format!(" or modules/{slug}/{}", rust::ENTRY),
                     };
                     format!(
                         "{} needs a {} implementation under modules/{slug}/{}/{file}",
@@ -522,7 +524,7 @@ impl Workspace {
         targets: &[Target],
         bound: Option<&Path>,
     ) -> Result<(Interface, Vec<PathBuf>), String> {
-        let app = app.canonicalize().map_err(|e| e.to_string())?;
+        let app = dunce::canonicalize(app).map_err(|e| e.to_string())?;
         let file = child(&app, "app.json")?;
         let manifest = serde_json::from_slice(&fs::read(&file).map_err(|e| e.to_string())?)
             .map_err(|e| format!("app.json: {e}"))?;
@@ -813,7 +815,7 @@ pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
     })
 }
 
-const SCHEDULE: &str = "scheduleLocal";
+pub const SCHEDULE: &str = "scheduleLocal";
 const CANCEL: &str = "cancelLocal";
 const SUBSCRIBE: &str = "subscribePush";
 const UNSUBSCRIBE: &str = "unsubscribePush";
@@ -831,6 +833,7 @@ pub fn provider_interface(id: &str) -> &str {
             | browser::PACKAGE_ID
             | device::PACKAGE_ID
             | location::PACKAGE_ID
+            | passkeys::PACKAGE_ID
             | translation::PACKAGE_ID),
         ) => name,
         _ => id,
@@ -851,6 +854,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             browser::PACKAGE_ID
             | device::PACKAGE_ID
             | location::PACKAGE_ID
+            | passkeys::PACKAGE_ID
             | translation::PACKAGE_ID => Some((name, id)),
             media::PACKAGE_ID if media::VIDEO_CALLS.contains(&name) => Some((name, id)),
             _ => None,
@@ -894,8 +898,12 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
                 matches!(target, "ios" | "android")
             }
             (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
-            (translation::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos"),
-            (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, "ios" | "macos" | "linux"),
+            (passkeys::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
+                matches!(target, "ios" | "macos")
+            }
+            (NOTIFICATIONS, "local", SCHEDULE) => {
+                matches!(target, "ios" | "macos" | "android" | "linux")
+            }
             (NOTIFICATIONS, "dismiss", CANCEL) => target == "linux",
             (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => ios,
             _ => false,
@@ -945,6 +953,34 @@ pub fn location_provider(
         schema,
         &[(location::CORE, &[location::POSITION, location::PERMISSION])],
         include_bytes!("../../registry/declarations/location.json"),
+    )
+}
+
+pub fn passkeys_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(passkeys::CORE, passkeys::CALLS)],
+        include_bytes!("../../registry/declarations/passkeys.json"),
+    )
+}
+
+pub fn reminder_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[("local", &[SCHEDULE])],
+        include_bytes!("../../registry/declarations/notifications.json"),
     )
 }
 

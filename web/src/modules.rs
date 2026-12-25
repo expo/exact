@@ -28,6 +28,8 @@ macro_rules! package {
         ])
     };
 }
+/// The published files of the app's `modules/web`.
+const APP_FILES: &str = "exact-app-modules/";
 pub(crate) const PUSH_WORKER: &str = "exact-pkg/notifications/push-worker.js";
 const PICTURES: [&str; 8] = ["avif", "gif", "ico", "jpeg", "jpg", "png", "svg", "webp"];
 const BROWSER: &str = "in-app-browser";
@@ -63,10 +65,13 @@ pub(crate) struct Modules {
     /// An action can reach `copyText`, and the app has its grant.
     pub(crate) copies: bool,
     needs_activation: bool,
+    /// A `local/*` provider can start a worker of `modules/web`.
+    pub(crate) local_workers: bool,
     pub(crate) file_picker: bool,
     pub(crate) file_input: bool,
     pub(crate) account_sources: bool,
     file_drop: bool,
+    file_paste: bool,
     /// Native view tag -> `(extension, view_name)` for both package views and app-owned `modules/web/`.
     pub(crate) views: BTreeMap<String, (String, String)>,
 }
@@ -111,7 +116,10 @@ impl Modules {
                 .any(|n| n.node_type == NodeType::NativeView as u8)
             && app_web_entry(app).is_none()
             && !app_sources(manifest)
-            && !plan.handlers.iter().any(|h| h.event == EventKind::Drop)
+            && !plan
+                .handlers
+                .iter()
+                .any(|h| matches!(h.event, EventKind::Drop | EventKind::Paste))
         {
             return Ok(());
         }
@@ -193,6 +201,7 @@ impl Modules {
                     serde_json::json!([spec["streamItem"], spec["stream"]]);
             }
         }
+        let mut own = Vec::new();
         for (ext, pkg) in packages {
             // An installed package can share a standard package's short name.
             let slug = match pkg.split_once('/') {
@@ -201,10 +210,7 @@ impl Modules {
                 _ => ext,
             };
             if pkg.starts_with("local/") {
-                let (path, activation) =
-                    local::bundle(plan, app, pkg, &mut views, assets, &mut local_grants)?;
-                modules.needs_activation |= activation;
-                loaders.insert(ext.to_owned(), path);
+                own.push((ext, pkg));
             } else if pkg == exact_module_schema::local::browser::PACKAGE_ID {
                 modules.browser = true;
                 modules.needs_activation = true;
@@ -281,11 +287,12 @@ impl Modules {
         let file_drop = plan
             .view_handlers()
             .any(|h| h.event == EventKind::Drop && plan.action(h.action).params.len > h.args.len);
+        let file_paste = plan.view_handlers().any(|h| plan.reads_paste_files(&h));
         let mut inputs = plan
             .view_nodes()
             .filter(|(site, node)| is_file_input(plan, *site, node))
             .peekable();
-        let file_picker = file_drop || trusted && inputs.peek().is_some();
+        let file_picker = file_drop || file_paste || trusted && inputs.peek().is_some();
         let file_input = trusted
             && inputs.any(|(_, node)| {
                 plan.events(&node)
@@ -352,9 +359,23 @@ impl Modules {
             }
         }
 
+        // A provider can address the files published above, so its own digest covers theirs.
+        for (ext, pkg) in own {
+            let bundle = local::bundle(plan, app, pkg, &mut views, assets, &mut local_grants)?;
+            modules.needs_activation |= bundle.needs_activation;
+            modules.local_workers |= bundle.workers;
+            loaders.insert(ext.to_owned(), bundle.path);
+        }
+
         if file_drop && !(trusted && loaders.contains_key("app")) {
             return Err(
                 "a drop action taking DragEvent needs an app-sources web module with pickFiles"
+                    .into(),
+            );
+        }
+        if file_paste && !(trusted && loaders.contains_key("app")) {
+            return Err(
+                "a paste action reading `files` needs an app-sources web module with pickFiles"
                     .into(),
             );
         }
@@ -417,6 +438,7 @@ impl Modules {
             file_picker: file_picker && loaders.contains_key("app"),
             file_input,
             file_drop,
+            file_paste,
             loaders,
             configs,
             grants,
@@ -435,32 +457,14 @@ impl Modules {
                 continue;
             }
             let (directory, file) = path.rsplit_once('/').unwrap();
-            let to = moved.entry(directory.to_owned()).or_insert_with(|| {
-                let from = format!("{directory}/");
-                let member = |name: &&String| {
-                    // A browser knows a push subscription by the address of its worker. The files
-                    // of interface providers stand beside the directories of the packages.
-                    name.strip_prefix(&from).is_some_and(|rest| {
-                        *name != PUSH_WORKER && (from != "exact-pkg/" || !rest.contains('/'))
-                    })
-                };
-                let names: Vec<_> = assets.keys().filter(member).cloned().collect();
-                let files = names
-                    .iter()
-                    .map(|name| (&name[from.len()..], &*assets[name]));
-                let to = format!("{from}{}/", digest(files));
-                for name in names {
-                    let bytes = assets.remove(&name).unwrap();
-                    // An `image` can name a picture in `modules/web` by its own address.
-                    let extension = Path::new(&name).extension().and_then(|e| e.to_str());
-                    if extension.is_some_and(|e| PICTURES.contains(&&*e.to_ascii_lowercase())) {
-                        assets.insert(name.clone(), bytes.clone());
-                    }
-                    assets.insert(format!("{to}{}", &name[from.len()..]), bytes);
-                }
-                to
-            });
+            let to = moved
+                .entry(format!("{directory}/"))
+                .or_insert_with_key(|from| move_directory(assets, from));
             *path = format!("{to}{file}");
+        }
+        // Without an entry of its own, `modules/web` can still hold files that a provider names.
+        if !moved.contains_key(APP_FILES) && assets.keys().any(|name| name.starts_with(APP_FILES)) {
+            move_directory(assets, APP_FILES);
         }
     }
 
@@ -662,6 +666,13 @@ pub(crate) fn is_file_input(plan: &Plan, site: usize, node: &NodesRow) -> bool {
         && props::literal(plan, site, PropId::Type).as_deref() == Some("file")
 }
 
+/// Whether a drop that reaches no action must send `dragleave` to its target.
+fn marks_drop(plan: &Plan) -> bool {
+    plan.handlers
+        .iter()
+        .any(|h| h.event == EventKind::Dragleave)
+}
+
 pub(crate) fn handler(
     plan: &Plan,
     h: &exact_plan::HandlersRow,
@@ -672,7 +683,16 @@ pub(crate) fn handler(
     if plan.action(h.action).params.len > h.args.len {
         match event.carried {
             Carried::Files => return Ok(format!("fileChange({handler})")),
-            Carried::Drag => return Ok(format!("fileChange({handler},readDrop)")),
+            Carried::Drag => {
+                return Ok(if marks_drop(plan) {
+                    format!("fileDrop({handler})")
+                } else {
+                    format!("fileChange({handler},readDrop)")
+                })
+            }
+            Carried::Paste(_) if plan.reads_paste_files(h) => {
+                return Ok(format!("filePaste({handler})"))
+            }
             _ => {}
         }
     }
@@ -741,9 +761,10 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     );
     let grants = quote(&m.grants);
     let host_url = import(&m.host);
-    let picker = optional(m.file_input || m.file_drop, || {
+    let picker = optional(m.file_input || m.file_drop || m.file_paste, || {
         let picker = select_template(include_str!("file-picker.js"), "input", m.file_input);
-        let picker = select_template(&picker, "drop", m.file_drop);
+        let picker = select_template(&picker, "drag", m.file_drop && marks_drop(plan));
+        let picker = select_template(&picker, "paste", m.file_paste);
         crate::events::compact_script(&select_template(&picker, "login", m.account_sources))
     });
     let login = pick(m.account_sources, ",login:accountSource");
@@ -783,6 +804,37 @@ fn app_web_entry(app: &Path) -> Option<&'static str> {
     ["index.mjs", "index.js"]
         .into_iter()
         .find(|name| dir.join(name).is_file())
+}
+
+/// The files that move with a directory's scripts, and the directory they move to.
+fn addressed_directory(assets: &BTreeMap<String, Vec<u8>>, from: &str) -> (Vec<String>, String) {
+    let member = |name: &&String| {
+        // A browser knows a push subscription by the address of its worker. The files
+        // of interface providers stand beside the directories of the packages.
+        name.strip_prefix(from).is_some_and(|rest| {
+            *name != PUSH_WORKER && (from != "exact-pkg/" || !rest.contains('/'))
+        })
+    };
+    let names: Vec<_> = assets.keys().filter(member).cloned().collect();
+    let files = names
+        .iter()
+        .map(|name| (&name[from.len()..], &*assets[name]));
+    let to = format!("{from}{}/", digest(files));
+    (names, to)
+}
+
+fn move_directory(assets: &mut BTreeMap<String, Vec<u8>>, from: &str) -> String {
+    let (names, to) = addressed_directory(assets, from);
+    for name in names {
+        let bytes = assets.remove(&name).unwrap();
+        // An `image` can name a picture in `modules/web` by its own address.
+        let extension = Path::new(&name).extension().and_then(|e| e.to_str());
+        if extension.is_some_and(|e| PICTURES.contains(&&*e.to_ascii_lowercase())) {
+            assets.insert(name.clone(), bytes.clone());
+        }
+        assets.insert(format!("{to}{}", &name[from.len()..]), bytes);
+    }
+    to
 }
 
 /// Names a set of files by their contents.

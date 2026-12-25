@@ -19,6 +19,7 @@ exact-js-ts-build = { path = "../../js/ts-build" }
 exact-grants = { path = "../../grants" }
 exact-js-ibex = { path = "../../js/ibex" }
 exact-pkg-notifications = { path = "../../modules/packages/notifications" }
+exact-pkg-passkeys = { path = "../../modules/packages/passkeys" }
 exact-pkg-media = { path = "../../modules/packages/media" }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 exact-pkg-background = { path = "../../modules/packages/background" }
@@ -34,7 +35,7 @@ libc = "0.2"
 memchr = "2"
 exact-scene-images = { path = "../../scene/images", default-features = false, features = ["native_headers"] }
 exact-engine-api = { path = "../../engine/api" }
-exact-engine-carrier = { path = "../../engine/carrier" }
+exact-engine-carrier = { path = "../../engine/carrier", features = ["build"] }
 exact-core-plan = { path = "../../engine/core-plan" }
 exact-stdlib = { path = "../../engine/stdlib" }
 exact-core-route = { path = "../../engine/core-route" }

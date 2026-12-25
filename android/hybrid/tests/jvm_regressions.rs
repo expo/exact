@@ -171,6 +171,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("modules/packages/clipboard/android/ClipboardText.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/AndroidHybridRegressionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SceneDecodingTests.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/SoundSession.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/HttpTransportTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/PressAndPriorityTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/OwnerSettleWaitersTest.kt"));
@@ -190,6 +191,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/SelectMenuTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/TogglesTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SliderTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/TextSelectionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GlyphBackgroundTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/BackdropBlurTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
@@ -526,6 +528,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
     let android = stub_classes.join("exact/android");
     fs::remove_file(android.join("StatusBarStubKt.class")).unwrap();
+    fs::remove_file(android.join("BorderPatternStubKt.class")).unwrap();
     fs::remove_file(android.join("BoxShadowStubKt.class")).unwrap();
     fs::remove_file(android.join("HitSlopStubKt.class")).unwrap();
     fs::remove_file(android.join("PressFeedbackStubKt.class")).unwrap();
@@ -546,6 +549,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("ExactGradientsStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
     fs::remove_file(android.join("TextDecorationStubKt.class")).unwrap();
+    fs::remove_file(android.join("TextSelectionStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactControlsStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactFrameHostStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactFrameHost.class")).unwrap();
@@ -582,10 +586,13 @@ object PlainStubParityTest {
                 "pressToggle",
                 "trackToggle",
                 "SliderStubKt",
+                "TextSelectionStubKt",
+                "startActionMode",
                 "setOnKeyListener",
                 "setSystemGestureExclusionRects",
                 "ExactGradientsStubKt",
                 "StatusBarStubKt",
+                "BorderPatternStubKt",
                 "BoxShadowStubKt",
                 "HitSlopStubKt",
                 "PressFeedbackStubKt",
@@ -629,6 +636,7 @@ object PlainStubParityTest {
             "ToggleOwner.class",
             "ToggleHit.class",
             "SliderOwner.class",
+            "SelectionOwner.class",
         ] {
             assert_eq!(host.join(class).exists(), selected, "{class}");
         }
@@ -649,6 +657,8 @@ object PlainStubParityTest {
             "StatusHost.class",
             "StatusProjection.class",
             "ShadowHost.class",
+            "BorderHost.class",
+            "BorderStroke.class",
             "HitSlopHost.class",
             "PressHost.class",
             "PressFeedback.class",
@@ -664,6 +674,7 @@ object PlainStubParityTest {
             "WheelStep.class",
             "OpenUrlNative.class",
             "PageNative.class",
+            "PlayerNative.class",
             "SchemeNative.class",
             "MotionNative.class",
             "MotionActivity.class",
@@ -747,11 +758,16 @@ object PlainStubParityTest {
                 assert!(body.contains("ExactAudioHost.setOnScreen:"), "{callback}");
                 assert!(body.contains(on_screen), "{callback}");
             }
-            assert!(bases.contains("HapticActivity extends exact.android.MotionActivity"));
+            assert!(bases.contains("HapticActivity extends exact.android.SoundActivity"));
             assert!(bases.contains("MotionActivity extends exact.android.PageActivity"));
             assert!(bases.contains("HapticNative.take:"));
             assert!(bases.contains("OpenUrlNative.take:"));
         }
+        assert_eq!(
+            activity.contains("PlayerReportsKt.playerReports:"),
+            selected
+        );
+        assert!(!activity.contains("PlayerReportsStubKt."));
         assert_eq!(activity.contains("Method bindPage"), selected);
         assert!(!activity.contains("ExactPageStubKt."));
         assert!(!activity.contains("MotionPreferenceStubKt."));
@@ -784,6 +800,7 @@ object PlainStubParityTest {
         "exact/android/RustSourcesStubKt.class",
         "exact/android/LinkRoleStubKt.class",
         "exact/android/ExactPageStubKt.class",
+        "exact/android/PlayerReportsStubKt.class",
         "exact/android/ExactDocumentActivityStubKt.class",
         "exact/android/MotionPreferenceStubKt.class",
         "exact/android/WindowSchemeStubKt.class",
@@ -1046,6 +1063,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_video_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ProgressStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/PlayerReportsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/TogglesStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SliderStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
@@ -1214,6 +1232,7 @@ fn open_url_and_haptics_across_jni() {
                 .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
                 .arg(std::env::join_paths([&android_jar, &stdlib]).unwrap())
                 .arg(host.join("haptics/Haptics.kt"))
+                .arg(host.join("SoundsStub.kt"))
                 .args(readers.iter().map(|reader| host.join(reader)))
                 .args(only_shares.then_some(&share_grants))
                 .args(sources.iter().filter(|source| {
@@ -1425,4 +1444,16 @@ fn audio_mixes_before_replacement_and_retires_pending_starts() {
 #[ignore = "compiles the installed MIDI provider against controllable Android devices"]
 fn midi_notes_keep_their_time_across_split_and_running_messages() {
     provider::run("midi", "Midi");
+}
+
+#[test]
+#[ignore = "compiles the sound player against a stand-in library, focus and thread"]
+fn sounds_end_together_and_start_only_with_a_new_hit() {
+    let hybrid = repo_root().join("android/hybrid");
+    let mut sources = vec![
+        hybrid.join("app/src/main/java/exact/android/sounds/Sounds.kt"),
+        hybrid.join("tests/jvm/SoundSession.kt"),
+    ];
+    collect_files(&hybrid.join("tests/jvm/sounds"), "kt", None, &mut sources);
+    provider::check("SoundsTest", "exact.android", &sources);
 }

@@ -9,6 +9,7 @@ use super::{dev::watch::InputWatch, stage};
 use exact_diag::{ids, Diagnostic};
 use exact_js_ts_build::{calls, PublicEnv};
 use exact_linux_api as api;
+use exact_module_schema::local::rust::desktop::PREFIX as MODULE;
 use exact_op::{Outcome, Request};
 use exact_toolchain_api::{plan_host_target, HostEnvironment, ReleasePlatform, Target, TARGET};
 use serde_json::json;
@@ -144,6 +145,17 @@ pub(super) fn check(
 }
 
 fn ordinary(
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    dev: bool,
+    release: Option<api::delivery::Release<'_>>,
+) -> Result<(api::App, Option<exact_plan::Plan>), String> {
+    let (mut app, folded) = described(map, plan, dev, release)?;
+    live::pin(map.compiled_app_root(), &mut app)?;
+    Ok((app, folded))
+}
+
+fn described(
     map: &contract::SourceMap,
     plan: &exact_plan::Plan,
     dev: bool,
@@ -482,6 +494,14 @@ fn debian(
     for file in ["app", "app.exact"].iter().chain(resources) {
         fs::copy(dir.join(file), lib.join(file))?;
     }
+    let mut modules = Vec::new();
+    for file in fs::read_dir(dir)? {
+        let name = file?.file_name();
+        if name.to_string_lossy().starts_with(MODULE) {
+            fs::copy(dir.join(&name), lib.join(&name))?;
+            modules.push((lib.join(name), 0o644));
+        }
+    }
     if dir.join("evolution.json").is_file() {
         fs::copy(dir.join("evolution.json"), lib.join("evolution.json"))?;
     }
@@ -525,7 +545,10 @@ fn debian(
             (lib.join("app"), 0o755),
             (lib.join("app.exact"), 0o644),
             (menu.join(format!("{id}.desktop")), 0o644),
-        ] {
+        ]
+        .into_iter()
+        .chain(modules)
+        {
             fs::set_permissions(item, fs::Permissions::from_mode(mode))?;
         }
     }
@@ -698,6 +721,9 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
             result["build_mode"] = json!("content");
         }
         result["host"]["updates"] = package.report();
+    }
+    if let Some(lock) = api::live::receipt(&app).and_then(|r| r.app_lock.as_ref()) {
+        result["host"]["app_lock"] = json!(lock);
     }
     if let Some(identity) = installed {
         result["host"]["delivery"] = json!(identity);

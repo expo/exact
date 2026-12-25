@@ -2,7 +2,7 @@
 use crate::control_emission::{choose, optional, select};
 use crate::events::{reach::EdgeMargin, Template};
 use crate::plan::{descendants, first_prop, first_style, literal_string, scalar_literal, Plan};
-use exact_core_engine::SsrCollection;
+use exact_core_engine::{DevStyleSnapshot, SsrCollection};
 use exact_kernel_style::{Dimension, NodeType, PropId, RowValue, StyleId, StyleProps, StyleValue};
 use exact_plan::{BindingKind, EventKind, NodesId, NodesRow, Opcode, RegionKind, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,8 +33,12 @@ pub(crate) struct Window {
     pub end: bool,
     pub start: bool,
     pub scroll: bool,
+    /// Bit 1: `scroll-start="end"`. Bit 2: `scrollFollowEnd=true`.
+    hold: u8,
     pub fragments: bool,
     patch_items: bool,
+    /// A command can scroll smoothly to a row across rows of unknown height.
+    glides: bool,
     fragment_children: bool,
     pub edge_margin: bool,
     margin: Option<EdgeMargin>,
@@ -78,6 +82,9 @@ impl Window {
                 ",windowKeep:{}",
                 crate::expr::lower(plan, code, scope)?
             ));
+        }
+        if self.hold != 0 {
+            fields.push_str(&format!(",windowHold:{}", self.hold));
         }
         let mixed = |fact: fn(&Window) -> bool| windows(plan).values().any(|w| !fact(w));
         for (selected, property) in [
@@ -173,6 +180,36 @@ pub(crate) fn contains_margin(node: exact_core_engine::SsrNode<'_>) -> bool {
         || node.child_nodes().any(contains_margin)
 }
 
+/// Where a list asks to open and to stay, as `Window::hold`. Lowering checks the word.
+fn hold(plan: &Plan, node: &NodesRow) -> Option<u8> {
+    let read = |id| first_prop(plan, node, id).map(|b| scalar_literal(plan, b.expr));
+    let opens = read(PropId::ScrollStart).flatten();
+    let opens = opens.as_ref().and_then(Value::as_str) == Some("end");
+    let follows = match read(PropId::ScrollFollowEnd) {
+        None => false,
+        Some(Some(Value::Bool(follows))) => follows,
+        Some(_) => return None,
+    };
+    Some(u8::from(opens) | u8::from(follows) << 1)
+}
+
+/// Why this list can't keep its place at the end, if it asks for that.
+pub(crate) fn end_refusal(plan: &Plan, id: NodesId) -> Option<&'static str> {
+    let node = plan.node(id);
+    if node.node_type != NodeType::List as u8 {
+        return None;
+    }
+    match hold(plan, &node) {
+        Some(0) => None,
+        None => Some("On the web `scrollFollowEnd` is `true` or `false`, not an expression."),
+        Some(_) => match pitch(plan, id) {
+            None => Some("The web draws every row of this list at once, so it can't open or stay at its end."),
+            Some(window) if window.document => Some("This list grows with its page, so it has no end of its own to scroll to."),
+            Some(_) => None,
+        },
+    }
+}
+
 fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     use NodeType::{Image, Text, View};
     use StyleId::*;
@@ -184,7 +221,11 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         style(n, id)
             .as_ref()
             .and_then(Value::as_str)
-            .is_some_and(|v| values.contains(&v))
+            .is_some_and(|v| {
+                values
+                    .iter()
+                    .any(|word| v.trim().eq_ignore_ascii_case(word))
+            })
     };
     let allows = |n: &NodesRow, id, values: &[&str]| !has_style(n, id) || one_of(n, id, values);
     let in_flow = |n: &NodesRow| {
@@ -272,7 +313,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
                 && !any_style(&owner, &[OverflowY, OverflowX])
                 && [Height, MaxHeight, FlexBasis]
                     .into_iter()
-                    .all(|s| allows(&owner, s, &["auto", "none"])))
+                    .all(|s| allows(&owner, s, &content)))
             .then_some(())?;
         }
     }
@@ -287,8 +328,10 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
             }
         }
     };
+    let hold = hold(plan, node)?;
     // The HTML already holds every row of a short list that is written out in the source.
     if bounded
+        && hold == 0
         && !flex_port
         && port.is_none()
         && estimate.is_none()
@@ -384,12 +427,16 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         port,
         document,
         measured: fixed.is_none(),
+        glides: fixed.is_none()
+            && (crate::commands::selected(plan).smooth_seek
+                || crate::commands::selected(plan).seek && scrolls_smoothly(plan)),
         padded,
         keep,
         estimate,
         pins,
         start,
         scroll,
+        hold,
         fragments,
         patch_items,
         fragment_children,
@@ -454,6 +501,23 @@ pub(crate) fn fixed_role(plan: &Plan, id: NodesId) -> Option<String> {
 
 pub(crate) fn pitch(plan: &Plan, id: NodesId) -> Option<Window> {
     windows(plan).get(&(id.0 as usize)).copied()
+}
+
+/// Whether the HTML of a virtualized list lacks rows that only a script can add. `live` markup
+/// leaves the rows of a list without a window to the script.
+pub(crate) fn unfinished(plan: &Plan, runner: &DevStyleSnapshot, view: u32, live: bool) -> bool {
+    let site = runner.view_site(view).unwrap();
+    let list = runner.collection(view);
+    match pitch(plan, site) {
+        Some(window) => !window.complete(list),
+        None => list.is_some_and(|list| {
+            let blank = live
+                && list.count > 0
+                && !visit_list(plan, site)
+                && !crate::routes::split::pane(plan, site.0 as usize);
+            blank || list.rows.len() < list.count
+        }),
+    }
 }
 
 /// Inline row roots need an explicit block display in their slots.
@@ -541,6 +605,27 @@ fn contains(plan: &Plan, node: &NodesRow, stop_at_list: bool) -> bool {
 
 pub(crate) fn widgets(plan: &Plan) -> bool {
     windows(plan).values().any(|w| w.widget.is_some())
+}
+
+/// `scroll-behavior` can make a scroll without a `behavior` smooth.
+fn scrolls_smoothly(plan: &Plan) -> bool {
+    plan.view_bindings().any(|b| {
+        b.kind == BindingKind::Style
+            && b.id == StyleId::ScrollBehavior as u16
+            && literal_string(plan, b.expr) != Some("auto")
+    })
+}
+
+pub(crate) fn glides(plan: &Plan) -> bool {
+    windows(plan).values().any(|w| w.glides)
+}
+
+pub(crate) fn padded(plan: &Plan) -> bool {
+    windows(plan).values().any(|w| w.padded)
+}
+
+pub(crate) fn holds_end(plan: &Plan) -> bool {
+    windows(plan).values().any(|w| w.hold != 0)
 }
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
@@ -693,9 +778,11 @@ window_flags! {
     start => window.start,
     end => window.end,
     pub scroll => window.scroll,
+    pub holds_end => window.hold != 0,
     pub(crate) fragments => window.fragments,
     pub(crate) patch_items => window.patch_items,
     literal_items => !window.patch_items,
+    glides => window.glides,
     fragment_children => window.fragment_children,
     images => window.images,
     no_images => !window.images,
@@ -759,12 +846,24 @@ impl Selection {
     }
 }
 
-pub(crate) fn recycle_styles(
+/// Whether an element that leaves the window can show another row.
+pub(crate) fn recycles(plan: &Plan) -> bool {
+    windows(plan).values().any(|window| window.recycle)
+}
+
+/// Write the custom styles and the symbol of the row that a recycled element now shows.
+pub(crate) fn wire_recycling(
     windows: &mut String,
     plan: &Plan,
     census: &crate::census::Census,
+    rows: crate::projection::nodes::LiveRows,
 ) -> Result<(), String> {
-    if !census.list_windows.recycle || !crate::expr::Helper::Custom.needed(plan) {
+    if !census.list_windows.recycle {
+        return Ok(());
+    }
+    let artwork = crate::projection::nodes::reused_artwork(plan, rows);
+    windows.patch("/*list.artwork*/", artwork)?;
+    if !crate::expr::Helper::Custom.needed(plan) {
         return Ok(());
     }
     // A recycled node changes owners even when both rows have a style attribute.
@@ -867,6 +966,7 @@ pub(crate) fn runtime(
     source.push_if(keyed, include_str!("list-window-item.js"));
     source.push_if(selection.scroll, include_str!("list-window-scroll.js"));
     source.push_if(selection.keep, include_str!("list-window-keep.js"));
+    source.push_if(selection.holds_end, include_str!("list-window-end.js"));
     source.push_if(intersection, include_str!("list-window-intersection.js"));
     if selection.lazy {
         source.push_str(include_str!("list-window-lazy.js"));
@@ -903,6 +1003,7 @@ pub(crate) fn runtime(
             ("sections", selection.sections),
             ("section-roles", selection.project_sections),
             ("work", development),
+            ("glides", selection.glides),
             ("padded", selection.padded),
             ("artwork", adoption.artwork),
             ("cold", adoption.cold),
@@ -983,6 +1084,7 @@ pub(crate) fn runtime(
             ("end", selection.end),
             ("after-scroll", after_scroll && selection.scroll),
             ("scroll", selection.scroll),
+            ("holds-end", selection.holds_end),
             ("measured", selection.estimated),
             // Until the reader moves or edits the list, measurements respect a pixel-only restore.
             ("recorded", record_scroll),

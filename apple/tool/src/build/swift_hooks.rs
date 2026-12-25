@@ -257,6 +257,7 @@ pub(super) struct SwiftHooks {
     pub text_styles: bool,
     pub typography: bool,
     pub middle_ellipsis: bool,
+    pub line_room: bool,
     pub inline_controls: bool,
     pub text_controls: bool,
     pub button: bool,
@@ -287,6 +288,8 @@ pub(super) struct SwiftHooks {
     pub markdown: bool,
     pub native_hints: bool,
     pub vectors: bool,
+    /// The system colours that the drawings name, as their records number them.
+    pub vector_colours: std::collections::BTreeSet<u8>,
     pub hrefs: bool,
     pub spring_links: bool,
     pub drag_links: bool,
@@ -308,7 +311,9 @@ pub(super) struct SwiftHooks {
     pub select_control: bool,
     pub live_options: bool,
     pub slider: bool,
+    pub stepper: bool,
     pub slider_text: bool,
+    pub slider_neutral: bool,
     pub switch_control: bool,
     pub control_label: bool,
     pub file_picker: bool,
@@ -598,7 +603,7 @@ impl SwiftHooks {
             include_str!("../../../controls/SwitchHolder.swift"),
         );
         swift_sources! { out;
-            self.account_view && self.back_history => ["let exact_session_traverse = exact_account_view_traverse\n"];
+            self.account_view && (self.back_history || self.playback.picture) => ["let exact_session_traverse = exact_account_view_traverse\n"];
             self.window_host && !self.back_history => [r#"struct HistoryPops {
   subscript(_: ObjectIdentifier) -> HistoryPop? {
     get { nil }
@@ -1004,7 +1009,8 @@ struct HistoryPop {
         self.emit_media_hooks(out);
         swift_sources! { out;
             self.header_default => [include_str!("../../../confirmation/BarConfirmation.swift")]
-                else "@MainActor @inline(__always) func applyBarConfirmation(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) -> Bool { false }\n";
+                else "@MainActor @inline(__always) func applyBarConfirmation(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) -> Bool { false }\n\
+                      @MainActor @inline(__always) func barRole(_ flags: UInt32) -> (item: UIBarButtonItem.SystemItem, word: String)? { nil }\n";
             self.chrome_prominence => [include_str!("../../../swift/ChromeProminence.swift")]
                 else "@MainActor @inline(__always) func applyBarProminence(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) {}\n";
             self.button && self.native_hints => ["func sceneButtonFace(_ s: Snapshot, _ id: UInt32) -> ButtonFaceOverride? {\n\
@@ -1076,6 +1082,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         out.when(
             self.font_lines && self.worker_engine && self.typography,
             include_str!("../../../worker/NormalLine.swift"),
+        );
+        out.when(
+            self.line_room && self.worker_engine && self.typography,
+            include_str!("../../../worker/LineRoom.swift"),
         );
         out.when(
             self.worker_engine && self.typography,
