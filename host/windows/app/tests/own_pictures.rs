@@ -222,11 +222,13 @@ fn serve(body: Vec<u8>) -> String {
     address
 }
 
-/// A codec's answer: a red photo of 2000 by 1000 pixels, reduced as asked.
+/// A codec's answer: a photo of 2000 by 1000 pixels, reduced as asked. It is red, and pink
+/// where a picture from the web is to be reduced.
 fn red(_: &[u8], limit: u16) -> Result<(Raster, u32, u32), String> {
     let width = 2000.min(u32::from(limit));
     let height = width / 2;
-    let rgba = [0xff, 0, 0, 0xff].repeat((width * height) as usize);
+    let blue = if limit == 1024 { 0xff } else { 0 };
+    let rgba = [0xff, 0, blue, 0xff].repeat((width * height) as usize);
     let raster = Raster {
         width,
         height,
@@ -240,13 +242,16 @@ fn seeded_a_photo_without_its_codec_fails_and_the_page_goes_on() {
     let photo = include_bytes!("../../tests/files/red.heic");
     let data = tempfile::tempdir().unwrap();
     write(data.path(), "red.heic", photo);
-    for address in ["app:/data/red.heic".into(), serve(photo.into())] {
+    for (address, color) in [
+        ("app:/data/red.heic".into(), 0xff0000),
+        (serve(photo.into()), 0xff00ff),
+    ] {
         let source = page(&address);
         let mut shown = open_with(&source, data.path(), (2100, 1100), Some(red));
         shown.says("1 loaded, 0 failed");
         show(&mut shown.display);
         assert_eq!(bounds(&shown.display, "shot"), [0, 0, 2000, 1000]);
-        assert_eq!(pixel(&shown.display, 1999, 999), 0xff0000, "{address}");
+        assert_eq!(pixel(&shown.display, 1999, 999), color, "{address}");
 
         let missing: Decode = |_, _| Err("The component cannot be found.".into());
         let mut page = open_with(&source, data.path(), SIZE, Some(missing));
@@ -299,11 +304,11 @@ fn seeded_a_photo_shows_with_the_codecs_installed_in_windows() {
         let known = decodes(bytes);
         eprintln!("{name}: this computer has the codec: {known}");
         write(data.path(), name, bytes);
-        write(data.path(), "cut.heic", &bytes[..64]);
+        write(data.path(), "cut", &bytes[..64]);
         for (address, shown) in [
             (format!("app:/data/{name}"), known),
             (serve(bytes.into()), known),
-            ("app:/data/cut.heic".into(), false),
+            ("app:/data/cut".into(), false),
             (serve(bytes[..64].into()), false),
         ] {
             let mut page = open(&page(&address), data.path(), (1200, 700));
@@ -401,6 +406,11 @@ fn seeded_only_an_app_with_modules_can_name_its_own_picture() {
     assert_eq!(refused(uses, &format!("{calls}{own}")), "");
     let named = "or from `app:/data/` in an app with native modules";
     assert!(refused("", &own).contains(named));
+    // A photo that the program itself could show.
+    let photo = include_bytes!("../../tests/files/red.heic");
+    write(app.path(), "assets/red.heic", photo);
+    let packed = refused("", &shows("assets/red.heic"));
+    assert!(packed.contains("PNG, JPEG or WebP"), "{packed}");
     let cache = shows("app:/cache/a.png");
     assert!(refused(uses, &format!("{calls}{cache}")).contains(named));
 }

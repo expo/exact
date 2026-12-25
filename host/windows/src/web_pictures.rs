@@ -98,7 +98,7 @@ pub(crate) fn open(
                 Some(Err(error)) => {
                     if !again {
                         // What follows the address can be a secret.
-                        let address = key.split('?').next().unwrap_or_default();
+                        let address = key.split(['?', '#']).next().unwrap_or_default();
                         eprintln!("Windows cannot show {address}: {error}");
                     }
                     State::Failed
