@@ -671,6 +671,7 @@ grow = [
   [3, "Build a web list without a window in an app of build routes. A web release refused an app whose routes are all `render=build` when it held a virtualized list that the page draws whole."],
   [4, "Say in the console why an event of an app's own view was dropped (LLP 1172.008.003)."],
   [50, "The test publication asks the test runner before it calls a function of app.ts or a module operation, so a browser test can answer the call"],
+  [118, "A site can declare that it opens without a connection: its build writes a service worker with a list of every published file (LLP 1172.011 E13)."],
 ]
 
 [[piece]]
@@ -2123,6 +2124,8 @@ grow = [
   [7, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
   [17, "Publish Apple archives when Cargo's registry is a link."],
   [14, "An app on macOS can send texts to a local document in an `iframe` and start it again. Only an app with these commands links the code."],
+  [3, "An app whose inspector has no split beside it builds, and links no column."],
+  [74, "Follow Increase Contrast in the background of a box on iOS. A box with a background in a system colour, such as `-exact-secondary-grouped-background`, painted the light and dark pair of normal contrast also under Increase Contrast."],
   [19, "Continue the page colour of every iOS sheet route through its sheet."],
   [85, "Give an opaque bar the page colour of its iOS sheet, and a title that is hard to read on it the other scheme's label colour."],
 ]
@@ -3292,6 +3295,8 @@ grow = [
   [16, "Name an event of a module's view that does not match its declaration, and ignore one that the app does not listen to (LLP 1172.008.003)."],
   [12, "Keep a symbol without a size at its natural size in a row or column that stretches its items."],
   [29, "An app on macOS can send texts to a local document in an `iframe` and start it again. Only an app with these commands links the code."],
+  [1, "A dialog or popover is placed again when the box around it is removed and its place is no longer told from that box."],
+  [38, "Follow Increase Contrast in the background of a box on iOS. A box with a background in a system colour, such as `-exact-secondary-grouped-background`, painted the light and dark pair of normal contrast also under Increase Contrast."],
 ]
 
 [[piece]]
@@ -3877,6 +3882,7 @@ grow = [
   [1, "Fade streamed music every frame and pause it with the player. A fade read its gain once per tick, so music stepped instead of ramping."],
   [43, "Preview and package a game with the files it declares. A name in `files` may begin with ./ in the web preview and in a delivery, as `html` may."],
   [1, "An Android app can play, schedule and change its own short sounds."],
+  [27, "Allow the loader of an app's own provider in the reload policy. The provider that an author writes in Rust for a desktop app is a library in the program's folder, which the program loads."],
 ]
 
 [[piece]]
@@ -6377,6 +6383,7 @@ grow = [
   [17, "`exact dev macos` names the line of a page that the development host cannot run, and keeps the running window."],
   [22, "A popover finds the title bar button that opens it, and an app with one page shows its subtitle."],
   [30, "An app on macOS can send texts to a local document in an `iframe` and start it again. Only an app with these commands links the code."],
+  [8, "A box with a border and a clip on macOS keeps its border visible: its children move into a view that carries the clip, through reuse, scaling, pinned headers and clicks."],
 ]
 
 [[piece]]
