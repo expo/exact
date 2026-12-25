@@ -566,6 +566,13 @@ grow = [
   [5, "Pages whose module fails to load try again by themselves, when the person types or presses, and when the browser is back online."],
   [65, "The web lowers a request that reads its own visit's state, which it refused before."],
   [83, "An action moves a web player with fastSeek, also before the page's script has run and before the player knows its length."],
+  [1, "A route guard counts among the things that lay one page over another, so the page under the login page is hidden."],
+  [2, "Start a task that waits for the fragment a page opens with. A task whose `when` reads `fragment(top(nav))` never ran in a release build if the condition was false without a fragment."],
+  [15, "A page tells a stream that closed before its first event from one that brought a value."],
+  [299, "A dialog or popover plays its exit when it closes in place, and the dialog stays modal until the exit ends."],
+  [24, "Give a part of four web files near the line limit a file of its own; the next changes to them would not fit"],
+  [23, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
+  [71, "A page that cannot draw another page's Markdown leaves a link to it to the browser."],
 ]
 
 [[piece]]
@@ -912,6 +919,7 @@ grow = [
   [5, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
   [1, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
   [6, "iOS development builds link Swift modules with UIKit readers and HTTP transport and tell app authors how to supply missing features in older host packs."],
+  [45, "An iOS app opens on the background colour and in the appearance that its app.json names."],
 ]
 
 [[piece]]
@@ -1874,6 +1882,9 @@ grow = [
   [39, "Give a hard scroll edge the scroller's own colour on iOS. On iOS 26 a bar over a hard scroll edge takes the new look of a light or dark change at once only where the scroll view has an opaque background of its own."],
   [14, "Draw a growing text area with its letter-spacing. Layout counts the `letter-spacing` of a `textarea` with `field-sizing=\"content\"`, but the iOS and macOS editors drew the text without it."],
   [51, "Announce the last of several quick status changes on iOS. A polite live region is announced at most every 350 ms, so that a streamed answer is not read word by word."],
+  [10, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
+  [18, "An iOS app opens on the background colour and in the appearance that its app.json names."],
+  [7, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
 ]
 
 [[piece]]
@@ -2888,6 +2899,9 @@ grow = [
   [3, "Web guards are asked at the end of a turn, and a guarded document stays transparent until its guard is asked."],
   [226, "Apps can test typed HTTP and local module streams on a virtual clock and check that leaving a page cancels pending events."],
   [10, "Run app tests again when an svg is turned or a box is clipped. `exact test` runs an app without a host and accepts styles that only a host paints."],
+  [37, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
+  [8, "Skip prop lookups in plans without component definitions. An unsettled derive can stand for a prop only if the plan defines a component."],
+  [23, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
 ]
 
 [[piece]]
@@ -4126,6 +4140,7 @@ grow = [
   [12, "Opens a macOS menu whose rows load after the click and lets an app's module draw menus."],
   [292, "An app can install a module that reads notes from MIDI keyboards on iOS, Android and the web, with times on the clock of its scheduled sounds."],
   [2, "Mount private browser tabs from Contract on macOS. Give each Browser its own history and temporary storage."],
+  [1, "A record that a local module imports brings the types that its ids name, so an app type of the same name cannot take their place."],
 ]
 
 [[piece]]
@@ -5710,6 +5725,7 @@ grow = [
   [63, "Keep the text of a macOS field that is disabled during an edit. AppKit edits single-line fields in one shared editor."],
   [11, "Draw a growing text area with its letter-spacing. Layout counts the `letter-spacing` of a `textarea` with `field-sizing=\"content\"`, but the iOS and macOS editors drew the text without it."],
   [10, "A Control-click is the right click of a Mac without a second button, and the window has to see it before a control takes it as a press."],
+  [111, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
 ]
 
 [[piece]]
