@@ -892,6 +892,7 @@ pub(crate) fn script(
             "const a=r.getRootNode().activeElement;if(a?._control&&n.contains(a))a.blur();",
         )?;
     }
+    row_hooks.holds_leaving = row_hooks.stable_focus && crate::leaving::holds_state(plan);
     let range_retire = optional(
         crate::viewport_list::enabled(plan) && !row_hooks.retire.is_empty(),
         || std::mem::replace(&mut row_hooks.retire, "viewportRetire(node);".into()),
@@ -1031,7 +1032,7 @@ pub(crate) fn script(
     stages::retained_rows(plan, &mut dom, &row_hooks, split, retire)?;
     dom = crate::viewport_list::dom(plan, dom, &range_retire)?;
     if !ordered {
-        dom = crate::viewport_list::preserve(plan, dom, &row_hooks.retire)?;
+        dom = crate::viewport_list::preserve(plan, dom, &row_hooks)?;
     }
     if count_platform {
         dom.after("for(const row of rows){", "$work.patchRows++;")?;
@@ -1086,6 +1087,9 @@ pub(crate) fn script(
     }
     // The guard covers the whole patch, including placing and starting exits.
     crate::projection::nodes::specialize(plan, page, &mut dom)?;
+    if row_hooks.holds_leaving {
+        crate::leaving::wire(&mut dom, &row_hooks, crate::viewport_list::enabled(plan))?;
+    }
     if patch_guard {
         dom = events::guard_patch(&dom)?;
     }

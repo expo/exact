@@ -9,12 +9,13 @@ import {dialogStaging} from './dialog-staging.mjs';
 import {popoverStack, stack} from './popover-stack.mjs';
 import {interceptPublication} from '../caltrain-home/support.mjs';
 import {handoff} from './handoff.mjs';
+import {leaving} from './leaving.mjs';
 
 const root = resolve(import.meta.dir, '../../..');
 const modes = ['release', 'development'];
 const failures = ['failure-local', 'failure-late', 'failure-kept', 'failure-keyed', 'failure-refresh', 'failure-viewport'];
 const fixtures = ['interaction', 'popover', 'route', 'admitted', 'delivery', 'scalar-delivery', 'handoff', 'handoff-literal',
-  'dialog-cache', 'dialog-rows', 'dialog-order', 'dialog-clock', ...failures];
+  'dialog-cache', 'dialog-rows', 'dialog-order', 'dialog-clock', 'leaving', 'leaving-large', 'leaving-viewport', ...failures];
 const sites = new Map();
 const caseIds = new Set();
 let browser, temp;
@@ -755,6 +756,7 @@ add(detachedPopover + ' rejects a stuck dialog guard', 'popover', detachedPopove
   from: abortGuard, to: '_df=null;dialogCommands=_dc;', failures: ['next'],
 });
 
+leaving(add, {draft, recover, settled, developmentVerdict, modes});
 popoverStack(add, {ready, draft, recover, settled, developmentVerdict, modes});
 
 add('releaseDialogs post-commit earlier enabled button moves focus forward', 'interaction', async (page, url, mode) => {
@@ -1176,16 +1178,19 @@ for (const [name, fixture, writes, model] of [
   ['a refused first routed turn outside admission delivers its early draft', 'route', 2, 'typed draft'],
 ]) add(name, fixture, async (page, url) => {
   const html = await (await fetch(url)).text();
-  const activation = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
-    .filter(([, script]) => script.includes('function commitView()'));
+  // A release page holds its activation inline, a development page in a file of its own.
+  const scripts = await Promise.all([...html.matchAll(/<script(?: src="([^"]+)"[^>]*)?>([\s\S]*?)<\/script>/g)]
+    .map(async ([tag, src, inline]) => ({tag, src, body: src ? await (await fetch(new URL(src, url))).text() : inline})));
+  const activation = scripts.filter(({body}) => body.includes('function commitView()'));
   expect(activation).toHaveLength(1);
+  const [{tag, src, body}] = activation;
   let resume;
   const held = new Promise(resolve => resume = resolve);
-  await page.route(url, route => route.fulfill({contentType: 'text/html', body:
-    html.replace(activation[0][0], '<script src="/activation.js"></script>')}));
-  await page.route(url + 'activation.js', async route => {
+  if (!src) await page.route(url, route => route.fulfill({contentType: 'text/html', body:
+    html.replace(tag, '<script src="/activation.js"></script>')}));
+  await page.route(new URL(src ?? '/activation.js', url).href, async route => {
     await held;
-    await route.fulfill({contentType: 'text/javascript', body: activation[0][1]});
+    await route.fulfill({contentType: 'text/javascript', body});
   });
   await page.goto(url, {waitUntil: 'commit'});
   let before;
