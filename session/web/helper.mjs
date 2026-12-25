@@ -37,34 +37,38 @@ function coldDocument(held,authored){
 // Runs in the page of an authored test. A request stays here, in the order the app made it,
 // until the test has its reply. Only then does the browser send it.
 function holdRequests(){
-  const load=self.fetch,rows=[];
+  const {fetch:load,Worker}=self,rows=[];
   let next=0;
-  const requests=()=>document.body.sessionHost.frame().requests;
+  const requests=()=>document.body?.sessionHost?.frame().requests??[];
   const painted=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
   function hold(row){
-    rows.push(row);
-    // The app keeps a record of each request it makes. The page loads its own files without one.
+    // The app has a record of each request it makes once the turn ends, except for a stream. The
+    // page loads its own files, such as texts, without one.
     queueMicrotask(()=>{
-      row.work=requests().find(w=>w.method===row.method&&new URL(w.url,location).href===row.url&&
+      const {method,href,stream}=row;
+      const work=requests().find(w=>w.method===method&&new URL(w.url,location).href===href&&
         !rows.some(r=>r.work?.ticket===w.ticket));
-      if(row.work||new URL(row.url).origin!==location.origin)return;
-      rows.splice(rows.indexOf(row),1);
-      row.send();
+      if(work||stream)rows.push({...row,work});
+      else if(new URL(href).origin===location.origin)row.send();
     });
   }
   self.exactRequests={
+    // The replies of a server that nobody signed in to.
+    accounts:[],
     // The oldest request the test has not read.
     next(){
       const row=rows[next];
       if(!row)return null;
       next++;
-      const {live,stream,url,method,headers,body}=row,{ticket=0,target='',forced=false}=row.work??{};
-      return {live,stream,work:{ticket,target,method,url:row.work?.url??url,body,headers,forced:!!forced}};
+      const {signal,stream,method,body}=row,{ticket=0,target='',forced=false,headers=row.headers}=row.work??{};
+      // The test server's port is not the app's. A source of the page's origin declares a path.
+      const {origin}=location,url=row.url.startsWith(origin+'/')?row.url.slice(origin.length):row.url;
+      return {live:!signal?.aborted,stream,work:{ticket,target,method,url,body,headers,forced:!!forced}};
     },
     // Empty if the app cancelled the request.
     url(ticket){
-      const {live,url}=rows.find(r=>r.work?.ticket===ticket);
-      return live?url.split('#')[0]:'';
+      const {signal,href}=rows.find(r=>r.work?.ticket===ticket);
+      return signal?.aborted?'':href.split('#')[0];
     },
     // The app has the reply once the request leaves its list.
     async send(ticket,failure){
@@ -73,24 +77,39 @@ function holdRequests(){
       do await painted();while(requests().some(w=>w.ticket===ticket));
     },
   };
-  self.fetch=(url,options)=>{
-    const {method='GET',headers,body='',signal}=options??{};
-    return new Promise((resolve,reject)=>{
-      signal?.throwIfAborted();
-      const given=[...new Headers(headers)];
-      const row={url:new URL(url,location).href,method,headers:given,body,live:true,
-        stream:given.some(([name,value])=>name==='accept'&&value==='text/event-stream'),
-        send:()=>load(url,options).then(resolve,reject)};
-      signal?.addEventListener('abort',()=>{row.live=false;reject(signal.reason);});
-      hold(row);
-    });
-  };
+  self.fetch=(url,options)=>new Promise((resolve,reject)=>{
+    const {method='GET',headers,body='',signal}=options??{},given=[...new Headers(headers)];
+    signal?.throwIfAborted();
+    signal?.addEventListener('abort',()=>reject(signal.reason));
+    const {href}=new URL(url,location);
+    const account=exactRequests.accounts.find(a=>a.method===method&&new URL(a.url,location).href===href);
+    if(account)return resolve(new Response(account.reply,{headers:{'Exact-Login':'none','Cache-Control':'no-store'}}));
+    hold({url,href,method,headers:given,body,signal,
+      stream:given.some(([name,value])=>name==='accept'&&value==='text/event-stream'),
+      send:()=>load(url,options).then(resolve,reject)});
+  });
   // A socket stays unconnected.
   self.WebSocket=class{
     static OPEN=1;
     readyState=0;
-    constructor(url){hold({url:new URL(url,location).href,method:'GET',headers:[],body:'',live:true,stream:true});}
+    constructor(url){hold({url,href:new URL(url,location).href,method:'GET',headers:[],body:'',stream:true});}
     close(){}
+  };
+  // A public client keeps its tokens in this worker and sends the app's requests from there.
+  self.Worker=function(url,options){
+    if(url!=='/exact-oauth-worker.js')return new Worker(url,options);
+    return {postMessage({check,change,login,url,method,headers,body},[port]=[]){
+      if(!port)return;
+      const cancel=new AbortController(),name=check?'exactAccount':change;
+      port.onmessage=()=>cancel.abort();
+      if(name){
+        const {reply}=exactRequests.accounts.find(a=>a.name===name);
+        return port.postMessage({login:'none',record:JSON.parse(reply)});
+      }
+      self.fetch(url,{method,headers,body,signal:cancel.signal}).then(
+        ({status,body})=>port.postMessage({login,status,stream:body},body?[body]:[]),
+        ()=>port.postMessage({failed:true}));
+    }};
   };
 }
 async function fresh(){
@@ -108,8 +127,9 @@ async function fresh(){
   awaitingEdit=undefined;selectedFrame=undefined;parkedDecisions=new Map();recoveryDocument=undefined;
 }
 // This script runs before the first initializer in the case's private origin.
-function initialize({epoch=0,zone='UTC',stored,hold},origin){
+function initialize({epoch=0,zone='UTC',stored,hold,accounts=[]},origin){
   if(location.origin!==origin||self!==top)return;
+  exactRequests.accounts=accounts;
   const deadlines=new Map();
   self.exactClock={
     timeZone:zone,
@@ -534,7 +554,10 @@ async function answerRequest({ticket,reply:{Response:response,Failed:failure}}){
     const names=given.map(({name})=>name).join(', ');
     return fulfil(response.status,[...cors,admit('Expose-Headers',names),...given],Buffer.from(response.body).toString('base64'));
   };
-  const listen=message=>paused(message).catch(error=>{refused=error;});
+  const listen=message=>paused(message).catch(error=>{
+    refused=error;
+    return call('Fetch.failRequest',{requestId:message.params.requestId,errorReason:'Failed'}).catch(()=>{});
+  });
   cdp.listeners.push(listen);
   try{
     // The pattern matches the request and its preflight.

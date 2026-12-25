@@ -438,7 +438,7 @@ A host can accept a control that it doesn't draw yet, as Android does with `inpu
 
 ### A browser test reports `unknown`
 
-`exact test web` runs `at`, plain `tap`, `type`, `back` and `expect text`. It checks the whole case before opening a browser. If any step is unsupported, the case is `unknown` and no steps run. Test the clock, requests and layout with plain `exact test`. See [Run a file in a browser](testing.md#run-a-file-in-a-browser).
+`exact test web` runs launch lines, plain `tap`, `type`, `back`, replies to requests and checks of text and requests. It checks the whole case before opening a browser. If any step is unsupported, the case is `unknown` and no steps run. Test the clock and layout with plain `exact test`. See [Run a file in a browser](testing.md#run-a-file-in-a-browser).
 
 ### A resource stays pending in a test
 

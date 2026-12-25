@@ -39,8 +39,6 @@ pub struct PageRequest {
     pub live: bool,
     /// Asks for a stream of events, which `answer fetch` cannot give.
     pub stream: bool,
-    /// The reply to a request of the page's sign-in. The app did not make it.
-    pub account: Option<Reply>,
 }
 
 /// Why a case has no page. `setting` is the `Step::kind` of the launch line that the browser refused.
@@ -212,10 +210,6 @@ impl Requests {
             };
             rest = true;
             let work = &request.work;
-            if let Some(reply) = &request.account {
-                answer(browser, journal, work, reply)?;
-                continue;
-            }
             self.batch
                 .push((work.method.clone(), work.url.clone(), work.body.clone()));
             let mut table = self.faults.lock();

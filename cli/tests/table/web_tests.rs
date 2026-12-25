@@ -301,7 +301,7 @@ test "invalid zone":
 #[test]
 #[ignore = "compares a browser publication with the hostless driver"]
 fn seeded_web_replies_and_requests_match_the_hostless_driver() {
-    let app = br#"type Meal = { id: string, title: string }
+    let app = r#"type Meal = { id: string, title: string }
 source meals(term: string) -> Meal[]:
   url "https://api.example.com/meals?q={term}"
   header "X-Client" "exact"
@@ -309,20 +309,14 @@ source save(id: string, title: string) -> Meal:
   method "PUT"
   url "https://api.example.com/meals/{id}"
   body json
-source news() -> Meal?:
-  url "https://api.example.com/news"
 component App:
   state term = "a"
-  state live = false
   resource shown = meals(term) as shape Meal[]
-  resource latest = news() when live as shape Meal?
   mutation saved as shape Meal
   action next:
     term = "b"
   action keep:
     send saved = save("1", "Kürbis")
-  action listen:
-    live = !live
   view:
     column:
       match shown:
@@ -333,9 +327,22 @@ component App:
         Ok(all):
           text `${all.length}` testId="meals"
       text (failed(saved) ? "not saved" : pending(saved) ? "saving" : match saved { case some(m) => m.title, case none => "" }) testId="saved"
-      text (pending(latest) ? "listening" : "off") testId="news"
       button "Next" testId="next" press=next
       button "Keep" testId="keep" press=keep
+"#;
+    let feed = r#"type News = { title: string }
+source news() -> News?:
+  url "https://api.example.com/news"
+component App:
+  state live = false
+  resource latest = news() when live as shape News?
+  action listen:
+    live = !live
+  action heard:
+    live = true
+  view:
+    column:
+      text (pending(latest) ? "listening" : "off") testId="news"
       button "Listen" testId="listen" press=listen
 "#;
     // Each test has one wrong line.
@@ -390,33 +397,45 @@ test "cleared":
 test "first replies":
   before data
   expect text "meals" == "loading"
-  tap "listen"
+  tap "next"
   expect text "meals" == "loading"
-test "stream":
+"#;
+    let listening = r#"test "stream":
+  tap "listen"
+  expect request GET "https://api.example.com/news"
+  expect text "news" == "listening"
+  tap "listen"
+  expect text "news" == "off"
   tap "listen"
   expect fetch "https://api.example.com/news" times == 1
-  expect text "news" == "listening"
-  tap "listen"
-  expect text "news" == "listening"
 "#;
-    let files: super::Files = &[
+    let grants = r#""app":{"id":"example.test","name":"Test"},"grants":["net.fetch https://api.example.com"]"#;
+    let streams = r#""event_streams":{"latest":{"on_open":"heard","on_event":"heard","on_end":"heard","idle_ms":60000}}"#;
+    for (manifest, app, suite, wrong) in [
         (
-            "app.json",
-            br#"{"app":{"id":"example.test","name":"Test"},"grants":["net.fetch https://api.example.com"],
-"event_streams":{"latest":{"on_open":"next","on_event":"next","on_end":"next","idle_ms":60000}}}"#,
+            format!("{{{grants}}}"),
+            app,
+            suite,
+            &[9, 16, 21, 27, 30, 33, 36, 38, 41, 48, 53][..],
         ),
-        ("app.contract", app),
-        ("app.test.contract", suite.as_bytes()),
-    ];
-    let wrong = [9, 16, 21, 27, 30, 33, 36, 38, 41, 48, 53, 59];
-    for command in ["exact test", "exact test web"] {
-        let (out, _) = run(command, files);
-        assert_eq!(out.result["tests"].as_array().unwrap().len(), 12);
-        let lines: Vec<_> = (out.findings.iter())
-            .map(|f| f.range.as_ref().unwrap().line)
-            .collect();
-        assert!(out.findings.iter().all(|f| f.id == "verify.false"), "{out:?}");
-        assert_eq!(lines, wrong, "{command}: {:?}", out.findings);
+        (format!("{{{grants},{streams}}}"), feed, listening, &[8]),
+    ] {
+        for command in ["exact test", "exact test web"] {
+            let (out, _) = run(
+                command,
+                &[
+                    ("app.json", manifest.as_bytes()),
+                    ("app.contract", app.as_bytes()),
+                    ("app.test.contract", suite.as_bytes()),
+                ],
+            );
+            let lines: Vec<_> = (out.findings.iter())
+                .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
+                .collect();
+            let wrong: Vec<_> = wrong.iter().map(|&line| ("verify.false", line)).collect();
+            assert_eq!(lines, wrong, "{command}: {:?}", out.findings);
+            assert_eq!(out.result["tests"].as_array().unwrap().len(), wrong.len());
+        }
     }
 }
 
@@ -530,9 +549,7 @@ expect state x == state y
 prefer visibility-state hidden
 stored secret "auth.token" "fixture-canary"
 expect stored secret "auth.token" none
-answer fetch "/a" with 200 {}
 answer events "message" with [at 99 {}]
-fail fetch "/a"
 answer call "op" with 1
 fail call "op" as unavailable times 1
 fail call "op" as error "closed" times 1
@@ -542,7 +559,6 @@ defer fetch "/a" method GET
 release fetch "/a" method GET times 1
 emit "id" done with 1
 release emit first
-pass fetch "/a"
 request POST "/a" {}
 fresh
 seed 1
@@ -577,9 +593,6 @@ burst
 perf
     tap "id"
   expect perf built "id" <= 1
-expect fetch "/a" method POST times == 1
-expect request GET "/a"
-expect no requests
 expect no failures
 type "id" "x" append
 tap "id" modifiers "Shift"
@@ -612,6 +625,12 @@ tap "id" mediasession "play"
         "Locale",
         "Stored",
         "BeforeData",
+        "AnswerFetch",
+        "FailFetch",
+        "PassFetch",
+        "ExpectFetch",
+        "ExpectRequest",
+        "ExpectNoRequests",
         "Back",
         "ExpectText",
         "ExpectTree",

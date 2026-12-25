@@ -1,7 +1,8 @@
 //! Interruptible transport for private, non-replayable browser tests.
 use super::*;
 use exact_session::cli::web_test::{Browser, PageRequest, Problem, Unset};
-use exact_session_host::{Completion as Reply, Ticket};
+use exact_session::test_driver::signed_out;
+use exact_session_host::{CapabilityInfo, Completion as Reply, Ticket, Work};
 use rustix::{
     event::{poll, PollFd, PollFlags},
     fs::{fcntl_getfl, fcntl_setfl, OFlags},
@@ -34,6 +35,17 @@ impl Browser for Web {
         if self.pipe_failed || !matches!(self.child.try_wait(), Ok(None)) {
             self.restart_test()?;
         }
+        let accounts: Vec<_> = (self.settings.iter())
+            .flat_map(|settings| settings.accounts())
+            .filter_map(|(name, method, url)| {
+                let reply = signed_out(name)?;
+                Some(serde_json::json!({"name":name,"method":method,"url":url,"reply":reply}))
+            })
+            .collect();
+        let mut launch = launch.clone();
+        if !accounts.is_empty() {
+            launch["accounts"] = accounts.into();
+        }
         let mut bytes = serde_json::to_vec(&serde_json::json!({"launch":launch})).unwrap();
         bytes.push(b'\n');
         let reply = self.transact(&bytes)?;
@@ -56,21 +68,9 @@ impl Browser for Web {
         }
         let work: Work<CapabilityInfo> =
             serde_json::from_value(request["work"].take()).map_err(|e| e.to_string())?;
-        let settings = self.settings.as_ref();
-        let account = settings
-            .and_then(|s| signed_out(s.asked(&work.method, &work.url)?))
-            .map(|json| Reply::Response {
-                status: 200,
-                headers: vec![
-                    ("Exact-Login".into(), "none".into()),
-                    ("Cache-Control".into(), "no-store".into()),
-                ],
-                body: json.into(),
-            });
         Ok(Some(PageRequest {
             live: request["live"] == true,
             stream: request["stream"] == true,
-            account,
             work,
         }))
     }
@@ -221,7 +221,8 @@ fn stop_group(child: &mut Child, closed: bool) -> Result<(), String> {
     loop {
         if !forced && (!closed || Instant::now() >= deadline) {
             match kill_process_group(group, Signal::KILL) {
-                Ok(()) | Err(rustix::io::Errno::SRCH) => {}
+                // macOS refuses a signal to a group whose processes have all exited.
+                Ok(()) | Err(rustix::io::Errno::SRCH | rustix::io::Errno::PERM) => {}
                 Err(e) => return Err(format!("Stop browser group {group}: {e}")),
             }
             forced = true;
@@ -236,8 +237,8 @@ fn stop_group(child: &mut Child, closed: bool) -> Result<(), String> {
                     return Err(format!("Browser helper exited with {status}"))
                 }
                 Err(rustix::io::Errno::SRCH) => return Ok(()),
+                Ok(()) | Err(rustix::io::Errno::PERM) => {}
                 Err(e) => return Err(format!("Check browser group {group}: {e}")),
-                Ok(()) => {}
             }
         }
         if forced && Instant::now() >= deadline {
