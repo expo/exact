@@ -2044,8 +2044,8 @@ a font or a WebAssembly binary, before the person needs it offline.
 
 `exact check` checks the declaration and its callers. Build each target to
 compile its provider. A mistake in a provider is listed by file, line and
-column. `exact dev macos --once` compiles Swift providers before the rest of
-its first build, so it finds one in seconds. Exercise the widget in the built app to check mounting,
+column. `exact dev macos --once` and `exact dev ios --once` compile Swift
+providers before the rest of the first build, so they find one in seconds. Exercise the widget in the built app to check mounting,
 event payloads, commands and cleanup. If a hostless walk reaches a call it cannot
 answer, `exact verify` reports `verify.incomplete`. Test that call on its target.
 
