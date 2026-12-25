@@ -499,7 +499,9 @@ pub(crate) fn project_plan<'p>(
     let root = crate::embed_build::script_root(context.census.fragment.as_deref());
     if let Some(script) = crate::css_sheet::anchors(plan, &root) {
         if context.census.embed.is_none() {
-            page.run_fixed(&script);
+            // The session adopts the page's boxes by their places, so it may not find a script there.
+            let leave = pick(live && !page.adopts, "document.currentScript.remove();");
+            page.run_fixed(&(script + leave));
         }
     }
     let motion = &plan.facts.motion;

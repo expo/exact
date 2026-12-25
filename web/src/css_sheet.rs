@@ -1075,22 +1075,45 @@ mod tests {
     }
 }
 
-pub(crate) fn named_positions(plan: &Plan) -> bool {
-    *plan.facts.named_positions.get_or_init(|| {
-        crate::plan::has_prop(
-            plan.view_bindings(),
-            exact_kernel_style::PropId::PositionAnchor,
-        )
-    })
+/// The repeated rows that hold an `anchor-name`, when a popover uses `position-anchor`.
+fn anchor_rows<'a>(plan: &'a Plan) -> Option<&'a BTreeSet<exact_plan::ArmsId>> {
+    use exact_kernel_style::PropId;
+    let rows = plan.facts.anchor_rows.get_or_init(|| {
+        crate::plan::has_prop(plan.view_bindings(), PropId::PositionAnchor).then(|| {
+            plan.view_nodes()
+                .filter(|(site, _)| {
+                    crate::projection::props::has_prop(plan, *site, PropId::AnchorName)
+                })
+                .flat_map(|(_, node)| plan.arm_path(node.arm))
+                .filter(|(_, region)| plan.region(*region).kind == exact_plan::RegionKind::Each)
+                .map(|(arm, _)| arm)
+                .collect()
+        })
+    });
+    rows.as_ref()
 }
 
+pub(crate) fn named_positions(plan: &Plan) -> bool {
+    anchor_rows(plan).is_some()
+}
+
+/// Whether the node is the root of a row that holds an anchor. `anchor-scope` hides the names
+/// outside it, so a row without an anchor of its own has no scope.
 pub(crate) fn anchor_scope(plan: &Plan, id: NodesId) -> bool {
     let node = plan.node(id);
-    node.parent.is_none()
-        && node.arm.is_some_and(|arm| {
-            plan.region(plan.arm(arm).region).kind == exact_plan::RegionKind::Each
-        })
-        && named_positions(plan)
+    let Some(rows) = anchor_rows(plan).filter(|_| node.parent.is_none()) else {
+        return false;
+    };
+    for (arm, region) in plan.arm_path(node.arm) {
+        let region = plan.region(region);
+        if region.kind == exact_plan::RegionKind::Each {
+            return rows.contains(&arm);
+        }
+        if region.parent.is_some() {
+            break;
+        }
+    }
+    false
 }
 
 pub(crate) fn anchors(plan: &Plan, root: &str) -> Option<String> {

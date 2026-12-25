@@ -73,6 +73,26 @@ const calendar = `${keyframes}component App:
             text i
 `;
 
+// The row that holds a field may have none, and a field may stand outside the rows.
+const fields = `${keyframes}component App:
+  view:
+    column height=3000:
+      row anchor-name="--shared" width=360 height=40
+      for i in [1, 2] key=i:
+        column align-items="flex-start":
+          button "Shared" testId=\`shared-open-\${i}\` popovertarget=\`shared-\${i}\`
+          column id=\`shared-\${i}\` testId=\`shared-\${i}\` popover="auto" position-anchor="--shared" position-area="block-end span-inline-end" width=90 height=30 margin=0
+      row anchor-name="--inset" width=360 height=40 justify-content="flex-end":
+        button "Inset" testId="inset-open" popovertarget="inset"
+      column id="inset" testId="inset" popover="auto" position-anchor="--inset" position-area="block-end span-inline-end" width=90 height=30 margin-top=8 margin-left=12 ${EXIT}
+      for i in [1, 2] key=i:
+        if i > 1:
+          row anchor-name="--maybe" width=360 height=40
+        row height=30 justify-content="flex-end":
+          button "Maybe" testId=\`maybe-open-\${i}\` popovertarget=\`maybe-\${i}\`
+        column id=\`maybe-\${i}\` testId=\`maybe-\${i}\` popover="auto" position-anchor="--maybe" position-area="block-end span-inline-start" width=90 height=30 margin=0
+`;
+
 const choice = `${keyframes}component App:
   state plays = true
   action flip:
@@ -90,7 +110,7 @@ let server;
 beforeAll(() => {
   writeFileSync(resolve(app, 'app.json'), '{"app":{"id":"dev.exact.test.dialog-exit","name":"DialogExit"},"host":{"web":{}}}');
   const cli = webPublisher(process.env.EXACT_BIN);
-  for (const [name, source] of Object.entries({live, declared, choice, calendar})) {
+  for (const [name, source] of Object.entries({live, declared, choice, calendar, fields})) {
     writeFileSync(resolve(app, 'app.contract'), source);
     for (const mode of [[], ['--dev'], ['--embed']]) {
       const site = resolve(app, name + (mode[0] ?? ''));
@@ -138,16 +158,74 @@ const open = async (page, id = 'open') => {
   });
 };
 
+const withoutAnchors = page => page.addInitScript(() => {
+  const supports = CSS.supports.bind(CSS);
+  CSS.supports = (...args) => !args[0].includes('anchor') && supports(...args);
+});
+
 for (const engine of engines) {
+  test(`${engine}: a named anchor keeps margins, scrolling and the button it falls back to`, async () => {
+    const browser = await suiteBrowser(engine);
+    for (const fallback of [false, true]) {
+      const page = await browser.newPage();
+      const panel = id => page.getByTestId(id).boundingBox();
+      const show = async id => {
+        await page.getByTestId(id.replace(/(?=-|$)/, '-open')).press('Enter');
+        // The fallback places the panel in the next frame.
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      };
+      try {
+        if (fallback) await withoutAnchors(page);
+        // WebKit forgets the button before it reports the close. Every engine does so here.
+        await page.addInitScript(() => addEventListener('beforetoggle', ({target, newState}) => {
+          if (newState === 'closed' && target.style.positionAnchor === 'auto') target.style.positionAnchor = '--forgotten';
+        }, true));
+        await page.goto(`${server.url}fields/`);
+        const inset = page.locator('[data-exact-anchor="--inset"]');
+        const field = await inset.boundingBox();
+        for (let i = 0; i < 2; i++) {
+          await show('inset');
+          expect(await panel('inset')).toMatchObject({x: field.x + 12, y: field.y + field.height + 8});
+          await page.getByTestId('inset').evaluate(node => node.hidePopover());
+        }
+        // A row without a field uses its own button, not another row's field.
+        await show('maybe-1');
+        const button = await panel('maybe-open-1');
+        expect((await panel('maybe-1')).y).toBe(button.y + button.height);
+        await page.getByTestId('maybe-1').evaluate(node => node.hidePopover());
+        // Without its field, the exit stays at the button.
+        await inset.evaluate(node => node.style.visibility = 'hidden');
+        await page.getByTestId('inset-open').evaluate(node => node.style.visibility = 'visible');
+        await show('inset');
+        const opener = await panel('inset-open');
+        const open = await panel('inset');
+        expect(open.y).toBe(opener.y + opener.height + 8);
+        await watch(page, 'inset');
+        await page.getByTestId('inset').evaluate(node => node.hidePopover());
+        const frames = (await exited(page)).filter(Boolean);
+        expect(frames.length).toBeGreaterThan(2);
+        expect(frames.map(frame => frame[3])).toEqual(frames.map(() => frames[0][3]));
+        expect(frames[0][3].split(',').slice(0, 2).map(Number)).toEqual([open.x, open.y].map(Math.round));
+        if (fallback) continue;
+        await show('shared-2');
+        const shared = page.locator('[data-exact-anchor="--shared"]');
+        const before = await panel('shared-2'), top = (await shared.boundingBox()).y;
+        expect(before.y).toBe(top + 40);
+        await page.evaluate(() => scrollBy(0, 20));
+        await page.waitForFunction(() => scrollY === 20);
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+        expect((await shared.boundingBox()).y).toBe(top - 20);
+        expect((await panel('shared-2')).y).toBe(before.y - 20);
+      } finally { await page.close(); }
+    }
+  }, 30000);
+
   test(`${engine}: a calendar stays on its own field through exit`, async () => {
     const browser = await suiteBrowser(engine);
     for (const fallback of [false, true]) {
       const page = await browser.newPage();
       try {
-        if (fallback) await page.addInitScript(() => {
-          const supports = CSS.supports.bind(CSS);
-          CSS.supports = (...args) => !args[0].includes('anchor') && supports(...args);
-        });
+        if (fallback) await withoutAnchors(page);
         const warnings = [];
         page.on('console', message => {
           if (message.type() === 'warning' && message.text().includes('--field')) warnings.push(message.text());

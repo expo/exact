@@ -30,12 +30,14 @@
         .replace('block-start', 'top').replace('block-end', 'bottom')
         .replace('inline-start', rtl ? 'right' : 'left').replace('inline-end', rtl ? 'left' : 'right').split(' ');
       if (!side || side === 'none') return;
-      const saved = ['position', 'position-area', 'inset', 'margin'].map(key => [key, node.style.getPropertyValue(key)]);
+      const saved = ['position', 'position-area', 'top', 'right', 'bottom', 'left'].map(key => [key, node.style.getPropertyValue(key)]);
       restore.set(node, () => {
         for (const [key, value] of saved) node.style.setProperty(key, value);
         restore.delete(node);
       });
-      Object.assign(node.style, {position:'fixed', positionArea:'none', inset:'auto', margin:'0'});
+      Object.assign(node.style, {position:'fixed', positionArea:'none', inset:'auto'});
+      // CSS places the margin box. Automatic margins measure zero here.
+      const outer = (size, ...sides) => sides.reduce((sum, side) => sum + parseFloat(css.getPropertyValue('margin-' + side)), size);
       const axis = (start, end, size, before, after) => {
         if (side === before || cross === before) return start - size;
         if (side === after || cross === after) return end;
@@ -43,8 +45,8 @@
         if (cross === 'span-' + after) return start;
         return (start + end - size) / 2;
       };
-      node.style.left = axis(rect.left, rect.right, node.offsetWidth, 'left', 'right') + 'px';
-      node.style.top = axis(rect.top, rect.bottom, node.offsetHeight, 'top', 'bottom') + 'px';
+      node.style.left = axis(rect.left, rect.right, outer(node.offsetWidth, 'left', 'right'), 'left', 'right') + 'px';
+      node.style.top = axis(rect.top, rect.bottom, outer(node.offsetHeight, 'top', 'bottom'), 'top', 'bottom') + 'px';
     });
   }, true);
 }

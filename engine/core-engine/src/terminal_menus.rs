@@ -159,6 +159,16 @@ impl TerminalCompanion {
     }
 }
 
+/// Gives the menus that were shown the writing direction of those to show, and says whether it
+/// changed. An open menu that only moves is then the same menu and keeps its focus.
+pub fn turn(shown: &mut [Binding], next: &[Binding]) -> bool {
+    let mut turned = false;
+    for (old, new) in shown.iter_mut().zip(next) {
+        turned |= core::mem::replace(&mut old.rtl, new.rtl) != new.rtl;
+    }
+    turned
+}
+
 impl Menus {
     pub fn hidden(&self, scene: &Snapshot, companion: &TerminalCompanion, node: u32) -> bool {
         ancestors(scene, node)
@@ -260,5 +270,37 @@ impl Binding {
             _ => (x, place(y, h, height, ymax, false)),
         };
         (left.clamp(0, xmax), top.clamp(0, ymax))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_menu_that_only_turns_is_the_menu_already_shown() {
+        let at = |node| Occurrence {
+            node,
+            generation: 1,
+            visit: None,
+            surface: None,
+        };
+        let menu = |root, rtl| Binding {
+            opener: at(1),
+            root: at(root),
+            area: Default::default(),
+            rtl,
+            hide: false,
+            name: "menu".into(),
+            site: 1,
+            parent: None,
+            label: Default::default(),
+        };
+        let mut shown = [menu(2, false)];
+        assert!(turn(&mut shown, &[menu(2, true)]));
+        assert!(shown == [menu(2, true)]);
+        assert!(!turn(&mut shown, &[menu(2, true)]));
+        turn(&mut shown, &[menu(3, true)]);
+        assert!(shown != [menu(3, true)]);
     }
 }
