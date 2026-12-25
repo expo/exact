@@ -1764,16 +1764,27 @@ When the two overlap, recompute the ranks. With four keyed rows,
 opacity on an unrelated box must add zero core row reads to a rotation
 (`unrelated_opacity_does_not_reread_the_rows_of_a_keyed_move`).
 
-An in-place edit to a leaf can change its own snap rows. Rebuild
-those rows alongside the leaf and retain the other targets. A wrapper
-can move every target inside it, scroll spacing can change outside the
-edited rows, and a list edit can change a reorder handle’s row or index.
-For edits to containers and plans with scroll spacing or reorder handles,
-rebuild the dependent tables from the current reader. When those tables
-match and the structure and paint order hold, compare only the edited
-nodes against the retained projection. Otherwise compare the resulting
-tables with the acknowledged scene. Cache repeated declarations in these
-scenes. Read each mounted control’s role and value on every projection.
+Publish the snap rows of each rebuilt or created node with its other rows.
+The snap rows of the other nodes stand while no scroller adds, changes or
+removes its snap port. A moved wrapper can place any area inside it, and
+scroll spacing can change without an edit to its node. In either case
+compute the retained snap rows again and compare them. This reads the
+pager, not the page.
+
+A reorder list reads the properties and the child order of itself and of
+every node inside it, its length and, while it is empty, its top inset. It
+reads no place, size or text, so it stands when it moves. A grouped list
+also reads whether a node above it is hidden, inert or disabled. The
+reorder rows stand while no list reads a change. A new handle, a new list
+with a group and a new name for a list can start a list, and so can any
+change inside a grouped one. Then rebuild the reorder table from the
+current reader.
+
+When the tables match and the structure and paint order hold, compare only
+the edited nodes against the retained projection. Otherwise compare the
+resulting tables with the acknowledged scene. Cache repeated declarations
+in these scenes. Read each mounted control’s role and value on every
+projection.
 
 Reuse the window cache where the host already has one. Elsewhere
 only a snap or reorder plan allocates a cache. The authored rows
@@ -1781,19 +1792,14 @@ are fixed at construction, so their slice and the cache pointer fit
 in the space of one vector (`plain_sites_fit_the_authored_vector`).
 
 Moving a retained node to another parent requires a full projection.
-Without scroll spacing or reorder handles, publish the snap rows of
-created and rebuilt nodes with their other rows. Keep the remaining
-targets if no surviving wrapper changes kind or origin and no rebuilt
-scroller adds, changes or removes its snap port. Otherwise rebuild the
-dependent tables. A scroller that starts snapping can give an aligned
-descendant its first target row.
+A scroller that starts snapping can give an aligned descendant its first
+target row, so a changed snap port rebuilds the dependent tables.
 
 Estimate the work before opening a snap delta. Count each edit once.
-Count another visit for each update to a retained node. When stacking,
-scroll spacing or reorder handles can force a table comparison, count
-that second visit for every edit. Active stacking adds a third visit
-per edit. When the estimate reaches the number of retained nodes,
-walk the tree once and emit snap rows during the walk.
+Count another visit for each update to a retained node. Active stacking
+counts that visit for every edit, and adds a third. When the estimate
+reaches the number of retained nodes, walk the tree once and emit snap
+rows during the walk.
 
 In `settling_a_pager_publishes_only_the_changed_pages`, changing the
 page twice and returning twice must project the same number of nodes,
@@ -1803,7 +1809,13 @@ and both the applied and retained tables must match a full projection.
 
 In `scene_wide_tests`, each of the 20 mixed edits must match the
 revision from a full projection and project fewer nodes. A label edit
-must also copy fewer bytes. Swapping opacity on two pages and replacing
+must also copy fewer bytes. Random edits beside, above and inside a pager
+and three reorder lists must match it after each frame
+(`random_edits_publish_the_snap_and_reorder_rows_of_a_whole_walk`). A row
+added beside them and a text changed inside them must project, copy,
+compare and read the same at 40 and 400 rows
+(`an_edit_beside_a_pager_and_reorder_lists_costs_the_same_in_a_page_of_any_length`).
+Swapping opacity on two pages and replacing
 every key and label on two or 91 pages and exchanging two pages of
 48 stacking rows must each match a full projection
 without copying more bytes or comparing more entries.

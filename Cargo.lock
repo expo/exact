@@ -2484,7 +2484,9 @@ dependencies = [
  "exact-canvas-fixture",
  "exact-data-seam",
  "exact-engine-api",
+ "exact-engine-carrier",
  "exact-logic-abi",
+ "exact-module-schema",
  "getrandom 0.4.4",
  "miow",
  "serde",
@@ -3356,6 +3358,7 @@ name = "exact-module-schema"
 version = "0.1.0"
 dependencies = [
  "contract-syntax",
+ "dunce",
  "exact-grants",
  "exact-plan",
  "exact-plan-analysis",
