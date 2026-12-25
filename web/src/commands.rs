@@ -933,11 +933,32 @@ pub(crate) fn wire(
     }
     let mut script = String::new();
     let exits = plan.facts.motion.closes_dialogs();
+    let bound = contract::binds_dialog(plan);
+    if exits && bound {
+        let ids: Vec<_> = plan
+            .view_nodes()
+            .filter(|(_, node)| {
+                node.handlers
+                    .iter()
+                    .any(|id| contract::closes_bound_dialog(plan, &plan.handler(id)))
+            })
+            .filter_map(|(_, node)| {
+                let id = crate::plan::first_prop(plan, &node, exact_kernel_style::PropId::Id)?;
+                crate::plan::literal_string(plan, id.expr)
+            })
+            .collect();
+        let ids = crate::sanitize::escape_inline_script(&serde_json::to_string(&ids).unwrap());
+        // A new item cannot inherit the focus of an opening that is still leaving.
+        script.push_str(&format!(
+            "const endBoundExit=n=>{{if({ids}.includes(n.id)&&n.hasAttribute('data-exact-closing'))n.close();}};"
+        ));
+    }
     let command_queue = scoped || selection.ordered() || selection.departing_dialog(plan);
     if selection.dialog {
         if command_queue {
             // The choice inside another is selected first.
-            let dialog = select_template(include_str!("focus-dialog.js"), "exits", exits);
+            let dialog = select_template(include_str!("focus-dialog.js"), "bound-dialog", bound);
+            let dialog = select_template(&dialog, "exits", exits);
             let dialog = select_template(&dialog, "close-dialog", selection.close_dialog);
             script.push_str(&select_template(&dialog, "scoped-dialog", scoped));
             if scoped
@@ -986,7 +1007,11 @@ pub(crate) fn wire(
         script.push_str(&idref::field::read_authored(plan, &focus));
         if plan.facts.mounted_refs {
             let references = select_template(
-                &select_template(include_str!("mounted-references.js"), "exits", exits),
+                &select_template(
+                    &select_template(include_str!("mounted-references.js"), "bound-dialog", bound),
+                    "exits",
+                    exits,
+                ),
                 "interest",
                 crate::tooltip::has_interest(plan),
             );
