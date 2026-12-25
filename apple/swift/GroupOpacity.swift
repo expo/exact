@@ -8,7 +8,8 @@ import UIKit
 @MainActor func groupPaint(
   _ host: SessionView, _ layer: CALayer, _ node: ExactSceneNode, _ paint: ExactScenePaint
 ) -> Bool {
-  guard let view = host.views[node.node], view is SceneBox || view is SceneControl else {
+  let drop = castsDropShadow(host.snapshot, node.node)
+  guard let view = host.views[node.node], drop || view is SceneBox || view is SceneControl else {
     return false
   }
   let face = view.layer
@@ -16,7 +17,7 @@ import UIKit
   let effect: ExactSceneEffect? = host.snapshot?.row(node.node, .effect)
   // An inset content clip would cut off the border.
   let inside =
-    (effect?.opacity ?? 1) < 1 && host.snapshot?.firstChild(node.node) != nil
+    (drop || ((effect?.opacity ?? 1) < 1 && host.snapshot?.firstChild(node.node) != nil))
     && (face.mask == nil
       || (paint.top == 0 && paint.right == 0 && paint.bottom == 0 && paint.left == 0))
   if inside != nested {
@@ -54,3 +55,5 @@ func fadeOwner(_ layers: [CALayer]) -> CALayer? {
   guard let paint = layers.last else { return nil }
   return paint.superlayer === layers.first ? layers.first : paint
 }
+
+private func castsDropShadow<T>(_: T?, _: UInt32) -> Bool { false }

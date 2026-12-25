@@ -52,6 +52,10 @@ fn alpha_shadows_select_the_native_row_without_the_blur_presenter() {
     for body in [
         r#"text "7" text-shadow="0 1px red""#,
         r#"view filter="drop-shadow(0 1px red)""#,
+        r#"column filter="drop-shadow(0 2px blue)":
+      text "7" box-shadow="0 2px red" text-shadow="0 1px green""#,
+        r#"view filter="drop-shadow(0 2px blue)":
+      view overflow="hidden""#,
     ] {
         let (app, plan) = compile_ios_plan(&format!("component App:\n  view:\n    {body}\n"));
         assert!(selection::native_hints(&plan));
@@ -338,4 +342,44 @@ fn a_shared_blur_binding_distinguishes_a_missing_frame_from_an_invalid_choice() 
     check(source, true);
     check(&source.replace("blur(2px)", "blur(65px)"), false);
     check(&source.replace(r#""blur(2px)""#, "query.trim()"), false);
+}
+
+#[test]
+fn alpha_shadow_refusals_explain_how_to_stack_or_clip() {
+    for (style, why) in [
+        (
+            r#"filter="drop-shadow(0 1px red) drop-shadow(0 2px blue)""#,
+            "one drop-shadow()",
+        ),
+        (r#"filter="blur(2px) drop-shadow(0 1px red)""#, "blur()"),
+        (
+            r#"filter="drop-shadow(0 1px red)" text-shadow="0 1px blue""#,
+            "text-shadow",
+        ),
+        (
+            r#"text-shadow="0 1px blue" filter="blur(2px)""#,
+            "text-shadow",
+        ),
+        (
+            r#"filter="drop-shadow(0 1px red)" overflow="hidden""#,
+            "overflow",
+        ),
+        (r#"text-shadow="0 1px red" overflow="clip""#, "overflow"),
+        (
+            r#"filter=(on ? "drop-shadow(0 1px red)" : "none") overflow="hidden""#,
+            "overflow",
+        ),
+    ] {
+        let (app, plan) = compile_ios_plan(&format!(
+            "component App:\n  state on = true\n  view:\n    text \"7\" {style}\n"
+        ));
+        let errors = check_ios_plan(&plan, app.path(), false, true).unwrap_err();
+        assert!(
+            errors.iter().any(
+                |e| e.guidance.as_deref().is_some_and(|hint| hint.contains(why)
+                    && hint.contains("put the shadow on an element around it"))
+            ),
+            "{style}: {errors:?}"
+        );
+    }
 }

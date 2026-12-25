@@ -440,19 +440,11 @@ fn set(
                     radius.to_bits(),
                 )));
             }
-            if patch.filter.0.len() > exact_scene::shadow::SHADOW_MAX_LAYERS {
+            let [FilterFn::DropShadow(x, y, blur, ink)] = patch.filter.0.as_slice() else {
                 return None;
-            }
-            let layers = patch
-                .filter
-                .0
-                .iter()
-                .map(|f| match *f {
-                    FilterFn::DropShadow(x, y, blur, ink) => alpha(x, y, blur, ink),
-                    _ => None,
-                })
-                .collect::<Option<Box<[_]>>>()?;
-            return Some(Declaration::Shadows(ShadowList::new(layers)));
+            };
+            let layer = alpha(*x, *y, *blur, *ink)?;
+            return Some(Declaration::Shadows(ShadowList::new(Box::new([layer]))));
         }
         if id == K::TextShadow {
             let Some(s) = patch.text_shadow.shadow() else {

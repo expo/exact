@@ -37,6 +37,8 @@ impl crate::Links {
                 | "style.visibility"
                 | "style.filter"
                 | "style.text_shadow"
+                | "style.shadow_clip"
+                | "style.shadow_pair"
                 | "style.layout_transition"
                 | "style.press_haptic"
                 | "style.rotate"

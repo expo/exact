@@ -1,6 +1,5 @@
 import UIKit
 
-private func filteredLayer<T>(_: T?) -> Bool { false }
 private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
 
 private func cssPolicy(_ view: UIView) -> (SessionView, UInt32)? {
@@ -63,8 +62,7 @@ extension SessionView {
     let r: ExactSceneEffect? = s.row(id, .effect)
     let alpha = CGFloat(r?.opacity ?? 1)
     if let view = views[id] {
-      let mount = shadowMount(view)
-      if mount.alpha != alpha { mount.alpha = alpha }
+      if view.alpha != alpha { view.alpha = alpha }
       if !nativeSearchField(view) && !(gated && r == nil) {
         let interactive = r?.interactive != 0
         #if HOVER
@@ -80,9 +78,7 @@ extension SessionView {
         applyTextAreaGate(self, view, enabled: enabled, node: n)
       }
     }
-    if let layer = layers[id], layer.opacity != Float(alpha), !groupedPaint(self, id),
-      !filteredLayer(layer)
-    {
+    if let layer = layers[id], layer.opacity != Float(alpha), !groupedPaint(self, id) {
       layer.opacity = Float(alpha)
     }
     for shadow in outerShadowLayers(self, id) where shadow.opacity != Float(alpha) {
@@ -92,5 +88,3 @@ extension SessionView {
 }
 
 @_transparent private func groupedPaint<T>(_: T, _: UInt32) -> Bool { false }
-
-private func shadowMount(_ view: some UIView) -> UIView { view }

@@ -518,6 +518,8 @@ enum Op {
     ClearAnims(bool),
     #[cfg(not(exact_core_no_std))]
     Transition(crate::presentation::CssList),
+    #[cfg(not(exact_core_product))]
+    InvalidFilter,
     Empty,
 }
 #[derive(Clone, Copy)]
@@ -975,6 +977,8 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
             Op::Timeline(t) => t.apply(&mut out.timeline),
             Op::Anims(a) => out.animations[usize::from(a.is_exit())] = a.entries(),
             Op::ClearAnims(exit) => out.animations[usize::from(*exit)] = &[],
+            #[cfg(not(exact_core_product))]
+            Op::InvalidFilter => return None,
             Op::Empty => {}
         }
     }

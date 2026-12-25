@@ -647,6 +647,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     || crate::presentation::rotates(&b)
                     || b.is_style(crate::vocab::StyleId::Filter)
                 {
+                    #[cfg(not(exact_core_product))]
+                    if b.is_style(crate::vocab::StyleId::Filter)
+                        && self
+                            .core
+                            .reader()
+                            .get(slot)
+                            .and_then(|row| row.properties.style_choice(b.id))
+                            .is_some_and(|i| {
+                                next_paint.is_some_and(|paint| paint.invalid_filter(i))
+                            })
+                    {
+                        return Err("The mounted filter no longer resolves. Restore its colour or change the filter.".into());
+                    }
                     // Design edits preserve the mounted choices and their operands.
                     // Replaying a guard here would lose its caller or item scope.
                     continue;

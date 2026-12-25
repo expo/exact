@@ -532,8 +532,9 @@ fn alpha_shadows_follow_glyphs_and_filtered_children() -> Result<()> {
         r##"component App:
   view:
     column height="100%" justify-content="center" align-items="center" gap=48 background-color="#ffffff":
-      column width=120 height=60 filter="drop-shadow(36px 0 red) drop-shadow(0 36px blue)":
-        view width=20 height=20 background-color="#000000"
+      column width=120 height=60 filter="drop-shadow(0 36px blue)":
+        column width=60 height=20 filter="drop-shadow(36px 0 red)":
+          view width=20 height=20 background-color="#000000"
       text "88" href="/next" font-size=40 color="#ffffff" background-color="#ffffff" text-shadow="0 4px #00ff00"
       text "7" width=60 height=32 color="#ffffff" background-color="#ffffff" border-radius=4 filter="drop-shadow(72px 0 #ff00ff)"
 "##,

@@ -238,7 +238,7 @@ extension MotionHost: AppleKeyframeTracks {
       syncBoxShadowTransformHook(session, id, base)
     }
     if oldPose.background != nil && newPose.background == nil,
-      let bgLayer = paintLayer ?? session.views[id]?.layer
+      let bgLayer = paintLayer ?? view?.layer
     {
       bgLayer.backgroundColor = restingBackgroundColor(for: id, view: view, on: session)
     }
@@ -263,13 +263,13 @@ extension MotionHost: AppleKeyframeTracks {
       independentLayer(paintLayer, beside: view)?.transform = t
       syncBoxShadowTransformHook(session, id, t)
     }
-    if let bg = pose.background, let bgLayer = paintLayer ?? session.views[id]?.layer {
+    if let bg = pose.background, let bgLayer = paintLayer ?? view?.layer {
       bgLayer.backgroundColor = packedCGColor(isDark ? bg.1 : bg.0)
     }
   }
 
   func applyPoseTransform(_ pose: MotionPose, for id: UInt32, on session: SessionView) {
-    let view = session.views[id].map({ shadowMount($0) })
+    let view = session.views[id]
     let paintLayer = paintLayerFor(id, on: session)
     let size = targetBoundsSize(for: id, view: view, on: session)
     let t = makeTransform(
@@ -716,12 +716,6 @@ extension MotionHost: AppleKeyframeTracks {
   }
 }
 
-@MainActor @_transparent func independentLayer(_ paint: CALayer?, beside _: (some UIView)?)
-  -> CALayer?
-{
-  filteredLayer(paint) ? nil : paint
+@_transparent func independentLayer(_ paint: CALayer?, beside _: (some UIView)?) -> CALayer? {
+  paint
 }
-
-private func shadowMount(_ view: some UIView) -> UIView { view }
-
-private func filteredLayer<T>(_: T?) -> Bool { false }

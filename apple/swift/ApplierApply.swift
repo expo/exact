@@ -1194,7 +1194,7 @@ extension SessionView {
           orderKeeps[key] = []
           return []
         }
-        let layer = view.map { shadowMount($0).layer } ?? layers[id]
+        let layer = view?.layer ?? layers[id]
       #else
         let layer = view?.layer
       #endif
@@ -1272,35 +1272,35 @@ extension SessionView {
       #else
         let held = false
       #endif
-      let mounted = shadowMount(object)
       if !held && ordering && !tail && !fixedTextRoot(self) {
         let (prev, prevL) = (previousView(lastView[key], in: target), lastLayer[key])
-        let keeps = mounted.superview === target && orderIndex != nil ? keeping(target) : []
-        if !keeps.contains(ObjectIdentifier(mounted.layer))
-          && (!keeps.isEmpty || mounted.superview !== target
-            || behind(mounted, prev, in: target, target.subviews)
+        let keeps = object.superview === target && orderIndex != nil ? keeping(target) : []
+        if !keeps.contains(ObjectIdentifier(object.layer))
+          && (!keeps.isEmpty || object.superview !== target
+            || behind(object, prev, in: target, target.subviews)
             || (prevL != nil
-              && behind(mounted.layer, prevL, in: target.layer, target.layer.sublayers ?? [])))
+              && behind(object.layer, prevL, in: target.layer, target.layer.sublayers ?? [])))
         {
           worked("parented", id)
           if let prev {
-            target.insertSubview(mounted, aboveSubview: prev)
+            target.insertSubview(object, aboveSubview: prev)
           } else {
-            target.insertSubview(mounted, at: 0)
+            target.insertSubview(object, at: 0)
             refreshGradient(target)
           }
           if let prevL, prevL !== prev?.layer, prevL.superlayer === target.layer {
-            target.layer.insertSublayer(mounted.layer, above: prevL)
+            target.layer.insertSublayer(object.layer, above: prevL)
           }
+          reordered(target)
           moved = true
         }
-        (lastView[key], lastLayer[key]) = (mounted, mounted.layer)
-      } else if !held && (tail || mounted.superview !== target) {
+        (lastView[key], lastLayer[key]) = (object, object.layer)
+      } else if !held && (tail || object.superview !== target) {
         worked("parented", id)
-        target.addSubview(mounted)
+        target.addSubview(object)
+        reordered(target)
         moved = true
       }
-      if moved { reordered(target) }
       if framing { worked("framed", id) }
       if framing && !placed {
         var backing = labelFrame(self, id, object, frame)
@@ -1336,13 +1336,14 @@ extension SessionView {
       if object is UIScrollView { locateScrollInset(id, under: target) }
     }
     #if APPEARANCE
-      if let layer = independentPaint(id) {
+      if let layer = layers[id], !groupedPaint(self, id) {
         stackLayer(
-          layer, for: view.map({ shadowMount($0) }), in: target, ordering: ordering, tail: tail,
+          layer, for: view, in: target, ordering: ordering, tail: tail,
           previous: &lastLayer[key], moved: &moved)
         frameLayer(layer, frame)
       }
-      // Resolve order at mount because a parent can change tier or rank after its children update.
+      // Updates may precede their parent. At mount all view boundaries
+      // are known, including a wrapper that just changed tier or rank.
       if ordering || tail || moved, let snapshot { applyPaintOrder(id, snapshot) }
       mountBoxShadowHook(self, id)
       if framing { syncTransformHook(self, id) }
@@ -1412,7 +1413,6 @@ private func labelFrame(_: some UIView, _: UInt32, _: UIView, _ f: CGRect) -> CG
 private func addTextBoxFrames(_: some UIView, _: SceneRevision, _: inout [UInt32]) {}
 private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
 private func retireBoxShadowHook(_: some UIView, _: UInt32) {}
-private func shadowMount(_ view: some UIView) -> UIView { view }
 private func mountBoxShadowHook(_: some UIView, _: UInt32) {}
 private func hasControlLabel<T>(_: T, _: ExactSceneNode) -> Bool { false }
 private func selectedViewType<T>(_: T, _: ExactSceneNode) -> UIView.Type? { nil }

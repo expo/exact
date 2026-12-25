@@ -177,7 +177,7 @@ final class MotionHost: NSObject {
         } else if hadTransform {
           let base = baseTransform(for: id, on: session)
           withoutMotionActions {
-            session.views[id].map({ shadowMount($0) })?.layer.transform = base
+            session.views[id]?.layer.transform = base
             independentLayer(paintLayerFor(id, on: session), beside: session.views[id])?.transform =
               base
             syncBoxShadowTransformHook(session, id, base)
@@ -187,7 +187,7 @@ final class MotionHost: NSObject {
       guard let press = pressStates[id] else { continue }
       if press.isPressed {
         applyPressVisual(id, row: press.row, pressed: true, animated: false, on: session)
-      } else if let layer = press.control.map({ shadowMount($0) })?.layer {
+      } else if let layer = press.control?.layer {
         if press.row.flags & MotionPressFlag.hasScale != 0 {
           cancelStalePressTransform(id, layer: layer, target: layer.transform, on: session)
         }
@@ -217,7 +217,7 @@ final class MotionHost: NSObject {
           session.departingLayers.contains($0)
         }
       }
-      if let view = session.views[id], matches(shadowMount(view).layer) { return true }
+      if let view = session.views[id], matches(view.layer) { return true }
       if let paintLayer = paintLayerFor(id, on: session), matches(paintLayer) { return true }
       return false
     #else
@@ -232,7 +232,7 @@ final class MotionHost: NSObject {
       return
     }
     if isReduceMotionEnabled { return }
-    let view = session.views[id].map({ shadowMount($0) })
+    let view = session.views[id]
     let paintLayer = paintLayerFor(id, on: session)
     if let view {
       guard view.window != nil else { return }
@@ -414,7 +414,7 @@ final class MotionHost: NSObject {
     retirePress(id, departing: departing, on: session)
     retireKeyframes(id, departing: departing, on: session)
     if !departing {
-      let view = session.views[id].map({ shadowMount($0) })
+      let view = session.views[id]
       let paintLayer = paintLayerFor(id, on: session)
       clearPaintAnimations(paintLayer)
       pruneGhosts(attachedTo: view?.layer, paintLayer: paintLayer)
@@ -480,7 +480,7 @@ final class MotionHost: NSObject {
 
     // An explicit press animation masks model updates. Let a moving channel take
     // over while a stationary one finishes its press curve.
-    if let press, let layer = press.control.map({ shadowMount($0) })?.layer, let session {
+    if let press, let layer = press.control?.layer, let session {
       if press.row.flags & MotionPressFlag.hasScale != 0,
         !CATransform3DEqualToTransform(layer.transform, matrix)
       {
@@ -580,7 +580,7 @@ final class MotionHost: NSObject {
     animated: Bool,
     on session: SessionView
   ) {
-    guard let view = session.views[id].map({ shadowMount($0) }) else { return }
+    guard let view = session.views[id] else { return }
     flushElapsedEnterSpecs(for: id, on: session, reapplyPress: false)
     let paintLayer = paintLayerFor(id, on: session)
     let independent = independentLayer(paintLayer, beside: view)
@@ -639,7 +639,7 @@ final class MotionHost: NSObject {
       }
 
       if row.flags & MotionPressFlag.hasBg != 0 {
-        let bgLayer = paintLayer ?? session.views[id]?.layer ?? view.layer
+        let bgLayer = paintLayer ?? view.layer
         let oldBg = bgLayer.presentation()?.backgroundColor ?? bgLayer.backgroundColor
         let targetBg: CGColor?
         if pressed {
@@ -670,9 +670,7 @@ final class MotionHost: NSObject {
     guard let old = pressStates.removeValue(forKey: id) else { return }
     old.control?.removeTarget(self, action: nil, for: .allEvents)
     if departing { return }
-    clearPress(
-      id, session.views[id].map({ shadowMount($0) })?.layer, paintLayerFor(id, on: session),
-      on: session)
+    clearPress(id, session.views[id]?.layer, paintLayerFor(id, on: session), on: session)
     if old.isPressed {
       applyPressVisual(id, row: old.row, pressed: false, animated: false, on: session)
     }
@@ -845,7 +843,7 @@ final class MotionHost: NSObject {
     }
 
     let prefix = "exact.keyframe.\(specIndex)."
-    let view = session.views[nodeId].map({ shadowMount($0) })
+    let view = session.views[nodeId]
     let paintLayer = paintLayerFor(nodeId, on: session)
     let siblings = keyframePaint(paintLayer, session, nodeId)
     let size = targetBoundsSize(for: nodeId, view: view, on: session)
@@ -923,7 +921,7 @@ final class MotionHost: NSObject {
     }
     let gen = snapshot.node(id)?.generation ?? 0
     let parentId = snapshot.parent(id)
-    let view = session.views[id].map({ shadowMount($0) })
+    let view = session.views[id]
     let paintLayer = paintLayerFor(id, on: session)
     let siblings = keyframePaint(paintLayer, session, id)
     let viewLayerId = view.map { ObjectIdentifier($0.layer) }
@@ -1047,7 +1045,7 @@ final class MotionHost: NSObject {
           reapplyPressedIfNeeded(id, on: session)
           return
         } else if !reduced {
-          if let primaryBg = paintLayer ?? session.views[id]?.layer {
+          if let primaryBg = paintLayer ?? view?.layer {
             let layers = targetLayers()
             let now = CACurrentMediaTime()
             let oldSpecs = existing.enterSpecs
@@ -1132,7 +1130,7 @@ final class MotionHost: NSObject {
       lastRestingEffect: restEffect, lastRestingBg: restBgPair, lastRestingTransform: resting,
       isDark: isDark, reducedMotion: reduced)
     nextRunToken &+= 1
-    guard let primaryBg = paintLayer ?? session.views[id]?.layer else {
+    guard let primaryBg = paintLayer ?? view?.layer else {
       animStates[id] = state
       return
     }
@@ -1163,7 +1161,7 @@ final class MotionHost: NSObject {
 
   func seek(_ id: UInt32, specs: [MotionAnimSpec], progress: Double?, on session: SessionView) {
     guard let state = animStates[id] else { return }
-    let view = session.views[id].map({ shadowMount($0) })
+    let view = session.views[id]
     let basis = KeyframeBasis(
       size: state.lastSize, alpha: CGFloat(state.lastRestingEffect ?? 1),
       transform: restingTransform(for: id, size: state.lastSize, on: session),
@@ -1191,7 +1189,7 @@ final class MotionHost: NSObject {
   }
 
   private func clearEnterAnimations(_ state: AnimState, id: UInt32, on session: SessionView) {
-    let view = session.views[id].map({ shadowMount($0) })
+    let view = session.views[id]
     let paintLayer = paintLayerFor(id, on: session)
     let siblings = keyframePaint(paintLayer, session, id)
     for key in state.keys { removeKeyframe(key, view: view, paintLayer: siblings) }
@@ -1239,5 +1237,3 @@ extension SessionView {
     MotionHost.attached(to: self)?.refreshAppearance(on: self)
   }
 }
-
-private func shadowMount(_ view: some UIView) -> UIView { view }

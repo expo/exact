@@ -1005,7 +1005,9 @@ fn build_at(
         sources.swift(hooks.fields_acceptance, "tool/tests/fields/Checks");
         sources.swift(hooks.scroll_touch, "swift/ScrollTouch");
         sources.swift(hooks.scroll_touch && hooks.button, "swift/ScrollButton");
-        hooks.group_opacity = is_resident || selection::group_opacity(&plan);
+        hooks.group_opacity = is_resident
+            || selection::group_opacity(&plan)
+            || (hooks.alpha_shadow && selection::emits_paint(&plan));
         sources.swift(hooks.group_opacity, "swift/GroupOpacity");
         sources.swift(hooks.group_opacity && hooks.motion, "motion/GroupedMotion");
         sources.swift(hooks.heading, "swift/Heading");

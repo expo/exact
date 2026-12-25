@@ -30,9 +30,18 @@ impl PaintRows {
         let next = self.filters.get_or_init(Default::default);
         for (text, _) in ordered {
             let op = (self.parse)(plan, &binding, &Value::str(text)).and_then(Op::from);
-            next.ops.push(op.unwrap_or(Op::Empty));
+            // Keep unused indices stable. A later write must still fail if the ink disappeared.
+            next.ops.push(op.unwrap_or(Op::InvalidFilter));
         }
         *next.choices.borrow_mut() = old.clone();
+    }
+
+    #[cfg(not(exact_core_product))]
+    pub(crate) fn invalid_filter(&self, index: u32) -> bool {
+        matches!(
+            self.filters.get().and_then(|f| f.ops.get(index)),
+            Some(Op::InvalidFilter)
+        )
     }
 
     pub(super) fn ensure(&self, plan: &Plan, declaration: u32) -> u64 {
@@ -180,7 +189,7 @@ impl PaintRows {
             let filters = self.filters.get_or_init(Default::default);
             let mut choices = filters.choices.borrow_mut();
             if let Some(&index) = choices.get(text) {
-                return Some(index);
+                return (!self.invalid_filter(index)).then_some(index);
             }
             let index = filters
                 .ops

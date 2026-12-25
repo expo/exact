@@ -216,23 +216,6 @@ fn foreground_box(p: &Plan, n: &NodesRow) -> bool {
     count == 0 || count == 4
 }
 
-/// Only a chain of alpha shadows can cover children. A blur needs its own drawing surface.
-fn drop_filter<const SELECT: u32>(p: &Plan, b: &BindingsRow, parse: crate::StyleLink) -> bool {
-    use crate::Declaration::*;
-    let mut drop = false;
-    crate::binding_closed_values_with::<SELECT>(p, b, true, |v| {
-        match parse(p, b, &v)? {
-            Shadows(_) => drop = true,
-            Clear | EmptyShadow => {}
-            Paint(op) if op.value == crate::paint::PaintValue::Points(0) => {}
-            _ => return None,
-        }
-        Some(())
-    })
-    .is_some()
-        && drop
-}
-
 pub(crate) struct FilterChecks {
     pub inputs: Option<fn(&Plan, &BindingsRow) -> Option<bool>>,
     pub label: for<'p> fn(
@@ -349,18 +332,55 @@ pub(super) fn shadow_refusal<'p, const SELECT: u32>(
     parse: Option<crate::StyleLink>,
     linked: &dyn Fn(exact_plan::BindingsId, &BindingsRow) -> Option<bool>,
 ) -> Option<&'static str> {
-    if field == StyleId::TextShadow as u16 {
-        return (!text || !leaf || !owns_ink(plan, index, node))
-            .then_some("value.style.text_shadow");
+    let glyph = field == StyleId::TextShadow as u16;
+    let (mut drop, mut blur) = (false, false);
+    if field == StyleId::Filter as u16 {
+        filters?;
+        if node_bindings(plan, &node).any(|b| b.is_style(StyleId::TextShadow)) {
+            return Some("value.style.shadow_pair");
+        }
+        if let Some(read) = parse {
+            let binding = plan.binding(id);
+            // A drop shadow can cover children. A blur needs its own drawing surface.
+            let mut invalid = false;
+            let closed = crate::binding_closed_values_with::<SELECT>(plan, &binding, true, |v| {
+                match read(plan, &binding, &v) {
+                    Some(crate::Declaration::Shadows(_)) => drop = true,
+                    Some(crate::Declaration::Paint(op)) => {
+                        blur |= op.value != crate::paint::PaintValue::Points(0)
+                    }
+                    None => invalid = true,
+                    _ => {}
+                }
+                Some(())
+            });
+            // The binding diagnostic already names an unsupported value.
+            if closed.is_some() && invalid {
+                return None;
+            }
+        }
+    } else if !glyph {
+        return None;
     }
-    let check = filters.filter(|_| field == StyleId::Filter as u16)?;
-    let supported =
-        if parse.is_some_and(|read| drop_filter::<SELECT>(plan, &plan.binding(id), read)) {
-            owns_ink(plan, index, node)
-        } else {
-            leaf && (node.node_type == NodeType::Image as u8
-                || (check.label)(plan, index, node, linked))
-        };
+    if glyph || drop {
+        if clip_axes(plan, &node).contains(&true)
+            || node_bindings(plan, &node).any(|b| {
+                matches!(b.style_id(), Some(StyleId::OverflowX | StyleId::OverflowY))
+                    && b.direct_text(plan).is_none()
+            })
+        {
+            return Some("value.style.shadow_clip");
+        }
+        if glyph && (!text || !leaf) || !owns_ink(plan, index, node) {
+            return Some("value.style.text_shadow");
+        }
+        if !blur {
+            return None;
+        }
+    }
+    let check = filters?;
+    let supported = leaf
+        && (node.node_type == NodeType::Image as u8 || (check.label)(plan, index, node, linked));
     (!supported).then_some("value.style.filter")
 }
 

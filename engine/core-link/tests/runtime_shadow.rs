@@ -147,25 +147,26 @@ fn alpha_shadows_are_uikit_only_and_keep_each_declaration() {
         );
         assert!(emit(&compile(&caption)).is_err(), "{caption}");
     }
-    let shadows = "drop-shadow(0 2px red) ".repeat(8);
     let filter = |chain: &str| compile(&format!(r#"text "7" filter="{chain}""#));
-    emit(&filter(&shadows)).unwrap();
-    assert!(emit(&filter(&format!("{shadows}drop-shadow(1px 0 blue)"))).is_err());
+    assert!(emit(&filter("drop-shadow(0 2px red) drop-shadow(1px 0 blue)")).is_err());
     assert!(emit(&filter("blur(1px) drop-shadow(0 2px red)")).is_err());
     assert!(emit(&compile(r#"column text-shadow="0 1px red""#)).is_err());
 }
 
 #[test]
-fn shadow_choices_preserve_the_box_and_text_when_the_filter_clears() {
+fn shadow_choices_preserve_the_box_when_the_filter_clears() {
     use exact_core::layout_seam::Constraints;
     use exact_core_plan::StyleColumn;
-    let plan = contract::compile(r#"component App:
+    let plan = contract::compile(
+        r#"component App:
   state active = true
   action flip:
     active = !active
   view:
-    text "7" box-shadow="0 3px red" text-shadow="0 1px blue" filter=(active ? "drop-shadow(2px 0 green)" : "none")
-"#).unwrap();
+    text "7" box-shadow="0 3px red" filter=(active ? "drop-shadow(2px 0 green)" : "none")
+"#,
+    )
+    .unwrap();
     exact_core_link::emit_uikit(&plan, false, false, true, true).unwrap();
     let mut links = exact_core_link::dynamic(StyleColumn::Ios);
     links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
@@ -182,7 +183,6 @@ fn shadow_choices_preserve_the_box_and_text_when_the_filter_clears() {
         let row = session.reader().node_at(0).unwrap();
         let paint = session.style_reader().paint(0, &row, [40., 20.]).unwrap();
         assert_eq!(paint.shadows.len(), 1);
-        assert!(paint.text_shadow.is_some());
         assert_eq!(paint.drop_shadows.len(), usize::from(active));
         session.action(exact_plan::ActionsId(0), &[]).unwrap();
     }

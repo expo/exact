@@ -108,6 +108,7 @@ pub(super) fn gradient(
 }
 
 fn uses_filter(plan: &Plan, draw: impl Fn(&FilterList) -> bool) -> bool {
+    let _theme = (!plan.theme.is_empty()).then(|| super::theme_batch::bind(plan));
     let inactive = |value: Value| {
         if matches!(value, Value::Option(None)) || super::unsets(StyleId::Filter as u16, &value) {
             return Some(());

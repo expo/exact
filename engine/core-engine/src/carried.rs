@@ -591,7 +591,7 @@ pub(super) fn button_face_row(
     Some(face)
 }
 
-/// The glyph shadow contributes to the alpha seen by the first filter (LLP 1258.003 D2).
+/// Box layers and the view’s alpha shadow share one record (LLP 1258.003 D2).
 #[cfg(exact_native)]
 pub(super) fn box_shadow_row(
     node: u32,
@@ -609,6 +609,7 @@ pub(super) fn box_shadow_row(
         .chain(paint.drop_shadows.iter().map(|l| (l, false)))
     {
         let [light_rgba, dark_rgba] = match layer.colour {
+            // UIKit resolves text roles to light and dark ink before scene publication.
             exact_core_plan::paint::ShadowColour::Current => row
                 .layout
                 .filter(|l| l.text.colour() && !l.text.role_ink())

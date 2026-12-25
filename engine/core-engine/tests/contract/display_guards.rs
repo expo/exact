@@ -301,6 +301,9 @@ fn a_design_edit_preserves_the_mounted_row_and_component_blur() {
       Tag(q=query, fx=effect)
       text "Open" testId="open" filter=(effect.trim())
       text "Cast" testId="cast" filter=(cast.trim())
+      column color="-exact-system-red":
+        text "7" testId="glyph" text-shadow="0 2px 4px"
+        text "8" testId="drop" filter="drop-shadow(0 2px currentcolor)"
       button "Change" press=change testId="change"
 component Tag(q: string, fx: string):
   view:
@@ -326,6 +329,14 @@ component Tag(q: string, fx: string):
     let [node, row, tag, open, leaf, prop] = ["change", "row", "tag", "open", "leaf", "prop"]
         .map(|id| super::find(&mut engine, id).unwrap());
     let cast = super::find(&mut engine, "cast").unwrap();
+    for name in ["glyph", "drop"] {
+        let id = super::find(&mut engine, name).unwrap();
+        let (ink, _) = scene.row::<exact_scene::TextColour>(id).unwrap();
+        let (_, wire) = scene.row::<exact_scene::BoxShadow>(id).unwrap();
+        let shade = exact_scene::shadow::decode_base64_wire(wire).unwrap()[0];
+        assert_ne!(ink.light, ink.dark);
+        assert_eq!([shade.light_rgba, shade.dark_rgba], [ink.light, ink.dark]);
+    }
     let check = |scene: &Snapshot, choices, effect, ink| {
         let radius = |id| {
             scene
@@ -339,6 +350,9 @@ component Tag(q: string, fx: string):
             .map(|(_, wire)| exact_scene::shadow::decode_base64_wire(wire).unwrap()[0].light_rgba);
         assert_eq!(shadow, effect.map(|_| ink));
     };
+    let invalid = design("not-a-color").encode();
+    let error = engine.replace_design_plan(&invalid).unwrap_err();
+    assert!(error.contains("filter"), "{error}");
     let mut previous = ([2., 3., 5.], Some(4.));
     check(&scene, previous.0, previous.1, 0x123456ff);
     for (colour, ink, expected, effect) in [
@@ -346,6 +360,10 @@ component Tag(q: string, fx: string):
         ("#123456", 0x123456ff, [2., 3., 5.], Some(4.)),
     ] {
         let bytes = design(colour).encode();
+        if previous.1.is_none() {
+            // A cached choice that is no longer mounted cannot block a palette edit.
+            super::replace_layout(&mut engine, &mut scene, &invalid);
+        }
         if previous.1.is_some() {
             engine.replace_design_plan(&bytes).unwrap();
             super::present(&mut engine, &mut scene);
