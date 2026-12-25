@@ -299,14 +299,6 @@ fn paint_only_changes_reconcile_the_affected_outlet() -> Result<()> {
     device.delete()
 }
 
-#[test]
-#[ignore = "TEMP"]
-fn temp_toolbar_search() -> Result<()> {
-    prepare_native()?;
-    let mut device = Simulator::create()?;
-    check_search_between_bottom_actions(&mut device)
-}
-
 fn check_search_between_bottom_actions(device: &mut Simulator) -> Result<()> {
     let source = fixture("toolbar-search", include_str!("toolbar_search.contract"));
     let product = build::build_app_from(
@@ -324,7 +316,7 @@ fn check_search_between_bottom_actions(device: &mut Simulator) -> Result<()> {
         json!({"press-bar":"Filter", "check-search":"yes", "wait-for-clock":"settle"}),
         step("landscape"),
         step("portrait"),
-        json!({"unmark":"yes", "editor":"Search", "check-search":"yes", "wait-for-label":"Query: にほ"}),
+        json!({"unmark":"yes", "editor":"Search", "check-search":"yes", "wait-for-clock":"settle"}),
         step("cancel"),
     ];
     let record = walk(device, &product, "/", &steps, "")?;
@@ -354,10 +346,18 @@ fn check_search_between_bottom_actions(device: &mut Simulator) -> Result<()> {
         assert_eq!(state["searchEditor"], states[0]["searchEditor"]);
         assert_eq!(state["searchController"], states[0]["searchController"]);
     }
-    for state in &states[1..5] {
-        assert_eq!(state["searchMark"], "にほ", "{state}");
+    for (index, state) in states[1..=5].iter().enumerate() {
+        let mark = if index < 4 { "にほ" } else { "" };
+        assert_eq!(state["searchMark"], mark, "{state}");
+        assert_eq!(state["searchText"], "にほ", "{state}");
+        let labels = state["labels"].as_array().unwrap();
+        assert!(
+            labels
+                .iter()
+                .any(|v| v["text"] == "Query: にほ" && v["shown"] == true),
+            "{state}"
+        );
     }
-    assert_eq!(states[5]["searchText"], "にほ");
     Ok(())
 }
 

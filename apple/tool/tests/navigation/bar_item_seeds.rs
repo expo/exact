@@ -46,8 +46,8 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "navigation raised the document above native scroll chrome",
         ),
         (
-            "barButton.applyFace(id, in: s, host: self)",
-            "_ = id",
+            "tintColor = ink.map { host.packedControlColour($0.light, $0.dark) }",
+            "",
             "symbol item lost its authored foreground",
         ),
         (
