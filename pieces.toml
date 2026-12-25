@@ -661,6 +661,7 @@ grow = [
   [83, "An app shows a file size or a length of time in the reader's language with the same characters on every host, and only an app that uses one of them has its code and units."],
   [25, "Finish fixed lists and keep typed text when split web pages hand over. A web release with a request route gives each page a small first script and shares a second one that starts at the first navigation."],
   [10, "Run the action of an event that a module's view sends by itself while another page covers it (LLP 1172.023.000 R14)."],
+  [10, "Keep the build record in `.exact/web-builds` beside the output, and replace an output whose record an earlier toolchain wrote beside it (LLP 1172.025)."],
   [47, "A server that tags its answers holds the next ask of a live read until the answer differs, so another person's change shows at once (LLP 1016.004 D8)."],
 ]
 
@@ -885,6 +886,7 @@ grow = [
   [35, "An app's own Rust provider, with its crates, answers on Windows as it does on the other native hosts."],
   [3, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
   [250, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
+  [3, "say how to open an app that `exact dev --once` built, and stop on a mistake in its own Swift (LLP 1272)."],
 ]
 
 [[piece]]
@@ -2103,6 +2105,7 @@ grow = [
   [28, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
   [10, "A standard package for passkeys, asked for by an app author who moves two apps to Exact. It is one package of its own: the server's JSON to the system's requests and back, checked against the vectors in the WebAuthn standard."],
   [434, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
+  [31, "compile the app's own Swift and app.ts before the module SDK, so that a mistake ends the run in seconds (LLP 1272)."],
 ]
 
 [[piece]]
@@ -4805,6 +4808,7 @@ grow = [
   [3, "The check of an app without a video or an audio leaves the player events out on Android."],
   [30, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
   [56, "An app on Android can give its reminders their own channels, importance and sound. The compiler checks each channel that a call names, and every kind of Android build has to pack the same sounds, so the reader, the check and the packing are parts of one behaviour.\nIts code, tests, tables and design text have to change together to stay true."],
+  [9, "Refuse in `exact check android` a world that the build refuses (LLP 1225.001 D2)."],
 ]
 
 [[piece]]
@@ -6312,6 +6316,7 @@ grow = [
   [7, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
   [5, "A Mac app with passkeys is signed outside with a profile, like one with Sign in with Apple."],
   [116, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
+  [11, "A probe script can go back a page. It names each missed step on stderr and the app exits with 1 (LLP 1252)."],
 ]
 
 [[piece]]
