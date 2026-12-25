@@ -1079,7 +1079,7 @@ where
             .nodes
             .get(&node)
             .is_some_and(|m| m.has_hover && !m.pointer_ignored)
-            && !self.inert(node)
+            && (!entered || !self.inert(node))
         {
             self.engine.terminal_hover(node, entered)?;
             self.settle()?;

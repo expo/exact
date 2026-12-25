@@ -916,7 +916,8 @@ fn node<'scene, const HARDWARE: bool>(
         });
     }
     #[cfg(feature = "pointing")]
-    if let Some(m) = meta.filter(|m| m.has_hover) {
+    if let Some(m) = meta.filter(|m| m.has_hover && !navigation.inert(snapshot, view.companion, id))
+    {
         out.hovers.push(Control {
             node: id,
             rect,
