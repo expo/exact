@@ -6432,6 +6432,10 @@
     [
       "picture-error",
       60
+    ],
+    [
+      "reveal-end",
+      61
     ]
   ],
   "geometry_events": [
