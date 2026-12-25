@@ -572,7 +572,7 @@ component Put:
 
     #[test]
     fn a_button_that_calls_a_module_waits_for_the_script() {
-        let source = r#"use readText, ClipboardText from "@exact/clipboard"
+        let source = r#"use readText, ClipboardText from "CLIPBOARD"
 source save() -> string:
   url "https://feed.example/save"
   method "POST"
@@ -589,7 +589,7 @@ component App:
       button "Save" press=store
       button "Paste" press=paste
 "#;
-        let source = source.replace("@exact/clipboard", exact_pkg_clipboard::PACKAGE_ID);
+        let source = source.replace("CLIPBOARD", exact_pkg_clipboard::PACKAGE_ID);
         let dir = tempfile::tempdir().unwrap();
         let entry = dir.path().join("app.contract");
         std::fs::write(&entry, source).unwrap();
