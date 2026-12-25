@@ -126,7 +126,46 @@ component NotFound
     text "Missing"
 `;
 
+const resizedDetail = `routes nav:
+  tab one "/" split width=280 minWidth=900 minPane=200 maxPane=480 render=build:
+    item "/item" render=build
+    sheet "/sheet" render=build
+  tab two "/two" render=build
+  notfound render=build
+component App:
+  action one:
+    nav = select(nav, "one")
+  action two:
+    nav = select(nav, "two")
+  action sheet:
+    nav = push(nav, "/sheet")
+  action back:
+    nav = back(nav)
+  view:
+    main navigationKey=\`\${top(nav).id}\` position="relative" height=400:
+      row role="tablist" position="relative" z-index=3:
+        button "One" role="tab" aria-controls="panel-one" press=one testId="one"
+        button "Two" role="tab" aria-controls="panel-two" press=two testId="two"
+        button "Sheet" press=sheet testId="sheet"
+        button "Back" press=back testId="back"
+      for tab in nav.tabs key=tab.name:
+        column role="tabpanel" id=\`panel-\${tab.name}\` position="absolute" inset=0 inert=(tab.name != nav.tab):
+          for visit in tab.stack key=visit.id:
+            if visit.name == "sheet":
+              column navigationKey=\`\${visit.id}\` navigationPresentation="modal" navigationDetent="medium":
+                text "Sheet open"
+            else:
+              column navigationKey=\`\${visit.id}\` position="absolute" inset=0:
+                if visit.name == "item":
+                  scroll height=64 overflow-x="auto" testId="strip":
+                    row min-width=680:
+                      text "First" min-width=680
+                else:
+                  text visit.name
+`;
+
 export const coveringDescendantEdgeFixtures = [
+  { id: 'resized-detail', entries: ['/item'], source: resizedDetail },
   { id: 'fixed-split-discrete', entries: ['/'], source: fixedSplitDiscreteSource },
   { id: 'decl-split-discrete', entries: ['/'], source: declarativeSplitDiscreteSource },
   { id: 'decl-split-tabs', entries: ['/'], source: declarativeSplitDiscreteSource
@@ -214,6 +253,25 @@ export function coveringDescendantEdgeTests({
   }
 
   for (const mode of modes) {
+    test(`a resized detail keeps its scroll position under a sheet and across tabs (${mode})`, async () => {
+      await observe('resized-detail', mode, '/item', {
+        prepare: page => size(page, 1024),
+        check: async page => {
+          await page.evaluate(`document.querySelector('[role=separator]').dispatchEvent(new KeyboardEvent('keydown', {key:'End'}))`);
+          await page.evaluate(`${node('strip')}.scrollLeft = 136`);
+          const read = () => page.evaluate(`(strip => [strip.scrollLeft, strip.clientWidth, strip.getBoundingClientRect().x,
+            !!strip.closest('[inert]')])(${node('strip')})`);
+          assert.deepEqual(await read(), [136, 544, 480, false]);
+          for (const [button, path, covered] of [
+            ['sheet', '/sheet', true], ['back', '/item', false], ['two', '/two', true], ['one', '/item', false],
+          ]) {
+            await visit(page, button, path);
+            assert.deepEqual(await read(), [136, 544, 480, covered], button);
+          }
+        },
+      });
+    }, 180_000);
+
     test(`covering cancels split-pane descendant interactivity transitions on Back (${mode})`, async () => {
       await observe('fixed-split-discrete', mode, '/', {
         prepare: page => size(page, 1024),

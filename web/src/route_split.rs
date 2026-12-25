@@ -649,10 +649,15 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
 [data-route-split-empty]{display:none}\
 [data-route-split-host],:has(>[data-exact-visit]){container:exact-split/inline-size;min-inline-size:0}",
         );
+        // A covered detail keeps its box until it takes a new place. Otherwise
+        // the browser can widen it and clamp its scrollers during the patch.
         let resizable = has_resizable(plan);
         if resizable {
             style.push_str(
-                "[data-route-split-rail]{position:absolute;inset:0;pointer-events:none;z-index:2}\
+                "[data-route-split-detail]{position:absolute!important;box-sizing:border-box!important;\
+min-inline-size:0!important;max-inline-size:none!important;inset-inline-start:var(--exact-detail-offset)!important;\
+inset-inline-end:0!important;inline-size:auto!important}\
+[data-route-split-rail]{position:absolute;inset:0;pointer-events:none;z-index:2}\
 [data-route-split-sep]{position:absolute;top:0;bottom:0;inline-size:8px;margin-inline-start:-4px;cursor:col-resize;pointer-events:auto;touch-action:none;user-select:none;-webkit-user-select:none}\
 [data-route-split-sep]:focus-visible{outline:2px solid currentColor;outline-offset:-2px}",
             );

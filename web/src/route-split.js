@@ -303,7 +303,9 @@ function routeSplitPlace(root,host,stack,w,fold){
     }
     if(list&&fold&&cols.at(-1)>=2&&c===0)node.dataset.routeSplitFoldHide='';
     else delete node.dataset.routeSplitFoldHide;
-    const style=splitStyle(node);
+    /*split-resize{*/if(isTop&&!list&&offset&&!fold)node.dataset.routeSplitDetail='';
+    else if(isTop||list)delete node.dataset.routeSplitDetail;
+    /*}else{*//*}split-resize*/const style=splitStyle(node);
     if(list){
       style.setProperty('--exact-col-offset',offset+'px');
       style.setProperty('--exact-col-width',colW+'px');
