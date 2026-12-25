@@ -475,8 +475,9 @@ fn build_at(
         if hooks.navigation_acceptance {
             sources.group(
                 "tool/tests/navigation",
-                &["Checks", "LateScroll", "SheetPicker", "ModalRaceSupport"],
+                &["Checks", "LateScroll", "ModalRaceSupport"],
             );
+            sources.swift(development, "tool/tests/navigation/SheetPicker");
         }
         let account_images = origin.as_ref().is_some_and(|o| o.account_images);
         let account = origin.as_ref().is_some_and(|o| o.account.is_some());
