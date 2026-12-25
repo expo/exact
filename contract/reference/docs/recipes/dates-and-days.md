@@ -139,7 +139,8 @@ component Week:
     row gap=8:
       for i in range(7) key=i:
         let key = calendarAdd(start, i, "days") ?? start
-        text formatDate(key, 0, "weekday-short") testId=`day${i}` aria-label=formatDate(key, 0, "full")
+        text formatDate(key, 0, "weekday-short") testId=`day${i}`
+          aria-label=formatDate(key, 0, "full")
       text weekStart(today, 1) testId="monday"
 ```
 
@@ -175,17 +176,17 @@ component ReadingDay:
   view:
     column:
       text `${start} to ${next}` testId="range"
-      text `${(next - start) / 3600000} hours` testId="hours"
+      text `Hours: ${(next - start) / 3600000}` testId="hours"
       button "Autumn" press=autumn testId="autumn"
 ```
 
 ```contract-test
 test "a day around a clock change":
   expect text "range" == "1772877600000 to 1772960400000"
-  expect text "hours" == "23 hours"
+  expect text "hours" == "Hours: 23"
   tap "autumn"
   expect text "range" == "1793437200000 to 1793527200000"
-  expect text "hours" == "25 hours"
+  expect text "hours" == "Hours: 25"
 ```
 
 ## Compare days across a clock change
