@@ -15,6 +15,7 @@ pub struct Selection {
     pub live: bool,
     pub rereads: bool,
     pub zones: bool,
+    pub timeouts: bool,
     pub send_keys: bool,
 }
 
@@ -33,6 +34,7 @@ impl Selection {
             rereads: links.contains(code_links::REREADS),
             zones: links.contains("calls::utc_offset_at")
                 || links.contains("lower: exact_core_eval::lower"),
+            timeouts: links.contains(code_links::TIMEOUTS),
             send_keys: links.contains(code_links::SEND_KEYS),
         }
     }
@@ -61,6 +63,10 @@ pub fn selected(plan: &str) -> Selection {
     if selection.zones {
         println!("cargo:rustc-cfg=exact_time_zones");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_timeouts)");
+    if selection.timeouts {
+        println!("cargo:rustc-cfg=exact_timeouts");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_send_keys)");
     if selection.send_keys {
         println!("cargo:rustc-cfg=exact_send_keys");
@@ -69,7 +75,7 @@ pub fn selected(plan: &str) -> Selection {
 }
 
 fn readers(plan: &str) -> Selection {
-    let whole = |flat, field_defaults, functions, live, rereads, zones| Selection {
+    let whole = |flat, field_defaults, functions, live, rereads, zones, timeouts| Selection {
         flat,
         url: true,
         digest: true,
@@ -80,6 +86,7 @@ fn readers(plan: &str) -> Selection {
         live,
         rereads,
         zones,
+        timeouts,
         send_keys: false,
     };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
@@ -87,10 +94,12 @@ fn readers(plan: &str) -> Selection {
     println!("cargo:rerun-if-changed={plan}/src/code_links.rs");
     println!("cargo:rerun-if-changed={plan}/build/product.rs");
     if let Ok(storage) = std::env::var("EXACT_ORIGIN_CODE") {
-        let rereads = storage.strip_suffix(code_links::REREAD_SUFFIX);
-        let storage = rereads.unwrap_or(&storage);
-        let live = storage.strip_suffix(code_links::LIVE_SUFFIX);
-        let code = live.unwrap_or(storage);
+        let limited = storage.strip_suffix(code_links::TIMEOUT_SUFFIX);
+        let code = limited.unwrap_or(&storage);
+        let rereads = code.strip_suffix(code_links::REREAD_SUFFIX);
+        let code = rereads.unwrap_or(code);
+        let live = code.strip_suffix(code_links::LIVE_SUFFIX);
+        let code = live.unwrap_or(code);
         let base = code.strip_suffix(code_links::FUNCTION_SUFFIX);
         for paged in [false, true] {
             for defaults in [false, true] {
@@ -102,6 +111,7 @@ fn readers(plan: &str) -> Selection {
                         live.is_some(),
                         rereads.is_some(),
                         true,
+                        limited.is_some(),
                     );
                 }
             }
@@ -113,17 +123,18 @@ fn readers(plan: &str) -> Selection {
         if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
             println!("cargo:rerun-if-env-changed=EXACT_ANDROID_PLAN");
             if std::env::var_os("EXACT_ANDROID_PLAN").is_some() {
-                return whole(false, false, false, false, false, false);
+                return whole(false, false, false, false, false, false, false);
             }
         }
         let defaults = std::env::var_os("CARGO_CFG_EXACT_NO_FIELD_DEFAULTS").is_none();
         let functions = std::env::var_os("CARGO_CFG_EXACT_NO_FUNCTIONS").is_none();
         let live = std::env::var_os("CARGO_CFG_EXACT_NO_LIVE_READS").is_none();
         let rereads = std::env::var_os("CARGO_CFG_EXACT_NO_REREADS").is_none();
+        let timeouts = std::env::var_os("CARGO_CFG_EXACT_NO_TIMEOUTS").is_none();
         let general = std::env::var_os("CARGO_CFG_EXACT_TEXT_ROOT").is_none();
         return Selection {
             send_keys: general,
-            ..whole(false, defaults, functions, live, rereads, general)
+            ..whole(false, defaults, functions, live, rereads, general, timeouts)
         };
     };
     let path = std::path::Path::new(&path);
@@ -137,13 +148,23 @@ fn readers(plan: &str) -> Selection {
 
 /// The cascade and the admission table must select the same properties.
 #[allow(dead_code)]
-pub fn inline_sides() -> bool {
+pub fn style_readers() -> (bool, bool) {
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
-    let Some(path) = std::env::var_os("EXACT_CORE_LINKS").map(std::path::PathBuf::from) else {
-        return true;
+    let links = std::env::var_os("EXACT_CORE_LINKS").map(|path| {
+        let path = std::path::Path::new(&path);
+        println!("cargo:rerun-if-changed={}", path.display());
+        std::fs::read_to_string(path).expect("read the generated core links")
+    });
+    let select = |flag: &str, marker: &str| {
+        println!("cargo:rustc-check-cfg=cfg({flag})");
+        let enabled = links.as_ref().is_none_or(|s| s.contains(marker));
+        if enabled {
+            println!("cargo:rustc-cfg={flag}");
+        }
+        enabled
     };
-    println!("cargo:rerun-if-changed={}", path.display());
-    std::fs::read_to_string(path)
-        .expect("read the generated core links")
-        .contains(code_links::INLINE_SIDES)
+    (
+        select("exact_inline_sides", code_links::INLINE_SIDES),
+        select("exact_grid_rows", code_links::GRID_ROWS),
+    )
 }

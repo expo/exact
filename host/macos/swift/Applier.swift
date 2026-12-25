@@ -480,6 +480,7 @@ extension SessionView {
       }
       if !fresh || macHasTitle(snapshot, id) { applyMacTitle(view, snapshot, id) }
       if !fresh || macHasPointerTarget(snapshot, id) { applyMacPointerTarget(view, snapshot, id) }
+      syncMacLeafPad(view, snapshot, id, node)
       if prevZ != nextZ, let parent = view.superview { markDirtyParent(parent) }
     }
 
@@ -1065,7 +1066,8 @@ extension SessionView {
       box.listensContextMenu = appContextTarget(snapshot, node)
       let button = node.kind == SceneKind.button.rawValue
       let dim = disabled && opacity == 1
-      var dimBox = dim && (pressable || button)
+      // The author's own disabled look replaces the fade.
+      var dimBox = dim && (pressable || button) && effect?.disabled_styled != 1
       if !(hadReusable && box.canReusePaint && macPaintMatches(previous, paint)) {
         box.needsDisplay = true
       }

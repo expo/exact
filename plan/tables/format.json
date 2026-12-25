@@ -1362,6 +1362,14 @@
       ]
     },
     {
+      "name": "timeouts", "format_extension": true, "timeout_extension": true,
+      "_comment": "LLP 1162.002. The most milliseconds one request of an HTTP source may take, in source order.",
+      "fields": [
+        {"name": "source", "codec": "idx:sources"},
+        {"name": "ms", "codec": "u32"}
+      ]
+    },
+    {
       "name": "send_keys", "format_extension": true, "send_key_extension": true,
       "_comment": "LLP 1172.013 E11. One scalar key type per keyed parallel mutation, in mutation order.",
       "fields": [
