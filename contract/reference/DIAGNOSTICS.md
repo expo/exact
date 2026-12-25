@@ -10105,7 +10105,9 @@ Read the full message for this ID in the compiler output for your program.
 
 ### `strings-table`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+rename …: it cannot begin with a message that has arms, and then U+001F
+```
 
 ### `strings-unknown-key`
 
