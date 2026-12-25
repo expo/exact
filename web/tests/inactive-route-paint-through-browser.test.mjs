@@ -283,12 +283,13 @@ component App:
             text "Far"
 `;
 
-// A sheet leaves the list of a split visible in every window.
+// A sheet leaves the list of a split visible in every window, also one that its route declares.
 const sheet = 'navigationPresentation="modal" navigationDetent="medium"';
 const underSheet = Object.fromEntries(Object.entries({
-  split: ['column navigationKey=\`\${e.id}\` testId="far"', 'column navigationKey=\`\${e.id}\` testId="far" ' + sheet],
-  declared: ['column testId="far"', 'column navigationKey="far" testId="far" ' + sheet],
-}).map(([name, [page, modal]]) => [name, once(flows[name].source, page, modal)]));
+  split: ['split', 'column navigationKey=\`\${e.id}\` testId="far"', 'column navigationKey=\`\${e.id}\` testId="far" ' + sheet],
+  declared: ['declared', 'column testId="far"', 'column navigationKey="far" testId="far" ' + sheet],
+  route: ['declared', 'far "/far" Far', 'far "/far" modal detents="medium" Far'],
+}).map(([name, [flow, page, modal]]) => [name, once(flows[flow].source, page, modal)]));
 
 describe('web inactive-route paint-through refusal', () => {
   let temp, publisher, browser;

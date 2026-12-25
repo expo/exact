@@ -149,6 +149,8 @@ pub struct RouteDecl {
     pub split: bool,
     /// Optional presentation keyword (`modal`, `fullscreen`, or `modal-on-compact`).
     pub presentation: Option<String>,
+    /// The route supplied the presentation before keyed panes were resolved.
+    pub presentation_written: bool,
     /// Optional screen component bound to this route (LLP 1209 D2).
     pub component: Option<String>,
     /// Typed path parameters parsed from `:name: type` segments in the pattern.
