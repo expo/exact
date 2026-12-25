@@ -193,12 +193,7 @@ fn rows_and_a_button_share_a_menu_that_is_mounted_with_them() {
     ] {
         let (dir, plan) = compile_ios_plan(&source);
         let admitted = admit_ios_plan(&plan, dir.path(), false);
-        assert_eq!(
-            admitted.is_ok(),
-            legal,
-            "{name}: {admitted:?}
-{source}"
-        );
+        assert_eq!(admitted.is_ok(), legal, "{name}: {admitted:?}\n{source}");
         if let Err(refusals) = admitted {
             let key = "host.ios.unpresented-popover";
             assert!(
