@@ -118,6 +118,8 @@ extension ExactMacAppDelegate {
       guide.onPress = press
       host.externalLinks.open = { _ in fatalError("unexpected external destination") }
     }
+    // AppKit sends mouse events only to a window that is on the screen list.
+    window.orderFrontRegardless()
     checkExternalLink()
     func checkLinkMenus() {
       func id(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
@@ -167,13 +169,14 @@ extension ExactMacAppDelegate {
       precondition(host.performAccessiblePress(id("about")!))
       until("sheet") {
         guard let link = id("website"), let input = host.views[link]?.window else { return false }
-        return input.sheetParent === window && host.activePointerRoot(in: input) != nil
+        return input.sheetParent === window && macInputWindow(host) === input
       }
       click("website")
       precondition(host.performAccessiblePress(id("close")!))
-      until("end of the sheet") { host.activePointerRoot(in: window) != nil }
+      until("end of the sheet") { macInputWindow(host) === window && window.attachedSheet == nil }
     }
     checkLinkMenus()
+    window.orderOut(nil)
     let windows = NSApp.windowsMenu!
     let close = windows.items.first { $0.action == #selector(NSWindow.performClose(_:)) }!
     func checkStandardItems() {

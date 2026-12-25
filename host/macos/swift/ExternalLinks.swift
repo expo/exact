@@ -29,7 +29,8 @@ class MacLinkControl: SceneControlView, NSDraggingSource {
 
   private var destination: Destination? {
     guard axRole == .link, !isDisabled, !pointerEventsNone, !isHiddenOrHasHiddenAncestor,
-      let host = enclosingSessionView(), host.activePointerRoot(in: window) != nil,
+      let host = enclosingSessionView(), !host.retired, !host.routeSheets.transitioning,
+      macInputWindow(host) === window,
       let scene = host.snapshot, let node = scene.node(nodeId),
       scene.acceptsTarget(nodeId, generation: node.generation), !scene.inert(nodeId),
       let url = accessibilityURL(), Self.isWeb(url) || url.scheme?.lowercased() == "mailto"
