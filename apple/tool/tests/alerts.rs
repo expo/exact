@@ -21,6 +21,7 @@ fn alert_fixture_selects_native_presentation() {
         "apple/tool/tests/alerts/nested_sheet.contract",
         "apple/tool/tests/alerts/rename.contract",
         "apple/tool/tests/alerts/live_update.contract",
+        "apple/tool/tests/alerts/outside.contract",
     ] {
         let plan = contract::compile_path(&root().join(source)).unwrap();
         assert!(exact_apple_tool::selection::alerts(&plan), "{source}");
@@ -311,6 +312,36 @@ fn a_held_alert_action_runs_before_the_alert_changes() -> Result<()> {
         "Held",
     )?;
     device.delete()
+}
+
+#[test]
+#[ignore = "taps beside an action sheet through XCTest on an iPhone and an iPad"]
+fn a_tap_beside_an_action_sheet_runs_close() -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "apple-alerts",
+        &root().join("apple/tool/tests/alerts/outside.contract"),
+    )?;
+    let session = format!("alert-outside-{}", std::process::id());
+    for mut device in [
+        Simulator::named_for_automation(&session)?,
+        Simulator::pad(&format!("{session}-pad"))?,
+    ] {
+        let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+        device.install(&product)?;
+        observer::observe(
+            &device.id,
+            tmp.path(),
+            &include_str!("alerts/Outside.swift").replace("BUNDLE_ID", &product.identifier),
+            "Outside",
+        )?;
+        device.delete()?;
+    }
+    Ok(())
 }
 
 #[test]

@@ -626,7 +626,6 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     if r.kind == 1 {
       controller.preferredContentSize = s.node(id)?.frame.size ?? .zero
     } else {
-      controller.popoverPresentationController?.delegate = self
       configurePopoverAnchor(for: controller, in: host, container: host)
     }
     configure(controller, r, resized: true)
@@ -673,6 +672,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     container: UIView
   ) {
     guard let popover = controller.popoverPresentationController else { return }
+    popover.delegate = self
     if let anchor = opener?.view(in: host),
       Self.attachPopover(popover, to: anchor, in: container)
     {
@@ -1355,15 +1355,15 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     for controller: UIPresentationController, traitCollection: UITraitCollection
   ) -> UIModalPresentationStyle {
     let key = ObjectIdentifier(controller.presentedViewController)
-    guard let id = controllerIDs[key], let panel = row(id), panel.kind == 3 else { return .none }
-    return panel.has_detents == 0 ? .none : .automatic
+    guard let id = controllerIDs[key], let panel = row(id), panel.kind > 1 else { return .none }
+    return panel.kind == 3 && panel.has_detents == 0 ? .none : .automatic
   }
 
   func presentationControllerShouldDismiss(_ presentation: UIPresentationController) -> Bool {
     guard presentation is UIPopoverPresentationController else { return false }
     let vc = presentation.presentedViewController
     guard let id = controllerIDs[ObjectIdentifier(vc)], let dialog = row(id) else { return true }
-    return dialog.kind == 3 && dialog.closedby == 2 && !hasActiveDismiss(vc)
+    return [2, 3].contains(dialog.kind) && dialog.closedby == 2 && !hasActiveDismiss(vc)
   }
   func presentationControllerWillDismiss(_ presentation: UIPresentationController) {
     let vc = presentation.presentedViewController
