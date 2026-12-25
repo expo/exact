@@ -294,20 +294,17 @@ pub(super) fn instances(
         .enumerate()
         .map(|(position, slot)| (slot.index, position))
         .collect::<BTreeMap<_, _>>();
-    let source = select_template(
-        include_str!("route-instances.js"),
-        "mixed-kept",
-        slots.ordinary,
-    );
+    let graph = plan.facts.binding_graph.get();
+    let source = select_template(include_str!("route-instances.js"), "graph", graph);
+    let source = select_template(&source, "mixed-kept", slots.ordinary);
     let source = select_template(&source, "owner-kept", slots.keeps());
-    let source = select_template(&source, "graph", plan.facts.binding_graph.get());
     if !slots.keeps() {
         return source;
     }
     let runtime = select_template(include_str!("route-kept.js"), "kept-work", dev);
     let runtime = select_template(&runtime, "startup", startup);
     let runtime = select_template(&runtime, "kept-initializer", delayed);
-    let runtime = select_template(&runtime, "kept-bindings", plan.facts.binding_graph.get());
+    let runtime = select_template(&runtime, "kept-bindings", graph);
     let bounds = restore_bounds(plan, &slots.kept);
     let runtime = select_template(&runtime, "kept-bounds", !bounds.is_empty());
     let bounds = optional(!bounds.is_empty(), || {
