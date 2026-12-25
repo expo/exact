@@ -326,7 +326,8 @@ struct MacTransitions {
 }
 
 fn emit_window_page(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
-    if !selected.window_page {
+    // An Origin presentation is not a Core or worker session. It has no page entry.
+    if !selected.window_page || selected.origin {
         swift.push_str(
             r#"
 struct MacWindowPage {
@@ -354,7 +355,7 @@ struct MacWindowPage {
   if status < 0 {{
     // Retry only the current sample. A later restore supersedes an earlier hide.
     DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(8)) {{ [weak host] in
-      guard let host, host.windowPage.sample(host) == page else {{ return }}
+      guard let host, !host.retired, host.windowPage.sample(host) == page else {{ return }}
       publishWindowPage(host)
     }}
   }} else if status == 0 {{
