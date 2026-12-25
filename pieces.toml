@@ -1810,6 +1810,7 @@ grow = [
   [39, "Scroll a form so what follows the focused field shows above the UIKit keyboard (LLP 1172.015 E10)."],
   [184, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
   [7, "An iOS app builds with an SDK before 27.1: the reader of the vertical bar has a file of its own that joins only newer builds of apps that use it."],
+  [32, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
 ]
 
 [[piece]]
@@ -2795,6 +2796,7 @@ grow = [
   [245, "Hostless tests can read a local view’s current label and deliver taps and timed drags to the typed event handlers of the selected instance."],
   [104, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
   [13, "Move blocks out of three more engine files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
+  [12, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
 ]
 
 [[piece]]
@@ -5573,6 +5575,7 @@ grow = [
   [172, "Opens a macOS menu whose rows load after the click and lets an app's module draw menus."],
   [49, "Deliver hover, pointer and wheel events to AppKit drawings, pictures, text and boxes that draw nothing (LLP 1252 D3)."],
   [36, "Mac games can bind each side of a modifier, distinguish keypad keys and release held modifiers when focus moves into a text field."],
+  [87, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
 ]
 
 [[piece]]
