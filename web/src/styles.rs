@@ -788,8 +788,9 @@ pub(crate) fn paired_shadow(style: &StyleProps) -> bool {
     paired_value(style.get(StyleId::BoxShadow))
 }
 
-/// Whether the CSS of a colour has a side for each scheme. The document answers for `AccentColor`,
-/// and the default colour of a link must not turn a page dark that chose no other pair.
+/// Whether the CSS of a colour has a side for each scheme. The document answers for `AccentColor`.
+/// The default colour of a link and CSS's system colours must not turn a page dark that chose no
+/// other pair.
 fn paired(color: ColorValue) -> bool {
     use exact_kernel_style::style::{roles, wide::wide};
     match roles::painted_override(color).unwrap_or(color) {

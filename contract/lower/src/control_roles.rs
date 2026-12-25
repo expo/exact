@@ -451,6 +451,13 @@ fn alternatives<'a>(e: &'a Expr, out: &mut Vec<&'a str>) {
     }
 }
 
+/// Whether an expression may be the word `word`.
+pub(crate) fn may_be(e: &Expr, word: &str) -> bool {
+    let mut words = Vec::new();
+    alternatives(e, &mut words);
+    words.contains(&word)
+}
+
 /// Whether an accent value may be an authored colour: a branch that is
 /// neither `auto` (the platform's) nor `none` (the one around it).
 fn authored(e: &Expr) -> bool {

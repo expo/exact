@@ -1281,6 +1281,7 @@ impl crate::Lowerer<'_> {
         parent_tag: Option<&str>,
         attrs: &[contract_syntax::Attr],
         children: &[contract_syntax::Node],
+        at: contract_syntax::Span,
         scope: &crate::Scope,
         locals: u16,
         bindings: &mut Vec<BindingsRow>,
@@ -1289,9 +1290,11 @@ impl crate::Lowerer<'_> {
         let Some(chosen) = self.link_colour(tag, parent_tag, attrs, children) else {
             return;
         };
-        // The colour the author writes, on the link or in its class, wins over this one.
-        if !attrs.iter().any(|a| a.name == "color") {
-            self.cx.accent_link = self.cx.accent_link.or(attrs.last().map(|a| a.span));
+        // An author's colour wins over this one. A class that is only sometimes on, and sets one,
+        // is a choice between the two.
+        let ink = attrs.iter().rfind(|a| a.name == "color");
+        if ink.is_none_or(|a| crate::control_roles::may_be(&a.value, "LinkText")) {
+            self.cx.accent_link.get_or_insert(at);
         }
         let link = match &chosen {
             Expr::Str(word, _) if word == "LinkText" => self.fixed(true, "LinkText"),

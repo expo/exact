@@ -543,14 +543,17 @@ theme
     column background-color="-exact-platform-color(ios systemBackgroundColor, light-dark(#ffffff, #102a43))" testId="root"
       column color="#123456" testId="around"
         link "Go" href="https://example.org" role="button" testId="link"
+        link href="https://example.org" testId="row"
+          row
+            text "Row"
 `, {}, async (page, url) => {
     for (const [colorScheme, ground] of [['light', 'rgb(255, 255, 255)'], ['dark', 'rgb(16, 42, 67)']]) {
       await page.emulateMedia({colorScheme});
       await page.goto(url);
       expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('light dark');
       expect(await backgrounds(page)).toEqual([ground, ground]);
-      const {around, link} = await colors(page);
-      expect(link).toBe(around);
+      const {around, link, row} = await colors(page);
+      expect([link, row]).toEqual([around, around]);
     }
   });
 }, 30000);

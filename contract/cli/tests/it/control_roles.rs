@@ -215,7 +215,7 @@ fn one_declaration_is_one_line_naming_its_hosts() {
         "the web's selects (a browser's select takes no accent-color)",
         "Linux and Windows selects (the neutral look, as the web's, draws a closed select without the accent)",
         "iOS disabled prominent buttons (iOS draws a disabled prominent glass button grey",
-        "the web's disabled prominent buttons (a browser draws every button style as its plain button",
+        "the web's disabled prominent buttons (a browser draws every button style as its plain button; use a background-color instead of a buttonStyle)",
         "Linux and Windows disabled prominent buttons (the neutral look draws",
     ] {
         assert!(line.contains(part), "{part} in {line}");
@@ -415,6 +415,40 @@ fn a_pale_accent_on_a_links_text_is_said_with_its_contrast() {
         view,
     );
     assert!(dark[0].contains("in dark: below 4.5:1"), "{dark:?}");
+    // One accent on a page with two sides is read on both.
+    let single = on(
+        "\"web\": {}",
+        "  Canvas = light-dark(#ffffff, #121212)\n  AccentColor = #0b3d91\n",
+        view,
+    );
+    assert!(
+        single
+            .first()
+            .is_some_and(|s| s.contains("in dark: below 4.5:1")),
+        "{single:?}"
+    );
+    // A color that only one class or state gives leaves the accent for the rest. The line is the
+    // link's, not its class's.
+    let ink = "\nstyle Ink\n  color=\"#123456\"\n\nstyle Plain\n  opacity=1\n";
+    for (state, class, style) in [
+        (
+            "  state on = false\n  action flip\n    on = !on\n",
+            "(on ? Ink : Plain)",
+            ink,
+        ),
+        ("", "Lit", "\nstyle Lit\n  :hover\n    color=\"#123456\"\n"),
+    ] {
+        let part = view
+            .replace("  view", &format!("{state}  view"))
+            .replace("href", &format!("class={class} href"));
+        let line = 1 + part.lines().position(|l| l.contains("link ")).unwrap();
+        let said = on("\"web\": {}", pale, &format!("{part}{style}"));
+        assert_eq!(said.len(), 1, "{class}: {said:?}");
+        assert!(
+            said[0].ends_with(&format!("(the first at line {line})")),
+            "{class}: {said:?}"
+        );
+    }
     let grounded = "  Canvas = #000000\n  AccentColor = #e8833a\n";
     for (targets, design, view) in [
         (

@@ -59,7 +59,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux. "Add on
 
 Set `buttonStyle` to `plain`, `gray`, `tinted`, `filled`, `borderless`, `bordered`, `bordered-tinted`, `bordered-prominent`, `glass`, `prominent-glass`, `clear-glass` or `prominent-clear-glass`. iOS draws all twelve. Before iOS 26, the four glass styles draw as `bordered` or `bordered-prominent`.
 
-On the web, every `buttonStyle` is the browser's plain button, so an accent does not reach it. For a filled button, write `background-color="AccentColor" color="AccentColorText"`.
+On the web, every `buttonStyle` is the browser's plain button, so an accent does not reach it. For a filled button, write `background-color="AccentColor" color="AccentColorText"` instead of a `buttonStyle`.
 
 On macOS, `button "Review now" buttonStyle="bordered-prominent" press=review` uses the system accent color. `filled` uses the same color. Neither `accent-color` nor a Forma `AccentColor` override changes these button faces. AppKit keeps the button’s natural size and draws its pressed and disabled states. If you lower `opacity` on a disabled prominent button, that value controls the dimming. The style leaves the window’s default action and Return key behavior unchanged.
 

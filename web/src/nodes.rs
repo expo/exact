@@ -24,8 +24,9 @@ pub(crate) fn heading_tag(props: &exact_kernel_style::PropList) -> Result<Option
     Ok(level.map(|n| format!("h{n}")))
 }
 
-/// A link without the link role's colour is the author's row or button, which inherits (LLP 1115).
-/// One whose `role` is `link` is still a link and keeps the browser's colour.
+/// The compiler colours a link of text. Any other is the author's row or button, which inherits
+/// (LLP 1115). A `role="link"` that the author writes keeps the browser's colour; every link has
+/// that role unwritten.
 pub(crate) fn inherits_ink(
     plan: &crate::plan::Plan,
     site: usize,
@@ -34,7 +35,8 @@ pub(crate) fn inherits_ink(
 ) -> bool {
     tag == "a"
         && crate::mode::style(plan, node, StyleId::TextColor).is_none()
-        && super::props::direct(plan, site, PropId::AccessibilityRole) != Some("link")
+        && !super::props::binding(plan, site, PropId::AccessibilityRole)
+            .is_some_and(|b| b.written && crate::plan::literal_string(plan, b.expr) == Some("link"))
 }
 
 pub(crate) fn default_css(kind: NodeType, tag: &str, explicit_overflow: bool) -> &'static str {
