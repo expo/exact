@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 /// At the root, because a worker answers only for its own directory. Every version has this name.
 pub(crate) const WORKER: &str = "exact-offline.js";
 /// The script of each document. It installs the worker.
-pub(crate) const START: &str = include_str!("offline-start.js");
+pub(crate) const START: &str = concat!("<script>", include_str!("offline-start.js"), "</script>");
 
 /// Whether a document's policy must allow a worker of its own origin.
 pub(crate) fn links_worker(files: &BTreeMap<String, Vec<u8>>) -> bool {
