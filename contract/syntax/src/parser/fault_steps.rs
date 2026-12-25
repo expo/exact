@@ -70,12 +70,16 @@ impl Parser<'_> {
                 ),
             );
         };
-        if !(1..=64).contains(&code.len()) || !code.bytes().all(|b| b.is_ascii_graphic()) {
+        let valid = |code: &str| {
+            (1..=64).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_graphic())
+        };
+        if !valid(code) {
             let mut why = String::from(
                 "An error code takes 1 to 64 printable ASCII characters without spaces.",
             );
-            if code.contains(' ') {
-                why.push_str(&format!(" Try {:?}.", code.replace(' ', "_")));
+            let joined = code.replace(' ', "_");
+            if valid(&joined) {
+                why.push_str(&format!(" Try {joined:?}."));
             }
             return self.err("syntax-expected-step", why);
         }
@@ -84,7 +88,41 @@ impl Parser<'_> {
         Ok(kind)
     }
 
-    /// `defer` and `release`, for the replies to a mutation or to HTTP requests.
+    /// `emit "testId" event [with JSON]`, after `emit`. A deferred one ends with its name.
+    pub(super) fn emit_step(&mut self, defer: bool, span: Span) -> R<Step> {
+        let target = self.launch_str("emit", "the view's testId")?;
+        let (event, _) = self.ident()?;
+        let payload = if self.at_ident("with") {
+            self.next();
+            let json = self.json_value(false)?;
+            if json.len() > 65536 {
+                return self.err(
+                    "syntax-expected-step",
+                    "`emit` takes at most 64 KiB of JSON",
+                );
+            }
+            Some(json)
+        } else {
+            None
+        };
+        let held = if defer {
+            self.expect_word("as")?;
+            Some(self.ident()?.0)
+        } else {
+            None
+        };
+        Ok(Step::Emit {
+            target,
+            event,
+            payload,
+            refused: !defer && self.expect_refusal_suffix()?,
+            held,
+            span,
+        })
+    }
+
+    /// `defer` and `release`, for a view's event and for the replies to a mutation or to
+    /// HTTP requests.
     pub(super) fn defer_step(&mut self, word: &str, span: Span) -> R<Step> {
         let defer = word == "defer";
         if self.at_ident("send") {
@@ -96,10 +134,21 @@ impl Parser<'_> {
                 Step::ReleaseSend { slot, span }
             });
         }
+        if self.at_ident("emit") {
+            self.next();
+            if defer {
+                return self.emit_step(true, span);
+            }
+            return Ok(Step::ReleaseEmit {
+                name: self.ident()?.0,
+                refused: self.expect_refusal_suffix()?,
+                span,
+            });
+        }
         if !self.at_ident("fetch") {
             return self.err(
                 "syntax-expected-step",
-                format!("`{word}` takes `send` or `fetch`"),
+                format!("`{word}` takes `send`, `fetch` or `emit`"),
             );
         }
         self.next();

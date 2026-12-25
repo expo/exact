@@ -131,6 +131,11 @@ pub enum Op {
     },
     TestDismissBrowser,
     TestPointerMount(u32),
+    /// The generation of a mounted view that listens for this event.
+    TestViewMount {
+        node: u32,
+        event: String,
+    },
     TestPreference {
         name: String,
         value: String,
@@ -383,6 +388,7 @@ pub enum Answer {
     TestName(Result<String, String>),
     TestFocus(Result<bool, String>),
     TestPointerMount(Option<u32>),
+    TestViewMount(Result<u32, String>),
     DragOffer(Result<Vec<DragFormat>, String>),
     Shown(Result<Option<(Vec<String>, selection::Selection)>, String>),
     Handle(WorkHandle),
