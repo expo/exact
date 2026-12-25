@@ -433,8 +433,7 @@ pub(crate) fn script(
     page.view_helpers = f.expr_helpers.get();
     f.expr_helpers.set(head_helpers.union(page.view_helpers));
     // The opening document also patches rows from sibling route modules.
-    if (f.tx_split || census.split_regions) && crate::expr::dataset::has_custom_properties(cap_plan)
-    {
+    if (f.tx_split || census.split_regions) && crate::expr::dataset::split_custom_writer(cap_plan) {
         crate::expr::Helper::Custom.require(plan);
     }
     // A split page's continuation takes over lists that the first script has already filled.
@@ -550,7 +549,7 @@ pub(crate) fn script(
         .view_nodes()
         .any(|(site, _)| shapes.site(site).is_some());
     let offsets = crate::projection::props::offsets(plan);
-    let mut adopt_site = stages::adopted_row(
+    let adopt_site = stages::adopted_row(
         plan,
         page,
         census,
@@ -589,8 +588,6 @@ pub(crate) fn script(
     page.boot.early_actions = page.cold.actions();
     // Deferred activation can open a different history entry before adoption.
     let fast_adopt = cold_rows && viewport_lists && !startup;
-    let exits = !plan.facts.motion.exits.is_empty();
-    const RECORD_EXIT: &str = "if(row.exit)(parent._exits??=new Map).set(node,row.exit);";
     // The projected spans belong to the editor and have no authored child rows.
     let mut descend = String::from(pick(adopt_windows, "&&row.windowPitch===undefined"));
     let editor = f.replies.upgrade_row();
@@ -607,7 +604,6 @@ pub(crate) fn script(
         format!("function adopt(parent,rows){{{body}}}")
     } else if fast_adopt {
         // A matching passive row can skip the first patch entirely.
-        adopt_site.push_if(exits, RECORD_EXIT);
         crate::control_emission::parts(crate::viewport_list::COLD, &[("adopt-site", &adopt_site)])?
     } else {
         // Document metadata has no cold child in the keyed pane.
@@ -728,6 +724,11 @@ pub(crate) fn script(
     } else if viewport_lists {
         crate::viewport_list::journal(plan, &mut runtime)?;
     }
+    let after_scroll = if delivery && platform && kinds.contains(&E::Scroll) {
+        sources::order_scroll(plan, &mut runtime)?
+    } else {
+        ""
+    };
     if cooperative {
         runtime.after(
             "function platformSample(first=false){platformFrame=null;",
@@ -880,14 +881,6 @@ pub(crate) fn script(
         crate::media::retire_surface_hooks(plan),
     );
     let mut row_hooks = controls.rows(&remove_tree);
-    if exits {
-        if cold_patch {
-            // Positional adoption mounts passive rows without recording them.
-            row_hooks.mount = RECORD_EXIT;
-        } else {
-            row_hooks.record.push_str(RECORD_EXIT);
-        }
-    }
     let embedded = census.fragment.is_some() || census.embed.is_some();
     row_hooks.stable_focus = crate::active::focus_placement(plan, embedded) || variable_address;
     // A managed field stops accepting events at controlDrop. Deliver its blur
@@ -916,6 +909,7 @@ pub(crate) fn script(
         census.list_windows.measured_end,
     );
     row_hooks.window_scroll = census.list_windows.scroll;
+    row_hooks.after_scroll = after_scroll;
     row_hooks.window_margin = (census.list_windows.edge_margin, census.list_windows.margin);
     row_hooks.contained_reach =
         !row_hooks.window_reach || crate::list_window::unwindowed_reach(plan);
@@ -1088,23 +1082,11 @@ pub(crate) fn script(
             "previewText(node._text,value);",
         )?;
     }
-    if exits {
-        // List writers add arguments to the graph patch. The event guard renames both writers.
-        let start = if plan.facts.binding_graph.get() {
-            "if(parent._rows===rows)return;"
-        } else {
-            "function patch(parent,rows){"
-        };
-        dom.after(start, "if(parent._exits?.size)playExits(parent,rows);")?;
-        // A static color-scheme can also read a theme color from outside the copy.
-        let modes = crate::mode::retained(plan)
-            || matches!(f.ink_boundaries.get(), Some(Ok(ink)) if ink.iter().any(|i| i.reads));
-        js.push_str(&f.motion.exit_script(modes));
-    }
+    // The guard covers the whole patch, including placing and starting exits.
+    crate::projection::nodes::specialize(plan, page, &mut dom)?;
     if patch_guard {
         dom = events::guard_patch(&dom)?;
     }
-    crate::projection::nodes::specialize(plan, page, &mut dom)?;
     js.push_str(&dom);
     js.push_str(&row_hooks.listeners);
     if census.list_windows.enabled() {
@@ -1120,6 +1102,7 @@ pub(crate) fn script(
                     crate::routes::input(plan) && plan.facts.cold_region.is_none()
                 }),
             census.list_windows,
+            after_scroll,
             crate::list_window::Adoption {
                 publication: adopt_windows.then_some(adoption_inputs),
                 continued,

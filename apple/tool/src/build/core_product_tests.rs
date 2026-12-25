@@ -296,10 +296,9 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
                 Some("links.rs"),
             );
             assert!(!args.iter().any(|a| a.contains(DYNAMIC)), "{args:?}");
-            assert_eq!(
-                args.iter().any(|a| a.contains("exact_ios_development")),
-                development
-            );
+            for cfg in [IOS_DEVELOPMENT, "exact_core_development"] {
+                assert_eq!(args.iter().any(|a| a.contains(cfg)), development, "{cfg}");
+            }
         }
     }
     let dev = dynamic_recipe(
@@ -335,6 +334,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_vector_images",
         "exact_canvas_images",
         "exact_bound_path",
+        "exact_vector_clips",
         "exact_file_input",
         "exact_file_cancel",
         "exact_arrangement",

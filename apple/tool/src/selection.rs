@@ -217,11 +217,7 @@ pub(crate) enum OriginCollection {
 pub(crate) struct OriginArchive {
     pub list_selection: bool,
     pub collection: OriginCollection,
-    pub paged_code: bool,
-    pub field_defaults: bool,
-    pub live_reads: bool,
-    pub rereads: bool,
-    pub timeouts: bool,
+    pub code: exact_plan::code_links::Archive,
     pub localized: bool,
 }
 
@@ -231,11 +227,7 @@ impl OriginArchive {
         Ok(Self {
             localized: opened.plan().locale.is_some(),
             list_selection: exact_core_plan::lists::uses_selection(opened.plan()),
-            field_defaults: !opened.plan().declared_defaults().is_empty(),
-            live_reads: opened.plan().has_live_sources(),
-            rereads: opened.plan().has_http_context(),
-            timeouts: opened.plan().has_timeouts(),
-            paged_code: opened.plan().needs_code_paging(),
+            code: exact_core_link::archive_code(opened.plan()),
             collection: OriginCollection::for_plan(&opened).check(opened)?,
         })
     }

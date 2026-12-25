@@ -546,7 +546,7 @@ fn prepare_inner(
             input.insert(bytes);
         }
     }
-    for path in &graph.consulted {
+    for path in provenance::web_watches(app, &graph.consulted) {
         let Some(name) = provenance::consulted_input(app, path)? else {
             continue;
         };
@@ -746,7 +746,8 @@ fn prepare_inner(
     app_module.attach(&mut plan, &mut assets);
     motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)
         .map_err(input_error(motion::WASM_FIX))?;
-    let motion_warning = motion::check(&plan, map, census);
+    let motion_warning = motion::check(&plan, map, app, census);
+    plan.facts.motion = census.motion.clone();
     media::Media::init(&mut plan, census);
     texts::assets(&plan, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));
