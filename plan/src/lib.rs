@@ -537,8 +537,8 @@ impl Plan {
         let mut code = self.code.reader();
         self.validate_base_semantics_in(&mut code)?;
         #[cfg(exact_send_keys)]
-        self.validate_send_keys()?;
-        self.validate_mutation_failures::<{ table_id::ALL_MASK }>()?;
+        self.validate_send_keys_in(&mut code)?;
+        self.validate_mutation_failures()?;
         self.validate_resource_pages_in(&mut code)?;
         #[cfg(exact_functions)]
         self.validate_functions_in(&mut code)?;
