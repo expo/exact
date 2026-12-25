@@ -2624,6 +2624,14 @@ the [HealthKit entitlement](https://developer.apple.com/documentation/bundlereso
 Enable HealthKit for the App ID and regenerate the provisioning profile
 before signing. Background delivery requires a separate capability.
 
+A Swift provider that starts its own
+[Live Activity](https://developer.apple.com/documentation/activitykit) on iOS declares
+`requires device.live-activities`, and the app adds `"device.live-activities"` to `grants`.
+The builder then writes
+[`NSSupportsLiveActivities`](https://developer.apple.com/documentation/bundleresources/information-property-list/nssupportsliveactivities)
+to `Info.plist`. This needs no purpose text. The widget extension that draws the activity
+is not part of the build: add it to the finished app and sign the app again.
+
 Changing a selected purpose requires a new native release.
 
 Run `exact check ios` to see which keys in `apple.permissions` the selected
