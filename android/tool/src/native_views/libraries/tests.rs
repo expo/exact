@@ -951,14 +951,7 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
         fs::read_to_string(out.join(descriptor)).unwrap(),
         "sdk.Second\nsdk.First\n"
     );
-    let builder = include_str!("../../../../hybrid/build.sh");
-    let render = builder
-        .split_once("\"$stage/app-modules.jar\" \"$kotlin_stdlib\" \"$android_jar\" <<'PYEOF'\n")
-        .unwrap()
-        .1
-        .split_once("\nPYEOF")
-        .unwrap()
-        .0;
+    let render = include_str!("../../../../hybrid/consumer_rules.py");
     let android = std::env::var("EXACT_ANDROID_JAR").unwrap();
     // A shared runtime JAR can be both a host input and a locked dependency.
     fs::write(root.join("shared.jar"), &jar).unwrap();

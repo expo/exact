@@ -918,7 +918,7 @@ printf '%s' "$rustflags""#
 #[cfg(unix)]
 #[test]
 fn play_debug_metadata_uses_each_selected_unstripped_library() {
-    let script = include_str!("../build.sh");
+    let script = include_str!("../play-input.sh");
     let start = script.find("play_debug_metadata() {").unwrap();
     let end = script[start..].find("\n}\n").unwrap();
     let helper = &script[start..start + end + 2];

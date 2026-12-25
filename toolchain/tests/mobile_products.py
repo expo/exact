@@ -22,10 +22,11 @@ import mobile_worker as worker
 import expo_handoff as expo
 from activity_repack import ActivityRepack
 from android_debug_metadata import AndroidDebugMetadata
+from android_libraries import AndroidLibraries
 from archive_icons import ArchiveIcons
 
 
-class Products(ActivityRepack, ArchiveIcons, AndroidDebugMetadata, unittest.TestCase):
+class Products(ActivityRepack, ArchiveIcons, AndroidDebugMetadata, AndroidLibraries, unittest.TestCase):
     # Before Python 3.11 each parse starts bun, and the tests read the same manifests repeatedly.
     parse_toml = staticmethod(functools.lru_cache(maxsize=None)(expo.parse_toml))
 
@@ -1051,8 +1052,7 @@ class Products(ActivityRepack, ArchiveIcons, AndroidDebugMetadata, unittest.Test
                     world="plant-life")
         raw = self.root / "raw"
         surface = "lib/arm64-v8a/libexact_surface.so"
-        for name, data in [("META-INF/services/example.Probe", b"example.Provider\n"),
-                           (release.LIB, b"host"), (surface, b"renderer"), ("dex/classes.dex", b"dex"),
+        for name, data in [(release.LIB, b"host"), (surface, b"renderer"), ("dex/classes.dex", b"dex"),
                            ("unstripped/libexact_android.so", b"host-debug"),
                            ("unstripped/libexact_surface.so", b"renderer-debug"),
                            (release.debug_path(release.LIB), b"host-debug-metadata"),
@@ -1062,8 +1062,7 @@ class Products(ActivityRepack, ArchiveIcons, AndroidDebugMetadata, unittest.Test
         proto = self.root / "resources.apk"
         with ZipFile(proto, "w") as z:
             for name, data in [("AndroidManifest.xml", b"manifest"), ("resources.pb", b"resources"),
-                               ("assets/app.plan", b"plan"), ("assets/ExactModules.json", b"release"),
-                               ("assets/world.name", b"plant-life"),
+                               ("assets/app.plan", b"plan"), ("assets/world.name", b"plant-life"),
                                ("assets/plant-life.shaders", b"shaders"), ("assets/plant-life.assets", b"art")]:
                 z.writestr(name, data)
 
@@ -1079,26 +1078,6 @@ class Products(ActivityRepack, ArchiveIcons, AndroidDebugMetadata, unittest.Test
             self.assertEqual(self.preview(root, meta)["surface"], "c" * 40)
             with ZipFile(root / "base.zip") as z:
                 complete = {n: z.read(n) for n in z.namelist()}
-            service = "root/META-INF/services/example.Probe"
-            self.assertEqual(complete[service], b"example.Provider\n")
-            signed = self.root / "app.aab"
-            for change in [{}, {service: None}, {service: b"example.Other\n"}, {service + "2": b"example.Two\n"}]:
-                with ZipFile(signed, "w") as z:
-                    for name, data in (complete | change).items():
-                        if data is not None:
-                            z.writestr("base/" + name, data)
-                if change:
-                    with self.assertRaisesRegex(ValueError, "bundle"):
-                        release.android_payload(root / "base.zip", signed)
-                else:
-                    release.android_payload(root / "base.zip", signed)
-            for suffix in ["/Other", ".1Bad", "..Other"]:
-                with self.assertRaisesRegex(ValueError, "unexpected base module entry"):
-                    self.preview_module(root, meta, complete | {service + suffix: b"other"})
-            for name in [service, "assets/ExactKeep.json"]:
-                unbound = {k: v for k, v in complete.items() if k not in (service, "assets/ExactModules.json")}
-                with self.assertRaisesRegex(ValueError, "ExactModules.json"):
-                    self.preview_module(root, meta, unbound | {name: b"unbound"})
             for missing in (surface, "assets/world.name", "assets/plant-life.shaders", "assets/plant-life.assets"):
                 with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, missing):
                     self.preview_module(root, meta, {k: v for k, v in complete.items() if k != missing})

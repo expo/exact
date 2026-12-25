@@ -1247,65 +1247,8 @@ else
             set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-delivery.pro"
         fi
         if [ -f "$nv_stage/src/consumer-marker" ]; then
-            python3 -I - "$nv_stage/src" "$stage/app-classes.jar" "$stage/app-modules.jar" "$kotlin_stdlib" "$android_jar" <<'PYEOF'
-# Exclude other program classes before the original R8 name filter. Collapse
-# whole packages only when no class in scope belongs to that package.
-import json, re, sys, zipfile
-from pathlib import Path
-src = Path(sys.argv[1])
-graph = json.loads((src / "ExactLibraries.json").read_bytes())
-classes = graph["classes"]
-program = set().union(*classes.values())
-for path in sys.argv[2:] + list(src.glob("resources.jar")):
-    with zipfile.ZipFile(path) as jar:
-        program.update(n[:-6].replace("/", ".") for n in jar.namelist()
-                       if n.endswith(".class") and not n.startswith("META-INF/"))
-
-def exclude(allowed):
-    prefixes = {name[:i] for name in allowed for i, c in enumerate(name) if c == "."}
-    filters = set()
-    for name in program - allowed:
-        for i, c in enumerate(name):
-            if c == "." and name[:i] not in prefixes:
-                name = name[:i] + ".**"
-                break
-        if not re.fullmatch(r"[\w$-]+(?:\.[\w$-]+)*(?:\.\*\*)?", name):
-            sys.exit("Invalid Android class name. Supply JARs with Java binary names.")
-        filters.add("!" + name + ",")
-    return "".join(sorted(filters))
-
-with (src / "consumer.pro").open("x") as out:
-    for group in graph["rules"]:
-        allowed = set().union(*(classes[key] for key in group["scope"]))
-        blocked = exclude(allowed)
-
-        def scoped(spec):
-            # R8 can resolve a literal before testing a negated literal in the same list.
-            names = re.split(r"\s+extends\s|\s+implements\s|\s*\{", spec, maxsplit=1)[0]
-            original = [n.strip() for n in names.split(",")]
-            selected = [n for n in original if n not in program or n in allowed]
-            if selected == original or any(not n.startswith("!") for n in selected):
-                return blocked + ",".join(selected) + spec[len(names):]
-
-        def shifted(text):
-            # R8 numbers the wildcards of an annotation first, then those of the excluded names.
-            return re.sub(r"<(\d+)>", lambda n: f"<{int(n[1]) + (int(n[1]) > first and blocked.count('.**'))}>", text)
-
-        for head, spec, condition in group["directives"]:
-            if condition:
-                kind, when = condition
-                first = len(re.findall(r"\*+|\?", kind))
-                when = scoped(shifted(when))
-                if not when:
-                    continue
-                head, spec = kind + when + "\n" + shifted(head), shifted(spec)
-            if spec:
-                spec = scoped(spec)
-                if not spec:
-                    continue
-            print(head + spec, file=out)
-    print("-keep class exact.android.app." + (src / "consumer-marker").read_text(), file=out)
-PYEOF
+            python3 -I "$root/android/hybrid/consumer_rules.py" "$nv_stage/src" \
+                "$stage/app-classes.jar" "$stage/app-modules.jar" "$kotlin_stdlib" "$android_jar"
             set -- "$@" --pg-conf "$nv_stage/src/consumer.pro"
         fi
         if [ -f "$nv_stage/src/activities.pro" ]; then
@@ -1412,37 +1355,9 @@ if [ -d "$nv_stage/src/META-INF/services" ]; then
     cp -R "$nv_stage/src/META-INF" "$stage/"
 fi
 
-# Generate FULL debug metadata on the NDK-equipped builder. Keep the
-# unstripped ELF for the publisher's code and build-ID checks.
-play_debug_metadata() {
-    objcopy="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-objcopy"
-    if [ ! -x "$objcopy" ]; then
-        echo "Install the selected Android NDK with llvm-objcopy to prepare Play debug metadata." >&2
-        exit 2
-    fi
-    mkdir -p "$play_input/debug/arm64-v8a"
-    for lib in "$stage/lib/arm64-v8a/"*.so; do
-        name=$(basename "$lib")
-        "$objcopy" --only-keep-debug "$stage/unstripped/$name" "$play_input/debug/arm64-v8a/$name.dbg"
-    done
-}
-
 # A Play worker needs the original module inputs. Stop before APK linking and signing.
 if [ -n "$play_input" ]; then
-    mkdir "$play_input"
-    cp -R "$stage/assets" "$stage/lib" "$stage/dex" "$stage/unstripped" "$play_input/"
-    play_debug_metadata
-    cp "$stage/AndroidManifest.xml" "$play_input/"
-    if [ -f "$nv_stage/src/component-digest" ]; then
-        cp "$nv_stage/src/component-digest" "$play_input/"
-    fi
-    if [ -d "$stage/META-INF" ]; then
-        cp -R "$stage/META-INF" "$play_input/"
-    fi
-    if [ -f "$nv_stage/src/resources.zip" ]; then
-        cp "$nv_stage/src/resources.zip" "$nv_stage/src/resource-ids.txt" "$play_input/"
-    fi
-    host_tool exact-android-tool check-hybrid-entries --play-input "$play_input"
+    . "$root/android/hybrid/play-input.sh"
     exit 0
 fi
 

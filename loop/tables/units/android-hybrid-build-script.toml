@@ -10,6 +10,7 @@ paths = [
     "android/hybrid/build.sh",
     "android/hybrid/kotlin.sh",
     "android/hybrid/plan-features.sh",
+    "android/hybrid/play-input.sh",
     "android/hybrid/tests/build_script.rs",
 ]
 
