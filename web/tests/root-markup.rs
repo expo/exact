@@ -171,6 +171,16 @@ fn seeded_mutable_markdown_refuses_before_publication() {
             for remedy in ["web_live_markdown", "typed text runs"] {
                 assert!(finding.fixes[0].title.contains(remedy));
             }
+            let (page, anchor) = finding.doc.split_once('#').unwrap();
+            let guide = std::fs::read_to_string(root().join(page)).unwrap();
+            assert!(
+                guide
+                    .lines()
+                    .filter(|line| line.starts_with('#'))
+                    .map(|line| line.trim_start_matches('#').trim())
+                    .any(|heading| heading.to_lowercase().replace(' ', "-") == anchor),
+                "{page} has no section #{anchor}"
+            );
             assert_eq!(
                 finding.doc,
                 "web/DATA.md#preview-a-selected-markdown-document"
