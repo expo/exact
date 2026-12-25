@@ -4,7 +4,8 @@ use crate::events::Template;
 use crate::visit_writes::finite_writes;
 use crate::{expr::Scope, plan::Plan, resource::slots};
 use exact_plan::bytecode::{
-    instructions, page_derive, page_projection, Instruction, PageProjection,
+    instructions, page_derive, page_projection, stdlib_checks_string_extent, Instruction,
+    PageProjection,
 };
 use exact_plan::{Code, Opcode, Stdlib};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -705,6 +706,7 @@ pub(crate) struct Effects {
     pub arithmetic: bool,
     pub resource: bool,
     pub concat: bool,
+    /// A call whose text can be longer than its operands.
     pub lengthens: bool,
     pub range: bool,
     pub to_fixed: bool,
@@ -720,27 +722,23 @@ pub(crate) fn effects(plan: &Plan, code: Code) -> Effects {
 pub(crate) fn summarize(plan: &Plan, roots: Vec<Code>) -> Effects {
     let mut e = Effects::default();
     for i in crate::active::walk(plan, roots) {
-        use Opcode::*;
         if literal_op(i.op) {
             continue;
         }
         e.nonliteral = true;
         match i.op {
             _ if arithmetic(&i) => e.arithmetic = true,
-            Concat => e.concat = true,
-            Call if i.args[0] == exact_plan::Stdlib::Range as u64 => e.range = true,
-            Call if i.args[0] == exact_plan::Stdlib::ToFixed as u64 => e.to_fixed = true,
-            Call if lengthens(i.args[0] as u8) => e.lengthens = true,
+            Opcode::Concat => e.concat = true,
+            Opcode::Call => match Stdlib::from_wire(i.args[0] as u8) {
+                Some(Stdlib::Range) => e.range = true,
+                Some(Stdlib::ToFixed) => e.to_fixed = true,
+                Some(f) => e.lengthens |= stdlib_checks_string_extent(f),
+                None => (),
+            },
             op => e.resource |= crate::active::uses_resource(op),
         }
     }
     e
-}
-
-/// Whether the result of a call can be longer than its operands.
-fn lengthens(function: u8) -> bool {
-    Stdlib::from_wire(function)
-        .is_some_and(|f| crate::expr::call_check(f) == crate::expr::CallCheck::StringExtent)
 }
 
 pub(crate) fn string_checks(plan: &Plan, body: Code) -> bool {

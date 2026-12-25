@@ -85,18 +85,12 @@ fn changing_slots<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<u32> {
     plan.facts.changing_slots.get_or_init(|| {
         // Resource values have their own table. Mutation replies also write a slot.
         let delivered = plan.mutations.iter().map(|mutation| mutation.slot);
+        let host = [plan.router, plan.locale, plan.format];
+        let others = delivered.chain(host.into_iter().flatten());
         crate::active::writable(plan)
             .iter()
             .copied()
-            .chain(
-                delivered
-                    .chain(
-                        [plan.router, plan.locale, plan.format]
-                            .into_iter()
-                            .flatten(),
-                    )
-                    .map(|slot| slot.0),
-            )
+            .chain(others.map(|slot| slot.0))
             .collect()
     })
 }

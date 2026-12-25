@@ -1,58 +1,10 @@
 import {expect, test} from 'bun:test';
-import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {pathToFileURL} from 'node:url';
-import {suiteBrowser} from '../../tools/browser/launch.mjs';
+import {readFileSync} from 'node:fs';
 import {countDoors} from './route-loading/literal-browser.mjs';
-import {webPublisher} from './support/browser.mjs';
+import {edits, exerciseSource} from './support/exercise-source.mjs';
 
 function exercise(fixture, run) {
   return exerciseSource(readFileSync(new URL(`./routes/${fixture}.contract`, import.meta.url)), [[], ['--dev']], run);
-}
-
-const edits = {name:'Edits', app:{id:'dev.exact.edits', name:'Edits'}};
-
-async function exerciseSource(source, builds, run, manifest = edits) {
-  const dir = mkdtempSync(join(tmpdir(), 'exact-routed-edit-'));
-  let browser;
-  try {
-    const app = join(dir, 'app');
-    mkdirSync(app);
-    writeFileSync(join(app, 'app.contract'), source);
-    writeFileSync(join(app, 'app.json'), JSON.stringify(manifest));
-    browser = await suiteBrowser();
-    for (const flags of builds) {
-      const out = join(dir, flags.length ? 'development' : 'release');
-      const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app, ...flags, '--out', out, '--json']);
-      expect(built.exitCode, built.stdout.toString() + built.stderr.toString()).toBe(0);
-      const page = await browser.newPage();
-      try {
-        page.setDefaultTimeout(5000);
-        const serve = route => {
-          const path = new URL(route.request().url()).pathname;
-          const shell = manifest.web_routes?.client_shell && route.request().isNavigationRequest();
-          return route.fulfill({path:join(out, shell || path === '/' ? 'index.html' : path)});
-        };
-        await page.route('https://app.test/**', serve);
-        const errors = [];
-        page.on('pageerror', error => errors.push(error.message));
-        await run(page, {
-          serve,
-          file: pathToFileURL(join(out, 'index.html')).href,
-          click: name => page.getByRole('button', {name, exact:true}).click(),
-          show: text => page.getByText(text, {exact:true}).waitFor(),
-          edit: name => page.getByRole('textbox', {name, exact:true}),
-        });
-        expect(errors).toEqual([]);
-      } finally {
-        await page.close();
-      }
-    }
-  } finally {
-    await browser?.close();
-    rmSync(dir, {recursive:true, force:true});
-  }
 }
 
 test('a button moves a keyed stack without a navigate handler and Back restores input', async () => {
@@ -967,58 +919,6 @@ component App:
   });
 }, 30000);
 
-test('a split route refuses non-finite arithmetic after a reply and in a timer', async () => {
-  // `Settled` marks the end of each refused turn.
-  const source = `routes nav:
-  home "/" render=build
-  profile "/profile" render=build
-${saveSource}
-component App:
-  state total = 4
-  state count = 0
-  state average = 1
-  state started = false
-  state settled = 0
-  mutation saved as shape bool then divide
-  mutation marker as shape bool then settle
-  action divide:
-    average = total / count
-  action settle:
-    settled = settled + 1
-  action submit:
-    send saved = save("title")
-    send marker = save("title")
-  action start:
-    started = true
-  task later when started:
-    after(1, divide)
-  task after when started:
-    after(2, settle)
-  action follow(url: string):
-    nav = go(nav, url)
-  view:
-    column navigationKey=top(nav).id.toString() navigate=follow:
-      link "Profile" href="/profile"
-      if top(nav).name == "home":
-        button "Save" press=submit
-        button "Start" press=start
-        text average.toString() testId="average"
-        text \`Settled \${settled}\`
-      if top(nav).name == "profile":
-        text "${'x'.repeat(1250)}"
-`;
-  await exerciseSource(source, [[]], async (page, {click, show}) => {
-    const headers = {'Access-Control-Allow-Origin':'*', 'Access-Control-Allow-Headers':'*'};
-    await page.route('https://save.example/**', route => route.fulfill({json:true, headers}));
-    await page.goto('https://app.test/');
-    for (const [i, button] of ['Save', 'Start'].entries()) {
-      await click(button);
-      await show(`Settled ${i + 1}`);
-      expect(await page.getByTestId('average').textContent(), button).toBe('1');
-    }
-  });
-}, 30000);
-
 test('a queue keeps a failure handler and the next send until a turn is accepted', async () => {
   // The page cannot show a failure before Repair, so the reply and its recovery are both refused.
   const source = `${saveSource}
@@ -1086,91 +986,6 @@ component App:
     }
   });
 }, 20000);
-
-test('an action refuses a list past the step limit', async () => {
-  const component = `component App:
-  state samples: number[] = []
-  state n = 10000
-  action add:
-    samples = samples.concat(range(n).map(i => i * 2).filter(i => i >= 0))
-  view:
-    column:
-      button "Add" press=add
-      text \`\${samples.length}\` testId="count"
-`;
-  const routes = 'routes nav:\n  home "/" render=build\n  notfound render=build\n';
-  for (const [source, flags] of [component, routes + component].flatMap(s => [[s, []], [s, ['--dev']]])) {
-    await exerciseSource(source, [flags], async (page, {click}) => {
-      const errors = [];
-      page.on('console', message => errors.push(message.text()));
-      await page.goto('https://app.test/');
-      const counts = [];
-      for (let i = 0; i < 5; i++) {
-        await click('Add');
-        counts.push(await page.getByTestId('count').textContent());
-      }
-      // A press costs 10,000 steps for each call besides concat, which costs both its lengths.
-      expect(counts).toEqual(['10000', '20000', '30000', '30000', '30000']);
-      // Only a development page reports a refused turn.
-      const refusals = errors.filter(text => text.includes('IterationLimit'));
-      expect(refusals.length).toBe(flags.length ? 2 : 0);
-    });
-  }
-}, 60000);
-
-test('a derive refuses text that a call lengthens past the limit', async () => {
-  const component = `component App:
-  state text = "${'a'.repeat(4096)}"
-  derive wide = text.replaceAll("a", text)
-  action grow:
-    text = text + text
-  view:
-    column:
-      button "Grow" press=grow
-      text \`\${text.length} \${wide.length}\` testId="lengths"
-`;
-  const routes = 'routes nav:\n  home "/" render=build\n  notfound render=build\n';
-  for (const source of [component, routes + component]) {
-    await exerciseSource(source, [[], ['--dev']], async (page, {click}) => {
-      await page.goto('https://app.test/');
-      for (let i = 0; i < 2; i++) {
-        await click('Grow');
-        // The second press would make 256 MiB, past the limit of 64 MiB.
-        expect(await page.getByTestId('lengths').textContent()).toBe('8192 67108864');
-      }
-    });
-  }
-}, 60000);
-
-test('a page refuses an infinite sum and an infinite number inside a derived record', async () => {
-  const page = (declaration, value) => `type Share = { part: number, label: string }
-component App:
-  state total = 1
-  state parts = [1]
-${declaration}
-  action change:
-    total = 0
-    parts = [1${'0'.repeat(308)}, 1${'0'.repeat(308)}]
-  view:
-    column:
-      button "Change" press=change
-      text \`\${total} \${${value}}\` testId="value"
-`;
-  const routes = 'routes nav:\n  home "/" render=build\n  notfound render=build\n';
-  for (const component of [
-    page('  derive all = sum(parts)', 'all'),
-    page('  derive share = Share(part=1 / total, label="x")', 'share.part'),
-    page('  derive shares = [Share(part=1 / total, label="x")]', 'shares.map(s => s.part.toString()).join("")'),
-  ]) {
-    for (const source of [component, routes + component]) {
-      await exerciseSource(source, [[], ['--dev']], async (page, {click}) => {
-        await page.goto('https://app.test/');
-        await click('Change');
-        expect(await page.getByTestId('value').textContent()).toBe('1 1');
-      });
-    }
-  }
-}, 60000);
 
 test('a bound field edits the latest draft and keeps the other field', async () => {
   const source = readFileSync(new URL('../../apps/apple-fields/draft.contract', import.meta.url));

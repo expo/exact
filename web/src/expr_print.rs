@@ -482,10 +482,10 @@ pub(crate) fn request_expr(plan: &Plan, code: exact_plan::Code) -> Checked<Strin
     super::lower(plan, code, &scope)
 }
 
-/// Whether an action can lengthen a stored list, so that each turn starts from a longer one.
-pub(super) fn grows_list(ops: &[Instruction]) -> bool {
-    ops.iter()
-        .any(|i| i.op == Opcode::Call && i.args[0] == Stdlib::Concat as u64)
+/// Whether an action with this call can lengthen a stored list, so that each turn starts from
+/// a longer one.
+pub(super) fn joins_lists(i: &Instruction) -> bool {
+    i.op == Opcode::Call && i.args[0] == Stdlib::Concat as u64
 }
 
 // Each evaluation gets one counter, shared by calls and their nested callbacks. Only a page of
@@ -501,29 +501,24 @@ pub(super) fn list_budget(ops: &[Instruction], page: bool) -> String {
                 && Stdlib::from_wire(i.args[0] as u8).is_some_and(stdlib_list_stepped)
         })
     {
-        let limit = if page {
-            "pageSteps".into()
-        } else {
-            MAX_LIST_STEPS.to_string()
-        };
-        out.push_str(&format!(
-            "let $left={limit};const $step=n=>{{if(($left-=n)<0)throw Error('IterationLimit');}};",
-        ));
+        out.push_str(
+            "let $left=pageSteps;const $step=n=>{if(($left-=n)<0)throw Error('IterationLimit');};",
+        );
     }
     if callbacks {
-        let (total, size) = if page {
-            ("let size;", "size=pageSize(item,size);")
-        } else {
-            ("", "")
-        };
-        out.push_str(&format!(
-            "const $each=(items,filter,fn)=>{{{total}const kept=[];\
-             for(let i=0;i<items.length;i++){{$step(1);const v=fn(items[i],i);\
-             if(filter&&!v)continue;const item=filter?items[i]:v;\
-             {size}kept.push(item)}}return kept}};"
+        out.push_str(concat!(
+            "const $each=(items,filter,fn)=>{let size;const kept=[];",
+            "for(let i=0;i<items.length;i++){$step(1);const v=fn(items[i],i);",
+            "if(filter&&!v)continue;const item=filter?items[i]:v;",
+            "size=pageSize(item,size);kept.push(item)}return kept};"
         ));
     }
-    out
+    if page {
+        return out;
+    }
+    out.replace("pageSteps", &MAX_LIST_STEPS.to_string())
+        .replace("let size;", "")
+        .replace("size=pageSize(item,size);", "")
 }
 
 fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Checked<Entry> {

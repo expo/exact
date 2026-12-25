@@ -22,9 +22,8 @@ fn arithmetic(plan: &Plan) -> bool {
         roots
     };
     crate::active::extend_async_inputs(plan, &mut codes);
-    for d in plan.derives.iter().filter(|d| d.owner.is_none()) {
-        codes.push(d.body);
-    }
+    let derives = plan.derives.iter().filter(|d| d.owner.is_none());
+    codes.extend(derives.map(|d| d.body));
     crate::derive::summarize(plan, codes).arithmetic
 }
 

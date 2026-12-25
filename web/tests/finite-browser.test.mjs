@@ -5,6 +5,7 @@ import {resolve} from 'node:path';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady} from './support/browser.mjs';
 import {seed as replaceOnce} from './sources-seeds.mjs';
+import {exerciseSource} from './support/exercise-source.mjs';
 
 test('finite style leaves follow state and keyed rows in Chrome, with a swapped-leaf seed',async()=>{
  const temp=mkdtempSync(resolve(tmpdir(),'exact-finite-'));
@@ -268,3 +269,141 @@ test('a list defaults to native vertical overflow and scrolls through the platfo
   console.info('A native wheel moves the list and scroll port. The overflow seed is refused.');
  }finally{await browser?.close();server?.stop();rmSync(temp,{recursive:true,force:true});}
 },120000);
+
+test('a split route refuses non-finite arithmetic after a reply and in a timer', async () => {
+  // `Settled` marks the end of each refused turn.
+  const source = `routes nav:
+  home "/" render=build
+  profile "/profile" render=build
+source save(title: string) -> bool:
+  url "https://save.example/write"
+  header "X-Title" "{title}"
+component App:
+  state total = 4
+  state count = 0
+  state average = 1
+  state started = false
+  state settled = 0
+  mutation saved as shape bool then divide
+  mutation marker as shape bool then settle
+  action divide:
+    average = total / count
+  action settle:
+    settled = settled + 1
+  action submit:
+    send saved = save("title")
+    send marker = save("title")
+  action start:
+    started = true
+  task later when started:
+    after(1, divide)
+  task after when started:
+    after(2, settle)
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      link "Profile" href="/profile"
+      if top(nav).name == "home":
+        button "Save" press=submit
+        button "Start" press=start
+        text average.toString() testId="average"
+        text \`Settled \${settled}\`
+      if top(nav).name == "profile":
+        text "${'x'.repeat(1250)}"
+`;
+  await exerciseSource(source, [[]], async (page, {click, show}) => {
+    const headers = {'Access-Control-Allow-Origin':'*', 'Access-Control-Allow-Headers':'*'};
+    await page.route('https://save.example/**', route => route.fulfill({json:true, headers}));
+    await page.goto('https://app.test/');
+    for (const [i, button] of ['Save', 'Start'].entries()) {
+      await click(button);
+      await show(`Settled ${i + 1}`);
+      expect(await page.getByTestId('average').textContent(), button).toBe('1');
+    }
+  });
+}, 30000);
+
+const routes = 'routes nav:\n  home "/" render=build\n  notfound render=build\n';
+
+test('an action refuses a list past the step limit', async () => {
+  const component = `component App:
+  state samples: number[] = []
+  state n = 10000
+  action add:
+    samples = samples.concat(range(n).map(i => i * 2).filter(i => i >= 0))
+  view:
+    column:
+      button "Add" press=add
+      text \`\${samples.length}\` testId="count"
+`;
+  for (const [source, flags] of [component, routes + component].flatMap(s => [[s, []], [s, ['--dev']]])) {
+    await exerciseSource(source, [flags], async (page, {click}) => {
+      const errors = [];
+      page.on('console', message => errors.push(message.text()));
+      await page.goto('https://app.test/');
+      const counts = [];
+      for (let i = 0; i < 5; i++) {
+        await click('Add');
+        counts.push(await page.getByTestId('count').textContent());
+      }
+      // A press costs 10,000 steps for each call besides concat, which costs both its lengths.
+      expect(counts).toEqual(['10000', '20000', '30000', '30000', '30000']);
+      // Only a development page reports a refused turn.
+      const refusals = errors.filter(text => text.includes('IterationLimit'));
+      expect(refusals.length).toBe(flags.length ? 2 : 0);
+    });
+  }
+}, 60000);
+
+test('a derive refuses text that a call lengthens past the limit', async () => {
+  const component = `component App:
+  state text = "${'a'.repeat(4096)}"
+  derive wide = text.replaceAll("a", text)
+  action grow:
+    text = text + text
+  view:
+    column:
+      button "Grow" press=grow
+      text \`\${text.length} \${wide.length}\` testId="lengths"
+`;
+  for (const source of [component, routes + component]) {
+    await exerciseSource(source, [[], ['--dev']], async (page, {click}) => {
+      await page.goto('https://app.test/');
+      for (let i = 0; i < 2; i++) {
+        await click('Grow');
+        // The second press would make 256 MiB, past the limit of 64 MiB.
+        expect(await page.getByTestId('lengths').textContent()).toBe('8192 67108864');
+      }
+    });
+  }
+}, 60000);
+
+test('a page refuses an infinite sum and an infinite number inside a derived record', async () => {
+  const page = (declaration, value) => `type Share = { part: number, label: string }
+component App:
+  state total = 1
+  state parts = [1]
+${declaration}
+  action change:
+    total = 0
+    parts = [1${'0'.repeat(308)}, 1${'0'.repeat(308)}]
+  view:
+    column:
+      button "Change" press=change
+      text \`\${total} \${${value}}\` testId="value"
+`;
+  for (const component of [
+    page('  derive all = sum(parts)', 'all'),
+    page('  derive share = Share(part=1 / total, label="x")', 'share.part'),
+    page('  derive shares = [Share(part=1 / total, label="x")]', 'shares.map(s => s.part.toString()).join("")'),
+  ]) {
+    for (const source of [component, routes + component]) {
+      await exerciseSource(source, [[], ['--dev']], async (page, {click}) => {
+        await page.goto('https://app.test/');
+        await click('Change');
+        expect(await page.getByTestId('value').textContent()).toBe('1 1');
+      });
+    }
+  }
+}, 60000);
