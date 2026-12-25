@@ -20,7 +20,7 @@ Choose a section by ID prefix.
 - [Imports and blocks](#imports-and-blocks): `contract-*`
 - [First frame](#first-frame): `bake-*`
 - [App manifests](#app-manifests): `manifest-*`, `app-*`, `grant-*`, `intents-*`, `module-*`, `quick-actions-*`, `search-index-*`, `strings-*`
-- [Hosts and targets](#hosts-and-targets): `android-*`, `character-range-*`, `event-stream-*`, `focus-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `screenshot-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
+- [Hosts and targets](#hosts-and-targets): `android-*`, `character-range-*`, `event-stream-*`, `focus-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `screenshot-*`, `send-key-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
 - [Design files](#design-files): `forma-*`
 - [Data and sources](#data-and-sources): `data-*`, `source-*`, `call-*`
 - [Widgets, watch and terminal](#widgets-watch-and-terminal): `snapshot-*`, `watch-*`, `terminal-*`
@@ -4139,6 +4139,16 @@ component App:
 
 ```text
 3:20 [type-scroll-into-view] a keyed reveal needs a `list virtualized=true` with `id="feed"`. To reveal an element, use `scrollIntoView("feed")` without a key
+```
+
+### `type-send-key`
+
+```text
+Declare `…` as `parallel` or remove `key=` from this send.
+Supply `key=` on every send to `…`.
+Use `on failed(e)` or supply `key=` on every parallel send to `…`.
+Use a `…` key for `…` here as on its other sends. This key has type `…`.
+Use a string, number or bool as the key for `…`. This expression has type `…`.
 ```
 
 ### `type-send-midi`
@@ -10196,6 +10206,12 @@ Rebuild the plan for … to read exactPage().platform
 
 ```text
 `…` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`.
+```
+
+### `send-key-target`
+
+```text
+`…` cannot track parallel sends to `…` by `key=`. Use distinct mutations for fixed IDs or an app-owned write store for a dynamic list.
 ```
 
 ### `share-file-target`
