@@ -425,6 +425,8 @@ pub(crate) struct Table {
     accounts: HashMap<String, Reply>,
     signed_in: Option<Reply>,
     pub secrets: crate::test_driver::secrets::Secrets,
+    /// Each armed `fail secret` by name, and its line.
+    secret_faults: BTreeMap<String, Span>,
     pub secret_headers: BTreeMap<Ticket, String>,
     /// Requests this launch refused because the case's store lacks their secret.
     pub unsigned: BTreeSet<Ticket>,
@@ -718,6 +720,12 @@ impl Table {
                 let rule = armed(failure(), reply, Some(*times));
                 self.calls.insert(source.clone(), rule)
             }
+            Step::FailSecret { name, span } => {
+                if let Some(prior) = self.secret_faults.insert(name.clone(), *span) {
+                    self.errors.push(secret_unmet(name, prior));
+                }
+                return true;
+            }
             Step::PassFetch { prefix, .. } => {
                 for filter in self.fetch.filters(prefix).values_mut() {
                     retire(filter.rule.take());
@@ -857,9 +865,59 @@ impl Table {
             let why = format!("line {}: `defer {word}` held no reply. {fix}", span.line);
             (*span, why)
         });
-        let mut out: Vec<_> = rules.filter_map(Armed::unmet).chain(idle).collect();
+        let secrets = self
+            .secret_faults
+            .iter()
+            .map(|(name, span)| secret_unmet(name, *span));
+        let mut out: Vec<_> = rules
+            .filter_map(Armed::unmet)
+            .chain(idle)
+            .chain(secrets)
+            .collect();
         out.sort_by(|a, b| a.1.cmp(&b.1));
         out
+    }
+}
+
+fn secret_unmet(name: &str, span: Span) -> (Span, String) {
+    let why = format!(
+        "line {}: `fail secret {name:?} as unavailable` matched no operation",
+        span.line
+    );
+    (span, why)
+}
+
+/// The store the app's `exact:secrets` import reaches in a hostless test. A `fail secret`
+/// fails the next operation on its name and leaves the value as it is. The verifier's walk
+/// has no table: it asks for each call once, so its store is always empty and keeps no write.
+pub(crate) struct KeptSecrets(pub(crate) Option<Faults>);
+
+impl KeptSecrets {
+    fn table(&self, name: &str) -> Result<Option<std::sync::MutexGuard<'_, Table>>, String> {
+        let Some(faults) = &self.0 else {
+            return Ok(None);
+        };
+        let mut table = faults.lock();
+        if table.secret_faults.remove(name).is_some() {
+            return Err(format!("`fail secret {name:?}` failed this operation"));
+        }
+        Ok(Some(table))
+    }
+}
+
+impl exact_js_ibex::capsec_secrets::SecretStore for KeptSecrets {
+    fn read(&self, name: &str) -> Result<Option<String>, String> {
+        Ok(self.table(name)?.and_then(|t| t.secrets.read(name)))
+    }
+
+    fn write(
+        &self,
+        name: &str,
+        seen: Option<Option<&str>>,
+        value: Option<&str>,
+    ) -> Result<bool, String> {
+        let table = self.table(name)?;
+        Ok(table.is_none_or(|mut t| t.secrets.write(name, seen, value)))
     }
 }
 

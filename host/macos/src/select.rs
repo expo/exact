@@ -204,6 +204,7 @@ selection_flags! {
             && exact_core_plan::paste_html_required(plan)),
         field_length: true,
         popover_side: true from selection::mac_popover_side(plan),
+        text_popover: true from selection::text_popover(plan),
         background_layers: true from exact_core_link::plan_uses_background_layers(plan),
         mac_split_resize: false,
         mac_replacements: false,
@@ -366,8 +367,10 @@ selection_flags! {
         router: true => "macosHasRouter" from plan.router.is_some(),
         route_sheets: true derived(base.router && selection::route_sheets(plan)),
         route_inspectors: false [hint] from !plan.route_inspectors.is_empty(),
-        menus: true [hint] derived(base.shortcuts || selection::native_property(plan,
-            &[PropId::MenuPlacement, PropId::MenuRemove, PropId::MenuKeys])),
+        menus: true [hint] derived(base.shortcuts || selection::menu_commands(plan)
+            || ["dock", "status"].iter().any(|word| plan_uses_menu_placement(plan, word))
+            || selection::native_property(plan, &[PropId::MenuRemove, PropId::MenuKeys])),
+        selection_actions: true [hint] derived(base.field && selection::selection_actions(plan)),
         dock: true,
         status_items: true,
         tooltips: true [hint] from selection::native_property(plan, &[PropId::Title]),
