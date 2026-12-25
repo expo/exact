@@ -257,3 +257,73 @@ fn route_font_size_checks_closed_alternatives_for_named_text_styles() {
         assert!(!named, "{seed}");
     }
 }
+
+const PICKER: &str = include_str!("../../../apple/tool/tests/navigation/visit_picker.contract");
+
+#[test]
+fn picker_returns_to_the_presenting_visit() {
+    use exact_plan::{EventKind, Plan};
+    let plan = contract::compile(PICKER).unwrap();
+    let plain = contract::compile(
+        &PICKER
+            .replace(", result=choose", "")
+            .replace(", result=\"Travel\"", ""),
+    )
+    .unwrap();
+    for (p, expected) in [(&plan, true), (&plain, false)] {
+        assert_eq!(
+            exact_core_link::emit(p)
+                .unwrap()
+                .contains(exact_plan::code_links::ROUTE_RESULTS),
+            expected
+        );
+        assert_eq!(exact_core_link::archive_code(p).route_results, expected);
+    }
+    let plan = Plan::decode(&plan.encode()).unwrap();
+    let mut session = booted(&plan, "/", exact_core_plan::ROUTES).unwrap();
+    let press = |s: &mut Session, id: &str| {
+        s.dispatch(s.target(id).unwrap(), EventKind::Press, None)
+            .unwrap();
+    };
+    let draft = |s: &Session, id: &str| s.reader().get(s.target(id).unwrap()).unwrap().text.clone();
+    let title = session.target("title-0").unwrap();
+    session
+        .dispatch(title, EventKind::Input, Some(Value::str("Unsaved")))
+        .unwrap();
+    press(&mut session, "show-0");
+    assert_eq!(top(&session), "/pick");
+    // Both open pickers have the same URL, as do the two editors.
+    press(&mut session, "edit-1");
+    press(&mut session, "show-2");
+    press(&mut session, "select-3");
+    assert_eq!(draft(&session, "draft-2"), "Draft / Travel");
+    assert_eq!(draft(&session, "draft-0"), "Unsaved / Inbox");
+    press(&mut session, "leave-2");
+    press(&mut session, "select-1");
+    assert_eq!(top(&session), "/");
+    assert_eq!(draft(&session, "draft-0"), "Unsaved / Travel");
+
+    let mut direct = booted(&plan, "/pick", exact_core_plan::ROUTES).unwrap();
+    press(&mut direct, "select-1");
+    assert_eq!(top(&direct), "/");
+    assert_eq!(draft(&direct, "draft-0"), "Draft / Inbox");
+}
+
+#[test]
+fn picker_requires_a_typed_visit_receiver() {
+    let mut invalid = contract::compile(PICKER).unwrap();
+    let errors =
+        contract::check_plan_target(&invalid, "web", None, std::path::Path::new("app.contract"))
+            .unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|e| e.message.contains("result=") && e.message.contains("dialog")));
+    invalid.route_results[0].receiver = None;
+    assert!(exact_plan::Plan::decode(&invalid.encode()).is_err());
+    let wrong = PICKER.replace("result=\"Travel\"", "result=42");
+    let e = contract::compile(&wrong).unwrap_err();
+    assert!(
+        e.message.contains("result") && e.message.contains("string"),
+        "{e}"
+    );
+}

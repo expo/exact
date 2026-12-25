@@ -541,6 +541,7 @@ fn main() {
         timeouts,
         scalars,
         dates,
+        route_results,
         send_keys,
         ..
     } = product::selected(".");
@@ -601,6 +602,9 @@ fn main() {
     }
     if !functions {
         schema.tables.retain(|t| !t.function_extension);
+    }
+    if !route_results {
+        schema.tables.retain(|t| t.name != "route_results");
     }
     if !send_keys {
         schema.tables.retain(|t| !t.send_key_extension);

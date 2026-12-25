@@ -848,6 +848,21 @@ impl PlanBuilder {
         }
     }
 
+    /// One dispatch that either opens a picker or returns its selection.
+    #[cfg(exact_route_results)]
+    pub fn route_result(
+        &mut self,
+        action: ActionsId,
+        receiver: Option<ActionsId>,
+        args: ArgsRange,
+    ) {
+        self.plan.route_results.push(RouteResultsRow {
+            action,
+            receiver,
+            args,
+        });
+    }
+
     /// An action: parameters, the slots it writes, and its body.
     pub fn action(
         &mut self,

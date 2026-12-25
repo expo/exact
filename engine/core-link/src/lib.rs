@@ -114,6 +114,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         timeouts: plan.has_timeouts(),
         scalars: plan.counts_scalars(),
         dates: plan.has_date_styles(),
+        route_results: plan.has_route_results(),
         shared_derives: exact_core_eval::shares(plan),
     }
 }
@@ -301,6 +302,9 @@ fn link_product<const EMIT: bool>(
     }
     if module_development || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);
+    }
+    if module_development || has("table.route_results") {
+        out.push_str(exact_plan::code_links::ROUTE_RESULTS);
     }
     if module_development || has("table.date_styles") {
         out.push_str(exact_plan::code_links::DATE_STYLES);

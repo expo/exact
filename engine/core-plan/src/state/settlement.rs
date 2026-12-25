@@ -205,6 +205,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let paint_rows = self.styles.as_ref().and_then(|s| s.paint());
         let refused_style = crate::field::RefusedStyle::default();
         let mut refusal = None;
+        #[cfg(exact_route_results)]
+        let mut opening = None;
         let mut turn_did_reset = false;
         let mut pane_styles_before = None;
         let mut settled_view = state.settled_guard_resources.clone();
@@ -282,6 +284,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 head,
                 #[cfg(exact_localized)]
                     locale_override: choice,
+                #[cfg(exact_route_results)]
+                result,
                 did_reset: action_did_reset,
             } = writes(&self.plan, state).map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
             #[cfg(not(exact_core_no_std))]
@@ -353,6 +357,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         .ok_or_else(|| {
                             refuse(ActionError::RouterRefused, CoreFault::InvalidPlan)
                         })?;
+                    #[cfg(exact_route_results)]
+                    if let Some(intent) = result {
+                        opening = intent
+                            .stage::<DATA, SELECT>(
+                                &self.plan,
+                                state,
+                                context,
+                                value,
+                                &mut locals,
+                                &mut journal,
+                            )
+                            .map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
+                    }
                     did_reset = action_did_reset
                         && (link.operations.reset)(
                             routes,
@@ -1154,7 +1171,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         state.last_turn_reset = turn_did_reset;
         state.settled_guard_resources = settled_view;
         let commit = || {
+            #[cfg(exact_route_results)]
+            let remounted = prepared.region_reads.is_some();
             install::<DATA, SELECT>(state, &mut self.mounted, &mut self.journal, prepared);
+            #[cfg(exact_route_results)]
+            if remounted || self.plan.router.is_some_and(|id| written.contains(&id)) {
+                state.commit_results(&self.plan, opening);
+            }
             if const { DATA && SELECT & crate::MUTATION_OWNERS != 0 } {
                 if let Some(data) = &mut state.data {
                     for (index, address) in observing {
