@@ -6,6 +6,7 @@ plan_answers \
     --has-app-sources \
     --has-audio \
     --has-backdrop-blur \
+    "--has-background-playback=$app_dir/app.json" \
     --has-box-shadows \
     --has-bundle-version \
     --has-caret-color \
@@ -60,6 +61,7 @@ plan_answers \
     --has-vectors \
     --has-video \
     --has-video-controls \
+    --has-video-policy \
     --has-wakelock \
     --has-wall-clock \
     --material-sp \
@@ -70,6 +72,7 @@ read -r \
     has_ibc \
     has_audio \
     has_backdrop_blur \
+    has_background_playback \
     has_shadows \
     has_bundle_version \
     has_caret_color \
@@ -124,6 +127,7 @@ read -r \
     has_vectors \
     has_video \
     has_video_controls \
+    has_video_policy \
     has_wakelock \
     has_wall_clock \
     material_sp \
