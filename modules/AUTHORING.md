@@ -1837,6 +1837,18 @@ compile its provider. Exercise the widget in the built app to check mounting,
 event payloads, commands and cleanup. If a hostless walk reaches a call it cannot
 answer, `exact verify` reports `verify.incomplete`. Test that call on its target.
 
+On iOS and macOS, a mounted widget can start an animation in `update(_:)`, for
+example with `UIView.animate` or `NSAnimationContext.runAnimationGroup`. A
+`CALayer` that you add yourself animates a change on its own, as it does outside
+Exact. Set it inside a `CATransaction` with `setDisableActions(true)` to change
+it at once.
+
+The first update of a new view runs without animations. So does an update inside
+another animation: on iOS one that moves the page, such as the keyboard, a
+rotation, a window resize or a sheet, and on macOS an animation group with
+`allowsImplicitAnimation`. To animate then, start the animation in
+`DispatchQueue.main.async`.
+
 On iOS and macOS, if a Swift widget fails its first update, the app shows
 “Native view unavailable” in its place. In a development build, look for
 `initial update failed` in the log. The message includes the widget tag and
@@ -1853,6 +1865,13 @@ or [the GTK provider](../apps/shop/modules/item-entry/linux/lib.rs).
 Explicit width and height work across hosts. On Android, a widget can
 call `events.intrinsicSize(width, height)` with positive dimensions in dp
 when its preferred size changes. The host ignores stale mount updates.
+
+On Android, a widget is a view behind the page, seen through an opening cut
+in it. The opening also removes text, images and borders that come before the
+widget and lie inside its box, even where the widget is transparent. Only
+backgrounds and gradients of those earlier elements stay visible. Put the
+widget first, then the text to draw over it with `position="relative"`.
+
 Test navigation away and back, two widgets
 at once, focus, button overlays and denied permission on every target.
 

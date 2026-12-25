@@ -622,6 +622,9 @@ grow = [
   [12, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
   [5, "Keep Markdown source as the person typed it. - Strike over `~a~ b` gave `~~~a~ b~~`: three tildes at the start of a line open a code block, and the rest of the note went into it."],
   [7, "Web and contract gain a few lines so that an app with an unwritten state in a component used twice builds for the web, without a script."],
+  [104, "An editor in a keyed row or route visit can keep its own save result while the session finishes accepted writes and refreshes after the editor closes."],
+  [128, "Virtualized web lists expose each option or grid row by name and position even when scrolling reuses rows."],
+  [7, "Reveal a web page's part only in apps that name one. A routed web app with a scroll box carries a script that goes to the part a link names after the session has placed its boxes."],
 ]
 
 [[piece]]
@@ -1995,6 +1998,10 @@ grow = [
   [7, "On iOS, two fingers that tap two buttons with a gesture inside press both of them."],
   [7, "Keep Markdown source as the person typed it. - Strike over `~a~ b` gave `~~~a~ b~~`: three tildes at the start of a line open a code block, and the rest of the note went into it."],
   [24, "A local module's Metal shaders are compiled into the app's default library."],
+  [22, "An app's own native view can start an animation in its update on iOS and macOS, and still appears in its place the first time."],
+  [172, "iOS apps get titled sections, a title that follows the menu's label and the row order they ask for in the menus of page buttons, bar buttons and links."],
+  [8, "A dialog with its own background starts where the page does instead of under the status bar."],
+  [11, "A macOS module can export the original file of a picture on screen, in its own format and size."],
 ]
 
 [[piece]]
@@ -2094,6 +2101,7 @@ grow = [
   [19, "Exact open ios accepts styles that only iOS draws, such as scroll-snap-stop."],
   [4, "Give one quiet part of three engine and compiler files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [3, "Give one quiet part of six busy files near the 1,500-line limit a file of its own; the next changes would not fit"],
+  [3, "Let a test fail an app call with a specific error code. Use `fail call \"pay\" as error \"card_declined\" times 1` to exercise the same screen as a thrown Error."],
 ]
 
 [[piece]]
@@ -3069,6 +3077,9 @@ grow = [
   [93, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
   [3, "Android fields report a change next to every edit, an alert holds its button until the app has taken the text, and a field without a font size follows the text size of the phone."],
   [1, "Keep Markdown source as the person typed it. - Strike over `~a~ b` gave `~~~a~ b~~`: three tildes at the start of a line open a code block, and the rest of the note went into it."],
+  [186, "An editor in a keyed row or route visit can keep its own save result while the session finishes accepted writes and refreshes after the editor closes."],
+  [53, "iOS apps get titled sections, a title that follows the menu's label and the row order they ask for in the menus of page buttons, bar buttons and links."],
+  [5, "An app with a document head builds for Android as it does for the other hosts."],
 ]
 
 [[piece]]
@@ -3646,6 +3657,7 @@ grow = [
   [6, "Let a Cargo configuration file set a game's debug information. `./game` refuses Cargo settings that change what it builds."],
   [26, "The game preview keeps a playable save across page reloads and starts incompatible builds with their own seed and arguments, including 64-bit integers."],
   [41, "In a browser without CSS anchors, a web game preview follows the box and appearance of the input canvas in each frame, and closing it in any browser restores the canvas background and tab order without dropping keyboard focus."],
+  [1, "Fade streamed music every frame and pause it with the player. A fade read its gain once per tick, so music stepped instead of ramping."],
 ]
 
 [[piece]]
@@ -4330,7 +4342,7 @@ grow = [
   [9, "Draw translucent selection and module marks behind shaped text on macOS. The selection of a shaped label covered a coloured surface with an opaque colour."],
   [9, "Android apps can use libraries that declare services, a component factory, a permission of their own or parcelable AIDL files, and each part that the app approves is checked in the signed package."],
   [7, "A local module's Metal shaders are compiled into the app's default library."],
-  [35, "The speech starter waits for the recognizer's last words when a person presses Stop."],
+  [7, "A macOS module can export the original file of a picture on screen, in its own format and size."],
 ]
 
 [[piece]]
@@ -4495,6 +4507,8 @@ grow = [
   [62, "A switch and a checkbox show their state on Android, turn on a tap on them, beside them or on their label, and say the state to a screen reader."],
   [20, "Let an app use an Android iframe as a browser tab: navigate, traverse history and stop loading by command, and receive the page's address, title, history state, pressed links and load errors."],
   [30, "Android fields report a change next to every edit, an alert holds its button until the app has taken the text, and a field without a font size follows the text size of the phone."],
+  [7, "An action in a dialog can scroll the page beneath it to an element."],
+  [3, "An app with a document head builds for Android as it does for the other hosts."],
 ]
 
 [[piece]]
@@ -5978,6 +5992,9 @@ grow = [
   [65, "A Mac app can take the options of a pop-up from a list, a condition or a match. An open menu keeps its rows until it closes, and the choice is sent by its value only while that value is still available."],
   [19, "A nested list or scroll view on macOS can keep a wheel gesture at its end."],
   [29, "People can reach a link inside a paragraph with Tab, see the ring around its words and open it with Return."],
+  [4, "An app's own native view can start an animation in its update on iOS and macOS, and still appears in its place the first time."],
+  [171, "An external link on macOS opens on a middle click, can be dragged, and offers to copy its address."],
+  [61, "A macOS module can export the original file of a picture on screen, in its own format and size."],
 ]
 
 [[piece]]
