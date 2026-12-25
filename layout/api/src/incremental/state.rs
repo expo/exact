@@ -204,6 +204,7 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         patched_saved,
         legacy_saved,
         removed_on_commit,
+        calculations: _,
         initial_slots: _,
         recycled,
         retired,

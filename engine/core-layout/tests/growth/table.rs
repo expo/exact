@@ -150,6 +150,7 @@ core driver: rollback_step with a large budget | * | engine/core-layout/src/lib.
 paint_order | * | layout/api/src/paint.rs:54
 sticky_constraints | * | layout/api/src/sticky.rs:104
 state_text | * | layout/api/src/incremental/state.rs:22
+intern_calc | calc | layout/api/src/incremental.rs:357
 write | queued | layout/api/src/job.rs:1040
 write | column-c | layout/api/src/fragment.rs:997
 start | column-c | layout/api/src/fragment.rs:997

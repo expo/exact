@@ -264,11 +264,12 @@ pub struct CalcTable {
     /// Set only when a comparison is inserted, so a table without one links
     /// no comparison evaluator.
     pub(crate) compare: Option<Compare>,
-    pub(crate) owners: Option<Box<crate::incremental::Owners>>,
+    pub(crate) owners: Option<Box<dyn crate::incremental::Sharing>>,
 }
 impl CalcTable {
-    pub fn is_empty(&self) -> bool {
-        self.expressions.is_empty()
+    /// Whether the end of a turn can release a calculation this style names.
+    pub fn can_release(&self, style: &BoxStyle) -> bool {
+        self.owners.as_ref().is_some_and(|o| o.is_named_by(style))
     }
     /// Store a linear expression. One whose fraction is not finite is stored
     /// as not a number, refused as any is: an infinite fraction marks a
@@ -768,12 +769,6 @@ impl BoxStyle {
     pub(crate) fn visit_all_lengths(&self, read: &mut dyn FnMut(LengthValue)) {
         self.visit_lengths(|_, l| read(l));
         read(self.column_style().gap);
-    }
-
-    pub fn has_calculation(&self) -> bool {
-        let mut found = false;
-        self.visit_all_lengths(&mut |l| found |= matches!(l, LengthValue::Calc(_)));
-        found
     }
 }
 #[inline]

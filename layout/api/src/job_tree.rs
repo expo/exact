@@ -20,7 +20,10 @@ impl TreeMutations for SimpleTree {
     fn begin_turn(&mut self) -> Epoch {
         // An edit made outside a turn can copy or drop any length, so the calculations
         // stored so far stay as long as the tree.
-        self.calc.owners = None;
+        let stored = self.calc.expressions.len();
+        if let Some(owners) = &mut self.calc.owners {
+            owners.restart(stored);
+        }
         self.begin_turn()
     }
     fn turn(&self) -> Epoch {

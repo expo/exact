@@ -4,7 +4,9 @@ use super::*;
 
 fn job() -> LayoutSession {
     let solvers = SolverRegistry::new(|_, _| unreachable!("no layout"));
-    LayoutReleases::default().into_job(1, 1, SimpleTree::default(), solvers)
+    let mut job = LayoutReleases::default().into_job(1, 1, SimpleTree::default(), solvers);
+    job.share_calculations();
+    job
 }
 
 /// `max(0px, 50% + px)`.
@@ -27,6 +29,12 @@ fn used(job: &LayoutSession, id: CalcId) -> f64 {
     let basis = Some(LayoutUnit::from_raw(100 * 64));
     let length = resolve_length(LengthValue::Calc(id), basis, job.tree().calc_table());
     length.unwrap().unwrap().to_f64()
+}
+
+/// The entries of the table, and those it has room for.
+fn stored(job: &LayoutSession) -> (usize, usize) {
+    let entries = &job.tree().calc.expressions;
+    (entries.len(), entries.capacity())
 }
 
 fn padded(id: CalcId) -> BoxStyle {
@@ -134,8 +142,41 @@ fn every_length_of_a_box_holds_its_calculation() {
     job.txn_remove_begin(key);
     while !job.txn_remove_step() {}
     commit(&mut job);
-    let owners = job.tree().calc.owners.as_ref().unwrap();
-    assert!(owners.records.is_empty() && owners.ids.is_empty());
+    assert_eq!(stored(&job), (0, 0));
+}
+
+/// A job that has shared none stores calculations for good. Once no box uses a shared one,
+/// the commit leaves those alone and frees the room the others took.
+#[test]
+fn a_commit_that_releases_the_last_calculation_frees_their_room() {
+    let mut job = job();
+    job.tree.calc.owners = None;
+    let fixed = job.intern_calc(CalcExpression::pixels(3.));
+    assert_eq!(job.intern_calc(CalcExpression::pixels(3.)), fixed);
+    let before = job.state_text();
+    job.begin_txn();
+    job.intern_calc(CalcExpression::pixels(5.));
+    while job.rollback_txn(&mut Budget::new(1)).is_none() {}
+    assert_eq!(job.state_text(), before);
+
+    job.share_calculations();
+    job.begin_txn();
+    let keys: Vec<_> = (0..500)
+        .map(|px| {
+            let id = job.intern_calc_value(at_least_zero(f64::from(px)));
+            job.txn_insert(None, padded(id))
+        })
+        .collect();
+    commit(&mut job);
+    assert!(stored(&job).0 > 500);
+    job.begin_txn();
+    for key in keys {
+        job.txn_set_style(key, BoxStyle::default());
+    }
+    commit(&mut job);
+    assert_eq!(stored(&job), (1, 1));
+    assert!(!job.state_text().contains("calculation users"));
+    assert_eq!(used(&job, fixed), 3.);
 }
 
 #[test]
@@ -164,7 +205,7 @@ fn an_adjusted_comparison_holds_the_one_it_adjusts() {
     job.begin_txn();
     job.txn_set_style(key, BoxStyle::default());
     commit(&mut job);
-    assert!(job.tree().calc.owners.as_ref().unwrap().records.is_empty());
+    assert_eq!(stored(&job), (0, 0));
 }
 
 /// An edit made outside a turn can copy a length, which nothing then counts.

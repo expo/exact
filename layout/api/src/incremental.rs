@@ -7,7 +7,7 @@ use crate::*;
 use alloc::collections::BinaryHeap;
 
 mod calculations;
-pub(crate) use calculations::{Owners, Use};
+pub(crate) use calculations::{bits, Lengths, Sharing, Use};
 mod children;
 mod deferred;
 pub(crate) use children::Bookmarks;
@@ -242,6 +242,8 @@ pub(crate) struct TxnState {
     pub(crate) patched_saved: NodeMarks,
     pub(crate) legacy_saved: bool,
     pub(crate) removed_on_commit: Vec<NodeKey>,
+    /// The calculation table's length when the turn began: what a rollback cuts it to.
+    pub(crate) calculations: usize,
     /// An insertion undoes the new box's fields and observations. A reused
     /// slot lies below the original length, so remember its new generation.
     initial_slots: usize,
@@ -626,6 +628,7 @@ impl LayoutJob {
         self.state.txn.active = true;
         self.state.txn.turn_begun = false;
         self.state.txn.flushed_since_turn = false;
+        self.state.txn.calculations = self.tree.calc.expressions.len();
         self.state.txn.initial_slots = self.tree.slot_count();
     }
 
@@ -707,7 +710,7 @@ impl LayoutJob {
     ) -> NodeKey {
         in_turn!(self, "txn_insert");
         self.begin_edit();
-        self.use_calculations(Use::Attached, |_, read| style.visit_all_lengths(read));
+        self.use_calculations(|_, count| count(Use::Attached, Lengths::Box(&style)));
         let grew_slots = self.tree.will_grow_slots();
         let (undo_parent, undo_parent_epoch) = match parent {
             Some(p) => {
@@ -793,9 +796,9 @@ impl LayoutJob {
         self.state
             .bookmarks
             .restyle(&self.state.arena, &self.tree, key, &style);
-        self.use_calculations(Use::Attached, |_, read| style.visit_all_lengths(read));
-        self.use_calculations(Use::Detached, |tree, read| {
-            tree.style(key).visit_all_lengths(read)
+        self.use_calculations(|tree, count| {
+            count(Use::Attached, Lengths::Box(&style));
+            count(Use::Detached, Lengths::Box(tree.style(key)));
         });
         // An item with new lines or spans can move the others and change the implicit tracks, and
         // one with a new alignment can take or leave the grid's baseline. Its grid counts as
@@ -888,9 +891,9 @@ impl LayoutJob {
         }
         in_turn!(self, "txn_set_text_style");
         self.begin_edit();
-        self.use_calculations(Use::Attached, |_, read| style.visit_lengths(read));
-        self.use_calculations(Use::Detached, |tree, read| {
-            tree.text_style(key).visit_lengths(read)
+        self.use_calculations(|tree, count| {
+            count(Use::Attached, Lengths::Text(&style));
+            count(Use::Detached, Lengths::Text(tree.text_style(key)));
         });
         self.state.bookmarks.remove(&self.state.arena, &key);
         self.state.leaf_memos.remove(&key);
@@ -1020,9 +1023,9 @@ impl LayoutJob {
     pub fn txn_remove_begin(&mut self, key: NodeKey) {
         in_turn!(self, "txn_remove_begin");
         self.begin_edit();
-        self.use_calculations(Use::Detached, |tree, read| {
-            tree.style(key).visit_all_lengths(read);
-            tree.text_style(key).visit_lengths(read);
+        self.use_calculations(|tree, count| {
+            count(Use::Detached, Lengths::Box(tree.style(key)));
+            count(Use::Detached, Lengths::Text(tree.text_style(key)));
         });
         let parent = self.tree.parent(key);
         let mut crossed = Vec::new();

@@ -296,8 +296,8 @@ reason = "An amount in layout units is added to an authored pixel length in layo
 class = "style"
 reason = "A stored calculation is found by the bits of its terms. Nothing is computed."
 "bits" = "call 2, field 2"
-"end_use" = "call 1"
-"interned" = "call 1"
+"end" = "call 1"
+"intern" = "call 1"
 
 ["layout/block/src/button_scope.rs"]
 class = "style"
