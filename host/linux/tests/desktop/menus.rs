@@ -370,3 +370,26 @@ fn seeded_context_menus_are_admitted_where_a_window_draws_them() {
     let app = describe(&dir, &plan, false).unwrap();
     decode(&encode(&app, &plan).unwrap()).unwrap();
 }
+
+#[test]
+fn seeded_only_an_app_with_a_status_item_can_hide_its_window() {
+    let (dir, _) = super::app("hello");
+    let source = |item: &str| {
+        format!(
+            "component App:\n  action away:\n    hideWindow()\n  view:\n    column:\n      button{item} \"Away\" press=away\n"
+        )
+    };
+    let read = |item: &str| {
+        let plan = contract::compile(&source(item)).unwrap();
+        describe(&dir, &plan, false).map(|app| (app, plan))
+    };
+    let refusal = read("").err().unwrap();
+    assert!(
+        refusal.contains("put -exact-menu=\"status\" on a button"),
+        "{refusal}"
+    );
+    assert!(read(" -exact-menu=\"file\"").is_err());
+    let (app, plan) = read(" -exact-menu=\"status\"").unwrap();
+    assert_eq!(app.provider(&plan).runner(), "exact-linux-commands");
+    decode(&encode(&app, &plan).unwrap()).unwrap();
+}

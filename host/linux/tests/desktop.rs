@@ -1310,9 +1310,8 @@ fn seeded_desktop_commands_keep_their_window_owner() {
     let (decoded, restored) = decode(&package).unwrap();
     assert_eq!(decoded.provider(&restored), runner);
     let plan = command(r#"-exact-menu="status""#);
-    assert!(describe(root.path(), &plan, false)
-        .unwrap_err()
-        .contains("status"));
+    let item = describe(root.path(), &plan, false).unwrap();
+    assert_eq!(item.provider(&plan), runner);
     let plan = command(r#"aria-keyshortcuts="Meta+I""#);
     let shortcut = describe(root.path(), &plan, false).unwrap();
     assert_eq!(shortcut.provider(&plan), runner);
