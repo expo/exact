@@ -357,6 +357,9 @@ impl SourceMap {
         {
             errors.push(crate::module_targets::list_selection_refusal(target, span));
         }
+        if let Some(span) = sites.dialog_bind.filter(|_| target != "web") {
+            errors.push(crate::module_targets::dialog_bind_refusal(target, span));
+        }
         if let Some(error) = sites
             .default_focus
             .and_then(|span| crate::module_targets::default_focus_refusal(target, span))
