@@ -451,7 +451,7 @@ pub fn schema() -> ModuleSchema {
                 }],
                 contributions: vec![],
                 required_config_keys: vec![],
-                doc: "Withdraw a local reminder posted by this Linux session.".into(),
+                doc: "Withdraw a local reminder that the app posted.".into(),
             },
             SliceDecl {
                 name: "push".into(),
@@ -504,14 +504,14 @@ pub fn schema() -> ModuleSchema {
                 limited(
                     Target::Android,
                     "NotificationManagerFcm",
-                    vec!["local".into()],
-                    "Remote push delivery has no Android adapter. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal().",
+                    vec!["local".into(), "dismiss".into()],
+                    "Remote push delivery has no Android adapter. Remove subscribePush(), unsubscribePush() and pushEvents().",
                 ),
                 limited(
                     Target::Web,
                     "createNotificationsSession",
                     vec!["local".into(), "push".into(), "events".into()],
-                    "Remove cancelLocal(). It requires Linux.",
+                    "Remove cancelLocal(). It requires Android or Linux.",
                 ),
                 limited(
                     Target::Macos,
@@ -573,6 +573,18 @@ pub fn schema() -> ModuleSchema {
                         doc: "Android channel that app.json declares. Other hosts ignore it.".into(),
                     },
                     FieldDecl {
+                        name: "group".into(),
+                        ty: TypeRef::String { max_bytes: Some(128) },
+                        optional: true,
+                        doc: "Key of the bundle that Android shows this reminder in. Other hosts ignore it.".into(),
+                    },
+                    FieldDecl {
+                        name: "groupSummary".into(),
+                        ty: TypeRef::Bool,
+                        optional: true,
+                        doc: "Show this reminder for its whole group on Android.".into(),
+                    },
+                    FieldDecl {
                         name: "requestPermission".into(),
                         ty: TypeRef::Bool,
                         optional: true,
@@ -625,7 +637,7 @@ pub fn schema() -> ModuleSchema {
                 read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
-                doc: "Withdraw this session's local reminder. An unknown id has no effect.".into(),
+                doc: "Withdraw a local reminder. An unknown id has no effect.".into(),
             },
             OperationDecl {
                 name: "subscribePush".into(),

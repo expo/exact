@@ -78,11 +78,13 @@ pub(crate) struct ChildFragments {
     pub(crate) root: Option<FragmentId>,
 }
 
-pub(crate) fn retire_fragments(arena: &FragmentArena, ids: Vec<FragmentId>) {
-    if !ids.is_empty() {
-        let held = arena.clone();
-        arena.retire_values(ids.into_iter().map(move |id| held.release(id)));
-    }
+/// Leaves the references to `ids` to the arena, which releases one a step.
+pub(crate) fn retire_fragments(
+    arena: &FragmentArena,
+    ids: impl Iterator<Item = FragmentId> + 'static,
+) {
+    let held = arena.clone();
+    arena.retire_values(ids.map(move |id| held.release(id)));
 }
 
 impl Drop for ChildFragments {
@@ -90,7 +92,7 @@ impl Drop for ChildFragments {
         if let Some(arena) = &self.arena {
             // A frame that ends before its release phase: the arena takes its
             // references, one a step.
-            retire_fragments(arena, core::mem::take(&mut self.retained));
+            retire_fragments(arena, core::mem::take(&mut self.retained).into_iter());
             if let Some(id) = self.root.take() {
                 arena.release(id);
             }
