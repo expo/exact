@@ -1077,11 +1077,23 @@ fn seeded_service_descriptors_require_selected_classes_and_valid_names() {
     }
 }
 
+/// The refusals for one archive when `r8` is the only place where the stager can find an R8.
+fn refusals(library: &std::path::Path, r8: &std::path::Path) -> Vec<String> {
+    let output = std::process::Command::new("python3")
+        .args(["-I", "-c", super::STAGE, "", super::KOTLIN, ""])
+        .arg(library)
+        .env("R8_JAR", r8)
+        .env("ANDROID_HOME", library.parent().unwrap())
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    serde_json::from_value(report["refusals"].clone()).unwrap()
+}
+
 #[test]
 fn seeded_rule_folders_name_a_strict_version_and_need_no_installed_r8() {
-    use std::fs;
-    let (tmp, plan) = resource_app();
-    let root = tmp.path().join("app");
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("lib.jar");
     let library = |folder: &str| {
         let targeted = format!("META-INF/com.android.tools/{folder}/a.pro");
         let entries: [(&str, &[u8], u16); 3] = [
@@ -1090,8 +1102,8 @@ fn seeded_rule_folders_name_a_strict_version_and_need_no_installed_r8() {
             (&targeted, b"-printusage targeted", 0),
         ];
         let jar = crate::hybrid_fixture::zip(&entries, false, None);
-        fs::write(root.join("modules/one/android/lib.jar"), jar).unwrap();
-        crate::check_manifests(&plan, &root, 29).unwrap_err()
+        std::fs::write(&path, jar).unwrap();
+        refusals(&path, &tmp.path().join("absent.jar")).join("\n")
     };
     for folder in ["r8-beta", "r8-from-8..0", "r8-from-.", "r8-upto-"] {
         let error = library(folder);
@@ -1128,13 +1140,7 @@ fn seeded_versioned_rules_refuse_an_r8_that_does_not_tell_its_version() {
     let jar = crate::hybrid_fixture::zip(&entries, false, None);
     std::fs::write(&path, jar).unwrap();
     // The library holds no R8, so this command prints no version.
-    let output = std::process::Command::new("python3")
-        .args(["-I", "-c", super::STAGE, "", super::KOTLIN, ""])
-        .arg(&path)
-        .env("R8_JAR", &path)
-        .output()
-        .unwrap();
-    let text = String::from_utf8(output.stdout).unwrap();
+    let text = refusals(&path, &path).join("\n");
     assert!(text.contains("cannot read the version of R8"), "{text}");
 }
 
