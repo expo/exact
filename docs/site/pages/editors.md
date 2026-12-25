@@ -10,7 +10,7 @@ Hover over a tag, attribute or style property to see its type or accepted values
 
 Inside a standard function, your own `fn` or a component call, ask for signature help. The editor highlights the current argument even before you type the closing parenthesis. Try `formatNumber(42, ` or a named prop such as `Row(title=`.
 
-Try **Go to Definition** on a state read, then **Find References**. Definitions also work across files for components, props, styles and record types. Hover over a quoted design token in a style property, such as `color="tone.brand"`, to see its kind and value. Go to its definition to open the app's saved Forma file.
+Try **Go to Definition** on a state read, then **Find References**. Definitions also work across files for components, props, styles and record types. Hover and Go to Definition also work for quoted design tokens in the app's saved Forma file. In `color="tone.brand"`, hover over `tone.brand` to see its kind and value, or go to its declaration.
 
 You can also list document symbols, rename a symbol, format the file or apply a quick fix from `exact fix`. While a file has a syntax error, navigation can use its last parseable text. Repair the error before renaming. In a file that the app does not use, you can rename only the names it declares.
 

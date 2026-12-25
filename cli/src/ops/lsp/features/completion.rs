@@ -46,7 +46,7 @@ fn container<'a>(parents: impl Iterator<Item = &'a str>) -> &'a str {
 }
 
 /// Whether `text` leaves an argument list open.
-fn open(text: &str) -> bool {
+pub(super) fn open(text: &str) -> bool {
     let depth = |n, t: contract_syntax::lex_raw::RawToken| match t.text(text) {
         "(" => n + 1,
         ")" => n - 1,
@@ -154,8 +154,6 @@ impl Server {
                     | ["expect", "tree", "has" | "missing"]
             );
             if state || target {
-                self.compiler
-                    .set_contract_overlays(self.docs.iter().map(|(p, d)| (p, d.parsed.clone())));
                 let graph = self
                     .compiler
                     .symbols_json(&root, None)
@@ -296,12 +294,6 @@ impl Server {
         Some(Value::Array(items))
     }
 
-    fn overlay(&mut self, file: &Path, draft: Arc<str>) {
-        self.compiler
-            .set_contract_overlays(self.docs.iter().map(|(p, d)| (p, d.text.clone())));
-        self.compiler.set_contract_overlay(file, draft);
-    }
-
     fn components_at(
         &mut self,
         file: &Path,
@@ -320,7 +312,7 @@ impl Server {
             .filter(|n| Some(n.as_str()) != owner)
             .collect();
         if !parsed.uses.is_empty() {
-            self.overlay(file, draft.into());
+            self.compiler.set_contract_overlay(file, draft);
             let graph = self
                 .compiler
                 .symbols_json(file, None)
@@ -351,12 +343,12 @@ impl Server {
         path: Option<&str>,
     ) -> Option<Vec<String>> {
         let draft: Arc<str> = draft.into();
-        self.overlay(file, draft.clone());
+        self.compiler.set_contract_overlay(file, draft.clone());
         let hole = loop {
             let entry = if root == file {
                 draft.clone()
             } else {
-                self.text(root)?
+                self.indexed_text(root)?.as_ref().into()
             };
             let report = self.compiler.check_path_source(root, &entry);
             let hole = report.diagnostics.into_iter().find_map(|d| {

@@ -24,48 +24,46 @@ fn labels(params: &[Param]) -> Vec<String> {
         .collect()
 }
 
-impl Server {
-    // The checker can omit types on an unfinished program or an action prop.
-    // Read the parameter declarations at the compiler's resolved destination.
-    fn parameters(&self, def: &Symbol, draft: Option<Arc<str>>) -> Option<Vec<Param>> {
-        let source = draft
-            .or_else(|| self.docs.get(&def.file).map(|d| d.parsed.clone()))
-            .or_else(|| self.text(&def.file))?;
-        let parsed = completion::parse(&source)?;
-        if def.kind == "fn" {
-            return Some(parsed.fns.into_iter().find(|f| f.name == def.name)?.params);
-        }
-        let name = def.component.as_ref().unwrap_or(&def.name);
-        let component = parsed.components.into_iter().find(|c| c.name == *name)?;
-        Some(
-            component
-                .props
-                .into_iter()
-                .filter(Param::is_authored)
-                .collect(),
-        )
+impl Symbol {
+    fn at(&self, span: Span) -> bool {
+        (self.line, self.col) == (span.line, span.col)
     }
 
+    fn parameters(&self, source: &str) -> Option<Vec<Param>> {
+        let parsed = completion::parse(source)?;
+        let here = |span| self.at(parsed.names.name(span));
+        if self.kind == "fn" {
+            return Some(parsed.fns.into_iter().find(|f| here(f.span))?.params);
+        }
+        let props = parsed.components.into_iter().find(|c| here(c.span))?.props;
+        Some(props.into_iter().filter(Param::is_authored).collect())
+    }
+}
+
+impl Server {
     pub(super) fn describe(&self, def: &Symbol) -> Option<Value> {
+        let source = self.indexed_text(&def.file)?;
+        let (a, b) = def.offsets(&source)?;
+        let name = &source[a..b];
         let kind = match def.kind.as_str() {
             "component" => {
-                let params = self.parameters(def, None)?;
+                let params = def.parameters(&source)?;
                 return Some(hover(format!(
-                    "component {}({})",
-                    def.name,
+                    "component {name}({})",
                     labels(&params).join(", ")
                 )));
             }
             "shape" => "type",
             kind => kind,
         };
-        let mut line = format!("{kind} {}", def.name);
+        let mut line = format!("{kind} {name}");
         let mut ty = def.ty.clone();
         if kind == "prop" && ty.is_none() {
-            ty = self
-                .parameters(def, None)?
+            ty = completion::parse(&source)?
+                .components
                 .into_iter()
-                .find(|p| p.name == def.name)?
+                .flat_map(|c| c.props)
+                .find(|p| def.at(p.span))?
                 .ty
                 .map(|t| t.to_string());
         }
@@ -78,25 +76,32 @@ impl Server {
 }
 
 impl Symbols {
-    fn callable(&self, file: &Path, source: &str, name: &str) -> Option<&Symbol> {
-        let local = self.definitions.iter().find(|d| {
-            d.file == file && d.name == name && matches!(d.kind.as_str(), "component" | "fn")
-        });
-        local.or_else(|| {
-            let parsed = completion::parse(source)?;
-            let import = parsed
-                .uses
-                .iter()
-                .flat_map(|u| &u.names)
-                .find(|n| contract_syntax::UseName::local(n) == name)?;
-            let edge = self.references.iter().find(|r| {
-                r.file == file && (r.line, r.col) == (import.span.line, import.span.col)
-            })?;
-            self.definitions
-                .get(edge.to?)
-                .filter(|d| matches!(d.kind.as_str(), "component" | "fn"))
+    fn target(&self, file: &Path, span: Span) -> Option<&Symbol> {
+        let here = |s: &&Symbol| s.file == file && s.at(span);
+        self.definitions.iter().find(here).or_else(|| {
+            let edge = self.references.iter().find(here)?;
+            self.definitions.get(edge.to?)
         })
     }
+}
+
+// Use the spelling in this file. The loader can rename declarations when
+// two files export the same name.
+fn callable(parsed: &contract_syntax::File, name: &str, component: bool) -> Option<Span> {
+    if component {
+        if let Some(c) = parsed.components.iter().find(|c| c.name == name) {
+            return Some(parsed.names.name(c.span));
+        }
+    }
+    if let Some(f) = parsed.fns.iter().find(|f| f.name == name) {
+        return Some(parsed.names.name(f.span));
+    }
+    parsed
+        .uses
+        .iter()
+        .flat_map(|u| &u.names)
+        .find(|n| contract_syntax::UseName::local(n) == name)
+        .map(|n| n.span)
 }
 
 // Count only separators belonging to the innermost open call. The compiler
@@ -141,13 +146,14 @@ fn open_call(prefix: &str, tokens: Vec<lex_raw::RawToken>) -> Option<Call<'_>> {
             }
             "," | "=" => {
                 if let Some(Some(call)) = stack.last_mut() {
+                    let key = previous.map(|t| t.text(prefix));
                     if token.text(prefix) == "," {
                         call.active += 1;
-                        if let Some(key) = call.named.take() {
+                        if let Some(key) = call.named.take().or(key) {
                             call.supplied.push(key);
                         }
                     } else {
-                        call.named = previous.map(|t| t.text(prefix));
+                        call.named = key;
                     }
                 }
             }
@@ -159,56 +165,74 @@ fn open_call(prefix: &str, tokens: Vec<lex_raw::RawToken>) -> Option<Call<'_>> {
 }
 
 impl Server {
-    pub(super) fn signature(&mut self, file: &Path, pos: &Value) -> Option<Value> {
+    fn declared(&mut self, file: &Path, call: &Call) -> Option<(bool, Vec<Param>)> {
         let doc = self.docs.get(file)?;
-        let (_, start, col) = self.cursor(&doc.text, pos)?;
-        let Call {
-            name,
-            start,
-            mut active,
-            named,
-            supplied,
-        } = call(&doc.text[..start + col])?;
-        let (label, params) = if let Some(f) = exact_plan::Stdlib::from_name(name) {
-            let parts = contract::functions::signature_parts(f);
+        if doc.text[..call.start].trim_end().ends_with('.') {
+            return None;
+        }
+        let parsed = match contract_syntax::parse_source_partial_raw(&doc.parsed, 0) {
+            Ok(parsed) => parsed,
+            Err(_) => {
+                // A buffer first opened mid-call may have no parseable revision.
+                let rest = doc.text[call.start..]
+                    .split_once('\n')
+                    .map_or("", |(_, tail)| tail);
+                let source = format!("{}?\n{rest}", &doc.text[..call.start]);
+                let parsed = completion::parse(&source)?;
+                self.compiler.set_contract_overlay(file, source);
+                parsed
+            }
+        };
+        let line = doc.text[..call.start].rsplit('\n').next()?;
+        let site = callable(&parsed, call.name, line.trim().is_empty());
+        let member = parsed.members.as_ref().map(|m| parsed.names.name(m.span));
+        let span = site.or(member)?;
+        let app = self.root(file);
+        let (_, symbols) = self.symbols(file, &app, false, false)?;
+        let mut def = symbols.target(file, span)?;
+        if site.is_none() {
+            let listing = completion::parse(&self.indexed_text(&def.file)?)?;
+            def = symbols.target(&def.file, callable(&listing, call.name, true)?)?;
+        }
+        if !matches!(def.kind.as_str(), "component" | "fn") {
+            return None;
+        }
+        Some((
+            def.kind == "component",
+            def.parameters(&self.indexed_text(&def.file)?)?,
+        ))
+    }
+
+    pub(super) fn signature(&mut self, file: &Path, pos: &Value) -> Option<Value> {
+        let text = self.docs.get(file)?.text.clone();
+        let (_, start, col) = self.cursor(&text, pos)?;
+        let call = call(&text[..start + col])?;
+        let name = call.name;
+        let mut active = Some(call.active);
+        let (label, params) = if let Some((component, params)) = self.declared(file, &call) {
+            if component {
+                active = params.iter().position(|p| {
+                    let key = p.name.as_str();
+                    call.named
+                        .map_or_else(|| !call.supplied.contains(&key), |n| key == n)
+                });
+            }
+            let params = labels(&params);
+            (format!("{name}({})", params.join(", ")), params)
+        } else {
+            let parts = contract::functions::signature_parts(exact_plan::Stdlib::from_name(name)?);
             if !parts.0.contains('(') {
                 return None;
             }
             parts
-        } else {
-            // A buffer may first open with an unfinished call. A hole in its
-            // place lets the compiler resolve the surrounding declarations.
-            let mut source = doc.parsed.clone();
-            if Arc::ptr_eq(&doc.text, &source)
-                && contract_syntax::parse_source_partial_raw(&source, 0).is_err()
-            {
-                let rest = doc.text[start..]
-                    .split_once('\n')
-                    .map_or("", |(_, tail)| tail);
-                source = format!("{}?\n{rest}", &doc.text[..start]).into();
-            }
-            self.compiler.set_contract_overlay(file, source.clone());
-            let graph = self
-                .compiler
-                .symbols_json(file, None)
-                .unwrap_or_else(|e| e.json);
-            let symbols: Symbols = serde_json::from_str(&graph).ok()?;
-            let def = symbols.callable(file, &source, name)?;
-            let params = self.parameters(def, (def.file == file).then_some(source))?;
-            if named.is_some() || !supplied.is_empty() {
-                active = params.iter().position(|p| {
-                    let key = p.name.as_str();
-                    named.map_or_else(|| !supplied.contains(&key), |n| key == n)
-                })?;
-            }
-            let params = labels(&params);
-            (format!("{name}({})", params.join(", ")), params)
         };
         let parameters: Vec<_> = params.iter().map(|p| json!({"label":p})).collect();
-        Some(
-            json!({"signatures":[{"label":label,"parameters":parameters}],
-                    "activeSignature":0,"activeParameter":active.min(params.len().saturating_sub(1))}),
-        )
+        let mut help =
+            json!({"signatures":[{"label":label,"parameters":parameters}],"activeSignature":0});
+        if let Some(i) = active.filter(|i| *i < params.len()) {
+            help["activeParameter"] = json!(i);
+        }
+        Some(help)
     }
 
     pub(super) fn vocabulary(&mut self, file: &Path, pos: &Value, show: bool) -> Option<Value> {
@@ -225,6 +249,17 @@ impl Server {
         let word = token.text(row);
         let left = row[..token.start as usize].trim_end();
         let right = row[token.end as usize..].trim_start();
+        if context == "view" && (token.kind == RawKind::Str || right.starts_with('=')) {
+            let parent = completion::parents(&text[..offset], indent)
+                .next()
+                .filter(|s| completion::open(s));
+            let start = offset - parent.map_or(0, str::len);
+            let statement = text[start..offset + token.start as usize].trim_start();
+            tags::tag(completion::head(statement))?;
+            if call(statement).is_some_and(|c| c.start != 0) {
+                return None;
+            }
+        }
         if token.kind == RawKind::Str {
             let property = left.strip_suffix('=')?.trim_end();
             let attr = scan_raw(property).pop()?.text(property);
