@@ -72,10 +72,11 @@ test('retired row writes count until delivery', async () => {
       }
       press('one');
       const limit = exact.verdict;
+      const targets = document.body.sessionHost.frame().requests.map(r => r.target);
       const reply = exact.deliver(exact.capabilities[0], {status:200, body:'"old"'});
       press('one');
-      return [limit, reply, exact.verdict, exact.work.length, exact.cancelled];
-    })).toEqual(['CommitRefused', 'Accepted', 'Accepted', 65, []]);
+      return [limit, reply, exact.verdict, exact.work.length, exact.cancelled, [...new Set(targets)]];
+    })).toEqual(['CommitRefused', 'Accepted', 'Accepted', 65, [], ['saved#1']]);
   });
 }, 30000);
 
@@ -126,4 +127,62 @@ type Outcome = { ok: bool, code: string, message: string, retryable: bool }
     await show('signed-out');
     expect(await page.getByTestId('status-one').textContent()).toBe('false|false||');
   }, manifest);
+}, 30000);
+
+const conflicts = readFileSync(new URL('../../contract/cli/tests/it/child_state_lifetime/save-conflict.contract', import.meta.url), 'utf8');
+
+test('a row and a visit read the server refusal', async () => {
+  await exerciseSource(conflicts, [[], ['--dev']], async (page, {click}) => {
+    await page.route('https://save.example/*', route => {
+      const id = new URL(route.request().url()).pathname.slice(1);
+      return route.fulfill({status:409, json:{reason:id + '-conflict'}});
+    });
+    await page.goto('https://app.test/');
+    await click('Open');
+    for (const id of ['row', 'visit']) {
+      await page.getByTestId(id).click();
+      const error = page.getByTestId('error-' + id);
+      await error.filter({hasText:/.+/}).waitFor();
+      expect(await error.textContent()).toBe(id + '-conflict|' + id + '-conflict');
+    }
+  });
+}, 30000);
+
+test('retired row and visit saves drain their queues and refresh live reads', async () => {
+  const queued = readFileSync(new URL('../../contract/cli/tests/it/child_state_lifetime/queued-editor.contract', import.meta.url), 'utf8');
+  await exerciseSource(queued, [[], ['--dev']], async (page, {click}) => {
+    const reads = new Map();
+    await page.route('https://save.example/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.startsWith('/list/')) {
+        const count = (reads.get(path) ?? 0) + 1;
+        reads.set(path, count);
+        return route.fulfill({json:String(count)});
+      }
+      throw Error('unexpected write ' + path);
+    });
+    await page.goto('https://app.test/');
+    for (const [id, close, reopen] of [['row', 'Toggle', 'Toggle'], ['visit', 'Close', 'Open']]) {
+      if (id === 'visit') await click('Open');
+      const status = page.getByTestId('status-' + id);
+      const show = value => status.filter({hasText:value}).waitFor();
+      await show('1|false|');
+      const first = Promise.withResolvers(), second = Promise.withResolvers();
+      await page.route('https://save.example/' + id, route => { first.resolve(route); }, {times:1});
+      await page.route('https://save.example/second', route => { second.resolve(route); }, {times:1});
+      await page.getByTestId(id).click();
+      const request = await first.promise;
+      await show('1|true|');
+      await click(close);
+      await status.waitFor({state:'detached'});
+      await click(reopen);
+      await show('2|false|');
+      await request.fulfill({json:'first'});
+      await show('3|false|');
+      await (await second.promise).fulfill({json:'second'});
+      await show('4|false|');
+      await page.getByTestId('status-other').filter({hasText:'3|false|'}).waitFor();
+      expect(await status.textContent()).toBe('4|false|');
+    }
+  });
 }, 30000);

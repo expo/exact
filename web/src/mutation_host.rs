@@ -174,6 +174,12 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
         let _ = writeln!(runtime, "    const node=nodes[row.node], tuple={tuple}node.closest('[data-exact-mode]')?.dataset.exactMode;");
         runtime.push_str(include_str!("host-mode.js"));
     }
+    if plan.repeated_mutations() {
+        runtime.patch(
+            "hostTargets[1][e.mutation]",
+            "hostTargets[1][mutations[e.mutation].base??e.mutation]",
+        )?;
+    }
     if crate::resource::sources::keyed(plan) {
         runtime.patch(
             MEMBER_TARGET,

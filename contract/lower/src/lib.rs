@@ -704,7 +704,7 @@ fn lower_body<'a>(
             let failure = l.ty_id(&Ty::Option(Box::new(Ty::Record("Failure".into()))))?;
             let idle = l.b.constant(&Value::Bool(false));
             l.b.slot(&format!("@pending:{}", m.name), boolean, idle);
-            l.b.slot(&format!("@failure:{}", m.name), failure, init);
+            l.b.slot(&format!("@failed:{}", m.name), failure, init);
         }
         l.mutation_slots.push(slot);
         l.mutations.push(id);

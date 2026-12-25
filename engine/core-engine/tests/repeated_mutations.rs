@@ -41,7 +41,7 @@ component Editor(id: string):
       text `${level}`
 "#;
 
-fn boot() -> CoreEngine {
+fn boot(plan: &exact_plan::Plan) -> CoreEngine {
     let host = HostInputs {
         viewport: Viewport {
             width: 320.,
@@ -51,7 +51,7 @@ fn boot() -> CoreEngine {
         platform: Box::new(Fixed),
         column: exact_core_plan::StyleColumn::Web,
     };
-    let mut engine = CoreEngine::new(&contract::compile(ROWS).unwrap(), 4, host).unwrap();
+    let mut engine = CoreEngine::new(plan, 4, host).unwrap();
     engine.open("/").unwrap();
     settle(&mut engine);
     engine
@@ -84,7 +84,7 @@ fn canonical(engine: &CoreEngine) -> Vec<u8> {
 
 #[test]
 fn a_refused_send_leaves_no_row_behind() {
-    let mut engine = boot();
+    let mut engine = boot(&contract::compile(ROWS).unwrap());
     // The first row holds the declaration, so the second needs a row of its own.
     assert_eq!(press(&mut engine, "first-one"), Verdict::Accepted);
     let before = canonical(&engine);
@@ -97,11 +97,60 @@ fn a_refused_send_leaves_no_row_behind() {
 #[test]
 fn detached_writes_of_two_declarations_are_different_states() {
     let detached = |id| {
-        let mut engine = boot();
+        let mut engine = boot(&contract::compile(ROWS).unwrap());
         for id in ["first-one", "second-one", id, "toggle", "toggle"] {
             assert_eq!(press(&mut engine, id), Verdict::Accepted);
         }
         canonical(&engine)
     };
     assert!(detached("first-two") != detached("second-two"));
+}
+
+#[test]
+fn a_row_and_a_visit_read_the_servers_refusal() {
+    let source =
+        include_str!("../../../contract/cli/tests/it/child_state_lifetime/save-conflict.contract");
+    let plan = contract::compile(source).unwrap();
+    let mut engine = boot(&plan);
+    assert_eq!(press(&mut engine, "open"), Verdict::Accepted);
+    for id in ["row", "visit"] {
+        assert_eq!(press(&mut engine, id), Verdict::Accepted);
+        let work = engine.take_work();
+        assert_eq!(work.len(), 1);
+        assert_eq!(
+            engine.deliver(
+                &work[0].capability,
+                Reply::Response {
+                    status: 409,
+                    headers: vec![],
+                    body: format!(r#"{{"reason":"{id}-conflict"}}"#).into_bytes(),
+                }
+            ),
+            Verdict::Accepted
+        );
+        settle(&mut engine);
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
+            test_id: format!("error-{id}"),
+        }) else {
+            panic!("missing error for {id}");
+        };
+        assert_eq!(
+            engine.sync(Question::Text { node }).unwrap(),
+            Answered::Texts(vec![format!("{id}-conflict|{id}-conflict")])
+        );
+    }
+    assert!(exact_core_link::emit(&plan)
+        .unwrap()
+        .contains("::FAILURE_RECORDS"));
+}
+
+#[test]
+fn checking_only_the_status_needs_no_failure_decoder() {
+    let source =
+        include_str!("../../../contract/cli/tests/it/child_state_lifetime/save-conflict.contract");
+    let (editor, _) = source.split_once("      text (match failure").unwrap();
+    let plan = contract::compile(&format!("{editor}      text `${{failed(saved)}}`\n")).unwrap();
+    assert!(exact_core_link::emit(&plan)
+        .unwrap()
+        .contains("exact_core_fetch::FETCHES"));
 }

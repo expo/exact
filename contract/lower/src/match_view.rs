@@ -862,14 +862,17 @@ fn count_ident_reads_in_expr(e: &Expr, name: &str) -> usize {
 
 impl Lowerer<'_> {
     pub(crate) fn mutation_read<'a>(
-        &self,
+        &mut self,
         asm: &'a mut Asm,
         id: exact_plan::MutationsId,
         op: Opcode,
     ) -> &'a mut Asm {
         match (op, self.b.plan().mutation_status(id.0 as usize)) {
             (Opcode::PendingMutation, Some([slot, _])) => asm.load_slot(slot),
-            (Opcode::FailureMutation, Some([_, slot])) => asm.load_slot(slot),
+            (Opcode::FailureMutation, Some([_, slot])) => {
+                self.b.read_failure_payload(id, slot);
+                asm.load_slot(slot)
+            }
             (Opcode::FailedMutation, Some([_, slot])) => {
                 emit_slot_is_some(asm, slot);
                 asm

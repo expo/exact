@@ -297,3 +297,97 @@ fn a_keyed_editor_cannot_silently_drop_a_frame_timer() {
     assert_eq!(err.id, "syntax-child-request-place", "{err}");
     assert!(err.message.contains("bell"));
 }
+
+const QUEUED: &str = include_str!("queued-editor.contract");
+
+#[test]
+fn retired_rows_and_visits_drain_the_queue_and_refresh_live_reads() {
+    for (id, close, reopen) in [("row", "toggle", "toggle"), ("visit", "close", "open")] {
+        let mut r = boot(QUEUED);
+        if id == "visit" {
+            r.act("open", vec![]).unwrap();
+        }
+        for request in r.take_requests() {
+            respond(&mut r, request.ticket, 200, "start");
+        }
+        let status = format!("status-{id}");
+        assert_eq!(text(&r, &status), "start|false|");
+        press(&mut r, id).unwrap();
+        let first = r.take_requests();
+        assert_eq!(first.len(), 1);
+        assert!(first[0].request.url.ends_with(id));
+        r.act(close, vec![]).unwrap();
+        assert!(texts(&r, &status).is_empty());
+        r.act(reopen, vec![]).unwrap();
+        let initial = r.take_requests();
+        assert_eq!(initial.len(), 1);
+        respond(&mut r, initial[0].ticket, 200, "again");
+        assert_eq!(text(&r, &status), "again|false|");
+        respond(&mut r, first[0].ticket, 200, "old");
+        let batch = r.take_requests();
+        assert_eq!(batch.len(), if id == "row" { 3 } else { 2 }, "{batch:?}");
+        let read = format!("/list/{id}");
+        let refresh = batch
+            .iter()
+            .find(|q| q.request.url.ends_with(&read))
+            .unwrap();
+        let second = batch
+            .iter()
+            .find(|q| q.request.url.ends_with("/second"))
+            .unwrap();
+        if id == "row" {
+            let other = batch
+                .iter()
+                .find(|q| q.request.url.ends_with("/list/other"))
+                .unwrap();
+            respond(&mut r, other.ticket, 200, "fresh");
+            assert_eq!(text(&r, "status-other"), "fresh|false|");
+        }
+        respond(&mut r, refresh.ticket, 200, "fresh");
+        assert_eq!(text(&r, &status), "fresh|false|");
+        respond(&mut r, second.ticket, 200, "old");
+        let last = r.take_requests();
+        assert_eq!(last.len(), if id == "row" { 2 } else { 1 });
+        for request in last {
+            respond(&mut r, request.ticket, 200, "final");
+        }
+        if id == "row" {
+            assert_eq!(text(&r, "status-other"), "final|false|");
+        }
+        assert_eq!(text(&r, &status), "final|false|");
+    }
+}
+
+#[test]
+fn option_arm_owns_its_save() {
+    let source = ROWS.replace("string then done", "string queue then done").replace(
+        "for id in (both ? [\"one\", \"two\"] : [\"one\"]) key=id:\n        Editor(id=id)",
+        "match (both ? some(\"one\") : none):\n        case some(id):\n          Editor(id=id)\n        case none:\n          text \"closed\"",
+    );
+    let mut r = boot(&source);
+    press(&mut r, "one").unwrap();
+    let old = r.take_requests()[0].ticket;
+    r.act("toggle", vec![]).unwrap();
+    assert!(texts(&r, "status-one").is_empty());
+    r.act("toggle", vec![]).unwrap();
+    press(&mut r, "one").unwrap();
+    let current = r.take_requests();
+    assert_eq!(current.len(), 1);
+    respond(&mut r, old, 200, "old");
+    assert_eq!(text(&r, "status-one"), "true|false||");
+    respond(&mut r, current[0].ticket, 200, "new");
+    assert_eq!(text(&r, "status-one"), "false|false|new|one");
+}
+
+#[test]
+fn refreshing_a_resource_outside_the_editor_names_the_remedy() {
+    let source = QUEUED
+        .replace(
+            "component App:",
+            "component App:\n  resource outside = read(\"all\") as shape string",
+        )
+        .replace("refreshes latest", "refreshes outside");
+    let err = contract::compile(&source).unwrap_err();
+    assert_eq!(err.id, "type-refreshes-not-resource");
+    assert!(err.message.contains("pass the save action"), "{err}");
+}
