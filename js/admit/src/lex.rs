@@ -246,7 +246,7 @@ fn scan_digits_strict(
 /// Strict ECMAScript reserved keywords that can precede an expression and can
 /// NEVER be bare variable identifiers (contextual keywords `of`/`await`/`yield`
 /// are handled separately and refused if immediately followed by `/`).
-fn is_expr_prefix_keyword(id: &str) -> bool {
+pub(crate) fn is_expr_prefix_keyword(id: &str) -> bool {
     matches!(
         id,
         "return"

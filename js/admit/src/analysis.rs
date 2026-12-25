@@ -1,4 +1,4 @@
-use crate::lex::{Tok, TokKind};
+use crate::lex::{is_expr_prefix_keyword, Tok, TokKind};
 use std::borrow::Cow;
 
 pub(crate) fn is_foreign_global(name: &str) -> bool {
@@ -595,7 +595,8 @@ pub(crate) fn is_assignment_target(tokens: &[Tok<'_>], start_idx: usize, end_idx
     prev_delim && next_delim && is_inside_destructuring_target(tokens, start_idx)
 }
 
-/// Skip the TypeScript parse only for colons that look like object properties.
+/// Skip the TypeScript parse when no value is asserted with `!` and every colon looks like
+/// an object property.
 /// A preceding `<` can turn an object into a type argument or assertion.
 pub(crate) fn may_have_ts_type_annotation(tokens: &[Tok<'_>]) -> bool {
     #[derive(Clone, Copy, Default)]
@@ -604,6 +605,21 @@ pub(crate) fn may_have_ts_type_annotation(tokens: &[Tok<'_>]) -> bool {
         saw_lt: bool,
     }
 
+    // In JavaScript only `!=` can follow an operand on its line.
+    let asserted = tokens.windows(2).enumerate().any(|(i, pair)| {
+        pair[1].kind == TokKind::Other('!')
+            && pair[0].line == pair[1].line
+            && match &pair[0].kind {
+                TokKind::Ident(id) => !is_expr_prefix_keyword(id),
+                kind => matches!(kind, TokKind::RParen | TokKind::RBracket),
+            }
+            && tokens
+                .get(i + 2)
+                .is_none_or(|t| t.kind != TokKind::Other('='))
+    });
+    if asserted {
+        return true;
+    }
     if !tokens.iter().any(|t| t.kind == TokKind::Other(':')) {
         return false;
     }

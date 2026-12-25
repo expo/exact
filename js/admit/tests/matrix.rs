@@ -1083,13 +1083,16 @@ fn seeded_typescript_typeof_requires_a_bare_name() {
         "typeof window! !== 'undefined' && window!.title",
         "typeof <any>window",
         "typeof <any>window.title",
+        "typeof window!",
         "typeof window!.title",
         "typeof window!![0]",
         "typeof window !== 'undefined' && window.title!.extra",
     ] {
-        let src = format!("export const read = () => {expr};");
+        let src = format!("export const read = () => {expr}");
         let finding = check_standalone(&src, Default::default()).expect_err(expr);
         assert_eq!(finding.symbol, "window", "{expr}");
+        let module = admit_source(&src, ModuleOrigin::AppAuthored, Default::default());
+        assert_eq!(module.findings.first(), Some(&finding), "{expr}");
     }
     let guarded = "export const read = () => typeof window !== 'undefined' && window!.title;";
     check_standalone(guarded, Default::default()).unwrap();
