@@ -356,6 +356,34 @@ test('an action refuses a list past the step limit', async () => {
   }
 }, 60000);
 
+test('a cold route refuses a derive that lengthens text past the limit', async () => {
+  const source = `routes nav:
+  home "/" render=build
+  other "/other" render=request
+  notfound render=build
+component App:
+  state text = "a"
+  derive wide = text.replaceAll("a", text)
+  action grow:
+    text = "${'a'.repeat(8200)}"
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      link "Other" href="/other"
+      if top(nav).name == "home":
+        button "Grow" press=grow
+        text \`\${text.length} \${wide.length}\` testId="lengths"
+      if top(nav).name == "other":
+        text "Other"
+`;
+  await exerciseSource(source, [[]], async (page, {click}) => {
+    await page.goto('https://app.test/');
+    await click('Grow');
+    expect(await page.getByTestId('lengths').textContent()).toBe('1 1');
+  });
+}, 30000);
+
 test('a derive refuses text that a call lengthens past the limit', async () => {
   const component = `component App:
   state text = "${'a'.repeat(4096)}"

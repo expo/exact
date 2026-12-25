@@ -758,7 +758,9 @@ pub(crate) fn scalar_may_refuse(
     body: Code,
     actions: impl Iterator<Item = Code>,
 ) -> bool {
-    crate::resource::guarded(plan, Some(body)) || range_may_refuse(plan, body, actions)
+    string_checks(plan, body)
+        || crate::resource::guarded(plan, Some(body))
+        || range_may_refuse(plan, body, actions)
 }
 
 fn range_may_refuse(plan: &Plan, body: Code, actions: impl Iterator<Item = Code>) -> bool {
