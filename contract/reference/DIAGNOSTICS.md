@@ -175,15 +175,16 @@ component App:
   view:
     column:
       for id in [1, 2] key=id:
-        Row()
+        if id == 1:
+          Row()
 component Row:
-  mutation saved as shape string
+  resource title = read() as shape string
   view:
-    text "Ready"
+    text title
 ```
 
 ```text
-5:9 [syntax-child-request-place] `Row` owns mutation `saved`, which can finish after this use unmounts. Declare it in the root and pass the action that sends it as a prop.
+6:11 [syntax-child-request-place] `Row` cannot own a read here. Keep it mounted for the whole row of one nonvirtualized `for`, or declare the resource in the root and pass its value as a prop.
 ```
 
 ### `syntax-child-request-state`
@@ -635,7 +636,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-expected-string`
@@ -3852,7 +3853,7 @@ component App:
 ```
 
 ```text
-3:43 [type-refreshes-not-resource] `page` is not a resource: `refreshes` names this component's resources
+3:43 [type-refreshes-not-resource] `page` is not a resource of this component. To refresh a root resource, declare the mutation in the root and pass the save action to the child.
 ```
 
 ### `type-refused-idiom`
