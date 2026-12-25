@@ -5,6 +5,23 @@ use std::path::Path;
 #[path = "../tests/support/bun.rs"]
 pub(crate) mod bun;
 
+struct Mono;
+impl exact_engine_api::StyledPlatform for Mono {
+    fn measure(&self, r: &exact_engine_api::Measurement<'_>) -> exact_engine_api::Metrics {
+        let len: usize = r.runs.iter().map(|run| run.text.len()).sum();
+        let size = r.runs[0].style.font_size;
+        exact_engine_api::Metrics::new(len as f32 * size / 2., size, size * 0.8)
+    }
+}
+
+pub(crate) fn host() -> exact_core_engine::HostInputs {
+    exact_core_engine::HostInputs {
+        viewport: exact_engine_api::DEFAULT_VIEWPORT,
+        platform: Box::new(Mono),
+        column: exact_kernel_style::style::metrics::column(),
+    }
+}
+
 #[track_caller]
 pub(crate) fn run_js(script: &str) -> Vec<u8> {
     let output = bun::run(script);

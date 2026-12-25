@@ -1,13 +1,4 @@
 use super::*;
-struct Mono;
-impl exact_engine_api::StyledPlatform for Mono {
-    fn measure(&self, r: &exact_engine_api::Measurement<'_>) -> exact_engine_api::Metrics {
-        let len: usize = r.runs.iter().map(|run| run.text.len()).sum();
-        let size = r.runs[0].style.font_size;
-        exact_engine_api::Metrics::new(len as f32 * size / 2., size, size * 0.8)
-    }
-}
-
 fn prelude(plan: &Plan) -> String {
     let definitions = plan
         .facts
@@ -59,16 +50,8 @@ fn derives_pull_once_and_equal_values_cut_off_their_readers() {
 fn conditional_dependencies_do_not_pull_an_unread_trap() {
     let source="component App\n  state show = false\n  state zero = 0\n  derive unused = zero\n  derive value = show ? 1 / zero : 1\n  view\n    text `${value}`\n";
     let compiled = contract::compile(source).unwrap();
-    let mut engine = exact_core_engine::CoreEngine::new(
-        compiled.clone(),
-        1,
-        exact_core_engine::HostInputs {
-            viewport: exact_engine_api::DEFAULT_VIEWPORT,
-            platform: Box::new(Mono),
-            column: exact_kernel_style::style::metrics::column(),
-        },
-    )
-    .unwrap();
+    let mut engine =
+        exact_core_engine::CoreEngine::new(compiled.clone(), 1, crate::tests::host()).unwrap();
     assert!(
         exact_engine_api::Engine::open(&mut engine, "/").is_ok(),
         "CoreEngine decides when an unread derive traps"
@@ -84,16 +67,8 @@ fn conditional_dependencies_do_not_pull_an_unread_trap() {
 fn unread_root_refusals_keep_the_copied_runners_turn_boundary() {
     let source="component App\n  state zero = 1\n  derive bad = 1 / zero\n  action change\n    zero = 0\n  view\n    button press=change\n      text \"safe\"\n";
     let compiled = contract::compile(source).unwrap();
-    let mut engine = exact_core_engine::CoreEngine::new(
-        compiled.clone(),
-        1,
-        exact_core_engine::HostInputs {
-            viewport: exact_engine_api::DEFAULT_VIEWPORT,
-            platform: Box::new(Mono),
-            column: exact_kernel_style::style::metrics::column(),
-        },
-    )
-    .unwrap();
+    let mut engine =
+        exact_core_engine::CoreEngine::new(compiled.clone(), 1, crate::tests::host()).unwrap();
     exact_engine_api::Engine::open(&mut engine, "/").unwrap();
     assert!(engine.act_by_name("change", &[]).is_err());
     assert_eq!(engine.slot_by_name("zero").unwrap().as_number(), Some(1.));

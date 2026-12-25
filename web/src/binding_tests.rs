@@ -1,6 +1,5 @@
 use super::*;
-#[test]
-fn covered_token_edits_match_fresh_rows_and_refuse_stale_and_excess_work() {
+fn covered_view() -> String {
     let compiled = contract::compile(
         "component App\n  state count = 0\n  view\n    column\n      text `${count}`\n",
     )
@@ -8,7 +7,7 @@ fn covered_token_edits_match_fresh_rows_and_refuse_stale_and_excess_work() {
     let mut plan = Plan::new(&compiled);
     plan.facts.development = true;
     plan.facts.binding_graph.set(true);
-    let view = hidden(
+    hidden(
         &plan,
         0,
         &Scope::default(),
@@ -17,22 +16,31 @@ fn covered_token_edits_match_fresh_rows_and_refuse_stale_and_excess_work() {
         "sample()".into(),
         &mut Default::default(),
     )
-    .unwrap();
+    .unwrap()
+}
+
+fn covered_runtime(seed: &str) -> String {
+    if seed == "excess" {
+        assert_eq!(RUNTIME.matches("const value=compute();").count(), 2);
+        RUNTIME.replace(
+            "const value=compute();",
+            "const value=(compute(),compute());",
+        )
+    } else {
+        RUNTIME.into()
+    }
+}
+
+#[test]
+fn covered_token_edits_match_fresh_rows_and_refuse_stale_and_excess_work() {
+    let view = covered_view();
     for seed in ["", "stale", "excess", "cold-mount"] {
         let view = if seed == "cold-mount" {
             crate::events::replace_once(&view, "visible||", "visible||!regionCache.size||").unwrap()
         } else {
             view.clone()
         };
-        let runtime = if seed == "excess" {
-            assert_eq!(RUNTIME.matches("const value=compute();").count(), 2);
-            RUNTIME.replace(
-                "const value=compute();",
-                "const value=(compute(),compute());",
-            )
-        } else {
-            RUNTIME.into()
-        };
+        let runtime = covered_runtime(seed);
         let edit = include_str!("host-edit.js");
         let edit = if seed == "stale" {
             crate::events::replace_once(
@@ -90,23 +98,7 @@ for(const size of [8,64])for(const phase of ['warm','cold','delayed']){{bindingC
 }
 #[test]
 fn covered_text_read_matches_fresh_with_one_changed_walk_and_no_repeat_work() {
-    let compiled = contract::compile(
-        "component App\n  state count = 0\n  view\n    column\n      text `${count}`\n",
-    )
-    .unwrap();
-    let mut plan = Plan::new(&compiled);
-    plan.facts.development = true;
-    plan.facts.binding_graph.set(true);
-    let view = hidden(
-        &plan,
-        0,
-        &Scope::default(),
-        ",inert:covered",
-        false,
-        "sample()".into(),
-        &mut Default::default(),
-    )
-    .unwrap();
+    let view = covered_view();
     for seed in ["", "stale-read", "excess"] {
         let hook = "||(typeof hostReading!=='undefined'&&hostReading&&regionCache.has(id+'|'+key))";
         assert_eq!(view.matches(hook).count(), 1);
@@ -115,14 +107,7 @@ fn covered_text_read_matches_fresh_with_one_changed_walk_and_no_repeat_work() {
         } else {
             view.clone()
         };
-        let runtime = if seed == "excess" {
-            RUNTIME.replace(
-                "const value=compute();",
-                "const value=(compute(),compute());",
-            )
-        } else {
-            RUNTIME.into()
-        };
+        let runtime = covered_runtime(seed);
         let script = format!(
             r#"{EQUALITY}{runtime}
 const $work={{}},hostStyles={{0:''}},k='';let covered=false,hostReading=false,s0=0,n=0,visits=0;
