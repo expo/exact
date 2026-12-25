@@ -285,7 +285,7 @@ fn a_date_time_input_takes_local_minutes_within_its_bounds() {
     );
     assert_eq!(
         engine.slot_by_name("log"),
-        Some(&Value::str(format!("input {chosen} change {chosen}")))
+        Some(&Value::str(&format!("input {chosen} change {chosen}")))
     );
     assert_eq!(send(&mut engine, "at", ""), Verdict::Accepted);
     assert_eq!(engine.type_from_host("at", chosen.into()), Ok(Some(false)));

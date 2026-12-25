@@ -76,7 +76,6 @@ final class Observe: XCTestCase {
       let day = app.descendants(matching: .any).matching(ninth).firstMatch
       XCTAssertTrue(day.waitForExistence(timeout: 5), app.debugDescription)
       day.tap()
-      add(XCTAttachment(screenshot: app.screenshot()))
       finish("Done")
       shows("2027-01-09T01:00")
       reminder.tap()
