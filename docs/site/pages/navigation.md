@@ -117,7 +117,7 @@ The web keeps the header at the top of the page, and Android and Linux draw it a
 - In an iOS app with `viewport-fit="cover"`, a vertical `scroll` or `list` that reaches under the bar starts its content below it, and a short page bounces. Content exactly as tall as its `scroll`, for example with `min-height="100%"`, starts under the bar. Set `navigationScroll` to move it below.
 - To be told when a refactor takes the bar away, add `requires="navigation-bar"` to the `header`, for example in a component that your screens share. `exact check` then refuses the header with the reason, such as a view that comes before it. The attribute adds nothing to the app.
 - On iOS and macOS, a pushed screen with no `header` still gets a bar with a Back button. The first screen of a stack gets none.
-- A `header` in the navigation root, beside the screens, is no bar. Every host draws it as you wrote it, and it stays when the screen changes. The iOS bar of a pushed screen would cover it, so set `navigationBar="none"` on the screens.
+- A `header` in the navigation root, beside the screens, is no bar. Every host draws it as you wrote it, and it stays when the screen changes. On iOS, it starts below the navigation bar of the current screen. With `viewport-fit="cover"` on the root, or `navigationBar="transparent"` on that screen, the bar takes no space from the root, so a header at the top overlaps it. To show only the shared header, set `navigationBar="none"` on the screens.
 
 ### Put actions and search at the bottom
 
@@ -319,10 +319,11 @@ Otherwise it shows as a full page, so include a way back such as Cancel. For exa
 
 On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. Keep `navigationDetent` for dialogs and popovers. On a route, iOS, macOS, Android and Linux refuse it.
 
-Two other route options change the presentation.
+Three other route options change the presentation.
 
 - `fullscreen` covers the whole window.
 - `modal-on-compact` is a sheet below 600 pixels and an ordinary pushed screen above that.
+- `inspector` is a column at the trailing edge, beside the page it belongs to. macOS and iOS 26 or later show the column when that page is the second column of a `split` and the window has room. Everywhere else the route is a sheet, as with `modal`. Nest it under the route of that page.
 
 [Recipe: edit in a sheet](../../@main/contract/reference/docs/recipes/edit-sheet.md) fills a form from a row and saves it.
 
