@@ -116,8 +116,10 @@ than the beta still needs that reason answered.
 
 - **Kept secrets from stateless TypeScript** (LLP 1172.009.000 D1–D6,
   LLP 1209.001 D1). The owner waiver of 2026-12-23 covers `exact:secrets`
-  for the phone and watch entries of an authenticator app. Stateless calls
-  may read declared `secret.keep` names. Only a one-shot `send` may write or
+  for the phone and watch entries of an authenticator app, including
+  compiler checks and hostless testing. Each host refuses the import
+  until qualified under D5. Stateless calls may read eligible `secret.keep`
+  names. Only a one-shot `send` may write or
   remove them. Sign-in and header credentials stay with the account door.
   watchOS allows only reads, and the web is excluded.
 - **Refusing unnamed dialogs on non-web hosts** (LLP 1172.024 V11).
