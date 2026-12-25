@@ -455,7 +455,11 @@ struct MacSectionHeaders {
 }
 @inline(__always) func applyMacSectionHeaders(_ host: SessionView, _ snapshot: Snapshot, _ ids: [UInt32], changed: Set<UInt32>?) {}
 "#);
-    swift_sources!(swift; selected.item_order || selected.origin => [include_str!("../swift/ItemOrder.swift")]
+    swift_sources!(swift; orders_items(selected) => [
+        include_str!("../swift/ItemOrder.swift"),
+        &reading_order(selected, "SceneBoxView", "enclosingSessionView()"),
+        &reading_order(selected, "ExactWindow", "sessionView")
+    ]
         else "@inline(__always) func macReadingOrder(_: SessionView?, _ sorted: [NSAccessibilityElementProtocol]?) -> [NSAccessibilityElementProtocol]? { sorted }\n");
     swift_sources!(swift; selected.scroll && selected.reveal => [include_str!("../swift/Reveal.swift")]
         else "struct MacReveal { @inline(__always) func apply(_ host: SessionView, _ id: UInt32, _ kind: UInt32) {} }
@@ -640,7 +644,7 @@ fn emit_router_and_href_links(selected: &SelectedPlan, header: &mut String, swif
             swift.push_str("  default: return nil\n  }\n}\n");
         }
         swift.push_str(include_str!("../swift/RouteSheets.swift"));
-        swift.push_str(&window_order(selected, "MacRouteSheet", "host"));
+        swift.push_str(&reading_order(selected, "MacRouteSheet", "host"));
         let drops = selected.field || selected.local_drops;
         swift_sources!(swift; drops => [include_str!("../swift/SheetDrops.swift")]);
         swift_sources!(swift; !(selected.nav_chrome && selected.native_hints) => ["@inline(__always) func syncRouteToolbars(_ host: SessionView, _ snapshot: Snapshot) {}\n"]);
@@ -942,7 +946,7 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
         r#"handleAppDialogPress(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ mouseValue: String = "") -> Bool"# =>
             "(host.dialogHostStorage as? MacDialogHost)?.handleInvokerOrPart(id, snapshot, mouseValue) ?? false", "false";
     }
-    let custom_sheet = selected.focus_events || selected.item_order;
+    let custom_sheet = selected.focus_events || orders_items(selected);
     swift_sources!(swift; selected.dialogs && selected.native_hints => [
         if selected.archive_plan.popover_side {
             include_str!("../swift/PopoverSide.swift")
@@ -1003,8 +1007,8 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
         } else {
             "@inline(__always) func macGlassPanel(_ dialogs: MacDialogHost, _ id: UInt32, _ snapshot: Snapshot, _ frame: NSRect) -> NSPanel? { nil }\n"
         },
-        &window_order(selected, "MacDialogSheet", "host"),
-        optional(selected.material, &window_order(selected, "MacGlassPanel", "dialogs?.host")),
+        &reading_order(selected, "MacDialogSheet", "host"),
+        optional(selected.material, &reading_order(selected, "MacGlassPanel", "dialogs?.host")),
         optional(selected.material && selected.focus_events, r#"extension MacGlassPanel {
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
     guard super.makeFirstResponder(responder) else { return false }
@@ -1059,14 +1063,15 @@ func snapshotDialogSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacDialogSpec? {
 "#);
 }
 
-/// AppKit sorts what a window shows outside a scroll view when a client asks the window.
-fn window_order(selected: &SelectedPlan, class: &str, host: &str) -> String {
-    if !selected.item_order {
-        return String::new();
-    }
-    format!(
-        "extension {class} {{\n  override func accessibilityChildrenInNavigationOrder() -> [NSAccessibilityElementProtocol]? {{\n    macReadingOrder({host}, super.accessibilityChildrenInNavigationOrder())\n  }}\n}}\n"
-    )
+/// AppKit sorts the children of each object a client can ask, including a window.
+fn reading_order(selected: &SelectedPlan, class: &str, host: &str) -> String {
+    let order = "accessibilityChildrenInNavigationOrder()";
+    let source = format!("extension {class} {{\n  override func {order} -> [NSAccessibilityElementProtocol]? {{ macReadingOrder({host}, super.{order}) }}\n}}\n");
+    optional(orders_items(selected), &source).to_owned()
+}
+
+fn orders_items(selected: &SelectedPlan) -> bool {
+    selected.item_order || selected.origin
 }
 
 fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut String) {

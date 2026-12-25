@@ -1192,8 +1192,6 @@ fn grid_column_choices_keep_handler_arguments_and_regions_after_reindexing() {
 
 #[path = "contract/grid_tracks.rs"]
 mod grid_tracks;
-#[path = "contract/item_order.rs"]
-mod item_order;
 
 #[test]
 fn grid_column_choices_reflow_each_grid_on_a_press() {

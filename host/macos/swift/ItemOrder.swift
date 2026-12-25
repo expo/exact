@@ -16,15 +16,3 @@ import AppKit
   return sorted.enumerated().map { (place($1), $0, $1) }
     .sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map(\.2)
 }
-
-extension SceneBoxView {
-  override func accessibilityChildrenInNavigationOrder() -> [NSAccessibilityElementProtocol]? {
-    macReadingOrder(enclosingSessionView(), super.accessibilityChildrenInNavigationOrder())
-  }
-}
-
-extension ExactWindow {
-  override func accessibilityChildrenInNavigationOrder() -> [NSAccessibilityElementProtocol]? {
-    macReadingOrder(sessionView, super.accessibilityChildrenInNavigationOrder())
-  }
-}
