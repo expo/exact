@@ -858,6 +858,7 @@ pub(crate) fn hidden(
         return Ok(body);
     }
     plan.facts.covered_regions.set(true);
+    census.covered.insert(id);
     let node = plan.node(NodesId(id as u32));
     let (codes, navigation) = codes(plan, Some(NodesId(id as u32)), node.arm);
     let mut deps = inputs(plan, codes, scope)?;
