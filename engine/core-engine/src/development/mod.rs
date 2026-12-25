@@ -20,7 +20,9 @@ mod focus;
 mod menus;
 mod named;
 mod offline_images;
+mod unlaid;
 mod viewport;
+mod views;
 
 type Mount = (SlotId, u32);
 
@@ -115,7 +117,7 @@ impl Locations {
     }
 }
 
-type Admissions = [std::cell::OnceCell<Result<Admitted<true, { u32::MAX }>, String>>; 2];
+type Admissions = [std::cell::OnceCell<Result<Admitted<true, { u32::MAX }>, String>>; 3];
 
 /// An app compiled once: its plan and its development source map, from which
 /// [`CoreEngine::compiled`] builds each engine without recompiling.
@@ -125,6 +127,7 @@ pub struct Compiled {
     portable: Admissions,
     native: Admissions,
     dev: DevState,
+    view_map: Option<Box<SourceMap>>,
 }
 
 impl Compiled {
@@ -210,8 +213,10 @@ impl Compiled {
         dev.directory = directory.into();
         dev.declarations = declarations.into();
         let manifest = map.compiled_app_root().join("app.json");
+        let view_map = views::packages(&plan).next().map(|_| Box::new(map.clone()));
         Ok(Self {
             clipboard_writer: exact_core_link::app_clipboard_writer(&plan, &manifest),
+            view_map,
             plan: plan.into(),
             portable: Default::default(),
             native: Default::default(),
@@ -223,6 +228,7 @@ impl Compiled {
 #[derive(Clone)]
 pub(super) struct DevState {
     pub(super) authored: bool,
+    views: Option<Rc<BTreeMap<String, views::View>>>,
     focused: Option<Mount>,
     autofocus: Option<Box<focus::Autofocus>>,
     pub(super) tracks_context: bool,
@@ -246,6 +252,7 @@ impl DevState {
     fn new(locations: Locations, viewport: Viewport) -> Self {
         Self {
             authored: false,
+            views: None,
             focused: None,
             autofocus: None,
             tracks_context: false,
@@ -502,13 +509,21 @@ impl CoreEngine {
         let writer = app.clipboard_writer()?;
         let test = matches!(mode, Mode::Authored);
         let hostless = test && exact_core_plan::lists::uses_window(plan);
-        let index = usize::from(hostless);
-        let start = |column, native, cache: &Admissions| {
+        // A preview reports the styles that it cannot show, so its admission is its own.
+        let (tables, index) = match mode {
+            Mode::Preview => (&NativeTables::PREVIEW, 2),
+            _ => (&NativeTables::UNPAINTED, usize::from(hostless)),
+        };
+        let links = |column, native| {
             let mut links = exact_core_link::development(plan, column, accounts)
                 .with_clipboard_writer(writer)
                 .with_wakelock(true)
                 .with_orientationlock(!accounts);
             links.native = Some(native);
+            links
+        };
+        let start = |column, native, cache: &Admissions| {
+            let mut links = links(column, native);
             if let Some(regions) = &mut links.regions {
                 regions.hostless_lists = hostless;
             }
@@ -526,18 +541,25 @@ impl CoreEngine {
                     .clone()
             })
         };
-        let portable = start(StyleColumn::Web, &NativeTables::PREVIEW, &app.portable);
+        let portable = start(StyleColumn::Web, tables, &app.portable);
         // A failed boot after successful admission must remain visible to the verifier.
         let refused = matches!(mode, Mode::Verification) && app.preview_refused();
         let mut engine = match portable {
             Err(_) if test || refused => {
-                start(StyleColumn::Ios, &NativeTables::UIKIT_TEST, &app.native)?
+                start(StyleColumn::Ios, &NativeTables::UIKIT_TEST, &app.native)
+                    .map_err(|why| app.unlaid_styles(links(StyleColumn::Web, tables), why))?
             }
             result => result?,
         };
         let mut dev = app.dev.clone();
         dev.authored = test;
         if test {
+            if let Some(map) = &app.view_map {
+                let views = views::load(map, plan)?;
+                if !views.is_empty() {
+                    dev.views = Some(Rc::new(views));
+                }
+            }
             if engine.admitted.used().contains_key("prop.autofocus") {
                 dev.autofocus = Some(Box::default());
             }
@@ -753,9 +775,15 @@ where
             Event::Press { .. } | Event::MousePress { .. } => self.authored_kind(id, kind),
             _ => kind,
         };
-        let handler = session
-            .handler(id, kind)
-            .map(|action| self.plan.str(self.plan.action(action).name).to_string());
+        let binding = match event {
+            Event::Press { .. } | Event::Touch(_) => self.view_binding(id, kind),
+            _ => None,
+        };
+        let handler = match binding {
+            Some(binding) => self.view_handler(id, &binding.event),
+            None => session.handler(id, kind),
+        }
+        .map(|action| self.plan.str(self.plan.action(action).name).to_string());
         Some((
             Detail {
                 target,
