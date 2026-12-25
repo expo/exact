@@ -24,6 +24,13 @@ fn a_row_reads_the_nearest_property_and_still_sees_higher_outer_slots() {
     assert_eq!(row.component_prop(20), Some(&4));
     assert_eq!(row.component_prop(21), Some(&2));
     assert_eq!(row.component_prop(22), None);
+    // The bound answers before any frame is read.
+    let closed = Context(Some(Rc::new(Frame {
+        component_use: Some((0, 20, Rc::from([1u32]))),
+        prop_end: 20,
+        ..Frame::default()
+    })));
+    assert_eq!(closed.component_prop(20), None);
 }
 
 #[test]
