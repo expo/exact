@@ -677,9 +677,14 @@ component App:
             lookup("style.control_size"),
             Some(Lower::Style(StylePropId::CONTROL_SIZE))
         ));
+        if host == AdmissionHost::AppKit {
+            assert!(matches!(lookup("style.cursor"), Some(Lower::Paint(_))));
+        } else {
+            assert_eq!(lookup("style.cursor"), Some(Lower::Metadata));
+        }
         if host != AdmissionHost::UIKit {
             assert_eq!(lookup("style.press_haptic"), Some(Lower::Metadata));
-            for key in ["style.filter", "style.scroll_behavior"] {
+            for key in ["style.filter", "style.text_shadow", "style.scroll_behavior"] {
                 assert!(expected.remove(key), "{key}");
                 assert_eq!(lookup(key), None, "{key}");
             }
