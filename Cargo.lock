@@ -3866,7 +3866,6 @@ dependencies = [
  "exact-plan",
  "exact-plan-observe",
  "exact-scene",
- "exact-secrets",
  "exact-session-api",
  "exact-session-host",
  "exact-session-host-engine",

@@ -386,7 +386,7 @@ impl Case {
         for step in launch {
             if let Step::StoredSecret { name, value, span } = step {
                 table.active_step = *span;
-                table.secrets.seed(name, &value.0)?;
+                table.secrets.seed(name, &value.0);
                 continue;
             }
             let Step::Stored { name, value, span } = step else {
@@ -1045,7 +1045,7 @@ fn run_lines(
                 watch.report(fail);
             }
             Step::ExpectStoredSecret { name, .. } => {
-                if faults.lock().secrets.present(name)? {
+                if faults.lock().secrets.present(name) {
                     fail(format!(
                         "expected stored secret {name:?} none, but it is still stored"
                     ));

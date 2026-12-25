@@ -94,8 +94,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             let ticket = work.capability.ticket;
             if work.headers.iter().any(|(_, v)| v.contains('\u{1}')) {
                 let seal = self.engine.read_engine().account_seal().unwrap_or_default();
-                // The journal, the responder and the request batch keep the sealed handles.
-                match table.secrets.fill(&mut work.headers.clone(), seal) {
+                match table.secrets.sign(&work.headers, seal) {
                     Ok(labels) => {
                         table.secret_headers.insert(ticket, labels);
                     }
