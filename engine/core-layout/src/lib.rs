@@ -147,7 +147,7 @@ pub struct CoreLayoutDriver {
     abs_nodes: BTreeSet<SlotId>,
     buttons: Option<ButtonMap>,
     measurer: Rc<RefCell<TextSource>>,
-    asked: Rc<Cell<u64>>,
+    asked: Rc<leaf::Asked>,
     txn_active: bool,
     rollback_count: Option<usize>,
     /// Recheck these boxes even without a solver receipt. A new leaf can move
@@ -292,6 +292,10 @@ impl CoreLayoutDriver {
         }
         self.styled
             .drain(..self.styled.len().saturating_sub(KEPT_STYLES));
+        // The turn's end can release a calculation that only such a style names.
+        let calc = self.job.tree().calc_table();
+        self.styled
+            .retain(|(_, _, solved)| !calc.can_release(solved));
         if self.styled.capacity() > KEPT_STYLES * 2 {
             self.styled.shrink_to(KEPT_STYLES);
         }
@@ -471,7 +475,7 @@ impl CoreLayoutDriver {
             abs_nodes: BTreeSet::new(),
             buttons,
             measurer: Rc::new(RefCell::new(TextSource::default())),
-            asked: Rc::new(Cell::new(0)),
+            asked: Rc::default(),
             txn_active: false,
             rollback_count: None,
             releafed: Vec::new(),
@@ -731,7 +735,6 @@ impl CoreLayoutDriver {
         }
         self.styled_cached(kind, style, None)
     }
-
 }
 
 impl LayoutDriver for CoreLayoutDriver {

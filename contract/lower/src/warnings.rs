@@ -20,6 +20,7 @@ mod clock;
 mod container;
 mod contrast;
 mod counts;
+mod first_page;
 mod fixed_beside;
 mod geometry;
 mod header_bar;
@@ -39,6 +40,7 @@ mod rows;
 mod screens;
 mod scroll_bound;
 mod sounds;
+mod stale_answer;
 mod states;
 mod svg;
 mod tabs;
@@ -57,9 +59,12 @@ pub const MAX_WARNINGS: usize = 20;
 /// What V11 refuses over the expanded root: a control with no name, and `press` on an
 /// element that is no control (LLP 1172.024 V11). And a header that is not the navigation
 /// bar that it requires. Lowering runs it whether or not it collects warnings.
-pub(crate) fn refusals_view(view: &[Node], file: &contract_syntax::File) -> Vec<LowerError> {
-    let mut refused = names::refusals(view);
-    refused.extend(required_header::refusals(view, file));
+pub(crate) fn refusals_view(
+    file: &contract_syntax::File,
+    expanded: &contract_syntax::Expanded,
+) -> Vec<LowerError> {
+    let mut refused = names::refusals(file, expanded);
+    refused.extend(required_header::refusals(&expanded.root.view, file));
     refused
 }
 
@@ -190,6 +195,8 @@ pub(crate) fn with_text_styles(
     launch::launch_identity(root, checked.file, &mut out);
     // @ref LLP 1240.002 D4 — gating a `keep` resource on `!pending(r)` / `r is Ok` hides commit 0.
     launch::keep_gated_by_pending(root, &mut out);
+    stale_answer::check(checked, &mut out);
+    first_page::check(checked, &mut out);
     let styles = width::StyleIndex::new(&checked.file.styles);
     width::width_padding(&root.view, &styles, &mut out);
     scroll_bound::scroll_grows(&root.view, &checked.file.styles, &mut out);

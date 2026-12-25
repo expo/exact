@@ -89,7 +89,7 @@ impl SessionArchive {
             background_layers: crate::selection::background_layers(plan),
             markdown_runs: crate::selection::markdown_labels(plan),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),
-            localized: plan.locale.is_some(),
+            localized: exact_origin_state::time::reads_region(plan),
             // A `live` read that waits after a failure asks when the app returns.
             wall_clock: exact_origin_state::time::reads_wall_clock(plan) || plan.has_live_sources(),
         };
@@ -201,6 +201,7 @@ impl SessionArchive {
             args.extend(["--features".into(), features.join(",")]);
         }
         push_rustflags(&mut args, &flags);
+        super::push_own_std(&mut args, target, self.development);
         args.push("--message-format=json-render-diagnostics".into());
         (package, format!("exact_apple_{piece}"), args)
     }
