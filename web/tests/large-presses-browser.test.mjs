@@ -218,8 +218,8 @@ function once(html, from, to) {
   return html.replace(from, found => to.replace('$&', () => found));
 }
 const seeds = {
-  'no queue': html => once(html, 'if(e.isTrusted)q.push(', 'if(false)q.push('),
-  'only the last press': html => once(html, 'if(e.isTrusted)q.push(', 'if(e.isTrusted)q.splice(0,9,'),
+  'no queue': html => once(html, "closest('[inert]'))q.push(", "closest('[inert]')&&0)q.push("),
+  'only the last press': html => once(html, "closest('[inert]'))q.push(", "closest('[inert]'))q.splice(0,9,"),
   'reversed order': html => once(html, 'of log){', 'of log.reverse()){'),
   'delivered twice': html => once(html, 'n.onclick(e);', '{n.onclick(e);n.onclick(e);}'),
 };
