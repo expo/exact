@@ -664,6 +664,7 @@ grow = [
   [10, "Keep the build record in `.exact/web-builds` beside the output, and replace an output whose record an earlier toolchain wrote beside it (LLP 1172.025)."],
   [47, "A server that tags its answers holds the next ask of a live read until the answer differs, so another person's change shows at once (LLP 1016.004 D8)."],
   [202, "Send paste, dragenter, dragleave and beforeinput to web actions, so that a page can attach a pasted screenshot, mark where a file can be dropped, and answer the browser's own Undo."],
+  [39, "Type exact:modules for an editor and name it in a refused import. An editor marks `import { moduleURL } from \"exact:modules\"` in the `web/index.ts` of a local module as an unknown module."],
 ]
 
 [[piece]]
