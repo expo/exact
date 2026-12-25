@@ -199,7 +199,9 @@ pub(super) fn text_sources(
         sources.push(root().join("apple/swift/Typography.swift"));
         sources.swift(markdown, "scene/MarkdownWire");
         sources.swift(markdown, "fonts/MarkdownText");
-        sources.swift(exact_core_plan::atom_faces(plan), "fonts/AtomText");
+        if exact_core_plan::atom_faces(plan) {
+            sources.group("fonts", &["AtomPill", "AtomText"]);
+        }
         sources.swift(reloadable || needs_ink_edges(plan), "fonts/LineHeight");
         sources.swift(trim, "swift/TextBox");
     }
