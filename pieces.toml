@@ -610,6 +610,7 @@ grow = [
   [6, "On the web, a hold on a button, or on an element inside one, runs the long press and not the button's press as well."],
   [7, "A live resource that waits after failures asks at once when its server answers another request."],
   [1, "An app can let a single line of text shrink to fit its box down to a limit it names, and a native build that cannot do this tells the author which styles shorten the line instead."],
+  [6, "Apps on iOS, macOS, Android and the web can follow the network and tell a reconnect from no change, so an offline edit can be checked again when a path returns."],
 ]
 
 [[piece]]
@@ -1962,6 +1963,7 @@ grow = [
   [2, "An iOS app with a live resource tells the engine when it returns to the front."],
   [251, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
   [200, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
+  [1, "Apps on iOS, macOS, Android and the web can follow the network and tell a reconnect from no change, so an offline edit can be checked again when a path returns."],
 ]
 
 [[piece]]
@@ -4273,6 +4275,7 @@ grow = [
   [412, "An iOS app can answer module calls in Rust with dependencies from Cargo or the app."],
   [2, "A press of the record button without microphone permission leads the person to the app and its Settings page."],
   [194, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
+  [175, "Apps on iOS, macOS, Android and the web can follow the network and tell a reconnect from no change, so an offline edit can be checked again when a path returns."],
 ]
 
 [[piece]]
@@ -4492,6 +4495,7 @@ grow = [
   [3, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
   [3, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
   [2, "A switch and a checkbox show their state on Android, turn on a tap on them, beside them or on their label, and say the state to a screen reader."],
+  [45, "Apps on iOS, macOS, Android and the web can follow the network and tell a reconnect from no change, so an offline edit can be checked again when a path returns."],
 ]
 
 [[piece]]
