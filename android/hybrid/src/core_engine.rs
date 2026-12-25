@@ -102,7 +102,8 @@ pub(crate) fn boot_with_plan(
 fn check_presenters(plan: &Plan) -> Result<(), String> {
     use exact_core_link as link;
     use exact_core_plan::{
-        needs_date_picker, open_url_required, presentation, share_required, vocab::StyleId,
+        native_tables, needs_date_picker, open_url_required, presentation, share_required,
+        vocab::StyleId,
     };
     let native = cfg!(exact_native);
     let reason = if !cfg!(exact_android_open_url) && open_url_required(plan) {
@@ -119,6 +120,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Rebuild the Android host with --cfg exact_android_frames for iframe"
     } else if !cfg!(exact_video) && link::plan_uses_video(plan) {
         "Android node.Video requires --cfg exact_video"
+    } else if !cfg!(exact_audio) && native_tables::uses_audio(plan) {
+        "Android node.Audio requires --cfg exact_audio"
     } else if !(native && cfg!(exact_select_control)) && link::plan_uses_select(plan) {
         "select requires --cfg exact_native --cfg exact_select_control"
     } else if !(native && cfg!(exact_date_input)) && needs_date_picker(plan) {
