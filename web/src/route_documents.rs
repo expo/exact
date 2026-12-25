@@ -140,9 +140,8 @@ pub(crate) fn sheets(
     let scripted = !page.activation.is_empty();
     let shown = |site: &usize| scripted || page.control_sites.contains(site);
     let rules = census.control_paint.iter().filter(|(site, _)| shown(site));
-    for (_, rule) in rules {
-        layout_css.push_str(html_css(rule, HtmlCss::StyleElement).as_ref());
-    }
+    let rules = projection::styles::shared_control_paint(rules);
+    layout_css.push_str(html_css(&rules, HtmlCss::StyleElement).as_ref());
     layout_css.push_str(html_css(pointer, HtmlCss::StyleElement).as_ref());
     layout_css.push_str(html_css(&page.part_style, HtmlCss::StyleElement).as_ref());
     let whole = census.embed.is_none() && census.fragment.is_none();
