@@ -135,7 +135,11 @@ pub(crate) fn sheets(
     );
     plan.facts.replies.style(&mut layout_css);
     active::events::refresh_style(plan, &mut layout_css);
-    for rule in census.control_paint.values() {
+    // A script can show any other control later: in another arm, or on the next route.
+    let scripted = !page.activation.is_empty();
+    let shown = |site: &usize| scripted || page.control_sites.contains(site);
+    let rules = census.control_paint.iter().filter(|(site, _)| shown(site));
+    for (_, rule) in rules {
         layout_css.push_str(html_css(rule, HtmlCss::StyleElement).as_ref());
     }
     layout_css.push_str(html_css(pointer, HtmlCss::StyleElement).as_ref());
