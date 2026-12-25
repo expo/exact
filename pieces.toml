@@ -1901,6 +1901,7 @@ grow = [
   [81, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [2, "Keep a live WebView in a floating macOS reading panel. The modules team adds app-owned controls to Reading Room on 2026-12-24."],
   [53, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
+  [9, "A Mac app can pause its work when its window is covered, minimized or hidden."],
 ]
 
 [[piece]]
@@ -2928,6 +2929,7 @@ grow = [
   [7, "Round the ascent, descent and line gap of shaped AppKit text to whole pixels"],
   [2, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
   [1, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
+  [16, "A Mac app can pause its work when its window is covered, minimized or hidden."],
 ]
 
 [[piece]]
@@ -5766,6 +5768,7 @@ grow = [
   [1, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [16, "Name an unknown development flag and its nearest match before launch"],
   [54, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
+  [70, "A Mac app can pause its work when its window is covered, minimized or hidden."],
 ]
 
 [[piece]]
