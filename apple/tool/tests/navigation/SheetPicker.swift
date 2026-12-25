@@ -53,7 +53,8 @@ extension NavigationChecks {
 
       for (opener, source, label, reply) in [
         ("Expand", "Choose", "Done", "96 px"), ("Expand bar", "Bar choose", "Cancel", "cancelled"),
-        ("Expand bar", "Tool choose", "Done", "96 px"), ("Open pane", "Bar choose", "Done", "96 px"),
+        ("Expand bar", "Tool choose", "Done", "96 px"),
+        ("Open pane", "Bar choose", "Done", "96 px"),
       ] {
         press(opener)
         guard
