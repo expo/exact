@@ -767,6 +767,7 @@ pub(super) fn trim(
             runtime
         })
     } else {
+        let runtime = crate::turn_work::report(plan, runtime)?;
         // Retire entries now to keep release scans O(live) (LLP 1247.002 D1).
         const RELEASE_PAIRS: &[(&str, &str)] = &[
             (",capabilities=[],work=[],cancelled=[],deliveries=[]", ""),
