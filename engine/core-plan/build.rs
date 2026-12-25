@@ -228,6 +228,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
     println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
     println!("cargo:rustc-check-cfg=cfg(exact_live_options)");
+    product::marked("exact_format_hours", product::code_links::FORMAT_HOURS);
     println!("cargo:rustc-check-cfg=cfg(exact_localized)");
     if localized() {
         println!("cargo:rustc-cfg=exact_localized");
