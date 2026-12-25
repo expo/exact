@@ -30,7 +30,8 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   var textMark = MacGlyphMark() {
     didSet { if oldValue.range != textMark.range { invalidateDisplay() } }
   }
-  private var selectionAnchor: Int?
+  private enum Unit { case character, word, paragraph }
+  private var anchor: (range: Range<Int>, unit: Unit)?
   private var cachedGlyphBounds: (session: UnsafeMutableRawPointer, end: CGFloat, right: CGFloat)?
   var axHidden: Bool = false
   var pointerEventsNone = false
@@ -51,7 +52,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   func resetForRecycle(keeping wire: String? = nil) {
     setBoxPaint(nil)
     textMark = MacGlyphMark()
-    (selectedRange, selectionAnchor) = (nil, nil)
+    clearSelection()
     if wire == nil { (host, ink, cachedGlyphBounds) = (nil, nil, nil) }
     // The wire includes font, positions and run paint. The old row owns both highlights.
     if wire.map({ macSameUTF8($0, wireString) }) != true {
@@ -78,39 +79,96 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
     if !sameGlyphs {
       let old = sourceText
       (wireString, document, cachedGlyphBounds) = (wire, ExglWire.decodeWire(wire) ?? .empty, nil)
-      if selectedRange != nil || selectionAnchor != nil || textMark.range != nil,
-        !macSameUTF8(old, sourceText)
-      {
-        textMark = MacGlyphMark()
-        (selectedRange, selectionAnchor) = (nil, nil)
+      // An append keeps the selection. A mark ends with the text it was made for.
+      if textMark.range != nil, !macSameUTF8(old, sourceText) { textMark = MacGlyphMark() }
+      if anchor != nil || selectedRange != nil {
+        let bytes = sourceText.utf8
+        let end = max(anchor?.range.upperBound ?? 0, selectedRange?.upperBound ?? 0)
+        // A combining mark can extend the last character even if the old bytes are intact.
+        if !bytes.starts(with: old.utf8) || end > bytes.count
+          || String.Index(bytes.index(bytes.startIndex, offsetBy: end), within: sourceText) == nil
+        {
+          clearSelection()
+        }
       }
     }
     invalidateDisplay()
   }
 
+  func clearSelection() {
+    anchor = nil
+    selectedRange = nil
+  }
+
+  private func takeAnchor() {
+    guard let host, host.editorData.glyphAnchor !== self else { return }
+    host.editorData.glyphAnchor?.clearSelection()
+    host.editorData.glyphAnchor = self
+  }
+
+  private func unitRange(at point: CGPoint, _ unit: Unit) -> Range<Int>? {
+    guard let offset = document.hitTestCharacter(at: point, cluster: unit != .character) else {
+      return nil
+    }
+    if unit == .character { return offset..<offset }
+    let text = sourceText
+    let bytes = text.utf8
+    guard offset >= 0, offset < bytes.count else { return nil }
+    let index = bytes.index(bytes.startIndex, offsetBy: offset)
+    let character = text.rangeOfComposedCharacterSequence(at: index)
+    let range: Range<String.Index>
+    if unit == .paragraph {
+      var start = text.startIndex
+      var end = text.endIndex
+      var contents = text.endIndex
+      text.getParagraphStart(&start, end: &end, contentsEnd: &contents, for: character)
+      range = start..<(start == contents ? end : contents)
+    } else {
+      // The word that a native paragraph selects.
+      let word = NSAttributedString(string: text).doubleClick(at: index.utf16Offset(in: text))
+      range = Range(word, in: text) ?? character
+    }
+    return bytes.distance(
+      from: bytes.startIndex, to: range.lowerBound)..<bytes.distance(
+        from: bytes.startIndex, to: range.upperBound)
+  }
+
+  private func extend(to range: Range<Int>) {
+    guard let base = anchor?.range else { return }
+    let start = min(base.lowerBound, range.lowerBound)
+    let end = max(base.upperBound, range.upperBound)
+    selectedRange = start == end ? nil : start..<end
+  }
+
   override func mouseDown(with event: NSEvent) {
     if event.modifierFlags.contains(.control) {
-      selectionAnchor = nil
+      anchor = nil
       return super.rightMouseDown(with: event)
     }
-    guard let offset = document.hitTestCharacter(at: convert(event.locationInWindow, from: nil))
-    else {
-      selectedRange = nil
-      return
+    let unit: Unit = event.clickCount >= 3 ? .paragraph : event.clickCount == 2 ? .word : .character
+    guard let range = unitRange(at: convert(event.locationInWindow, from: nil), unit) else {
+      return clearSelection()
     }
     window?.makeFirstResponder(self)
-    if event.clickCount >= 2 {
-      (selectedRange, selectionAnchor) = (0..<sourceText.utf8.count, nil)
-      return
+    takeAnchor()
+    if unit == .character, event.modifierFlags.contains(.shift), let base = anchor?.range {
+      // A click before the selected word keeps that word.
+      let start = min(selectedRange?.lowerBound ?? base.lowerBound, range.lowerBound)
+      let fixed = start < base.lowerBound ? base.upperBound : base.lowerBound
+      anchor = (fixed..<fixed, .character)
+    } else {
+      anchor = (range, unit)
     }
-    (selectionAnchor, selectedRange) = (offset, nil)
+    extend(to: range)
   }
 
   override func mouseDragged(with event: NSEvent) {
-    guard let anchor = selectionAnchor,
-      let cur = document.hitTestCharacter(at: convert(event.locationInWindow, from: nil))
-    else { return }
-    selectedRange = anchor == cur ? nil : min(anchor, cur)..<max(anchor, cur)
+    guard let unit = anchor?.unit else { return }
+    var point = convert(event.locationInWindow, from: nil)
+    if !visibleRect.contains(point), autoscroll(with: event) {
+      point = convert(event.locationInWindow, from: nil)
+    }
+    if let range = unitRange(at: point, unit) { extend(to: range) }
   }
 
   @objc func copy(_ sender: Any?) {
@@ -120,7 +178,10 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   }
 
   override func selectAll(_ sender: Any?) {
-    if !sourceText.isEmpty { selectedRange = 0..<sourceText.utf8.count }
+    guard !sourceText.isEmpty else { return }
+    takeAnchor()
+    anchor = (0..<0, .character)
+    selectedRange = 0..<sourceText.utf8.count
   }
 
   // Preserve the system tint over white while letting a coloured surface show through.
