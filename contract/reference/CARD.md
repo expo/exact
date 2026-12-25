@@ -29,16 +29,17 @@ firstGraphemes(text, n) -> string
 xs.flat() -> T[]
 floor(n) -> number
 formatDate(msOrDay, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short") -> string
-formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
+formatDateRange(from, to, "medium"|"month-year"|"month-day") -> string
+formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string
 formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
-formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string  (99.6%)
+formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
 formatShortcut(chord) -> string
 formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min east of UTC)
 fragment(entry) -> string
 frame(id) -> Geometry  (action)
 go(router, location) -> Router
 s.includes(x) -> bool  (text or list)
-s.indexOf(x) -> number  (-1 for none)
+s.indexOf(x) -> number
 s.isEmpty() -> bool
 xs.join(sep) -> string
 s.length -> number  (text or list)
@@ -71,7 +72,7 @@ sqrt(x) -> number
 stack(router) -> Entry[]
 text.startsWith(prefix) -> bool
 sum(xs) -> number
-t("key", name=value) -> string  (localized)
+t("key", name=value) -> string
 n.toFixed(digits) -> string  (literal digits)
 text.toLowerCase() -> string
 top(router) -> Entry
