@@ -4268,6 +4268,7 @@ grow = [
   [412, "An iOS app can answer module calls in Rust with dependencies from Cargo or the app."],
   [2, "A press of the record button without microphone permission leads the person to the app and its Settings page."],
   [194, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
+  [9, "Draw translucent selection and module marks behind shaped text on macOS. The selection of a shaped label covered a coloured surface with an opaque colour."],
 ]
 
 [[piece]]
@@ -5895,6 +5896,7 @@ grow = [
   [8, "A Mac dialog with a width in percent follows the window while it is open, so it no longer sticks out of a window made narrower."],
   [20, "A box in a Mac scroll view slides to its new place only when a part of its way is visible, also when it passes through or is interrupted."],
   [172, "Lets a tool record each update of the window of a Mac app in development while it is hidden, to find late, repeated and blank frames."],
+  [70, "Draw translucent selection and module marks behind shaped text on macOS. The selection of a shaped label covered a coloured surface with an opaque colour."],
 ]
 
 [[piece]]
