@@ -264,3 +264,65 @@ test('a WebSocket follows its room, and a send goes to the open one',()=>rooms(r
   await show('log','a1,b1');
   expect(calls.length).toBe(2);
 },{socket:true}),30000);
+
+test('`pointer` picks the value out of each event, and an app can wait longer before each retry',()=>rooms(roomApp({
+  source:`  origin serving
+  url "/rooms/{id}/events"
+  header "X-Token" "{token}"
+  pointer "/data/message"`,
+}).replace('  action closed:\n    ends = ends + 1\n',`  state tries = 0
+  state down = false
+  action closed:
+    ends = ends + 1
+    down = true
+  action again:
+    tries = tries + 1
+    down = false
+    refresh event
+  task retry when down key=tries:
+    after(min(30000, 50 * pow(2, tries)), again)
+`),async({call,text,show})=>{
+  const first=await call(0);
+  first.send(frame({data:{message:{text:'a1'}},id:7}));
+  await show('event','a1');
+  first.send(frame({type:'typing'}));
+  await show('status','failed');
+  await show('ends','1');
+  expect(await text('event')).toBe('a1');
+  const second=await call(1);
+  expect(second.room).toBe('a');
+  second.end();
+  const third=await call(2);
+  third.send(frame({data:{message:{text:'a2'}}}));
+  await show('log','a1,a2');
+  await show('status','ready');
+}),30000);
+
+test('publication refuses a stream that keeps, pages or repeats, and says why',()=>{
+  const root=mkdtempSync(join(tmpdir(),'exact-rooms-refused-'));
+  const app=resource=>`source room(id: string) -> string:
+  origin serving
+  url "/rooms/{id}/events"
+component App:
+  state seen = 0
+${resource}
+  action record:
+    seen = seen + 1
+  view:
+    text seen
+`;
+  try{
+    for(const [resource,why] of [
+      ['  resource event = room("a") keep','Remove `keep` from event'],
+      ['  resource event = room(cursor ?? "a")\n    pages cursor: string\n    next p => some(p)\n    limit 2','one reply per page'],
+      ['  resource event = room(x) for x in ["a", "b"] as shape string','allows six'],
+      ['  resource event = room("a")',null],
+    ]){
+      write(root,app(resource),{event_streams:{event:{on_event:'record'}}});
+      const checked=Bun.spawnSync([cli,'check','web','--json'],{cwd:root});
+      const errors=JSON.parse(checked.stdout).findings.filter(f=>f.severity==='error').map(f=>f.message);
+      if(why===null)expect(errors).toEqual([]);
+      else expect(errors.join('\n')).toContain(why);
+    }
+  }finally{rmSync(root,{recursive:true,force:true});}
+},30000);

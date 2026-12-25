@@ -183,6 +183,7 @@ fn a_stream_follows_its_arguments_and_shows_no_event_of_the_earlier_ones() {
 source room(id: string, token: string) -> Event:
   url "https://chat.example/rooms/{id}"
   header "X-Token" "{token}"
+  pointer "/data"
 component Rooms:
   state id = "a"
   state token = "one"
@@ -216,7 +217,7 @@ component Rooms:
     .unwrap();
     run(
         app,
-        r#"answer events "event" with [at 1 {"text":"1"}, at 5 {"text":"2"}] close at 9
+        r#"answer events "event" with [at 1 {"data":{"text":"1"}}, at 5 {"data":{"text":"2"}}] close at 9
 test "Another room":
   clock +1
   expect text "event" == "1"

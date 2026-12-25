@@ -132,20 +132,25 @@ impl EventStream {
         if plan.pagination(ResourcesId(i as u32)).is_some() {
             return Err(format!("{name} is paginated and needs one reply per page"));
         }
+        if !row.each.is_empty() {
+            return Err(format!("Remove `for` from {name}. Each row would hold a connection, and a browser allows six to a host over HTTP/1.1. Read one stream that carries every row"));
+        }
+        if row.keep {
+            return Err(format!(
+                "Remove `keep` from {name}. An event from an earlier visit would be shown as if it were live"
+            ));
+        }
         let fetch = plan
             .fetch_named(plan.str(row.source))
             .ok_or_else(|| format!("{name} needs a declared source with a URL"))?;
-        if !row.each.is_empty()
-            || row.keep
-            || plan.str(fetch.method) != "GET"
+        if plan.str(fetch.method) != "GET"
             || !plan.str(fetch.body).is_empty()
-            || !plan.str(fetch.pointer).is_empty()
             || plan
                 .fetch_parts(fetch.headers)
                 .any(|(n, _)| n.eq_ignore_ascii_case("accept"))
         {
             return Err(format!(
-                "{name} needs a GET without keep, pointer or an Accept override"
+                "{name} needs a GET without a body or an Accept override"
             ));
         }
         let callback = |name: &str| -> Result<ActionsId, String> {
