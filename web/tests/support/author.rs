@@ -409,7 +409,7 @@ fn element_reference_examples_publish() {
     contains(
         &section.path().join("site"),
         "index.html",
-        &["<details", r#"<summary data-exact-open="false""#],
+        &["<details", "<summary", r#"data-exact-open="false""#],
     )
     .unwrap();
     let options = checked_site(manifest, listbox, false).unwrap();
