@@ -10,6 +10,7 @@ final class Observe: XCTestCase {
     let bar = app.navigationBars.firstMatch
     let deck = bar.buttons["Deck"]
     let cards = bar.buttons["Cards"]
+    let back = bar.buttons.firstMatch
     let page = app.staticTexts["Card page"]
     func expect(_ text: String) {
       XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 10), text)
@@ -36,12 +37,11 @@ final class Observe: XCTestCase {
 
     app.buttons["Open card"].tap()
     XCTAssertTrue(page.waitForExistence(timeout: 10))
-    XCTAssertTrue(bar.buttons["Kanji"].exists, "Back names the deck")
     let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5))
     let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.13, dy: 0.5))
     edge.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.3)
     XCTAssertTrue(page.waitForExistence(timeout: 10))
-    XCTAssertTrue(bar.buttons["Kanji"].isHittable, "Back stays after a cancelled swipe")
+    XCTAssertFalse(cards.exists, "a cancelled swipe keeps the card's bar")
     let far = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
     edge.press(forDuration: 0.05, thenDragTo: far)
     expectCards("after a swipe")
@@ -51,5 +51,14 @@ final class Observe: XCTestCase {
     app.buttons["Edit"].tap()
     expect("Cards panel, 1 edits")
     expectCards("after the menu")
+
+    // Back's menu names the deck by its heading. UIKit puts the first row over the button.
+    app.buttons["Open card"].tap()
+    XCTAssertTrue(page.waitForExistence(timeout: 10))
+    back.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).press(forDuration: 0.9)
+    let choice = app.buttons["Kanji"]
+    XCTAssertTrue(choice.isHittable, "Back names the deck")
+    choice.tap()
+    expectCards("after Back's menu")
   }
 }
