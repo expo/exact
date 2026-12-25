@@ -626,7 +626,7 @@ component Choice(label: string, chosen: action(string)):
 - Give a prop a default of its declared type to make it optional. A default can use file-level `data`, functions and enum cases. Pass values that depend on other props or state at the use site. The only default of an `action` prop is `noop`, an action that does nothing, as in `closed: action(string) = noop`. With this default, a bare `action` means `action()`, which takes no arguments. An `event` and an injected action take no default. A use that leaves out a required prop is refused (`syntax-missing-prop`).
 - `in label: string` and `event chosen(name: string)` (or `event chosen(string)`) declare one prop each, on their own lines. An `event` is a prop that takes an action.
 - `style: sizing?` lets a use set the component's size with `style=[Name]`. The component writes `style=[style]` once, on its one outer element. See [Size a component where it is used](styles.md#size-a-component-where-it-is-used).
-- `slot` accepts the unnamed nodes indented under a use, and `children` draws them. A component has at most one unnamed `slot`. A [`slot:` block](contract.md#let-a-group-own-the-selection) lists values and actions that components in that content can read with `inject:`.
+- `slot` accepts the unnamed nodes indented under a use, and `children` draws them. A component that has only named slots refuses unnamed nodes (`syntax-no-slot`). A component has at most one unnamed `slot`. A [`slot:` block](contract.md#let-a-group-own-the-selection) lists values and actions that components in that content can read with `inject:`.
 - `@footer: view` (or `@footer`) requires a fill at every use (`type-missing-slot`). Write `@footer?: view` or put `slot footer` on its own line to allow omission. A route cannot fill a named slot.
 - Draw each declared slot in the component’s view with a placeholder such as `@footer` (`type-undrawn-slot`).
 - Put `@footer:` directly under the use. For a conditional fill, write `@footer when shown:`. Indent content under either form, even for an optional slot. A bare `@footer` under the use goes to `children`. To forward a slot, put its placeholder inside the fill. The compiler refuses unknown names (`type-unknown-slot`) and misplaced fills (`type-misplaced-slot`).
@@ -1189,7 +1189,7 @@ The compiler has 105 tags, including the headings `h1` to `h6`. Other tags with 
 | `hr` | A thin line between groups. | All five |
 | `scroll` | A box that scrolls. | All five |
 | `ul`, `ol`, `li` | A list and its items. | All five |
-| `list` | A list of rows. `virtualized=true` creates only rows near the visible area. Use `listStyle="inset-grouped"` for groups of sections. To virtualize a grouped list, repeat a single `section` in a keyed `for`. The list builds whole sections near the visible area. | All five. For a vertical list with a `for` directly inside it on the web, use `listStyle="none"` or `virtualized=true`. |
+| `list` | A list of rows. `virtualized=true` creates only rows near the visible area. Use `listStyle="inset-grouped"` for groups of sections. To virtualize a grouped list, repeat a single `section` in a keyed `for`. The list builds whole sections near the visible area. | All five. A browser has no list cell, so the web draws the rows as written. |
 | `table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td` | A table. `colspan` and `rowspan` go on a cell, and `scope` on a `th`. A `rowspan` of 0 covers the rest of the row group. | All five. Linux refuses `colspan` and `rowspan`. |
 | `dl`, `dt`, `dd` | A list of terms and descriptions. | All five. Only the web accepts a `dd` directly inside a `for`. |
 | `dialog` | A modal dialog. | All five |
@@ -1780,7 +1780,7 @@ and returns immediately.
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `load(id)` | Loads a `video` or `audio` again. | None yet |
-| `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web, standalone iOS. |
+| `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web, standalone iOS. Standalone macOS on a `video`. |
 | `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
 | `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. For an `image`, the grammar accepts `presentation="window"` or `"panel"`. The other options require `presentation=`. | Web on a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
 | `playSound(src[, at=, gain=, group=, playbackRate=, pan=])`, `playSounds(hits)` | Plays one or more declared WAV files after a user gesture. `at` is in milliseconds on the `performanceNow()` clock. | Web |
