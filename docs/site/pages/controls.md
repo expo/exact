@@ -60,6 +60,8 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux. "Add on
 
 Set `buttonStyle` to `plain`, `gray`, `tinted`, `filled`, `borderless`, `bordered`, `bordered-tinted`, `bordered-prominent`, `glass`, `prominent-glass`, `clear-glass` or `prominent-clear-glass`. iOS draws all twelve. Before iOS 26, the four glass styles draw as `bordered` or `bordered-prominent`.
 
+The web accepts `buttonStyle` and ignores it: every style is the browser's plain button. To draw a prominent button there, give the button its own `background-color` in place of `buttonStyle`.
+
 On macOS, `button "Review now" buttonStyle="bordered-prominent" press=review` uses the system accent color. `filled` uses the same color. Neither `accent-color` nor a Forma `AccentColor` override changes these button faces. AppKit keeps the button’s natural size and draws its pressed and disabled states. If you lower `opacity` on a disabled prominent button, that value controls the dimming. The style leaves the window’s default action and Return key behavior unchanged.
 
 On macOS, `plain` and `borderless` hide the bezel. AppKit also draws the four glass styles.
@@ -68,7 +70,7 @@ On Android, `filled` and `bordered-prominent` use the accent with a contrasting 
 
 A button whose title changes can keep one width: see [Keep a button as wide as its longest title](styles.md#keep-a-button-as-wide-as-its-longest-title).
 
-The web accepts `buttonStyle` and ignores it, and Linux refuses it. A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
+Linux refuses `buttonStyle`. A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
 
 ## Text fields
 
