@@ -467,6 +467,7 @@ impl Sites {
             self.instances.push(Instance {
                 component: body.name.clone(),
                 parent: None,
+                call: body.span,
                 span: None,
             });
             let capture = self.capture_uses;
@@ -478,6 +479,7 @@ impl Sites {
                     Some(Instance {
                         component: name.clone(),
                         parent: Some(base),
+                        call: *span,
                         span: capture.then_some(*span),
                     })
                 }));
@@ -629,7 +631,14 @@ impl Sites {
                 .iter()
                 .zip(&ex.state_instances)
                 .map(|(s, i)| declared(&s.name, s.span, *i))
-                .chain(root.mutations.iter().map(|m| declared(&m.name, m.span, 0)))
+                .chain(root.mutations.iter().flat_map(|m| {
+                    let count = if ex.instance_mutations.contains(&m.name) {
+                        3
+                    } else {
+                        1
+                    };
+                    std::iter::repeat_n(declared(&m.name, m.span, 0), count)
+                }))
                 .collect(),
             derives: root
                 .derives

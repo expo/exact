@@ -159,23 +159,27 @@ A [session actor](#share-typescript-state-across-calls) can also await a request
 
 **Only development builds support this declaration until verification on a physical iPhone and approval of the beta waiver.** With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos` for the Mac. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
 
-Add this field to `app.json` to keep one TypeScript client in memory between calls. Name exactly one Contract app source exported from `app.ts`.
+Add this field to `app.json` to keep one TypeScript client in memory between calls. Name every Contract app source that uses the client. Export each one from `app.ts`.
 
 ```json
 {
-  "dataActor": { "scope": "session-reset", "sources": ["countCalls"] }
+  "dataActor": { "scope": "session-reset", "sources": ["addNote", "notes"] }
 }
 ```
 
 ```ts
-let count = 0
+const store: string[] = []
 
-export function countCalls(step: number): number {
-  return ++count
+export function addNote(text: string): number {
+  return store.push(text)
+}
+
+export function notes(): string {
+  return store.join(", ")
 }
 ```
 
-For example, bind `resource calls = countCalls(step) as shape number else empty()` and increment `step` on each press. The first result is 1 and the next two are 2 and 3. Only this export keeps its module state. Every other source starts fresh on each call.
+Both sources use the same `store`. Bind them in Contract with `resource list = notes() as shape string else empty()` and `mutation saved as shape number refreshes list`. After `send saved = addNote("Milk")` in an action, `list` shows the new note. Only the named sources share their module state. Every other source starts fresh on each call.
 
 To share one refresh between callers, name `session` in `dataActor.sources` and keep its promise in the module. Replace the example origin in both the grant and the request. Keep credentials out of the bundle.
 
@@ -196,7 +200,7 @@ export function session(): Promise<number> {
 }
 ```
 
-The actor can have one request in flight. Join its promise or await it before starting another. Use `await fetch(url, {})` for a GET. The options also accept string headers and a text or binary body. The reply contains `status`, lowercase `headers` and the complete `body` as an `ArrayBuffer`. The client can answer other calls while it waits. Resetting navigation, closing the session or replacing the code cancels the request. Losing one caller leaves a shared refresh running. A cancelled write may already have reached the server.
+The sources of an actor share one request at a time. Join its promise or await it before starting another. Use `await fetch(url, {})` for a GET. The options also accept string headers and a text or binary body. The reply contains `status`, lowercase `headers` and the complete `body` as an `ArrayBuffer`. The client can answer other calls while it waits. Resetting navigation, closing the session or replacing the code cancels the request. Losing one caller leaves a shared refresh running. A cancelled write may already have reached the server.
 
 The actor returns one answer per call. It has no sockets or timers. Save anything you need after a restart separately.
 
@@ -357,7 +361,7 @@ For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, or a sta
 | Show an empty state | [`use EmptyState from "exact:content"`](controls.md#content-helpers) in a Contract file |
 | Animate a loading indicator | [Contract keyframes](motion.md#play-a-sequence-with-keyframes). No host plays the shared clock from `exact:motion` yet. |
 
-The `fetch` URL must match a `net.fetch` grant in `app.ts`. Module initialization cannot send requests. The session actor can send one on any call. Any other function can send one only for a non-durable mutation that a Contract action issued with `send`. A resource read cannot, even when it calls the same function as the mutation.
+The `fetch` URL must match a `net.fetch` grant in `app.ts`. Module initialization cannot send requests. The sources that `dataActor` names can send one on any call. Any other function can send one only for a non-durable mutation that a Contract action issued with `send`. A resource read cannot, even when it calls the same function as the mutation.
 
 Use `fetch(url, method?, body?)` to send text and read the response as text. To set headers, send bytes or read the status, pass an options object. An app with `dataActor` has only the options form, and every function in its `app.ts` must `await` the result.
 
@@ -410,7 +414,7 @@ Named sources receive no `Storage` object. Native builds and the hostless runner
 
 On the web, call the clock and UUID functions directly inside a function. The grants in `app.ts` apply to its imports too. Avoid generating IDs inside a resource that may refresh.
 
-The web also refuses state outside a function, including a top-level `let` or `var`, a top-level statement, and a top-level `const` whose value can change, unless it is wrapped in `Object.freeze`. Write functions that use only their arguments and constants, so they behave the same on every host.
+The web also refuses state outside a function, including a top-level `let` or `var`, a top-level statement, and a top-level `const` whose value can change, unless it is wrapped in `Object.freeze`. A top-level `const` can use the ones declared above it in the same file, as in `const AREA = WIDTH * HEIGHT`. Write functions that use only their arguments and constants, so they behave the same on every host.
 
 ibex gives a call two seconds to run, with a [fresh deadline after a local operation](#keep-a-client-for-one-ios-session). Each runtime has 64 MiB of memory and 1 MiB of stack. ibex refuses `eval` and `Function`.
 
@@ -440,3 +444,5 @@ The build uses the first value it finds in the process environment, `.env.local`
 - A platform feature, such as the camera or a file: a standard package or an [app-owned module](../../@main/modules/AUTHORING.md).
 
 Put logic that every host runs in `app.ts`. [Data answered in Rust](rust-data.md) reaches only some hosts: fixed answers run on the web, iOS and Linux, and live queries on Linux. macOS reads live data from `store.rs`.
+
+An app-owned module can answer its `async` and `read` operations in Rust on [iOS](../../@main/modules/AUTHORING.md#write-an-ios-provider-in-rust), [Linux and Windows](../../@main/modules/AUTHORING.md#implement-the-same-member-on-each-host). On Linux, an app that uses such a module cannot also have an `app.ts`. On Windows, an app can have both, but `app.ts` cannot call the module.

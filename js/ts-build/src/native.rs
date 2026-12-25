@@ -67,6 +67,12 @@ pub(super) fn product(
             publication,
         )?;
         if publication == Publication::Actor {
+            if b.secrets.is_some() {
+                return Err(BuildError::new(
+                    "contract-ts-admission",
+                    "dataActor cannot load `exact:secrets`. Remove the import from the actor entry.",
+                ));
+            }
             if b.fetch.as_ref().is_some_and(|lines| {
                 lines.is_empty() || exact_grants::GrantSet::parse(&lines.join("\n")).is_err()
             }) {

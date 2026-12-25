@@ -144,7 +144,12 @@ pub(super) fn separator_role(
         return None;
     }
     if !cfg!(exact_host_appkit) {
-        let parent = core.reader().get(row.layout?.parent?)?;
+        let reader = core.reader();
+        let mut parent = reader.get(row.layout?.parent?)?;
+        // A section's rules separate the rows of its menu.
+        if parent.properties.role() == Some(Role::Group as u32) {
+            parent = reader.get(parent.layout?.parent?)?;
+        }
         if parent.properties.role() != Some(Role::Menu as u32) {
             return None;
         }
@@ -1290,10 +1295,7 @@ pub(super) fn display_fields(
     )?;
     // An empty bound value can match an option. Only an unbound select defaults
     // to its first enabled option.
-    #[cfg(any(
-        not(exact_core_product),
-        all(exact_select_control, not(exact_host_appkit))
-    ))]
+    #[cfg(any(not(exact_core_product), exact_select_control))]
     if kind == Kind::Select && fields.text.is_none() {
         fields.text = row.properties.owned(StringProperty::Value)?;
     }
@@ -1315,8 +1317,10 @@ pub(super) fn display_fields(
             }
         }
     }
+    // The label row of an option carries its value, which an accessible name cannot replace.
+    // A product without selects has no option to find under a name.
     if kind == Kind::Text
-        && fields.label.is_none()
+        && (fields.label.is_none() || cfg!(any(not(exact_core_product), exact_select_control)))
         && row
             .properties
             .string(StringProperty::SemanticTag)

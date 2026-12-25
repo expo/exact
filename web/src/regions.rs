@@ -42,6 +42,12 @@ pub(crate) use name_guards::{
 };
 
 type Files = BTreeMap<String, Vec<u8>>;
+pub(crate) enum SiteKey {
+    Bare,
+    Qualified,
+    Repeated,
+}
+
 pub(crate) struct Document {
     pub activation: std::ops::Range<usize>,
     pub shape_bytes: usize,
@@ -52,7 +58,7 @@ pub(crate) struct Document {
     pub window_baked: bool,
     pub view: std::ops::Range<usize>,
     pub edits: Vec<Edit>,
-    pub sites: BTreeMap<exact_plan::NodesId, bool>,
+    pub sites: BTreeMap<exact_plan::NodesId, SiteKey>,
     pub covered: bool,
     pub pattern_shell: bool,
     pub deferred_href: bool,
@@ -369,7 +375,7 @@ fn scalar_cold_script(
 ) -> cold::ColdScript {
     let entry = cold::cold_entry(press);
     let origin = crate::admission::clock::cold_origin(plan, timers);
-    let recorder = document.cold.activation();
+    let recorder = document.cold.replay(plan);
     let finish = pick(document.cold.actions(), "drain();");
     cold::ColdScript::inline(format!(
         "<script>(()=>{{const r=document.currentScript.parentElement,regionState={{slots:[]{entry}}};{origin}{recorder}{js}{finish}"
@@ -426,6 +432,7 @@ pub(crate) fn record_policies(
     split: &crate::native_route::SplitOutcome,
     files: &Files,
     import_map: &crate::chunk_api::ImportMap,
+    head: &crate::chunk_api::HeadSources,
 ) -> Result<(), String> {
     if let Some(regions) = &mut census.regions {
         regions["policies"] = crate::chunk_api::policies(
@@ -435,6 +442,7 @@ pub(crate) fn record_policies(
             split.verified_template_modules,
             false,
             false,
+            head,
         )?;
         #[cfg(test)]
         {
