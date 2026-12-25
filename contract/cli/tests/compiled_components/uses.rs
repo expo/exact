@@ -63,7 +63,7 @@ fn a_page_is_told_the_same_however_often_it_calls_a_component() {
         ("lower-press-not-control", "column press=tap\n  text label"),
         (
             "lower-control-image-unnamed",
-            "button appearance=\"none\" press=tap\n  image \"symbol:add\"",
+            "button appearance=\"none\" press=tap\n  text \" \"\n  image \"symbol:add\"",
         ),
         (
             "lower-attr-value",
