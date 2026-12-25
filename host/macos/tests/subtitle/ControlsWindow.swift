@@ -24,10 +24,11 @@ extension ExactMacAppDelegate {
       guard let action = button.action, NSApp.sendAction(action, to: button.target, from: button)
       else { fatalError("cannot press \(name)") }
     }
+    until("the subtitle is \(window.subtitle)") { window.subtitle == "12 left" }
     press("Review", in: window)
     guard let skip = window.toolbar?.items.first(where: { $0.label == "Skip" }), !skip.isEnabled
     else { fatalError("no dimmed Skip in the toolbar") }
-    until("the count stays") { shown("11 due") }
+    until("the count stays") { shown("11 due") && window.subtitle == "11 left" }
     guard window.toolbar?.items.contains(where: { $0.label == "Send" }) == false
     else { fatalError("the toolbar shows a button of the hidden page") }
     guard let note = host.testIds.first(where: { $0.value == "note" })?.key,
@@ -36,6 +37,8 @@ extension ExactMacAppDelegate {
     until("no sheet") { host.routeSheets.front != nil }
     let sheet = host.routeSheets.front
     until("the sheet is called \(sheet?.title ?? "nothing")") { sheet?.title == "Note" }
+    guard window.subtitle == "11 left"
+    else { fatalError("under the sheet the subtitle is \(window.subtitle)") }
     press("Done", in: sheet)
     until("the sheet stays") { host.routeSheets.front == nil }
   }
