@@ -1618,7 +1618,7 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `focus(id)` | Focuses an element. | All five |
-| `focus()` | Brings the app's window forward. | iOS, macOS, Android, Linux |
+| `focus()` | Brings the app's window forward. | iOS, macOS, Android, Linux, Windows |
 | `blur()`, `blur(id)` | Removes focus. | All five |
 | `selectText(id)` | Selects a field's text. | Web, iOS, macOS, Linux |
 | `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Linux. iOS refuses the direction. |
@@ -1655,8 +1655,8 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `showPopover(id[, source=])`, `hidePopover(id)` | Opens and closes a popover. `source` is the ID of the element it opens beside. | Web, iOS, macOS |
 | `togglePopover(id[, source=])` | Opens a closed popover, or closes an open one. | Web |
 | `openWindow(location[, reuse=])` | Opens a route in a window. It needs `routes`. | All five |
-| `close()` | Closes the window. | iOS, macOS, Android, Linux |
-| `hideWindow()` | Hides the window. | macOS |
+| `close()` | Closes the window. | iOS, macOS, Android, Linux, Windows |
+| `hideWindow()` | Hides the window. The app needs `keepRunning` or, on macOS, a status item. | macOS, Windows |
 | `setWindowOpacity(value)` | Sets the window's opacity, from 0 to 1. | macOS |
 | `exitFullscreen()` | Leaves full screen for the app's element on the web or the window on macOS. | Web, macOS |
 
