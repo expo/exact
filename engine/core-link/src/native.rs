@@ -287,13 +287,19 @@ pub fn emit_module_development(p: &Plan, images: bool, tier2: bool) -> Result<St
 
 /// Select the reader for replacement plans before compiling the product.
 pub fn enable_plan_updates(links: &mut String) {
-    use exact_plan::code_links::{header, FAMILY_HEADINGS, GRID_ROWS, INLINE_SIDES, REREADS};
+    use exact_plan::code_links::*;
     if links.starts_with(header(false)) {
         links.replace_range(..header(false).len(), header(true));
     } else {
         assert!(links.starts_with(header(true)), "regenerate the core links");
     }
-    for marker in [FAMILY_HEADINGS, INLINE_SIDES, GRID_ROWS, REREADS] {
+    for marker in [
+        FAMILY_HEADINGS,
+        INLINE_SIDES,
+        GRID_ROWS,
+        ITEM_ORDER,
+        REREADS,
+    ] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);
         }
@@ -597,6 +603,7 @@ pub(super) fn admit_product(
     })?;
     if host == AdmissionHost::UIKit && admission.missing.contains_key("table.profiles") {
         super::check_uikit_decorations(plan)?;
+        super::check_uikit_atoms(plan)?;
     }
     reported.retain(|key, _| admission.missing.contains_key(key));
     if host == AdmissionHost::AppKit && !admission.missing.is_empty() {

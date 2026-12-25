@@ -133,6 +133,8 @@ pub(crate) struct Census {
     pub edit_only: bool,
     /// The build only checks the app, so the release decides which routes load separately.
     pub check_only: bool,
+    /// The page around an embedded module owns the fit, also while the excluded arms are checked.
+    pub outer_fit: bool,
     pub keep_omitted_style_reader: bool,
     pub edit_environment: String,
     pub shadow_edit: Option<ShadowEdit>,
@@ -453,7 +455,9 @@ impl Census {
         site: &str,
         action: Option<exact_plan::ActionsId>,
     ) -> String {
-        let (value, errors) = crate::expr::collect_with_sites(plan, code, scope);
+        let mut scope = scope.clone();
+        scope.shares_fns = true;
+        let (value, errors) = crate::expr::collect_with_sites(plan, code, &scope);
         #[cfg(test)]
         let errors = if self.first_expression_refusal {
             errors.into_iter().take(1).collect()
