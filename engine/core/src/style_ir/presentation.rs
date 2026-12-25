@@ -143,6 +143,13 @@ impl TextPresentation {
     pub fn size(self, fixed: i32) -> f32 {
         range::points(fixed, self.precise_size)
     }
+    /// This text drawn at another size, which the row then states in layout units.
+    #[cfg(exact_text_fit)]
+    pub(crate) fn resized(mut self) -> Self {
+        self.presence |= 1;
+        self.precise_size = 0;
+        self
+    }
     pub fn scene_weight(self, heading: bool) -> u16 {
         if heading {
             0
