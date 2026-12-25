@@ -683,7 +683,9 @@ names: sources, fetch, load, useEffect, useQuery, query, transient, no-store, vo
 `resource name = source(args) as shape T else empty()` reads a declared Contract `source` or
 collection, a named export in `app.ts`, or a Rust source; arguments are state, so a change asks
 again. Until answered it is `else empty()`. `pending(name)`: in flight; `failed(name)`: no answer;
-`current(name)`: matches current args. `when cond` skips while false. Root only.
+`current(name)`: matches current args. `when cond` skips while false. Root only. It never asks
+again by itself, even after a failure: use `refresh name`, a mutation's `refreshes name` or a
+`live` source.
 
 ```contract
 component App
@@ -736,8 +738,9 @@ component App
   that a source can override or clear with `refusal none`. Without a matching string,
   `code` is `"error"` and `reason` is `""`.
 - `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
-  second, unseen unless the answer differs. The source only reads, and its resource has no `for`
-  or `pages`.
+  second, unseen unless the answer differs, and after each `send` over a declared source. Another
+  `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. The source
+  only reads, and its resource has no `for` or `pages`.
 - `timeout 20000` fails a request with `timeout` after that many milliseconds. A source clears
   its `api`'s with `timeout none`.
 - For a GraphQL error in a 2xx reply, check the first error's `extensions.code`,
@@ -1179,7 +1182,8 @@ component App
 The same field queries a server when a `resource` takes the query as its argument: each
 change asks again (`contract vocab resource`), and the list shows the answer. To ask only on
 the keyboard's Search key (Return on the web and the Mac), as for a slow or costly server,
-the field's `submit` copies the query into the state the resource reads:
+the field's `submit` copies the query into the state the resource reads. `blur()` then closes
+the keyboard, so that it does not cover the answer:
 
 ```contract
 routes nav
@@ -1198,6 +1202,7 @@ component App
     query = v
   action ask
     asked = query.trim()
+    blur()
   view
     main navigationKey=`${top(nav).id}` width="100%" height="100%"
       for e in stack(nav) key=e.id
@@ -1276,6 +1281,35 @@ component App
 - A test taps the tab and types its field: `tap "tab-find"`, `type "speaker-search" "One"`.
 
 More: docs/recipes/tabs.md
+
+## keyboard: close the keyboard after a submit, or keep it open
+names: dismiss keyboard, hide keyboard, close keyboard, keyboard dismiss, Keyboard.dismiss, resignFirstResponder, endEditing, hideSoftInputFromWindow, blurOnSubmit, submitBehavior
+
+A field keeps the focus after its `submit`, as in a browser, so the keyboard stays open for
+the next message or guest. After a search or the last field of a form, call `blur()` in that
+action to close it. On iOS, Return also closes the keyboard of a field without a `submit`.
+
+```contract
+component App
+  state query = ""
+  state asked = ""
+  state draft = ""
+  state sent = ""
+  action ask
+    asked = query.trim()
+    blur()
+  action post
+    sent = draft
+    draft = ""
+  view
+    column padding=16 gap=12
+      input type="search" bind=query submit=ask aria-label="Search" testId="search"
+      text `Results for ${asked}`
+      input bind=draft submit=post aria-label="Message" testId="message"
+      text sent
+```
+
+More: docs/recipes/keyboard-and-focus.md, docs/recipes/chat-thread.md
 
 ## menubar: adding commands to the Mac and iPad menu bars
 names: -exact-menu, -exact-menu-remove, -exact-menu-keys
@@ -1617,13 +1651,18 @@ component App:
       button "Share Link" press=shareLink
 ```
 
+A browser can lack a share sheet. Show the button where the `canShare` field
+of `exactPage()` is true, and a `copyText` button elsewhere. When a host
+refuses a share, nothing opens and its log says why. Closing the sheet is
+not an error.
+
 On iOS and macOS, `exactPage().canShareFiles` is false even with an
 `fs.read` grant. The host check rejects a literal `app:/` path in
 `files=`. If a computed entry is a path, the host refuses the whole
 request at run time.
 
 ## use: an app in several `.contract` files
-names: import, imports, export, exports, require, include, multiple files, several files, split
+names: import, imports, export, exports, require, include, multiple files, several files, split, by platform, platform-specific file
 
 A file's names are its own declarations and those its `use` lines list: `use A, B as C from
 "./file.contract"`. Any component, shape, `fn`, style, keyframes or timeline can be named;
@@ -1647,6 +1686,15 @@ component App
   view
     Tag(label="New")
 ```
+
+`use Sections from "./sections.contract" by platform` lets one target load its own file: a
+build for iOS reads `sections.ios.contract` when it exists beside the named file, and
+`sections.contract` when it does not. The suffix is `ios`, `macos`, `tvos`, `android`, `web`,
+`linux` or `windows`; a check without a target reads the named file. Only the chosen file's own
+`use` lines load, so another target needs no stub for a `local/` package it does not use. The
+named file must exist. Its components are the interface: the chosen file declares each one the
+line names with the same props, callbacks and slot, and may add a prop that has a default. Put
+shared types and functions in a file both `use`.
 
 More: docs/contract-grammar.md (`use`, its paths and packages)
 
