@@ -146,3 +146,6 @@ pub const GRID_ROWS: &str = "// grid row templates\n";
 
 /// Fixed products only need the `order` cascade when a box declares one.
 pub const ITEM_ORDER: &str = "// flex and grid item order\n";
+
+/// The host reads the hours that a person chose only for a plan that writes or shows them.
+pub const FORMAT_HOURS: &str = "// format hours\n";
