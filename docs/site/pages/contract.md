@@ -461,7 +461,28 @@ component App:
 
 ### Evaluation limits
 
-One evaluation, such as one action or the update of one derive, may take at most 65,536 list steps. The compiler warns (`lower-termination-bound`) when it cannot prove that a derive or an action stays within that limit, for example when a state list has no maximum length. Give the state a bounded type, as in `state items: Item[256] = []`, or limit the list with `slice` before you iterate over it. `exact check` gives one warning for each such input, with every place it reaches, so one edit can clear many of them. `split` can make a piece of each character, so give its text an end too, as in `text.slice(0, 1024).split(" ")`. When the text is split once for each row, the warning gives an end that fits the rows. At run time, a derive that reads another derive nests one level, and the nesting stops at 64 levels.
+One evaluation, such as one action or the update of one derive, may take at most 65,536 list steps. Past that, iOS, macOS, Android, Linux and Windows refuse the update and the page keeps what it showed, or a text that needed the value is left empty. If the update came from a reply, `failed(x)` becomes true for that resource, although the network worked. A development page on the web refuses it too and prints `IterationLimit` in the browser console. A published web page usually finishes the work and only gets slow.
+
+Steps multiply when a list is read for each item of another. `items.filter(i => items.some(j => j.id == i.id))` passes the limit at 181 items. A component's derive that is read inside such a function is charged again for each item:
+
+```contract
+fn among(terms: string[], text: string) -> string[] = terms.filter(t => text.includes(t))
+
+component Glossary(rows: string[], terms: string[]):
+  derive whole = rows.join(" ")
+  // `terms.filter(t => whole.includes(t))` would charge the steps of `whole` for each term.
+  derive found = among(terms, whole)
+  view:
+    text `${found.length}`
+
+component App:
+  view:
+    Glossary(rows=["a blue house"], terms=["blue", "red"])
+```
+
+The compiler warns (`lower-termination-bound`) when it cannot prove that a derive or an action stays within the limit, for example when a state list has no maximum length. The warning says at about how many rows the page can stop, or how many times over the limit the worst case is, and names a derive that is charged for each item. Pass that derive's value as an argument of a `fn`, or cap the list. To cap it, give the state a bounded type, as in `state items: Item[256] = []`, or limit the list with `slice` before you iterate over it. `exact check` gives one warning for each such input, with every place it reaches, so one edit can clear many of them. `split` can make a piece of each character, so give its text an end too, as in `text.slice(0, 1024).split(" ")`. When the text is split once for each row, the warning gives an end that fits the rows.
+
+At run time, a derive that reads another derive nests one level, and the nesting stops at 64 levels.
 
 ## Views and repeated content
 
@@ -884,6 +905,8 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
 
 `current(name)` stays true while a `refresh` asks for the same arguments again, where `pending(name)` is also true. If the request for the new arguments fails, `name` keeps the earlier value and `current(name)` stays false. It is also false before the first answer and while the resource's `when` condition is false.
 
+Test `current(name)` before you use the answer for more than display: before an action or a task writes or sends it, in an editable field that shows it, and in the `when` of another resource that is asked with it. Otherwise one record's data can be saved under another's id. For a resource of a declared `source`, `exact check` warns about such a use (`lower-stale-answer`).
+
 Add `when cond` (for example `resource detail = store.item(id) when id != ""`) to skip asking while the condition is false. When the condition turns false, the request in flight is cancelled and the answer goes: `detail` reads as it did before the first answer, and `match` takes `Idle`. After a sign-out with `when token != ""`, the next person never reads the last one's answer. To keep an answer that a condition no longer asks for, copy it to a `state` first. The time and other built-in readings keep their last value. A `resource` calling a declared `source` or a built-in host source (`exactTime()`, `exactAccount()`) infers its type; an external source (such as one from `app.ts`) needs `as shape Type`.
 
 `match` on a resource has four cases: `Ok(value)` for an answer, `Pending` while it is in flight, `Failed(e)` when it failed, and `Idle` for a resource whose `when` condition is false. A resource with no `when` is never `Idle`, so the compiler refuses that case for it (`type-match-unreachable`). Reading a resource directly without `match` (as in [The date](#the-date)) reads its current value, or the type's empty default until an answer arrives (`else empty()` sets an explicit placeholder).
@@ -1026,7 +1049,86 @@ component App:
 
 Every screen that shows a live resource sends about one request a second, so give each one an answer that is cheap to compute. Writes sent more often than the server can answer delay other people's changes until a pause.
 
-`live` works on a source that only reads: a `GET`, a `POST` or a GraphQL query. Its resource holds one answer. For a `send`, a resource with `for` or `pages`, a collection or a placeholder, declare a second source without `live`. [Test a live read](testing.md#test-a-live-read) shows how a test moves the clock.
+`live` works on a source that only reads: a `GET`, a `POST` or a GraphQL query. Its resource holds one answer. For a `send`, a resource with `for` or `pages`, a collection or a placeholder, declare a second source without `live`. [Keep a long list up to date](#keep-a-long-list-up-to-date) uses both for one list. [Test a live read](testing.md#test-a-live-read) shows how a test moves the clock.
+
+### Keep a long list up to date
+
+A resource with `pages` cannot be live, so use two resources for a list that is both long and shared. A live one holds the first page. One with `pages` loads the rows after it when the reader asks for more.
+
+```contract
+type Post = {
+  id: string,
+  at: number,
+  text: string,
+}
+
+type Posts = {
+  items: Post[20],
+  next: string?,
+}
+
+source newest() -> Posts:
+  url "https://api.example.com/newest"
+  live
+
+source postsAfter(after: string) -> Posts:
+  url "https://api.example.com/posts?after={after}"
+
+component App:
+  state start = ""
+  state top: Post[20] = []
+  state passed: Post[20] = []
+  resource first = newest()
+  resource older = postsAfter(cursor ?? start)
+    pages cursor: string
+    next page => page.next
+    limit 10
+    when start != ""
+  derive end = first.items.at(-1)?.at ?? 0
+  derive left = top.concat(passed).filter(p => p.at <= end && !first.items.some(q => q.id == p.id))
+  derive newer = first.items.concat(left)
+  derive rows = newer.concat(older.map(page => page.items).flat().filter(p => !newer.some(q => q.id == p.id)))
+  task follow key=first.items.map(p => p.id).join(" "):
+    change(settle)
+  action settle:
+    if first.next != none && left.length <= 20 && first.items.some(p => top.some(q => q.id == p.id)):
+      passed = left.slice(0, 20)
+    else:
+      passed = []
+      start = first.next ?? ""
+    top = first.items
+  action loadMore:
+    more older
+  view:
+    scroll(height=400):
+      column(gap=8):
+        for p in rows key=p.id:
+          text(p.text, testId=`post-${p.id}`)
+        if pending(older) || pendingMore(older):
+          text("Loading…", role="status")
+        elif hasMore(older):
+          button("Load more", press=loadMore, testId="more")
+```
+
+The two overlap or leave a gap when a row moves between them, so the app handles three cases:
+
+- **A new row pushes one off the end of the first page.** The older pages begin after that row, so neither resource holds it. `left` finds it, and `settle` keeps it in `passed`. A row that disappears from above the end of the page was deleted, and is dropped.
+- **An older row moves up to the first page**, for example after an edit. Both resources hold it. `rows` takes the newer copy, so the row is not shown twice.
+- **More rows arrive at once than a page holds**, for example while the app was in the background. Nothing on the new first page was on the last one, so there may be rows between them that the app never read. `settle` then moves `start`, which clears the older pages and loads them again from the new end. It does the same when `passed` is full.
+
+`next` must name the last row, such as its time or id. With a row count for a token, each new row would move every older page by one. Only the first page is live. The older pages show what they held when they were asked for, so after a write that can change them, run `refresh older` or name `older` in the mutation's `refreshes`. A row in `passed` stays as it was when it left the first page, until the older pages start again.
+
+```contract-test
+test "A post that leaves the first page stays in the list":
+  answer fetch "https://api.example.com/newest" with 200 {"items":[{"id":"4","at":4,"text":"four"},{"id":"3","at":3,"text":"three"}],"next":"3"}
+  answer fetch "https://api.example.com/posts?after=3" with 200 {"items":[{"id":"2","at":2,"text":"two"},{"id":"1","at":1,"text":"one"}],"next":null}
+  reload
+  clock settle
+  expect text "post-1" == "one"
+  answer fetch "https://api.example.com/newest" with 200 {"items":[{"id":"5","at":5,"text":"five"},{"id":"4","at":4,"text":"four"}],"next":"4"}
+  clock +1000
+  expect text "post-3" == "three"
+```
 
 ### Keep a preview while the selected day loads
 
@@ -1131,6 +1233,8 @@ resource feed = articles(cursor ?? 0)
 - If a later page returns the same token that asked for it, the request fails with the code `pagination`.
 - A paginated resource takes no `else`, `with`, `keep` or `for`.
 - A route's screen cannot declare one (`syntax-resource-pages-for`). Declare it in the root component, and pass its pages and actions to the screen as props.
+
+When an answer holds a list of 50 rows or more, or one without a maximum, beside an optional `next`, and nothing reads `next`, `exact check` warns that the rows after the first page are not shown (`lower-first-page-only`).
 
 To load pages as the reader scrolls, call `loadMore` from `reachend` on a [virtualized list](interactions.md#long-and-grouped-lists).
 
@@ -1265,7 +1369,7 @@ Both forms pass `exact check` without a host. The host checks differ.
 
 Declare a timer with `task`. Each use of a child component gets its own timer. In an `if` or view `match` arm, hiding an unkeyed child stops the timer and preserves the child's state. The task and state initializers can only use values available at the root.
 
-A keyed child owns its state and timers until its key changes or it leaves the view. A child with local state can use `after`, `every`, `every(frame)` or `change`, without scheduling options. If the compiler refuses the component frame, keep the task in the parent with `key=selected` and put the display inside `for id in [selected] key=id:`.
+A keyed child owns its state and timers until its key changes or it leaves the view. A child with local state can use `after`, `every`, `every(frame)` or `change`, without scheduling options. It cannot also own a mutation or a data resource. If the compiler refuses the component frame, keep the task in the parent with `key=selected` and put the display inside `for id in [selected] key=id:`.
 
 A keyed `for` row can call a timed child directly in a `column` or a virtualized list. For a non-virtualized list, set `listStyle="none"` and wrap the call in a `column`, `row` or `view` so the child can keep its own frame. Windows refuses that list style. Use a `column` or a virtualized list when targeting all six hosts.
 
@@ -1303,7 +1407,7 @@ component App:
 
 ### The date
 
-`exactTime()` is a built-in host fact filled at launch: `epochAtZero` is the time of the launch in milliseconds since 1970, and `utcOffset` is the offset of the person's time zone in minutes. Because it is built in and synchronous, `resource time = exactTime()` infers its type without `as shape`, and you can read `time.epochAtZero` and `time.utcOffset` directly without `match`. The current time is `epochAtZero + performanceNow()`.
+`exactTime()` is a built-in host fact filled at launch: `epochAtZero` is the time of the launch in milliseconds since 1970, and `utcOffset` is the offset of the person's time zone in minutes. Because it is built in and synchronous, `resource time = exactTime()` infers its type without `as shape`, and you can read `time.epochAtZero` and `time.utcOffset` directly without `match`. The current time is `epochAtZero + performanceNow()`. `firstDayOfWeek` is the day that starts the person’s week, from 1 for Monday to 7 for Sunday, as in Temporal’s `dayOfWeek`. It follows the region and the person’s own choice in the system settings. Browsers tell only the choice of their language, so a page gives 7 in `en-US` and 1 in `de-DE`.
 
 ```contract
 component App:
@@ -1335,8 +1439,7 @@ The middle line shows “Today” because `formatDay` compares `shown` with itse
 
 If the app has a strings table that formats differently from en-US, such as `de` or `en-GB`, the host decides which of these functions you can call:
 
-- **iOS, macOS and Windows** format dates, date ranges, times, day labels and numbers for the selected [strings table](#translated-text).
-- **The web** follows the selected table only for the `formatDate` styles `"month"`, `"month-short"`, `"weekday"`, `"weekday-short"` and `"weekday-narrow"`. It refuses the other `formatDate` styles, `formatDateRange`, `formatDay`, `formatTime` and `formatNumber`.
+- **The web, iOS, macOS and Windows** format dates, date ranges, times, day labels and numbers for the selected [strings table](#translated-text).
 - **Android and Linux** refuse `formatDate`, `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` in every style.
 
 To show month or weekday names on Android or Linux, remove those calls, put the names in the strings tables and read them with `t`. Each key must be a literal, as in `month == 12 ? t("december") : t("november")`.
@@ -1406,9 +1509,9 @@ Without `.input` a message chooses by the printed value: `.match $role admin {{A
 
 A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`. The labels, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
 
-`formatDate`, `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` write in the language of the selected table on iOS, macOS and Windows. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. On iOS and macOS, times also follow the person’s 24-hour setting. In a live web page, month and weekday names follow the table, and the other formats need the default `en-US`.
+`formatDate`, `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` write in the language of the selected table on iOS, macOS and Windows and in web pages. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. On iOS, macOS and Windows, times also follow the person’s 24-hour setting.
 
-`exact check android` and `exact check linux` refuse these five functions, including the `"iso"` style, when any table formats differently from `en-US`, as `ja` and `en-GB` do. For those hosts and the web, which refuses `"iso"` with such a table, build today’s key with `calendarAdd`, then show a key as it is or put the words in the tables. With a `today` key in each table, this label shows the translated word on the due date and the day key on other days:
+`exact check android` and `exact check linux` refuse these five functions, including the `"iso"` style, when any table formats differently from `en-US`, as `ja` and `en-GB` do. For those hosts, build today’s key with `calendarAdd`, then show a key as it is or put the words in the tables. With a `today` key in each table, this label shows the translated word on the due date and the day key on other days:
 
 ```contract
 component App:
