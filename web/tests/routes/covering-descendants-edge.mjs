@@ -202,7 +202,13 @@ component Nothing:
     text "Nothing"
 `;
 
+const foldedLinks = readFileSync(new URL('./split-widths.contract', import.meta.url), 'utf8')
+  .replace('text "Home"', 'column:\n      link "Home" href="/" visibility="visible"')
+  .replace('text "Shelf"', 'link "Shelf" href="/shelf"')
+  .replace('text "Book"', 'link "Book" href="/book"');
+
 export const coveringDescendantEdgeFixtures = [
+  { id: 'folded-links', entries: ['/book'], source: foldedLinks },
   { id: 'split-roots', entries: ['/item', '/form'], source: splitRoots },
   { id: 'resized-detail', entries: ['/item'], source: resizedDetail },
   { id: 'fixed-split-discrete', entries: ['/'], source: fixedSplitDiscreteSource },
@@ -292,6 +298,36 @@ export function coveringDescendantEdgeTests({
   }
 
   for (const mode of modes) {
+    test(`Tab skips the column behind a fold until it reopens (${mode})`, async () => {
+      await observe('folded-links', mode, '/book', {
+        // Exercise the fallback for browsers without CSS interactivity.
+        mutate: html => html.replaceAll('interactivity:inert', 'unsupported:inert'),
+        prepare: page => size(page, 900),
+        check: async page => {
+          for (const [width, folded, expected] of [
+            [900, true, ['Book', 'Shelf']], [900, false, ['Book', 'Home', 'Shelf']], [320, false, ['Book']],
+          ]) {
+            await page.call('Emulation.setDeviceMetricsOverride', {
+              width, height: 480, deviceScaleFactor: 1, mobile: true,
+              displayFeature: folded ? {orientation: 'vertical', offset: 450, maskLength: 1} : undefined,
+            });
+            await page.evaluate(settle);
+            const names = new Set();
+            for (let i = 0; i < 4; i++) {
+              for (const type of ['keyDown', 'keyUp'])
+                await page.call('Input.dispatchKeyEvent', {type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9});
+              const name = await page.evaluate("document.activeElement.closest('a')?.textContent");
+              if (name) names.add(name);
+            }
+            assert.deepEqual([...names].sort(), expected);
+            assert.equal(await page.evaluate("document.querySelector('[data-route-col]').inert"), folded || width < 350);
+            const {nodes} = await page.call('Accessibility.getFullAXTree');
+            assert.deepEqual(nodes.filter(n => n.role.value === 'link').map(n => n.name.value).sort(), expected);
+          }
+        },
+      });
+    }, 180_000);
+
     test(`split buttons, rows and forms keep their visit on startup (${mode})`, async () => {
       for (const path of ['/item', '/form']) {
         const read = cold => observe('split-roots', mode, path, {

@@ -301,7 +301,8 @@ function routeSplitPlace(root,host,stack,w,fold){
       delete node.dataset.routeList;
       delete node.dataset.routeMin;
     }
-    if(list&&fold&&cols.at(-1)>=2&&c===0)node.dataset.routeSplitFoldHide='';
+    const folded=list&&fold&&cols.at(-1)>=2&&c===0;
+    if(folded)node.dataset.routeSplitFoldHide='';
     else delete node.dataset.routeSplitFoldHide;
     /*split-resize{*/if(isTop&&!list&&offset&&!fold)node.dataset.routeSplitDetail='';
     else if(isTop||list)delete node.dataset.routeSplitDetail;
@@ -311,9 +312,9 @@ function routeSplitPlace(root,host,stack,w,fold){
       style.setProperty('--exact-col-width',colW+'px');
       offset+=colW;
       /*split-resize{*/if(spec[3])activeCols.push({name,spec,curW:colW,otherSum:total-colW,endOffset:offset});/*}else{*//*}split-resize*/
-      routeSplitPanes.push(node);
+      if(!folded)routeSplitPanes.push(node);
     }else if(isTop)style.setProperty('--exact-detail-offset',offset+'px');
-    routeSplitInert(node,!list&&!isTop);
+    routeSplitInert(node,folded||!list&&!isTop);
   }
   splitStyle(host)?.setProperty('--exact-detail-offset',offset+'px');
   routeSplitShown=routeSplitPanes.length>0;

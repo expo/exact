@@ -643,7 +643,11 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
                 ));
             }
         }
-        style.push_if(!embed, "@media (horizontal-viewport-segments:2){[data-route-col=\"0\"][data-route-split-fold-hide]{clip-path:polygon(0 0)!important;interactivity:inert!important}}");
+        if !embed {
+            style.push_str(&format!(
+                "@media (horizontal-viewport-segments:2){{[data-route-col=\"0\"][data-route-split-fold-hide]{{{LIST_COVER}}}}}"
+            ));
+        }
         style.push_str(
             "}[data-route-top=false]{visibility:hidden;pointer-events:none}\
 [data-route-split-empty]{display:none}\
