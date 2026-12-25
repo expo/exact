@@ -1552,11 +1552,11 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
 | `load` | `image`, `iframe` | | All five on an `image`. On an `iframe`, Android, web previews and local macOS documents. Android sends one event per successful main document. |
-| `error` | `image`, `video`, `audio` | `message: string` | All five on an `image`. Web on a `video` or `audio`. iOS on an `audio`. |
-| `play`, `pause`, `ended` | `video`, `audio` | | Web. iOS on an `audio`. |
+| `error` | `image`, `video`, `audio` | `message: string` | All five on an `image`. Web and standalone iOS on a `video` or `audio`. |
+| `play`, `pause`, `ended` | `video`, `audio` | | Web, standalone iOS. |
 | `loadedmetadata`, `canplay`, `playing`, `waiting`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
-| `timeupdate` | `video`, `audio` | `currentTime: number` | Web. iOS on an `audio`. |
-| `durationchange` | `video`, `audio` | `duration: number` | Web. iOS on an `audio`. |
+| `timeupdate` | `video`, `audio` | `currentTime: number` | Web, standalone iOS. |
+| `durationchange` | `video`, `audio` | `duration: number` | Web, standalone iOS. |
 | `fullscreenchange` | The element entering or leaving full screen | `fullscreen: bool` | Web |
 | `enterpictureinpicture`, `leavepictureinpicture` | `video`, `image` | | Web on a `video` with a `src` |
 | `pictureinpictureerror` | `video`, `image` | `message: string` | Web on a `video` with a `src` |

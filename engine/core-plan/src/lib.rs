@@ -930,6 +930,8 @@ mod tabs;
 mod tier2;
 pub use tier2::*;
 #[cfg(test)]
+mod optional;
+#[cfg(test)]
 mod tests;
 pub use columns::TAB_COLUMNS;
 pub use state::{
