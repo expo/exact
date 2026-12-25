@@ -43,6 +43,15 @@ pub(crate) fn emit_live_regions(selected: &SelectedPlan, swift: &mut String) {
         else "struct MacLiveRegions { @inline(__always) func applied(_: SessionView, _: Revision? = nil) {} }\n");
 }
 
+pub(crate) fn emit_default_focus(selected: &SelectedPlan, swift: &mut String) {
+    if selected.default_focus {
+        let mask = exact_scene::state::DEFAULTFOCUS;
+        writeln!(swift, "let macDefaultFocusMask: UInt32 = {mask}").unwrap();
+    }
+    swift_sources!(swift; selected.default_focus => [include_str!("../swift/DefaultFocus.swift")]
+        else "struct MacDefaultFocus { @inline(__always) func offer(_: SessionView) {} }\n");
+}
+
 pub(crate) fn emit_route_owners(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
     swift_sources!(swift; selected.native_chain => [include_str!("../swift/SheetChain.swift")]
         else include_str!("../swift/PlainSheet.swift"));
@@ -669,8 +678,10 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
   return appContextText(host, text) != nil
 }"#], "false";
     }
-    swift_sources!(swift; selected.character_ranges && selected.tier2 => [include_str!("../swift/GlyphCharacter.swift")]
-        else "@inline(__always) func macGlyphCharacter(_ view: NSView, _ point: CGPoint) -> NSRange? { nil }\n");
+    hooks! { swift, selected.character_ranges && selected.tier2;
+        "macGlyphCharacter(_ view: NSView, _ point: CGPoint) -> NSRange?" =>
+            "(view as? MacGlyphTextView)?.document.character(at: point)", "nil";
+    }
     if !selected.character_ranges {
         swift.push_str("@inline(__always) func macCharacterRange(_ view: NSView?, _ location: NSPoint?) -> String { \"\" }\n");
     }
