@@ -1139,4 +1139,29 @@ theme
         assert!(paired.contains(SCHEME), "{paired}");
         assert!(!release(source, Some(&design("#0000ff"))).contains(SCHEME));
     }
+
+    #[test]
+    fn a_platform_colour_with_a_pair_declares_the_scheme() {
+        let page = |color: &str| {
+            release(
+                &format!("component App\n  view\n    column background-color=\"{color}\"\n      link \"Next\" href=\"https://example.org\"\n"),
+                None,
+            )
+        };
+        for paired in [
+            "-exact-platform-color(ios systemBackgroundColor, light-dark(#fff, #123456))",
+            "-exact-platform-color(web light-dark(white, black), #fff)",
+            "-exact-secondary-background",
+        ] {
+            assert!(page(paired).contains(SCHEME), "{paired}");
+        }
+        for single in [
+            "-exact-platform-color(ios systemBackgroundColor, #fff)",
+            "-exact-platform-color(web white, light-dark(#fff, #123456))",
+            "AccentColor",
+            "#fff",
+        ] {
+            assert!(!page(single).contains(SCHEME), "{single}");
+        }
+    }
 }

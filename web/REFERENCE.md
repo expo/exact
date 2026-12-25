@@ -1045,7 +1045,9 @@ binding, enables `color-scheme` on the document or the fragment mount. The
 automatic scheme declares `light dark`; the manifest's `userInterfaceStyle`
 declares just `light` or `dark` from first paint, even on a plain page or a
 page with a single palette. An authored subtree scheme takes precedence.
-Fixed and empty shadows leave the page's scheme alone.
+Fixed and empty shadows leave the page's scheme alone. A color with a side for
+each scheme does the same as a paired shadow: `light-dark()`, a color role such
+as `-exact-background`, or an `-exact-platform-color()` with a paired fallback.
 
 Development can apply edits to the fixed style table. A token edit that
 changes a live shadow alternative requires a rebuild. Source and token edits
