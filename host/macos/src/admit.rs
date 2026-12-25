@@ -120,6 +120,15 @@ pub(super) fn plan_refusals(
     let mut refusals = std::collections::BTreeMap::new();
     for (i, node) in plan.nodes.iter().enumerate() {
         let id = exact_plan::NodesId(i as u32);
+        if let Some(step) = unkept_step(plan, &node).filter(|_| !inactive_site(plan, id)) {
+            let key = format!("host.macos.{}", step.key);
+            let entry = refusals.entry(key.clone());
+            let r = entry.or_insert_with(|| MacosAdmissionRefusal {
+                guidance: Some(step.repair.into()),
+                ..keyed(key, format!("AppKit {}", step.reason))
+            });
+            r.sites.insert(AdmissionSite::NodeBinding(id, step.binding));
+        }
         let mut refuse = |key: String, message: String, repair: &str| {
             if !inactive_site(plan, id) {
                 let entry = refusals.entry(key.clone());
@@ -147,15 +156,6 @@ pub(super) fn plan_refusals(
                 "AppKit cannot play audio elements.".into(),
                 "Remove the audio element from the macOS view.",
             );
-        }
-        if let Some(step) = unkept_step(plan, &node).filter(|_| !inactive_site(plan, id)) {
-            let key = format!("host.macos.{}", step.key);
-            let entry = refusals.entry(key.clone());
-            let r = entry.or_insert_with(|| MacosAdmissionRefusal {
-                guidance: Some(step.repair.into()),
-                ..keyed(key, format!("AppKit {}", step.reason))
-            });
-            r.sites.insert(AdmissionSite::NodeBinding(id, step.binding));
         }
         let native = (node.node_type == NodeType::Control as u8)
             .then(|| exact_apple_tool::selection::control_kind(plan, &node))
