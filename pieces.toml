@@ -1989,6 +1989,7 @@ grow = [
   [1, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
   [18, "Run every app.ts source that dataActor names in one retained realm, so that a read sees what a write stored, and report a failed call under its own source name (LLP 1192 D1)."],
   [7, "On iOS, two fingers that tap two buttons with a gesture inside press both of them."],
+  [172, "iOS apps get titled sections, a title that follows the menu's label and the row order they ask for in the menus of page buttons, bar buttons and links."],
 ]
 
 [[piece]]
@@ -3062,6 +3063,7 @@ grow = [
   [14, "A nested list or scroll view on macOS can keep a wheel gesture at its end."],
   [93, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
   [3, "Android fields report a change next to every edit, an alert holds its button until the app has taken the text, and a field without a font size follows the text size of the phone."],
+  [53, "iOS apps get titled sections, a title that follows the menu's label and the row order they ask for in the menus of page buttons, bar buttons and links."],
 ]
 
 [[piece]]
