@@ -2,8 +2,8 @@
 
 use crate::MacosAppConfig;
 use exact_apple_tool::selection::appkit::{
-    node_has, plan_uses_form_controls, plan_uses_menu_placement, plan_uses_segments,
-    plan_uses_window_links, uses_shared_editor, worker_font_weights,
+    node_has, plan_uses_form_controls, plan_uses_menu_placement, plan_uses_window_links,
+    uses_shared_editor, worker_font_weights,
 };
 use exact_apple_tool::{
     build::{scene_catalogue, CapturedInputs, CoreArchivePlan},
@@ -11,6 +11,7 @@ use exact_apple_tool::{
 };
 use exact_core_plan::{presentation, AdmissionHost, BindingKey};
 use exact_plan::{EventKind, Plan};
+use exact_scene::Role;
 use exact_schema::PropId::{AccessibilityChecked, AccessibilityPressed, AccessibilitySelected};
 use exact_schema::{NodeType, PropId, StyleId};
 
@@ -359,8 +360,8 @@ selection_flags! {
         day_picker: true from selection::native(plan, "Date"),
         time_picker: true from selection::native(plan, "Time"),
         date_time_picker: true from selection::native(plan, "DateTimeLocal"),
-        tab_strips: true from plan_uses_segments(plan, "tablist", "tab", AccessibilitySelected),
-        radio_strips: true from plan_uses_segments(plan, "radiogroup", "radio", AccessibilityChecked),
+        tab_strips: true from selection::segments(plan, Role::Tablist, Role::Tab, AccessibilitySelected),
+        radio_strips: true from selection::segments(plan, Role::Radiogroup, Role::Radio, AccessibilityChecked),
         choice_states: true from selection::native_property(plan, &[
             AccessibilityChecked, AccessibilityPressed, AccessibilitySelected,
         ]),
