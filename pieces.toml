@@ -2892,6 +2892,7 @@ grow = [
   [226, "Apps can test typed HTTP and local module streams on a virtual clock and check that leaving a page cancels pending events."],
   [10, "Run app tests again when an svg is turned or a box is clipped. `exact test` runs an app without a host and accepts styles that only a host paints."],
   [37, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
+  [8, "Skip prop lookups in plans without component definitions. An unsettled derive can stand for a prop only if the plan defines a component."],
 ]
 
 [[piece]]
