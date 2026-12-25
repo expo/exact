@@ -27,6 +27,15 @@ pub fn web_page(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     sources.any(|b| binding_closed_values(plan, &b, secure).is_some())
 }
 
+/// An address that `navigate` can go to, as a browser writes it.
+pub fn page_address(text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.eq_ignore_ascii_case("about:blank") {
+        return Some("about:blank".into());
+    }
+    exact_core_fetch::normalized_request_url(text)
+}
+
 /// Keys are one-based declaration numbers. Computed sources may
 /// supply HTML data at runtime but never add files to this catalogue.
 /// A host that delivers `message` also runs the scripts of a document.
