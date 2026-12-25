@@ -658,6 +658,7 @@ grow = [
   [7, "Fix Back on split web sites and mouse swipes over a selection. A person who opens a page of a split site by its own address, follows a link and presses Back now returns to the same visit, with focus on the link."],
   [60, "A web check and a development build no longer encode fonts at Brotli's slowest setting."],
   [16, "Give the style files of the web and the compiler room. A source file holds at most 1,500 lines."],
+  [83, "An app shows a file size or a length of time in the reader's language with the same characters on every host, and only an app that uses one of them has its code and units."],
 ]
 
 [[piece]]
@@ -3236,6 +3237,7 @@ grow = [
   [20, "A text can have room between its lines while every line keeps the height that its text style or font gives."],
   [13, "Give a symbol without a size its natural size on Android, so that every role draws (LLP 1224.000 D2)."],
   [130, "An app with a reorder list or a snap pager publishes an edit beside them from the edited rows. The engine asks which rows a list and a pager read, and compares only those."],
+  [168, "An app shows a file size or a length of time in the reader's language with the same characters on every host, and only an app that uses one of them has its code and units."],
 ]
 
 [[piece]]
