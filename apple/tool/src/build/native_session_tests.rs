@@ -16,7 +16,7 @@ macro_rules! methods {
 }
 
 methods! {
-    appearance heading text_styles typography button field padded_fields field_input field_keys
+    appearance heading text_styles typography button field padded_fields spaced_fields field_input field_keys
     textarea growing_textarea native_hints images material box_shadow transform hover
     visual_effects test_identifiers scene_content accessibility row_recycle scroll scroll_touch
     viewport fold_env clock alerts gestures gesture_commits layout_pan command_drain reports
@@ -70,6 +70,31 @@ fn refusals(host: Host, plan: &exact_plan::Plan) -> Vec<(String, String)> {
 }
 
 #[test]
+fn letter_spacing_links_only_the_editor_that_draws_it() {
+    use crate::selection::{growing_textarea, spaced_field};
+    for (view, editors) in [
+        (r#"input aria-label="Code""#, (false, false)),
+        (r#"input aria-label="Code" letter-spacing=2"#, (true, false)),
+        (
+            r#"textarea aria-label="Note" letter-spacing=2"#,
+            (false, true),
+        ),
+        // A control takes no spacing from its parents.
+        (
+            "column letter-spacing=2:\n      input aria-label=\"Code\"",
+            (false, false),
+        ),
+    ] {
+        let plan = plan(view);
+        assert_eq!(
+            (spaced_field(&plan), growing_textarea(&plan)),
+            editors,
+            "{view}"
+        );
+    }
+}
+
+#[test]
 fn seeded_each_missing_need_is_refused_by_name() {
     let views = [
         (
@@ -83,6 +108,10 @@ fn seeded_each_missing_need_is_refused_by_name() {
         ("button", r#"button "Save""#),
         ("field", r#"input aria-label="Name" submit=go"#),
         ("padded_fields", r#"input aria-label="Name" padding=8"#),
+        (
+            "spaced_fields",
+            r#"input aria-label="Code" letter-spacing=2"#,
+        ),
         (
             "field_input",
             r#"input aria-label="Name" value=text input=edit"#,
@@ -223,10 +252,10 @@ fn seeded_a_presenter_without_its_companion_is_refused_by_name() {
         (Host::default().field_keys(), &["native_hints"]),
         (Host::default().growing_textarea(), &["field", "textarea"]),
         (Host::default().padded_fields(), &["field", "native_hints"]),
-        (Host::default().gestures(), &["native_hints"]),
+        (Host::default().gestures(), &["appearance", "native_hints"]),
         (
             Host::default().gesture_commits(),
-            &["native_hints", "gestures"],
+            &["appearance", "native_hints", "gestures"],
         ),
         (
             Host::default().layout_pan(),
@@ -327,6 +356,7 @@ fn seeded_editor_commands_bring_their_sources() {
 #[test]
 fn seeded_gesture_commits_link_a_bridge_even_before_the_first_handler() {
     let linked = Host::default()
+        .appearance()
         .native_hints()
         .gestures()
         .gesture_commits()
