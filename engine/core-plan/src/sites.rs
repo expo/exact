@@ -859,8 +859,7 @@ pub(super) fn editor_sizing(plan: &Plan, node: &NodesRow, binding: &BindingsRow)
 
 /// Whether a native host can shrink this text to its box: a line of its own that never wraps.
 /// A paragraph with nested elements has several sizes, and a native control lays out its own text.
-#[cfg(exact_text_fit)]
-pub(super) fn shrinks_one_line(p: &Plan, id: NodesId, fit: &BindingsRow) -> bool {
+pub fn shrinks_one_line(p: &Plan, id: NodesId, fit: &BindingsRow) -> bool {
     use NodeType::{Control, Text, TextInput};
     let none = |fit: &str| fit.trim().eq_ignore_ascii_case("none");
     if fit.direct_text(p).is_some_and(none) {
