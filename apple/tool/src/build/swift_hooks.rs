@@ -286,6 +286,8 @@ pub(super) struct SwiftHooks {
     pub markdown: bool,
     pub native_hints: bool,
     pub vectors: bool,
+    /// The system colours that the drawings name, as their records number them.
+    pub vector_colours: std::collections::BTreeSet<u8>,
     pub hrefs: bool,
     pub spring_links: bool,
     pub drag_links: bool,
