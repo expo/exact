@@ -1857,6 +1857,7 @@ grow = [
   [175, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
   [3, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
   [5, "Mount private browser tabs from Contract on macOS. Give each Browser its own history and temporary storage."],
+  [2, "A macOS app names the character under a click from the drawn line, and a menu on a paragraph has to keep what the reader selected."],
 ]
 
 [[piece]]
@@ -2865,6 +2866,7 @@ grow = [
   [141, "A page that another page covers leaves the flow in the layout driver and keeps the box and the styles it had, so that Back shows it as it was."],
   [33, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
   [63, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
+  [28, "A macOS app names the character under a click from the drawn line, and a menu on a paragraph has to keep what the reader selected."],
 ]
 
 [[piece]]
@@ -5682,6 +5684,7 @@ grow = [
   [1, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
   [1, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
   [3, "Mount private browser tabs from Contract on macOS. Give each Browser its own history and temporary storage."],
+  [203, "A macOS app names the character under a click from the drawn line, and a menu on a paragraph has to keep what the reader selected."],
 ]
 
 [[piece]]
