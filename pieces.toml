@@ -1959,6 +1959,7 @@ grow = [
   [51, "iOS writes dates, times and numbers in the app's language and reads the hours a person chose, and only an app that writes times links that reader."],
   [2, "An iOS app with a live resource tells the engine when it returns to the front."],
   [251, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
+  [6, "A host library that opens its own plain sessions can report scrolling to them on macOS and iOS."],
 ]
 
 [[piece]]
