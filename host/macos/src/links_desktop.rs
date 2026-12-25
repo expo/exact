@@ -11,6 +11,7 @@ pub(crate) const PICKER_VALUE: &str = include_str!("../../../apple/scene/PickerV
 
 pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
     swift.push_str("@MainActor struct MacEditorData {\n  let textExport = MacTextExport()\n");
+    swift_sources!(swift; selected.tier2 => ["  weak var glyphAnchor: MacGlyphTextView?\n"]);
     swift_sources!(swift; selected.editor_keys => ["  weak var delivered: NSEvent?\n"]
         else "  var delivered: NSEvent? { nil }\n");
     swift_sources!(swift; selected.field_selection || selected.document_selection => [
@@ -23,11 +24,13 @@ pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
         else "struct MacFieldSelection {\n  @inline(__always) func focus(_ host: SessionView?, _ id: UInt32, _ field: NSView, _ editor: NSTextView?) {}\n  @inline(__always) func reset() {}\n  @inline(__always) func selectionChanged() {}\n  @inline(__always) func edited() {}\n  @inline(__always) func refresh() {}\n}\nstruct MacFieldCommandStub {\n  @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32, _ edits: MacTextReplacement) -> Bool { false }\n}\ntypealias MacFieldCommand = MacFieldCommandStub\n");
     swift_sources!(swift; selected.document_selection => [r#"typealias MacDocumentSelection = MacSelectionWatch
 @MainActor func clearMacDocumentSelection(_ host: SessionView) {
-  for case let view as SceneTextView in host.views.values {
+  guard let owner = macInputWindow(host) else { return }
+"#, optional(selected.tier2, "  if let label = host.editorData.glyphAnchor, label.window === owner { label.clearSelection() }\n"), r#"  for case let view as SceneTextView in host.views.values {
     guard let reader = MacParagraph.reader(view), reader.selectedRange().length > 0,
-      reader.window === macInputWindow(host) else { continue }
+      reader.window === owner else { continue }
     reader.setSelectedRange(NSRange(location: 0, length: 0))
   }
+  NotificationCenter.default.post(name: Notification.Name("exact.documentSelectionCleared"), object: owner)
 }
 "#] else "struct MacDocumentSelection {\n  @inline(__always) func bind(_ host: SessionView, _ id: UInt32, _ view: NSView, _ editor: NSTextView) {}\n}\n@inline(__always) func clearMacDocumentSelection(_ host: SessionView) {}\n");
 }
