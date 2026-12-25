@@ -1,6 +1,6 @@
 //! One development publication per file. Each case opens in an isolated browser context.
 use super::*;
-use crate::test_driver::TestResult;
+use crate::test_driver::{launch as launching, TestResult};
 use contract_syntax::{Span, Step, TapForm, TestDecl};
 use exact_session_host::Host;
 use std::collections::BTreeMap;
@@ -124,7 +124,13 @@ fn preflight<'a>(source: &str, test: &'a TestDecl) -> Result<Vec<(Span, Action<'
                     .nth(span.line as usize - 1)
                     .unwrap_or(step.kind());
                 let mut why = format!("web tests do not support `{}`", line.trim());
-                if matches!(step, Step::DeferSend { .. } | Step::ReleaseSend { .. }) {
+                if matches!(
+                    step,
+                    Step::DeferSend { .. }
+                        | Step::ReleaseSend { .. }
+                        | Step::DeferFetch { .. }
+                        | Step::ReleaseFetch { .. }
+                ) {
                     why.push_str(". Run this case with `exact test` without a host.");
                 }
                 return Err((span, why));
@@ -139,12 +145,13 @@ fn settings(browser: &dyn Browser, launch: &[Step]) -> Result<Value, (Span, Prob
     let mut config = json!({});
     let mut media = Vec::new();
     let mut stored = Vec::new();
-    if let Some((time, place)) = crate::test_driver::launch_time(launch)
-        .map_err(|(span, why)| (span, Problem::Failed(why)))?
-    {
+    let failed = |(span, why)| (span, Problem::Failed(why));
+    if let Some((time, zone)) = launching::time(launch).map_err(failed)? {
         config["epoch"] = json!(time.epoch_at_zero);
-        config["zone"] = json!(place.time_zone);
-        config["locale"] = json!(place.locale);
+        config["zone"] = json!(zone);
+    }
+    if let Some(locale) = launching::locale(launch).map_err(failed)? {
+        config["locale"] = json!(locale);
     }
     for step in launch {
         match step {

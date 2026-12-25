@@ -19,12 +19,14 @@ pub use crate::origin::verification_collection;
 pub use crate::startup::SuitePlan;
 pub use crate::test_faults::offline_account;
 pub use crate::test_faults::{Failure, Hit};
+pub use fetch::checks_requests;
+use fetch::take_requests;
 
 mod clock;
 mod drag;
+mod fetch;
 mod input;
-mod launch;
-pub(crate) use launch::launch_time;
+pub(crate) mod launch;
 pub use launch::stored;
 mod request;
 pub(crate) mod secrets;
@@ -200,7 +202,26 @@ pub fn parse(app: &Path, source: &str, mode: CompileMode) -> Result<Vec<TestDecl
     Ok(tests)
 }
 
-pub(super) fn check_calls(
+pub fn syntax_finding(
+    file: &Path,
+    text: &str,
+    error: &contract::CompileError,
+) -> exact_diag::Diagnostic {
+    use exact_diag::{ids, Applicability, Diagnostic, Fix};
+    let code = format!("[{}]", error.id);
+    let mut finding = Diagnostic::new(ids::CHECK_FINDING, format!("{code} {}", error.message))
+        .actual(code)
+        .fix(Fix::command(
+            "Explain the syntax",
+            Applicability::None,
+            ["exact", "explain", &error.id],
+        ));
+    finding.range =
+        contract::edits::diagnostic_ranges(file.display().to_string(), text)(error.span);
+    finding
+}
+
+pub fn check_calls(
     tests: &[TestDecl],
     app: &Path,
     mode: CompileMode,
@@ -371,7 +392,8 @@ impl exact_core_plan::RootSettings for Settings {
 pub(super) struct Case {
     pub(super) faults: Faults,
     pub(super) settings: Option<Arc<Settings>>,
-    pub(super) clock: Option<(WallTime, exact_origin_state::time::Place)>,
+    pub(super) clock: Option<(WallTime, String)>,
+    pub(super) locale: Option<String>,
 }
 
 impl Case {
@@ -432,13 +454,15 @@ fn run_case<T>(
     let lines @ (initial, _) = Step::split_launch(&test.steps);
     let roots = (app.path, app.fixtures);
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let at_line = |(span, why): (Span, String)| {
+        faults.lock().active_step = span;
+        why
+    };
     let mut case = Case {
         faults: faults.clone(),
         settings: reloads(test).then(Arc::default),
-        clock: launch_time(initial).map_err(|(span, why)| {
-            faults.lock().active_step = span;
-            why
-        })?,
+        clock: launch::time(initial).map_err(&at_line)?,
+        locale: launch::locale(initial).map_err(&at_line)?,
     };
     let mut warnings = Vec::new();
     let mut close = |handle: crate::Handle| -> Result<(), String> {
@@ -450,11 +474,10 @@ fn run_case<T>(
     let mut handle = None;
     let mut launch = |setup: &[Step], elapsed: f64| {
         if elapsed > 0. {
-            let (epoch, place) = case.clock.take().map_or_else(
-                || (0., Default::default()),
-                |(time, place)| (time.epoch_at_zero, place),
-            );
-            case.clock = Some(launch::wall_time(epoch + elapsed, place)?);
+            let (epoch, zone) = case.clock.as_ref().map_or((0., "UTC"), |(time, zone)| {
+                (time.epoch_at_zero, zone.as_str())
+            });
+            case.clock = Some(launch::wall_time(epoch + elapsed, zone)?);
         }
         if let Some(previous) = handle.take() {
             close(previous)?;
@@ -546,50 +569,6 @@ fn missing_hint(target: &str, known: &[String]) -> String {
         .unwrap_or_default()
 }
 
-fn take_requests(
-    client: &Client,
-    faults: Option<&Faults>,
-) -> Result<(Vec<Request>, Vec<String>), String> {
-    let Answer::Work(work) = call(client, Op::TakeWork)? else {
-        return Err("the session did not return its released work".into());
-    };
-    let mut labels = faults
-        .map(|f| std::mem::take(&mut f.lock().secret_headers))
-        .unwrap_or_default();
-    Ok(work
-        .into_iter()
-        .map(|w| {
-            let fields = labels.remove(&w.capability.ticket).unwrap_or_default();
-            ((w.method, w.url, w.body), fields)
-        })
-        .unzip())
-}
-
-fn format_requests(issued: &[Request], labels: &[String]) -> String {
-    if issued.is_empty() {
-        return "no HTTP requests".into();
-    }
-    issued
-        .iter()
-        .zip(labels)
-        .map(|((method, url, body), fields)| {
-            format!("{method} {url}{fields} {}", String::from_utf8_lossy(body))
-                .trim_end()
-                .to_string()
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-pub fn checks_requests(steps: &[Step]) -> bool {
-    steps.iter().any(|step| {
-        matches!(
-            step,
-            Step::ExpectRequest { .. } | Step::ExpectNoRequests { .. } | Step::ExpectFetch { .. }
-        )
-    })
-}
-
 fn run_lines(
     client: &mut Client,
     (launch, steps): (&[Step], &[Step]),
@@ -610,9 +589,9 @@ fn run_lines(
             Step::At { location: at, span } => (location, opening) = (at.as_str(), *span),
             Step::BeforeData { .. }
             | Step::Stored { .. }
+            | Step::Locale { .. }
             | Step::StoredSecret { .. }
             | Step::Epoch { .. }
-            | Step::Locale { .. }
             | Step::TimeZone { .. } => {}
             Step::Size { width, height, .. } => viewport = size(*width, *height),
             Step::Prefer { name, value, .. } if name == "safe-area" => edges = Some(insets(value)?),
@@ -1003,48 +982,11 @@ fn run_lines(
                     ));
                 }
             }
-            Step::ExpectFetch { assertion, .. } => {
-                if let Some(why) = faults.lock().check_fetch(assertion) {
-                    fail(why);
-                }
-            }
-            Step::ExpectNoRequests { .. } => {
-                let (issued, labels) = take_requests(client, Some(faults))?;
-                if !issued.is_empty() {
-                    fail(format!(
-                        "expected no HTTP requests, released {}",
-                        format_requests(&issued, &labels)
-                    ));
-                    result.request_mismatches.push((step.span().line, issued));
-                }
-            }
-            Step::ExpectRequest {
-                method, url, body, ..
-            } => {
-                let expected = crate::request_json::parse_expected(body.as_deref())?;
-                let (issued, labels) = take_requests(client, Some(faults))?;
-                if !crate::request_json::matches_request(method, url, expected.as_ref(), &issued)? {
-                    let wanted = match body {
-                        Some(b) => format!("exactly one {method} {url} {b}"),
-                        None => format!("exactly one {method} {url}"),
-                    };
-                    let body_hint = match (body, issued.as_slice()) {
-                        (None, [(m, u, b)]) if m == method && u == url && !b.is_empty() => {
-                            " (request carried a JSON body; include the expected body after the URL)"
-                        }
-                        _ => "",
-                    };
-                    let unsent = if issued.is_empty() {
-                        faults.lock().unsent()
-                    } else {
-                        String::new()
-                    };
-                    fail(format!(
-                        "expected {wanted}, released {}{body_hint}{unsent}",
-                        format_requests(&issued, &labels)
-                    ));
-                    result.request_mismatches.push((step.span().line, issued));
-                }
+            Step::ExpectFetch { .. }
+            | Step::ExpectNoRequests { .. }
+            | Step::ExpectRequest { .. } => fetch::expect(client, step, faults, result)?,
+            Step::DeferFetch { .. } | Step::ReleaseFetch { .. } => {
+                fetch::defer(client, step, faults)?;
             }
             _ => input::run(
                 client,

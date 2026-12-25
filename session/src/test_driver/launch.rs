@@ -1,5 +1,8 @@
-use super::*;
-use exact_origin_state::time::Place;
+//! The date, zone and locale an authored test launches with.
+use super::save;
+use contract_syntax::{Span, Step};
+use exact_origin_state::time::WallTime;
+use exact_plan::Plan;
 use exact_plan_observe::{decode, PERSIST_LIMIT};
 
 pub fn stored(plan: &Plan, name: &str, value: &str, at: &str) -> Result<String, String> {
@@ -19,34 +22,26 @@ pub fn stored(plan: &Plan, name: &str, value: &str, at: &str) -> Result<String, 
     save(plan, row.ty, &decoded).ok_or_else(|| format!("{at} exceeds {PERSIST_LIMIT} bytes"))
 }
 
-pub(crate) fn launch_time(launch: &[Step]) -> Result<Option<(WallTime, Place)>, (Span, String)> {
+pub(crate) fn time(launch: &[Step]) -> Result<Option<(WallTime, String)>, (Span, String)> {
     use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
-    let (mut epoch, mut zone, mut locale) = (None, None, None);
-    let mut at = launch.first().map(Step::span);
-    let mut zone_at = None;
+    let (mut epoch, mut zone) = (None, None);
+    let (mut epoch_at, mut zone_at) = (None, None);
     for step in launch {
         match step {
             Step::Epoch { value, span } => {
                 epoch = Some(value.as_str());
-                at = Some(*span);
+                epoch_at = Some(*span);
             }
             Step::TimeZone { zone: name, span } => {
                 zone = Some(name.as_str());
                 zone_at = Some(*span);
             }
-            Step::Locale { tag, span } => {
-                if tag.is_empty() || !exact_plan::strings::valid_preference(tag) {
-                    return Err((*span, format!("invalid test locale {tag:?}")));
-                }
-                locale = Some(tag);
-            }
             _ => {}
         }
     }
-    if epoch.is_none() && zone.is_none() && locale.is_none() {
+    let (Some(at), Some(zone_at)) = (epoch_at.or(zone_at), zone_at.or(epoch_at)) else {
         return Ok(None);
-    }
-    let at = at.unwrap();
+    };
     let value = epoch.unwrap_or("0");
     let instant = match value {
         "now" => Some(DateTime::<Utc>::from(std::time::SystemTime::now())),
@@ -59,20 +54,37 @@ pub(crate) fn launch_time(launch: &[Step]) -> Result<Option<(WallTime, Place)>, 
     }
     .filter(|t| t.timestamp_millis() >= 0)
     .ok_or_else(|| (at, format!("invalid test epoch {value:?}")))?;
-    let mut place = Place::default();
-    if let Some(tag) = locale {
-        place.locale.clone_from(tag);
-    }
-    if let Some(zone) = zone {
-        place.time_zone = zone.into();
-    }
-    wall_time(instant.timestamp_millis() as f64, place)
+    wall_time(instant.timestamp_millis() as f64, zone.unwrap_or("UTC"))
         .map(Some)
-        .map_err(|why| (zone_at.unwrap_or(at), why))
+        .map_err(|why| (zone_at, why))
 }
 
-pub(super) fn wall_time(epoch_at_zero: f64, place: Place) -> Result<(WallTime, Place), String> {
-    let name = &place.time_zone;
+/// Admit the BCP 47 shape a device host accepts. The app resolves the tag to its own tables.
+pub(crate) fn locale(launch: &[Step]) -> Result<Option<String>, (Span, String)> {
+    let mut locale = None;
+    for step in launch {
+        let Step::Locale { tag, span } = step else {
+            continue;
+        };
+        let (language, _) = tag.split_once('-').unwrap_or((tag, ""));
+        let valid = tag.len() <= 64
+            && language.len() >= 2
+            && language.bytes().all(|b| b.is_ascii_alphabetic())
+            && tag.split('-').all(|part| {
+                (1..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric())
+            });
+        if !valid {
+            return Err((
+                *span,
+                format!("invalid locale {tag:?}. Use a BCP 47 tag, as \"fr-FR\""),
+            ));
+        }
+        locale = Some(tag.clone());
+    }
+    Ok(locale)
+}
+
+pub(super) fn wall_time(epoch_at_zero: f64, name: &str) -> Result<(WallTime, String), String> {
     let instant = chrono::DateTime::from_timestamp_millis(epoch_at_zero as i64)
         .ok_or("the test clock is outside the supported date range")?;
     let zone = tzdb::tz_by_name(name).ok_or_else(|| format!("unknown time zone {name:?}"))?;
@@ -84,5 +96,5 @@ pub(super) fn wall_time(epoch_at_zero: f64, place: Place) -> Result<(WallTime, P
         epoch_at_zero,
         utc_offset,
     };
-    Ok((time, place))
+    Ok((time, name.into()))
 }

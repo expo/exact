@@ -140,6 +140,9 @@ fn run_tests(
     let root = match &text {
         Ok(text) => match contract::standalone_root(text) {
             Ok(root) => root,
+            Err(error) if error.pass == "syntax" => {
+                return Outcome::refused(vec![test_driver::syntax_finding(&file, text, &error)])
+            }
             Err(error) => return refused(error.to_string()),
         },
         Err(why) if request.target.is_some() => return refused(why.clone()),
