@@ -2130,6 +2130,7 @@ grow = [
   [74, "Follow Increase Contrast in the background of a box on iOS. A box with a background in a system colour, such as `-exact-secondary-grouped-background`, painted the light and dark pair of normal contrast also under Increase Contrast."],
   [297, "URLSession takes a file range only as a stream, so the Apple sender reads the open file in parts, reports progress, fails on a short file and releases the descriptor on cancel; the builders link it only for apps that send files."],
   [2, "The recipe of a macOS core records whether its plan sets font smoothing."],
+  [28, "The search field of the Mac toolbar keeps its writing settings and shows a menu of the app's commands, and iOS fields follow the settings for smart quotes and dashes."],
 ]
 
 [[piece]]
@@ -6392,6 +6393,7 @@ grow = [
   [8, "A box with a border and a clip on macOS keeps its border visible: its children move into a view that carries the clip, through reuse, scaling, pinned headers and clicks."],
   [14, "The macOS builder selects the file sender, its header and the app folder only for bytecode that carries an `fs.read` grant."],
   [136, "A macOS app can draw text and fields without the thicker strokes of font smoothing. Only an app that sets the property links the code."],
+  [125, "The search field of the Mac toolbar keeps its writing settings and shows a menu of the app's commands, and iOS fields follow the settings for smart quotes and dashes."],
 ]
 
 [[piece]]
