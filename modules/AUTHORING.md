@@ -1129,7 +1129,8 @@ resource names for conflicts across packages. Libraries can declare a
 of all.
 Files in `res/raw` can also have no extension or end in `.binarypb`.
 
-The builder collects nonempty `third_party_licenses.txt` files from AARs
+The builder collects the nonempty files `third_party_licenses.txt`,
+`LICENSE`, `LICENSE.txt`, `NOTICE` and `NOTICE.txt` at the root of an AAR
 in the app’s `ExactNotices.txt` asset. Each distinct text appears once,
 under the name of the first archive that supplies it. To display the
 licenses, read the asset with Android’s `AssetManager.open` method.
@@ -1138,6 +1139,8 @@ The builder omits the asset when no library supplies license text.
 An AAR cannot raise the app's minimum Android API. The default is 29.
 If your library needs Android 11 and you can drop support for Android 10,
 set `host.android.minSdkVersion` to the integer `30` in `app.json`.
+A `tools:overrideLibrary` in an AAR does not change this. The builder
+checks the minimum of each library, also of the ones that it names.
 
 ```json
 {
@@ -1183,7 +1186,10 @@ A library query can name a package or an intent with one literal action.
 Inside `<application>`, copy a literal `<meta-data>` name and value or a
 private `<activity>` with a fully qualified class name, explicit
 `android:exported="false"` and no children. An activity can also specify
-`android:configChanges`, `android:launchMode` and `android:theme`.
+`android:configChanges`, `android:launchMode`, `android:theme`,
+`android:excludeFromRecents`, `android:stateNotNeeded` and
+`android:visibleToInstantApps`. You can leave out `android:enabled="true"`
+and an activity’s `android:fitsSystemWindows`, which change nothing.
 Only requested declarations enter the app. A module’s own manifest
 cannot approve a library. Besides permissions it can declare
 [services of its own](#run-an-android-service-from-a-module) and the query
@@ -1311,21 +1317,25 @@ as used by them. A rule never matches a class of the Exact host.
 
 Exact replaces each class pattern with the names that it matches there. A
 class name can refer to a wildcard in the class name or in a type of the
-condition, such as `<1>JsonAdapter`. The build leaves out three kinds of
-rules:
+condition, such as `<1>JsonAdapter`. The build leaves out these rules:
 
 - A rule that matches no class. The build prints its archive, file and line.
 - An `-assumenosideeffects`, `-assumevalues` or other `-assume…` rule. It only
   lets R8 remove more code, and R8 also applies it to superclasses and
   subclasses outside the library.
-- An `-identifiernamestring` rule. It updates strings that name a renamed
-  class, and Exact renames no class.
+- An `-identifiernamestring` or `-keeppackagenames` rule. Both serve a build
+  that renames classes, and Exact renames no class.
+- `LineNumberTable`, `SourceFile` or a name that is no attribute in
+  `-keepattributes`. R8 keeps line numbers without a rule.
 
-`assets/ExactKeep.json` in the APK lists the rules of the last two kinds.
+`assets/ExactKeep.json` in the APK lists the rules of the last three kinds.
 
 Exact refuses an app-wide switch, a file include or a request to write
-output and reports the archive, file and line. Remove that option from the
-library’s consumer rules.
+output and reports the archive, file and line. It also refuses
+`-keepattributes` with `SourceDebugExtension`, `LocalVariableTable`,
+`LocalVariableTypeTable` or `StackMapTable`, or with a pattern that matches
+one of them, such as `*`. Remove that option from the library’s consumer
+rules.
 
 For `ServiceLoader`, put the public provider’s binary name on a line in
 `META-INF/services/<service binary name>`. Supply the service class and
