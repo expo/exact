@@ -1957,6 +1957,7 @@ grow = [
   [7, "A hostless test answers a standard package that app.ts imports."],
   [74, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
   [257, "A hostless test answers the HTTP requests that an app's TypeScript makes from the test's own fixtures, and the verifier withholds those replies as it does for a Contract source."],
+  [332, "Apps can test typed HTTP and local module streams on a virtual clock and check that leaving a page cancels pending events."],
 ]
 
 [[piece]]
@@ -2879,6 +2880,7 @@ grow = [
   [63, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
   [28, "A macOS app names the character under a click from the drawn line, and a menu on a paragraph has to keep what the reader selected."],
   [3, "Web guards are asked at the end of a turn, and a guarded document stays transparent until its guard is asked."],
+  [226, "Apps can test typed HTTP and local module streams on a virtual clock and check that leaving a page cancels pending events."],
 ]
 
 [[piece]]
