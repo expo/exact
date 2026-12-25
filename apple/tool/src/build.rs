@@ -114,6 +114,19 @@ pub fn app_http(ibc: Option<&[u8]>) -> bool {
     ibc.is_some_and(|bytes| exact_js_ibex::fetch_grants(bytes).is_ok_and(|lines| !lines.is_empty()))
 }
 
+/// `HttpSender.swift` calls the installer. An app that sends no file gets the empty one.
+pub const APP_UPLOAD_STUB: &str =
+    "@inline(__always) func installIbexUpload(_ worker: UnsafeMutableRawPointer) {}\n";
+pub const APP_UPLOAD_HEADER: &str = "void exact_http_upload_install(void *, int32_t (*)(const uint8_t *, size_t), void *(*)(const uint8_t *, size_t, int32_t, uint64_t, uint64_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)));\n";
+
+/// The TypeScript build keeps an `fs.read` line only for a bundle that names `exactBodyFrom`.
+pub fn app_upload(ibc: Option<&[u8]>) -> bool {
+    ibc.is_some_and(|bytes| {
+        exact_js_ibex::fetch_grants(bytes)
+            .is_ok_and(|lines| lines.iter().any(|line| line.starts_with("fs.read ")))
+    })
+}
+
 mod products;
 pub(crate) use products::build_preparing;
 use products::{app_product, app_product_at};
@@ -281,7 +294,9 @@ fn build_at(
     let live = own.module_host || resident.is_some_and(|(_, _, recipe)| recipe.live);
     let ibex_carrier = live || origin.is_none() && app_bytecode.is_some();
     let app_http = live || ibex_carrier && app_http(app_bytecode.as_deref());
+    let app_upload = live || app_http && app_upload(app_bytecode.as_deref());
     own.config.app_http = app_http;
+    own.config.app_upload = app_upload;
     let (dedicated, mut session_archive) = own.select_session_archive(
         compiled.as_ref().map(|((plan, _), _, _)| plan),
         origin.is_some() || resident.is_some() || !standalone_drawers.is_empty(),
@@ -290,6 +305,7 @@ fn build_at(
     );
     if let Some(archive) = &mut session_archive {
         archive.app_http = app_http;
+        archive.app_upload = app_upload;
     }
     let archive_root = if unpublished || dedicated || session_archive.is_some() {
         root().join("target/skelios")
@@ -380,6 +396,7 @@ fn build_at(
             canvas::Host::Standalone {
                 ibex_carrier,
                 app_http,
+                app_upload,
             },
             false,
             plan,
@@ -482,7 +499,7 @@ fn build_at(
         if hooks.navigation_acceptance {
             sources.group(
                 "tool/tests/navigation",
-                &["Checks", "LateScroll", "ModalRaceSupport"],
+                &["Checks", "HeaderChecks", "LateScroll", "ModalRaceSupport"],
             );
             sources.swift(development, "tool/tests/navigation/SheetPicker");
         }
@@ -521,6 +538,9 @@ fn build_at(
         );
         hooks.field_selection = hooks.field && enabled(selection::field_selection);
         own.config.selection_events = hooks.field_selection;
+        let selection_actions = hooks.field && enabled(selection::selection_actions);
+        sources.swift(selection_actions, "scene/ActionButtons");
+        sources.swift(selection_actions, "selection/SelectionActions");
         own.config.composition = hooks.field
             && captured_inputs::add_composition_sources(&mut sources, &plan, reloadable);
         let paste = reloadable && !canvas && origin.is_none();
@@ -587,6 +607,7 @@ fn build_at(
                 || image_events.any()
                 || own.config.playback.audio_reports
                 || own.config.playback.video_reports
+                || own.config.playback.picture
                 || input_controls,
         );
         let markdown = swift_hooks::markdown_source(&plan, textarea, reloadable);
@@ -648,9 +669,10 @@ fn build_at(
             return Err(message.into());
         }
         multiple_scenes = publication::supports_multiple_scenes(&plan);
+        // A header that the bar shows needs a view to hide it in the page.
         let appearance = hooks.select_appearance(
             &plan,
-            canvas || own.config.hatches || dynamic_core || main_thread_paint,
+            canvas || own.config.hatches || dynamic_core || main_thread_paint || flags.nav_chrome,
             &mut sources,
         );
         let plan_paints = selection::emits_paint(&plan);
@@ -732,6 +754,10 @@ fn build_at(
         )?;
         let moves = reloadable || crate::selection::block_moves(&plan);
         swift_hooks::link_markdown(markdown, moves, &mut sources, &mut header);
+        sources.swift(
+            textarea && (markdown || selection_actions),
+            "selection/EditMenu",
+        );
         if paragraphs {
             registry += include_str!("../../swift/InlineParagraph.swift");
         }
@@ -745,6 +771,7 @@ fn build_at(
             development,
             ibex_carrier,
             app_http,
+            app_upload,
             account_view: account,
             ..hooks
         };
@@ -838,7 +865,7 @@ fn build_at(
                     companion,
                     accessible: hooks.accessibility,
                     navigation,
-                    back_history: hooks.back_history,
+                    back_history: hooks.back_history || own.config.playback.picture,
                     live_routes: hooks.live_routes(),
                     dialog_owner,
                     core_in_app: navigation && own.is_core(),
@@ -910,7 +937,10 @@ fn build_at(
             header += &image_header;
             registry += &image_swift;
         }
-        sources.swift(images || media, "image-pipeline/ExactAppFiles");
+        sources.swift(
+            images || media || app_upload,
+            "image-pipeline/ExactAppFiles",
+        );
         if images {
             images::attach_sources(&mut sources, image_events.any());
         }

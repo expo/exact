@@ -358,9 +358,11 @@ fn only_an_inspector_plan_links_the_native_split() {
         })
         .collect::<Vec<_>>()
         .join("\n");
+    let single = source.replace(r#" navigationSplit="split""#, "");
     for (source, inspector, scroll) in [
         (source, true, true),
         (plain.as_str(), false, true),
+        (single.as_str(), false, true),
         (static_panel.as_str(), true, false),
     ] {
         let plan = contract::compile(source).unwrap();
@@ -1316,6 +1318,33 @@ fn a_button_that_names_its_titles_selects_their_layout() {
         let plan = contract::compile(&source).unwrap();
         let product = select_for_plan(&plan, &config, true);
         assert_eq!(product.archive_plan.sizing_titles, selected);
+    }
+}
+
+#[test]
+fn a_selection_action_links_without_the_menu_host() {
+    for (menu, action, host) in [
+        ("none", false, false),
+        ("selection", true, false),
+        ("status", false, true),
+        ("app", false, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state n = 0
+  action act:
+    n = 1
+  view:
+    column:
+      input id="word" aria-label="Word"
+      button "Act" aria-controls="word" -exact-menu="{menu}" press=act
+"#
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("words"), true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("class MacSelectionOffer"), action, "{menu}");
+        assert_eq!(swift.contains("MacMenuHost()"), host, "{menu}");
     }
 }
 

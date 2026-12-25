@@ -98,7 +98,7 @@ pub(crate) const ORIENTATION_ROWS: bool = HOST_TOOL || cfg!(exact_orientationloc
 
 const SOUND_ROWS: bool = HOST_TOOL || cfg!(exact_sounds);
 
-/// The sound table and its commands need a player, which only the Apple hosts link (LLP 1096).
+/// The sound table and its commands need a player, which the Apple hosts and Android link (LLP 1096).
 pub(crate) fn sound(key: &str) -> bool {
     SOUND_ROWS
         && (key == "table.sounds"
@@ -178,6 +178,9 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
             Some(Column(crate::vocab::PropId::AtomFaces as u16, K::Str))
         }
         "style.cursor" if appkit => Some(Paint(crate::vocab::StyleId::Cursor as u16)),
+        "style.font_smoothing" if appkit => {
+            Some(Paint(crate::vocab::StyleId::FontSmoothing as u16))
+        }
         "style.transition" if !apple => Some(Metadata),
         // The system places UIKit menus, so an app without a panel links no side.
         "style.position_area" if !apple || !POPOVER_SIDE => Some(Metadata),

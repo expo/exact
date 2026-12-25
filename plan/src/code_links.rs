@@ -34,8 +34,8 @@ pub const LIVE_SUFFIX: &str = "+live";
 /// Select the visit-owned receiver and its plan rows together.
 pub const ROUTE_RESULTS: &str = "// route results\n";
 
-/// Per-send local keys for parallel mutations.
-pub const SEND_KEYS: &str = ".with_send_keys()";
+/// Follow each parallel send by its local key.
+pub const SEND_KEYS: &str = "// send keys\n";
 
 /// Select coalesced HTTP reads for a fixed product or a session archive.
 pub const REREADS: &str = "// HTTP rereads\n";
@@ -92,12 +92,14 @@ pub struct Archive {
     pub locale_choice: bool,
     /// Deliver a typed result to a routed screen.
     pub route_results: bool,
+    /// Follow each parallel send by its local key.
+    pub send_keys: bool,
     /// Keep a repeatable result for later readers in the same pass.
     pub shared_derives: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 13] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 14] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -111,6 +113,7 @@ impl Archive {
             (&mut self.first_day, "+first-day"),
             (&mut self.locale_choice, "+locale-choice"),
             (&mut self.route_results, "+route-results"),
+            (&mut self.send_keys, "+send-keys"),
             (&mut self.shared_derives, SHARED_SUFFIX),
         ]
     }

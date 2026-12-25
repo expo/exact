@@ -1184,7 +1184,11 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   }
   let routes = host.routeRoots.toolbarRoutes
   let front = snapshot.entries.last { $0.node != 0 && routes.contains($0.node) }
-  if let window = host.window { show(front?.node, in: window) }
+  // The entry of a page without an outlet does not name its node.
+  let page = front?.node ?? (routes != [0] ? nil : snapshot.all.first {
+    (snapshot.row($0, .chrome) as ExactSceneChrome?)?.header ?? 0 != 0 && snapshot.showsOutsideStack($0)
+  })
+  if let window = host.window { show(page, in: window) }
 "#,
         optional(sheets, "  for sheet in host.routeSheets.windows { show(sheet.route, in: sheet) }\n"),
         "}\n"
@@ -1234,8 +1238,6 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
         swift.push_str(
             "@inline(__always) func isAppBackdropSubview(_ view: NSView) -> Bool { false }\n\
              @inline(__always) func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? { nil }\n\
-             @inline(__always) func macGlassContent(_ view: NSView) -> NSView? { nil }\n\
-             @inline(__always) func macGlassOwner(_ view: NSView) -> UInt32? { nil }\n\
              struct MacMaterialCapture { mutating func prepare(_ view: NSView) {}\n func restore() {} }\n\
              @inline(__always) func trimMacMaterialCaches(_ host: SessionView) {}\n\
              struct MacGlassBackdrops {}\n\
@@ -1277,6 +1279,22 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   }
 }"#];
     }
+    swift_sources!(swift; selected.archive_plan.font_smoothing => [include_str!("../swift/FontSmoothing.swift")]
+        else r#"struct MacSmoothing: Hashable {
+  @inline(__always) init() {}
+  @inline(__always) init(_: Snapshot, _: UInt32) {}
+  @inline(__always) func apply(to _: CGContext?) {}
+  @inline(__always) func apply(to _: NSTextView) {}
+}
+@inline(__always) func syncAppSmoothing(_: SessionView, _: Snapshot, _: Revision, mounted: [UInt32]) {}
+"#);
+    if selected.field {
+        swift_sources!(swift; selected.archive_plan.font_smoothing => [include_str!("../swift/FieldSmoothing.swift")]
+            else r#"@inline(__always) @MainActor func macPlaceholderLabel() -> NSTextField { MacPlaceholderLabel(labelWithString: "") }
+@inline(__always) func smoothMacCell(_: NSView?) {}
+@inline(__always) func smoothMacEditor(_: NSView?, _: NSText?) {}
+"#);
+    }
     hooks! { swift, selected.scene_admission;
         @MainActor r#"applyAppColourScopes(
   _ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, whole: Bool,
@@ -1294,7 +1312,8 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       continue
     }
     let scope: ExactSceneColourScope? = snapshot.row(id, .colourscope)
-    let desired = macSchemeAppearance(scope?.scheme ?? 0)
+    // The bits above the scheme hold the font smoothing.
+    let desired = macSchemeAppearance((scope?.scheme ?? 0) & 3)
     if desired != nil { host.installedColourScopes.insert(id) }
     else { host.installedColourScopes.remove(id) }
     if view.appearance?.name != desired?.name {

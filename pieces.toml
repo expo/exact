@@ -660,6 +660,20 @@ grow = [
   [16, "Give the style files of the web and the compiler room. A source file holds at most 1,500 lines."],
   [83, "An app shows a file size or a length of time in the reader's language with the same characters on every host, and only an app that uses one of them has its code and units."],
   [25, "Finish fixed lists and keep typed text when split web pages hand over. A web release with a request route gives each page a small first script and shares a second one that starts at the first navigation."],
+  [10, "Run the action of an event that a module's view sends by itself while another page covers it (LLP 1172.023.000 R14)."],
+  [10, "Keep the build record in `.exact/web-builds` beside the output, and replace an output whose record an earlier toolchain wrote beside it (LLP 1172.025)."],
+  [47, "A server that tags its answers holds the next ask of a live read until the answer differs, so another person's change shows at once (LLP 1016.004 D8)."],
+  [8, "The ask of a live read after a write is plain, so a person's own change takes no extra round trip in Firefox (LLP 1016.004 D8)."],
+  [202, "Send paste, dragenter, dragleave and beforeinput to web actions, so that a page can attach a pasted screenshot, mark where a file can be dropped, and answer the browser's own Undo."],
+  [41, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
+  [7, "A web app that uses passkeys carries the adapter, and an open request does not hold up other module calls. An app without the package keeps its bytes."],
+  [62, "Restore the focus on a split release page after a reload and Back. A page of a split site can leave its history entry before its router has loaded."],
+  [39, "Type exact:modules for an editor and name it in a refused import. An editor marks `import { moduleURL } from \"exact:modules\"` in the `web/index.ts` of a local module as an unknown module."],
+  [3, "Build a web list without a window in an app of build routes. A web release refused an app whose routes are all `render=build` when it held a virtualized list that the page draws whole."],
+  [4, "Say in the console why an event of an app's own view was dropped (LLP 1172.008.003)."],
+  [50, "The test publication asks the test runner before it calls a function of app.ts or a module operation, so a browser test can answer the call"],
+  [118, "A site can declare that it opens without a connection: its build writes a service worker with a list of every published file (LLP 1172.011 E13)."],
+  [17, "A local SVG or PNG on a static web image gets the size a browser gives it, from its lengths, its case-sensitive names and the eXIf orientation of a PNG."],
 ]
 
 [[piece]]
@@ -882,6 +896,13 @@ grow = [
   [1, "The check of an app without a video or an audio leaves the player events out on Android."],
   [35, "An app's own Rust provider, with its crates, answers on Windows as it does on the other native hosts."],
   [3, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
+  [250, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
+  [3, "say how to open an app that `exact dev --once` built, and stop on a mistake in its own Swift (LLP 1272)."],
+  [43, "`exact dev` prints the target check's error, with the line and the repair, for a page that its host cannot run."],
+  [7, "Run exact:secrets in hostless tests and refuse disclosed values. An app.ts that imports exact:secrets can now run in exact test and exact verify."],
+  [13, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
+  [4, "Deny a kept-secret write before reading its value. `exact:secrets` checked the size of a value, and recorded it for the disclosure check, before it knew whether the call may write."],
+  [75, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
 ]
 
 [[piece]]
@@ -1041,6 +1062,8 @@ grow = [
   [8, "An app that declares `watch` gets a native Apple Watch app inside its iPhone app, with its own identity, signing inputs and source checks (LLP 1126.002 D9, D10)."],
   [7, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
   [14, "Lets an app with its own Swift module run its app.ts from the prebuilt module SDK, and refuses by name a host pack that cannot."],
+  [14, "The iOS build writes the passkey domain into the entitlements of an app that uses the package."],
+  [7, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
 ]
 
 [[piece]]
@@ -2096,6 +2119,20 @@ grow = [
   [198, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [51, "An iOS page can keep its navigation bar clear or opaque while it scrolls, and keep it minimized until the scroll reaches the top."],
   [28, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
+  [10, "A standard package for passkeys, asked for by an app author who moves two apps to Exact. It is one package of its own: the server's JSON to the system's requests and back, checked against the vectors in the WebAuthn standard."],
+  [434, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
+  [31, "compile the app's own Swift and app.ts before the module SDK, so that a mistake ends the run in seconds (LLP 1272)."],
+  [6, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
+  [114, "Add app actions to the selection menus of iOS and macOS. A button with -exact-menu=\"selection\" joins the menu that the system shows for selected text in the plain input or textarea directly before it."],
+  [57, "The iOS development host refuses a page that its engine cannot run before it starts, names the line, and shows the reason when a session still fails."],
+  [7, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
+  [17, "Publish Apple archives when Cargo's registry is a link."],
+  [14, "An app on macOS can send texts to a local document in an `iframe` and start it again. Only an app with these commands links the code."],
+  [3, "An app whose inspector has no split beside it builds, and links no column."],
+  [74, "Follow Increase Contrast in the background of a box on iOS. A box with a background in a system colour, such as `-exact-secondary-grouped-background`, painted the light and dark pair of normal contrast also under Increase Contrast."],
+  [297, "URLSession takes a file range only as a stream, so the Apple sender reads the open file in parts, reports progress, fails on a short file and releases the descriptor on cancel; the builders link it only for apps that send files."],
+  [2, "The recipe of a macOS core records whether its plan sets font smoothing."],
+  [34, "An app with a link menu on iOS runs the context menu action of the closest element inside the link."],
 ]
 
 [[piece]]
@@ -2203,6 +2240,13 @@ grow = [
   [343, "Browser tests keep each request of the app in the page until the test answers, fails or checks it, with the rules and messages of a hostless test, and open an app with web sign-in signed out"],
   [34, "`exact verify` scrolls to a control before it calls it unreachable (LLP 1196 D5b)."],
   [56, "Let a hostless test hold back the reply to an app call. `defer call \"<name>\"` keeps replies to an app source or package operation pending, and `release call \"<name>\" [times N]` delivers them in the order they became ready."],
+  [14, "`exact verify` names a limit of its analysis that no edit of the app removes as not proven, apart from what the author can settle (LLP 1194 D2.1)."],
+  [89, "Run exact:secrets in hostless tests and refuse disclosed values. An app.ts that imports exact:secrets can now run in exact test and exact verify."],
+  [6, "`exact verify` names its state limit when that limit, and not a refusal, kept a route from being opened."],
+  [1, "`exact verify` names calls to native modules and modules without a model as not proven (LLP 1194 D2.1)."],
+  [275, "A browser test answers, fails and holds the calls of the app and of its sign-in, with the table and the deferrals of a hostless test, and its server sends every file of the publication"],
+  [8, "`exact test` and `exact verify` have no app files, so their HTTP transport refuses an upload by name and withholds its reply."],
+  [14, "Deny a kept-secret write before reading its value. `exact:secrets` checked the size of a value, and recorded it for the disclosure check, before it knew whether the call may write."],
 ]
 
 [[piece]]
@@ -3246,6 +3290,22 @@ grow = [
   [28, "Every reader of a product's links asks the admitted plan, the one copy the engine keeps."],
   [47, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [2, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
+  [74, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
+  [156, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
+  [4, "deliver the events that a covered native or web view sends by itself (LLP 1272)."],
+  [18, "Let every input reach a dialog that is open over an inert page. A modal dialog stays usable when its page is inert, but some checks asked the published scene, which does not say which dialog is open where dialogs are not native."],
+  [6, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
+  [101, "A server that tags its answers holds the next ask of a live read until the answer differs, so another person's change shows at once (LLP 1016.004 D8)."],
+  [21, "An Android app can play, schedule and change its own short sounds."],
+  [120, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
+  [21, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
+  [16, "Name an event of a module's view that does not match its declaration, and ignore one that the app does not listen to (LLP 1172.008.003)."],
+  [12, "Keep a symbol without a size at its natural size in a row or column that stretches its items."],
+  [29, "An app on macOS can send texts to a local document in an `iframe` and start it again. Only an app with these commands links the code."],
+  [1, "A dialog or popover is placed again when the box around it is removed and its place is no longer told from that box."],
+  [38, "Follow Increase Contrast in the background of a box on iOS. A box with a background in a system colour, such as `-exact-secondary-grouped-background`, painted the light and dark pair of normal contrast also under Increase Contrast."],
+  [30, "The engine carries the font smoothing of the nearest element in the colour scope row, only for macOS apps that set it."],
+  [77, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
 ]
 
 [[piece]]
@@ -3381,6 +3441,9 @@ grow = [
   [87, "Select the admitted app build on an Ibex dependency and share the native bytecode request (LLP 1208 D4)."],
   [40, "Admit ordinary TypeScript names, guards and escapes in app.ts. Six forms of app.ts were judged differently from the program that runs."],
   [1, "A native module's build folder has a short name, so that a Windows release links in an app folder with a longer path."],
+  [37, "Run exact:secrets in hostless tests and refuse disclosed values. An app.ts that imports exact:secrets can now run in exact test and exact verify."],
+  [20, "An app can send an app file, or a range of it, as a request body without holding it in memory."],
+  [6, "Read private keyword names and for await headers as JavaScript does in admission. Admission splits JavaScript into tokens before it looks for forbidden calls."],
 ]
 
 [[piece]]
@@ -3829,6 +3892,8 @@ grow = [
   [41, "In a browser without CSS anchors, a web game preview follows the box and appearance of the input canvas in each frame, and closing it in any browser restores the canvas background and tab order without dropping keyboard focus."],
   [1, "Fade streamed music every frame and pause it with the player. A fade read its gain once per tick, so music stepped instead of ramping."],
   [43, "Preview and package a game with the files it declares. A name in `files` may begin with ./ in the web preview and in a delivery, as `html` may."],
+  [1, "An Android app can play, schedule and change its own short sounds."],
+  [27, "Allow the loader of an app's own provider in the reload policy. The provider that an author writes in Rust for a desktop app is a library in the program's folder, which the program loads."],
 ]
 
 [[piece]]
@@ -4093,6 +4158,7 @@ grow = [
   [-30, "Decode gamepad indices into typed controls at the Android input boundary (LLP 1226.002 D3)."],
   [3, "Identify the session text provider in the shared game overlay (LLP 1244 D1)."],
     [-172, "Move the stream controller into the shared game host (LLP 1227 D3)."],
+  [37, "An Android app can play, schedule and change its own short sounds."],
 ]
 
 [[piece]]
@@ -4280,6 +4346,7 @@ grow = [
   [275, "Equal calculations of box sizes share one entry, and an entry goes when no box uses it, so an app that mixes percentages with live values neither lays a box out again without need nor grows as it runs."],
   [44, "Split four layout steps that grew with a text or a list. One call of a layout job may take 1,000,000 instructions at every size a product reaches (LLP 1186, bounded runs)."],
   [175, "Rows aligned at a baseline are laid out in one pass, a resize tries a refused box only once, and nine kinds of boxes get the size that browsers give them, two of them after an edit."],
+  [119, "A flex line, a dropped grid and a paragraph with many spans or a directional override are laid out in parts, so that no call grows with their size."],
 ]
 
 [[piece]]
@@ -4314,6 +4381,7 @@ grow = [
   [4, "Double late edit windows to retain nearby wraps within the retry budget (LLP 1186 E9, LLP 1197 D3)."],
   [1, "Keep fractional native edges across open for viewport resources (LLP 1245.000 S1)."],
   [7, "Split four layout steps that grew with a text or a list. One call of a layout job may take 1,000,000 instructions at every size a product reaches (LLP 1186, bounded runs)."],
+  [6, "A flex line, a dropped grid and a paragraph with many spans or a directional override are laid out in parts, so that no call grows with their size."],
 ]
 
 [[piece]]
@@ -4463,6 +4531,7 @@ ceiling = 6600
 grow = [
   [48, "Reject path traversal/NUL in body_from_refusal, enforce strict RFC 4648 base64, reject duplicate top-level JSON keys, fail closed on invalid auth callback URLs, and parse whole grant sets."],
   [6, "Report the missing serving origin when the data host resolves a declared request."],
+  [4, "The request record names a byte range of an app file, with its check, beside the whole file."],
 ]
 
 [[piece]]
@@ -4544,6 +4613,11 @@ grow = [
   [34, "An app's own Rust provider, with its crates, answers on Windows as it does on the other native hosts."],
   [17, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
   [6, "An app on Android can give its reminders their own channels, importance and sound. The compiler checks each channel that a call names, and every kind of Android build has to pack the same sounds, so the reader, the check and the packing are parts of one behaviour.\nIts code, tests, tables and design text have to change together to stay true."],
+  [757, "A standard package for passkeys, asked for by an app author who moves two apps to Exact. It is one package of its own: the server's JSON to the system's requests and back, checked against the vectors in the WebAuthn standard."],
+  [12, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
+  [79, "The web half of the passkeys package, with a published app and a virtual authenticator in the browser test. The browser's own functions read and write the server's JSON."],
+  [58, "An app on macOS can send texts to a local document in an `iframe` and start it again. Only an app with these commands links the code."],
+  [9, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
 ]
 
 [[piece]]
@@ -4594,6 +4668,7 @@ grow = [
   [13, "Make ExactDelivery.close() atomic via AtomicLong and preserve primary stageBlobStream IOExceptions via try-with-resources."],
   [3, "Discard the retired node’s native gesture feedback and motion values."],
   [193, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
+  [504, "An Android app can play, schedule and change its own short sounds."],
 ]
 
 [[piece]]
@@ -4725,6 +4800,9 @@ grow = [
   [74, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
   [7, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
   [28, "Draw layered and inset box shadows and dashed and dotted borders on the Android canvas. Both are optional sources with stubs, and an app without them links neither."],
+  [5, "Link Android's Hello as one fixed text. Apple's Hello and the Android view host leave out what an app of one literal text cannot use."],
+  [123, "An Android app can play, schedule and change its own short sounds."],
+  [4, "Log an event of a module's view that does not match its declaration (LLP 1172.008.003)."],
 ]
 
 [[piece]]
@@ -4792,6 +4870,13 @@ grow = [
   [3, "The check of an app without a video or an audio leaves the player events out on Android."],
   [30, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
   [56, "An app on Android can give its reminders their own channels, importance and sound. The compiler checks each channel that a call names, and every kind of Android build has to pack the same sounds, so the reader, the check and the packing are parts of one behaviour.\nIts code, tests, tables and design text have to change together to stay true."],
+  [9, "Refuse in `exact check android` a world that the build refuses (LLP 1225.001 D2)."],
+  [5, "Link Android's Hello as one fixed text. Apple's Hello and the Android view host leave out what an app of one literal text cannot use."],
+  [47, "An Android app can play, schedule and change its own short sounds."],
+  [62, "The build of an Android app joins the styleables that its libraries share and keeps the views that only a layout names."],
+  [12, "Accept what more Android libraries declare. Google sign-in through Credential Manager, Play review and integrity, and Sentry could not enter an app, because the build refused entries in their manifests, shrinker rules and archives."],
+  [9, "An app on Android can bundle its reminders under a summary that it posts, replaces and removes itself. One press posts such a bundle, so the provider lets the calls wait for one permission request, and the declarations, the compiler rule and the tests that hold them together belong to the same behaviour."],
+  [98, "Run the Android packaging tests in one Python. The packaging scripts for the libraries of an Android app are Python, and the tests start one of them about 140 times."],
 ]
 
 [[piece]]
@@ -5092,7 +5177,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1296
+ceiling = 1307
 
 [[piece]]
 path = "host/windows/app"
@@ -5297,6 +5382,8 @@ grow = [
   [21, "People who are signed in while the Windows tests run keep their clipboard to themselves: the window that holds a field answers whether there is text to paste, and the flags of the reserved key chord can be checked without pressing it."],
   [210, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
   [122, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
+  [134, "Tab enters and leaves the document of an iframe in a packaged Windows app, and the app's shortcuts work while a document has the keyboard."],
+  [92, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
 ]
 
 [[piece]]
@@ -5637,6 +5724,14 @@ grow = [
   [10, "A corner of a box can follow the round corner of the box around it, also where the platform chooses that radius."],
   [23, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [16, "Give the Linux widgets' file room by topic. A source file holds at most 1,500 lines, and native.rs, which projects the scene into GTK widgets, has 1,491."],
+  [76, "Tab enters and leaves the document of an iframe in a packaged Windows app, and the app's shortcuts work while a document has the keyboard."],
+  [2, "Give Linux canvas apps with updates their hint delays. A Linux app with a canvas and signed updates did not compile: its window lacked the delays for hover hints, which an update can change."],
+  [8, "Let every input reach a dialog that is open over an inert page. A modal dialog stays usable when its page is inert, but some checks asked the published scene, which does not say which dialog is open where dialogs are not native."],
+  [3, "Live reads on Linux and Windows ask no server to hold them, because a held request would keep one of four workers (LLP 1016.004 D8)."],
+  [22, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
+  [4, "Say in the terminal which event of a module's view does not match its declaration (LLP 1172.008.003)."],
+  [789, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
+  [1, "An app with a link menu on iOS runs the context menu action of the closest element inside the link."],
 ]
 
 [[piece]]
@@ -5740,6 +5835,9 @@ grow = [
   [6, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
   [39, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
   [1, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
+  [15, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
+  [38, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
+  [80, "Let shared components take the actions of a Linux game and a live GTK page. The compiler shares a component that takes an action, such as a control with `press=choose(name)` that a page calls three times."],
 ]
 
 [[piece]]
@@ -6292,6 +6390,17 @@ grow = [
   [1, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [97, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [7, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
+  [5, "A Mac app with passkeys is signed outside with a profile, like one with Sign in with Apple."],
+  [116, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
+  [11, "A probe script can go back a page. It names each missed step on stderr and the app exits with 1 (LLP 1252)."],
+  [1, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
+  [102, "Add app actions to the selection menus of iOS and macOS. A button with -exact-menu=\"selection\" joins the menu that the system shows for selected text in the plain input or textarea directly before it."],
+  [17, "`exact dev macos` names the line of a page that the development host cannot run, and keeps the running window."],
+  [22, "A popover finds the title bar button that opens it, and an app with one page shows its subtitle."],
+  [30, "An app on macOS can send texts to a local document in an `iframe` and start it again. Only an app with these commands links the code."],
+  [8, "A box with a border and a clip on macOS keeps its border visible: its children move into a view that carries the clip, through reuse, scaling, pinned headers and clicks."],
+  [14, "The macOS builder selects the file sender, its header and the app folder only for bytecode that carries an `fs.read` grant."],
+  [136, "A macOS app can draw text and fields without the thicker strokes of font smoothing. Only an app that sets the property links the code."],
 ]
 
 [[piece]]
