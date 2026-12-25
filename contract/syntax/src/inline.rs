@@ -100,6 +100,8 @@ pub struct Expanded {
     pub framed_tasks: Vec<crate::ast::Task>,
     /// Inlined calls whose tasks must be retained on a definition before lowering.
     pub task_frames: BTreeMap<String, crate::Span>,
+    /// Literal string arguments and the input types they read after substitution.
+    pub string_inputs: BTreeMap<crate::Span, crate::Span>,
     /// At-read instance expressions available for sharing during lowering.
     pub thunks: Vec<Thunk>,
     /// For each of `root.states`, what owns it.
@@ -372,13 +374,14 @@ fn ascribe_use_args(nodes: &mut [Node], file: &File, declarations: &BTreeMap<&st
                     let Some(ty) = prop.and_then(|p| p.ty.as_ref()) else {
                         continue;
                     };
+                    let defaulted = file.prop_default(name, &arg.name).is_some();
                     if !is_action(ty)
                         && !matches!(arg.value, Expr::Typed(..))
-                        && (untyped_leaf(&arg.value) || ty.contains_enum())
+                        && (defaulted || untyped_leaf(&arg.value) || ty.contains_enum())
                     {
                         let span = arg.value.span();
                         let v = std::mem::replace(&mut arg.value, Expr::None(span));
-                        arg.value = Expr::Typed(Box::new(v), ty.clone(), span);
+                        arg.value = ascribe_input(v, ty, defaulted);
                     }
                 }
             }
@@ -387,6 +390,15 @@ fn ascribe_use_args(nodes: &mut [Node], file: &File, declarations: &BTreeMap<&st
             stack.extend(kids.iter_mut());
         }
     }
+}
+
+/// Keep matching scalar literals visible to lowering.
+fn ascribe_input(value: Expr, ty: &TypeExpr, defaulted: bool) -> Expr {
+    if defaulted && value.all_results(&mut |e| e.is_literal_of(ty)) {
+        return value;
+    }
+    let span = value.span();
+    Expr::Typed(Box::new(value), ty.clone(), span)
 }
 
 /// Rename apart the parameters and binders of every action that calls
@@ -536,6 +548,7 @@ fn expand_once(
     }
     let mut ctx = Ctx {
         file,
+        string_inputs: BTreeMap::new(),
         clock_readers: std::cell::OnceCell::new(),
         hidden_data: std::cell::OnceCell::new(),
         component_index,
@@ -640,6 +653,11 @@ fn expand_once(
         root,
         framed_tasks: ctx.framed_tasks,
         task_frames: ctx.task_frames,
+        string_inputs: ctx
+            .string_inputs
+            .into_iter()
+            .map(|(literal, ty)| (literal, ty.span()))
+            .collect(),
         thunks: ctx.thunks,
         owners,
         instances: ctx.instances,
@@ -662,6 +680,7 @@ fn expand_once(
 
 /// What inlining carries down the tree besides the substitution.
 struct Ctx<'a> {
+    string_inputs: BTreeMap<crate::Span, &'a TypeExpr>,
     clock_readers: std::cell::OnceCell<BTreeSet<use_node::Reader<'a>>>,
     hidden_data: std::cell::OnceCell<Vec<&'a str>>,
     file: &'a File,

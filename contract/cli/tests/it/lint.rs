@@ -1015,7 +1015,12 @@ component Word:
             "{e}"
         );
     }
-    let e = contract::compile(&src.replace("true", "\"yes\"")).unwrap_err();
+    let bad_provider = src.replace("true", "\"yes\"");
+    let errors = contract::compile_path_source_all("app.contract".as_ref(), &bad_provider, false)
+        .err()
+        .unwrap();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let e = &errors[0];
     assert_eq!((e.id.as_str(), e.span.line), ("type-provide", 3), "{e}");
     assert!(e.message.contains("injects `bool`"), "{e}");
     let e = contract::compile(&src.replace("false", "compact")).unwrap_err();
@@ -1082,6 +1087,33 @@ fn style_declarations_are_suggested_as_attributes_that_compile() {
     }
 }
 
+/// The views of the app's own modules. As in the driver, their props and events
+/// can have any name. The lint reads nothing else of them.
+fn local_views(
+    app: &std::path::Path,
+) -> std::collections::BTreeMap<String, contract_lower::DeclaredView> {
+    let mut views = std::collections::BTreeMap::new();
+    for module in std::fs::read_dir(app.join("modules")).into_iter().flatten() {
+        let module = module.unwrap().path();
+        if !module.join("module.contract").is_file() {
+            continue;
+        }
+        let id = format!("local/{}", module.file_name().unwrap().to_string_lossy());
+        let schema = exact_module_schema::local::interface(app, &id).unwrap();
+        views.extend(schema.views.into_iter().map(|view| {
+            let events = view.events.into_iter().map(|event| event.name);
+            let names = view.props.into_iter().map(|prop| prop.name).chain(events);
+            let declared = contract_lower::DeclaredView {
+                extension: id.clone(),
+                props: names.map(|name| (name, String::new())).collect(),
+                ..Default::default()
+            };
+            (view.name, declared)
+        }));
+    }
+    views
+}
+
 #[test]
 fn the_element_lint_finds_nothing_in_any_app() {
     let apps = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
@@ -1111,7 +1143,7 @@ fn the_element_lint_finds_nothing_in_any_app() {
                     package: None,
                     root: None,
                 });
-        let found = contract_lower::lint(&file);
+        let found = contract_lower::lint_with_views(&file, &local_views(path.parent().unwrap()));
         assert!(found.is_empty(), "{}: {found:?}", path.display());
     }
     assert!(

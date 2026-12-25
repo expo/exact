@@ -1137,10 +1137,17 @@ pub(crate) fn player_event(event: EventKind) -> bool {
     PLAYER_EVENTS.iter().any(|row| row.0 == event)
 }
 
-/// Only a per-app UIKit archive can carry the foreground player.
+/// Whether the player reports nothing and takes no position. Android has only such a player.
+pub(crate) fn plain_audio(plan: &Plan, node: &NodesRow) -> bool {
+    node.handlers.is_empty()
+        && !node_bindings(plan, node).any(|b| b.is_prop(crate::vocab::PropId::CurrentTime))
+}
+
+/// Only an app that is built for this plan can carry the foreground player.
 pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
     use crate::vocab::PropId::*;
-    cfg!(any(exact_audio, not(target_os = "ios")))
+    let portable = cfg!(not(any(target_os = "ios", target_os = "android")));
+    (portable || cfg!(exact_audio))
         && node
             .handlers
             .iter()

@@ -1025,6 +1025,7 @@ full_sources+=(
     "$java_dir/pan/LayoutPan.kt"
     "$java_dir/layout/LayoutMotion.kt"
     "$java_dir/clock/DeadlineWake.kt"
+    "$java_dir/media/MediaSource.kt"
     "$java_dir/order/ChildOrder.kt"
     "$java_dir/video/VideoGeometry.kt"
     "$java_dir/video/ExactVideoHost.kt"

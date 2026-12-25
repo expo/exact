@@ -6,6 +6,7 @@ use std::{env, fs, process};
 const QUERIES: &[&str] = &[
     "--has-accent-color",
     "--has-app-sources",
+    "--has-audio",
     "--has-backdrop-blur",
     "--has-box-shadows",
     "--has-bundle-version",
@@ -99,6 +100,7 @@ fn main() {
                 "--has-frames" => exact_core_link::reader::selected(&plan),
                 "--has-video" => exact_core_link::plan_uses_video(&plan),
                 "--has-video-controls" => exact_core_link::plan_uses_video_controls(&plan),
+                "--has-audio" => native_tables::uses_audio(&plan),
                 "--has-transforms" => exact_core_link::plan_uses_android_transforms(&plan),
                 "--has-gradients" => exact_core_link::plan_uses_gradient(&plan),
                 "--has-backdrop-blur" => exact_core_link::plan_uses_progressive_blur(&plan),
