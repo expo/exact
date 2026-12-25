@@ -163,6 +163,7 @@ mod source_map;
 mod source_map_cli;
 mod spelling;
 mod stack_depth;
+mod stale_answer;
 mod static_data_pages;
 mod status_bar;
 mod style_hosts;
