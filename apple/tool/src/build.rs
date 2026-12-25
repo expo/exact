@@ -197,7 +197,7 @@ enum BuildAction<'a> {
     },
     /// Report the Swift that a build would compile, and stop there.
     #[cfg(test)]
-    ListSwift(core_product::Own, &'a mut prebuilt_reader_tests::Linked),
+    ListSwift(&'a BuildAction<'a>, &'a mut prebuilt_reader_tests::Linked),
     LinkImageFieldProbe,
     LinkScrollOnlyAutomationSeed,
     RecordSwift {
