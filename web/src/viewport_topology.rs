@@ -87,6 +87,7 @@ impl Field {
                 "({watcher}.find(([,q])=>q.matches)?.[0]??'{}')",
                 Contrast::default().keyword()
             ),
+            Self::Segments => format!("{watcher}()"),
             Self::SafeArea(_, edge) => format!("{watcher}.{edge}()"),
             _ => format!("{watcher}.read()"),
         }
@@ -113,7 +114,7 @@ impl Field {
         }
     }
 
-    pub(super) fn valid(self, input: &str) -> String {
+    pub(super) fn valid(self, input: &str, order: impl ExactSizeIterator<Item = usize>) -> String {
         match self {
             Self::PixelRatio => format!("(Number.isFinite({input})&&{input}>0)"),
             Self::ColorScheme => format!("({input}==='light'||{input}==='dark')"),
@@ -136,7 +137,17 @@ impl Field {
             Self::Horizontal | Self::Vertical => {
                 format!("Number.isInteger({input})&&{input}>=1&&{input}<=4294967295")
             }
-            Self::Segments => format!("{input}.every(s=>s.every(Number.isFinite))"),
+            Self::Segments => {
+                let len = order.len();
+                let mut fields = String::new();
+                for (i, at) in order.enumerate() {
+                    fields.push_str(&format!("&&Number.isFinite(s[{i}])"));
+                    if matches!(FRAME[at], "width" | "height") {
+                        fields.push_str(&format!("&&s[{i}]>=0"));
+                    }
+                }
+                format!("Array.isArray({input})&&!{input}.includes(undefined)&&{input}.every(s=>Array.isArray(s)&&s.length==={len}{fields})")
+            }
         }
     }
 }
@@ -161,11 +172,15 @@ impl<'a> Watches<'a> {
         self.fields.is_empty()
     }
 
-    // All edges share a single observer and lifetime.
+    // Frame and count reads share each axis. All safe area edges share one observer.
     fn subscriptions(&self) -> impl Iterator<Item = Field> + '_ {
         let mut seen = std::collections::BTreeSet::new();
         self.fields
             .iter()
+            .flat_map(|field| match field {
+                Field::Segments => &[Field::Horizontal, Field::Vertical][..],
+                _ => std::slice::from_ref(field),
+            })
             .copied()
             .filter(move |field| seen.insert(field.names().1))
     }
@@ -185,7 +200,7 @@ impl<'a> Watches<'a> {
             include_str!("viewport-posture.js"),
         );
         script.push_if(
-            self.fields.iter().any(|f| f.axis().is_some()),
+            self.reads.reads("segments") || self.fields.iter().any(|f| f.axis().is_some()),
             include_str!("viewport-segments.js"),
         );
         script.push_if(
@@ -241,8 +256,6 @@ impl<'a> Watches<'a> {
                     "const {watcher}=watchViewportResolution({changed});"
                 )
                 .unwrap();
-            } else if matches!(field, Field::Segments) {
-                write!(script, "const {watcher}=watchSegmentFrames({changed});").unwrap();
             } else {
                 write!(script, "const {watcher}=watchViewportPosture({changed});").unwrap();
             }
@@ -271,10 +284,7 @@ impl<'a> Watches<'a> {
         use std::fmt::Write;
         for field in self.subscriptions() {
             if field.media_query().is_none()
-                && !matches!(
-                    field,
-                    Field::Contrast | Field::SafeArea(..) | Field::Segments
-                )
+                && !matches!(field, Field::Contrast | Field::SafeArea(..))
             {
                 write!(script, "{}.refresh();", field.names().1).unwrap();
             }
@@ -340,7 +350,7 @@ pub(crate) fn paint_guard(document: bool, reads: &Reads, autofocus: bool) -> Che
             differences.push(format!("{input}!=={size}"));
         }
     }
-    let resize = !inputs.is_empty();
+    let resize = !inputs.is_empty() || reads.reads("segments");
     if !resize && topology.is_empty() && pointer.is_none() {
         return Ok(String::new());
     }
@@ -355,7 +365,7 @@ pub(crate) fn paint_guard(document: bool, reads: &Reads, autofocus: bool) -> Che
         use std::fmt::Write;
         let input = format!("v[{}]", inputs.len());
         inputs.push(field.read());
-        write!(valid, "&&{}", field.valid(&input)).unwrap();
+        write!(valid, "&&{}", field.valid(&input, 0..FRAME.len())).unwrap();
         if matches!(field, Field::SafeArea(..)) {
             differences.push(format!("{input}!==0"));
         } else if matches!(field, Field::Segments) {

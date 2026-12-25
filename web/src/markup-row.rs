@@ -93,16 +93,15 @@ impl Readers {
                 Err(reason) => {
                     let slots = crate::active::access(plan, text.expr, Opcode::LoadSlot);
                     let mutable = !slots.is_disjoint(crate::active::writable(plan));
-                    // A pane keyed by its document still shows one text, which reads no row.
-                    let single = !plan.repeated(node.arm)
+                    let independent = !plan.repeated(node.arm)
                         || [Opcode::LoadItem, Opcode::LoadIndex, Opcode::LoadBound]
                             .into_iter()
                             .all(|op| crate::active::access(plan, text.expr, op).is_empty());
-                    if authored.live && (single || replies.editor) {
+                    if authored.live && (independent || replies.editor) {
                         replies.select_reader(site, text.expr);
                         continue;
                     }
-                    let diag = if single
+                    let diag = if independent
                         && reason == "text is not a row field path"
                         && slots
                             .iter()

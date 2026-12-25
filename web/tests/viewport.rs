@@ -1083,7 +1083,7 @@ fn viewport_topology_publication() {
 
 #[test]
 fn viewport_topology_segments_follow_the_declared_record() {
-    let source = r#"type Segment = { width: number, x: number }
+    let source = r#"type Segment = { width: number, x: number, height: number }
 type Window = { segments: Segment[] }
 component App:
   resource viewport = exactViewport() as shape Window
@@ -1111,15 +1111,36 @@ component App:
         let (temp, result) = publish("site", &unread, false, development);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
         let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
-        assert!(!html.contains("watchSegmentFrames"));
-        let wrong = source
-            .replace("x: number", "left: number")
-            .replace("s.x", "s.left");
-        let (_, result) = publish("site", &wrong, false, development);
-        assert!(result.findings.iter().any(|finding| finding.range.is_some()
-            && finding
-                .message
-                .contains("number fields x, y, width or height")));
+        assert!(!html.contains("platformSegmentFrames"));
+        assert!(!html.contains("watchViewportSegments"));
+    }
+}
+
+#[test]
+fn viewport_segment_records_name_invalid_fields_and_refuse_empty_shapes() {
+    for (fields, detail) in [
+        ("", "at least one"),
+        ("width: number, left: number", "`left`"),
+        ("height: string", "`height`"),
+    ] {
+        let source = format!(
+            r#"type Segment = {{ {fields} }}
+type Window = {{ segments: Segment[] }}
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    text `${{viewport.segments.length}}`
+"#
+        );
+        let (_, result) = publish("site", &source, false, false);
+        assert!(
+            result.findings.iter().any(|finding| finding.range.is_some()
+                && finding.message.contains("viewport.segments")
+                && finding.message.contains(detail)
+                && finding.message.contains("x, y, width or height")),
+            "{fields}: {:?}",
+            result.findings
+        );
     }
 }
 

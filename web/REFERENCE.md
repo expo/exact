@@ -882,7 +882,9 @@ without posture or segment primitives report those same undivided viewport facts
 Posture follows the Device Posture API or the `device-posture` media feature.
 Segment counts follow the columns and rows in `window.viewport.segments` or the
 corresponding viewport segment media features. `segments` lists the frames in
-`window.viewport.segments` once there are at least two. A document selects readers from
+`window.viewport.segments` once there are at least two. Declare each frame
+as a record with one or more number fields chosen from `x`, `y`, `width` and
+`height`. A document selects readers from
 the union of its viewport reads. A component mounted in several places shares
 its declaration's answer across those copies. Each declaration keeps its shape.
 A coalesced frame samples the union once. When the sample changes, the carrier

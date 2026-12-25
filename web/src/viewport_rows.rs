@@ -142,29 +142,28 @@ fn projected_viewport(plan: &Plan, reads: &Reads, gated: bool) -> bool {
 }
 
 /// A sampled frame's numbers in the order of the declared record's fields.
-fn segment_order(plan: &Plan, ty: exact_plan::TypesId) -> Checked<String> {
-    let record = Some(plan.type_(ty))
-        .filter(|list| list.kind == TypeKind::List)
-        .and_then(|list| list.elem)
+fn segment_order(plan: &Plan, ty: exact_plan::TypesId) -> Checked<Vec<usize>> {
+    let list = plan.type_(ty);
+    let remedy = "Declare viewport.segments as a list of records with at least one number field named x, y, width or height.";
+    let record = list
+        .elem
+        .filter(|_| list.kind == TypeKind::List)
         .map(|id| plan.type_(id))
-        .filter(|record| record.kind == TypeKind::Record);
-    let order = record.and_then(|record| {
-        let at = |id| {
+        .filter(|record| record.kind == TypeKind::Record && !record.fields.is_empty())
+        .ok_or(remedy)?;
+    record
+        .fields
+        .iter()
+        .map(|id| {
             let field = plan.field(id);
-            let number = plan.type_(field.ty).kind == TypeKind::Number;
+            let name = plan.str(field.name);
             topology::FRAME
                 .iter()
-                .position(|name| number && *name == plan.str(field.name))
-        };
-        let order: Option<Vec<_>> = record.fields.iter().map(at).collect();
-        order
-    });
-    let order = order.ok_or(
-        "declare viewport.segments as a list of records with number fields x, y, width or height",
-    )?;
-    Ok(crate::resource::comma(
-        order.iter().map(|at| format!("s[{at}]")),
-    ))
+                .position(|&key| key == name)
+                .filter(|_| plan.type_(field.ty).kind == TypeKind::Number)
+                .ok_or_else(|| format!("Invalid viewport.segments field `{name}`. {remedy}"))
+        })
+        .collect()
 }
 
 fn constant_field(name: &str) -> bool {
@@ -313,6 +312,7 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
         all
     };
     let baked = exact_plan_analysis::viewport::Viewport::default();
+    let mut segments = Vec::new();
     let optional_density = plan
         .type_(row.ty)
         .fields
@@ -341,7 +341,7 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
         let sample = viewport_sample(name).ok_or_else(|| {
             format!("viewport.{name} is not provided on the web yet; use width, height or pointer")
         })?;
-        let read = if projected && reads.reads(name) {
+        let mut read = if projected && reads.reads(name) {
             let index = sampled_fields(all)
                 .position(|field| field == name)
                 .expect("selected viewport fact");
@@ -351,12 +351,13 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
         } else {
             sample
         };
-        let read = match Field::named(name) {
-            Some(Field::Segments) if reads.reads(name) => {
-                format!("({read}).map(s=>[{}])", segment_order(plan, field.ty)?)
+        if name == "segments" {
+            segments = segment_order(plan, field.ty)?;
+            if reads.reads(name) {
+                let fields = crate::resource::comma(segments.iter().map(|at| format!("s[{at}]")));
+                read = format!("({read}).map(s=>[{fields}])");
             }
-            _ => read,
-        };
+        }
         values.push(read);
     }
     let mut keys = Vec::new();
@@ -416,7 +417,7 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
                 "n===null||(Number.isFinite(n)&&n>0)".to_owned()
             }
             _ => match Field::named(name) {
-                Some(field) => field.valid("n"),
+                Some(field) => field.valid("n", segments.iter().copied()),
                 None => continue,
             },
         };
@@ -500,7 +501,8 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         );
     }
     let pointer = crate::viewport_pointer::subscriber(plan, read_fields);
-    let resize = read_fields.reads("width") || read_fields.reads("height");
+    let resize =
+        read_fields.reads("width") || read_fields.reads("height") || read_fields.reads("segments");
     let scalar_resize = resize && !projected && !gated;
     runtime.push_str(&platform_helpers(
         PLATFORM_RUNTIME,

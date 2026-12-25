@@ -326,6 +326,7 @@ pub(crate) fn inert_binding(binding: &exact_plan::BindingsRow) -> bool {
         || (binding.kind == exact_plan::BindingKind::Prop
             && (binding.id == PropId::FocusGuide as u16
                 || binding.id == PropId::GlassGroup as u16
+                || binding.id == PropId::ListRows as u16
                 || binding.id == PropId::ToolbarPlacement as u16
                 || binding.id == PropId::KeyboardDismissMode as u16
                 || binding.id == PropId::ScrollRestoration as u16
@@ -717,6 +718,29 @@ pub(crate) fn literal(plan: &Plan, site: usize, id: PropId) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// A visible password still belongs to the login form.
+pub(crate) fn password_type(plan: &Plan, site: usize) -> Result<bool, String> {
+    let Some(binding) = binding(plan, site, PropId::Type) else {
+        return Ok(false);
+    };
+    if let Some(value) = literal(plan, site, PropId::Type) {
+        return Ok(value.eq_ignore_ascii_case("password"));
+    }
+    let probe = plan.unselected();
+    let mut scope = Scope::at_arm(&probe, plan.node(exact_plan::NodesId(site as u32)).arm);
+    scope.finite_items = true;
+    let mut password = false;
+    crate::expr::finite(&probe, binding.expr, &scope, &mut |value| {
+        match value.as_str() {
+            Some("password") => password = true,
+            Some("text") => {}
+            _ => return Err("a changing input type needs text or password in every arm".into()),
+        }
+        Ok(String::new())
+    })?;
+    Ok(password)
+}
+
 /// Maps internal `link window=` target sentinels lowered onto `PropId::Target`
 /// (`LLP 1212.002` D3) to their public `data-route-window` attribute value.
 pub(crate) fn exact_link_window(target: &str) -> Option<&'static str> {
@@ -807,16 +831,6 @@ pub(crate) fn expression_scoped(
                 }
             };
         }
-    }
-    if id == PropId::Type
-        && plan.node(exact_plan::NodesId(site as u32)).node_type == NodeType::TextInput as u8
-        && literal(plan, site, id).is_none()
-    {
-        let typ = binding(plan, site, id).ok_or("a changing input type needs a binding")?;
-        crate::expr::finite(plan, typ.expr, scope, &mut |value| match value.as_str() {
-            Some("text" | "password") => Ok(String::new()),
-            _ => Err("a changing input type needs text or password in every arm".into()),
-        })?;
     }
     if id == PropId::ImageSource && artwork::dynamic(plan, code) {
         plan.facts.live_rows.borrow_mut().symbols = true;

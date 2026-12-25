@@ -1022,26 +1022,37 @@ published('a password field shows its text and keeps its value and selection',
   'show-password', `component App:
   state shown = false
   state secret = ""
+  state signedIn = false
+  action signIn:
+    signedIn = true
   action toggle:
     shown = !shown
   action edit(value: string):
     secret = value
   view:
     column:
-      input type=(shown ? "text" : "password") value=secret input=edit aria-label="Password"
+      input autocomplete="username" aria-label="User"
+      input type=(shown ? "text" : "password") autocomplete="current-password" value=secret input=edit submit=signIn aria-label="Password"
+      if signedIn:
+        text "Signed in"
       button (shown ? "Hide" : "Show") press=toggle
 `, '/',
   async page => {
     const field = page.getByLabel('Password');
     const read = () => field.evaluate(node => [node.type, node.value, node.selectionStart, node.selectionEnd]);
+    const paired = () => field.evaluate(node => !!node.form && node.form === document.querySelector('[autocomplete=username]').form);
     const original = await field.elementHandle();
+    expect(await paired()).toBe(true);
     await field.pressSequentially('hunter2');
     await field.evaluate(node => node.setSelectionRange(2, 4));
     for (const [name, type] of [['Show', 'text'], ['Hide', 'password']]) {
       await page.getByRole('button', {name}).click();
       expect(await read()).toEqual([type, 'hunter2', 2, 4]);
+      expect(await paired()).toBe(true);
     }
     expect(await field.evaluate((node, first) => node === first, original)).toBe(true);
+    await field.press('Enter');
+    await page.getByText('Signed in').waitFor();
   });
 
 for (const [name, attrs] of [['block', ''], ['column', ' display="flex" flex-direction="column"']])

@@ -672,7 +672,7 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
 }
 
 /// Element selection is fixed at build. An authored link still selects an
-/// anchor when its destination is live. A routed text editor may switch
+/// anchor when its destination is live. A text editor may switch
 /// between text and password while remaining the same element.
 pub(crate) fn plan_element(
     plan: &crate::plan::Plan,

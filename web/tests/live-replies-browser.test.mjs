@@ -332,7 +332,7 @@ for(const keyed of [false,true])test('a standalone state edit updates the select
     body = "*another*"
   view:
     column:
-${keyed?`      for page in [body.length] key=page:
+${keyed?`      for page in [body.length, 42] key=page:
         column:
           if body!="":
             text body markup="markdown" testId="doc"`:`      text body markup="markdown" testId="doc"`}
@@ -346,11 +346,14 @@ ${keyed?`      for page in [body.length] key=page:
     const page=await browser.newPage();
     await page.route('https://preview.example/',route=>route.fulfill({body:html,contentType:'text/html'}));
     await page.goto('https://preview.example/');
-    const doc=page.getByTestId('doc');
+    const docs=page.getByTestId('doc');
+    const doc=docs.first();
     await until(async()=>await doc.textContent()==='first','strong text');
+    expect(await docs.allTextContents()).toEqual(keyed ? ['first','first'] : ['first']);
     expect(Number(await doc.locator('span').evaluate(el=>getComputedStyle(el).fontWeight))).toBeGreaterThan(500);
     await page.getByRole('button',{name:'Replace'}).click();
     await until(async()=>await doc.textContent()==='another','new text');
+    expect(await docs.allTextContents()).toEqual(keyed ? ['another','another'] : ['another']);
     expect(await doc.locator('span').evaluate(el=>getComputedStyle(el).fontStyle)).toBe('italic');
   }finally{
     await browser?.close();
