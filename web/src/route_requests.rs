@@ -579,7 +579,7 @@ pub(crate) fn startup_activation(
     restore_controls: bool,
     cold_press: bool,
     shared_media: bool,
-    guards: &str,
+    (guards, sheet_page): (&str, &str),
     first: Option<&First>,
     replay_locals: bool,
     controls: &crate::control::Hooks,
@@ -629,6 +629,7 @@ pub(crate) fn startup_activation(
     } else {
         "try{const admit=routeAdmit;routeAdmit=undefined;try{if(routeOpen())return;}finally{routeAdmit=admit;}"
     });
+    js.push_str(sheet_page);
     js.push_str(guards);
     js.push_if(scroll, "startupScroll=startupScroll?.();");
     // The browser owns links until the view has been prepared. The cold patch

@@ -425,7 +425,7 @@ fn check(plan: &Plan, pointer: &Sheet, site: usize) -> Result<(), (usize, String
     }
     if crate::routes::split::selected(plan) || crate::routes::split::sheet_selector(plan).is_some()
     {
-        return refuse(site, "a site with `navigationSplit` or `navigationDetent` shows two visits at once, and the window can scroll only one: write `document=false`");
+        return refuse(site, "a `modal` route, `navigationSplit` or `navigationDetent` can show two visits at once. The window can scroll only one. Write `document=false` to scroll each box");
     }
     let bar = header(plan, site, node);
     if let Some(at) = bar.filter(|&at| placed(at, &[Order])) {

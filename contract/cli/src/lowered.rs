@@ -883,7 +883,7 @@ fn compile_loaded_lowered_with_holes(
     let lowered = match lowered {
         LoweredPlan::Ordinary(mut plan) => {
             finish_without_account(&mut plan)?;
-            if let (Some(warnings), Some(grants)) = (warned, &sources.fetch_grants) {
+            if let (Some(warnings), Some(grants)) = (warned.as_deref_mut(), &sources.fetch_grants) {
                 warnings.extend(grants.warning(&file, &plan, &app_root));
             }
             LoweredPlan::Ordinary(plan)
@@ -900,6 +900,13 @@ fn compile_loaded_lowered_with_holes(
         }
         account => account,
     };
+    if let (true, Some(sites), Some(warnings)) = (checking, &sites, warned) {
+        let plan = match &lowered {
+            LoweredPlan::Ordinary(plan) => plan,
+            LoweredPlan::Collection(plan, _) => plan.plan(),
+        };
+        crate::termination::group(plan, (sites, &sources), path, &app_root, warnings);
+    }
     Ok((
         lowered,
         sites
