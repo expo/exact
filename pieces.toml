@@ -3008,6 +3008,7 @@ grow = [
   [37, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
   [35, "iOS writes dates, times and numbers in the app's language and reads the hours a person chose, and only an app that writes times links that reader."],
   [18, "A live resource that waits after failures asks at once when its server answers another request or the app or its focus returns."],
+  [26, "Leave list selection out of the shared mobile engines. An iOS app whose list binds a selection builds an engine of its own, and Android has no such list."],
 ]
 
 [[piece]]
