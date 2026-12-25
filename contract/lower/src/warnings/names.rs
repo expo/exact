@@ -309,13 +309,14 @@ impl<'a> Names<'a> {
                     });
                 }
             }
-            if let Some((c, call)) = self.call(node, at) {
+            if let Some((c, call, fill)) = self.call(node, at) {
                 if self.walked.insert((&c.name, call.clone())) {
                     self.walk(&c.view, &call);
                 }
-                if !self.drawing.contains(c.name.as_str()) {
-                    continue;
+                if self.drawing.contains(c.name.as_str()) {
+                    self.walk(fill, at);
                 }
+                continue;
             }
             for (list, binds) in node.scoped_child_lists() {
                 self.walk(list, &at.below(node, binds));
@@ -323,8 +324,14 @@ impl<'a> Names<'a> {
         }
     }
 
-    /// The component that `node` calls, and what the call decides there.
-    fn call(&mut self, node: &'a Node, at: &Call<'a>) -> Option<(&'a Component, Call<'a>)> {
+    /// The component that `node` calls, what the call decides there and the children it passes.
+    /// The type pass keeps only calls of components without a computed attribute, a role or a
+    /// default, so their bodies read here as they do expanded.
+    fn call(
+        &mut self,
+        node: &'a Node,
+        at: &Call<'a>,
+    ) -> Option<(&'a Component, Call<'a>, &'a [Node])> {
         let Node::Use {
             name,
             args,
@@ -359,7 +366,7 @@ impl<'a> Names<'a> {
                 .collect();
             call.blank.extend(blank);
             if call.blank.len() == known {
-                return Some((c, call));
+                return Some((c, call, fill));
             }
         }
     }
@@ -413,7 +420,7 @@ impl<'a> Names<'a> {
                 _ => None,
             },
             Node::Use { .. } => {
-                let (c, call) = self.call(node, at)?;
+                let (c, call, _) = self.call(node, at)?;
                 let key = (c.name.as_str(), call);
                 if let Some(known) = self.contents.get(&key) {
                     return *known;
