@@ -511,7 +511,18 @@ fn check_report(
             diag.range = locate(&path, text, span);
             findings.push(diag);
         }
-        if test_file || !findings.is_empty() {
+        // A test file gets its root component from the app. It must still check something.
+        let named = target.ends_with(".test.contract");
+        let empty = named
+            && contract::tests(text).is_ok_and(|tests| tests.is_empty())
+            && contract::properties(text).is_ok_and(|properties| properties.is_empty());
+        if empty {
+            for item in &mut report.diagnostics {
+                if item.error.id == "analyze-no-component" {
+                    item.error.message = "a test file needs a test or a property".into();
+                }
+            }
+        } else if named || test_file || !findings.is_empty() {
             report
                 .diagnostics
                 .retain(|d| d.error.id != "analyze-no-component");
