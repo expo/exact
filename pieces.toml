@@ -622,7 +622,7 @@ grow = [
   [12, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
   [5, "Keep Markdown source as the person typed it. - Strike over `~a~ b` gave `~~~a~ b~~`: three tildes at the start of a line open a code block, and the rest of the note went into it."],
   [7, "Web and contract gain a few lines so that an app with an unwritten state in a component used twice builds for the web, without a script."],
-  [792, "A large web page keeps the presses that a person makes before its script has arrived: the publisher measures each document, keeps the presses whose action needs only the state that the page shows, and says in the build which buttons wait."],
+  [104, "An editor in a keyed row or route visit can keep its own save result while the session finishes accepted writes and refreshes after the editor closes."],
 ]
 
 [[piece]]
@@ -3071,6 +3071,7 @@ grow = [
   [93, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
   [3, "Android fields report a change next to every edit, an alert holds its button until the app has taken the text, and a field without a font size follows the text size of the phone."],
   [1, "Keep Markdown source as the person typed it. - Strike over `~a~ b` gave `~~~a~ b~~`: three tildes at the start of a line open a code block, and the rest of the note went into it."],
+  [186, "An editor in a keyed row or route visit can keep its own save result while the session finishes accepted writes and refreshes after the editor closes."],
 ]
 
 [[piece]]
@@ -3648,6 +3649,7 @@ grow = [
   [6, "Let a Cargo configuration file set a game's debug information. `./game` refuses Cargo settings that change what it builds."],
   [26, "The game preview keeps a playable save across page reloads and starts incompatible builds with their own seed and arguments, including 64-bit integers."],
   [41, "In a browser without CSS anchors, a web game preview follows the box and appearance of the input canvas in each frame, and closing it in any browser restores the canvas background and tab order without dropping keyboard focus."],
+  [1, "Fade streamed music every frame and pause it with the player. A fade read its gain once per tick, so music stepped instead of ramping."],
 ]
 
 [[piece]]
