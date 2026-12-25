@@ -7,7 +7,7 @@ pub struct Popover {
     pub site: u32,
     pub target: Option<String>,
     pub hide: bool,
-    pub right: bool,
+    pub area: exact_schema::PositionArea,
 }
 
 #[derive(Clone, Copy, Debug, Eq)]
@@ -30,7 +30,8 @@ impl PartialEq for Occurrence {
 pub struct Binding {
     pub opener: Occurrence,
     pub root: Occurrence,
-    pub right: bool,
+    pub area: exact_schema::PositionArea,
+    pub rtl: bool,
     pub hide: bool,
     name: String,
     site: u32,
@@ -140,11 +141,15 @@ impl TerminalCompanion {
         if !self.menu_root(root.node) {
             return None;
         }
-        let right = self.nodes[&root.node].popover.as_ref()?.right;
+        let menu = self.nodes[&root.node].popover.as_ref()?;
         Some(Binding {
             opener,
             root,
-            right,
+            area: menu.area,
+            rtl: ancestors(scene, root.node)
+                .last()
+                .and_then(|id| self.nodes.get(&id)?.paragraph.as_ref()?.rtl)
+                .unwrap_or(false),
             hide: p.hide,
             name: name.clone(),
             site: p.site,
@@ -166,13 +171,16 @@ impl Menus {
         companion: &TerminalCompanion,
         covered: impl Fn(u32) -> bool,
     ) {
-        if let Some(depth) = self.stack.iter().position(|b| {
-            companion
-                .menu_binding(scene, b.opener.node, &self.stack, &covered)
-                .as_ref()
-                != Some(b)
-        }) {
-            self.dismiss(depth);
+        for depth in 0..self.stack.len() {
+            let opener = self.stack[depth].opener.node;
+            let next = companion.menu_binding(scene, opener, &self.stack, &covered);
+            if let Some(next) = &next {
+                self.stack[depth].rtl = next.rtl;
+            }
+            if next.as_ref() != Some(&self.stack[depth]) {
+                self.dismiss(depth);
+                break;
+            }
         }
     }
 
@@ -218,19 +226,38 @@ impl Binding {
     ) -> (i32, i32) {
         let xmax = (vw as i32 - width).max(0);
         let ymax = (vh as i32 - height).max(0);
-        let side = |start: i32, length: i32, size: i32, max: i32| {
-            let after = start + length;
-            let before = start - size;
-            if after <= max || after - max <= -before {
-                after
+        use exact_core_plan::paint::{physical_side, popover_side};
+        let resolve = |word| physical_side(popover_side(word).unwrap_or_default(), self.rtl);
+        let mut words = self.area.name().split_ascii_whitespace();
+        let side = resolve(words.next().unwrap());
+        let cross = words.next().unwrap_or("");
+        let align = |start, length, size| match cross.strip_prefix("span-").map(resolve) {
+            Some(1 | 3) => start + length - size,
+            Some(2 | 4) => start,
+            _ => start + (length - size) / 2,
+        };
+        let place = |start: i32, length: i32, size: i32, max: i32, before: bool| {
+            let first = start - size;
+            let last = start + length;
+            if (before && first >= 0) || (last > max && last - max > -first) {
+                first
             } else {
-                before
+                last
             }
         };
-        let (left, top) = if self.right {
-            (side(x, w, width, xmax), y)
-        } else {
-            (x, side(y, h, height, ymax))
+        let (left, top) = match side {
+            3 | 4 => (place(x, w, width, xmax, side == 3), align(y, h, height)),
+            1 | 2 => {
+                let left = match resolve(cross) {
+                    3 | 4 => place(x, w, width, xmax, resolve(cross) == 3),
+                    _ => align(x, w, width),
+                };
+                (left, place(y, h, height, ymax, side == 1))
+            }
+            _ if self.area == exact_schema::PositionArea::Center => {
+                (x + (w - width) / 2, y + (h - height) / 2)
+            }
+            _ => (x, place(y, h, height, ymax, false)),
         };
         (left.clamp(0, xmax), top.clamp(0, ymax))
     }

@@ -6519,7 +6519,7 @@ component App:
 ### `lower-css-position-area`
 
 ```text
-`position-area="…"`: exact3 places an invoker's popover in a subset of CSS `position-area`: …. Logical areas and other spellings are not implemented by the native top layers
+`position-area="…"`: exact3 places an invoker's popover in a subset of CSS `position-area`: …
 `position-area` and `position-try-fallbacks` are admitted on a `popover` only: its anchor is the button whose `popovertarget` opens it. `anchor-name` and `position-anchor` are not implemented
 ```
 

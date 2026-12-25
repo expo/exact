@@ -606,7 +606,7 @@ fn style_value(
             if rows.contains(&StyleId::PositionArea)
                 && !StyleId::PositionArea.enum_names().contains(&v.trim())
             {
-                return err("lower-css-position-area", format!("`position-area=\"{v}\"`: exact3 places an invoker's popover in a subset of CSS `position-area`: {}. Logical areas and other spellings are not implemented by the native top layers", StyleId::PositionArea.enum_names().join(", ")), span);
+                return err("lower-css-position-area", format!("`position-area=\"{v}\"`: exact3 places an invoker's popover in a subset of CSS `position-area`: {}", StyleId::PositionArea.enum_names().join(", ")), span);
             }
             if rows.contains(&StyleId::FlexBasis)
                 && matches!(

@@ -859,6 +859,10 @@ impl Dialogs {
     /// A dialog's title and actions can depend on any other descendant.
     /// A changed id can retarget a command or menu outside the delta.
     pub fn independent(&self, scene: &Snapshot, node: u32, next: Option<&DialogEntry>) -> bool {
+        #[cfg(exact_popover_side)]
+        if scene.parent(node).is_none() && self.roots.values().any(|r| r.side > 4) {
+            return false;
+        }
         if UIKIT_BAR_MENUS
             && next
                 .and_then(|e| e.part.as_ref())
@@ -1152,7 +1156,17 @@ impl Dialogs {
             );
             #[cfg(exact_popover_side)]
             let dialog = Dialog {
-                side: root.side,
+                side: if root.side > 4 {
+                    let rtl = tables
+                        .items
+                        .first()
+                        .and_then(|item| numbers.id(item.node.node))
+                        .and_then(|id| _core.computed_style(id))
+                        .is_some_and(|s| s.direction == exact_core_plan::Direction::Rtl);
+                    exact_core_plan::paint::physical_side(root.side, rtl)
+                } else {
+                    root.side
+                },
                 ..dialog
             };
             insert(&mut tables.sides, dialog, text);

@@ -917,3 +917,29 @@ fn interestfor_keeps_the_component_and_branch_of_the_button() {
         );
     }
 }
+
+#[cfg(exact_popover_side)]
+#[test]
+fn logical_area_tracks_the_containing_direction() {
+    let mut host = presented(
+        r#"component App:
+  state rtl = false
+  action turn:
+    rtl = !rtl
+  view:
+    column direction=(rtl ? "rtl" : "ltr"):
+      button "Open" direction="ltr" popovertarget="panel"
+      column id="panel" testId="panel" popover="auto" position-area="inline-end" direction="ltr":
+        button "Turn" direction="ltr" testId="turn" press=turn
+"#,
+    );
+    let id = host.node("panel");
+    for side in [4, 3, 4] {
+        assert_eq!(
+            host.scene.row::<exact_scene::Dialog>(id).unwrap().0.side,
+            side
+        );
+        host.apply(&Op::Press("turn"));
+        host.apply(&Op::Present);
+    }
+}
