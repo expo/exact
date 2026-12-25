@@ -81,7 +81,7 @@ mod surface_arguments;
 use surface_arguments::SurfaceArguments;
 mod tagged_enums;
 mod tasks;
-pub use bounds::MAX_TYPE_DEPTH;
+pub use bounds::{free_type_name, MAX_TYPE_DEPTH};
 pub use holes::HoleInfo;
 pub use payload::{
     handler_accepts, handler_arity, handler_arity_message, handler_parameters, handler_payload,
@@ -204,6 +204,10 @@ pub struct Shapes {
     pub route_tabs: std::collections::BTreeSet<String>,
     /// Root resource slot and record type behind the reserved media name.
     media_viewport: Option<Box<(u32, String)>>,
+    /// The names besides `map`'s and `tagged_enums`' that a new type could not take.
+    taken: std::collections::BTreeSet<String>,
+    /// Each loaded file's own names for others' types ([`File::call_scopes`]).
+    call_scopes: BTreeMap<u32, Vec<(String, String)>>,
     /// Shape name → fields in order.
     pub map: BTreeMap<String, Vec<(String, Ty)>>,
     /// Lazily populated field-name → position index per wide shape (`records::ShapeFieldIndexes`).
@@ -723,6 +727,8 @@ pub fn check_declarations(
         view_events: file.view_events.clone(),
         track_list_maxima: list_maximum::declared_in(file),
         media_viewport: vnext::media_viewport(file),
+        taken: bounds::taken(file),
+        call_scopes: file.call_scopes.clone(),
         ..Shapes::default()
     };
     for c in &file.components {

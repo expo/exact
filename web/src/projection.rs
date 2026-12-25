@@ -76,9 +76,8 @@ pub(crate) struct Page {
     pub(crate) view_helpers: crate::expr::Helpers,
     pub viewport_activation: bool,
     pub(crate) has_inline_script: bool,
-    /// The script that measures a pinned header needs nothing from the app, so a page rendered for
-    /// a request can hold it.
-    pub(crate) measures_bar: bool,
+    /// The page holds a script that needs nothing from the app (`run_fixed`).
+    pub(crate) fixed_script: bool,
     pub(crate) press_haptic: bool,
     pub(crate) file_symbol: bool,
     pub(crate) command_key: bool,
@@ -127,6 +126,13 @@ impl Page {
             .push_str(pick(self.adopts, "document.currentScript.remove();"));
         self.html.push_str("</script>");
         self.has_inline_script = true;
+    }
+
+    /// Writes a script that needs nothing from the app, so a page rendered for a request can hold it.
+    pub(crate) fn run_fixed(&mut self, source: &str) {
+        let other = self.has_inline_script;
+        self.run_once(source);
+        (self.has_inline_script, self.fixed_script) = (other, true);
     }
 
     fn region_site(&mut self, site: NodesId) {
@@ -458,6 +464,8 @@ pub(crate) fn project_plan<'p>(
         }
     }
     crate::tooltip::publish(plan, &mut page);
+    let motion = &plan.facts.motion;
+    let exits = motion.publish_closing(&mut page, plan, context.census);
     crate::page_scroll::publish(plan, &mut page);
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {
@@ -481,7 +489,7 @@ pub(crate) fn project_plan<'p>(
     if let Some((map, app)) = sources {
         page.control_needs = crate::control::needs(plan, map, app);
     }
-    page.animation_style = crate::keyframes::stylesheet(plan);
+    page.animation_style = crate::keyframes::stylesheet(plan, exits);
     page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();
     page.part_style
         .extend(plan.facts.materials.borrow().iter().cloned());
@@ -871,6 +879,10 @@ fn open(
     if census.control_paint.contains_key(&(site.0 as usize)) {
         page.control_sites.insert(site.0 as usize);
         attrs.push_str(&format!(" data-exact-control=\"{}\"", site.0));
+    }
+    let exit = &node.style.rare.exit_animation;
+    if let Some(exit) = plan.facts.motion.closing_exit(site.0 as usize, exit) {
+        attrs.push_str(&format!(" data-exact-exit=\"{exit}\""));
     }
     if let Some((name, paint)) = census.pointer.marker(site.0) {
         page.paired_paint |= paint.paired;
