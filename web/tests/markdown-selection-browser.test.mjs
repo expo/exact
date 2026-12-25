@@ -657,6 +657,20 @@ test('changing Markdown and its field keep the lists, quotes and code of fixed M
       n.dispatchEvent(new InputEvent('input',{bubbles:true}));
     },[value,start,end]);
     const state=()=>field.evaluate(n=>[n.value,n.selectionStart,n.selectionEnd]);
+    // The level replaces the source spaces before a number, as it does before a bullet or a box.
+    await put('- a\n  1. b\n     - [ ] c\n\n>   2. d',0);
+    expect(await field.locator('[data-exact-level]').evaluateAll(n=>n.map(n=>n.textContent)))
+      .toEqual(['• a\n','1. b\n','☐ c\n','2. d']);
+    // A quoted divider keeps the bar, which touches the edge that the text starts from.
+    await put('> a\n>\n> ---',0);
+    const bars=()=>field.locator('[data-exact-quote]').evaluateAll(n=>n.map(n=>{
+      const s=getComputedStyle(n);
+      return [s.backgroundImage.match(/-?\d+deg/)?.[0],s.backgroundPositionX.split(',')[0]];
+    }));
+    expect(await bars()).toEqual([['90deg','0px'],['90deg','0px']]);
+    await field.evaluate(n=>n.dir='rtl');
+    expect(await bars()).toEqual([['-90deg','100%'],['-90deg','100%']]);
+    await field.evaluate(n=>n.removeAttribute('dir'));
     const cases=[
       ['a\n\nb',3,3,['ArrowUp'],['a\n\nb',2,2]],
       ['a\n\nb',2,2,['ArrowUp'],['a\n\nb',0,0]],
@@ -666,6 +680,7 @@ test('changing Markdown and its field keep the lists, quotes and code of fixed M
       ['- one\n- two',11,11,['Home','End'],['- one\n- two',11,11]],
       ['- one\n- two',5,5,['Enter','x'],['- one\n- x\n- two',9,9]],
       ['- one\n  - two',8,8,['Backspace'],['- one\n - two',7,7]],
+      ['- one\n  1. two',8,8,['Backspace'],['- one\n 1. two',7,7]],
       ['one\n\ntwo\n\nthree',2,7,['ControlOrMeta+x'],['ono\n\nthree',2,2]],
       ['> one\n\ntwo',0,10,['Backspace','x'],['x',1,1]],
     ];

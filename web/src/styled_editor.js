@@ -24,8 +24,10 @@ function editorRuns(field){
   // Each line break is a run of its own.
   function literal(to){
     while(last<to){
+      const indent=indents.find(([i,j])=>i<=last&&last<j);
+      if(indent){last=Math.min(indent[1],to);continue}
       const next=source.indexOf('\n',last),b=next===last?last+1:next<0?to:Math.min(next,to);
-      if(!indents.some(([i,j])=>i<=last&&b<=j))runs.push([last,b,source.slice(last,b),'']);
+      runs.push([last,b,source.slice(last,b),'']);
       last=b;
     }
   }

@@ -22,16 +22,18 @@ pub(crate) const AUTHOR_OPTIONS: [&str; 6] = [
 const LINES: &str = "@layer{\
 [data-exact-editor]:empty::before{display:inline-block}\
 [data-exact-line]{--exact-bars:calc(14px*var(--exact-quote,0));\
-padding-inline-start:calc(var(--exact-bars) + 40px*var(--exact-level,0))}\
+padding-inline-start:calc(var(--exact-bars) + 40px*var(--exact-level,0));\
+background:var(--exact-bar,none 0)/var(--exact-bars) 100% no-repeat,\
+var(--exact-rule,none) 0/100% 1px no-repeat content-box}\
 [data-exact-level]{--exact-hang:1.5em;text-indent:calc(-1*var(--exact-hang))}\
 [data-exact-line=ordered]{--exact-hang:2.5em}\
 [data-exact-marker]{opacity:.62}\
 [data-exact-marker]::after{content:'\\9';tab-size:var(--exact-hang)}\
-[data-exact-quote]{opacity:.62;background:repeating-linear-gradient(90deg,currentColor 0 3px,transparent 3px 14px) 0/var(--exact-bars) 100% no-repeat}\
-[data-exact-quote]:dir(rtl){background-position-x:100%}\
+[data-exact-quote]{opacity:.62;--exact-bar:repeating-linear-gradient(90deg,currentColor 0 3px,transparent 3px 14px) 0}\
+[data-exact-quote]:dir(rtl){--exact-bar:repeating-linear-gradient(-90deg,currentColor 0 3px,transparent 3px 14px) 100%}\
 [data-exact-line=done]>:not([data-exact-marker]){text-decoration:line-through}\
-[data-exact-line=fence],[data-exact-line=code]{background:color-mix(in srgb,currentColor 8%,transparent)}\
-[data-exact-line=rule]{background:linear-gradient(currentColor,currentColor) 0/100% 1px no-repeat}\
+[data-exact-line=fence],[data-exact-line=code]{background-color:color-mix(in srgb,currentColor 8%,transparent)}\
+[data-exact-line=rule]{--exact-rule:linear-gradient(currentColor,currentColor)}\
 [data-exact-line=rule]>span{color:transparent}}";
 
 #[derive(Default, Clone)]

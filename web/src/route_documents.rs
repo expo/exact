@@ -127,7 +127,6 @@ pub(crate) fn sheets(
     }
     use projection::styles::{html_css, local_insets, HtmlCss};
     let (pointer, _) = census.pointer.sheets();
-    census.layout_defaults.markdown.inside |= !plan.facts.replies.sites.is_empty();
     let mut layout_css =
         census.layout_defaults.css() + html_css(&mode_css, HtmlCss::StyleElement).as_ref();
     census.css_sheet.apply_doc(
