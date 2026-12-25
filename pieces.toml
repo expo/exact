@@ -4237,6 +4237,7 @@ grow = [
   [17, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
   [3, "A list prepares the rows at the exact place where a reveal will put its target, counting scroll padding, margins, offsets outside the row and scrollers inside the row, because the host moves the clip before the next scroll report."],
   [27, "A nested list or scroll view on macOS can keep a wheel gesture at its end."],
+  [3, "Send the size a text was measured at. The compiler's style sheet gives some texts their size, among them a grouped footer and the second line of a subtitle row."],
 ]
 
 [[piece]]
