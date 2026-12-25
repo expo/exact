@@ -186,7 +186,10 @@ pub(super) struct KeptStore {
 pub(super) struct HostConfig {
     pub(super) facts: Option<Box<exact_core_plan::host_facts::HostFacts>>,
     pub(super) measure: MeasurePoints,
-    #[cfg(exact_host_appkit)]
+    #[cfg(any(
+        exact_host_appkit,
+        all(target_vendor = "apple", not(exact_no_system_spacing))
+    ))]
     pub(super) text_scale: alloc::rc::Rc<core::cell::Cell<f32>>,
     #[cfg(exact_tier2_text)]
     pub(super) tier2_driver: Option<viewport::Tier2DriverHook>,
@@ -212,7 +215,10 @@ impl HostConfig {
         Self {
             facts: None,
             measure,
-            #[cfg(exact_host_appkit)]
+            #[cfg(any(
+                exact_host_appkit,
+                all(target_vendor = "apple", not(exact_no_system_spacing))
+            ))]
             text_scale: alloc::rc::Rc::new(core::cell::Cell::new(1.)),
             #[cfg(exact_tier2_text)]
             tier2_driver: None,
@@ -236,7 +242,10 @@ impl HostConfig {
     #[cfg(not(exact_core_no_std))]
     pub(super) fn sibling(&self) -> Self {
         let host = Self::new(self.measure.clone(), self.column);
-        #[cfg(exact_host_appkit)]
+        #[cfg(any(
+            exact_host_appkit,
+            all(target_vendor = "apple", not(exact_no_system_spacing))
+        ))]
         host.text_scale.set(self.text_scale.get());
         Self {
             facts: self.facts.clone(),
@@ -299,6 +308,10 @@ impl HostConfig {
         }
         inputs.native_button_sizing = self.native_button_sizing;
         inputs.border_grid = self.border_grid;
+        #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+        {
+            inputs.pixels = Some(self.text_scale.clone());
+        }
         #[cfg(exact_tier2_text)]
         if let Some(hook) = self.tier2_driver.as_mut() {
             #[cfg(exact_markdown_runs)]
