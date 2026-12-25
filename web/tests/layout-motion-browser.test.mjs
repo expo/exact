@@ -1,0 +1,282 @@
+import {afterAll, beforeAll, expect, test} from 'bun:test';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {resolve} from 'node:path';
+import {suiteBrowser} from '../../tools/browser/launch.mjs';
+import {webPublisher} from './support/browser.mjs';
+
+const root = resolve(import.meta.dir, '../..');
+const MOVE = '-exact-layout-transition=(still ? "none" : "400ms linear")';
+const app = `component App:
+  state open = false
+  state wide = false
+  state still = false
+  state ticks = 0
+  state draft = ""
+  state order = ["a", "b", "c"]
+  action toggle:
+    open = !open
+  action widen:
+    wide = !wide
+  action quiet:
+    still = !still
+  action tick:
+    ticks = ticks + 1
+  action turn:
+    order = order.slice(1).concat(order.slice(0, 1))
+  action edit(value: string):
+    draft = value
+  view:
+    column width=600:
+      row:
+        button "Toggle" testId="toggle" press=toggle
+        button "Widen" testId="widen" press=widen
+        button "Quiet" testId="quiet" press=quiet
+        button "Tick" testId="tick" press=tick
+        button "Turn" testId="turn" press=turn
+        text \`\${ticks}\`
+      row height=60:
+        column testId="panel" width=(open ? 300 : 100) box-sizing="border-box" overflow="hidden" background-color="#ccddee" border="2px solid #223344" border-radius=12 box-shadow="0 2px 8px #000000" ${MOVE}:
+          text "Words that would wrap in a narrow panel" width=290 testId="words"
+        column testId="page" flex-grow=1 ${MOVE}:
+          text "Page" testId="inside"
+      box testId="spring" width=(wide ? 240 : 40) height=20 background-color="#cc0000" -exact-layout-transition="-exact-spring(560, 45, 1)"
+      box testId="turned" margin-left=(open ? 100 : 0) width=40 height=20 rotate="90deg" translate="10px 0px" ${MOVE}
+      column overflow="hidden" testId="field" ${MOVE}:
+        textarea value=draft input=edit field-sizing="content" aria-label="Message" testId="message"
+      text "Below" testId="below" ${MOVE}
+      for key in order key=key:
+        box testId=key height=(key == "a" ? 30 : 20) background-color="#ddeeff" ${MOVE}:
+          text key
+`;
+// Rows of three heights, so a slot that takes another row changes its size.
+const list = `component App:
+  state rows = [${Array.from({length: 300}, (_, i) => i)}]
+  view:
+    column height=400:
+      list flex-grow=1 min-height=0 virtualized=true estimated-item-height=30 testId="list":
+        for row in rows key=row:
+          column:
+            box height=(row % 3 == 0 ? 50 : 20) background-color="#ddeeff" -exact-layout-transition="400ms linear":
+              text \`Row \${row}\`
+`;
+
+const dir = mkdtempSync(resolve(tmpdir(), 'exact-layout-motion-'));
+let server;
+beforeAll(() => {
+  writeFileSync(resolve(dir, 'app.json'), '{"app":{"id":"dev.exact.test.layout-motion","name":"LayoutMotion"},"host":{"web":{}}}');
+  const cli = webPublisher(process.env.EXACT_BIN);
+  for (const [site, source, ...flags] of [['app', app], ['embed', app, '--embed'], ['list', list]]) {
+    writeFileSync(resolve(dir, 'app.contract'), source);
+    const built = Bun.spawnSync([cli, '--static-web', 'build', dir, '--out', resolve(dir, site), ...flags], {cwd: root});
+    const output = built.stdout.toString() + built.stderr.toString();
+    expect(built.exitCode, output).toBe(0);
+    expect(output).not.toContain('web.motion-ignored');
+  }
+  server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
+    const {pathname} = new URL(request.url);
+    if (pathname === '/mount') return new Response('<!doctype html><div id="host"></div>', {headers: {'Content-Type': 'text/html'}});
+    const file = Bun.file(resolve(dir, pathname.slice(1) + (pathname.endsWith('/') ? 'index.html' : '')));
+    return await file.exists() ? new Response(file) : new Response(null, {status: 404});
+  }});
+}, 60000);
+afterAll(() => {
+  server?.stop(true);
+  rmSync(dir, {recursive: true, force: true});
+});
+
+const engines = (process.env.EXACT_LAYOUT_MOTION_ENGINES ?? 'chromium,firefox').split(',');
+
+async function open(browser, site = 'app/', options = {}) {
+  const page = await browser.newPage(options);
+  // Every animation holds its clock, so a test reads the frame it names.
+  await page.addInitScript(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function(...args) {
+      const animation = animate.apply(this, args);
+      if (!window.running) animation.pause();
+      return animation;
+    };
+  });
+  page.on('pageerror', error => { throw error; });
+  await page.goto(server.url + site);
+  // The first boxes are measured before the first change.
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  return page;
+}
+const at = (page, ms) => page.evaluate(ms => {
+  const tree = document.querySelector('#host')?.shadowRoot ?? document;
+  for (const animation of tree.getAnimations()) animation.currentTime = ms;
+}, ms);
+const box = async (page, id) => {
+  const {x, y, width, height} = await page.getByTestId(id).boundingBox();
+  return [x, y, width, height].map(Math.round);
+};
+const press = (page, id) => page.getByTestId(id).evaluate(button => button.click());
+const count = page => page.evaluate(() => document.getAnimations().length);
+// The painted box behind an element that changes size.
+const plate = (page, id) => page.getByTestId(id).evaluate(node => {
+  const plate = node.previousElementSibling;
+  if (!plate?.inert) return null;
+  const css = getComputedStyle(plate), {x, width, height} = plate.getBoundingClientRect();
+  return {box: [x, width, height].map(Math.round), color: css.backgroundColor, radius: css.borderRadius, border: css.borderRightWidth,
+    under: getComputedStyle(node).backgroundColor};
+});
+
+for (const engine of engines) {
+  test(`${engine}: a panel opens and closes over content that is laid out once`, async () => {
+    const page = await open(await suiteBrowser(engine));
+    const words = await box(page, 'words'), clip = () => page.getByTestId('panel').evaluate(node => getComputedStyle(node).clipPath);
+    await press(page, 'toggle');
+    for (const [ms, width] of [[0, 100], [100, 150], [300, 250]]) {
+      await at(page, ms);
+      expect(await plate(page, 'panel')).toEqual({box: [0, width, 60], color: 'rgb(204, 221, 238)', radius: '12px', border: '2px', under: 'rgba(0, 0, 0, 0)'});
+      expect(await box(page, 'panel')).toEqual([0, expect.any(Number), 300, 60]);
+      expect(await box(page, 'words')).toEqual(words);
+      expect(await clip()).toStartWith(`inset(2px ${302 - width}px 2px 2px round`);
+      // The page beside it moves with its content, at its own final width.
+      expect((await box(page, 'page')).slice(0, 1).concat((await box(page, 'inside'))[0])).toEqual([width, width]);
+    }
+    // A change in the middle goes on from what is shown: 250 px at 300 ms.
+    await press(page, 'toggle');
+    expect((await plate(page, 'panel')).box).toEqual([0, 250, 60]);
+    expect((await box(page, 'page'))[0]).toBe(250);
+    await at(page, 200);
+    expect((await plate(page, 'panel')).box).toEqual([0, 175, 60]);
+    // The closing panel still shows what its edge has not reached.
+    expect(await page.getByTestId('panel').evaluate(node => getComputedStyle(node).overflowX)).toBe('visible');
+    expect(await box(page, 'words')).toEqual(words);
+    // Another update keeps the motion and its clock.
+    await press(page, 'tick');
+    expect((await plate(page, 'panel')).box).toEqual([0, 175, 60]);
+    await page.evaluate(() => document.getAnimations().forEach(animation => animation.finish()));
+    // The browser reports the end in a later task.
+    await page.waitForFunction(() => !document.querySelector('[inert]'));
+    expect(await plate(page, 'panel')).toBeNull();
+    expect((await box(page, 'panel')).slice(2)).toEqual([100, 60]);
+    expect(await page.getByTestId('panel').evaluate(node => [node.style.clipPath, getComputedStyle(node).backgroundColor])).toEqual(['', 'rgb(204, 221, 238)']);
+    await page.close();
+  });
+
+  test(`${engine}: a field grows with its text, and a rotated box moves in its parent`, async () => {
+    const page = await open(await suiteBrowser(engine));
+    const below = await box(page, 'below'), before = await box(page, 'message');
+    await page.getByTestId('message').focus();
+    await page.keyboard.insertText('1\n2\n3\n4\n5');
+    const after = await box(page, 'message'), grown = after[3] - before[3];
+    expect(grown).toBeGreaterThan(40);
+    expect((await box(page, 'below'))[1]).toBe(below[1]);
+    await at(page, 200);
+    expect((await box(page, 'below'))[1]).toBe(below[1] + grown / 2);
+    expect(await box(page, 'message')).toEqual(after);
+    const turned = await box(page, 'turned');
+    await press(page, 'toggle');
+    await at(page, 100);
+    expect(await box(page, 'turned')).toEqual([turned[0] + 25, ...turned.slice(1)]);
+    await page.close();
+  });
+
+  test(`${engine}: an interrupted spring keeps its speed`, async () => {
+    const page = await open(await suiteBrowser(engine));
+    const width = async ms => {
+      await at(page, ms);
+      return page.getByTestId('spring').evaluate(node => node.previousElementSibling.getBoundingClientRect().width);
+    };
+    // The same spring integrated in small steps, with its target moved back after 60 ms.
+    let x = 40, speed = 0;
+    const run = (target, ms) => {
+      for (let i = 0; i < ms * 100; i++) {
+        speed += (560 * (target - x) - 45 * speed) / 1e5;
+        x += speed / 1e5;
+      }
+      return x;
+    };
+    await press(page, 'widen');
+    expect(Math.abs(await width(60) - run(240, 60))).toBeLessThan(.5);
+    await press(page, 'widen');
+    expect(Math.abs(await width(0) - x)).toBeLessThan(.5);
+    // Between keyframes 1/120 s apart, this spring's curve leaves the line by less than 1 px.
+    let last = 0;
+    for (const ms of [10, 25, 50, 100, 200]) {
+      expect(Math.abs(await width(ms) - run(40, ms - last))).toBeLessThan(1);
+      last = ms;
+    }
+    expect(speed).toBeLessThan(0);
+    await page.close();
+  });
+
+  test(`${engine}: rows change places, and a box whose transition is off moves at once`, async () => {
+    const page = await open(await suiteBrowser(engine));
+    const first = (await box(page, 'a'))[1];
+    await press(page, 'turn');
+    expect((await box(page, 'a'))[1]).toBe(first);
+    expect((await box(page, 'b'))[1]).toBe(first + 30);
+    await at(page, 200);
+    expect([(await box(page, 'a'))[1], (await box(page, 'b'))[1]]).toEqual([first + 20, first + 15]);
+    await press(page, 'quiet');
+    expect(await count(page)).toBe(0);
+    await press(page, 'turn');
+    await press(page, 'toggle');
+    expect(await count(page)).toBe(0);
+    expect((await box(page, 'panel'))[2]).toBe(300);
+    // Turning it on and moving in later updates starts from the place it was given without motion.
+    await press(page, 'quiet');
+    await press(page, 'toggle');
+    expect((await plate(page, 'panel')).box[1]).toBe(300);
+    await page.close();
+  });
+
+  test(`${engine}: reduced motion and a resized window put every box in its place`, async () => {
+    const browser = await suiteBrowser(engine);
+    const page = await open(browser, 'app/', {reducedMotion: 'reduce'});
+    await press(page, 'toggle');
+    expect([await count(page), (await box(page, 'page'))[0]]).toEqual([0, 300]);
+    await page.emulateMedia({reducedMotion: 'no-preference'});
+    await press(page, 'toggle');
+    expect(await count(page)).toBeGreaterThan(0);
+    await page.emulateMedia({reducedMotion: 'reduce'});
+    await page.waitForFunction(() => !document.getAnimations().length);
+    expect((await box(page, 'page'))[0]).toBe(100);
+    await page.emulateMedia({reducedMotion: 'no-preference'});
+    await page.setViewportSize({width: 500, height: 500});
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect(await count(page)).toBe(0);
+    await page.close();
+  });
+
+  test(`${engine}: a virtualized list scrolls without motion`, async () => {
+    const page = await open(await suiteBrowser(engine), 'list/');
+    const seen = await page.evaluate(async () => {
+      const port = [...document.querySelectorAll('*')].find(node => node.scrollHeight > node.clientHeight + 1000);
+      let most = 0;
+      for (let y = 0; y < 6000; y += 170) {
+        port.scrollTop = y;
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+        most = Math.max(most, document.getAnimations().length);
+      }
+      return [port.querySelectorAll('[data-exact-move]').length > 5, most];
+    });
+    expect(seen).toEqual([true, 0]);
+    await page.close();
+  });
+
+  test(`${engine}: an embedded view plays it and leaves nothing behind`, async () => {
+    const page = await open(await suiteBrowser(engine), 'mount');
+    await page.evaluate(async () => {
+      const {mount} = await import('/embed/index.js');
+      window.view = await mount(document.querySelector('#host'));
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    });
+    await press(page, 'toggle');
+    await at(page, 100);
+    expect((await plate(page, 'panel')).box[1]).toBe(150);
+    expect(await page.evaluate(async () => {
+      const tree = document.querySelector('#host').shadowRoot, panel = tree.querySelector('[data-testid=panel]');
+      tree.getAnimations().forEach(animation => animation.finish());
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      return [tree.getAnimations().length, tree.querySelectorAll('[inert]').length, getComputedStyle(panel).backgroundColor];
+    })).toEqual([0, 0, 'rgb(204, 221, 238)']);
+    await page.close();
+  });
+}

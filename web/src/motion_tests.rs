@@ -16,38 +16,42 @@ fn compare_pages(name: &str, value: &str) {
         text "First" height=32@exit
       text "Row" height=32@layout"#;
     let literal = "component App:\n  view:\n    text \"Row\" height=32";
-    let publish = |body: &str, declared: bool| {
+    let publish = |body: &str| {
         let source = format!("keyframes leave:\n  to opacity=0\n{body}\n");
         let (_dir, mut request) = fixture(&source);
         request.development = false;
         let page = crate::prepare(&request).unwrap();
         let check = crate::check_source(&request.app.join("app.contract"), &source);
         for findings in [check, page.warnings] {
-            if declared && name == LAYOUT {
-                assert_eq!(findings.len(), 1, "{findings:?}");
-                let note = &findings[0];
-                assert_eq!(note.id, "web.motion-ignored");
-                assert!(note.message.contains(&format!("1 {LAYOUT}")), "{note:?}");
-                assert!(!note.message.contains(EXIT), "{note:?}");
-            } else {
-                assert!(findings.is_empty(), "{findings:?}");
-            }
+            assert!(findings.is_empty(), "{findings:?}");
         }
         page.files
     };
-    let plain = publish(literal, false);
+    let plain = publish(literal);
     let commented =
         format!("{literal}\n    // {name}={value:?}\n    /- text \"Off\" {name}={value:?}");
-    assert!(plain == publish(&commented, false));
-    assert!(plain == publish(&format!("{literal} {name}={value:?}"), true));
+    assert!(plain == publish(&commented));
+    assert!(plain == publish(&format!("{literal} {name}={value:?}")));
 
     let row = |declaration: &str| {
         live.replace("@exit", if name == EXIT { declaration } else { "" })
             .replace("@layout", if name == LAYOUT { declaration } else { "" })
     };
     let bound = format!(r#" {name}=(shown ? "{value}" : "none")"#);
-    let unchanged = publish(&row(""), false) == publish(&row(&bound), true);
-    assert_eq!(unchanged, name == LAYOUT);
+    let [plain, live] = ["", &bound].map(|declaration| publish(&row(declaration)));
+    let (helper, mark) = if name == LAYOUT {
+        ("ResizeObserver", "data-exact-move")
+    } else {
+        ("exitCopies", "exit:")
+    };
+    for part in [helper, mark] {
+        let has = |files: &std::collections::BTreeMap<String, Vec<u8>>| {
+            files
+                .values()
+                .any(|f| String::from_utf8_lossy(f).contains(part))
+        };
+        assert_eq!((has(&plain), has(&live)), (false, true), "{part}");
+    }
 }
 
 #[test]
@@ -56,55 +60,60 @@ fn only_interactive_pages_with_a_departing_element_pay_for_exits() {
 }
 
 #[test]
-fn ignored_motion_layout_leaves_static_and_interactive_pages_unchanged() {
+fn only_interactive_pages_with_a_moving_element_pay_for_layout_transitions() {
     compare_pages(LAYOUT, "2s ease");
 }
 
 #[test]
-fn ignored_motion_counts_declarations_in_the_checked_sources() {
-    let source = r#"use Row from "./row.contract"
-type Media = { prefersReducedMotion: bool }
-fn motion(media: Media, glide: string) -> string = media.prefersReducedMotion ? "none" : glide
+fn boxes_with_the_same_layout_timing_share_it() {
+    let source = r#"style Slide:
+  -exact-layout-transition="1s ease, 240ms cubic-bezier(0, 0, 0.58, 1) 45ms"
 component App:
-  resource media = exactViewport() as shape Media
   state shown = true
-  derive glide = shown ? "1s ease" : "none"
+  state glide = true
   action toggle:
     shown = !shown
   view:
     column:
       button "Toggle" press=toggle
-      if shown:
-        text "First" -exact-layout-transition=motion(media, glide)
-      Row(on=shown)
-      Row(on=shown)
-"#;
-    let row = r#"keyframes leave:
-  to opacity=0
-style Slide:
-  -exact-layout-transition="1s ease"
-component Row(on: bool):
-  view:
-    column class=Slide:
-      // -exact-exit-animation="leave 1s"
-      /- text "Disabled" -exact-layout-transition="2s linear"
-      text "-exact-layout-transition=" -exact-exit-animation=(on ? "leave 2s" : "none")
-      text "Row" -exact-layout-transition=(on ? "300ms ease" : "none")
+      text "Class" class=Slide width=(shown ? 100 : 40)
+      text "Same" -exact-layout-transition="240ms cubic-bezier(0, 0, 0.58, 1) 45ms"
+      text "Choice" -exact-layout-transition=(glide ? "-exact-spring(560, 45, 1)" : "none")
+      text "Off" -exact-layout-transition="0s"
 "#;
     let (_dir, mut request) = fixture(source);
     request.development = false;
-    fs::write(request.app.join("row.contract"), row).unwrap();
+    let page = crate::prepare(&request).unwrap();
+    assert!(page.warnings.is_empty(), "{:?}", page.warnings);
+    let html = std::str::from_utf8(&page.files["index.html"]).unwrap();
+    assert_eq!(html.matches("[240,45,'cubic-bezier(").count(), 1);
+    assert_eq!(html.matches(",0,'linear(0,").count(), 1);
+    for (mark, uses) in [("0", 2), ("1", 1)] {
+        let mark = format!(r#"data-exact-move="{mark}""#);
+        assert_eq!(html.matches(&mark).count(), uses, "{mark}");
+    }
+}
+
+#[test]
+fn a_dialog_warns_that_it_moves_immediately() {
+    let source = r#"component App:
+  state wide = false
+  action open:
+    wide = true
+    showModal("panel")
+  view:
+    column:
+      button "Open" press=open
+      dialog id="panel" aria-label="Panel" width=(wide ? 300 : 200) -exact-layout-transition="1s ease":
+        box -exact-layout-transition="1s ease"
+"#;
+    let (_dir, request) = fixture(source);
     let check = crate::check_source(&request.app.join("app.contract"), source);
-    let result = build_unmeasured(&request);
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    for findings in [check, result.findings] {
+    for findings in [check, crate::prepare(&request).unwrap().warnings] {
         assert_eq!(findings.len(), 1, "{findings:?}");
-        let note = &findings[0];
-        assert_eq!(note.id, "web.motion-ignored");
-        assert_eq!(note.severity, exact_diag::Severity::Warning);
-        for words in ["3 -exact-layout-transition", "layout changes are immediate"] {
-            assert!(note.message.contains(words), "{note:?}");
-        }
+        assert_eq!(findings[0].id, "web.motion-ignored");
+        let range = findings[0].range.as_ref().unwrap();
+        assert_eq!(range.start, source.find(LAYOUT).unwrap());
     }
 }
 
@@ -178,6 +187,7 @@ fn ignored_motion_rejects_endless_exits() {
 #[test]
 fn ignored_motion_rejects_invalid_layout_timing() {
     rejects_invalid_motion(LAYOUT, "bogus");
+    rejects_invalid_motion(LAYOUT, "-exact-spring(1000000, 0.01, 1)");
 }
 
 fn motion_pages(source: &str) -> [(String, bool); 3] {
