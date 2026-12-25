@@ -845,7 +845,9 @@ component App:
   view:
     column(gap=8):
       input(value=name, input=edit, aria-label="Name")
-      button("Add", press=save, disabled=pending(added))
+      button(failed(added) ? "Try again" : "Add", press=save, disabled=pending(added))
+      if failed(added):
+        text("We could not confirm that this was saved.", role="alert", aria-live="assertive")
       if current(items):
         for i in items key=i.id:
           text(i.name)
@@ -854,6 +856,8 @@ component App:
       if failed(items):
         text("Could not load the items.")
 ```
+
+A write can get no answer, for example without a connection. `failed(added)` is then true until the next send, and [the action in a mutation's `then`](#send-a-mutation) does not run. Show success only from a reply, and leave the button usable so that a person can send the write again.
 
 - A source's lines are `url` (with `{param}` for an argument), `method`, `header "Name" "value"`, `body json` (the parameters as one JSON object, without any that only a `header` names), `graphql "..."`, and `pointer "/data"` (a JSON Pointer to the part of the answer to read). The answer is read field by field, and the fields that the type does not name are ignored.
 - For an HTTP error like `{"error":"not_available"}`, add `refusal "error"` to the source. The first nonempty top-level string in `reason` or the named field supplies both `code` and `reason`. Exact checks `reason` first. An `api` can set a default for its sources. A source can replace it or clear it with `refusal none`.
