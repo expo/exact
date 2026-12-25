@@ -4,6 +4,8 @@ use std::ffi::{c_char, CStr, CString};
 
 /// `ranges` holds a start and an end for each of `count` selections.
 /// An empty command requests styles for at most one. Without a selection, all syntax is hidden.
+/// `atoms`, or `tokens` in a plain field, takes the field's kinds, a newline and its faces as
+/// the argument.
 ///
 /// # Safety
 /// The source points to `len` readable bytes, and `ranges` to `2 * count` offsets. Command and argument are terminated C strings.
@@ -25,6 +27,12 @@ pub unsafe extern "C" fn exact_mac_markdown(
     ) else {
         return std::ptr::null_mut();
     };
+    #[cfg(exact_inline_atoms)]
+    if matches!(command, "atoms" | "tokens") {
+        let (kinds, faces) = argument.split_once('\n').unwrap_or_default();
+        let json = wire::atoms(source, kinds, faces, command == "tokens");
+        return CString::new(json).map_or(std::ptr::null_mut(), CString::into_raw);
+    }
     let selections: Vec<Range> = (0..count)
         .map(|n| unsafe { Range::new(*ranges.add(2 * n), *ranges.add(2 * n + 1)) })
         .collect();
