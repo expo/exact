@@ -607,7 +607,7 @@ struct MacDocumentMotion {
          @inline(__always) func entryBackWithheld(_ e: ExactSceneEntry) -> Bool { false }\n");
 
     swift_sources!(swift; selected.visual_effects => ["func snapshotEffectRow(_ snapshot: Snapshot, _ id: UInt32) -> ExactSceneEffect? { snapshot.row(id, .effect) }\n"]
-        else "struct StubEffect { let opacity: Float = 1; let interactive: UInt32 = 1 }\n@inline(__always) func snapshotEffectRow(_ snapshot: Snapshot, _ id: UInt32) -> StubEffect? { nil }\n");
+        else "struct StubEffect { let opacity: Float = 1; let interactive: UInt32 = 1; let disabled_styled: UInt32 = 0 }\n@inline(__always) func snapshotEffectRow(_ snapshot: Snapshot, _ id: UInt32) -> StubEffect? { nil }\n");
     swift_sources!(swift; selected.text_box => [include_str!("../swift/TextBox.swift")]
         else r#"typealias MacTextBox = MacTextBase
 extension MacTextBox {
@@ -991,10 +991,11 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
             "for row in revision.glyph_lines { set.insert(row.node) }";
         "makeMacGlyphTextView() -> NSView" => ["{ MacGlyphTextView(frame: .zero) }"], "SceneTextView(frame: .zero)";
         "isMacGlyphTextView(_ view: NSView) -> Bool" => ["{ view is MacGlyphTextView }"], "false";
-        "configureMacGlyphTextView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?) -> Bool" => [r#"{
+        "configureMacGlyphTextView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?, _ pointerNone: Bool) -> Bool" => [r#"{
   guard let glyphView = view as? MacGlyphTextView else { return false }
   let ink = snapshot.textInk(id)
   glyphView.axHidden = snapshot.isAccessibilityHidden(id)
+  glyphView.pointerEventsNone = pointerNone
   glyphView.apply(
     wire: snapshot.sideText(id, .glyphlines),
     lightInk: ink?.0 ?? 0, darkInk: ink?.1 ?? 0, hasInk: ink != nil, host: host,
@@ -1161,6 +1162,7 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
         @inline(__always) "isSvgSceneKind(_ kind: UInt32) -> Bool" => ["{ kind == SceneKind.svg.rawValue }"], "false";
         "makeMacVectorView() -> NSView" => ["{ SceneVectorView(frame: .zero) }"], "NSView()";
         "isMacVectorView(_ view: NSView) -> Bool" => ["{ view is SceneVectorView }"], "false";
+        "drawMacVector(_ view: NSView)" => "(view as? SceneVectorView)?.drawLayers()";
         "resetRecycledMacVector(_ view: NSView)" => "(view as? SceneVectorView)?.resetForRecycle()";
     }
     swift_sources!(swift; selected.vectors => [
