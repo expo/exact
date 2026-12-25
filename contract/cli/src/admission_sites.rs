@@ -360,6 +360,13 @@ impl SourceMap {
                 errors.push(refusal("share-file-target", span, message.into()));
             }
         }
+        if let Some(span) = sites.block_handles {
+            errors.push(refusal(
+                "lower-attr-tag",
+                span,
+                format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web."),
+            ));
+        }
         if let Some(span) = sites.atoms {
             errors.push(refusal(
                 "lower-atom-field", span,
@@ -451,10 +458,11 @@ impl SourceMap {
                 ));
             }
         }
-        if let Some(read) = sites.event_fields.get("PointerEvent.characterRange") {
+        let character = sites.event_fields.get("PointerEvent.characterRange");
+        if let Some(read) = character.filter(|_| target != "macos") {
             errors.push(refusal(
                 "character-range-target", read.first,
-                format!("`{target}` does not report the character under the pointer. Omit `characterRange` or target web."),
+                format!("`{target}` does not report the character under the pointer. Omit `characterRange` or target web or macOS."),
             ));
         }
         if let Some(read) = sites.event_fields.get("FocusEvent.within") {

@@ -2,7 +2,7 @@
 use super::call;
 use crate::api::{Answer, Commit, Op, Range, TestFailure};
 use crate::client::Client;
-use crate::test_faults::{Faults, Hit};
+use crate::test_faults::{import_fetch, Faults, Hit};
 use exact_engine_api::Reply;
 
 #[derive(Default)]
@@ -30,8 +30,9 @@ impl Unarranged {
             if !arranged(&faults.lock().hits[self.first_hit..], &failure) {
                 let kind = if failure.send { "send" } else { "resource" };
                 let (target, message) = (&failure.target, &failure.message);
+                let remedy = import_fetch(message);
                 self.arrived
-                    .push(format!("{kind} {target} failed: {message}"));
+                    .push(format!("{kind} {target} failed: {message}{remedy}"));
             }
             // A supplied error is expected, but still proves the send failed.
             if failure.send {
@@ -64,13 +65,13 @@ impl Unarranged {
 }
 
 /// A successful response that the app could not decode still counts as an app failure.
+/// A TypeScript call can make several requests under its one ticket.
 fn arranged(hits: &[Hit], failure: &TestFailure) -> bool {
-    let own = hits
-        .iter()
-        .find(|hit| hit.work.capability.ticket == failure.ticket);
-    match own.map(|hit| &hit.reply) {
-        Some(Reply::Failed { .. } | Reply::Called(Err(_))) => true,
-        Some(Reply::Response { status, .. }) => !(200..300).contains(status),
-        _ => false,
-    }
+    hits.iter()
+        .filter(|hit| hit.work.capability.ticket == failure.ticket)
+        .any(|hit| match &hit.reply {
+            Reply::Failed { .. } | Reply::Called(Err(_)) => true,
+            Reply::Response { status, .. } => !(200..300).contains(status),
+            _ => false,
+        })
 }

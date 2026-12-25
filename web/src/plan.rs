@@ -278,6 +278,7 @@ pub(crate) struct Facts {
     pub(crate) dialog_copies: OnceCell<Arc<[crate::projection::props::idref::ComponentCopy]>>,
     pub(crate) part_rules: RefCell<BTreeSet<String>>,
     pub(crate) custom_properties: OnceCell<bool>,
+    pub(crate) split_custom_writer: OnceCell<bool>,
     pub(crate) slider_css: OnceCell<String>,
     pub(crate) materials: RefCell<BTreeSet<String>>,
     pub(crate) dialog_row_ids: RefCell<BTreeMap<usize, String>>,
@@ -353,6 +354,10 @@ pub(crate) struct Facts {
     pub(crate) excluded_def_arms: OnceCell<BTreeSet<ArmsId>>,
     /// A route-name-only guard's selected arm; URL parameters stay live.
     pub(crate) route_arms: Option<std::collections::BTreeMap<u32, usize>>,
+    /// The routes whose views this page leaves out. A link to one loads its document.
+    pub(crate) undrawn_routes: BTreeSet<String>,
+    /// The route-name arms that each route selects, for a live page beside documents.
+    pub(crate) route_selections: OnceCell<Vec<Option<std::collections::BTreeMap<u32, usize>>>>,
     /// A cold document needs URL reads, but has not activated the navigation session.
     pub(crate) cold_region: Option<ColdRegion>,
     pub(crate) route_href: Cell<bool>,
@@ -533,6 +538,7 @@ impl Facts {
         target.mounted_turn = self.mounted_turn;
         target.viewport_bake = self.viewport_bake.clone();
         target.route_arms = self.route_arms.clone();
+        target.undrawn_routes = self.undrawn_routes.clone();
         target.tab_keys = self.tab_keys.clone();
         target.cold_region = self.cold_region.clone();
         target.split_navigation = self.split_navigation;
