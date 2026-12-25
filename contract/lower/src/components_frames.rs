@@ -193,7 +193,20 @@ pub(crate) fn framed_candidate<'a>(
             Node::When { .. } | Node::Match { .. } | Node::Each { .. } if in_svg => {
                 return Err("conditional-svg");
             }
-            Node::Element { tag, attrs, .. } => {
+            Node::Element {
+                tag,
+                attrs,
+                children,
+                ..
+            } => {
+                // The merged label includes text that only the caller has.
+                let merges =
+                    |a: &Attr| a.name == "a11y-merge" && !matches!(a.value, Expr::Bool(false, _));
+                if attrs.iter().any(merges)
+                    && Node::walk(children).any(|n| matches!(n, Node::Children { .. }))
+                {
+                    return Err("merged-children");
+                }
                 saw_framed_feature |= matches!(tag.as_str(), "button" | "link" | "input");
                 framed_element(tag, attrs, (in_svg, classes, keyed))?;
             }
