@@ -354,7 +354,7 @@ For example, a web app that takes photos and copies text includes these entries 
 }
 ```
 
-On iOS, macOS and the web, import the [`Map` view](../../modules/PACKAGES.md#exactmaps) from `@exact/maps`. In a standalone macOS app without collections, import the [`Browser` view](../../modules/PACKAGES.md#exactwebview) from `@exact/webview`. Contract accepts the `audioLevel` stream from `@exact/media`, the [`networkChanges` stream](../../modules/PACKAGES.md#send-again-after-a-reconnect) from `@exact/device` and, on the web, the [`pushEvents` stream](../../modules/PACKAGES.md#web-push) from `@exact/notifications`. It refuses imports of other standard package streams (`contract-module-stream-unsupported`), other views (`contract-module-view-unsupported`) and operations that require bytes, such as `writePng` (`contract-module-bytes`).
+On iOS, macOS and the web, import the [`Map` view](../../modules/PACKAGES.md#exactmaps) from `@exact/maps`. On iOS, import the [`barcode-scanner` view](../../modules/PACKAGES.md#exactbarcode-scanner) from `@exact/barcode-scanner`. In a standalone macOS app without collections, import the [`Browser` view](../../modules/PACKAGES.md#exactwebview) from `@exact/webview`. Contract accepts the `audioLevel` stream from `@exact/media`, the [`networkChanges` stream](../../modules/PACKAGES.md#send-again-after-a-reconnect) from `@exact/device` and, on the web, the [`pushEvents` stream](../../modules/PACKAGES.md#web-push) from `@exact/notifications`. It refuses imports of other standard package streams (`contract-module-stream-unsupported`), other views (`contract-module-view-unsupported`) and operations that require bytes, such as `writePng` (`contract-module-bytes`).
 
 | Capability | Package | Needed by |
 |---|---|---|
@@ -366,7 +366,7 @@ On iOS, macOS and the web, import the [`Map` view](../../modules/PACKAGES.md#exa
 | `geolocation` | `@exact/location` | `getCurrentPosition` and `geolocationPermission` |
 | `ipc.listen` | `@exact/local-server` | `bindUnixSocket` |
 | `local-auth` | `@exact/local-auth` | `authenticate` and `canAuthenticate` |
-| `media.camera` | `@exact/media` | `takePhoto`, the `Viewfinder` view and all three video recording operations |
+| `media.camera` | `@exact/barcode-scanner`, `@exact/media` | The `barcode-scanner` view, `takePhoto`, the `Viewfinder` view and all three video recording operations |
 | `media.microphone` | `@exact/media` | `startAudioRecording`, `stopAudioRecording`, the latest-value stream `audioLevel` and all three video recording operations. The schema also lists `pcmTap`, but Contract cannot import that live PCM stream on any beta target (`contract-module-stream-unsupported`). |
 | `net.listen.loopback` | `@exact/local-server` | `bindLoopback`, `closeListener` and the `requests` stream |
 | `notifications.deliver` | `@exact/notifications` | `scheduleLocal`, `cancelLocal` (Linux) and the `actions` stream |

@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 18 standard packages, named `@exact/<name>`. Their
+Exact includes 19 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -29,6 +29,8 @@ On **iOS, Android, macOS and Linux**, Contract can call
   can also record video with sound through [`@exact/media`](#exactmedia)
   and call `scheduleLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
+- Standalone iOS apps without collections, Canvas drawers or `worlds` can
+  scan codes with the camera through [`@exact/barcode-scanner`](#exactbarcode-scanner).
 - Standalone iOS and macOS apps without collections can use
   [`@exact/passkeys`](#exactpasskeys). On iOS, the app must also omit
   Canvas drawers and `worlds`.
@@ -63,6 +65,7 @@ Check each package's entry for browser requirements.
 |---|---|---|
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync | Refused |
+| [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | Refused |
 | [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml` |
 | [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork`, `networkChanges` |
 | [`@exact/in-app-browser`](#exactin-app-browser) | Read a link in the system browser | `openBrowser` |
@@ -81,7 +84,8 @@ Check each package's entry for browser requirements.
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
 
 Contract imports operations, result shapes, the `Map` view from
-`@exact/maps`, the macOS `Browser` view from `@exact/webview`, the
+`@exact/maps`, the iOS `barcode-scanner` view from
+`@exact/barcode-scanner`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` stream from `@exact/media`, the `networkChanges` stream from
 `@exact/device` and, on the web, the `pushEvents` stream from
 `@exact/notifications`.
@@ -252,6 +256,82 @@ Android and the web exclude `enqueueTransfer` with
 `contract-module-target-unsupported`. On iOS, macOS, Linux and Windows
 the check reports `manifest-grant-scope-owed` because the manifest cannot
 scope a standard package grant to an origin.
+
+### `@exact/barcode-scanner`
+
+iOS only. `barcode-scanner` shows the picture of the back camera and
+reports the codes in it. Other targets refuse the package by name.
+
+In `app.json`, add the package and the grant, and say why the app uses the
+camera. iOS shows this text when it asks for permission.
+
+```json
+{
+  "app": { "id": "com.example.tickets", "name": "Tickets" },
+  "packages": ["@exact/barcode-scanner"],
+  "grants": ["media.camera"],
+  "apple": {
+    "permissions": {
+      "NSCameraUsageDescription": "Scan the code on a ticket."
+    }
+  }
+}
+```
+
+```contract
+use barcode-scanner, DetectedBarcode, ScannerRefusal from "@exact/barcode-scanner"
+
+component App:
+  state open = false
+  state lit = false
+  state status = "Scan a ticket"
+  action start:
+    open = true
+  action light:
+    lit = !lit
+  action found(code: DetectedBarcode):
+    status = code.rawValue
+    open = false
+  action refuse(refusal: ScannerRefusal):
+    status = refusal.message
+  view:
+    column gap=12:
+      barcode-scanner active=open torch=lit formats=["qr_code", "ean_13"] detect=found unavailable=refuse width="100%" height=320 border-radius=24
+      text status
+      button "Scan" press=start
+      button "Light" press=light
+```
+
+Give the view a width and height. The picture fills it and is cropped to fit.
+
+| Property | Value |
+|---|---|
+| `active` | `false` stops the camera. The default is `true`. The camera also stops while the view is not on screen. |
+| `formats` | The kinds of code to report. The default is all of them: `aztec`, `codabar`, `code_39`, `code_93`, `code_128`, `data_matrix`, `ean_8`, `ean_13`, `itf`, `pdf417`, `qr_code`, `upc_a` and `upc_e`. |
+| `torch` | `true` lights the torch while the camera runs. A device without one ignores it. |
+
+`detect` receives a `DetectedBarcode` for each new code. A code that stays in
+the picture is reported once. It is reported again after it was out of the
+picture for one second, or after the camera stopped and started. The fields
+have the names of the [Barcode Detection API](https://wicg.github.io/shape-detection-api/#detectedbarcode-section):
+
+| Field | Value |
+|---|---|
+| `rawValue` | The text of the code |
+| `format` | One of the names above |
+| `boundingBox` | `{ x, y, width, height }` |
+| `cornerPoints` | Points `{ x, y }`, clockwise from the top left corner of the code |
+
+Coordinates are CSS pixels from the top left corner of the view. An `ean_13`
+code that starts with `0` is also a UPC-A code. It arrives as `upc_a` with 12
+digits when `formats` includes `upc_a`, and otherwise as `ean_13`.
+
+The view asks for the camera when it is first active on screen. `unavailable`
+receives a `ScannerRefusal` when the camera cannot run. Its `message` can be
+shown to a person, and its `reason` is `denied` (no permission), `missing` (no
+back camera, as in the iOS simulator) or `failed` (the camera did not start or
+stopped). After `denied`, iOS does not ask again. The person can allow the
+camera in Settings. Offer a text field for the code in these cases.
 
 ### `@exact/clipboard`
 

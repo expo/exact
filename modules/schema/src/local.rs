@@ -63,6 +63,8 @@ struct Interface {
 
 #[path = "../../packages/maps/src/schema.rs"]
 pub mod maps;
+#[path = "../../packages/barcode-scanner/src/schema.rs"]
+pub mod scanner;
 #[path = "../../packages/translation/src/schema.rs"]
 pub mod translation;
 pub use maps::PACKAGE_ID as MAPS;
@@ -70,6 +72,67 @@ pub use maps::PACKAGE_ID as MAPS;
 pub mod webview;
 pub const BROWSER_PROVIDER: &str = "local/@exact/webview";
 pub const MAPS_PROVIDER: &str = "local/@exact/maps";
+pub const SCANNER_PROVIDER: &str = "local/@exact/barcode-scanner";
+
+/// A standard view whose plan row pins the package's declaration as `schema:<slice>:<digest>`.
+/// The map has prefixes of its own, which also say whether its layers are linked.
+pub struct StandardView {
+    pub package: &'static str,
+    pub provider: &'static str,
+    pub slice: &'static str,
+    pub name: &'static str,
+}
+
+const STANDARD_VIEWS: [StandardView; 2] = [
+    StandardView {
+        package: webview::PACKAGE_ID,
+        provider: BROWSER_PROVIDER,
+        slice: webview::BROWSER,
+        name: webview::VIEW,
+    },
+    StandardView {
+        package: scanner::PACKAGE_ID,
+        provider: SCANNER_PROVIDER,
+        slice: "core",
+        name: "barcode-scanner",
+    },
+];
+
+/// The standard view of a package, by its public or its provider name.
+pub fn standard_view(id: &str) -> Option<&'static StandardView> {
+    STANDARD_VIEWS
+        .iter()
+        .find(|v| v.package == provider_interface(id))
+}
+
+impl StandardView {
+    pub fn request(&self, digest: &str) -> String {
+        format!("schema:{}:{digest}", self.slice)
+    }
+
+    pub fn digest<'a>(&self, request: &'a str) -> Option<&'a str> {
+        let pinned = request.strip_prefix("schema:")?;
+        pinned.strip_prefix(self.slice)?.strip_prefix(':')
+    }
+
+    /// Whether the plan places the view, and it and its commands pin this declaration.
+    fn placed(&self, plan: &exact_plan::Plan, declaration: &[u8]) -> bool {
+        let expected = self.request(&crate::digest::sha256_hex(declaration));
+        let mut views = plan
+            .views
+            .iter()
+            .filter(|v| plan.str(v.package) == self.provider);
+        let mut calls = plan
+            .modules
+            .iter()
+            .filter(|m| plan.str(m.package) == self.provider);
+        views.next().is_some_and(|v| {
+            plan.str(v.extension) == expected
+                && plan.str(v.tag) == view_tag(self.provider, self.name)
+        }) && views.next().is_none()
+            && calls.all(|m| plan.str(m.request) == expected && m.send && !m.live)
+    }
+}
 
 /// A stored plan may reach staging without source admission. An unbound browser
 /// operation would otherwise disappear when the host selects local providers.
@@ -100,7 +163,7 @@ pub fn refuses_local_push(target: &str) -> bool {
 
 /// Map a local export to a host tag without collisions between hyphenated slugs.
 pub fn view_tag(id: &str, declared: &str) -> String {
-    if matches!(id, MAPS_PROVIDER | BROWSER_PROVIDER) {
+    if matches!(id, MAPS_PROVIDER | BROWSER_PROVIDER | SCANNER_PROVIDER) {
         return format!("exact-{}", declared.to_ascii_lowercase());
     }
     let slug = id.strip_prefix("local/").unwrap_or(id);
@@ -834,6 +897,7 @@ pub fn provider_interface(id: &str) -> &str {
             | device::PACKAGE_ID
             | location::PACKAGE_ID
             | passkeys::PACKAGE_ID
+            | scanner::PACKAGE_ID
             | translation::PACKAGE_ID),
         ) => name,
         _ => id,
