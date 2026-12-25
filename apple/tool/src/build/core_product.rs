@@ -328,6 +328,8 @@ impl Selected {
         }
         self.config.popover_side =
             resident || self.is_dynamic_core() || selection::popover_side(plan);
+        self.config.text_popover =
+            resident || self.is_dynamic_core() || selection::text_popover(plan);
         self.config.background_layers =
             resident || self.is_dynamic_core() || selection::background_layers(plan);
         self.config.positions = !has_canvas && !resident && keyed_translation(plan);
