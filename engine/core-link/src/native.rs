@@ -299,6 +299,7 @@ pub fn enable_plan_updates(links: &mut String) {
         GRID_ROWS,
         ITEM_ORDER,
         REREADS,
+        FORMAT_HOURS,
     ] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);
