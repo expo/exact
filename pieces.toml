@@ -582,6 +582,7 @@ grow = [
   [7, "A page that a route guard opens loads its document where the script of the open page has no view for it."],
   [285, "An app can schedule short clips and change their gain, pitch and pan during a drag."],
   [1, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
+  [82, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
 ]
 
 [[piece]]
@@ -2924,6 +2925,7 @@ grow = [
   [499, "An app can schedule short clips and change their gain, pitch and pan during a drag."],
   [7, "Round the ascent, descent and line gap of shaped AppKit text to whole pixels"],
   [2, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
+  [129, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
 ]
 
 [[piece]]
