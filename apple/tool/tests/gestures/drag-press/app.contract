@@ -35,6 +35,8 @@ component App:
           box width=80 height=40 background-color="#dbeafe" gesture="pan" panrelease=pan
         button press=press aria-label="Slip" width=80 height=40 padding=0:
           box width=80 height=40 background-color="#ede9fe" gesture="swipe(left, knee=64)" swipeleft=swipe
+        button press=press aria-label="Hold" width=50 height=40 padding=0:
+          box width=50 height=40 background-color="#fae8ff" gesture="long-press(duration=0.35)" longpress=swipe
       text result testId="totals"
       box width=300 height=drawer box-sizing="border-box" background-color="#dcfce7" gesture="height-drag(min=100, max=200, detents=100 200)" heightrelease=resize:
         button "Drawer" press=press width=300 height=60
