@@ -158,7 +158,7 @@ main:
     text("Over", color="-exact-system-red")
 ```
 ### reading and writing data
-Share HTTP via `api`. Match `Outcome` (`Ok`, `Pending`, `Failed`, `Idle`). `then act` runs on success. `added is Pending` guards retries. `parallel` runs both.
+Match `Outcome` (`Ok`, `Pending`, `Failed`, `Idle`). `then act` needs a reply. `added is Pending` guards retries. `parallel` runs both.
 ```contract
 type Reply = { ok: bool }
 api store:
@@ -172,6 +172,8 @@ mutation added as shape Reply refreshes items
 action save:
   send added = store.add("Milk")
 column:
+  if failed(added):
+    button("Retry", press=save)
   match items:
     Ok(xs):
       text(xs.join(", "))

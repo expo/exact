@@ -180,7 +180,7 @@ colour: Keep default accents and controls. Prefer `label`, `secondary-label`, `s
     text("Total", color="-exact-secondary-label")
     view(padding=12, background-color="-exact-secondary-background"):
       text("Over", color="-exact-system-red")
-reading and writing data: Share HTTP via `api`. Match `Outcome` (`Ok`, `Pending`, `Failed`, `Idle`). `then act` runs on success. `added is Pending` guards retries. `parallel` runs both.
+reading and writing data: Match `Outcome` (`Ok`, `Pending`, `Failed`, `Idle`). `then act` needs a reply. `added is Pending` guards retries. `parallel` runs both.
   type Reply = { ok: bool }
   api store:
     url "https://api.example/items"
@@ -193,6 +193,8 @@ reading and writing data: Share HTTP via `api`. Match `Outcome` (`Ok`, `Pending`
   action save:
     send added = store.add("Milk")
   column:
+    if failed(added):
+      button("Retry", press=save)
     match items:
       Ok(xs):
         text(xs.join(", "))
