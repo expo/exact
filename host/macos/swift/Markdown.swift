@@ -315,20 +315,27 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
     guard let area = editable, let storage = area.textStorage,
       let edit = markdownEdit(storage, macRanges(area), command, argument)
     else { return false }
-    return apply(edit, to: area)
+    let line = command == "newline" || command == "paragraph"
+    return apply(edit, to: area, as: line ? "insertLineBreak" : "insertReplacementText")
   }
 
   // Apply even a multi-line list renumbering as one native edit and one undo step.
-  func apply(_ edit: MarkdownEdit, to area: SceneTextAreaView) -> Bool {
+  func apply(
+    _ edit: MarkdownEdit, to area: SceneTextAreaView, as kind: String = "insertReplacementText"
+  ) -> Bool {
     func select(_ area: SceneTextAreaView, _ ranges: [NSRange]) {
       area.setSelectedRanges(
         ranges.map { NSValue(range: $0) }, affinity: .downstream, stillSelecting: false)
     }
     area.breakUndoCoalescing()
+    // The command selects inside its replacement. Publish after that selection settles.
+    area.writingValue = true
     undoMarkdown(area.undoManager, area, macRanges(area), edit.selections, select) {
       area.insertText(edit.text, replacementRange: edit.span)
     }
     select(area, edit.selections)
+    area.writingValue = false
+    area.publishEdit(kind, data: edit.text.string)
     area.breakUndoCoalescing()
     return true
   }

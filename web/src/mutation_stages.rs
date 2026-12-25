@@ -1,6 +1,6 @@
 //! Stages of the mutation script that read few of the values gathered for it.
 use super::*;
-use crate::control_emission::RowHooks;
+use crate::control_emission::{select_template, RowHooks};
 use crate::regions::Edit;
 
 /// The names and origins of the sources a mutation can write to.
@@ -95,7 +95,7 @@ pub(super) fn adopted_row(
     js: &mut String,
     controls: &crate::control::Hooks,
     adoption_inputs: &crate::viewport_list::Adoption,
-    (shaped, offsets, focus, restore_controls, development): (bool, bool, bool, bool, bool),
+    (shaped, offsets, focus, development): (bool, bool, bool, bool),
 ) -> String {
     let mut adopt_site = page.cold.bind_action(plan, shaped);
     adopt_site.push_if(
@@ -120,10 +120,6 @@ pub(super) fn adopted_row(
     }
     adopt_site.push_if(focus, "rememberFocusRow(node,row);");
     crate::media::push_adopt_hooks(plan, &mut adopt_site);
-    adopt_site.push_if(
-        controls.ordinary && restore_controls,
-        "if(controlRestored&&row.control)controlRestored.set(node,controlRead(node));",
-    );
     adopt_site.push_str(if census.session_selection {
         concat!(
             "if(node.localName!==row.tag||node.dataset.testid!==row.attrs['data-testid'])hostAdoptionAgrees=false;",
@@ -203,11 +199,11 @@ pub(super) fn host_session(
     } else {
         "const hostURL=()=>'/';function hostOpen(raw){if(raw!=='/')return {Err:{reason:'UnknownRoute',detail:raw,fix:'This app declares no routes; open /'}};if(!hostApplied&&turn(()=>{})==='CommitRefused')throw turn.error;return {Ok:'/'};}"
     });
-    js.push_str(&crate::shapes::arguments(
-        plan,
-        host_runtime(plan, census, reply_cause)?,
-        crate::shapes::HOST,
-    )?);
+    js.push_str(&select_template(
+        &host_runtime(plan, census, reply_cause)?,
+        "shaped",
+        crate::shapes::shared(plan),
+    ));
     let edit_tables = host::install_inspector(census, js, inline);
     js.push_if(routed, "r.routeCheck.open=raw=>{const result=hostOpen(raw);if(result.Err)throw result.Err;return verdict;};");
     Ok(edit_tables)

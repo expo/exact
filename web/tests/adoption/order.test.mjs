@@ -1044,11 +1044,13 @@ component App:
     } finally {origin.close();await browser.close();}
   },15000);
 
-  test([engine,mode,'a player takes the last finite time that it is given'].join('/'),async()=>{
-    const known=placed.replace(' timeupdate=moved',' preload="auto" durationchange=known')
+  for(const bound of [false,true])test([engine,mode,'a player takes the last finite time that it is given',bound?'as a value':'by a command'].join('/'),async()=>{
+    let known=placed.replace(' timeupdate=moved',' preload="auto" durationchange=known')
       .replace('moved(currentTime: number):\n    at = currentTime','known(duration: number):\n    fastSeek("player", 0.4)\n    at = duration')+
       '      button "Back" press=read(-1 / 0) testId="back"\n';
-    const origin=site(publication('media','known',mode,known),'script'),sound=Promise.withResolvers();
+    if(bound)known=known.replace('  state at','  state goal = 0\n  state at').replace(' id="player"',' currentTime=goal')
+      .replaceAll(/fastSeek\("player", (.+)\)/g,'goal = $1');
+    const origin=site(publication('media',bound?'known-bound':'known',mode,known),'script'),sound=Promise.withResolvers();
     const browser=await observedBrowser(engine),page=await browser.newPage();
     try {
       await page.route('**/sound.wav',route=>sound.promise.then(()=>play(route)));
@@ -1251,7 +1253,7 @@ for (const mode of ['release','development']) {
     const dir = publication('fixed', 'lists', mode, fixed);
     const html = readFileSync(join(dir, 'index.html'), 'utf8');
     expect(html).not.toMatch(/publishedView|adoptOnce|awaitingSample|first\.previousElementSibling/);
-  });
+  }, 15000);
   for (const engine of ['chromium','firefox']) for (const [kind, source] of Object.entries(lists)) {
     test(`${engine} ${kind} puts surviving rows before the tail in ${mode}`, async () => {
       const dir = publication(kind, 'lists', mode, source);

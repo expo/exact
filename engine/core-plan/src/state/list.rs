@@ -29,7 +29,7 @@ mod place;
 mod placement;
 pub use placement::{PIXEL as PLACEMENT_PIXEL, PLACES};
 mod render;
-#[cfg(any(not(exact_core_product), exact_list_selection))]
+#[cfg(exact_list_selection)]
 mod selection;
 mod tall;
 
@@ -557,7 +557,7 @@ impl List {
         let window = list.children()?;
         let mut nodes = Vec::with_capacity(window.len());
         let mut mounted = Vec::with_capacity(window.len());
-        #[cfg(any(not(exact_core_product), exact_list_selection))]
+        #[cfg(exact_list_selection)]
         let initial = core::cell::OnceCell::new();
         for child in window {
             let left = limit.saturating_sub(list.bytes);
@@ -570,7 +570,7 @@ impl List {
                 writes,
                 live,
                 left,
-                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                #[cfg(exact_list_selection)]
                 Some(&initial),
             )?;
             Rc::make_mut(&mut list.body_reads).extend(r.facts.reads());
@@ -707,11 +707,11 @@ impl List {
         })
     }
 
-    fn apply_anchor(&mut self, (offset, shift): (f64, f64)) {
-        self.offset = offset;
-        self.anchor_shift += shift;
+    fn apply_anchor(&mut self, to: placement::Restored) {
+        self.offset = to.offset;
+        self.anchor_shift += to.shift;
         if const { PLACES } {
-            self.placement.displace(shift);
+            self.placement.displace(to.displacement);
         }
     }
 
@@ -846,7 +846,8 @@ impl List {
                     || (old_start == removed
                         && removed <= self.prefix.len() - self.staged_pop_front));
             if grows || trims {
-                if trims || body_changed {
+                let front = old_start != 0 || new_start != 0;
+                if trims || body_changed || front {
                     self.remember_rows(&index, self.offset);
                 }
                 if let Some(anchor) = &mut anchor {
@@ -854,7 +855,6 @@ impl List {
                         (count > 0).then(|| old.clamp(old_start, old_start + count - 1))
                     });
                 }
-                let front = old_start != 0 || new_start != 0;
                 let ran = if grows { found.keyed.len() as u64 } else { 0 };
                 if trims {
                     for row in found.len..old_len {
@@ -1002,6 +1002,7 @@ impl List {
             });
             if moved {
                 self.placement.shown = None;
+                self.placement.moves.set(false);
                 self.offset = self.offset.clamp(-index.leading(), index.max_offset(port));
             } else {
                 let restore = |old| index.position(&self.row(old).identity);
@@ -1222,7 +1223,7 @@ impl List {
                     writes,
                     &mut live,
                     left,
-                    #[cfg(any(not(exact_core_product), exact_list_selection))]
+                    #[cfg(exact_list_selection)]
                     None,
                 )?)
             } else {

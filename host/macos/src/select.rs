@@ -238,13 +238,14 @@ selection_flags! {
         file_cancel: false,
         slider_text: false,
         vector_clips: false,
+        vector_gradients: false,
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
         sizing_titles: true from exact_core_plan::sizing_titles(plan),
         date_picker: true derived(base.day_picker || base.time_picker),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
-        live_options: false,
+        live_options: true from exact_core_plan::select_mounts(plan).next().is_some(),
         switch_control: false,
         system_spacing: true from exact_core_plan::needs_system_spacing(plan),
         grouped_rows: false,
@@ -311,12 +312,14 @@ selection_flags! {
         image_cache_only: true from contract::cache_only_image(plan).is_some(),
         image_edges: true from selection::native_property(plan, &[PropId::SafeAreaExtend]),
         symbol_paint: true from has_style(plan, StyleId::SymbolRendering),
+        item_order: true from has_style(plan, StyleId::Order),
         field: true from selection::native(plan, "Field"),
         // The engine's submit site is part of the native input layer.
         field_submit: true [hint] derived(base.field && selection::field_submit(plan)),
         recipient_fields: true from node_has(plan, NodeType::TextInput, PropId::Multiple),
         password_field: true from selection::password_field(plan),
         bare_field: true from selection::bare_field(plan),
+        spaced_field: true from selection::spaced_field(plan),
         markdown_editor: true [hint, standard_library] from selection::markdown_editor(plan),
         block_moves: true derived(base.markdown_editor && selection::block_moves(plan)),
         textarea: true from selection::textarea(plan),
@@ -368,7 +371,9 @@ selection_flags! {
         prepare_editor: false,
         select_text: true,
         field_selection: true,
+        textarea_input: true,
         document_selection: true,
+        label_selection: false,
         range_frame: true from exact_core_plan::uses_range_frame(plan),
         replace_text: true,
         context_menus: true [shown],
@@ -379,7 +384,7 @@ selection_flags! {
             || plan_uses_window_links(plan),
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
         host_commands: true [hint, standard_library] derived(base.reveal || base.share || base.open_url
-            || base.archive_plan.mac_text_export || exact_core_link::plan_uses_host_commands(plan)),
+            || base.archive_plan.mac_text_export || base.video_seeks || exact_core_link::plan_uses_host_commands(plan)),
         share: true from exact_core_plan::any_command(plan, |name, _| name == "share"),
         open_url: true from exact_core_plan::open_url_required(plan),
         reveal: true from exact_core_link::plan_uses_element_scroll(plan),
@@ -410,6 +415,7 @@ selection_flags! {
         text_selection: true from exact_core_plan::uses_text_selection(plan),
         paragraph_links: true derived(base.archive_plan.markdown_runs && presentation::uses_paragraph_links(plan, AdmissionHost::AppKit)),
         inline_paragraphs: true derived(base.archive_plan.markdown_runs || selection::inline_paragraphs(plan)),
+        inline_pills: true => "macosHasInlinePills" from selection::appkit::inline_pills(plan),
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),
         scale_keyframes: true => "macScaleKeyframes" derived(base.fades && exact_core_link::appkit_scale_keyframes(plan)),
@@ -432,6 +438,8 @@ selection_flags! {
         focus_ring_override: true [hint] from config.store || exact_core_plan::uses_focus_ring_override(plan),
         video: true [hint] from exact_core_link::plan_uses_video(plan),
         video_controls: false derived(base.video && exact_core_link::plan_uses_video_controls(plan)),
+        video_seeks: false from exact_core_link::plan_uses_video(plan)
+            && exact_core_plan::any_command(plan, |name, _| name == "fastSeek"),
         webview: false [hint, standard_library] from crate::reader::selected(plan),
         prewarm_reader: false derived(base.webview && config.prewarm_reader),
         native_views: false [shown] from local_views || exact_core_link::plan_uses_native_views(plan),
@@ -597,6 +605,7 @@ pub(crate) fn select_with_modules(
             .any(|(_, node)| node.node_type == kind as u8)
     };
     s.replace_text = s.field && (command("setRangeText") || command("format"));
+    s.textarea_input = s.textarea && selection::textarea_input(plan);
     s.field_selection = s.field
         && (s.range_frame
             || command("setSelectionRange")
@@ -604,7 +613,9 @@ pub(crate) fn select_with_modules(
             || (command("setRangeText") && plan.takes_event_record(Input, 1)));
     s.document_selection = s.text_selection
         && (s.range_frame || command("removeAllRanges") || listens(NodeType::Text));
-    let selection_input = s.field_selection || s.document_selection;
+    // A shaped label takes a selection without `user-select`.
+    s.label_selection = s.tier2 && command("removeAllRanges");
+    let selection_input = s.textarea_input || s.field_selection || s.document_selection;
     s.workspace_columns = config.workspace_columns(plan).unwrap_or_default();
     s.archive_plan.mac_table = !s.workspace_columns.is_empty();
     s.workspace_activation = s.archive_plan.mac_table && handles(plan, &[Dblclick]);
@@ -665,6 +676,10 @@ pub(crate) fn select_with_modules(
             exact_core_plan::app_sources(plan)
         } else {
             config.store_sources.clone()
+        },
+        playback: exact_apple_tool::admit::Playback {
+            video_seek: s.video_seeks,
+            ..Default::default()
         },
         ..s.archive_plan
     };
