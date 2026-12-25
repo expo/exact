@@ -82,6 +82,7 @@ import AppKit
     }
     if text.isSelectable != enabled { text.isSelectable = enabled }
     text.setAccessibilityHidden(view.axHidden)
+    nameMacText(text, snapshot, id)
     text.setAccessibilityIdentifier(view.axIdentifier)
     text.bindOwner(host, id)
     text.selectionWatch.bind(host, id, view, text)

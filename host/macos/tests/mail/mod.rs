@@ -15,6 +15,7 @@ mod retained;
 mod selection;
 mod smoothing;
 mod store;
+mod text_label;
 mod unbound;
 mod video;
 mod zoom;
