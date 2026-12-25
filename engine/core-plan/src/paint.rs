@@ -190,7 +190,7 @@ pub struct PaintInputs<'a> {
     pub translate: Option<[f32; 2]>,
     pub translate_percent: Option<[f32; 2]>,
     pub translate_z: Option<f32>,
-    pub scale: Option<f32>,
+    pub scale: Option<[f32; 2]>,
     pub rotation: Option<Rotation>,
     /// An authored none cancels playback without discarding the latest pose.
     pub skip_transition: [bool; 2],
@@ -330,7 +330,6 @@ impl PaintOp {
     scalar!(opacity, Opacity, Opacity, optional_float);
     scalar!(translate_z, TranslateZ, Points, optional_float);
     scalar!(foreground_blur, ForegroundBlur, Points, optional_float);
-    scalar!(scale, Scale, Points, optional_float);
     scalar!(press_opacity, PressOpacity, Opacity, optional_float);
     scalar!(press_opacity_to, PressOpacityTo, Opacity, optional_float);
     scalar!(press_scale, PressScale, Points, optional_float);
@@ -370,6 +369,7 @@ impl PaintOp {
     pair!(press_background_color, PressBackgroundColor, Some);
     pair!(translate, Translate, optional_pair);
     pair!(translate_percent, TranslatePercent, optional_pair);
+    pair!(scale, Scale, optional_pair);
     paint_color!(fill, Fill, VectorColor, None);
     paint_color!(stroke, Stroke, VectorColor, None);
     paint_color!(tint, Tint, Tint);
@@ -566,7 +566,7 @@ enum Source {
     Fixed(u32),
     Choice(u16, u32),
     Dynamic(u16),
-    Translate(u16, PaintField),
+    Inline(u16, PaintField),
 }
 
 // A design edit preserves mounted filter choices, including choices in rows
@@ -585,6 +585,16 @@ pub(super) fn translate_kind(ordinal: u16) -> Option<PaintField> {
         x if x == StyleId::TranslatePercent as u16 => Some(PaintField::TranslatePercent),
         x if x == StyleId::TranslateZ as u16 => Some(PaintField::TranslateZ),
         _ => None,
+    }
+}
+
+/// A computed value that a node keeps in its own properties. The others share
+/// one interned operation per value.
+pub(super) fn inline_kind(ordinal: u16) -> Option<PaintField> {
+    if ordinal == crate::vocab::StyleId::Scale as u16 {
+        Some(PaintField::Scale)
+    } else {
+        translate_kind(ordinal)
     }
 }
 
@@ -982,18 +992,18 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
                 };
                 op
             }
-            Source::Translate(o, PaintField::TranslateZ) if BOUND => {
+            Source::Inline(o, PaintField::TranslateZ) if BOUND => {
                 if let Some(bits) = props.style_choice(o) {
                     out.translate_z = Some(f32::from_bits(bits));
                 }
                 continue;
             }
-            Source::Translate(o, kind) if BOUND => {
+            Source::Inline(o, kind) if BOUND => {
                 if let Some(v) = props.style_choice_pair(o).map(|p| p.map(f32::from_bits)) {
-                    if kind == PaintField::Translate {
-                        out.translate = Some(v);
-                    } else {
-                        out.translate_percent = Some(v);
+                    match kind {
+                        PaintField::Translate => out.translate = Some(v),
+                        PaintField::Scale => out.scale = Some(v),
+                        _ => out.translate_percent = Some(v),
                     }
                 }
                 continue;
@@ -1099,13 +1109,13 @@ fn prepare_node<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
                 cache.choices.push(choices);
                 return Some(Source::Choice(b.id, at));
             }
-            (DYNAMIC && dynamic_paint::<ROWS>(p, &b)).then(|| match translate_kind(b.id) {
-                Some(kind) => Source::Translate(b.id, kind),
+            (DYNAMIC && dynamic_paint::<ROWS>(p, &b)).then(|| match inline_kind(b.id) {
+                Some(kind) => Source::Inline(b.id, kind),
                 None => Source::Dynamic(b.id),
             })
         });
         if let Some(source) = *source {
-            if matches!(source, Source::Dynamic(_) | Source::Translate(..)) {
+            if matches!(source, Source::Dynamic(_) | Source::Inline(..)) {
                 cache.dynamic_bindings.insert((i, b.id), b);
             }
             match winners.binary_search_by_key(&b.id, |e| e.0) {

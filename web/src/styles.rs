@@ -758,6 +758,13 @@ pub(crate) fn value(
         }
         (Printer::Number, RowValue::Number(0.)) if id == StyleId::ColumnCount => "auto".into(),
         (Printer::Number, RowValue::Number(n)) => crate::css_sheet::fmt_css_num(n),
+        // One factor sets both axes.
+        (Printer::Number, RowValue::Vec2(v)) if v.x == v.y => crate::css_sheet::fmt_css_num(v.x),
+        (Printer::Number, RowValue::Vec2(v)) => format!(
+            "{} {}",
+            crate::css_sheet::fmt_css_num(v.x),
+            crate::css_sheet::fmt_css_num(v.y)
+        ),
         (Printer::Px, RowValue::Number(0.)) if id == StyleId::Perspective => "none".into(),
         (Printer::Px, RowValue::Number(n)) => format!("{}px", crate::css_sheet::fmt_css_num(n)),
         (Printer::Percent, RowValue::Number(n)) => format!("{}%", crate::css_sheet::fmt_css_num(n)),

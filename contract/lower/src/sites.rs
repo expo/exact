@@ -173,6 +173,8 @@ pub struct Sites {
     pub button_role: Option<Span>,
     /// First keyframe with independent horizontal and vertical scale.
     pub scale_pair: Option<Span>,
+    /// First box whose `scale` can give each axis its own factor.
+    pub scale_axes: Option<Span>,
     /// First request for the distances of SwiftUI, for host admission.
     pub system_spacing: Option<Span>,
     /// First Markdown field with a block handle.
@@ -602,6 +604,7 @@ impl Sites {
             return_default: None,
             button_role: None,
             scale_pair: None,
+            scale_axes: None,
             system_spacing: None,
             block_handles: None,
             frame_sizing: Default::default(),

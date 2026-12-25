@@ -1346,7 +1346,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             meta.navigation = navigation(row);
             if meta.has_gesture {
-                meta.scale = paint.as_ref().and_then(|p| p.scale);
+                meta.scale = paint.as_ref().and_then(|p| p.scale).map(|[x, _]| x);
                 let pixel_translation = paint.as_ref().is_none_or(|p| {
                     p.translate_percent.unwrap_or_default() == [0., 0.]
                         && p.translate_z.unwrap_or_default() == 0.

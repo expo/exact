@@ -707,7 +707,7 @@ extension MotionHost: AppleKeyframeTracks {
     let dy = CGFloat(tr.ty) + CGFloat(tr.ty_pct) * 0.01 * size.height
     return MotionRestTransform(
       offset: CGPoint(x: dx, y: dy), depth: CGFloat(tr.tz),
-      scale: CGPoint(x: CGFloat(tr.scale), y: CGFloat(tr.scale)), angle: CGFloat(tr.angle),
+      scale: CGPoint(x: CGFloat(tr.scale), y: CGFloat(tr.scale_y)), angle: CGFloat(tr.angle),
       axisX: CGFloat(tr.axis_x), axisY: CGFloat(tr.axis_y), axisZ: CGFloat(tr.axis_z))
   }
 

@@ -3662,8 +3662,11 @@
     {
       "bit": 61,
       "field": "scale",
-      "codec": "f32",
-      "default": 1,
+      "codec": "vec2",
+      "default": [
+        1,
+        1
+      ],
       "cold": true
     },
     {

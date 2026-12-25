@@ -370,28 +370,33 @@ fn android_links_a_range_and_refuses_the_inputs_it_cannot_draw() {
 }
 
 #[test]
-fn two_scale_factors_link_only_where_keyframes_play_them() {
+fn two_scale_factors_link_only_where_the_host_draws_them() {
     use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, UIKit};
 
-    let source = r#"keyframes shrink:
+    let keyframes = r#"keyframes shrink:
   to scale="0.4 0.55" opacity=0
 component App:
   view:
     box animation="shrink 200ms" -exact-exit-animation="shrink 200ms"
 "#;
-    let plan = contract::compile(source).unwrap();
-    for (name, host, plays) in [
-        ("iOS", UIKit, true),
-        ("macOS", AppKit, true),
-        ("Android canvas", AndroidCanvas, false),
-        ("Android hybrid", AndroidHybrid, false),
+    for source in [
+        keyframes,
+        "component App:\n  view:\n    box scale=\"0.4 0.55\"\n",
     ] {
-        let target = NativeTarget {
-            host,
-            scene_admission: plays.then_some(true),
-        };
-        let linked = emit_for(&plan, false, false, false, Some(target), plays, false);
-        assert_eq!(linked.is_ok(), plays, "{name}: {:?}", linked.err());
+        let plan = contract::compile(source).unwrap();
+        for (name, host, plays) in [
+            ("iOS", UIKit, true),
+            ("macOS", AppKit, true),
+            ("Android canvas", AndroidCanvas, false),
+            ("Android hybrid", AndroidHybrid, false),
+        ] {
+            let target = NativeTarget {
+                host,
+                scene_admission: plays.then_some(true),
+            };
+            let linked = emit_for(&plan, false, false, false, Some(target), plays, false);
+            assert_eq!(linked.is_ok(), plays, "{name}: {:?}", linked.err());
+        }
     }
 }
 

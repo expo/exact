@@ -878,7 +878,7 @@ fn style_entries<const EMIT: bool>(
                         (F::ForegroundBlur, V::Points(bits)) => format!("foreground_blur({bits})"),
                         (F::PositionArea, V::Fit(n)) => format!("popover_side({n})"),
                         (F::PressHaptic, V::Fit(n)) => format!("press_haptic({n})"),
-                        (F::Scale, V::Points(n)) => format!("scale({n})"),
+                        (F::Scale, V::Pair(p)) => format!("scale({p:?})"),
                         (F::Rotate, V::None) => "clear_rotation()".into(),
                         (F::Rotate, V::Rotation(axis, degrees)) => {
                             format!("rotation({axis:?}, {degrees})")
