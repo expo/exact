@@ -548,6 +548,7 @@ grow = [
   [14, "A request-rendered page that reads the fragment of its address starts with the full script, since the small one cannot follow it. The small script and its link loader hand on the fragment that a page opened with."],
   [3, "Leave the flex column of a native sheet out of a browser dialog (LLP 1245.000 S3)."],
   [182, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
+  [12, "A published page that computes a task's delay reports a refused turn in the console."],
   [189, "After a sign-out every window of a web app asks the server again before a route guard decides, and drops the answers from before it."],
   [261, "The browser presents modal routes as resizable sheets that keep their forms and chosen height through edits and open as full pages on direct visits."],
   [411, "A web Markdown field lets a reader move a whole block by keyboard, menu or drag and restore it with one Undo."],

@@ -708,7 +708,7 @@ component Badge
     ms = 250
   action never
     key = 2
-    ms = 0
+    ms = 4294967296
   task t key=key
     after(ms, ring)
   view
@@ -741,7 +741,7 @@ console.log(JSON.stringify(out));
   state delay = 300
   action bad:
     delta = 9
-    delay = 0
+    delay = 4294967296
   view:
     column:
       button "bad" press=bad
