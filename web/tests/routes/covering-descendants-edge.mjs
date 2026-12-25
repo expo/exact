@@ -208,6 +208,8 @@ component Nothing:
 `;
 
 const foldedLinks = readFileSync(new URL('./split-widths.contract', import.meta.url), 'utf8')
+  // Keep the third column in the snapshot even at the publisher's compact width.
+  .replace('${splitCollapsed(nav, "shelf")}', '')
   .replace('text "Home"', 'column:\n      link "Home" href="/" visibility="visible"')
   .replace('text "Shelf"', 'link "Shelf" href="/shelf"')
   .replace('text "Book"', 'link "Book" href="/book"');
@@ -304,7 +306,8 @@ export function coveringDescendantEdgeTests({
 
   for (const mode of modes) {
     test(`Tab skips the column behind a fold until it reopens (${mode})`, async () => {
-      await observe('folded-links', mode, '/book', {
+      for (const cold of [true, false]) await observe('folded-links', mode, '/book', {
+        cold,
         // Exercise the fallback for browsers without CSS interactivity.
         mutate: html => html.replaceAll('interactivity:inert', 'unsupported:inert'),
         prepare: page => size(page, 900),
@@ -325,9 +328,10 @@ export function coveringDescendantEdgeTests({
               if (name) names.add(name);
             }
             assert.deepEqual([...names].sort(), expected);
-            assert.equal(await page.evaluate("document.querySelector('[data-route-col]').inert"), folded || width < 350);
+            if (!cold) assert.equal(await page.evaluate("document.querySelector('[data-route-col]').inert"), folded || width < 350);
             const {nodes} = await page.call('Accessibility.getFullAXTree');
             assert.deepEqual(nodes.filter(n => n.role.value === 'link').map(n => n.name.value).sort(), expected);
+            if (cold) break;
           }
         },
       });
