@@ -23,6 +23,7 @@ struct Case {
     expected: f64,
     raw: f64,
     shown: f64,
+    epoch: u32,
     errors: Vec<String>,
 }
 
@@ -51,7 +52,14 @@ impl Case {
     mixed = true
   action trim:
     first = 8
+  action crop:
+    first = 4
   state added = 0
+  state at = 12
+  action slip:
+    extra = 1
+    at = 15
+    added = 1
   action fork:
     first = -20
     extra = 20
@@ -69,6 +77,8 @@ impl Case {
       button "append" press=append testId="append"
       button "resize" press=resize testId="resize"
       button "trim" press=trim testId="trim"
+      button "crop" press=crop testId="crop"
+      button "slip" press=slip testId="slip"
       button "splice" press=splice testId="splice"
       button "replace" press=replace testId="replace"
       button "grow" press=grow testId="grow"
@@ -76,7 +86,7 @@ impl Case {
       button "wedge" press=wedge testId="wedge"
       button "burst" press=burst testId="burst"
       list virtualized=true testId="list" width="100%" listStyle="none" estimated-item-height={height} height=(mixed ? 200 : {port}) scrollFollowEnd={follow}:
-        for i in range({count} + extra - first) key=(edit == 1 && i + first <= 11 ? i + first - 1 : edit == 2 && i >= 18 && i <= 22 ? 200 + i : added > 0 && i + first >= 12 ? (i + first < 12 + added ? 1000 + i : i + first - added) : i + first):
+        for i in range({count} + extra - first) key=(edit == 1 && i + first <= 11 ? i + first - 1 : edit == 2 && i >= 18 && i <= 22 ? 200 + i : added > 0 && i + first >= at ? (i + first < at + added ? 1000 + i : i + first - added) : i + first):
           row width="100%" height=(mixed && i + first == 20 ? 60 : swollen && i + first == 20 ? 640 : {height}) testId=`row-${{i + first}}`
 "#, page = if height == 80 {20} else {2})).unwrap();
         let mut engine = CoreEngine::new(
@@ -107,6 +117,7 @@ impl Case {
             expected: start,
             raw: start,
             shown: start,
+            epoch: 0,
             errors: vec![],
         };
         case.take();
@@ -174,15 +185,18 @@ impl Case {
                 self.snapshot.item(self.list).unwrap().node.generation,
             );
             let (record, value) = match w[0] {
-                "ack" => placement_observation(
-                    h.session,
-                    h.generation,
-                    target,
-                    [y(1) as u32, y(2) as u32, y(3) as u32],
-                    y(4),
-                    y(5),
-                    y(6) != 0.,
-                ),
+                "ack" => {
+                    self.epoch = y(2) as u32;
+                    placement_observation(
+                        h.session,
+                        h.generation,
+                        target,
+                        [y(1) as u32, self.epoch, y(3) as u32],
+                        y(4),
+                        y(5),
+                        y(6) != 0.,
+                    )
+                }
                 "scroll" => {
                     self.engine.set_scroll_interactive(y(3) != 0.);
                     scroll_observation(h.session, h.generation, target, y(1), y(2), y(4) != 0.)
@@ -225,7 +239,8 @@ impl Case {
         self.expected = (self.expected + shift).clamp(0., extent - port);
         let mut command = format!("scene {port} {extent}");
         if let Some((row, _)) = self.snapshot.row::<ScrollPlacement>(self.list) {
-            if row.kind == 0 {
+            // A drag that began since the request keeps the reader's rows.
+            if row.kind == 0 && row.input_epoch == self.epoch {
                 self.expected = extent - port;
             }
             command += &format!(
@@ -305,11 +320,13 @@ impl Case {
         self.send(host, &format!("open {port} {extent} {}", self.raw));
         self.send(host, "range");
         self.drain(host);
-        self.send(host, "begin");
+        if !steps.contains("begin") {
+            self.send(host, "begin");
+        }
         for word in steps.split_whitespace() {
             match word {
                 "append" | "page" | "resize" | "trim" | "splice" | "replace" | "grow" | "fork"
-                | "wedge" => {
+                | "wedge" | "crop" | "slip" => {
                     let node = self.find(word);
                     self.event(Event::Press { node });
                     self.take();
@@ -321,7 +338,7 @@ impl Case {
                     let node = self.find(&word[1..]);
                     self.event(Event::Press { node });
                 }
-                "queue" | "lift" | "flush" | "range" => self.send(host, word),
+                "begin" | "queue" | "lift" | "flush" | "range" => self.send(host, word),
                 "ack" => self.ack(),
                 _ if word.starts_with(['=', '~']) => {
                     self.deliver(host, word[1..].parse().unwrap());
@@ -492,8 +509,41 @@ pub fn exercise(command: &mut Command) {
             "-50 page =80 trim =-400 -10 lift queue",
             7320.,
         ),
+        // The reader has moved, but Core has not heard when it edits.
+        (0., 200, 40, false, "50 page =80 lift queue", 130.),
+        (0., 200, 40, false, "page 50 =80 lift queue", 130.),
+        (0., 200, 40, false, "50 flush page =80 lift queue", 130.),
+        (1., 200, 40, false, "50 page =80 lift queue", 131.),
+        (400., 200, 40, false, "240 slip =40 lift queue", 680.),
+        (400., 200, 40, false, "slip 160 =40 lift queue", 600.),
+        (0., 380, 80, false, "50 page =1600 lift queue", 1650.),
+        (0., 200, 40, false, "50 page -50 =0 lift queue", 0.),
+        (
+            400.,
+            200,
+            40,
+            false,
+            "+slip flush 160 take =40 lift queue",
+            600.,
+        ),
+        (0., 200, 40, false, "page begin 50 =80 lift queue", 130.),
+        (400., 200, 40, false, "slip begin 160 =40 lift queue", 600.),
     ] {
         errors.extend(Case::new(start, port, height, follow).run(&mut host, steps, finish));
+    }
+    for start in [0, 1, 40, 400] {
+        for by in [1, 39, 40, 50, 79, 80, 81] {
+            for order in [
+                format!("{by} page =80 lift queue"),
+                format!("page {by} =80 lift queue"),
+                format!("{by} flush page =80 lift queue"),
+                format!("{by} flush range drain page =80 lift queue"),
+            ] {
+                let finish = f64::from(start + by + 80);
+                errors
+                    .extend(Case::new(start.into(), 200, 40, false).run(&mut host, &order, finish));
+            }
+        }
     }
     // Interleave a publication and its acknowledgement with each boundary
     // in a gesture. Core may still be measuring the next window on lift.

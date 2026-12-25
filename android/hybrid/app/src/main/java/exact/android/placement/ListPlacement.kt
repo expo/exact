@@ -73,8 +73,10 @@ internal class ListPlacement {
         fun current(next: Request?): Request? =
             if (next != null && Integer.compareUnsigned(next.sequence, latest) <= 0) request else next
 
-        fun unapplied(request: Request) =
-            request.shownShift ?: (request.total.toDouble() - if (run == request.run) applied else 0f)
+        private fun remainder(request: Request) =
+            request.total.toDouble() - if (run == request.run) applied else 0f
+
+        fun unapplied(request: Request) = request.shownShift ?: remainder(request)
 
         fun held() = request?.takeUnless { it.end }?.let(::unapplied) ?: 0.0
 
@@ -84,6 +86,10 @@ internal class ListPlacement {
             if (!holding || next.end || Integer.compareUnsigned(next.sequence, latest) <= 0) return next
             val held = held()
             val start = (list.scrollY + held).coerceAtLeast(0.0)
+            // Core keeps a reader at the start there. Without a shift from Core
+            // the rows on screen at the start are the ones it knows about.
+            val known = request?.takeUnless { it.end }?.let(::remainder) ?: 0.0
+            if (start <= 0 && remainder(next) == known) return next.copy(shownShift = start - list.scrollY)
             val votes = HashMap<Int, Int>()
             var count = 0
             var top = Float.POSITIVE_INFINITY

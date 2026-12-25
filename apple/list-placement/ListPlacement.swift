@@ -11,6 +11,8 @@ private final class UIKitPlacement: AppliedPlacement {
   var origin: CGFloat?
   var visible: [(id: UInt32, generation: UInt32, top: Float)] = []
   var resolved: (sequence: UInt32, shift: Double)?
+  /// Core's outstanding shift before the edit, for a reader shown at the start.
+  var start: Double?
 
   // A publication can cross several touch steps. Resolve it against the
   // displayed wrappers, retaining Core's total for the acknowledgement.
@@ -21,6 +23,12 @@ private final class UIKitPlacement: AppliedPlacement {
       incoming = 0
     }
     guard let row, row.sequence == incoming else { return }
+    // Core keeps a reader at the start there. Without a shift from Core
+    // the rows on screen at the start are the ones it knows about.
+    if let start, start == remainder(row) {
+      resolved = (row.sequence, Double(translation))
+      return
+    }
     guard !visible.isEmpty else { return }
     var votes = [Float: Int]()
     var first: Float?
@@ -156,6 +164,8 @@ extension SessionView {
     state.visible.removeAll(keepingCapacity: true)
     let inset = scroll.adjustedContentInset
     let start = Float(scroll.contentOffset.y + inset.top + state.translation)
+    let earlier: ListPlacementRow? = snapshot.row(id, .scrollplacement)
+    state.start = start <= 0 ? earlier.map(state.remainder) ?? 0 : nil
     let end = start + Float(scroll.bounds.height - inset.top - inset.bottom)
     for child in snapshot.children(id) {
       guard let node = snapshot.node(child), node.height > 0,
