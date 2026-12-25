@@ -31,7 +31,7 @@ extension ExactMacAppDelegate {
     let plain = drawn()
     label.markText((words as NSString).range(of: "headline"))
     precondition(drawn() != plain, "the mark is missing")
-    label.markText(NSRange())
+    label.markText((words as NSString).range(of: "missing"))
     precondition(drawn() == plain, "the mark stayed")
     let button = select.popup
     let items = button.itemArray

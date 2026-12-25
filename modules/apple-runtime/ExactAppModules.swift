@@ -9,7 +9,8 @@ import QuartzCore
   @MainActor
   public protocol ExactTextMark: AnyObject {
     /// Count UTF-16 offsets in the visible text, which the view reports as its accessibility value.
-    /// An empty range removes the mark. Invalid ranges leave it unchanged.
+    /// An empty range removes the mark, also the one that a search without a match returns.
+    /// A range outside the text leaves the mark unchanged.
     func markText(_ range: NSRange)
   }
 

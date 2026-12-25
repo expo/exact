@@ -706,6 +706,10 @@ private func checkIdleLayerParity() {
         glyph.updateLayer()
         precondition(
           glyph.selectedRange != nil && pixels(glyph, scale: scale, space: space) == selLayer)
+        marking.markText((glyph.sourceText as NSString).range(of: "label"))
+        glyph.updateLayer()
+        precondition(
+          pixels(glyph, scale: scale, space: space) == selLayer, "an overlap was filled twice")
         marking.markText(NSRange())
         precondition(glyph.selectedRange != nil)
         glyph.resetForRecycle(keeping: wire)

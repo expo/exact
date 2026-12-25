@@ -124,6 +124,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   }
 
   // Preserve the system tint over white while letting a coloured surface show through.
+  // A strong custom tint turns paler, because the surface must stay visible.
   private func selectionColor(dark: Bool) -> CGColor {
     let system = NSColor.selectedTextBackgroundColor
     guard !dark, let rgb = system.usingColorSpace(.sRGB) else {
