@@ -177,7 +177,7 @@ pub(in super::super) fn present<const SELECT: u32>(
             side(sides, row);
         }
     }
-    if let Some((shadow, wire)) = crate::carried::box_shadow_row(node, paint) {
+    if let Some((shadow, wire)) = crate::carried::box_shadow_row(node, row, paint) {
         insert(sides, shadow, wire);
     }
     if presentation.depth != 0 || !sides.gestures.contains_key(&u64::from(node)) {

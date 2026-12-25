@@ -185,6 +185,8 @@ impl Selected {
             }
             BuildAction::LinkOwn(own) => (Some(*own), false),
             BuildAction::LinkObserved(own) => (Some(*own), true),
+            #[cfg(test)]
+            BuildAction::ListSwift(own, _) => (Some(*own), false),
             _ => (None, false),
         };
         Self {
@@ -212,12 +214,14 @@ impl Selected {
         manifest: &serde_json::Value,
         standalone: bool,
     ) -> std::result::Result<(), String> {
-        self.config.vector_clips = plan.nodes.iter().any(|n| {
-            matches!(
-                exact_schema::NodeType::from_wire(n.node_type),
-                Some(exact_schema::NodeType::SvgClipPath | exact_schema::NodeType::SvgMask)
-            )
-        });
+        use exact_schema::NodeType::{SvgClipPath, SvgLinearGradient, SvgMask, SvgRadialGradient};
+        for node in plan.nodes.iter() {
+            match exact_schema::NodeType::from_wire(node.node_type) {
+                Some(SvgClipPath | SvgMask) => self.config.vector_clips = true,
+                Some(SvgLinearGradient | SvgRadialGradient) => self.config.vector_gradients = true,
+                _ => {}
+            }
+        }
         self.config.timer_delays = plan.has_timer_delays();
         self.config.button_hints = selection::control_hints(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
@@ -265,7 +269,7 @@ impl Selected {
         let screen = self.config.wakelock || self.config.orientationlock;
         if !self.config.playback.audio
             && !self.config.playback.video_policy
-            && !self.config.playback.video_seek
+            && !self.config.playback.drives_video()
             && self.config.data_actor.is_none()
             && !local
             && !self.config.field_decorations
@@ -450,6 +454,12 @@ impl Selected {
         self.module_host || self.is_dynamic_core()
     }
 
+    /// Whether the host opens app plans that its link never saw. Its placeholder's plan
+    /// cannot select readers, so it links every one (LLP 1242 D4).
+    pub(super) fn links_every_reader(&self, resident: bool) -> bool {
+        resident || self.is_dynamic_core()
+    }
+
     fn fixed_text_root(&self, plan: &exact_plan::Plan) -> bool {
         !self.development
             && !self.packages.selected()
@@ -527,7 +537,8 @@ impl Selected {
             self.config.context_events = crate::selection::context_events(plan);
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
             self.config.localized = plan.locale.is_some();
-            self.config.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
+            self.config.wall_clock =
+                exact_origin_state::time::reads_wall_clock(plan) || plan.has_live_sources();
             self.config.root_settings = plan.root_settings_required();
             let mut gaps = exact_core_link::ProductGaps::default();
             self.config.development = self.development;
@@ -882,13 +893,14 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.slider_text, "exact_slider_text"),
             (plan.bound_path, "exact_bound_path"),
             (plan.vector_clips, "exact_vector_clips"),
+            (plan.vector_gradients, "exact_vector_gradients"),
             (plan.field_length, "exact_field_length"),
             (plan.field_decorations, "exact_field_decorations"),
             (plan.inline_atoms, "exact_inline_atoms"),
             (plan.orientationlock, "exact_orientationlock"),
             (plan.playback.audio, "exact_audio"),
             (
-                plan.playback.audio_reports || plan.playback.video_seek,
+                plan.playback.audio_reports || plan.playback.drives_video(),
                 "exact_audio_reports",
             ),
             (plan.playback.video_policy, "exact_video_policy"),
@@ -938,6 +950,10 @@ fn ios_dynamic_recipe(
         (true, "exact_localized"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
         (catalogue.starts_with("rust-vectors"), "exact_vector_clips"),
+        (
+            catalogue.starts_with("rust-vectors"),
+            "exact_vector_gradients",
+        ),
         (true, IOS_DEVELOPMENT),
         (true, "exact_modal_blur"),
         (true, "exact_share_html"),
@@ -1082,6 +1098,7 @@ pub struct CoreArchivePlan {
     pub slider_text: bool,
     pub bound_path: bool,
     pub vector_clips: bool,
+    pub vector_gradients: bool,
     pub sizing_titles: bool,
     pub date_picker: bool,
     pub control_label: bool,
@@ -1199,7 +1216,7 @@ pub fn core_archive_recipe(
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
     let screen = plan.wakelock || plan.orientationlock;
-    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.audio || plan.playback.video_policy || plan.playback.video_seek || plan.hatches || screen || plan.shortcut_rows || plan.field_decorations || plan.inline_atoms) =>
+    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.audio || plan.playback.video_policy || plan.playback.drives_video() || plan.hatches || screen || plan.shortcut_rows || plan.field_decorations || plan.inline_atoms) =>
         "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, wakelock or orientationlock.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
@@ -1272,6 +1289,14 @@ pub fn build_target_core_archive(
     run_archive(cargo, &args, library)
 }
 
+/// What to say before the first compile of a macOS host, which is silent for minutes.
+fn first_host(plan: &CoreArchivePlan, directory: &Path) -> Option<&'static str> {
+    (plan.appkit_host && !directory.exists()).then_some(match plan.tier2 {
+        true => "exact: compiling a macOS host that shapes this app's text. This takes a few minutes the first time",
+        false => "exact: compiling a macOS host. This takes a few minutes the first time",
+    })
+}
+
 fn archive_command(
     out: &Path,
     plan: &CoreArchivePlan,
@@ -1281,15 +1306,12 @@ fn archive_command(
         .map(|source| core_links(out, source))
         .transpose()?;
     let directory = match plan.mac_dynamic(links_source) {
-        true => {
-            let directory = out.join(DYNAMIC_DIRECTORY);
-            if !directory.exists() {
-                eprintln!("exact: compiling a macOS development host, which takes a few minutes");
-            }
-            directory
-        }
+        true => out.join(DYNAMIC_DIRECTORY),
         false => core_directory(out, plan.tier2),
     };
+    if let Some(first) = first_host(plan, &directory) {
+        eprintln!("{first}");
+    }
     let mut args = core_archive_recipe(archive_path(&directory)?, plan, generated.as_deref())?;
     let mut cargo = catalogue::device_cargo(&root(), &directory, &mut args)?;
     if let Some(store) = &plan.mac_store {
