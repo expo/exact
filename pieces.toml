@@ -624,6 +624,7 @@ grow = [
   [7, "Web and contract gain a few lines so that an app with an unwritten state in a component used twice builds for the web, without a script."],
   [104, "An editor in a keyed row or route visit can keep its own save result while the session finishes accepted writes and refreshes after the editor closes."],
   [128, "Virtualized web lists expose each option or grid row by name and position even when scrolling reuses rows."],
+  [7, "Reveal a web page's part only in apps that name one. A routed web app with a scroll box carries a script that goes to the part a link names after the session has placed its boxes."],
 ]
 
 [[piece]]
