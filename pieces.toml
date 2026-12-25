@@ -1991,6 +1991,7 @@ grow = [
   [18, "Run every app.ts source that dataActor names in one retained realm, so that a read sees what a write stored, and report a failed call under its own source name (LLP 1192 D1)."],
   [7, "On iOS, two fingers that tap two buttons with a gesture inside press both of them."],
   [7, "Keep Markdown source as the person typed it. - Strike over `~a~ b` gave `~~~a~ b~~`: three tildes at the start of a line open a code block, and the rest of the note went into it."],
+  [24, "A local module's Metal shaders are compiled into the app's default library."],
 ]
 
 [[piece]]
@@ -4325,6 +4326,7 @@ grow = [
   [175, "Apps on iOS, macOS, Android and the web can follow the network and tell a reconnect from no change, so an offline edit can be checked again when a path returns."],
   [9, "Draw translucent selection and module marks behind shaped text on macOS. The selection of a shaped label covered a coloured surface with an opaque colour."],
   [9, "Android apps can use libraries that declare services, a component factory, a permission of their own or parcelable AIDL files, and each part that the app approves is checked in the signed package."],
+  [7, "A local module's Metal shaders are compiled into the app's default library."],
 ]
 
 [[piece]]
