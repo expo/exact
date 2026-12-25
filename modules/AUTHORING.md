@@ -1864,6 +1864,13 @@ or [the GTK provider](../apps/shop/modules/item-entry/linux/lib.rs).
 Explicit width and height work across hosts. On Android, a widget can
 call `events.intrinsicSize(width, height)` with positive dimensions in dp
 when its preferred size changes. The host ignores stale mount updates.
+
+On Android, a widget is a view behind the page, seen through an opening cut
+in it. The opening also removes text, images and borders that come before the
+widget and lie inside its box, even where the widget is transparent. Only
+backgrounds and gradients of those earlier elements stay visible. Put the
+widget first, then the text to draw over it with `position="relative"`.
+
 Test navigation away and back, two widgets
 at once, focus, button overlays and denied permission on every target.
 

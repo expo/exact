@@ -133,6 +133,7 @@ struct MacScrollGeometry { func schedule(_ h: SessionView, node: UInt32) {} }
 final class MacRowImages { var active = false }
 
 typealias MacInterestControl = SceneBoxView
+typealias MacLinkControl = SceneControlView
 final class AppSceneControl: SceneControlView {}
 
 final class SceneTextView: SceneIdentifiedView, MacAccessibilityLeaf {
