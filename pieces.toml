@@ -645,6 +645,8 @@ grow = [
   [4, "Fetch an app's own modules once its page is idle, so their views work if it goes offline later (LLP 1272)."],
   [10, "The test publication gives the browser runner the sign-in addresses of the manifest, so it can answer them as a server to which nobody has signed in"],
   [28, "A page says in the console why a value was not saved, and why a share or a link did nothing (LLP 1272)."],
+  [50, "Bind a web confirmation dialog to its opening item. A component can put an item in optional state to open its dialog."],
+  [14, "Ask live reads again only after a write to a server, one ask at a time, and keep their waits after failures (LLP 1016.004 D3)."],
 ]
 
 [[piece]]
@@ -3180,7 +3182,7 @@ grow = [
   [40, "A button title stays on one line at the accessibility text sizes, where UIKit keeps more room beside it."],
   [29, "Record both actions of an edit, and edits that ran none. An edit of a range, select, checkbox, switch, radio, date or time input can run `input` and then `change`. `exact record` named only the first."],
   [31, "A Mac app can hide a column of its workspace table and bring it back at the width that a person gave it, and a Mac app with a collection shows the sort arrow and receives the events of its native views."],
-  [193, "A routed picker returns its selection to the editor visit that opened it: the receiver, its lifetime across both visits and the staged writes"],
+  [21, "Ask live reads again only after a write to a server, one ask at a time, and keep their waits after failures (LLP 1016.004 D3)."],
 ]
 
 [[piece]]
