@@ -362,7 +362,7 @@ selection_flags! {
         test_identifiers: true [standard_library] => "macosHasTestIdentifiers" from selection::test_identifiers(plan),
         router: true => "macosHasRouter" from plan.router.is_some(),
         route_sheets: true derived(base.router && selection::route_sheets(plan)),
-        route_inspectors: false [hint] from !plan.route_inspectors.is_empty(),
+        route_inspectors: false [hint] from selection::attached_inspectors(plan),
         menus: true [hint] derived(base.shortcuts || selection::native_property(plan,
             &[PropId::MenuPlacement, PropId::MenuRemove, PropId::MenuKeys])),
         dock: true,
