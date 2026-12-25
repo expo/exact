@@ -477,7 +477,7 @@ fn build_at(
         if hooks.navigation_acceptance {
             sources.group(
                 "tool/tests/navigation",
-                &["Checks", "LateScroll", "ModalRaceSupport"],
+                &["Checks", "HeaderChecks", "LateScroll", "ModalRaceSupport"],
             );
             sources.swift(development, "tool/tests/navigation/SheetPicker");
         }
@@ -635,9 +635,10 @@ fn build_at(
             return Err(message.into());
         }
         multiple_scenes = publication::supports_multiple_scenes(&plan);
+        // A header that the bar shows needs a view to hide it in the page.
         let appearance = hooks.select_appearance(
             &plan,
-            canvas || own.config.hatches || dynamic_core || main_thread_paint,
+            canvas || own.config.hatches || dynamic_core || main_thread_paint || flags.nav_chrome,
             &mut sources,
         );
         let plan_paints = selection::emits_paint(&plan);
