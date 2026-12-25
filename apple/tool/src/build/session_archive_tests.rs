@@ -103,9 +103,10 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
     for mask in 1..131072 {
         let selected = SessionArchive {
             functions: mask & 4096 != 0,
+            scalars: mask & 65536 != 0,
             field_defaults: mask & 2048 != 0,
             live_reads: mask & 8192 != 0,
-            system_spacing: mask & 65536 != 0,
+            system_spacing: mask & 128 != 0,
             rereads: mask & 32768 != 0,
             timeouts: mask & 16384 != 0,
             app_http: mask & 1024 != 0,
@@ -153,6 +154,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         assert_eq!(flags.contains("exact_app_http"), selected.app_http);
         assert!(flags.contains("exact_literal_timers"), "{flags}");
         assert_eq!(flags.contains("exact_no_functions"), !selected.functions);
+        assert_eq!(flags.contains("exact_no_count_scalars"), !selected.scalars);
         assert_eq!(
             flags.contains("exact_no_field_defaults"),
             !selected.field_defaults
