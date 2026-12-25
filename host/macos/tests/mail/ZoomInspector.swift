@@ -65,8 +65,10 @@ extension ExactMacAppDelegate {
           let pixel = 1 / (window.backingScaleFactor * factor)
           let frame = pane.convert(pane.bounds, to: host)
           let split = container.frame
-          // The divider can leave a fractional gap at the trailing edge.
-          let gap = container.bounds.maxX - pane.convert(pane.bounds, to: container).maxX
+          // AppKit rounds the divider and both panes to display pixels. The last pane can end
+          // one pixel before the trailing edge or after it.
+          let gap = max(
+            0, container.bounds.maxX - pane.convert(pane.bounds, to: container).maxX)
           let right = extra.right + max(0, inherited.right - gap)
           observed =
             "zoom \(host.pageZoom.factor) bar \(top) row \(row) offset \(clipView.scrollPosition.y)/\(offset) clip \(clip) local \(local) expected \(expected) raw \(raw) native \(native) panel \(panel.frame) pane \(frame) split \(split) host \(host.bounds)"
@@ -78,7 +80,7 @@ extension ExactMacAppDelegate {
             && abs(row - (expected - offset) * factor) < 1 && abs(CGFloat(local) - expected) < 1
             && port.automaticallyAdjustsContentInsets && abs(clip.top - expected) < 0.01
             && abs(safe.top - rawTop) < 0.01
-            && raw == native && abs(frame.maxX - host.bounds.maxX) < 1
+            && raw == native && abs(frame.maxX - host.bounds.maxX) < max(1, pixel + 0.01)
             && clip.left == extra.left && abs(clip.right - right) < 0.01
             && clip.bottom == inherited.bottom + extra.bottom
         }, "\(observed) \(unitReading)")
