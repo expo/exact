@@ -172,17 +172,18 @@ struct Probe {
         node: 7, flags: 4, value: 0.75, min: 0.5, max: 2, step: 0.25)
       var neutral = plain
       neutral.flags |= 1 << 9 | 1_398_101 << 10
-      for (row, place) in [(neutral, 1 / 3), (plain, nil), (neutral, 1 / 3)] as [(_, Float?)] {
+      for (row, place) in [(neutral, 1 / 3), (plain, 0), (neutral, 1 / 3)] as [(_, Float)] {
         snap.form = row
         snap.valueText = ""
         host.syncSliderFace(7)
         let drawn = slider.trackConfiguration
-        guard drawn.map({ abs($0.neutralValue - (place ?? 2)) < 1e-6 }) ?? (place == nil),
-          drawn?.allowsTickValuesOnly != true, slider.sliderStyle == .default,
+        guard let track = drawn, abs(track.neutralValue - place) < 1e-6,
+          !track.allowsTickValuesOnly,
+          slider.sliderStyle == .default,
           slider.value == 0.75
         else {
           print(
-            "Track \(String(describing: drawn)) at \(slider.value), expected \(String(describing: place))"
+            "Track \(String(describing: drawn)) at \(slider.value), expected \(place)"
           )
           exit(43)
         }

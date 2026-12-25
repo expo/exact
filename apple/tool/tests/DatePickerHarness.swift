@@ -73,6 +73,12 @@ for (value, shown) in [
   precondition(time.upper?.timeIntervalSince1970 == 93600)
   precondition(time.lower! <= time.chosen && time.chosen <= time.upper!)
 }
+// The last quarter before 00:05 is midnight.
+let midnight = ExactSceneFormControl(flags: 24, min: 1320, max: 5, step: 15)
+for (value, offered) in [("00:05", "00:00"), ("23:50", "23:45"), ("00:20", "22:00")] {
+  let time = PickerValue(.time, text: value, bounds: midnight)
+  precondition(PickerValue.display(time.chosen, .time) == offered)
+}
 
 // The bounds are 2027-01-08T23:30 and 2027-01-09T01:00, one interval on two days in every zone.
 func bounds(_ days: ClosedRange<Float>, _ minutes: (UInt32, UInt32)) -> ExactSceneFormControl {

@@ -34,9 +34,9 @@ struct PickerValue: Equatable {
   private static let cutover = Date(timeIntervalSince1970: -141_427 * 86_400)
 
   /// An overnight time range ends on the next day, and so do its times after midnight.
-  private static func placed(_ time: Date, until upper: Date?) -> Date {
+  private static func placed(_ time: Date, until upper: Date?, _ minutes: Int) -> Date {
     let next = time.addingTimeInterval(86_400)
-    return upper.map { next <= $0 } == true ? next : time
+    return upper.map { stepped(next, minutes) <= $0 } == true ? next : time
   }
 
   private static func stepped(
@@ -99,7 +99,7 @@ struct PickerValue: Equatable {
     upper = emptyRange ? lower : (reversed ? next : end)
     let parsed = text.utf8.count == Self.length(kind) ? format.date(from: text) : nil
     if let date = parsed, format.string(from: date) == text {
-      let value = kind == .time ? Self.placed(date, until: upper) : native(date)
+      let value = kind == .time ? Self.placed(date, until: upper, minuteStep) : native(date)
       initial = value
       valid = !emptyRange && Self.display(value, kind) == text
     } else {
@@ -122,7 +122,7 @@ struct PickerValue: Equatable {
         ? minute
         : Self.placed(
           Date(timeIntervalSince1970: minute.timeIntervalSince(Self.utc.startOfDay(for: minute))),
-          until: upper)
+          until: upper, minuteStep)
     }
     if let lower { value = max(lower, value) }
     return stepped(min(upper ?? value, value), .down)

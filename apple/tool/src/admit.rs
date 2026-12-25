@@ -242,7 +242,7 @@ pub struct UnkeptStep {
 
 /// The pickers offer every day, and count minutes from the hour.
 pub fn unkept_step(plan: &Plan, node: &NodesRow) -> Option<UnkeptStep> {
-    let mut ids = node.bindings.iter();
+    let mut ids = node.bindings.iter().rev();
     let binding = ids.find(|&id| plan.binding(id).is_prop(PropId::Step))?;
     let step = single_constant_word(plan, &plan.binding(binding)).and_then(|s| s.parse().ok());
     match exact_scene::kind_of_schema(NodeType::Control, selection::control_kind(plan, node))? {
@@ -835,10 +835,13 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
             }
             let has_value_or_start = last_prop(plan, &node, PropId::Value).is_some()
                 || last_prop(plan, &node, PropId::Start).is_some();
-            let is_switch = role_binding
-                .as_ref()
-                .is_some_and(|b| all_closed_words(plan, b, |r| r == "switch"));
-            let role_hint = is_switch.then_some("switch");
+            // These roles choose the control. A role chosen at run time does not.
+            let role_hint = ["switch", "spinbutton"].into_iter().find(|hint| {
+                role_binding
+                    .as_ref()
+                    .is_some_and(|b| all_closed_words(plan, b, |r| r == *hint))
+            });
+            let is_switch = role_hint == Some("switch");
             let (mut has_time, mut has_date_time) = (false, false);
             let mut bad_type: Option<String> = None;
             let ty = last_prop(plan, &node, PropId::Type);

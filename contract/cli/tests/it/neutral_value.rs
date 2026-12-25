@@ -62,6 +62,12 @@ fn a_neutral_value_is_a_number_on_a_range() {
             "\"Speed\" -exact-neutral-value=1",
             "on an `input type=\"range\"`",
         ),
+        // Plus and minus buttons have no fill.
+        (
+            "type=\"range\"",
+            "type=\"range\" appearance=\"-exact-stepper\"",
+            "on an `input type=\"range\"`",
+        ),
     ] {
         let error = contract::compile(&PLAYER.replace(from, to))
             .unwrap_err()

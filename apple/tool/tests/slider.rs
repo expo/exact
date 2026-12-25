@@ -127,17 +127,9 @@ fn seed(source: &str, from: &str, to: &str, status: i32) -> (String, i32) {
 #[ignore = "runs the production UISlider on an iOS Simulator"]
 fn slider_delivers_snapped_input_then_one_change() {
     let source = host_source("Slider.swift");
-    let fill = "    if linksSliderNeutral(), #available(iOS 26, *) { slider.fill(form) }\n";
-    let value = "    slider.value = form.value\n";
     let versions = [
         (source.clone(), 0),
         seed(&source, "send(.controlchange)", "send(.controlinput)", 42),
-        seed(
-            &source,
-            &format!("{fill}{value}"),
-            &format!("{value}{fill}"),
-            43,
-        ),
         seed(&source, "slider.fill(form)", "", 43),
     ];
     run_probe("Slider.swift", "Probe.swift", &versions);

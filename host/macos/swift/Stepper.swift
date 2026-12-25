@@ -41,7 +41,13 @@ final class SceneStepperView: MacFormView, MacRangeControl {
     stepper.doubleValue = Double(row?.value ?? 50)
   }
 
-  fileprivate func released() { updateBounds(host?.snapshot?.row(nodeId, .formcontrol)) }
+  /// Takes what the scene showed while the button was down.
+  fileprivate func released() {
+    guard let host, host.views[nodeId] === self,
+      let row: ExactSceneFormControl = host.snapshot?.row(nodeId, .formcontrol), row.flags & 4 != 0
+    else { return }
+    updateBounds(row)
+  }
 
   @objc private func stepped() { send(String(Float(stepper.doubleValue))) }
 }

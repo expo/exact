@@ -58,16 +58,14 @@ final class SceneSlider: UISlider {
     moved()
   }
 
-  /// Resets the value when the configuration goes away, so call this before setting it.
   @available(iOS 26, *)
   fileprivate func fill(_ form: ExactSceneFormControl) {
     // UIKit takes the neutral value as a fraction of the track.
-    let neutral =
-      form.flags & 1 << 9 == 0 ? nil : Float(form.flags >> 10) / Float(UInt32.max >> 10)
-    guard trackConfiguration?.neutralValue != neutral else { return }
-    trackConfiguration = neutral.map {
-      TrackConfiguration(allowsTickValuesOnly: false, neutralValue: $0, ticks: [])
-    }
+    let part = form.flags & 1 << 9 == 0 ? 0 : Float(form.flags >> 10) / Float(UInt32.max >> 10)
+    // A slider whose configuration goes away takes no value from then on.
+    guard part != trackConfiguration?.neutralValue ?? 0 else { return }
+    trackConfiguration = TrackConfiguration(
+      allowsTickValuesOnly: false, neutralValue: part, ticks: [])
     // A slider on screen keeps its old fill until its style or its size changes.
     sliderStyle = .thumbless
     sliderStyle = .default

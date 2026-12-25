@@ -44,12 +44,12 @@ final class SceneStepper: UIStepper {
     self.host = host
     if identity != id { unanswered = 0 }
     identity = id
-    guard unanswered == 0 else { return }
     let low = Double(form.min)
     let step = form.step > 0 ? Double(form.step) : 1
     // The last whole step, with room for a step that Float rounds up.
     let steps = ((Double(form.max) - low) / step + 1e-4).rounded(.down)
     isEnabled = enabled && steps > 0
+    guard unanswered == 0 else { return }
     stepValue = step
     // UIKit throws unless the minimum stays below the maximum.
     maximumValue = .greatestFiniteMagnitude
@@ -60,13 +60,12 @@ final class SceneStepper: UIStepper {
 
   /// A step is the range's `input` and then its `change`, as a browser's arrow key is.
   @objc private func stepped() {
-    guard let host, host.views[identity.node] === self else { return }
+    guard isEnabled, let host, host.views[identity.node] === self else { return }
     let sent = identity
     let target = host.snapshot.flatMap { $0.inert(sent.node) ? nil : $0.nativeTarget(sent.node) }
-    let runs = [SceneNativeEvent.controlinput, .controlchange].filter {
-      target.map { [value] target in
-        host.postNativeInput(target, $0, value: String(Float(value)))
-      } ?? false
+    let text = String(Float(value))
+    let runs = [SceneNativeEvent.controlinput, .controlchange].filter { kind in
+      target.map { host.postNativeInput($0, kind, value: text) } ?? false
     }.count
     guard runs > 0 else { return host.syncStepperFace(sent.node) }
     unanswered += runs
