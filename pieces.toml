@@ -602,6 +602,7 @@ grow = [
   [2, "The small script of a page draws again when the fragment of the address changes, if the page shows it."],
   [112, "Allow a fixed web viewport fit for a shared root. A root can change its viewport fit at runtime on native hosts."],
   [80, "The system controls show the picture of the last player on iOS, Android and the web, and a web player that may go on in a hidden page does."],
+  [53, "App diagnostics count character columns, locate invalid region children, identify SVG filter primitives and preserve the player requirement when a literal media target has its own error."],
 ]
 
 [[piece]]
@@ -801,6 +802,7 @@ grow = [
   [17, "Hostless tests can start an app with declared credentials, check signed requests without exposing values and verify that sign-out clears the account secret."],
   [46, "The command keeps hard-linked sources whole, names an unreadable file or unset toolchain origin as the caller's to repair, closes one device of a session, and republishes an Apple catalogue that has a wrong stamp."],
   [11, "Refuse an app icon that cannot be decoded before a native build compiles anything"],
+  [79, "App diagnostics count character columns, locate invalid region children, identify SVG filter primitives and preserve the player requirement when a literal media target has its own error."],
 ]
 
 [[piece]]
