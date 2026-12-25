@@ -2057,6 +2057,7 @@ grow = [
   [51, "An app can ask for a date with a time in one control on iOS and macOS, and Core holds the choice to one interval across midnight."],
   [14, "A Mac app's own module answers from the Rust provider that iOS and Android already share."],
   [4, "A paragraph drawn by glyphs is told apart from other views where a clip is chosen, so that it can use its layer's bounds instead of a mask that draws offscreen on every frame."],
+  [7, "A routed picker returns its selection to the editor visit that opened it: the receiver, its lifetime across both visits and the staged writes"],
 ]
 
 [[piece]]
@@ -3171,6 +3172,7 @@ grow = [
   [11, "A drag can hide or move the software keyboard on Android, which needs the platform's animation control and a rule for the rows under the finger. Only an app that asks for it carries that code."],
   [55, "An app can ask for a date with a time in one control on iOS and macOS, and Core holds the choice to one interval across midnight."],
   [40, "A button title stays on one line at the accessibility text sizes, where UIKit keeps more room beside it."],
+  [214, "A routed picker returns its selection to the editor visit that opened it: the receiver, its lifetime across both visits and the staged writes"],
 ]
 
 [[piece]]
