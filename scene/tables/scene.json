@@ -1328,6 +1328,11 @@
         "painted": "View",
         "android": "Nothing"
       },
+      "presented": [
+        "uikit"
+      ],
+      "uikit_catalogue": "native"
+    },
     {
       "name": "Stepper",
       "from": [
