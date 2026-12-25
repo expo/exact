@@ -13,7 +13,7 @@ function seek([id,item,block,inline,behavior,,offset],key){
       if(offset)node.scrollBy({top:offset,behavior:'instant'});
       return;
     }
-    /*glides{*/let/*}else{*/const/*}glides*/ i=state.next.findIndex(row=>match(row.key));
+    const i=state.next.findIndex(row=>match(row.key));
     if(i<0)return/*development{*/ console.warn(`scrollIntoView: the list ${id} has no row ${expected}.`)/*}else{*//*}development*/;
     windowBand(node,state);
     const {port,rail,offsetAt}=state;
@@ -25,9 +25,9 @@ function seek([id,item,block,inline,behavior,,offset],key){
     state.glide=null;
     if(state.resize&&(behavior&&behavior!=='auto'?behavior:getComputedStyle(port).scrollBehavior)==='smooth'){
       const {key}=state.next[i];
-      let to,last,still=0;
+      let at=i,to,last,still=0;
       const here=()=>port===node?port.scrollTop:-rail.getBoundingClientRect().top;
-      const edges=()=>[offsetAt(i),offsetAt(i+1)-port.clientHeight];
+      const edges=()=>[offsetAt(at),offsetAt(at+1)-port.clientHeight];
       const aim=()=>{
         const [start,end]=edges();
         const top=(block==='end'?end:block==='center'?(start+end)/2:start)+(offset??0);
@@ -40,14 +40,14 @@ function seek([id,item,block,inline,behavior,,offset],key){
       }
       if(block!=='nearest'){
         state.glide=()=>{
-          i=state.keys.get(key)??-1;
+          at=state.keys.get(key)??-1;
           const y=port.scrollTop,left=Math.abs(y-to);
           still=y===last?still+1:0;
           last=y;
           // A scroll that rests elsewhere was interrupted. Rows mounted on arrival need a frame to
           // be measured.
-          if(i<0||still>(left<1?2:9)){state.glide=null;return;}
-          const seen=i>=state.first&&i<state.end&&state.measured(key);
+          if(at<0||still>(left<1?2:9)){state.glide=null;return;}
+          const seen=at>=state.first&&at<state.end&&state.measured(key);
           if((seen||left<port.clientHeight)&&Math.abs(aim()-to)>=1)go();
           state.queue();
         };
