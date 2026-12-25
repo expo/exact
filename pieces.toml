@@ -2023,6 +2023,7 @@ grow = [
   [756, "An app can play, schedule and change its own short sounds on iOS and macOS."],
   [16, "A macOS app with a collection keeps the persisted values of its root component in the preference store that other apps use."],
   [94, "Let the actions of an open alert follow the state on iOS. An open iOS alert kept its first actions."],
+  [93, "Leave the panic symbolizer out of shipping iOS and Mac apps. The prebuilt standard library links code that names stack frames after a panic."],
 ]
 
 [[piece]]
@@ -3440,6 +3441,7 @@ grow = [
   [50, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
   [4, "If the TypeScript tools cannot be installed or started, a web check or build says so and exits with the code for the environment, whether app data, a module or an account page needed them."],
   [3, "Repair daily checks that fail on a sound tree. Five daily rows failed for reasons of their own:"],
+  [48, "Leave the panic symbolizer out of shipping iOS and Mac apps. The prebuilt standard library links code that names stack frames after a panic."],
 ]
 
 [[piece]]
