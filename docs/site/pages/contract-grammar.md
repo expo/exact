@@ -374,7 +374,7 @@ color-profile = "color-profile" "--" NAME row ;
   The web drops hits blocked by the browser or beyond the limits of 32 playing and 256 waiting. Android, iOS and macOS refuse these commands.
 - `timeline Beat` names an animation clock. The compiler reads `animation-timeline=Beat` as `-exact-clock(Beat)`. All five hosts refuse that clock. The web accepts [CSS scroll and view timelines](../../@main/web/ELEMENTS-AND-STYLES.md) such as `animation-timeline="--feed"`, `animation-timeline="scroll()"` and `animation-timeline="view()"`. On iOS, give the scroller a name with `scroll-timeline="--feed y"` and set `animation-timeline="--feed"` on the animated view.
 - `decoration` [colours a range](#decorations) in a plain `textarea` on iOS.
-- `atom` draws a token in a `textarea` as an inline label. It takes `prefix="@"`, or `link="user:"` or `link="relative"` in a field with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. Only the web draws atoms. It takes their colours from [`atomFaces`](../../@main/web/DATA.md#edit-plain-text-with-mentions) and refuses style rows on the declaration.
+- `atom` shows part of a text as an inline label. On iOS a [Markdown `text`](#atoms) draws it, and on the web a [`textarea`](../../@main/web/DATA.md#edit-plain-text-with-mentions) does. It takes `prefix="@"`, or `link="user:"` or `link="relative"` with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. The web takes an atom's colours from `atomFaces` and refuses style rows on the declaration.
 - `color-profile` registers an ICC profile with `src="assets/…"` and optional `rendering-intent` (`"relative-colorimetric"`, `"absolute-colorimetric"`, `"perceptual"` or `"saturation"`).
 
 ### decorations
@@ -404,6 +404,38 @@ Use `text-decoration-line="underline"`, `"line-through"` or `"underline line-thr
 The paint leaves the text and typing style unchanged. While the keyboard marks text for composition, the field hides its decorations. They return when composition ends.
 
 Other targets require you to omit `decorations`. A single-line `input` and a Markdown editor also require plain values without `decorations`.
+
+### atoms
+
+In a standalone iOS app, a `text` with `markup="markdown"` can show a link as a pill with an icon and a label of its own. Name the declared kinds in `atoms`, and pass `atomFaces` one record for each token that needs more than the link's text.
+
+```contract
+atom rank link="rank:" padding-inline="0" background-color="transparent" -exact-icon-size="0.9em" gap="0"
+
+component App:
+  state rank = "1"
+  derive faces = [AtomFace(source="[1](rank:key)", label=rank, icon="symbol:checkmark", title="", color="", backgroundColor="", direction="", ariaLabel=`Rank ${rank}`)]
+  view:
+    text "Food [1](rank:key)" markup="markdown" atoms="rank" atomFaces=faces
+```
+
+| `AtomFace` field | On iOS |
+| --- | --- |
+| `source` | The whole token as the Markdown writes it. Equal tokens share a face. |
+| `label` | The text in the pill. `""` keeps the link's own text. |
+| `icon` | An image source, or `""` for none. A symbol takes the label's colour. A picture keeps its own colours, and the pill holds its place while it loads. |
+| `color`, `backgroundColor` | An sRGB colour, a `light-dark()` pair or a fixed theme colour. `""` keeps the declaration's colour. |
+| `direction` | `"ltr"`, `"rtl"` or `""` for the direction of the line. |
+| `ariaLabel` | What VoiceOver reads in place of `label`. |
+| `title` | Not used. |
+
+A link with a declared scheme is a pill even without a face, so `atomFaces=[]` is enough for it. A `prefix` token and a `link="relative"` link need one.
+
+The declaration takes `color`, `background-color`, `border`, `border-radius` in px, `text-decoration-line`, `padding-inline`, `gap` and `-exact-icon-size`. iOS refuses `outline` and does not use `:hover` or `:checked`.
+
+A line can break before or after a pill but not inside it. A pill wider than its line shortens its label. Copying from a text with `user-select="text"` gives the Markdown source of each pill. A press on a pill does nothing.
+
+An iOS `textarea` refuses `atoms`, and so do the other native targets. A kind without `atomFaces` is refused on iOS. An app that uses `atomFaces` also links the image loader, because an icon can be a picture.
 
 ### routes
 
@@ -458,6 +490,7 @@ component Edit(id: number):
 - `when signedIn else redirect login`, indented under a route, is its guard. A route has at most one. Query, field and guard lines come before the indented routes (`syntax-route-clause-order`). The target route cannot require path parameters or query parameters without defaults (`route-guard-target-params`). If it has a query named `next`, that query receives the refused address and must be a `string` (`route-guard-next-type`). Guards cannot cycle (`route-guard-cycle`), and guarded routes cannot use `render=build` or `render=cached` (`route-guard-static-render`).
 - A guard sees the state at the end of an action. An action can sign the user in and open the guarded screen, in either order. A guard that reads `top(nav)` sees the screen that opens.
 - While a guard waits for an answer, the `pending` screen shows in place of the `outlet`. A view without an `outlet` shows it in place of everything inside its root element, but only while the guard of the open screen waits.
+- In an `outlet`, a screen that its guard refuses draws nothing and makes no request, also behind a modal login screen or in a tab that is not open. This needs a guard made of names, fields, literals, comparisons, `&&`, `||`, `!` and `?:`, the same in the derives it reads. Do not give a name that the guard reads to a loop or match variable of the root view or to an action parameter of another component, and declare no function named `top`. Any other guard, such as one that calls a function, computes a number, or reads the router in a derive or for more than `top(nav)`, still chooses the screen, but the refused screen can keep its view and its requests there.
 - A guard chooses the screen and protects no data. The published files of a web app contain the text of guarded screens, so your server must check who asks before it sends an answer. The browser hides a guarded screen until the guard is asked, but shows it when JavaScript is off.
 - A `redirect` can capture typed path parameters (`redirect "/old/:id: uint" -> item`) and can appear nested under a route. Its status is 301, 302, 307 or 308, and 302 unless you set it.
 
@@ -593,7 +626,7 @@ component Choice(label: string, chosen: action(string)):
 - Give a prop a default of its declared type to make it optional. A default can use file-level `data`, functions and enum cases. Pass values that depend on other props or state at the use site. The only default of an `action` prop is `noop`, an action that does nothing, as in `closed: action(string) = noop`. With this default, a bare `action` means `action()`, which takes no arguments. An `event` and an injected action take no default. A use that leaves out a required prop is refused (`syntax-missing-prop`).
 - `in label: string` and `event chosen(name: string)` (or `event chosen(string)`) declare one prop each, on their own lines. An `event` is a prop that takes an action.
 - `style: sizing?` lets a use set the component's size with `style=[Name]`. The component writes `style=[style]` once, on its one outer element. See [Size a component where it is used](styles.md#size-a-component-where-it-is-used).
-- `slot` accepts the unnamed nodes indented under a use, and `children` draws them. A component has at most one unnamed `slot`. A [`slot:` block](contract.md#let-a-group-own-the-selection) lists values and actions that components in that content can read with `inject:`.
+- `slot` accepts the unnamed nodes indented under a use, and `children` draws them. A component that has only named slots refuses unnamed nodes (`syntax-no-slot`). A component has at most one unnamed `slot`. A [`slot:` block](contract.md#let-a-group-own-the-selection) lists values and actions that components in that content can read with `inject:`.
 - `@footer: view` (or `@footer`) requires a fill at every use (`type-missing-slot`). Write `@footer?: view` or put `slot footer` on its own line to allow omission. A route cannot fill a named slot.
 - Draw each declared slot in the component’s view with a placeholder such as `@footer` (`type-undrawn-slot`).
 - Put `@footer:` directly under the use. For a conditional fill, write `@footer when shown:`. Indent content under either form, even for an optional slot. A bare `@footer` under the use goes to `children`. To forward a slot, put its placeholder inside the fill. The compiler refuses unknown names (`type-unknown-slot`) and misplaced fills (`type-misplaced-slot`).
@@ -1156,7 +1189,7 @@ The compiler has 105 tags, including the headings `h1` to `h6`. Other tags with 
 | `hr` | A thin line between groups. | All five |
 | `scroll` | A box that scrolls. | All five |
 | `ul`, `ol`, `li` | A list and its items. | All five |
-| `list` | A list of rows. `virtualized=true` creates only rows near the visible area. Use `listStyle="inset-grouped"` for groups of sections. To virtualize a grouped list, repeat a single `section` in a keyed `for`. The list builds whole sections near the visible area. | All five. For a vertical list with a `for` directly inside it on the web, use `listStyle="none"` or `virtualized=true`. |
+| `list` | A list of rows. `virtualized=true` creates only rows near the visible area. Use `listStyle="inset-grouped"` for groups of sections. To virtualize a grouped list, repeat a single `section` in a keyed `for`. The list builds whole sections near the visible area. | All five. A browser has no list cell, so the web draws the rows as written. |
 | `table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td` | A table. `colspan` and `rowspan` go on a cell, and `scope` on a `th`. A `rowspan` of 0 covers the rest of the row group. | All five. Linux refuses `colspan` and `rowspan`. |
 | `dl`, `dt`, `dd` | A list of terms and descriptions. | All five. Only the web accepts a `dd` directly inside a `for`. |
 | `dialog` | A modal dialog. | All five |
@@ -1426,7 +1459,7 @@ Android accepts these events and does not send them.
 | --- | --- | --- | --- | --- |
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS |
 | `hover` | Any element | `hovered: bool` | | All five |
-| `contextmenu` | Any element | | `PointerEvent` | All five. Only the web and macOS send the record. |
+| `contextmenu` | Any element | | `PointerEvent` | All five. Only the web, iOS and macOS send the record. |
 | `dblclick` | Any element | | `TapEvent` | All five. The web and iOS need a matching `gesture`. macOS refuses the record. |
 | `longpress` | Any element | | | All five. The web and iOS need a matching `gesture`. |
 | `swipeleft`, `swiperight` | Any element | | | All five. The web and iOS need a matching `gesture`. |
@@ -1435,7 +1468,7 @@ Android accepts these events and does not send them.
 | `pancancel` | An element with `pan` | | | Web, iOS, macOS, Android |
 | `panrelease` | Any element | `vx: number`, `vy: number` | | All five. iOS needs `pan` too. |
 
-On the web and macOS, `characterRange` says which character of a `text` the pointer is on:
+On the web, iOS and macOS, `characterRange` says which character of a `text` the pointer is on:
 
 ```contract
 component App:
@@ -1448,7 +1481,7 @@ component App:
       text `${start}`
 ```
 
-`start` and `end` are the offsets that `selectionchange` gives: UTF-16 units of the string, with `end` after the character. The first 生 is 2 to 3 and the second is 6 to 7. Both halves of a glyph give the same range, and 👨‍👩‍👧 is one character. The field is `none` when the pointer is not on a character, when the menu came from the keyboard, and when the element with the handler is not a `text`. macOS measures it for `contextmenu`, and the other pointer events have `none` there. The other hosts refuse it.
+`start` and `end` are the offsets that `selectionchange` gives: UTF-16 units of the string, with `end` after the character. The first 生 is 2 to 3 and the second is 6 to 7. Both halves of a glyph give the same range, and 👨‍👩‍👧 is one character. The field is `none` when the pointer is not on a character, when the menu came from the keyboard, and when the element with the handler is not a `text`. iOS and macOS measure it for `contextmenu`, and the other pointer events have `none` there. The other hosts refuse it.
 
 For the web and iOS, add `gesture="tap(taps=2)"`, `gesture="long-press(…)"`, `gesture="swipe(left)"` or `gesture="swipe(right)"`. To read where the tap ended, take a `TapEvent` in the `dblclick` action. Linux accepts the tap as part of a [photo transform gesture](motion.md#gestures).
 
@@ -1560,7 +1593,7 @@ The fields of each record, in order, with each field's Contract type.
 | Record | Fields |
 | --- | --- |
 | `MouseEvent` | `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `clientX: number`, `clientY: number`, `detail: number`, `offsetX: number`, `offsetY: number` |
-| `PointerEvent` | `offsetX: number`, `offsetY: number`, `button: number`, `buttons: number`, `pressure: number`, `pointerType: string`, `pointerId: number`, `clientX: number`, `clientY: number`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `characterRange: CharacterRange?` ([web and macOS](#pointer)) |
+| `PointerEvent` | `offsetX: number`, `offsetY: number`, `button: number`, `buttons: number`, `pressure: number`, `pointerType: string`, `pointerId: number`, `clientX: number`, `clientY: number`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `characterRange: CharacterRange?` ([web, iOS and macOS](#pointer)) |
 | `CharacterRange` | `start: number`, `end: number` |
 | `TapEvent` | `offsetX: number`, `offsetY: number` |
 | `WheelEvent` | `offsetX: number`, `offsetY: number`, `deltaX: number`, `deltaY: number`, `deltaMode: number` (0 pixels, 1 lines, 2 pages), `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `phase: string`, `momentum: bool` |

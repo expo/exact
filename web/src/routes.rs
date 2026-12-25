@@ -754,12 +754,11 @@ pub(crate) fn lowered_inputs(plan: &Plan, development: bool) -> BTreeSet<usize> 
     }
     let ordinary = crate::control::admission::outside(plan);
     let cold = plan.facts.cold_region.is_some();
-    plan.nodes
-        .iter()
-        .filter(|n| n.handlers.len == 1)
-        .filter(|n| ordinary || n.node_type != exact_kernel_style::NodeType::Control as u8)
-        .filter(|n| !cold || crate::regions::included(plan, n.parent, n.arm))
-        .map(|n| n.handlers.start as usize)
+    plan.view_nodes()
+        .filter(|(site, n)| n.handlers.len == 1 && !crate::modules::is_file_input(plan, *site, n))
+        .filter(|(_, n)| ordinary || n.node_type != exact_kernel_style::NodeType::Control as u8)
+        .filter(|(_, n)| !cold || crate::regions::included(plan, n.parent, n.arm))
+        .map(|(_, n)| n.handlers.start as usize)
         .filter(|&i| plan.handlers[i].event == exact_plan::EventKind::Input)
         .collect()
 }
@@ -1029,7 +1028,7 @@ pub(crate) fn loose_root(plan: &Plan) -> bool {
 }
 
 pub(crate) fn multiple_roots(plan: &Plan) -> bool {
-    roots(plan).nth(1).is_some()
+    roots(plan).nth(1).is_some() || tab_contexts(plan)
 }
 
 pub(crate) fn declared_ancestors(plan: &RawPlan, index: usize) -> impl Iterator<Item = usize> + '_ {
@@ -1050,26 +1049,33 @@ const PLAIN_HEADING: &[(&str, &str)] = &[
     ("routeHeading()||routeHeading(r,true)", "routeHeading(r)"),
 ];
 
-// A top-level destination opens above the first tab, implicit when none is declared.
-pub(crate) fn stack_parent(plan: &Plan) -> impl Fn(&RoutesRow) -> Option<u32> {
+// A top-level destination opens above the first tab, implicit when none is declared. A tab starts a
+// stack, also when it is declared under a page.
+pub(crate) fn stack_parent(plan: &Plan) -> impl Fn(&RoutesRow) -> Option<u32> + Copy {
     let root = first_root(plan).map(|i| (plan.routes[i].name, i as u32));
     move |r| {
-        // The first tab can be declared under a page, which stands on that tab all the same.
-        if root.is_some_and(|(name, _)| r.name == name) {
+        if r.tab || root.is_some_and(|(name, _)| r.name == name) {
             return None;
         }
-        let implicit = root.filter(|_| !r.tab && !r.notfound);
+        let implicit = root.filter(|_| !r.notfound);
         r.parent.map(|p| p.0).or(implicit.map(|(_, i)| i))
     }
+}
+
+/// The routes that start a stack, in the order of `nav.tabs`.
+pub(crate) fn stacks<'p>(
+    plan: &'p Plan,
+) -> impl Iterator<Item = (usize, &'p RoutesRow)> + Clone + 'p {
+    let parent = stack_parent(plan);
+    (plan.routes.iter().enumerate()).filter(move |(_, r)| !r.notfound && parent(r).is_none())
 }
 
 /// Whether a guard can refuse the first page of a tab beside other tabs, which resets the router.
 pub(crate) fn refusable_tabs(plan: &Plan) -> bool {
     let parent = stack_parent(plan);
-    let mut tabs = (plan.routes.iter()).filter(|r| !r.notfound && parent(r).is_none());
     let guarded =
         |g: &exact_plan::RouteGuardsRow| parent(&plan.routes[g.route.0 as usize]).is_none();
-    tabs.nth(1).is_some() && plan.route_guards.iter().any(|g| guarded(&g))
+    stacks(plan).nth(1).is_some() && plan.route_guards.iter().any(|g| guarded(&g))
 }
 
 /// Whether a request that runs at a sign-out can change what a guard's source answers.
@@ -1282,6 +1288,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         .iter()
         .any(|r| r.presentation != exact_plan::RoutePresentation::Push);
     let source = select_template(&source, "modal", has_modal);
+    let source = select_template(&source, "sheets", split::declared_sheets(plan));
     let source = select_template(&source, "tab-contexts", tab_contexts(plan));
     let source = select_template(&source, "reset", ops.reset || refusable_tabs(plan));
     let source = select_template(&source, "select", ops.select);
