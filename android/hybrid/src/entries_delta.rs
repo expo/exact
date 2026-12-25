@@ -8,8 +8,8 @@ use exact_route::{ColumnRect, PLACEHOLDER_VISIT_BIT};
 
 /// Little-endian magic tag `"ENTR"` identifying the optional navigation entries tail block.
 pub const ENTRIES_TAIL_MAGIC: u32 = 0x454E_5452;
-/// Little-endian magic tag `"ZSRC"` identifying the optional navigationSource node table.
-pub const ZOOM_SOURCES_TAIL_MAGIC: u32 = 0x5A53_5243;
+/// The tag `"ZSRC"` of the optional rows that name the node each page grows out of.
+pub const ROUTE_SOURCES_TAIL_MAGIC: u32 = 0x5A53_5243;
 
 /// One serialized navigation entry row in Android `delta_buf`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,7 +27,6 @@ pub struct EntryDeltaRow {
     pub back_guarded: bool,
     pub is_back_top: bool,
     pub is_back_incoming: bool,
-    pub source_node: u32,
 }
 
 impl EntryDeltaRow {
@@ -87,10 +86,6 @@ pub fn extract_entries_with(
             back_guarded: entry.back_guarded(),
             is_back_top: back_top_visit == Some(entry.visit),
             is_back_incoming: false,
-            #[cfg(exact_native)]
-            source_node: entry.source_node,
-            #[cfg(not(exact_native))]
-            source_node: 0,
         });
     }
     out
@@ -214,21 +209,27 @@ pub fn encode_entries_tail(buf: &mut Vec<u8>, entries: &[EntryDeltaRow]) {
         buf.push(flags);
         buf.push(0);
     }
-    let zoom_count = entries.iter().filter(|r| r.source_node != 0).count();
-    if zoom_count > 0 {
-        buf.extend_from_slice(&ZOOM_SOURCES_TAIL_MAGIC.to_le_bytes());
-        buf.extend_from_slice(&(zoom_count as u32).to_le_bytes());
-        for row in entries.iter().filter(|r| r.source_node != 0) {
-            buf.extend_from_slice(&row.visit.to_le_bytes());
-            buf.extend_from_slice(&row.source_node.to_le_bytes());
-        }
+}
+
+/// Append a page and its source for each page that names one it can grow out of.
+#[cfg(exact_native)]
+pub fn encode_route_sources(buf: &mut Vec<u8>, snapshot: &exact_scene::Snapshot) {
+    let sources = snapshot.rows::<exact_scene::RouteSource>();
+    if sources.is_empty() {
+        return;
+    }
+    buf.extend_from_slice(&ROUTE_SOURCES_TAIL_MAGIC.to_le_bytes());
+    buf.extend_from_slice(&(sources.len() as u32).to_le_bytes());
+    for (row, _) in sources.values() {
+        buf.extend_from_slice(&row.node.to_le_bytes());
+        buf.extend_from_slice(&row.source.to_le_bytes());
     }
 }
 
 /// Decode a previously encoded `entries` tail slice (mirroring `Scene.kt`'s decoder).
 pub fn decode_entries_tail(bytes: &[u8]) -> Option<Vec<EntryDeltaRow>> {
     let mut reader = crate::wire::tagged(bytes, ENTRIES_TAIL_MAGIC)?;
-    let mut rows = crate::wire::rows(&mut reader, 36, 256, |row| {
+    crate::wire::rows(&mut reader, 36, 256, |row| {
         let visit = row.u64().ok()?;
         let node_id = row.u32().ok()?;
         let outlet = row.u32().ok()?;
@@ -257,25 +258,8 @@ pub fn decode_entries_tail(bytes: &[u8]) -> Option<Vec<EntryDeltaRow>> {
             back_guarded: flags & 2 != 0,
             is_back_top: flags & 8 != 0,
             is_back_incoming: flags & 16 != 0,
-            source_node: 0,
         })
-    })?;
-    let after_entries = 8 + rows.len() * 36;
-    if bytes.len() >= after_entries + 4
-        && u32::from_le_bytes(bytes[after_entries..after_entries + 4].try_into().ok()?)
-            == ZOOM_SOURCES_TAIL_MAGIC
-    {
-        let mut zreader = crate::wire::tagged(&bytes[after_entries..], ZOOM_SOURCES_TAIL_MAGIC)?;
-        let sources = crate::wire::rows(&mut zreader, 12, 256, |row| {
-            Some((row.u64().ok()?, row.u32().ok()?))
-        })?;
-        for (visit, source_node) in sources {
-            if let Some(entry) = rows.iter_mut().find(|r| r.visit == visit) {
-                entry.source_node = source_node;
-            }
-        }
-    }
-    Some(rows)
+    })
 }
 
 /// Engine-authoritative API 33+ `OnBackInvokedCallback` enable predicate (`LLP 1212.003` D3, `P12`).
@@ -305,52 +289,5 @@ pub fn columns_disjoint_for_occlusion(
                 && ea.column != eb.column
         }
         _ => false,
-    }
-}
-
-#[cfg(test)]
-mod zoom_source_tests {
-    use super::*;
-
-    #[test]
-    fn entries_tail_round_trips_zoom_source_nodes() {
-        let rows = vec![
-            EntryDeltaRow {
-                visit: 1,
-                node_id: 10,
-                outlet: 1,
-                col_x: 0.0,
-                col_w: 400.0,
-                order: 0,
-                modal_group: 0,
-                column: 0,
-                presentation: 0,
-                selected: true,
-                back_guarded: false,
-                is_back_top: false,
-                is_back_incoming: false,
-                source_node: 0,
-            },
-            EntryDeltaRow {
-                visit: 2,
-                node_id: 20,
-                outlet: 1,
-                col_x: 0.0,
-                col_w: 400.0,
-                order: 1,
-                modal_group: 0,
-                column: 0,
-                presentation: 0,
-                selected: true,
-                back_guarded: false,
-                is_back_top: true,
-                is_back_incoming: false,
-                source_node: 42,
-            },
-        ];
-        let mut buf = Vec::new();
-        encode_entries_tail(&mut buf, &rows);
-        let decoded = decode_entries_tail(&buf).expect("decode entries + ZSRC tail");
-        assert_eq!(decoded, rows);
     }
 }

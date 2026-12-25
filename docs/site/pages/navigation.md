@@ -207,6 +207,34 @@ component Albums:
 
 `title` is the document's title, `bar` is `navigationBar`, and `tab-bar = false` hides the tabs while this screen shows. `scroll-edge = primary` names the screen's first vertical `scroll` or `list` as its `navigationScroll`.
 
+### Grow a screen out of what was pressed
+
+On iOS 18 and later and on Android, a new screen can grow out of the photo or card that opened it. Set `navigationSource` on the route's outer element to the `id` of that element:
+
+```contract
+routes nav:
+  home "/"
+  photo "/photo/:id"
+
+component App:
+  action close:
+    nav = back(nav)
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationSource=(e.name == "photo" ? `photo-${e.params.id}` : "") position="absolute" inset=0:
+          if e.name == "home":
+            for n in [1, 2, 3, 4] key=n:
+              link `Photo ${n}` id=`photo-${n}` href=`/photo/${n}` width=120 height=90
+          else:
+            button "Back" id="back" press=close
+            text `Photo ${e.params.id}` role="heading" aria-level=1
+```
+
+The element must be on the screen right below. On iOS, Back returns the screen to it, and a person can also pinch the screen or drag it down. On Android, Back moves as it does everywhere else.
+
+A screen opens as usual when the element is missing or scrolled out of sight, or when the person has asked for less motion. On Android this also goes for a screen with a text field, a video or a native view. On iOS, a `modal` zooms only the screens after its first. The web, macOS, Linux and Windows open every screen as usual.
+
 ### Going back
 
 Back removes the top screen and does nothing on the first one. iOS adds the edge swipe, macOS a toolbar button, Android its system gesture, and Linux the Back key, Alt+Left and Escape.

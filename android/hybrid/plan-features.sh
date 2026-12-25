@@ -50,6 +50,7 @@ plan_answers \
     --has-root-settings \
     --has-rounded-clips \
     --has-route-sheets \
+    --has-route-zoom \
     --has-routes \
     --has-scene-overflow \
     --has-scroll-snap \
@@ -121,6 +122,7 @@ read -r \
     has_root_settings \
     has_rounded_clips \
     has_route_sheets \
+    has_route_zoom \
     has_routes \
     has_scene_overflow \
     has_scroll_snap \

@@ -87,6 +87,9 @@ internal object ExactPredictiveBack {
         val borderAlpha: Float,
         val incomingTxPx: Float,
         val incomingScale: Float,
+        val outgoingWidthPx: Float = Float.MAX_VALUE,
+        val outgoingHeightPx: Float = Float.MAX_VALUE,
+        val outgoingAlpha: Float = 1f,
     )
 
     /** Clamp raw progress to `[0, 1]`, treating `NaN` or non-finite inputs as `0`. */
@@ -591,7 +594,7 @@ internal object ExactPredictiveBack {
 /**
  * Pure per-session state machine for Activity stack Predictive Back previews.
  */
-internal class PredictiveBackController {
+internal class PredictiveBackController : RouteZoom() {
     var phase: ExactPredictiveBack.Phase = ExactPredictiveBack.Phase.IDLE
         private set
     var target: ExactPredictiveBack.StackTarget? = null
@@ -722,6 +725,31 @@ internal class PredictiveBackController {
         return true
     }
 
+    /** Let a page that was just pushed grow out of its source. Returns true if it needs frames. */
+    fun onPushed(
+        scene: SceneState,
+        hasOpenDialog: Boolean,
+        density: Float,
+        widthPx: Float,
+        heightPx: Float,
+        nowMs: Long,
+    ): Boolean {
+        if (ROUTE_ZOOM) {
+            val still = inProgress || hasOpenDialog || ExactPredictiveBack.isReducedMotion()
+            val page = if (still) null else ExactPredictiveBack.resolveStackTarget(scene)
+            if (!growsFrom(scene, page, density, widthPx, heightPx) || page == null) return false
+            target = page
+            progress = 1f
+            cancelStartProgress = 1f
+            cancelStartMs = nowMs
+            phase = ExactPredictiveBack.Phase.SETTLING_CANCEL
+            bypassCacheIds = ExactPredictiveBack.collectPreviewBypassIds(scene, page.outgoingNodeId, page.incomingNodeIds)
+            invalidateCachedFrame()
+            return true
+        }
+        return false
+    }
+
     /** Drop visual preview on a mid-scrub/commit render conflict while preserving visit and commit fencing. */
     fun suppressVisualPreviewKeepSwipe() {
         val keepCommitting = phase == ExactPredictiveBack.Phase.COMMITTING
@@ -771,11 +799,12 @@ internal class PredictiveBackController {
     fun stepCancel(nowMs: Long): Boolean {
         if (phase != ExactPredictiveBack.Phase.SETTLING_CANCEL || target == null) return false
         val elapsed = (nowMs - cancelStartMs).coerceAtLeast(0L)
-        if (elapsed >= ExactPredictiveBack.CANCEL_SETTLE_MS) {
+        val duration = if (zooming) ROUTE_ZOOM_MS else ExactPredictiveBack.CANCEL_SETTLE_MS
+        if (elapsed >= duration) {
             resetPreviewOnly()
             return false
         }
-        val frac = elapsed.toFloat() / ExactPredictiveBack.CANCEL_SETTLE_MS.toFloat()
+        val frac = elapsed.toFloat() / duration.toFloat()
         val remain = 1f - ExactPredictiveBack.easeCancelSettle(frac)
         progress = (cancelStartProgress * remain).coerceAtLeast(0f)
         touchYPx = startTouchYPx + (cancelStartTouchY - startTouchYPx) * remain
@@ -1060,7 +1089,7 @@ internal class PredictiveBackController {
                 density = density,
             )
         } else {
-            ExactPredictiveBack.computeStackFrame(
+            zoomFrame(progress, containerWidthPx, containerHeightPx) ?: ExactPredictiveBack.computeStackFrame(
                 rawProgress = progress,
                 swipeEdge = swipeEdge,
                 touchYPx = touchYPx,
@@ -1155,6 +1184,7 @@ internal class PredictiveBackController {
         commitExpectedVisit = ExactPredictiveBack.UNSET_VISIT
         priorCommitVisit = ExactPredictiveBack.UNSET_VISIT
         bypassCacheIds = SceneNode.EMPTY_INTS
+        endZoom()
         invalidateCachedFrame()
     }
 }

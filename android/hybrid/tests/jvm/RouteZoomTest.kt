@@ -1,0 +1,62 @@
+package exact.android
+
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/** A pushed page grows out of its source, on changes that the engine sent. */
+object RouteZoomTest {
+    private const val DENSITY = 2f
+    private const val WIDTH = 390f * DENSITY
+    private const val HEIGHT = 844f * DENSITY
+
+    private fun same(expected: Any?, actual: Any?, label: String) {
+        if (expected != actual) throw AssertionError("$label: expected <$expected>, got <$actual>")
+    }
+
+    private fun near(expected: Float, actual: Float, label: String) {
+        if (kotlin.math.abs(expected - actual) > 0.01f) throw AssertionError("$label: expected <$expected>, got <$actual>")
+    }
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val buf = ByteBuffer.wrap(File(args.single()).readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+        fun field() = ByteArray(buf.int).also { buf.get(it) }
+        val scene = SceneState()
+        val back = PredictiveBackController()
+        var now = 1000L
+        var grown = 0
+        while (buf.hasRemaining()) {
+            val step = field().decodeToString()
+            val photo = field().singleOrNull()
+            scene.applyDelta(field())
+            now += 100
+            back.onSceneUpdated(scene, false, now)
+            // The step before may still be growing. A new page ends it.
+            same(false, back.isActive, "$step leaves the last page growing")
+            same(photo != null, back.onPushed(scene, false, DENSITY, WIDTH, HEIGHT, now), "$step grows")
+            if (photo == null) continue
+            grown++
+            fun frame() = back.currentFrame(WIDTH, HEIGHT, DENSITY)!!
+            // The photo is 100 by 80, and the page is wider than it is for its height.
+            val start = frame()
+            val scale = 100f * DENSITY / WIDTH
+            near(scale, start.outgoingScale, "$step scale")
+            near(0f, start.outgoingTxPx, "$step left")
+            near(photo * 80f * DENSITY, start.outgoingTyPx, "$step top")
+            near(100f * DENSITY, start.outgoingWidthPx * scale, "$step width")
+            near(80f * DENSITY, start.outgoingHeightPx * scale, "$step height")
+            near(10f * DENSITY, start.cornerRadiusPx * scale, "$step corners")
+            near(0f, start.outgoingAlpha, "$step fades in")
+            same(true, back.isIncomingNode(scene.entries.single { it.isBackIncoming }.nodeId), "$step page beneath")
+            same(true, back.stepAnimation(now + ROUTE_ZOOM_MS / 2), "$step half way")
+            val middle = frame()
+            same(true, middle.outgoingScale > scale && middle.outgoingScale < 1f, "$step scale half way")
+            if (grown == 1) continue
+            same(false, back.stepAnimation(now + ROUTE_ZOOM_MS), "$step at its end")
+            same(false, back.isActive, "$step is in place")
+        }
+        same(2, grown, "pages that grew")
+        println("RouteZoomTest passed")
+    }
+}
