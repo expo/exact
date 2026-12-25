@@ -389,3 +389,79 @@ fn plain_windows_keep_their_markup_and_widget_positions_respect_the_author() {
         }
     }
 }
+
+#[test]
+fn a_window_of_sections_keeps_its_section_positions_under_a_widget_role() {
+    for role in ["listbox", "grid"] {
+        let html = crate::expr_tests::build(&format!(
+            r#"component App:
+  state groups = [0, 1, 2, 3, 4, 5]
+  action swap:
+    groups = [5, 4]
+  view:
+    column:
+      button "Swap" press=swap
+      list listStyle="inset-grouped" role="{role}" virtualized=true height=400 estimated-item-height=160:
+        for s in groups key=s:
+          section:
+            for i in range(2) key=i:
+              row min-height=60:
+                text `Item ${{s}}.${{i}}`
+"#
+        ))
+        .unwrap();
+        assert!(html.contains(r#"<div data-section-pos="1""#), "{role}");
+        for absent in ["data-window-pos", "windowPlaced", "<section aria-"] {
+            assert!(!html.contains(absent), "{role}: {absent}");
+        }
+    }
+}
+
+#[test]
+fn a_constant_role_can_come_from_a_derive_or_a_component() {
+    let manifest = include_str!("../../../apps/web-fixture/expr/app.json");
+    let list = |role: &str, count: &str| {
+        format!(
+            r#"list role={role} virtualized=true height=48 estimated-item-height=24:
+        for i in range({count}) key=i:
+          text i.toString() role="option" height=24
+"#
+        )
+    };
+    let live = format!(
+        r#"component App:
+  state count = 20
+  derive kind = "listbox"
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add
+      {}"#,
+        list("kind", "count")
+    );
+    let shared = format!(
+        r#"component App:
+  view:
+    column:
+      Options(kind="listbox")
+component Options(kind: string):
+  view:
+    column:
+      {}"#,
+        list("kind", "20")
+    );
+    for (name, source) in [("derive", live), ("component", shared)] {
+        for development in [false, true] {
+            let (dir, result) = crate::tests::build_app(manifest, &source, development);
+            assert_eq!(
+                result.exit_code, 0,
+                "{name} {development}: {:?}",
+                result.findings
+            );
+            let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+            let slot = r#"<div role="none" data-window-pos="#;
+            assert_eq!(html.matches(slot).count(), 3, "{name} {development}");
+        }
+    }
+}

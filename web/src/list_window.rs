@@ -368,7 +368,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     } else {
         None
     };
-    let role = crate::projection::props::literal(plan, id.0 as usize, PropId::AccessibilityRole);
+    let role = fixed_role(plan, id).filter(|_| section_spacing.is_none());
     let widget = match role.as_deref().and_then(crate::press_keys::applied) {
         Some("grid" | "treegrid") => Some(Widget::Grid),
         Some("listbox" | "menu" | "tree" | "tablist" | "radiogroup" | "feed") => Some(Widget::Set),
@@ -378,7 +378,9 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         widget,
         pitch,
         section_spacing,
-        project_sections: lazy && section_spacing.is_some() && role.is_none(),
+        project_sections: lazy
+            && section_spacing.is_some()
+            && prop(node, PropId::AccessibilityRole).is_none(),
         port,
         document,
         measured: fixed.is_none(),
@@ -443,6 +445,11 @@ fn windows<'a>(plan: &'a Plan) -> &'a BTreeMap<usize, Window> {
             })
             .collect()
     })
+}
+
+/// Includes constant derives, which can remain runtime reads in the emitted role.
+pub(crate) fn fixed_role(plan: &Plan, id: NodesId) -> Option<String> {
+    crate::projection::props::constant(plan, id.0 as usize, PropId::AccessibilityRole, true)
 }
 
 pub(crate) fn pitch(plan: &Plan, id: NodesId) -> Option<Window> {

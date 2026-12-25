@@ -414,7 +414,7 @@ impl<'a> NodeContext<'a> {
                     if prop == PropId::AccessibilityRole
                         && crate::list_window::pitch(plan, node_id)
                             .is_some_and(|w| w.section_spacing.is_none())
-                        && props::literal(plan, node_site, prop).is_none()
+                        && crate::list_window::fixed_role(plan, node_id).is_none()
                     {
                         return Err("A virtualized list needs a fixed role. Give the list a literal role or put each list in its own branch".into());
                     }

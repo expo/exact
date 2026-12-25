@@ -39,6 +39,7 @@ const DATA_MARKERS: &[&str] = &[
     "submit",
     "tooltip-shortcut",
     "window-item",
+    "window-pos",
     "world-cursor",
     "world-options",
     "world-pressed",
