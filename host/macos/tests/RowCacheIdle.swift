@@ -31,6 +31,7 @@ enum MacParagraph {
   static func reader(_ view: SceneTextView) -> NSTextView? { nil }
   static func display(_ reader: NSTextView, _ text: NSAttributedString) {}
 }
+typealias MacLinkControl = SceneControlView
 class SceneControlView: SceneLayerNode {
   func resetForRecycle(newId: UInt32) {}
 }

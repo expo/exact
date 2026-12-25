@@ -660,14 +660,16 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
   NSApp.currentEvent?.type == .rightMouseDown
     || (box.enclosingSessionView()?.menuHostStorage as? MacMenuHost)?.locatingOwner == true
 }"#], "false";
+        "requestAppContextMenu(_ host: SessionView, _ id: UInt32, _ point: NSPoint, _ event: NSEvent?) -> Bool" =>
+            "(host.menuHostStorage as? MacMenuHost)?.requestMenu(for: id, at: point, event) ?? false", "false";
+    }
+    hooks! { swift, selected.native_hints && (selected.context_menus || selected.external_links);
         // An NSTextView, a selectable paragraph too, asks for its menu itself.
         "appControlClick(_ host: SessionView, _ event: NSEvent, _ window: NSWindow) -> Bool" => [r#"{
   event.type == .leftMouseDown && event.modifierFlags.contains(.control)
     && window === host.window && host.activePointerRoot(in: window) != nil
     && !(host.contentHit(at: event.locationInWindow) is NSTextView)
 }"#], "false";
-        "requestAppContextMenu(_ host: SessionView, _ id: UInt32, _ point: NSPoint, _ event: NSEvent?) -> Bool" =>
-            "(host.menuHostStorage as? MacMenuHost)?.requestMenu(for: id, at: point, event) ?? false", "false";
     }
     hooks! { swift, selected.text_menus && selected.native_hints;
         "appContextText(_ host: SessionView, _ view: NSView) -> UInt32?" => [r#"{
