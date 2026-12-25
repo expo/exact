@@ -3238,6 +3238,7 @@ grow = [
   [13, "Give a symbol without a size its natural size on Android, so that every role draws (LLP 1224.000 D2)."],
   [130, "An app with a reorder list or a snap pager publishes an edit beside them from the edited rows. The engine asks which rows a list and a pager read, and compares only those."],
   [168, "An app shows a file size or a length of time in the reader's language with the same characters on every host, and only an app that uses one of them has its code and units."],
+  [16, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
 ]
 
 [[piece]]
@@ -5079,7 +5080,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1292
+ceiling = 1296
 
 [[piece]]
 path = "host/windows/app"
@@ -5283,6 +5284,7 @@ grow = [
   [689, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
   [21, "People who are signed in while the Windows tests run keep their clipboard to themselves: the window that holds a field answers whether there is text to paste, and the flags of the reserved key chord can be checked without pressing it."],
   [210, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
+  [122, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
 ]
 
 [[piece]]
@@ -5621,6 +5623,7 @@ grow = [
   [26, "The loader of a Rust provider's library, which Linux and Windows share, opens a DLL."],
   [141, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
   [10, "A corner of a box can follow the round corner of the box around it, also where the platform chooses that radius."],
+  [23, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
 ]
 
 [[piece]]
@@ -5723,6 +5726,7 @@ grow = [
   [83, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
   [6, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
   [39, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
+  [1, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
 ]
 
 [[piece]]
@@ -6272,6 +6276,7 @@ grow = [
   [15, "A text can have room between its lines while every line keeps the height that its text style or font gives."],
   [56, "Tab leaves an app's own native view for the control beside it, in the main window and in dialogs and popovers."],
   [9, "Give the two host builders room for the next change. A source file holds at most 1,500 lines. core_product.rs has 1,452 and 64 changes in two days, links_desktop.rs 1,466 and 42, and the macOS build_tests.rs 1,495 and 25."],
+  [1, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
 ]
 
 [[piece]]
