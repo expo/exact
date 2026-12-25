@@ -1852,6 +1852,7 @@ grow = [
   [134, "Keep visible list rows under the reader’s finger as edits, height measurements and viewport changes arrive during a drag on iOS and Android."],
   [59, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
   [175, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
+  [81, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
 ]
 
 [[piece]]
@@ -2860,6 +2861,7 @@ grow = [
   [141, "A page that another page covers leaves the flow in the layout driver and keeps the box and the styles it had, so that Back shows it as it was."],
   [33, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
   [63, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
+  [269, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
 ]
 
 [[piece]]
@@ -3997,6 +3999,7 @@ grow = [
   [1, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
   [29, "A page that opens in an outlet stands where the page below it stood, and that page keeps its size and scroll positions for the way back."],
   [20, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
+  [49, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
 ]
 
 [[piece]]
@@ -4393,6 +4396,7 @@ grow = [
   [7, "Forward opt-in RowPairConfig through auth_door::Product into Collecting::set_row_pairs (LLP 1251.000)."],
   [91, "Write account kept files via unique O_CREAT|O_EXCL|O_NOFOLLOW 0600 temp files with file and parent-dir fsync."],
   [18, "Let the desktop inspect the current engine and drain its writer at window close (LLP 1231.000 D23)."],
+  [4, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
 ]
 
 [[piece]]
@@ -5672,6 +5676,7 @@ grow = [
   [28, "Shows the buttons, links and search field of a page's header in the title bar of a Mac app that has no navigate handler or bar property, draws svg icons in the menu bar, and links the code that restores window frames only for an app that can open a window by its name."],
   [16, "A page that moves into a new split pane shows the pane's measured width in its first frame."],
   [1, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
+  [1, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
 ]
 
 [[piece]]
