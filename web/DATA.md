@@ -176,7 +176,7 @@ For an editor buffer, `exact check --strict --stdin` checks preview admission ag
 
 For a feed that needs a subscription on open, [declare a WebSocket source](../contract/reference/docs/recipes/socket-ticket.md) and send a JSON message from the opening action.
 
-The [reply viewer](tests/fixtures/live-replies/app.contract) follows a same-origin GET. In [app.json](tests/fixtures/live-replies/app.json), `event_streams.event.on_event` names the root action that runs once per decoded event. Set `idle_ms` to the longest expected gap between bytes. Send a comment heartbeat to keep an otherwise quiet connection open. This standalone web beta needs an unkeyed resource without arguments, a pointer, an Accept override or `keep`. Optional `on_open` and `on_end` callbacks take no arguments. Callbacks cannot refresh resources. To fetch paginated history alongside a stream, declare a separate resource with `pages`.
+The [reply viewer](tests/fixtures/live-replies/app.contract) follows a same-origin GET. In [app.json](tests/fixtures/live-replies/app.json), `event_streams.event.on_event` names the root action that runs once per decoded event. Set `idle_ms` to the longest expected gap between bytes. Send a comment heartbeat to keep an otherwise quiet connection open. Read the stream in a root resource of a standalone page without routes. The source is a GET without a body, a `pointer` or its own `Accept` header. The resource takes no `keep`. Optional `on_open` and `on_end` callbacks take no arguments. Callbacks cannot refresh resources. To fetch paginated history alongside a stream, declare a separate resource with `pages`.
 
 For the example, send HTTP 200 with Content-Type `text/event-stream`. End each record with a blank line.
 
@@ -186,6 +186,33 @@ data: {"snapshot":true,"text":"Build started"}
 data: {"snapshot":false,"text":"**Tests passed**"}
 
 ```
+
+To follow what a person has open, pass it to the source. Here `event_streams.event.on_event` names `record`.
+
+```contract
+type Event = { text: string }
+source room(id: string, token: string) -> Event:
+  origin serving
+  url "/rooms/{id}/events"
+  header "X-Token" "{token}"
+component Chat:
+  state id = "general"
+  state token = "example"
+  state open = true
+  state log: string[] = []
+  resource event = room(id) with token when open as shape Event?
+  action record:
+    log = log.slice(max(0, log.length - 49)).concat([match event { case some(e) => e.text, case none => "" }])
+  action choose(next: string):
+    id = next
+    log = []
+  view:
+    column:
+      button "Random" press=choose("random")
+      text (pending(event) ? "Waiting" : log.join(", "))
+```
+
+When `id` changes, Exact closes the first connection and opens the next one. The first room delivers no more events and does not run `on_end`. `event` returns to `none`, and `pending(event)` is true until the first event of the new room. A resource that reads `Event` instead of `Event?` returns to its `else` value. A change to a value after `with`, such as a new token, also opens a new connection but keeps the last event on screen. State such as `log` belongs to your app, so clear it when the room changes.
 
 A malformed event stops this reader. Earlier commits remain visible. Refresh explicitly to reconnect. Use a new snapshot or a separate history request to recover a gap. The example preserves order within one connection. It offers no replay guarantee. Other targets refuse the stream declaration. Use the static web build to check this entry.
 

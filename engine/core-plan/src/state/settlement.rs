@@ -411,6 +411,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 match sample {
                     data::Sample::Value(value) => staging.reply(turn, resource, Ok(value))?,
                     #[cfg(not(exact_core_product))]
+                    data::Sample::Clear => {
+                        if let Some(book) = &state.data {
+                            staging.value(turn, resource, book.stand_in(resource).clone())?;
+                        }
+                    }
+                    #[cfg(not(exact_core_product))]
                     data::Sample::End { failure, current } => {
                         staging.end(turn, resource, failure, current)?
                     }

@@ -754,6 +754,7 @@ pub(crate) fn wire(
         let args = args.collect::<Checked<Vec<_>>>()?.join(",");
         asked += &format!("{id}:()=>[{args}],");
     }
+    runtime = crate::live_replies::reopen(plan, runtime)?;
     if !asked.is_empty() {
         let current = crate::live_replies::current(plan).replace("/*asked*/", &asked);
         runtime = runtime.replace("prepared=view()", "$settled();prepared=view()");
@@ -1104,6 +1105,15 @@ fn request_context(row: &exact_plan::ResourcesRow) -> String {
     crate::control_emission::optional(row.context != 0, || format!("context:{},", row.context))
 }
 
+/// What a reply holds. A stream can start as `none`, which its events never are.
+fn event_type(plan: &Plan, row: &exact_plan::ResourcesRow, source: usize) -> exact_plan::TypesId {
+    if plan.facts.replies.streams(row.name) {
+        plan.source(plan.fetches[source].source).ty
+    } else {
+        row.ty
+    }
+}
+
 pub(crate) fn scalar_row(
     plan: &Plan,
     row: &exact_plan::ResourcesRow,
@@ -1135,11 +1145,7 @@ pub(crate) fn scalar_row(
         crate::mutation::resource_gate(&gates, &initial),
         decode(
             plan,
-            if plan.facts.replies.socket(row.name) {
-                plan.source(plan.fetches[source].source).ty
-            } else {
-                row.ty
-            },
+            event_type(plan, row, source),
             &selected(plan, plan.fetches[source].pointer, "v"),
             Some(plan.str(row.name)),
         )?,
@@ -1160,6 +1166,7 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
         "[[\"\",undefined]]".into()
     };
     let initial = resource(plan, &member)?;
+    let mut ty = member.ty;
     let (args, carrier, input, origin) = if crate::modules::resource(plan, row) {
         (
             arguments(plan, row)?,
@@ -1186,6 +1193,9 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
         let args = arguments(plan, row)?;
         let request = choose(plan.resource_pages.is_empty(), "requestFor", "pageRequest");
         let context = request_context(row);
+        if row.each.is_empty() {
+            ty = event_type(plan, row, source);
+        }
         (
             args,
             format!("{context}request:args=>{request}({source},args)"),
@@ -1200,7 +1210,7 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
         choose(row.each.is_empty(), initial.as_str(), "[]"),
         decode(
             plan,
-            member.ty,
+            ty,
             &input,
             Some(plan.str(row.name))
         )?,

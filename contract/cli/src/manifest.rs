@@ -102,7 +102,7 @@ pub struct EventStream {
 pub struct ResolvedStream {
     /// Declared resource name.
     pub resource: exact_plan::StrId,
-    /// Fixed URL when this resource receives WebSocket messages.
+    /// URL template when this resource receives WebSocket messages.
     pub socket_url: Option<exact_plan::StrId>,
     /// Action that receives each decoded value.
     pub on_event: exact_plan::ActionsId,
@@ -137,17 +137,15 @@ impl EventStream {
             .ok_or_else(|| format!("{name} needs a declared source with a URL"))?;
         if !row.each.is_empty()
             || row.keep
-            || row.args.len != 0
             || plan.str(fetch.method) != "GET"
             || !plan.str(fetch.body).is_empty()
-            || fetch.params.len != 0
             || !plan.str(fetch.pointer).is_empty()
             || plan
                 .fetch_parts(fetch.headers)
                 .any(|(n, _)| n.eq_ignore_ascii_case("accept"))
         {
             return Err(format!(
-                "{name} needs a fixed GET without keep, pointer or an Accept override"
+                "{name} needs a GET without keep, pointer or an Accept override"
             ));
         }
         let callback = |name: &str| -> Result<ActionsId, String> {

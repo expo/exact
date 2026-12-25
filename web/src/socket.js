@@ -24,7 +24,8 @@ function readSocket(entry,spec,signal,current,publish,arm){
       publish(()=>{
         row.value=value;
         row.pending=false;/*current{*/
-        row.empty=false;/*}else{*//*}current*/
+        row.empty=false;/*}else{*//*}current*//*keyed{*/
+        streamFamily(row);/*}else{*//*}keyed*/
         spec.event();
       });
     });
@@ -37,7 +38,7 @@ function readSocket(entry,spec,signal,current,publish,arm){
 function bindSocket(head){
   const index=socketTargets[head.source];
   if(index===undefined)return;
-  const socket=resources[index].active?.connection;
+  const socket=/*keyed{*/resources[resources[index].members[0]]/*}else{*/resources[index]/*}keyed*/.active?.connection;
   head.socket=socket?.readyState===WebSocket.OPEN?socket:null;
 }
 function sendSocket(entry){

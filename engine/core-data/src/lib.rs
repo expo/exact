@@ -1221,8 +1221,7 @@ fn lower<
         } else {
             SampleKind::None
         };
-        if (!sampled && !same_type(plan, signature.ty, ty)) || signature.params.len != row.args.len
-        {
+        if (!sampled && !answers(plan, signature.ty, ty)) || signature.params.len != row.args.len {
             return Err(format!("declare {name} with its source's signature"));
         }
         if !stand_in_fits_cached(plan, ty, &mut fit_cache, &mut fit_stack) {
@@ -1418,6 +1417,18 @@ fn stand_in_fits_cached(
         .copied()
         .flatten()
         .is_some_and(|(depth, size)| depth <= TYPE_DEPTH && size <= STAND_IN_VALUES)
+}
+
+/// Whether a source of `source` answers a resource of `ty`. The compiler lets only a declared
+/// stream read `T` as `T?` (LLP 1016.000 D7), and only a test engine runs one.
+pub fn answers(plan: &Plan, source: TypesId, ty: TypesId) -> bool {
+    #[cfg(not(exact_core_product))]
+    if let (TypeKind::Option, Some(event)) = (plan.type_(ty).kind, plan.type_(ty).elem) {
+        if same_type(plan, source, event) {
+            return true;
+        }
+    }
+    same_type(plan, source, ty)
 }
 
 pub fn same_type(plan: &Plan, a: TypesId, b: TypesId) -> bool {

@@ -368,6 +368,35 @@ component App:
 }
 
 #[test]
+fn only_a_declared_stream_reads_its_answer_as_an_option() {
+    let app = std::env::temp_dir().join(format!("exact-option-stream-{}", std::process::id()));
+    std::fs::create_dir_all(&app).unwrap();
+    let entry = app.join("app.contract");
+    let source = r#"source room(id: string) -> string:
+  url "https://requests.example/{id}"
+component App:
+  state id = "a"
+  resource event = room(id) as shape string?
+  action record():
+    id = "b"
+  view:
+    text (match event { case some(e) => e, case none => "none" })
+"#;
+    std::fs::write(&entry, source).unwrap();
+    let compile = |streams: &str| {
+        let manifest = format!(
+            r#"{{"name":"Rooms","app":{{"id":"dev.exact.rooms","name":"Rooms"}}{streams}}}"#
+        );
+        std::fs::write(app.join("app.json"), manifest).unwrap();
+        contract::compile_path_mapped_with_omissions(&entry, false).map(|_| ())
+    };
+    let errors = format!("{:?}", compile("").unwrap_err());
+    assert!(errors.contains("type-source-declared"), "{errors}");
+    compile(r#","event_streams":{"event":{"on_event":"record"}}"#).unwrap();
+    std::fs::remove_dir_all(&app).unwrap();
+}
+
+#[test]
 fn refusal_must_name_one_http_member_at_its_declaration() {
     let source = "source read() -> string:\n  url \"https://posts.example\"";
     let api = "api demo:\n  url \"https://posts.example\"";
