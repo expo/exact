@@ -1979,6 +1979,7 @@ grow = [
   [34, "An iOS photo measures both fingers in its own coordinates and still delivers taps and holds to the buttons under them, also in sheets and pagers."],
   [21, "The title and buttons of a page's header show in the iOS bar of an app that uses no other bar feature."],
   [6, "A host library that opens its own plain sessions can report scrolling to them on macOS and iOS."],
+  [51, "An iPhone page can put its search field between its bottom toolbar actions, with the page's existing search controller."],
 ]
 
 [[piece]]
@@ -3044,6 +3045,7 @@ grow = [
   [11, "The Android check and build name the line of a radio button that the app could not show, and say what to use instead."],
   [192, "A list prepares the rows at the exact place where a reveal will put its target, counting scroll padding, margins, offsets outside the row and scrollers inside the row, because the host moves the clip before the next scroll report."],
   [13, "Give one quiet part of three engine and compiler files near the 1,500-line limit a file of its own; the next changes would not fit"],
+  [23, "An iPhone page can put its search field between its bottom toolbar actions, with the page's existing search controller."],
 ]
 
 [[piece]]
