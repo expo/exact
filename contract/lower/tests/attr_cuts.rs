@@ -498,6 +498,11 @@ fn grouped_reorder_has_one_keyed_card_and_one_matching_grip() {
             // A row between rows that move has no place that a drop could name.
             beside("", &format!("{still}{keyed}")),
             beside("", "          row:\n            box reorderFor=\"items\"\n"),
+            // A component inside a list is read in place, so its grip counts.
+            beside(
+                "",
+                "          row:\n            Grip()\n            text \"Still\"\n",
+            ) + "\ncomponent Grip:\n  view:\n    column reorderFor=\"items\" width=44 height=44\n",
             records("a.rank"),
             format!("{source}{section}"),
             source.replace("key=name", "key=i"),
