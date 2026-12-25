@@ -972,9 +972,12 @@ insets to the measured content height before applying the presenter’s
 limit. Count only positive clearance on each edge. A negative top inset
 cannot cancel space below the article. When filling a detent, intersect
 the safe rectangle with the pane bounds before using its height.
-Without a declared detent, use the opening height plus the same
-clearance, with a 120 point minimum. Resolving an opening percentage
-against the sheet again would compound the percentage on every resize.
+Without a declared detent, the sheet follows the dialog's measured height
+plus the same clearance while it is open, with a 120 point minimum. The
+document's viewport limits a dialog with no `height`. Report that
+viewport's height to the engine instead of the sheet's, so a percentage
+keeps its size when the sheet changes and follows the document's window.
+Insets that place the dialog in the document do not move it in the sheet.
 Point heights and shares already specify the outer height.
 
 A change at the bottom can leave every scene box unchanged. Recheck
