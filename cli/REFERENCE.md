@@ -1501,7 +1501,7 @@ Flags:
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
 Progress: none. Cancellation: per-file.
-Refusals: fmt.unformatted, and the parser's.
+Refusals: fmt.unformatted, fix.io-failed, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -2711,7 +2711,7 @@ Its result, when it passes:
 ```text
 exact close: End the session, or close one of its hosts.
 
-Usage: exact close [host]
+Usage: exact close [host] [device]
 
 A named host restarts on next use. Omit it to close all hosts and remove the
 session socket and directory. Origin collections wait up to 10 s for writes.
@@ -2719,11 +2719,11 @@ Each refused, unconfirmed or unanswered edit yields a finding. An unanswered
 edit may still have been saved.
 
 Hosts: web, ios; or none, for the session's engine.
-Target: none.
+Target: <device>, optional. One device, such as ios#2.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, device.
 Progress: none. Cancellation: instant.
-Refusals: session.no-app, session.not-running, session.refused, and the parser's.
+Refusals: session.conflicting-arguments, session.no-app, session.not-running, session.refused, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -5376,6 +5376,26 @@ Its result, when it passes:
         "null"
       ]
     },
+    "largest_page": {
+      "additionalProperties": false,
+      "properties": {
+        "compressed": {
+          "type": "integer"
+        },
+        "file": {
+          "type": "string"
+        },
+        "raw": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file",
+        "raw",
+        "compressed"
+      ],
+      "type": "object"
+    },
     "macos_host_pack": {
       "type": [
         "string",
@@ -5417,6 +5437,9 @@ Its result, when it passes:
     },
     "release": {
       "type": "boolean"
+    },
+    "route_loading": {
+      "type": "object"
     },
     "sdk": {
       "enum": [
