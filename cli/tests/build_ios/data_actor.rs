@@ -254,12 +254,13 @@ fn seeded_data_actor_admission() {
         json!({"sources":["count"]}),
         json!({"scope":"session-reset","sources":[]}),
         json!({"scope":"session-reset","sources":["count","other"]}),
-        json!({"scope":"session-reset","sources":["count","count"]}),
         json!({"scope":"session-reset","sources":["missing"]}),
     ] {
         manifest(bad);
         refused(dir, "ios", "dataActor");
     }
+    manifest(json!({"scope":"session-reset","sources":["count","count"]}));
+    refused(dir, "ios", "duplicate");
     manifest(actor.clone());
     for host in ["android", "web", "linux"] {
         refused(dir, host, "standalone");
@@ -329,14 +330,32 @@ fn seeded_data_actor_admission() {
     assert!(resident.outcome().findings[0]
         .message
         .contains("standalone"));
-    write("app.json", &json!({
-        "name":"Counter", "app":{"id":"com.example.counter","name":"Counter"},
-        "dataActor":actor, "background_tasks":[{"id":"counter","kind":"refresh","handler":"count"}]
-    }).to_string());
-    write("app.contract", &APP.replace("shape number", "shape string"));
-    write("app.ts", "export function count() { return 'ready' }");
-    for host in ["ios", "macos"] {
-        refused(dir, host, "separate background handler");
+    write(
+        "app.ts",
+        "export function count() { return 'ready' } export function other() { return 'ready' }",
+    );
+    let strings = APP.replace("shape number", "shape string");
+    let both = strings.replace(
+        "  view:",
+        "  resource b = other() as shape string else empty()\n  view:",
+    );
+    for (sources, app) in [
+        (json!(["count"]), &strings),
+        (json!(["other", "count"]), &both),
+    ] {
+        write(
+            "app.json",
+            &json!({
+                "name":"Counter", "app":{"id":"com.example.counter","name":"Counter"},
+                "dataActor":{"scope":"session-reset","sources":sources},
+                "background_tasks":[{"id":"counter","kind":"refresh","handler":"count"}]
+            })
+            .to_string(),
+        );
+        write("app.contract", app);
+        for host in ["ios", "macos"] {
+            refused(dir, host, "separate background handler");
+        }
     }
     write("app.ts", "export function count() { return 1 }");
     let account = include_str!("../../../contract/tests/fixtures/account/app.contract");
