@@ -630,7 +630,6 @@ fn check_headers(
         .iter()
         .flat_map(contract_lower::header_secrets)
         .filter(|(name, span)| !granted(name) && seen.insert(*span))
-        .take(crate::MAX_DIAGNOSTICS)
         .map(|(name, span)| refusal(name, span))
         .collect();
     errors.is_empty().then_some(()).ok_or(errors)
