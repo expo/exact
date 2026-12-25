@@ -391,3 +391,19 @@ fn refreshing_a_resource_outside_the_editor_names_the_remedy() {
     assert_eq!(err.id, "type-refreshes-not-resource");
     assert!(err.message.contains("pass the save action"), "{err}");
 }
+
+#[test]
+fn a_screen_can_own_its_save_or_inject_the_roots_action() {
+    let app = |root: &str, screen: &str| {
+        contract::compile(&format!(
+            "type Saved = {{ ok: bool }}\nroutes nav:\n  home \"/\" Home\ncomponent App:\n{root}  view:\n    main:\n      outlet\ncomponent Home:\n{screen}  view:\n    button \"Save\" press=save\n"
+        ))
+    };
+    let send = "  mutation saved as shape Saved\n  action save:\n    send saved = write()\n";
+    app("", send).unwrap();
+    app(
+        &format!("{send}  provide:\n    save\n"),
+        "  inject:\n    save: action\n",
+    )
+    .unwrap();
+}
