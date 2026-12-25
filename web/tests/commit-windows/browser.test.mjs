@@ -169,6 +169,26 @@ test('awaited fields reject a newly passing case or a different change', () => {
   }
 });
 
+// A release page holds its activation inline. A development page can load it from a file.
+async function activation(url) {
+  const html = await (await fetch(url)).text();
+  const scripts = await Promise.all([...html.matchAll(/<script(?: src="([^"]+)"[^>]*)?>([\s\S]*?)<\/script>/g)]
+    .map(async ([tag, src, inline]) => ({tag, src, body: src ? await (await fetch(new URL(src, url))).text() : inline})));
+  const found = scripts.filter(({body}) => body.includes('function commitView()'));
+  expect(found).toHaveLength(1);
+  return {html, ...found[0]};
+}
+
+async function seedPublication(page, url, {from, to}) {
+  const {html, src, body} = await activation(url);
+  if (!src) return interceptPublication(page, url, from, to);
+  expect(body.split(from), 'seed anchor').toHaveLength(2);
+  // The seeded file no longer has the digest that the page names.
+  await page.route(url, route => route.fulfill({contentType: 'text/html', body: html.replaceAll(/ integrity="[^"]*"/g, '')}));
+  await page.route(new URL(src, url).href, route =>
+    route.fulfill({contentType: 'text/javascript', body: body.replace(from, () => to)}));
+}
+
 function add(name, fixture, run, selectedModes = modes, seed) {
   for (const mode of selectedModes) {
     const id = name + '/' + mode;
@@ -178,7 +198,7 @@ function add(name, fixture, run, selectedModes = modes, seed) {
       try {
         await page.addInitScript(observe);
         const url = sites.get(fixture + '/' + mode).url.href;
-        if (seed) await interceptPublication(page, url, seed.from, seed.to);
+        if (seed) await seedPublication(page, url, seed);
         const {before, after, extra = {}, detail = {}} = await run(page, url, mode);
         const failures = Object.keys(before).filter(key =>
           JSON.stringify(before[key]) !== JSON.stringify(after[key]));
@@ -1177,13 +1197,7 @@ for (const [name, fixture, writes, model] of [
   ['a refused first routed turn discards its staged controls', 'admitted', 1, ''],
   ['a refused first routed turn outside admission delivers its early draft', 'route', 2, 'typed draft'],
 ]) add(name, fixture, async (page, url) => {
-  const html = await (await fetch(url)).text();
-  // A release page holds its activation inline, a development page in a file of its own.
-  const scripts = await Promise.all([...html.matchAll(/<script(?: src="([^"]+)"[^>]*)?>([\s\S]*?)<\/script>/g)]
-    .map(async ([tag, src, inline]) => ({tag, src, body: src ? await (await fetch(new URL(src, url))).text() : inline})));
-  const activation = scripts.filter(({body}) => body.includes('function commitView()'));
-  expect(activation).toHaveLength(1);
-  const [{tag, src, body}] = activation;
+  const {html, tag, src, body} = await activation(url);
   let resume;
   const held = new Promise(resolve => resume = resolve);
   if (!src) await page.route(url, route => route.fulfill({contentType: 'text/html', body:
@@ -1265,7 +1279,7 @@ function failureProbe(html, fixture, mode, seed) {
     ${seed === 'leak-window' ? 'window.rail.style.height=1+window.rail.offsetHeight+"px";' : ''}
     globalThis.startLate=false;
     (globalThis.failures??=[]).push({before,after:${rows},result,deliveryError,
-      pending:mutations.map(m=>m.pending),forced:[...forced]${late ? ',late:[initialized,read().at(-1)]' : ''}
+      pending:typeof mutations==='undefined'?[]:mutations.map(m=>m.pending),forced:[...forced]${late ? ',late:[initialized,read().at(-1)]' : ''}
       ${viewport ? ',sameRegions:regions.length===viewportRegions.size&&regions.every(([key,row])=>viewportRegions.get(key)===row)' : ''}
       ${viewport ? ',sameMeasurements:measurements===JSON.stringify(measured()),measured:JSON.parse(measurements).filter(row=>row[1]).length' : ''}
       ${countViewport ? ',counts:takeCounts()' : ''}});
