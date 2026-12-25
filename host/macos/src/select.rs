@@ -155,7 +155,7 @@ macro_rules! selection_flags {
                 let mut add = |name, enabled: bool| flags.extend(enabled.then_some(name));
                 $(add(stringify!($flag), self.$flag);)*
                 $(add(concat!("core.", stringify!($core)), *$core);)*
-                add("data_actor", data_actor.is_some());
+                add("data_actor", !data_actor.is_empty());
                 add("image_load", self.image_events.load);
                 add("image_error", self.image_events.error);
                 add("captured_clock", self.captured.is_some_and(|c| c.clock));
@@ -176,7 +176,8 @@ macro_rules! selection_flags {
 selection_flags! {
     core {
         development: true from !release,
-        images: true derived(base.vectors || selection::native(plan, "Image")),
+        images: true derived(base.vectors || selection::native(plan, "Image")
+            || exact_core_plan::atom_faces(plan)),
         worlds: false,
         tier2: false derived(base.tier2),
         gestures: false,
@@ -220,7 +221,7 @@ selection_flags! {
         wakelock: false from exact_core_plan::wakelock_required(plan),
         orientationlock: false,
         field_decorations: false,
-        inline_atoms: false,
+        inline_atoms: false from exact_core_plan::atom_faces(plan),
         clipboard_writer: false from exact_core_plan::clipboard_writer_required(plan),
         bar_menus: false,
         leading_titles: false,
@@ -238,13 +239,14 @@ selection_flags! {
         file_cancel: false,
         slider_text: false,
         vector_clips: false,
+        vector_gradients: false,
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
         sizing_titles: true from exact_core_plan::sizing_titles(plan),
         date_picker: true derived(base.day_picker || base.time_picker),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
-        live_options: false,
+        live_options: true from exact_core_plan::select_mounts(plan).next().is_some(),
         switch_control: false,
         system_spacing: true from exact_core_plan::needs_system_spacing(plan),
         grouped_rows: false,
@@ -320,6 +322,8 @@ selection_flags! {
         bare_field: true from selection::bare_field(plan),
         spaced_field: true from selection::spaced_field(plan),
         markdown_editor: true [hint, standard_library] from selection::markdown_editor(plan),
+        block_moves: true derived(base.markdown_editor && selection::block_moves(plan)),
+        field_atoms: false from exact_core_plan::field_atoms(plan),
         textarea: true from selection::textarea(plan),
         editor_padding: true [hint] derived(base.textarea && selection::inset_readers::inset_readers(plan).scroll_credit),
         growing_textarea: true [hint] from selection::growing_textarea(plan),
@@ -365,10 +369,12 @@ selection_flags! {
         shortcuts: true from selection::native_property(plan, &[PropId::AccessibilityKeyShortcuts]),
         menu_shortcuts: true,
         opening_keys: false,
+        keyboard_navigation: false => "macKeyboardNavigation" from config.keyboard_navigation,
         ordered_keys: false => "macOrderedKeys",
         prepare_editor: false,
         select_text: true,
         field_selection: true,
+        textarea_input: true,
         document_selection: true,
         label_selection: false,
         range_frame: true from exact_core_plan::uses_range_frame(plan),
@@ -399,6 +405,7 @@ selection_flags! {
             || exact_core_plan::native_tables::listeners(plan, Press)
                 .any(|(_, node)| [NodeType::View as u8, NodeType::Text as u8].contains(&node.node_type)),
         hrefs: true [shown] => "macosHasHrefs" from selection::hrefs(plan),
+        external_links: true from exact_core_plan::plan_uses_hrefs(plan),
         link_titles: true from selection::appkit::titled_links(plan),
         drag_links: true from selection::drag_links(plan),
         local_drops: true from selection::local_drops(plan),
@@ -412,6 +419,7 @@ selection_flags! {
         text_selection: true from exact_core_plan::uses_text_selection(plan),
         paragraph_links: true derived(base.archive_plan.markdown_runs && presentation::uses_paragraph_links(plan, AdmissionHost::AppKit)),
         inline_paragraphs: true derived(base.archive_plan.markdown_runs || selection::inline_paragraphs(plan)),
+        inline_pills: true => "macosHasInlinePills" from selection::appkit::inline_pills(plan),
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),
         scale_keyframes: true => "macScaleKeyframes" derived(base.fades && exact_core_link::appkit_scale_keyframes(plan)),
@@ -442,6 +450,7 @@ selection_flags! {
         worlds: false,
         origin: false => "macosUsesOrigin",
         workspace: true from config.workspace.is_some(),
+        document: false from config.document.is_some(),
         workspace_activation: false [shown],
         styled_measure: true,
         tier2: false from selection::needs_tier2_text(plan),
@@ -600,17 +609,18 @@ pub(crate) fn select_with_modules(
         exact_core_plan::native_tables::listeners(plan, Selectionchange)
             .any(|(_, node)| node.node_type == kind as u8)
     };
-    s.replace_text = s.field && command("setRangeText");
+    s.replace_text = s.field && (command("setRangeText") || command("format"));
+    s.textarea_input = s.textarea && selection::textarea_input(plan);
     s.field_selection = s.field
         && (s.range_frame
             || command("setSelectionRange")
             || listens(NodeType::TextInput)
-            || (s.replace_text && plan.takes_event_record(Input, 1)));
+            || (command("setRangeText") && plan.takes_event_record(Input, 1)));
     s.document_selection = s.text_selection
         && (s.range_frame || command("removeAllRanges") || listens(NodeType::Text));
     // A shaped label takes a selection without `user-select`.
     s.label_selection = s.tier2 && command("removeAllRanges");
-    let selection_input = s.field_selection || s.document_selection;
+    let selection_input = s.textarea_input || s.field_selection || s.document_selection;
     s.workspace_columns = config.workspace_columns(plan).unwrap_or_default();
     s.archive_plan.mac_table = !s.workspace_columns.is_empty();
     s.workspace_activation = s.archive_plan.mac_table && handles(plan, &[Dblclick]);
@@ -708,12 +718,13 @@ pub(crate) fn select_with_modules(
         && (keyboard || s.focus_events && s.menus)
         && (can_focus
             || s.focus_events
+            || s.keyboard_navigation
             || s.editor_keys
             || (s.shortcuts && (s.field || keys.any))
             || keys.multiple
             || (s.host_commands
                 && exact_core_plan::any_command(plan, |name, _| {
-                    matches!(name, "focus" | "blur" | "setRangeText")
+                    matches!(name, "focus" | "blur" | "setRangeText" | "format")
                 })));
     s.archive_plan.mac_split_resize = s.worker_engine && !s.route_dividers.is_empty();
     s.archive_plan.mac_replacements = s.worker_engine && s.replace_text;

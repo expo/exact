@@ -730,7 +730,6 @@ extension SessionView: UINavigationControllerDelegate, UITextFieldDelegate {
   func headingFont(_ id: UInt32) -> UIFont? { nil }
   func styledFont(_ id: UInt32, _ font: UIFont) -> UIFont { font }
   func controlFace(_ id: UInt32) {}
-  func refreshAppearance() {}
   func refreshImages() {}
   func layoutEntries(containersOnly: Bool = false) {}
   func rootAccessibility(_ content: () -> [Any]) -> [Any] { content() }
@@ -1258,6 +1257,32 @@ fn outgoing_video_pauses_without_losing_its_frame() {
             include_str!("../../video/VideoSeek.swift"),
         ],
         "video retirement passed",
+    );
+}
+
+#[test]
+fn video_reports_what_its_player_does() {
+    let (view, _) = include_str!("../../video/VideoView.swift")
+        .split_once("  func clipVideoCorners(")
+        .unwrap();
+    let reports = include_str!("../../video/VideoReports.swift")
+        .replace("UIApplication.shared.applicationState", "applicationState");
+    let policy = exact_apple_tool::admit::Playback {
+        video_reports: true,
+        video_ticks: true,
+        ..Default::default()
+    }
+    .swift();
+    let clip = include_bytes!("../../../host/macos/tests/mail/clip.mp4");
+    let probe = include_str!("VideoReports.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
+    check_simulator_sources(
+        &[
+            &format!("{policy}{view}}}"),
+            &reports,
+            include_str!("../../image-pipeline/ExactAppFiles.swift"),
+            &probe,
+        ],
+        "video reports passed",
     );
 }
 

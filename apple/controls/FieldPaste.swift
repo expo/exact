@@ -15,7 +15,7 @@ func fitting(_ text: String, _ room: Int) -> String {
 extension SessionView: UITextPasteDelegate {
   func syncFieldPaste(_ input: TextInputView, _ flags: UInt32) {
     guard let field = input as? any UITextPasteConfigurationSupporting else { return }
-    let own = !permitsEdit(flags) || fieldLimit(input) != nil
+    let own = !permitsEdit(flags) || lengthLimit(input) != nil
     if own != (field.pasteDelegate === self) { field.pasteDelegate = own ? self : nil }
   }
 
@@ -31,7 +31,7 @@ extension SessionView: UITextPasteDelegate {
     let start = input.offset(from: input.beginningOfDocument, to: range.start)
     let replaced = input.offset(from: range.start, to: range.end)
     let kept =
-      fieldLimit(input).map {
+      lengthLimit(input).map {
         fitting(text.string, $0 - input.textInputText.utf16.count + replaced)
       } ?? text.string
     guard !kept.isEmpty || replaced > 0 else { return range }

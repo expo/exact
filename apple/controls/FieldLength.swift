@@ -16,23 +16,22 @@ private enum FieldEdit {
   static let key = unsafeBitCast(FieldEdit.self, to: UnsafeRawPointer.self)
 }
 
-extension SessionView {
-  func fieldLimit(_ input: TextInputView) -> Int? {
-    let row: ExactSceneFieldHints? = snapshot?.row(UInt32(clamping: input.tag), .fieldhints)
-    guard let limit = row?.max_length_plus_one, limit > 0 else { return nil }
-    return Int(limit) - 1
-  }
+/// `maxlength` in UTF-16 code units. Only a plan that sets it has the member.
+@MainActor func fieldLimit(_ row: ExactSceneFieldHints?) -> Int? {
+  row.flatMap { $0.max_length_plus_one > 0 ? Int($0.max_length_plus_one) - 1 : nil }
+}
 
-  // A command that writes markup changes all of its text or nothing.
-  func fitsFieldLength(_ input: TextInputView, replacing removed: Int, with added: Int) -> Bool {
-    fieldLimit(input).map { input.textInputText.utf16.count - removed + added <= $0 } ?? true
+extension SessionView {
+  func lengthLimit(_ input: TextInputView) -> Int? {
+    let row: ExactSceneFieldHints? = snapshot?.row(UInt32(clamping: input.tag), .fieldhints)
+    return fieldLimit(row)
   }
 
   // With a proposal: whether UIKit may insert it. Without one: whether to report the change.
   func acceptFieldLength(_ input: TextInputView, _ proposal: (NSRange, String)?) -> Bool {
     let edit = objc_getAssociatedObject(input, FieldEdit.key) as? FieldEdit
     if case .correcting = edit { return proposal != nil }
-    guard let limit = fieldLimit(input) else {
+    guard let limit = lengthLimit(input) else {
       if edit != nil { forgetFieldLength(input) }
       return true
     }
@@ -79,7 +78,7 @@ extension SessionView {
       let back = undo.isUndoing
       DispatchQueue.main.async { [weak self, weak input] in
         guard let self, let input, self.views[UInt32(clamping: input.tag)] === input,
-          let limit = self.fieldLimit(input), input.textInputText.utf16.count > limit
+          let limit = self.lengthLimit(input), input.textInputText.utf16.count > limit
         else { return }
         self.forgetFieldLength(input)
         if back ? undo.canUndo : undo.canRedo {
@@ -152,7 +151,7 @@ extension TextInputView {
   // Shorten a composition while it is still marked: UIKit then commits, and undoes, what fits.
   func limitMark(_ mark: (String, NSRange) -> Void) {
     guard let range = markedTextRange, let text = text(in: range),
-      let limit = textInputHost?.fieldLimit(self)
+      let limit = textInputHost?.lengthLimit(self)
     else { return }
     let kept = fitting(text, limit - textInputText.utf16.count + text.utf16.count)
     guard kept.utf16.count < text.utf16.count else { return }

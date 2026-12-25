@@ -185,6 +185,8 @@ impl Selected {
             }
             BuildAction::LinkOwn(own) => (Some(*own), false),
             BuildAction::LinkObserved(own) => (Some(*own), true),
+            #[cfg(test)]
+            BuildAction::ListSwift(own, _) => (Some(*own), false),
             _ => (None, false),
         };
         Self {
@@ -212,12 +214,14 @@ impl Selected {
         manifest: &serde_json::Value,
         standalone: bool,
     ) -> std::result::Result<(), String> {
-        self.config.vector_clips = plan.nodes.iter().any(|n| {
-            matches!(
-                exact_schema::NodeType::from_wire(n.node_type),
-                Some(exact_schema::NodeType::SvgClipPath | exact_schema::NodeType::SvgMask)
-            )
-        });
+        use exact_schema::NodeType::{SvgClipPath, SvgLinearGradient, SvgMask, SvgRadialGradient};
+        for node in plan.nodes.iter() {
+            match exact_schema::NodeType::from_wire(node.node_type) {
+                Some(SvgClipPath | SvgMask) => self.config.vector_clips = true,
+                Some(SvgLinearGradient | SvgRadialGradient) => self.config.vector_gradients = true,
+                _ => {}
+            }
+        }
         self.config.timer_delays = plan.has_timer_delays();
         self.config.button_hints = selection::control_hints(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
@@ -265,8 +269,8 @@ impl Selected {
         let screen = self.config.wakelock || self.config.orientationlock;
         if !self.config.playback.audio
             && !self.config.playback.video_policy
-            && !self.config.playback.video_seek
-            && self.config.data_actor.is_none()
+            && !self.config.playback.drives_video()
+            && self.config.data_actor.is_empty()
             && !local
             && !self.config.field_decorations
             && !self.config.inline_atoms
@@ -448,6 +452,12 @@ impl Selected {
         self.module_host || self.is_dynamic_core()
     }
 
+    /// Whether the host opens app plans that its link never saw. Its placeholder's plan
+    /// cannot select readers, so it links every one (LLP 1242 D4).
+    pub(super) fn links_every_reader(&self, resident: bool) -> bool {
+        resident || self.is_dynamic_core()
+    }
+
     fn fixed_text_root(&self, plan: &exact_plan::Plan) -> bool {
         !self.development
             && !self.packages.selected()
@@ -525,7 +535,8 @@ impl Selected {
             self.config.context_events = crate::selection::context_events(plan);
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
             self.config.localized = plan.locale.is_some();
-            self.config.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
+            self.config.wall_clock =
+                exact_origin_state::time::reads_wall_clock(plan) || plan.has_live_sources();
             self.config.root_settings = plan.root_settings_required();
             let mut gaps = exact_core_link::ProductGaps::default();
             self.config.development = self.development;
@@ -775,7 +786,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     } else {
         "tier2-text"
     };
-    let actor = plan.data_actor.is_some();
+    let actor = !plan.data_actor.is_empty();
     let modules = plan.app_modules;
     let mut features = selected([
         (plan.tier2, text),
@@ -803,8 +814,8 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             format!("env.{name}.force=true"),
         ]);
     };
-    if let Some(name) = &plan.data_actor {
-        force(&mut args, "EXACT_DATA_ACTOR", name);
+    if actor {
+        force(&mut args, "EXACT_DATA_ACTOR", &plan.data_actor.join("\n"));
     }
     if plan.worker_haptics {
         features.push("worker-haptics".to_owned());
@@ -880,13 +891,14 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.slider_text, "exact_slider_text"),
             (plan.bound_path, "exact_bound_path"),
             (plan.vector_clips, "exact_vector_clips"),
+            (plan.vector_gradients, "exact_vector_gradients"),
             (plan.field_length, "exact_field_length"),
             (plan.field_decorations, "exact_field_decorations"),
             (plan.inline_atoms, "exact_inline_atoms"),
             (plan.orientationlock, "exact_orientationlock"),
             (plan.playback.audio, "exact_audio"),
             (
-                plan.playback.audio_reports || plan.playback.video_seek,
+                plan.playback.audio_reports || plan.playback.drives_video(),
                 "exact_audio_reports",
             ),
             (plan.playback.video_policy, "exact_video_policy"),
@@ -935,6 +947,10 @@ fn ios_dynamic_recipe(
         (true, "exact_localized"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
         (catalogue.starts_with("rust-vectors"), "exact_vector_clips"),
+        (
+            catalogue.starts_with("rust-vectors"),
+            "exact_vector_gradients",
+        ),
         (true, IOS_DEVELOPMENT),
         (true, "exact_modal_blur"),
         (true, "exact_share_html"),
@@ -1047,7 +1063,8 @@ pub struct CoreArchivePlan {
     /// Enable `ibex-carrier` when `app.ibc` ships beside `app.contract` (LLP 1208, P9).
     pub ibex_carrier: bool,
     pub app_http: bool,
-    pub data_actor: Option<String>,
+    /// The `app.ts` sources that share one retained realm (LLP 1192 D1).
+    pub data_actor: Vec<String>,
     pub app_modules: bool,
     pub app_module_views: bool,
     pub worker_haptics: bool,
@@ -1078,6 +1095,7 @@ pub struct CoreArchivePlan {
     pub slider_text: bool,
     pub bound_path: bool,
     pub vector_clips: bool,
+    pub vector_gradients: bool,
     pub sizing_titles: bool,
     pub date_picker: bool,
     pub control_label: bool,
@@ -1195,7 +1213,7 @@ pub fn core_archive_recipe(
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
     let screen = plan.wakelock || plan.orientationlock;
-    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.audio || plan.playback.video_policy || plan.playback.video_seek || plan.hatches || screen || plan.shortcut_rows || plan.field_decorations || plan.inline_atoms) =>
+    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.audio || plan.playback.video_policy || plan.playback.drives_video() || plan.hatches || screen || plan.shortcut_rows || plan.field_decorations || plan.inline_atoms) =>
         "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, wakelock or orientationlock.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
@@ -1249,7 +1267,10 @@ fn host_cfgs(
         (mac && plan.mac_type_select, "exact_mac_type_select"),
         (plan.list_selection, "exact_list_selection"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
-        (mac && calls && plan.data_actor.is_none(), "exact_mac_calls"),
+        (
+            mac && calls && plan.data_actor.is_empty(),
+            "exact_mac_calls",
+        ),
     ])
 }
 

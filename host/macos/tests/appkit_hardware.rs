@@ -457,7 +457,7 @@ fn build_window_fixture(
         compile.arg(path);
     }
     let mut links = work.join("Links.swift");
-    if name == "Pickup" {
+    if matches!(name, "Pickup" | "Types") {
         // Hold the pick's frame at the same boundary as a sheet resize.
         let source = fs::read_to_string(&links)
             .unwrap()
@@ -708,6 +708,7 @@ fn seeded_workspace_table_headers() {
 }
 
 mod cold_boot;
+mod document;
 mod floor;
 mod geometry;
 mod images;

@@ -943,7 +943,7 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
             "a paste must keep the part that fits",
         ),
         (
-            compile("undo", false, Some((" || fieldLimit(input) != nil", ""))),
+            compile("undo", false, Some((" || lengthLimit(input) != nil", ""))),
             "a limited field must insert its own paste",
         ),
         (

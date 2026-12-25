@@ -8,25 +8,26 @@ use std::collections::BTreeMap;
 
 pub const VIDEO_REFUSAL: &str = "The Linux host has no video player.";
 
-pub(super) fn unsupported(plan: &Plan, missing: BTreeMap<String, usize>) -> String {
-    if missing.contains_key("select.options") {
-        return "Linux does not support changing options in a select (select.options). Use fixed options or put a button for each choice in a column.".into();
-    }
-    if missing.contains_key("handlers.event.compositionend") {
-        return "Linux cannot report compositionend. Use submit instead.".into();
-    }
-    let mut advice = String::new();
-    lists::repair::<{ u32::MAX }>(&missing, &mut advice);
-    for hint in missing.keys().filter_map(|key| locale_repair(key)) {
+pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
+    let names = missing
+        .keys()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut advice = format!("Remove {names} from the Linux entry");
+    lists::repair::<{ u32::MAX }>(missing, &mut advice);
+    for hint in missing.keys().filter_map(|key| match key.as_str() {
+        "select.options" => Some("Use fixed options or put a button for each choice in a column."),
+        "handlers.event.compositionend" => Some("Use submit instead."),
+        _ => locale_repair(key),
+    }) {
         advice.push_str(". ");
-        advice.push_str(hint);
+        advice.push_str(hint.trim_end_matches('.'));
     }
     if exact_core_link::plan_uses_video(plan) {
-        let names = missing.into_keys().collect::<Vec<_>>().join(", ");
-        let message = format!("{VIDEO_REFUSAL} Linux also cannot handle {names}{advice}");
-        return format!("{}.", message.trim_end_matches('.'));
+        return format!("{VIDEO_REFUSAL} {advice}.");
     }
-    format!("Remove {missing:?} from the Linux entry{advice}")
+    format!("{advice}.")
 }
 
 #[derive(Default)]
@@ -186,6 +187,8 @@ impl Provider {
             Self::AccountScript => Self::Account,
             #[cfg(feature = "account")]
             Self::AccountCommands => Self::Account,
+            #[cfg(feature = "wall-clock")]
+            Self::TimedCommands => Self::TimedFacts,
             Self::Transfer => Self::Commands,
             Self::DataTransfer(window) => window.identity().0.presenter(false),
             Self::MotionWindow(window) => window.identity().0,
@@ -232,7 +235,7 @@ impl Provider {
 
     #[cfg(feature = "facts")]
     pub fn is_facts(self) -> bool {
-        match self {
+        match self.base() {
             Self::Facts => true,
             #[cfg(feature = "wall-clock")]
             Self::TimedFacts => true,
@@ -266,6 +269,8 @@ impl Provider {
             Self::DrawingActivities => "drawing-activities-v1",
             #[cfg(feature = "wall-clock")]
             Self::TimedFacts => "timed-facts-v1",
+            #[cfg(feature = "wall-clock")]
+            Self::TimedCommands => "timed-commands-v1",
             #[cfg(feature = "facts")]
             Self::Facts => "embedded-facts-v1",
             #[cfg(feature = "signed-live")]
@@ -323,6 +328,8 @@ impl Provider {
             Self::DrawingActivities => "exact-linux-drawing-activities",
             #[cfg(feature = "wall-clock")]
             Self::TimedFacts => "exact-linux-timed-facts",
+            #[cfg(feature = "wall-clock")]
+            Self::TimedCommands => "exact-linux-timed-commands",
             #[cfg(feature = "facts")]
             Self::Facts => "exact-linux-facts",
             #[cfg(feature = "signed-live")]
@@ -383,7 +390,15 @@ impl App {
             #[cfg(feature = "activity-queries")]
             Some(Payload::ActivityQueries(..)) => return Provider::ActivityQueries,
             #[cfg(feature = "wall-clock")]
-            Some(Payload::Facts(_)) if services::needs_clock(plan) => return Provider::TimedFacts,
+            Some(Payload::Facts(_)) if services::needs_clock(plan) => {
+                let needs = interactions(plan, false);
+                let window = needs.collection_commands || needs.other_commands;
+                return if window || self.workspace.is_some() {
+                    Provider::TimedCommands
+                } else {
+                    Provider::TimedFacts
+                };
+            }
             #[cfg(feature = "facts")]
             Some(Payload::Facts(_)) => return Provider::Facts,
             #[cfg(feature = "signed-live")]
@@ -455,7 +470,7 @@ impl App {
 
 #[test]
 fn changing_select_options_suggest_fixed_choices() {
-    let missing = [("select.options".to_owned(), 1)].into();
+    let missing = &[("select.options".to_owned(), 1)].into();
     let error = unsupported(&Plan::default(), missing);
     assert!(
         error.contains("select.options") && error.contains("Use fixed options"),
