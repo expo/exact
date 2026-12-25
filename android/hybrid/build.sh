@@ -361,6 +361,9 @@ if [ "$material_sp" != 0 ]; then
     printf '\nprivate val materialSp = intArrayOf(%s)\n' "$material_sp" >> "$stage/WindowFont.kt"
 fi
 rm -f "$stage/assets/app.plan.map.json" "$stage/assets/app.bundle.json" "$stage/assets/app.bundle.mjs" "$stage/assets"/.app.*.exact-publication.lock
+if [ -d "$nv_stage/src/assets" ]; then
+    cp -R "$nv_stage/src/assets/." "$stage/assets/"
+fi
 if [ "$has_ibc" = "1" ]; then
     if [ ! -s "$stage/assets/app.ibc" ]; then
         echo "error: app sources require nonempty assets/app.ibc" >&2

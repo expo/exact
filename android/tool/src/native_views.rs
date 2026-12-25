@@ -608,7 +608,10 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     if has_local && views.is_empty() && calls.is_empty() {
         return Err("no supported Android call or view for the selected local package".into());
     }
-    if folds {
+    let declares_extensions = contributions.iter().any(|item| {
+        matches!(item, BundleContribution::AndroidComponent(c) if c.name == "androidx.window.extensions")
+    });
+    if folds && !declares_extensions {
         contributions.push(BundleContribution::AndroidManifestFragment {
             path: "src/native_views/window-extensions.xml".into(),
             xml: include_str!("native_views/window-extensions.xml").into(),
@@ -691,7 +694,8 @@ pub(crate) const SERVICES: &str = "META-INF/services/";
 pub(crate) type Services = BTreeMap<String, Vec<String>>;
 
 /// `assets/ExactKeep.json`: the digest of the consumer rules, the classes that they keep by name,
-/// the rules that no build applies and the SHA-256 of each native library from an archive.
+/// the rules that no build applies and the SHA-256 of each file that the package takes from an
+/// archive: a native library by its name, and an asset by its path with `assets/`.
 #[derive(serde::Deserialize, serde::Serialize)]
 pub(crate) struct Receipt(
     pub String,
@@ -703,6 +707,16 @@ pub(crate) struct Receipt(
 pub(crate) fn receipt(bytes: &[u8]) -> Result<Receipt> {
     serde_json::from_slice(bytes)
         .map_err(|_| "Invalid ExactKeep.json. Rebuild with the approved Android libraries.".into())
+}
+
+/// The assets of archives that the receipt names, or the native libraries.
+pub(crate) fn packaged(bytes: Option<&[u8]>, assets: bool) -> Result<BTreeMap<String, String>> {
+    let mut files = match bytes {
+        Some(bytes) => receipt(bytes)?.3,
+        None => BTreeMap::new(),
+    };
+    files.retain(|name, _| name.starts_with("assets/") == assets);
+    Ok(files)
 }
 
 pub(crate) fn release_class(

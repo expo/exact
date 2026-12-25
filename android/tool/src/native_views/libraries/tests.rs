@@ -262,7 +262,7 @@ with zipfile.ZipFile(one/'map.aar', 'w') as z:
 -dontwarn **
 ''')
     for path in ['jni/arm64-v8a/librender.so', 'prefab/modules/render/include/map.hpp',
-                 'assets/map.json', 'res/../escape.xml', 'libs/empty.jar',
+                 'res/../escape.xml', 'libs/empty.jar',
                  'res/layout/card', 'res/layout/card.binarypb', 'res/raw/info.other.binarypb']:
         z.writestr(path, 'data')
 # A streaming ZIP writer puts the sizes and CRC after the entry.
@@ -285,7 +285,7 @@ with zipfile.ZipFile(two/'widgets.aar', 'w') as z:
         let report = stage_android_native_views(&plan, &root, &out).unwrap_err();
         assert!(!out.exists());
         let checked = crate::check_manifests(&plan, &root, 29).unwrap_err();
-        for issue in report.lines().filter(|line| ["!/AndroidManifest.xml", "!/proguard.txt", "!/jni/", "!/assets/"].iter().any(|member| line.contains(member))) {
+        for issue in report.lines().filter(|line| ["!/AndroidManifest.xml", "!/proguard.txt", "!/jni/"].iter().any(|member| line.contains(member))) {
             assert!(checked.lines().any(|line| line == issue), "{issue} missing from {checked}");
         }
         report
@@ -385,11 +385,6 @@ fn seeded_aar_resource_path() {
     ] {
         unsupported_entry(file, "supported resource paths");
     }
-}
-
-#[test]
-fn seeded_aar_assets() {
-    unsupported_entry("assets/map.json", "without embedded assets");
 }
 
 #[test]

@@ -98,11 +98,10 @@ impl Natives {
         if self.selected.is_empty() {
             return;
         }
-        runtime.natives = self
-            .selected
-            .iter()
-            .map(|(name, (digest, _))| (name.clone(), digest.clone()))
-            .collect();
+        let files = self.selected.iter();
+        runtime
+            .files
+            .extend(files.map(|(name, (digest, _))| (name.clone(), digest.clone())));
         // The caller of a native method can be in another archive than its library. Line 0 marks
         // rules that no library wrote.
         runtime.rules.push(Rules {
