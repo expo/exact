@@ -29,7 +29,12 @@ component App:
     result = `Sheet ${sheet} moves ${sheetMoves}, drawer ${drawer}, photo ${photoMoves}, pan ${panMoves}, swipes ${swipes}, presses ${presses}, agreed ${agreed ? 1 : 0}, grip ${grip}`
   view:
     main height="100%" padding-top=70 display="flex" flex-direction="column" gap=12:
-      button "Read totals" press=readTotals
+      row gap=20:
+        button "Read totals" press=readTotals height=40
+        button press=press aria-label="Card" width=80 height=40 padding=0:
+          box width=80 height=40 background-color="#dbeafe" gesture="pan" panrelease=pan
+        button press=press aria-label="Slip" width=80 height=40 padding=0:
+          box width=80 height=40 background-color="#ede9fe" gesture="swipe(left, knee=64)" swipeleft=swipe
       text result testId="totals"
       box width=300 height=drawer box-sizing="border-box" background-color="#dcfce7" gesture="height-drag(min=100, max=200, detents=100 200)" heightrelease=resize:
         button "Drawer" press=press width=300 height=60

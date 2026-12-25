@@ -562,11 +562,11 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
 
   /// UIKit can still send touchUpInside after a gesture takes the contact.
   fileprivate func cancelPress() {
-    guard let root = view, let origin = pressOrigin,
+    // The button can be inside the gesture's view or around it.
+    guard let origin = pressOrigin,
       let button = sequence(first: origin, next: \.superview).first(where: { $0 is UIControl })
         as? UIControl,
-      button.isTracking, button.isDescendant(of: root),
-      !(button is UISlider || button is UISwitch),
+      button.isTracking, !(button is UISlider || button is UISwitch),
       // A label and a date, time or file input are their own target.
       button.allTargets.contains(button)
         || button.actions(forTarget: hostSession.sessionView, forControlEvent: .touchUpInside)
