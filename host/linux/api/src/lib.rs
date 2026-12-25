@@ -643,6 +643,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 return Err("A collection menu item or shortcut needs a button with a press action or dialog command".into());
             }
         }
+        let context = prop_value(PropId::ContextPopover).is_some()
+            || n.handlers
+                .iter()
+                .any(|i| p.handler(i).event == exact_plan::EventKind::Contextmenu);
+        if context && (collection || presenter == Provider::Regions) {
+            return Err("Linux collection and sample windows have no context menus. Remove contextmenu and contextPopover and put the actions on buttons.".into());
+        }
         if root || target || action || popup || area.is_some() {
             if collection {
                 return Err("Use buttons without popover menus in a Linux collection.".into());
@@ -1028,6 +1035,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Popover
                         | Popovertarget
                         | Popovertargetaction
+                        | ContextPopover
                         | AccessibilityHasPopup
                         | AccessibilityHeadingLevel
                         | SemanticTag

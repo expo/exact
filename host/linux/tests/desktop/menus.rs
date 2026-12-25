@@ -357,3 +357,16 @@ fn an_open_menu_tracks_logical_alignment() {
         host.press(turn).unwrap();
     }
 }
+
+#[test]
+fn seeded_context_menus_are_admitted_where_a_window_draws_them() {
+    let (dir, _) = super::app("hello");
+    let source = SOURCE.replace(
+        "text chosen testId=\"selection\"",
+        "text chosen testId=\"selection\" contextmenu=tick contextPopover=\"layout\"",
+    );
+    assert_ne!(source, SOURCE);
+    let plan = contract::compile(&source).unwrap();
+    let app = describe(&dir, &plan, false).unwrap();
+    decode(&encode(&app, &plan).unwrap()).unwrap();
+}

@@ -528,7 +528,14 @@ impl WindowState {
             gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
         }
         let menu_focus = self.layers.update(frame.layers, &self.widgets);
-        if let Some(widget) = menu_focus.or(autofocus).or(focus) {
+        // Keep the caret where it was in a field.
+        let refocus = |widget: &Widget| match widget.downcast_ref::<gtk4::Text>() {
+            Some(field) => field.grab_focus_without_selecting(),
+            None => widget.grab_focus(),
+        };
+        if let Some(widget) = menu_focus {
+            refocus(&widget);
+        } else if let Some(widget) = autofocus.or(focus) {
             widget.grab_focus();
         } else if modal_changed && frame.dialog.is_none() {
             if let Some(widget) = self
@@ -537,11 +544,7 @@ impl WindowState {
                 .and_then(|weak| weak.upgrade())
                 .filter(|w| w.is_ancestor(&self.body) && w.is_visible() && w.is_sensitive())
             {
-                if let Some(field) = widget.downcast_ref::<gtk4::Text>() {
-                    field.grab_focus_without_selecting();
-                } else {
-                    widget.grab_focus();
-                }
+                refocus(&widget);
             }
         } else if frame.dialog.is_none()
             && focused.is_some_and(|old| !self.widgets.contains_key(&old))
