@@ -487,6 +487,22 @@ pub struct Site {
     /// The use site when this node comes from a shared component body.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance: Option<ComponentUseSource>,
+    /// The mounted header's projection or the declaration that prevented it.
+    #[cfg(not(exact_core_product))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<Result<(), (u32, String)>>,
+    /// UIKit objects observed in the presenting window.
+    #[cfg(not(exact_core_product))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presenter: Option<Presenter>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Presenter {
+    Labels { count: u32, accessibility: bool },
+    NavigationBar { accessibility: bool },
+    Content,
+    Unmounted,
 }
 
 /// The authored call site of a mounted shared body.
