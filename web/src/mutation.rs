@@ -996,6 +996,8 @@ pub(crate) fn script(
     row_hooks.client_shell = plan.facts.route_options.client_shell;
     row_hooks.menu_pointer = plan.view_handlers().any(|h| events::menu_record(plan, &h));
     row_hooks.character = plan.names_character();
+    row_hooks.drag_record = events::drag_record(plan);
+    row_hooks.paste_html = exact_core_plan::paste_html_required(plan);
     row_hooks.route_blur = route_blur;
     row_hooks.early_media = page.cold.sent();
     // A lone input handler normally uses the control writer, which skips files.
@@ -1232,6 +1234,11 @@ pub(crate) fn script(
     if guards {
         adoption = crate::routes::requests::unless_refused(&adoption, development);
     }
+    let traversal = if data_module && routed {
+        crate::routes::requests::EARLY_TRAVERSAL
+    } else {
+        ("", "")
+    };
     if startup {
         page.boot.startup = Some(crate::routes::requests::startup_activation(
             &mut js,
@@ -1246,6 +1253,7 @@ pub(crate) fn script(
             first.as_ref(),
             locals,
             &controls,
+            traversal,
         ));
     } else {
         if !boot_validation.is_empty() {
@@ -1281,7 +1289,14 @@ pub(crate) fn script(
             js.push(')');
         }
         if let Some(first) = &first {
-            crate::tx_opt::emit_cold_boot(&mut js, &controls, page.cold.actions(), first);
+            js.push_str(traversal.0);
+            crate::tx_opt::emit_cold_boot(
+                &mut js,
+                &controls,
+                page.cold.actions(),
+                first,
+                traversal.1,
+            );
         } else {
             if fast_adopt {
                 js.push_str("const coldMatch=!location.search&&!location.hash");
@@ -1313,7 +1328,15 @@ pub(crate) fn script(
                 "mountedReferences([]);",
             );
             js.push_if(plan.facts.worlds.enabled(), "worldStart();");
-            controls.boot_turn(&mut js, development, platform, page.cold.actions(), locals);
+            js.push_str(traversal.0);
+            controls.boot_turn(
+                &mut js,
+                development,
+                platform,
+                page.cold.actions(),
+                locals,
+                traversal.1,
+            );
             js.push_if(locals, "publishedLocals=null;");
             if cooperative {
                 // The route loader owns both pauses and keeps capturing presses

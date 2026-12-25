@@ -305,6 +305,9 @@ Here `toggle` closes the pad and opens it again. The
 also runs in `exact verify`. Neither command runs the recognizer. Test that on
 the device.
 
+A `disabled` or `inert` view also drops its events. A view on a page that another
+page covers still sends them, in the test and on a device.
+
 ### Test an account collection
 
 For an app with `partition account keep-sealed`, set the account before
@@ -734,14 +737,21 @@ After the file runs, Exact closes the browser and server and removes the private
 `exact verify` opens the app at every route its walk reaches, presses each control, scrolls each list and goes Back. In separate runs it fails each request, and delivers replies late, twice and out of order. It prints one claim for each fact:
 
 - `no-runtime-error`: no input made the engine fail.
-- `termination`: every loop the view renders has a bound. When it is `unknown`, the claim lists each cause once with its places, those that an edit can bound first. An app with an `outlet` keeps this claim `unknown`, because `outlet` keeps every visit.
+- `termination`: every loop the view renders has a bound. When it is `unknown`, the claim lists each cause once with its places, those that an edit can bound first. An `outlet` keeps every visit and takes no limit, so an app with an `outlet` never has this claim `held`. When nothing else is open, the claim is `not proven`.
 - `urls`: each state the walk reached matches a cold open at its URL.
 - `reachability`: the walk reached every declared route.
 - `controls`: every control has a role and a name.
 - `requests`: each request the walk reaches fails once in a separate run, with each kind of failure.
 - `single-results`: replies arrive late, twice and newer first.
 
-Each claim is `held`, `false` or `unknown`. The verdict is `verified (hostless)` only when no claim is false and none is unknown. An unknown claim names what would decide it, and a false one carries a counterexample: the inputs from launch and a failing test you can add to `app.test.contract`. Either one makes the command exit with status 1.
+Each claim has one of four outcomes:
+
+- `held`: the claim names its evidence.
+- `false`: the claim carries a counterexample, which is the inputs from launch and a failing test you can add to `app.test.contract`.
+- `unknown`: the claim names what would decide it, such as a limit on a list or a reply for a request.
+- `not proven`: the analysis cannot decide the claim, and no edit of the app changes that. The claim gives the reason. JSON spells it `not-proven`.
+
+A false or unknown claim makes the command exit with status 1. Otherwise the verdict is `verified (hostless)`. A claim that is not proven does not fail the command, but it is no proof: the verdict counts it, as in `verified (hostless): 6 held, 0 false, 0 unknown, 1 not proven`.
 
 `exact verify` also reports a claim for each test in `app.test.contract`. Each test starts in a fresh session with request counts at zero. It runs the same steps and fixtures as `exact test`, even when the walk has a lower depth limit. A test that needs a host is `unknown`.
 

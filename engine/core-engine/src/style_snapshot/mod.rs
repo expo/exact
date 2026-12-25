@@ -208,7 +208,7 @@ pub(super) struct EvalState {
     pub(super) current_resources: Vec<bool>,
     pub(super) failed_resources: Vec<Option<Value>>,
     failure_reads: Option<Box<FailureReads>>,
-    pub(super) pending_mutations: Vec<bool>,
+    pub(super) pending_mutations: Vec<Value>,
     pub(super) mutation_failures: Vec<Value>,
     pub(super) routes: Option<Rc<Routes>>,
     pub(super) now_ms: f64,
@@ -230,7 +230,7 @@ impl EvalState {
             tail: HashMap::new(),
             failed_resources: vec![None; n],
             failure_reads: None,
-            pending_mutations: vec![false; plan.mutations.len()],
+            pending_mutations: vec![Value::Bool(false); plan.mutations.len()],
             mutation_failures: vec![Value::NONE; plan.mutations.len()],
             routes,
             now_ms,
@@ -512,19 +512,14 @@ impl Scope for DevScope<'_> {
     }
 
     fn mutation(&mut self, index: usize, failed: bool, _pc: usize) -> Result<Value, Trap> {
-        let b = if failed {
-            self.state
-                .mutation_failures
-                .get(index)
-                .is_some_and(|v| !matches!(v, Value::Option(None)))
-        } else {
-            self.state
-                .pending_mutations
-                .get(index)
-                .copied()
-                .unwrap_or(false)
-        };
-        Ok(Value::Bool(b))
+        if !failed {
+            let pending = self.state.pending_mutations.get(index);
+            return Ok(pending.cloned().unwrap_or(Value::Bool(false)));
+        }
+        let failure = self.state.mutation_failures.get(index);
+        Ok(Value::Bool(
+            failure.is_some_and(|v| !matches!(v, Value::Option(None))),
+        ))
     }
 
     fn mutation_failure(&mut self, index: usize, _pc: usize) -> Result<Value, Trap> {
@@ -951,7 +946,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         eval.init_slots(|_, s| s.owner.is_some());
 
         if request {
-            if eval.pending_resources.contains(&true) || eval.pending_mutations.contains(&true) {
+            let sending = eval.pending_mutations.iter().any(|pending| match pending {
+                Value::List(keys) => !keys.is_empty(),
+                flag => *flag == Value::Bool(true),
+            });
+            if sending || eval.pending_resources.contains(&true) {
                 return Err("The request still has pending work".into());
             }
             if eval.failed_resources.iter().any(Option::is_some) {
@@ -968,7 +967,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             eval,
             session.journal(),
             Some(session.core().body_font().points()),
-            self.links
+            self.admitted
+                .links()
                 .style_column
                 .map_or(0., exact_core_plan::vocab::safe_area_padding),
             false,

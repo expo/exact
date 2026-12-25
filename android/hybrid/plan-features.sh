@@ -7,6 +7,7 @@ plan_answers \
     --has-audio \
     --has-backdrop-blur \
     "--has-background-playback=$app_dir/app.json" \
+    --has-border-patterns \
     --has-box-shadows \
     --has-bundle-version \
     --has-caret-color \
@@ -61,6 +62,7 @@ plan_answers \
     --has-share \
     --has-sizing-titles \
     --has-slider \
+    "--has-sounds=$app_dir/app.json" \
     --has-status-bar-style \
     --has-text-box \
     --has-text-decoration \
@@ -82,6 +84,7 @@ read -r \
     has_audio \
     has_backdrop_blur \
     has_background_playback \
+    has_border_patterns \
     has_shadows \
     has_bundle_version \
     has_caret_color \
@@ -136,6 +139,7 @@ read -r \
     has_share \
     has_sizing_titles \
     has_slider \
+    sound_session \
     has_status_bar \
     has_text_box \
     has_text_decoration \

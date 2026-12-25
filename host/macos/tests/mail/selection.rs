@@ -30,6 +30,25 @@ fn selection_commands_on_appkit() {
 }
 
 #[test]
+#[ignore = "opens the selection menus of AppKit editors on both session owners"]
+fn app_actions_join_the_appkit_selection_menu() {
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "SelectionMenu",
+            // Only a plan with a virtual list can run its engine on the worker.
+            concat!(
+                include_str!("../../../../apple/tool/tests/fields/selection-menu.contract"),
+                "      list virtualized=true height=20 estimated-item-height=20:\n",
+                "        for row in [\"row\"] key=row:\n",
+                "          text row\n",
+            ),
+            include_str!("SelectionMenuWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "compares a native clip and authored padding on both delivery paths"]
 fn editor_insets_on_appkit() {
     for worker in [true, false] {

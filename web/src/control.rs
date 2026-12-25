@@ -611,6 +611,7 @@ impl Hooks {
         platform: bool,
         presses: bool,
         replay_locals: bool,
+        after: &str,
     ) {
         let branch = development && (self.activates_early() || presses);
         js.push_if(development, "if(!globalThis.exactSessionCold)");
@@ -620,6 +621,7 @@ impl Hooks {
             "platformFirst();r._viewportReveal?.();",
             "turn(()=>{});",
         ));
+        js.push_str(after);
         js.push_if(replay_locals, "replaying=!!publishedLocals;");
         self.finish_adoption(js, presses, "verdict!=='Accepted'");
         js.push_if(replay_locals, "replaying=false;");

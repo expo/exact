@@ -40,6 +40,8 @@ pub(crate) struct Features {
     toggles: bool,
     slider: bool,
     text_selection: bool,
+    border_patterns: bool,
+    box_shadows: bool,
     hit_slop: bool,
     press: bool,
     tier2: bool,
@@ -123,6 +125,8 @@ impl Features {
             toggles: exact_core_plan::needs_toggle(plan),
             slider: exact_core_plan::needs_slider(plan),
             text_selection,
+            border_patterns: link::plan_uses_border_patterns(plan),
+            box_shadows: link::plan_uses_box_shadow(plan),
             hit_slop: link::plan_uses_hit_slop(plan),
             press: link::plan_uses_press_feedback(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
@@ -189,6 +193,8 @@ impl Features {
             (self.rounded_clips, "scroll", "RoundedClips"),
             (self.child_order, "order", "ChildOrder"),
             (self.select, "pickers", "SelectMenu"),
+            (self.border_patterns, "paint", "BorderPattern"),
+            (self.box_shadows, "paint", "BoxShadow"),
             (self.hit_slop, "geometry", "HitSlop"),
             (self.press, "press", "PressFeedback"),
             (self.gradients, "gradients", "ExactGradients"),
@@ -458,6 +464,12 @@ pub(crate) fn compile_rust(
             .args(features.tier2.then_some("--features=tier2-text"))
             .args(features.select.then_some("--features=select"))
             .args(features.toggles.then_some("--features=toggles"))
+            .args(
+                features
+                    .border_patterns
+                    .then_some("--features=border-patterns"),
+            )
+            .args(features.box_shadows.then_some("--features=box-shadows"))
             .args(features.hit_slop.then_some("--features=hit-slop"))
             .args(features.press.then_some("--features=press"))
             .args(["--target", RUST_TARGET])
@@ -531,6 +543,7 @@ fn compile_for(
         || link::plan_uses_vectors(&plan)
         || link::plan_uses_video(&plan)
         || exact_core_plan::native_tables::uses_audio(&plan)
+        || exact_core_plan::sounds_required(&plan)
         || link::plan_uses_native_views(&plan)
         || plan.account_call().is_some()
         || !plan.package_extensions().is_empty()

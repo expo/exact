@@ -68,6 +68,9 @@ pub use unsettled::is_literal;
 /// Whether the product prints `formatDate`'s `"full"`, the last of [`DATE_STYLES`].
 pub const FULL_DATES: bool = cfg!(all(exact_date_styles, exact_full_dates));
 
+/// Whether the product prints `formatNumber`'s `"file"`.
+pub const FILE_SIZES: bool = cfg!(exact_file_sizes);
+
 impl Plan {
     /// Whether any code counts the scalars of a string.
     pub fn counts_scalars(&self) -> bool {
@@ -534,8 +537,8 @@ impl Plan {
         let mut code = self.code.reader();
         self.validate_base_semantics_in(&mut code)?;
         #[cfg(exact_send_keys)]
-        self.validate_send_keys()?;
-        self.validate_mutation_failures::<{ table_id::ALL_MASK }>()?;
+        self.validate_send_keys_in(&mut code)?;
+        self.validate_mutation_failures()?;
         self.validate_resource_pages_in(&mut code)?;
         #[cfg(exact_functions)]
         self.validate_functions_in(&mut code)?;

@@ -249,6 +249,9 @@ fn first(refusals: Vec<Refusal>) -> String {
 
 pub fn encode(app: &App, plan: &Plan, art: &Art) -> Result<Vec<u8>, String> {
     let runner = admit(plan, app).map_err(first)?;
+    if app.id == UNNAMED && exact_core_link::reader::web_pages(plan) {
+        return Err("Set app.id in app.json, so that the cookies of the web pages in this app's iframe are its own.".into());
+    }
     let encoded = plan.encode();
     let header = Header {
         protocol: protocol(runner),
@@ -298,7 +301,7 @@ pub fn decode(bytes: &[u8], runner: crate::Runner) -> Result<(App, Plan, Art), S
         .ok_or("app.exact is incomplete. Build the app again.")?;
     header.app.module = module.into();
     let art = Art::read(header.art, rest).ok_or("app.exact is incomplete. Build the app again.")?;
-    let plan = Plan::decode_runtime(plan).map_err(|e| format!("app.exact: {e:?}"))?;
+    let plan = Plan::decode(plan).map_err(|e| format!("app.exact: {e:?}"))?;
     if admit(&plan, &header.app).map_err(first)? != runner {
         return Err("app.exact names the wrong program for its plan".into());
     }
