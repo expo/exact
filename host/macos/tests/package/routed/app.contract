@@ -3,5 +3,4 @@ routes nav:
 component App:
   view:
     main navigationKey=`${top(nav).id}`:
-      scroll height=100:
-        text "Home"
+      text "Home"

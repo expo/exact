@@ -271,12 +271,22 @@ fn routed_release() -> (super::MacosAppConfig, super::SelectedPlan) {
     (config, selected)
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn a_plain_scroller_typechecks_with_minimal_scene() {
+    let config = super::MacosAppConfig::defaults_for("Log");
+    let page = "component App:\n  view:\n    scroll height=100:\n      text \"Log\"\n";
+    let selected = super::select_for_plan(&contract::compile(page).unwrap(), &config, true);
+    assert!(selected.scroll && !selected.native_hints);
+    typecheck_host(&config, selected);
+}
+
 #[test]
 fn releases_select_image_events_and_a_router_without_native_header() {
     let events = image_events_release().1.image_events;
     assert!(events.load && events.error);
     let routed = routed_release().1;
-    assert!(routed.router && routed.scroll && !routed.native_hints);
+    assert!(routed.router && !routed.native_hints);
 }
 
 #[test]
