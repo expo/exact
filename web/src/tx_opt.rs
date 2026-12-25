@@ -109,7 +109,8 @@ pub(crate) fn prune_runtime(
     cold_patch: bool,
     mut runtime: String,
 ) -> String {
-    if cold_patch {
+    // The guards of a page read and note in `saved` what waits for the commit, also in its first turn.
+    if cold_patch && plan.route_guards.is_empty() {
         // Skip expensive `snapshot()` (structuredClone of large state tables) during settled
         // cold boot (`coldPatch === true`) where `body` is a no-op and rollback is unreachable.
         runtime = runtime.replace(

@@ -62,6 +62,13 @@ pub fn has_views(plan: &Plan) -> bool {
         .any(|v| plan.str(v.package).starts_with("local/"))
 }
 
+/// The engine of a collection has no entry for the commands of a browser tab.
+pub fn has_browser(plan: &Plan) -> bool {
+    plan.views
+        .iter()
+        .any(|v| plan.str(v.package) == local::BROWSER_PROVIDER)
+}
+
 pub(crate) struct LegacyRequests<'a> {
     pub(crate) uses: Vec<(exact_plan::NodesId, Option<&'a str>)>,
     pub(crate) hatches: Vec<String>,
