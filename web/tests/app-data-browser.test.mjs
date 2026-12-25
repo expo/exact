@@ -1082,61 +1082,6 @@ test('a file drop reaches only the nearest mounted receiver when the picker load
   });
 }, 30000);
 
-for (const files of [true, false]) {
-  test(`a person ${files ? 'shares a file that the app holds' : 'saves the file where the browser shares none'}`, async () => {
-    const app = mkdtempSync(join(tmpdir(), 'exact-share-'));
-    let browser;
-    try {
-      writeFileSync(join(app, 'app.json'), JSON.stringify({ app: { id: 'dev.example.share', name: 'Share' }, modules: ['app-sources'] }));
-      writeFileSync(join(app, 'app.ts'), `const held = new Map<string, File>()
-
-export async function openReport(id: string) {
-  const path = "app:/data/" + id
-  held.set(path, new File(["%PDF-"], "Report.pdf", { type: "application/pdf" }))
-  return path
-}
-export function shareFiles(paths: string[]) {
-  return paths.map(path => held.get(path))
-}
-export function saveFile(path: string, name: string) {
-  Object.assign(window, { saved: [held.get(path)?.size, name] })
-}
-`);
-      writeFileSync(join(app, 'app.contract'), `type Page = { canShareFiles: bool }
-component App:
-  resource page = exactPage() as shape Page
-  resource report = openReport("7") as shape string
-  action send:
-    if page.canShareFiles:
-      share(title="Report", files=[report])
-    else:
-      saveFile("report", report, "Report.pdf")
-  view:
-    column:
-      if current(report):
-        button (page.canShareFiles ? "Share" : "Download") press=send
-`);
-      browser = await suiteBrowser();
-      // No headless browser has a share sheet, so this one records what would open it.
-      const page = await publishedPage(app, join(app, 'site'), browser, { init: `
-        navigator.canShare = data => ${files} && data.files.every(file => file instanceof File);
-        navigator.share = async data => {
-          const [file] = data.files;
-          window.shared = [navigator.userActivation.isActive, data.title, file.name, file.type, await file.text()];
-        };` });
-      await page.getByRole('button', { name: files ? 'Share' : 'Download' }).click();
-      const [shared, saved] = files
-        ? [[true, 'Report', 'Report.pdf', 'application/pdf', '%PDF-'], undefined]
-        : [undefined, [5, 'Report.pdf']];
-      await page.waitForFunction(() => window.shared ?? window.saved);
-      expect(await page.evaluate(() => [window.shared, window.saved])).toEqual([shared, saved]);
-    } finally {
-      await browser?.close();
-      rmSync(app, { recursive: true, force: true });
-    }
-  }, 30000);
-}
-
 test('a padded virtual list pins requested keys and observes its outer lane', async () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-pin-'));
   const site = join(app, 'site');

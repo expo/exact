@@ -8,7 +8,7 @@ async function filesToShare(paths){
   /*}else{*//*}login*/if(!app.shareFiles)throw Error('Provide shareFiles on app-sources.');
   const files=await app.shareFiles(paths);
   /*login{*/still();
-  /*}else{*//*}login*/if(files?.length!==paths.length)throw Error('Return a File for each path from shareFiles.');
+  /*}else{*//*}login*/if(!(Array.isArray(files)&&files.length===paths.length&&files.every(file=>file instanceof File)))throw Error('Return a File for each path from shareFiles.');
   return files;
 }
 /*}else{*//*}files*/// Check the browser's parsed destination and never print a refused URL.
@@ -27,7 +27,8 @@ function outbound([method,title,text,raw/*files{*/,paths/*}else{*//*}files*/]){
     if(method==='openURL'){
       if(data.url)window.open(data.url,'_blank','noopener,noreferrer');
     }else if(navigator.share){
-      // Closing the sheet rejects with an AbortError.
+      /*files{*/if(paths&&!paths.length&&!text&&!raw)return refuse('There is no file to share.');
+      /*}else{*//*}files*/// Closing the sheet rejects with an AbortError.
       /*files{*/(paths?.length?filesToShare(paths).then(files=>{
         data.files=files;
         if(!navigator.canShare?.(data))throw Error('This browser cannot share these files. Offer saveFile where canShareFiles of exactPage() is false.');

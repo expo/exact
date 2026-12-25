@@ -93,7 +93,17 @@ component App:
     button "Share" id="card" press=send
 "##;
         let plan = contract::compile(&source.replace("CALL", call)).unwrap();
-        super::shares_files(&crate::plan::Plan::new(&plan))
+        let mut plan = crate::plan::Plan::new(&plan);
+        let shares = super::shares_files(&plan);
+        plan.facts.modules.shares_files = shares;
+        // A page that shares no files pays nothing for those that do.
+        assert_eq!(
+            super::script(&plan).contains("shareFiles"),
+            shares,
+            "{call}"
+        );
+        assert_eq!(super::script(&plan).contains("paths"), shares, "{call}");
+        shares
     };
     let html = r#"html=(page.canShareFiles ? "<b>Yes</b>" : "<i>No</i>")"#;
     for call in [
@@ -119,13 +129,14 @@ fn a_share_of_files_waits_for_the_app_and_says_why_it_did_nothing() {
         let said = crate::tests::run_js(&format!(
             r#"{}
 globalThis.location={{href:'https://app.example/'}};console.warn=line=>console.log(line);
-let answer=paths=>paths.map(path=>({{name:path}})),accountGen=0,accountHold=false;
+let answer=paths=>paths.map(path=>new File([],path)),accountGen=0,accountHold=false;
 const $modReady=Promise.resolve({{dataSources:async()=>({{shareFiles:answer&&(paths=>answer(paths))}})}});
 Object.defineProperty(globalThis,'navigator',{{configurable:true,value:{{
   canShare:data=>data.files.every(file=>file.name.endsWith('.pdf')),
-  share:async data=>console.log(JSON.stringify(data)),
+  share:async data=>console.log(JSON.stringify({{...data,files:data.files?.map(file=>file.name)}})),
 }}}});
-const share=async(...paths)=>{{outbound(['share','Report',null,null,paths]);await new Promise(r=>setTimeout(r))}};
+let text=null;
+const share=async(...paths)=>{{outbound(['share','Report',text,null,paths]);await new Promise(r=>setTimeout(r))}};
 {script}"#,
             login(on)
         ));
@@ -134,14 +145,19 @@ const share=async(...paths)=>{{outbound(['share','Report',null,null,paths]);awai
     assert_eq!(
         said(
             false,
-            "await share('app:/a.pdf','app:/b.pdf');await share();await share('app:/a.exe');\
-                 await share('#card');answer=()=>[];await share('app:/a.pdf');\
+            "await share('app:/a.pdf','app:/b.pdf');await share();\
+                 text='Late';await share();text=null;await share('app:/a.exe');await share('#card');\
+                 for(const given of [[],[undefined],'x',null]){answer=()=>given;await share('app:/a.pdf')}\
                  answer=null;await share('app:/a.pdf');"
         ),
-        r#"{"title":"Report","files":[{"name":"app:/a.pdf"},{"name":"app:/b.pdf"}]}
-{"title":"Report"}
+        r#"{"title":"Report","files":["app:/a.pdf","app:/b.pdf"]}
+share did nothing. There is no file to share.
+{"title":"Report","text":"Late"}
 share did nothing. Error: This browser cannot share these files. Offer saveFile where canShareFiles of exactPage() is false.
 share did nothing. Error: The web cannot share a picture of an element.
+share did nothing. Error: Return a File for each path from shareFiles.
+share did nothing. Error: Return a File for each path from shareFiles.
+share did nothing. Error: Return a File for each path from shareFiles.
 share did nothing. Error: Return a File for each path from shareFiles.
 share did nothing. Error: Provide shareFiles on app-sources.
 "#
@@ -150,7 +166,7 @@ share did nothing. Error: Provide shareFiles on app-sources.
     assert_eq!(
         said(
             true,
-            "answer=async paths=>{accountGen++;return paths.map(name=>({name}))};\
+            "answer=async paths=>{accountGen++;return paths.map(path=>new File([],path))};\
                  await share('app:/a.pdf');"
         ),
         "share did nothing. Error: login changed\n"

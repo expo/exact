@@ -68,6 +68,8 @@ pub(crate) struct Modules {
     needs_activation: bool,
     /// A `local/*` provider can start a worker of `modules/web`.
     pub(crate) local_workers: bool,
+    /// The page loads the app's trusted module, which can hold file handlers.
+    pub(crate) app_sources: bool,
     pub(crate) file_picker: bool,
     pub(crate) file_input: bool,
     /// An action can share files, and the app has a module to supply them.
@@ -381,13 +383,14 @@ impl Modules {
             loaders.insert(ext.to_owned(), bundle.path);
         }
 
-        if file_drop && !(trusted && loaders.contains_key("app")) {
+        let app_sources = trusted && loaders.contains_key("app");
+        if file_drop && !app_sources {
             return Err(
                 "a drop action taking DragEvent needs an app-sources web module with pickFiles"
                     .into(),
             );
         }
-        if file_paste && !(trusted && loaders.contains_key("app")) {
+        if file_paste && !app_sources {
             return Err(
                 "a paste action reading `files` needs an app-sources web module with pickFiles"
                     .into(),
@@ -455,9 +458,10 @@ impl Modules {
         Ok(Self {
             host,
             account_sources,
-            file_picker: file_picker && loaders.contains_key("app"),
+            app_sources,
+            file_picker: file_picker && app_sources,
             file_input,
-            shares_files: shares_files && loaders.contains_key("app"),
+            shares_files: shares_files && app_sources,
             file_drop,
             file_paste,
             loaders,
