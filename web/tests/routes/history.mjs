@@ -371,7 +371,7 @@ export function historyTests({test,tab,afterAll}){
    e=>e.code==='ERR_ASSERTION'&&e.message.startsWith('the adopted opener carries its visit frame'));
   for(const mode of ['paned-dev','paned-release']){
    await run(frame,undefined,mode);
-   await assert.rejects(()=>run(frame,s=>once(s,"node.dataset.k.replace(/^n\\d+/,'')","''"),mode),
+   await assert.rejects(()=>run(frame,s=>once(s,'node.dataset.k.match(/\\[.*/)?.[0]',"''"),mode),
     e=>e.code==='ERR_ASSERTION'&&e.message.startsWith('the adopted opener carries its visit frame'));
   }
  },120000);

@@ -348,18 +348,19 @@ ${rowPane}`)});
     const html = readFileSync(join(dir,location(dir,path).document),'utf8');
     return mode==='development' ? inlineDevelopment(dir,html) : html;
   }
-  // A shown page can have the mark "0". The script of an app that can cover a page holds the
-  // rule, so there only the markup must be free of it.
+  // In an app that can cover a page, a shown page can have the mark "0", and the script holds the
+  // rule, so only the markup must be free of it.
   function publishesNoCover(fixture, mode, path, coversLater = false) {
     const html = documentText(fixture,mode,path);
     const check = html => {
       const markup = html.replace(/<script\b[^>]*>[^]*?<\/script>/g,'');
-      const covered = markup.match(/<[^<>]+>/g).filter(tag=>/ (?:data-route-pane(?!="0")|inert)\b/.test(tag));
+      const covered = markup.match(/<[^<>]+>/g).filter(tag=>(coversLater?/ (?:data-route-pane(?!="0")|inert)\b/:/ (?:data-route-pane|inert)\b/).test(tag));
       assert.deepEqual(covered,[],'covered elements');
       assert.ok(!blocks(coversLater?markup:html,'style').includes('[data-route-pane'),'covering rule');
     };
     check(html);
-    assert.throws(()=>check(once(html,'</body>','<p data-route-pane inert></p></body>')),/covered elements/);
+    for(const mark of ['data-route-pane','inert',...(coversLater?[]:['data-route-pane="0"'])])
+      assert.throws(()=>check(once(html,'</body>',`<p ${mark}></p></body>`)),/covered elements/);
     assert.throws(()=>check(once(html,'</head>',`<style>${marker}</style></head>`)),/covering rule/);
   }
   async function shown(page, selected, all, label) {
