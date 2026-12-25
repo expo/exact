@@ -297,6 +297,53 @@ fn android_frames_report_navigation_and_refuse_a_veto() {
 }
 
 #[test]
+fn android_refuses_a_frame_command_in_an_app_without_an_iframe() {
+    // A computed id and a shared component keep the compiler from naming the iframe.
+    let plan = |command: &str, frame: &str| {
+        contract::compile(&format!(
+            r#"component App
+  state tab = "tab"
+  action go
+    {command}
+  action pick
+    tab = "other"
+  view
+    column
+      button "Go" press=go
+      button "Pick" press=pick
+      Row(label="a")
+      Row(label="b")
+{frame}
+component Row
+  props
+    label: string
+  view
+    row
+      text label
+      text "more"
+"#
+        ))
+        .unwrap()
+    };
+    let frame = "      iframe id=tab src=\"data:text/html,Hello\" height=20\n";
+    for command in [
+        r#"navigate(tab, "https://example.com/")"#,
+        "traverseHistory(tab, -1)",
+        "stopLoading(tab)",
+    ] {
+        let name = command.split('(').next().unwrap();
+        for target in android_targets() {
+            let error = require_presenters(&plan(command, ""), Some(target)).unwrap_err();
+            assert!(
+                error.contains(&format!("`{name}` needs an `iframe`")),
+                "{error}"
+            );
+            require_presenters(&plan(command, frame), Some(target)).unwrap();
+        }
+    }
+}
+
+#[test]
 fn android_links_refuse_range_inputs_even_without_explicit_bounds() {
     let plan = contract::compile(
         r#"component App:

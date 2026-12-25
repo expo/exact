@@ -10,15 +10,18 @@ internal object FrameDocumentTest {
         val host = ExactFrameHost(root, scene, canvas) { _, _, _, kind, value -> reports.add(kind to value) }
         fun taken() = reports.toList().also { reports.clear() }
         scene.videoTailHook = host
-        val source = " https://example.com/".toByteArray()
-        val frame = java.nio.ByteBuffer.allocate(13 + source.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-        frame.putInt(0x46575845).putInt(3).put(63).putInt(source.size).put(source)
+        fun show(declared: String) {
+            val source = declared.toByteArray()
+            val frame = java.nio.ByteBuffer.allocate(13 + source.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            frame.putInt(0x46575845).putInt(3).put(63).putInt(source.size).put(source).flip()
+            host(frame)
+        }
+        val declared = " https://example.com/"
         val node = scene.nodes.getValue(3)
         node.kind = KIND_FRAME
         node.borderLeft = 20f
         node.borderTop = 10f
-        frame.flip()
-        host(frame)
+        show(declared)
         check(canvas.previewConflictCheck()?.invoke(1) == true)
         host.sync()
         check(root.indexOfChild(canvas) == 1)
@@ -27,7 +30,6 @@ internal object FrameDocumentTest {
         val web = mount.getChildAt(0) as android.webkit.WebView
         check(web.settings.javaScriptEnabled && web.url == "https://example.com/")
         val client = web.webViewClient
-        val declared = source.decodeToString()
         fun line(event: Int, bits: Int, url: String, rest: String = "\n\n\n") = 3 to "$event\n$bits\n$url\n$rest\n$declared"
         fun load(url: String, bits: Int) {
             web.loadUrl(url)
@@ -53,7 +55,7 @@ internal object FrameDocumentTest {
         check(web.url == next && taken().isEmpty())
         command(2, delta = 5)
         check(taken() == listOf(line(4, 1, next, "\n\nInvalidStateError\nno history entry at 5")))
-        for (url in listOf("file:///private", "javascript:run()", "mailto:a@example.com", "")) {
+        for (url in listOf("file:///private", "javascript:run()", "mailto:a@example.com", "https://", "")) {
             command(1, url = url)
             check(web.url == next && taken().single().second.contains("NotSupportedError"))
         }
@@ -89,6 +91,11 @@ internal object FrameDocumentTest {
             check(reports.size == 2 && reports[0].second.startsWith("2\n"))
             check(reports[1] == line(4, 1, missing, "\n\nNetworkError\nHTTP 404"))
         }
+        // A stop between the end of a failed load and its page still reports how the load ended.
+        listOf(start, { error(missing, true) }, finish).forEach { it() }
+        command(3)
+        shown()
+        check(taken().map { it.second.substringBefore('\n') } == listOf("4", "2"))
         // An unfinished document that another replaces reports no success.
         client.onPageStarted(web, web.url, null)
         command(1, url = next)
@@ -115,6 +122,23 @@ internal object FrameDocumentTest {
         check(root.childCount == 1 && web.url == null)
         command(3)
         check(taken().isEmpty())
+        // Only the page of inline HTML has a private address. A later page can name it.
+        scene.nodes[node.id] = node
+        show("data:text/html,Home")
+        host.sync()
+        val inline = (root.getChildAt(0) as android.widget.FrameLayout).getChildAt(0) as android.webkit.WebView
+        val private = inline.url
+        fun visit(url: String): String {
+            inline.loadUrl(url)
+            inline.webViewClient.doUpdateVisitedHistory(inline, url, false)
+            return taken().single().second.split('\n')[2]
+        }
+        check(visit("$private#top") == "about:blank#top")
+        check(visit("https://example.com/?from=$private") == "https://example.com/?from=$private")
+        command(1, url = "ABOUT:BLANK")
+        check(inline.url == "ABOUT:BLANK" && taken().isEmpty())
+        scene.nodes.remove(node.id)
+        host.sync()
         check(canvas.previewConflictCheck()?.invoke(1) != true)
     }
 

@@ -84,7 +84,7 @@ internal data class FrameDocument(val source: String, private val flags: Int) {
     }
 
     fun stop(): Boolean {
-        val stopped = loading || asked
+        val stopped = loading || asked || failure != null
         settle()
         return stopped
     }

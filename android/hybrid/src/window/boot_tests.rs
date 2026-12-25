@@ -1249,6 +1249,7 @@ fn iframe_commands_and_reports_reach_a_page_behind_inert_content_and_a_dialog() 
     let plan = contract::compile(
         r#"component App:
   state seen = ""
+  state zero = 0
   action changed(e: FrameNavigation):
     seen = e.url + " " + e.title + " " + (e.canGoBack ? "back" : "") + (e.canGoForward ? "ahead" : "") + (e.loading ? "loading" : "")
   action failed(e: FrameNavigation):
@@ -1256,6 +1257,7 @@ fn iframe_commands_and_reports_reach_a_page_behind_inert_content_and_a_dialog() 
   action go:
     navigate("tab", "https://example.com/é")
     traverseHistory("tab", -2)
+    traverseHistory("tab", zero / zero)
     stopLoading("tab")
     showModal("ask")
   view:
@@ -1293,6 +1295,7 @@ fn iframe_commands_and_reports_reach_a_page_behind_inert_content_and_a_dialog() 
         [
             (frame, 1, 0, "https://example.com/é".to_owned()),
             (frame, 2, -2, String::new()),
+            (frame, 2, 0, String::new()),
             (frame, 3, 0, String::new()),
         ]
     );

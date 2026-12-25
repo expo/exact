@@ -180,7 +180,9 @@ internal class ExactFrameHost(
             when (command.kind) {
                 1 -> {
                     val url = command.url.trim { it <= ' ' }
-                    if (url != "about:blank" && !FrameDocument.link(Uri.parse(url).scheme)) {
+                    val uri = Uri.parse(url)
+                    // WebView ignores an address without a host.
+                    if (!url.equals("about:blank", true) && (!FrameDocument.link(uri.scheme) || uri.host == "")) {
                         Log.w(TAG, BLOCKED)
                         return send(FrameDocument.FAILED, "NotSupportedError", "navigate takes an http or https address")
                     }
@@ -206,7 +208,7 @@ internal class ExactFrameHost(
             val url = web.url.orEmpty()
             val history = (if (web.canGoBack()) 1 else 0) or (if (web.canGoForward()) 2 else 0)
             // The private address of inline HTML is no address of the app's.
-            val address = if (page.inline) url.replaceFirst(client.url, "about:blank") else url
+            val address = if (page.inline && url.startsWith(client.url)) url.replaceFirst(client.url, "about:blank") else url
             return "$history\n$address\n${page.title(web.title, url)}"
         }
 

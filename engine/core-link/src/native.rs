@@ -1134,9 +1134,19 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         Range,
         PullToRefresh,
         Frame(String),
+        FrameCommand(String),
     }
 
     let mut gaps = BTreeMap::<Gap, BTreeSet<_>>::new();
+    if !super::reader::selected(p) {
+        // The build links the page host only for an `iframe`. Without one, `reload(id)` does nothing.
+        exact_core_plan::any_command(p, |name, n| {
+            if name != "reload" && exact_core_plan::frame_command(name, n as usize) {
+                gaps.entry(Gap::FrameCommand(name.into())).or_default();
+            }
+            false
+        });
+    }
     let mut record = |gap, site| gaps.entry(gap).or_default().insert(site);
     for node in exact_core_plan::range_inputs(p) {
         record(Gap::Range, AdmissionSite::Node(node));
@@ -1263,6 +1273,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.pull-to-refresh".into(),
                 "Android has no pull-to-refresh control for a `scroll` or `list`.".into(),
                 REFRESH_REPAIR.into(),
+            ),
+            Gap::FrameCommand(name) => (
+                format!("command.{name}"),
+                format!("`{name}` needs an `iframe`, and this app has none."),
+                "Add an `iframe` with that `id`, or remove the command.".into(),
             ),
             Gap::Frame(message) => (
                 "host.android.iframe".into(),

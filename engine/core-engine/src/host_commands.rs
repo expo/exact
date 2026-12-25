@@ -146,7 +146,8 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         #[cfg(all(exact_native, exact_android_frames))]
         ("navigate", [url]) => Some(Frame(id, FrameCommand::Navigate(url.as_str()?.into()))),
         #[cfg(all(exact_native, exact_android_frames))]
-        ("traverseHistory", [Value::Number(delta)]) if delta.is_finite() => {
+        ("traverseHistory", [Value::Number(delta)]) => {
+            // `history.go` also drops a fraction and reads NaN as 0.
             Some(Frame(id, FrameCommand::Traverse(*delta as i32)))
         }
         #[cfg(all(exact_native, exact_android_frames))]
