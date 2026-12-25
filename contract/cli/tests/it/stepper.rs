@@ -44,6 +44,18 @@ fn a_stepper_keeps_its_own_width() {
     assert!(width(&DECK.replace(" appearance=\"-exact-stepper\"", "")));
 }
 
+/// The host reads the bounds from the scene, the implicit ones too.
+#[test]
+fn a_stepper_without_bounds_still_publishes_them() {
+    let bare = DECK.replace("min=5 max=30 step=5 bind=perDay ", "");
+    let plan = contract::compile(&bare).unwrap();
+    assert!(exact_core_plan::needs_columns(&plan));
+    let text = "component App:\n  view:\n    text \"Deck\"\n";
+    assert!(!exact_core_plan::needs_columns(
+        &contract::compile(text).unwrap()
+    ));
+}
+
 #[test]
 fn a_stepper_needs_a_range() {
     let text = DECK.replace("text `", "text appearance=\"-exact-stepper\" `");
