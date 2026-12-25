@@ -924,6 +924,7 @@ grow = [
   [6, "iOS development builds link Swift modules with UIKit readers and HTTP transport and tell app authors how to supply missing features in older host packs."],
   [45, "An iOS app opens on the background colour and in the appearance that its app.json names."],
   [12, "A shared iOS host names the way to move a video with fastSeek instead of accepting an app whose command does nothing."],
+  [13, "The stamp records which apps bind atom faces, so that others keep their product."],
 ]
 
 [[piece]]
@@ -1892,6 +1893,7 @@ grow = [
   [6, "Give a part of four files near the line limit a file of its own; the next changes to them would not fit"],
   [81, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [2, "Keep a live WebView in a floating macOS reading panel. The modules team adds app-owned controls to Reading Room on 2026-12-24."],
+  [453, "The pill, its pictures, its measurement and the check that draws them on iOS."],
 ]
 
 [[piece]]
@@ -2913,6 +2915,7 @@ grow = [
   [16, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
   [279, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [57, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
+  [477, "The style table of each atom and the room of a pill, resolved once for measurement and paint; 53 of the lines are in engine/core."],
 ]
 
 [[piece]]
@@ -4051,6 +4054,7 @@ grow = [
   [29, "A page that opens in an outlet stands where the page below it stood, and that page keeps its size and scroll positions for the way back."],
   [20, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
   [62, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [63, "The text measure takes a pill as one run with its own room."],
 ]
 
 [[piece]]
@@ -5747,6 +5751,7 @@ grow = [
   [10, "A Control-click is the right click of a Mac without a second button, and the window has to see it before a control takes it as a press."],
   [111, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
   [1, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [1, "The Mac refuses the new property until the next commit."],
 ]
 
 [[piece]]
