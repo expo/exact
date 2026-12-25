@@ -129,6 +129,11 @@ final class Observe: XCTestCase {
     right.press(forDuration: 0.6)
     left.tap()
     check([2, 0.5, 1, 1])
+    // The photo delivers a double tap with its place in the box that handles it.
+    app.coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: right.frame.maxX + 20, dy: right.frame.midY)).doubleTap()
+    spot = 20
+    check([2, 0.5, 1, 1])
     // A sheet around the photo leaves its touches alone.
     (left, right) = (app.buttons["Sheet left"], app.buttons["Sheet right"])
     original = left.frame
@@ -137,14 +142,9 @@ final class Observe: XCTestCase {
     check([2, 0.5, 2, 2])
     try pinch(40, 80)
     check([3, 2, 2, 2])
-    // The photo delivers a double tap with its place in the box that handles it.
+    // A pager around the photo turns under a press that the photo delivers.
     left = app.buttons["First page"]
     original = left.frame
-    app.coordinate(withNormalizedOffset: .zero)
-      .withOffset(CGVector(dx: original.maxX + 20, dy: original.midY)).doubleTap()
-    spot = 20
-    check([3, 2, 2, 2])
-    // A pager around the photo turns under a press that the photo delivers.
     let (from, to) = (CGPoint(x: original.midX + 100, y: original.midY), original.midX - 100)
     try touches([
       (0...8).map {

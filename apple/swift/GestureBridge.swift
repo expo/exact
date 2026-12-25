@@ -586,14 +586,11 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
         if registration.photo { hostSession.cancelPresses(self) } else { cancelPress() }
       }
       if phase >= 2 { hostSession.releaseTouch(touch) }
-      // A scroll view waits for the presses that this photo delivers.
+      // A scroll view waits for the press that this photo delivers.
       if let target = held.target, target !== self, target.state == .possible,
         exact_gesture_node_failed(raw, target.nodeId)
       {
-        target.forEachBridge {
-          guard $0.registration.pressOnly, $0.state == .possible else { return }
-          if exact_gesture_node_failed(raw, $0.nodeId) { $0.state = .failed }
-        }
+        target.state = .failed
       }
       applyState(nextState & 7, phase: phase)
     }
