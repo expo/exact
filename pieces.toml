@@ -585,6 +585,7 @@ grow = [
   [170, "The web publisher checks images, video posters and link previews against the files, content types and redirects a visitor receives."],
   [21, "Keep the width of a covered page beside its scroll bar. A page that another page covers keeps its size."],
   [31, "Web apps discard inert presses, receive file choices on each route, preserve percentage offsets during drags and honor the latest playback choice and accepted media errors."],
+  [13, "Move focus with Home and End in web menus. In a menu that scrolls, End moved the list and left the focus on a command that was no longer visible."],
 ]
 
 [[piece]]
