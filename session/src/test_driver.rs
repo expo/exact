@@ -695,10 +695,8 @@ fn run_lines(
                     return Err("the session did not return the clock reading".into());
                 };
                 *client = restart(progress.now_ms)?;
-                let mut table = faults.lock();
-                table.failed_call = None;
-                watch.reload(table.hits.len());
-                drop(table);
+                faults.lock().failed_call = None;
+                watch.reload(faults.lock().hits.len());
                 launch(client, viewport, edges, fold, &environment)?;
             }
             Step::Prefer { name, value, .. } if name == "safe-area" => {
