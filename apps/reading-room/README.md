@@ -11,7 +11,8 @@ keeps its own private store, history and zoom until you close it.
 Only the selected article can open a new tab. The sample limits the
 strip to four live articles.
 
-Focus a docked article to use the keyboard.
+Select **Focus article** to use the keyboard. A floating article takes
+only the history and reload shortcuts.
 
 | Shortcut | Action |
 | --- | --- |
@@ -33,11 +34,14 @@ by the reference page. It declares four app capabilities in
 `app.json` blocks that provider. The sample declines media capture and, on
 macOS 27 and later, geolocation. It offers files only through a foreground
 system picker for the main frame. Downloads need macOS 15.2 or later,
-where WebKit can confirm user initiation. The app refuses redirects and
-requires a new file selected in a save sheet.
+where WebKit can confirm user initiation. The app refuses download
+redirects. Choose a new filename in the save sheet. Even if you confirm
+**Replace**, the sheet asks for another name and leaves the file intact.
 
-The loopback test uses a temporary folder and an inactive window. It
-checks that the app declines an unsolicited download and can receive a
-small attachment. It also closes a floating tab halfway through a download
-and checks that the server sees the connection close. The test supplies
-a temporary destination without opening a picker or changing permissions.
+The loopback test opens and cancels both file sheets in the focused
+panel. It also declines unrequested downloads, refuses a download in an
+inactive window and cancels a redirect. A separate delegate saves a
+seven-byte attachment in a temporary folder. The test closes
+a floating tab halfway through a download and checks that the server sees
+the connection close. That case supplies a temporary destination without
+a picker.

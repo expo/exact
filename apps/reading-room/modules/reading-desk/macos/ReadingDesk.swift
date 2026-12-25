@@ -42,6 +42,7 @@ private final class Article: LocalReadingDesk_ArticlePane {
       if selected != 0 { select(0) }
     } else {
       pane.bar.send = { [weak self] in self?.handle($0) }
+      pane.closedPanel = { [weak self] in self?.report("Article docked") }
       try open(props.src)
     }
     home = props.src
@@ -143,11 +144,12 @@ private final class Article: LocalReadingDesk_ArticlePane {
     case .focus:
       pane.showPage()
       page.isHidden = false
+      page.window?.makeKeyAndOrderFront(nil)
       try tab.command("focus", args: [:])
     case .toggle:
-      let reveal = page.isHidden
       pane.showPage()
-      page.isHidden = !reveal
+      page.isHidden.toggle()
+      if page.isHidden { pane.dock() }
       report(page.isHidden ? "Article hidden" : "Article visible")
     case .inspect:
       page.isInspectable.toggle()
@@ -179,9 +181,17 @@ private final class Article: LocalReadingDesk_ArticlePane {
   override func destroy() {
     closed = true
     capture?.cancel()
+    pane.closedPanel = nil
     pane.bar.send = nil
     pane.discardPage()
     for tab in tabs { tab.close() }
     tabs.removeAll()
+  }
+}
+
+private final class ReadingPanel: NSPanel {
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    (delegate as? ReadingPane)?.handleShortcut(event, in: self) == true
+      || super.performKeyEquivalent(with: event)
   }
 }

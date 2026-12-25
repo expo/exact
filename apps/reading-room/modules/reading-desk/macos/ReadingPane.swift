@@ -9,6 +9,7 @@ final class ReadingPane: NSView, NSWindowDelegate {
   var showingSnapshot: Bool { snapshot.image != nil }
 
   let bar = ReadingBar()
+  var closedPanel: (() -> Void)?
   private var content: NSRect {
     NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - 72))
   }
@@ -56,7 +57,7 @@ final class ReadingPane: NSView, NSWindowDelegate {
       return
     }
     showPage()
-    let panel = NSPanel(
+    let panel = ReadingPanel(
       contentRect: NSRect(x: 0, y: 0, width: 400, height: 260),
       styleMask: [.titled, .closable, .resizable, .nonactivatingPanel], backing: .buffered,
       defer: false)
@@ -75,7 +76,7 @@ final class ReadingPane: NSView, NSWindowDelegate {
     }
   }
 
-  private func dock() {
+  func dock() {
     guard let panel else { return }
     panel.delegate = nil
     panel.orderOut(nil)
@@ -83,7 +84,10 @@ final class ReadingPane: NSView, NSWindowDelegate {
     if let page { attach(page) }
   }
 
-  func windowWillClose(_ notification: Notification) { dock() }
+  func windowWillClose(_ notification: Notification) {
+    dock()
+    closedPanel?()
+  }
 
   override func layout() {
     super.layout()
@@ -93,17 +97,30 @@ final class ReadingPane: NSView, NSWindowDelegate {
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    guard let page, !page.isHidden, !floating, let responder = window?.firstResponder as? NSView,
-      responder === page || responder.isDescendant(of: page),
-      event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command
-    else { return super.performKeyEquivalent(with: event) }
-    if let key = event.charactersIgnoringModifiers, bar.shortcut(key) { return true }
-    return super.performKeyEquivalent(with: event)
+    handleShortcut(event, in: window) || super.performKeyEquivalent(with: event)
+  }
+
+  /// A floating article takes the history and reload keys. The others act on the tab strip, which
+  /// stays in the main window.
+  func handleShortcut(_ event: NSEvent, in window: NSWindow?) -> Bool {
+    guard let page, !page.isHiddenOrHasHiddenAncestor, let window, page.window === window,
+      let responder = window.firstResponder as? NSView, responder.isDescendant(of: page),
+      event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+      let key = event.charactersIgnoringModifiers
+    else { return false }
+    return (!floating || ["r", "[", "]"].contains(key)) && bar.shortcut(key)
   }
 
   func discardPage() {
     page = nil
     dock()
     showPage()
+  }
+}
+
+private final class ReadingPanel: NSPanel {
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    (delegate as? ReadingPane)?.handleShortcut(event, in: self) == true
+      || super.performKeyEquivalent(with: event)
   }
 }
