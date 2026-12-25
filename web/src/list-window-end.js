@@ -1,8 +1,19 @@
 // Bit 1 of `hold` opens the list at its end. Bit 2 keeps a reader who is at the end there.
 const windowEnd=({port})=>port.scrollHeight-port.clientHeight;
-// A new offset comes from the reader, a reveal or a restored visit, unless a shorter list clamped it.
+// A new offset comes from the reader, a reveal or a restored visit, unless a shorter list clamped it
+// or the browser dropped it while the list was hidden.
 function windowMoved(state){
-  const {port,hold,seenAt,seenEnd}=state,y=port.scrollTop,end=windowEnd(state);
+  const {port,hold}=state;
+  if(!port.clientHeight){
+    state.seenAt=undefined;
+    return;
+  }
+  const y=port.scrollTop,end=windowEnd(state);
+  if(state.seenAt===undefined){
+    state.seenAt=y;
+    state.seenEnd=undefined;
+  }
+  const {seenAt,seenEnd}=state;
   if(y===seenAt||y<seenAt&&end<seenEnd&&y>=end-1)return;
   state.seenAt=y;
   state.opened=true;
@@ -30,6 +41,13 @@ function windowStay(state,rows){
     }
   }
   if(stays)return at;
+}
+// A reveal wins over the end. Only a reader whom it leaves there stays, so a smooth one starts first.
+function windowReveal(state,top){
+  const {port}=state,y=port.scrollTop;
+  state.opened=true;
+  state.stays=0;
+  state.seenAt=Math.abs(y-Math.max(0,Math.min(top,windowEnd(state))))>1?y:NaN;
 }
 // A route places its scrollers for each visit. A saved offset wins; a new visit opens the list again.
 function windowVisit(state,saved){

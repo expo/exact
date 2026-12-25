@@ -21,6 +21,8 @@ component App:
   state first = 0
   state next = ${count}
   state port = 400
+  state tall = 0
+  state hidden = false
   action send:
     next = next + 1
   action older:
@@ -31,6 +33,16 @@ component App:
     first = next - 3
   action load:
     next = 60
+  action grow:
+    tall = 60
+  action hide:
+    hidden = !hidden
+  action find:
+    next = next + 1
+    scrollIntoView("thread", 20, block="start", behavior="smooth")
+  action latest:
+    next = next + 1
+    scrollIntoView("thread", next - 1, block="end")
   view:
     main navigationKey=\`\${top(nav).id}\` width="100%" height="100%":
       for e in stack(nav) key=e.id:
@@ -41,6 +53,10 @@ component App:
             button "Shrink" press=shrink testId="shrink"
             button "Forget" press=forget testId="forget"
             button "Load" press=load testId="load"
+            button "Grow" press=grow testId="grow"
+            button "Hide" press=hide testId="hide"
+            button "Find" press=find testId="find"
+            button "Latest" press=latest testId="latest"
             link href="/detail" testId="open":
               text "Open"
             link href="/" testId="again":
@@ -48,12 +64,16 @@ component App:
           if e.name == "detail":
             text "Detail" testId="detail"
           else:
-            list virtualized=true listStyle="none" estimated-item-height=50 height=port ${policy} ${list} testId="list":
+            list id="thread" virtualized=true listStyle="none" estimated-item-height=50 height=port ${policy} ${list} testId="list":
               for i in range(next - first) key=i + first:
                 view ${row} testId=\`row-\${i + first}\`:
                   text \`Message \${i + first}\`
 `;
+// Row 52 is the one above a reader who is 30 pixels from the end.
+const growing = measured.slice(0, -1) + ' + (i + first == 52 ? tall : 0))';
 const apps = {
+  growing: thread(both, growing, 60),
+  hiding: thread(both, measured, 60, 'display=(hidden ? "none" : "block")'),
   measured: thread(both, measured, 60),
   fixed: thread(both, fixed, 60),
   padded: thread(both, measured, 60, 'padding-top=12 padding-bottom=20'),
@@ -222,6 +242,29 @@ test('a list that loses most of its rows follows again only for a reader who was
     else atEnd(await read(page), 65);
   });
 });
+test('a row that grows above a reader near the end does not pin them', () => open('growing', 'release', async page => {
+  await scrollTo(page, (await read(page)).y - 30);
+  const { key, top } = (await read(page)).rows[0];
+  expect(key).toBe(53);
+  for (const id of ['grow', 'send']) {
+    await press(page, id);
+    expect(Math.abs(place(await read(page), key) - top), `row ${key} after ${id}`).toBeLessThanOrEqual(1);
+  }
+}));
+test('a list that was hidden is still at its end', () => open('hiding', 'release', async page => {
+  for (const id of ['hide', 'send', 'send', 'hide']) await press(page, id);
+  atEnd(await read(page), 61);
+}));
+test('a reveal wins over the end, and one that lands there stays', () => open('measured', 'release', async page => {
+  await press(page, 'latest');
+  atEnd(await read(page), 60);
+  await press(page, 'send');
+  atEnd(await read(page), 61);
+  await press(page, 'find');
+  await page.waitForFunction(() => Math.abs(window.readThread().rows.find(row => row.key === 20)?.top) <= 1, null, { timeout: 10000 });
+  await press(page, 'send');
+  expect(Math.abs(place(await read(page), 20))).toBeLessThanOrEqual(1);
+}));
 test('scroll-start alone opens at the end and does not follow', () => open('start', 'release', async page => {
   const { rows, left } = await read(page);
   expect(left).toBeLessThanOrEqual(1);

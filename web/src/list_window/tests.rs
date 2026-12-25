@@ -497,4 +497,12 @@ fn a_list_that_holds_its_end_selects_the_code_for_it() {
     assert!(!plain.contains("windowStay") && !plain.contains("windowHold"));
     let written = source(r#"scroll-start="start" scrollFollowEnd=false"#);
     assert_eq!(crate::expr_tests::build(&written).unwrap(), plain);
+    // An ordinary scroll has no window. The browser leaves its reader in place.
+    let scroll = source("").replace(
+        "list virtualized=true  height=200 estimated-item-height=40",
+        "scroll scrollFollowEnd=true height=200",
+    );
+    assert!(!crate::expr_tests::build(&scroll)
+        .unwrap()
+        .contains("windowHold"));
 }

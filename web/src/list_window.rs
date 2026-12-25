@@ -193,7 +193,11 @@ fn hold(plan: &Plan, node: &NodesRow) -> Option<u8> {
 
 /// Why this list can't keep its place at the end, if it asks for that.
 pub(crate) fn end_refusal(plan: &Plan, id: NodesId) -> Option<&'static str> {
-    match hold(plan, &plan.node(id)) {
+    let node = plan.node(id);
+    if node.node_type != NodeType::List as u8 {
+        return None;
+    }
+    match hold(plan, &node) {
         Some(0) => None,
         None => Some("On the web `scrollFollowEnd` is `true` or `false`, not an expression."),
         Some(_) => match pitch(plan, id) {
