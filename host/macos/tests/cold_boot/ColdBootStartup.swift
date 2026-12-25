@@ -1,6 +1,10 @@
 import AppKit
 import Foundation
 
+func macSystemTextWeight(_ font: CTFont, _ weight: UInt32) -> CTFont {
+  preconditionFailure("background launch prepared menu fonts")
+}
+
 let macAccessory = false
 let macosHasHiddenTitle = true
 let macosHasWindowBackground = true
