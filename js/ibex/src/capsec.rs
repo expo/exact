@@ -781,18 +781,11 @@ impl CapSecResolver {
                         let url = url.into_owned();
                         let files = carrier.transport.file_bodies();
                         let (method, headers, body) = http_options(vm, options, files)?;
-                        // The call's time limit guards code that never ends. Sending a file
-                        // takes as long as the network needs, so it does not count.
-                        let left = matches!(body, RequestBody::File(_))
-                            .then(|| vm.deadline())
-                            .flatten()
-                            .map(|end| end.saturating_duration_since(Instant::now()));
                         let limit = http_headroom(vm);
-                        let sent = carrier.fetch(&pkg, &url, &method, headers, body, limit);
-                        if let Some(left) = left {
-                            vm.set_deadline(Some(Instant::now() + left));
-                        }
-                        return match sent {
+                        let began = Instant::now();
+                        let answer = carrier.fetch(&pkg, &url, &method, headers, body, limit);
+                        exclude_wait(vm, began);
+                        return match answer {
                             Ok(resp) => http_response_js(vm, resp),
                             Err(err) => Err(err.into_js_error(vm)),
                         };
@@ -808,6 +801,7 @@ impl CapSecResolver {
                         .and_then(|v| js_str(vm, v))
                         .map(Cow::into_owned)
                         .unwrap_or_default();
+                    let began = Instant::now();
                     let fetch_res = carrier.fetch_simple(
                         &pkg,
                         &url,
@@ -817,6 +811,7 @@ impl CapSecResolver {
                     );
                     drop(method);
                     drop(url);
+                    exclude_wait(vm, began);
                     match fetch_res {
                         Ok(resp) => {
                             let text = String::from_utf8_lossy(&resp.body);
@@ -881,6 +876,14 @@ impl CapSecResolver {
             )
             .map_err(|_| vm.make_range_error("capability table exhausted"))?;
         wrap_frozen_binding(vm, &[("invoke", invoke_fn)])
+    }
+}
+
+/// A script's time limit stops a loop that never ends. Waiting for a server or sending
+/// a file does not count.
+fn exclude_wait(vm: &mut Vm, began: Instant) {
+    if let Some(deadline) = vm.deadline() {
+        vm.set_deadline(deadline.checked_add(began.elapsed()));
     }
 }
 

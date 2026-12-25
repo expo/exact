@@ -358,6 +358,8 @@ fn text_box_trims_a_paragraph_to_its_edges() {
         "    text \"a\" column-count=2 text-box-trim=\"none\"\n",
         "    text \"a\" column-count=2 text-box=\"none cap alphabetic\"\n",
         "    text \"a\" columns=\"auto\" text-box=\"trim-both cap alphabetic\"\n",
+        "    text \"a\" columns=\"AUTO AUTO\" text-box=\"trim-both cap alphabetic\"\n",
+        "    text \"a\" column-count=\"AUTO\" text-box=\"trim-both cap alphabetic\"\n",
         "    text \"a\" column-count=2 text-box=\"trim-both cap alphabetic\" text-box-trim=\"none\"\n",
         "    text \"a\" columns=\"2\" column-count=\"auto\" text-box=\"trim-both cap alphabetic\"\n",
         "    text \"a\" column-count=2 text-box-trim=(yes ? \"none\" : \"none\")\n",
