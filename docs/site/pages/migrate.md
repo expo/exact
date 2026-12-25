@@ -82,6 +82,12 @@ type Note = {
 }
 ```
 
+The command keeps each [element custom property](styles.md#publish-a-value-to-a-web-stylesheet) and every `var(--name)` that reads it. Computed values such as ``--slider-progress=`${progress}%` `` stay as written.
+
+Custom properties go on elements. The command reports one in a `style`, state or `@media` block at its place in the original file. Write the property on the element and choose its value there. The compiler refuses names starting with `--exact-` or `--x-`, except the four `--exact-safe-area-inset-*` rows. Rename the others.
+
+A property set to `var(--exact-safe-area-inset-top)` takes the inset of the element whose style row reads it. If an element in between changes the inset, write the padding on the element that declares the property.
+
 If migration stops, the file stays unchanged. Fix each reported problem and run the command again. With `--json`, each finding has a `range` in the original file. If an error appears only after conversion, the message gives the converted line and column and `range` is `null`.
 
 Then check the app for each platform you ship. A check without a host can pass even when every target refuses the app. For example, check the iOS build with this command.
