@@ -845,12 +845,15 @@ fn seeded_scoped_rules_and_jar_metadata() {
         .iter()
         .find(|a| a["path"] == "lib.aar")
         .unwrap();
+    // A machine that sets KOTLIN_STDLIB adds the host's Kotlin library to every app library's scope.
+    let host = inventory["artifacts"].as_array().unwrap().iter();
+    let host = host.filter(|a| a["module"] == super::KOTLIN);
+    let mut scope = vec![archive["jars"]["classes.jar"].as_str().unwrap()];
+    scope.extend(host.map(|a| a["digest"].as_str().unwrap()));
+    scope.sort_unstable();
     assert_eq!(groups.len(), 2);
     for group in groups {
-        assert_eq!(
-            group["scope"],
-            serde_json::json!([archive["jars"]["classes.jar"]])
-        );
+        assert_eq!(group["scope"], serde_json::json!(scope));
     }
     let rules = groups
         .iter()
