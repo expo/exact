@@ -657,6 +657,7 @@ grow = [
   [113, "A smooth scroll to a row of a virtualized list on the web rests on that row when the rows between have not been measured, and stops when the reader scrolls."],
   [7, "Fix Back on split web sites and mouse swipes over a selection. A person who opens a page of a split site by its own address, follows a link and presses Back now returns to the same visit, with focus on the link."],
   [60, "A web check and a development build no longer encode fonts at Brotli's slowest setting."],
+  [83, "An app shows a file size or a length of time in the reader's language with the same characters on every host, and only an app that uses one of them has its code and units."],
 ]
 
 [[piece]]
@@ -3228,6 +3229,7 @@ grow = [
   [37, "An app keeps running when iOS measures a page that a replacement has just retired, and a development build names what refused a measurement."],
   [56, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
   [210, "A corner of a box can follow the round corner of the box around it, also where the platform chooses that radius."],
+  [168, "An app shows a file size or a length of time in the reader's language with the same characters on every host, and only an app that uses one of them has its code and units."],
 ]
 
 [[piece]]
