@@ -241,7 +241,13 @@ fn process(
         Some(carrier)
     } else {
         let tell = begun.tell.clone();
-        let worker = build.worker(&app, compiled.plan(), &map, begun.test_faults.as_ref())?;
+        let worker = build.worker(
+            &app,
+            compiled.plan(),
+            &map,
+            begun.test_faults.as_ref(),
+            mode,
+        )?;
         Some(match worker {
             Some(worker) => carried::inline_carrier(worker, tell),
             None => carry((carriers.process)(&app), tell),
@@ -293,7 +299,8 @@ impl<'a> SuitePlan<'a> {
             return Err("missing suite plan".into());
         };
         map.admit_hostless_calls()?;
-        self.build.worker(app, plan, map, None)
+        self.build
+            .worker(app, plan, map, None, CompileMode::Verification)
     }
 
     pub(super) fn new(
