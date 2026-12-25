@@ -101,19 +101,7 @@ fn gradient_layer(
         }
         ramp
     });
-    #[cfg_attr(exact_android_canvas, allow(unused_mut))]
-    let mut ends = [x / w, y / h, u / w, v / h];
-    // Core Animation measures along the line in the unit square, not in the box. Turn a
-    // diagonal line so that its stops cross the box at the declared angle.
-    #[cfg(not(exact_android_canvas))]
-    if fill.shape().is_none() && x != u && y != v {
-        let (dx, dy) = (u - x, v - y);
-        let (a, b) = (dx * w, dy * h);
-        let half = (dx * dx + dy * dy) / (a * a + b * b) / 2.;
-        let (a, b) = (a * half, b * half);
-        ends = [0.5 - a, 0.5 - b, 0.5 + a, 0.5 + b];
-    }
-    (ends, ramps)
+    ([x / w, y / h, u / w, v / h], ramps)
 }
 
 pub(in super::super) fn present<const SELECT: u32>(

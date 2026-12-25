@@ -52,14 +52,13 @@ func ramp(_ from: UInt32, _ to: UInt32) -> ExactSceneGradientRamp {
       ])
     root.frame = CGRect(x: 0, y: 0, width: width, height: height)
     root.backgroundColor = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
-    root.isGeometryFlipped = true
     root.actions = ["sublayers": NSNull()]
     renderer.layer = root
     renderer.bounds = root.bounds
   }
 
-  /// Rows of RGBA bytes, from the top, with `layer` in the top left corner. The layer leaves
-  /// the tree afterwards, so a later change to it does not animate.
+  /// Rows of RGBA bytes from y = 0, with `layer` at the origin. The layer then leaves the tree,
+  /// so a later change to it does not animate.
   func draw(_ layer: CALayer) -> [UInt8] {
     layer.frame.origin = .zero
     root.sublayers = [layer]
@@ -82,6 +81,22 @@ func ramp(_ from: UInt32, _ to: UInt32) -> ExactSceneGradientRamp {
     for pixel in stride(from: 0, to: bytes.count, by: 4) { bytes.swapAt(pixel, pixel + 2) }
     return bytes
   }
+}
+
+/// Whether a pixel of the box differs from its CSS colour by more than 4 of 255.
+func differs(
+  _ image: [UInt8], _ w: Int, _ h: Int, _ color: (Double, Double) -> [Double]
+) -> Bool {
+  for y in stride(from: 2, to: h, by: 5) {
+    for x in stride(from: 14, to: w - 14, by: 7) {
+      let want = color(Double(x) + 0.5, Double(y) + 0.5)
+      for channel in 0..<3 {
+        let got = Double(image[(y * 160 + x) * 4 + channel])
+        if abs(got - want[channel] * 255) > 4 { return true }
+      }
+    }
+  }
+  return false
 }
 
 @MainActor func run() -> [String] {
@@ -120,18 +135,8 @@ func ramp(_ from: UInt32, _ to: UInt32) -> ExactSceneGradientRamp {
       x / width
     }
     let image = screen.draw(owner)
-    var worst = 0.0
-    for y in stride(from: 2, to: h, by: 5) {
-      for x in stride(from: 14, to: w - 14, by: 7) {
-        let (px, py) = (Double(x) + 0.5, Double(y) + 0.5)
-        let want = stripe.over(circle.over([1, 1, 1, 1], px, py), px, py)
-        for channel in 0..<3 {
-          let got = Double(image[(y * 160 + x) * 4 + channel])
-          worst = max(worst, abs(got - want[channel] * 255))
-        }
-      }
-    }
-    if worst > 4 { failures.append("\(w)x\(h) colours") }
+    let wrong = differs(image, w, h) { stripe.over(circle.over([1, 1, 1, 1], $0, $1), $0, $1) }
+    if wrong { failures.append("\(w)x\(h) colours") }
     if image[0..<3] != [255, 255, 255] { failures.append("\(w)x\(h) corner") }
   }
   let bottom = owner.sublayers![0] as! CAGradientLayer
@@ -145,12 +150,20 @@ func ramp(_ from: UInt32, _ to: UInt32) -> ExactSceneGradientRamp {
   if masked[(30 * 160 + 120) * 4..<(30 * 160 + 120) * 4 + 3] != [255, 255, 255] {
     failures.append("mask")
   }
+  // One linear gradient at `45deg`, whose ends reach the corners.
   var row = ExactSceneLinearGradient()
-  row.end_x = 1
+  row.start_x = 0.5 - 55 / 160
+  row.start_y = 0.5 + 55 / 60
+  row.end_x = 0.5 + 55 / 160
+  row.end_y = 0.5 - 55 / 60
   row.light = ramp(teal, sand)
   snapshot.row = row
   NativeGradient.configure(view, snapshot, 1)
   NativeGradient.current(view)!.paint(owner, dark: false)
+  let diagonal = Layer(from: rgba(teal), to: rgba(sand)) { ($0 + 60 - $1) / 220 }
+  if differs(screen.draw(owner), 160, 60, { diagonal.over([1, 1, 1, 1], $0, $1) }) {
+    failures.append("diagonal")
+  }
   if owner.sublayers?.first !== bottom { failures.append("layer") }
   if bottom.type != .axial || bottom.sublayers?.isEmpty == false { failures.append("leftover") }
   return failures

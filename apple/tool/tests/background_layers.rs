@@ -23,6 +23,11 @@ fn layers_match_css_colours_and_clip_through_a_resize() {
             "100x60 colours, 160x60 colours",
         ),
         (
+            "layer.aim(source.start_x, source.start_y, source.end_x, source.end_y)",
+            "",
+            "100x60 colours, 160x60 colours",
+        ),
+        (
             "layer.cornerRadius = bottom.cornerRadius",
             "",
             "100x60 corner, 160x60 corner",

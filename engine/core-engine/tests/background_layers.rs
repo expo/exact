@@ -102,18 +102,16 @@ fn a_resize_moves_every_layer_and_one_linear_gradient_drops_them() {
             [w / 4., h / 2., w / 4. + far, h / 2. + far],
         );
         assert_eq!(middle.light.stops[0].rgba, 0x00ff00ff);
-        // Core Animation measures along this line in the unit square. The stops of `45deg`
-        // still reach the corners and cross the box at right angles to it.
-        let (u, v) = (top.end_x - top.start_x, top.end_y - top.start_y);
-        let at = |x: f32, y: f32| ((x - top.start_x) * u + (y - top.start_y) * v) / (u * u + v * v);
+        // Both ends are as far from the centre along each axis as `45deg` asks.
+        let reach = (w + h) / 4.;
         near(
+            points([top.start_x, top.start_y, top.end_x, top.end_y], size),
             [
-                at(0., 1.),
-                at(1., 0.),
-                at(10. / w, 1.),
-                at(0., 1. - 10. / h),
+                w / 2. - reach,
+                h / 2. + reach,
+                w / 2. + reach,
+                h / 2. - reach,
             ],
-            [0., 1., 10. / (w + h), 10. / (w + h)],
         );
         assert_eq!(top.light.stops[0].rgba, 0xff0000ff);
         assert_eq!(unused.light.count, 0);

@@ -4376,7 +4376,7 @@
         "android": "Nothing"
       },
       "rules": {
-        "light": "Light and dark ramps each hold count ordered stops with a unit fraction and RGBA colour. Endpoints are relative to the box. On Apple hosts a diagonal line is the one Core Animation needs in the unit square.",
+        "light": "Light and dark ramps each hold count ordered stops with a unit fraction and RGBA colour. Endpoints are relative to the box.",
         "radial": "A set bit makes that layer radial, counting up from the bottom one: it starts at the centre and ends at the centre plus both radii.",
         "above": "The first above_count layers paint over this one, in order. Only a build with `exact_background_layers` has these fields (LLP 1066)."
       }
