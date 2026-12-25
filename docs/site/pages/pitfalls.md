@@ -230,6 +230,10 @@ component App:
 
 When an action fails partway, Exact undoes every write it made and keeps the state from before the press. Two causes compile without an error. One is a number that isn't finite, such as the result of `0 / 0`. The other is more than 65,536 list steps in one action. Check a divisor before you divide, and give a list a maximum length, as in `state items: Item[256] = []`. [Evaluation limits](contract.md#evaluation-limits) explains the count.
 
+### A list updates on the web and not on a phone or a Mac
+
+With many rows, a page that works on the web can keep its old rows on iOS, macOS, Android, Linux or Windows, or show the message meant for a failed request. One evaluation there may take at most 65,536 list steps, and a refused update also makes `failed(x)` true for the resource whose reply caused it. `exact check` names the place in a `lower-termination-bound` warning, and a development page on the web prints `IterationLimit` in the browser console. [Evaluation limits](contract.md#evaluation-limits) shows how to write it with fewer steps.
+
 ### A child component starts again when it comes back
 
 A child's state belongs to its place in the view. When an `if` hides the child and shows it again, the engine starts its state from the declared values. A child that declares a [`task`](contract.md#timers) keeps its state, and the static web build can keep it for any child. If a value must survive, keep it in the parent and pass it down. If it must start again, set it in the action that shows the child.
@@ -434,7 +438,12 @@ A host can accept a control that it doesn't draw yet, as Android does with `inpu
 
 ### A browser test reports `unknown`
 
-`exact test web` runs `at`, plain `tap`, `type`, `back` and `expect text`. It checks the whole case before opening a browser. If any step is unsupported, the case is `unknown` and no steps run. Test the clock, requests and layout with plain `exact test`. See [Run a file in a browser](testing.md#run-a-file-in-a-browser).
+`exact test web` accepts only some steps:
+
+- **At launch:** `at`, `size`, `epoch`, `time-zone`, `locale`, `stored NAME JSON`, `before data`, and `prefer` with `prefers-color-scheme` or `prefers-reduced-motion`.
+- **After launch:** plain `tap`, plain `type` (without `append`), the Enter key in a field, `back`, `expect text`, `expect tree` and screenshot comparisons.
+
+It checks the whole case before opening a browser. If any step is unsupported, the case is `unknown` and no steps run. A `stored` line also makes the case `unknown` in an app with web sign-in. To advance the clock, answer requests or check layout, use plain `exact test`. See [Run a file in a browser](testing.md#run-a-file-in-a-browser).
 
 ### A resource stays pending in a test
 

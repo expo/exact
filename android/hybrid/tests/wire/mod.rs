@@ -71,6 +71,8 @@ pub struct Node {
     pub text_align: u8,
     pub font_size: f32,
     pub letter_spacing: f32,
+    /// Whether a line that is too long keeps both of its ends.
+    pub cuts_middle: bool,
     pub max_lines: u32,
     pub pointer_none: bool,
     pub opacity: Option<f32>,
@@ -84,6 +86,8 @@ pub struct Node {
     pub picker: Option<(u8, i32, i32)>,
     /// A select's chosen index, then the title, value and state of each option.
     pub choices: Option<(i32, Vec<(String, String, bool)>)>,
+    /// A slider's value, minimum, maximum and step.
+    pub range: Option<[f32; 4]>,
     pub field_insets: [f32; 4],
     pub field_margins: [f32; 2],
     pub field_dark: bool,
@@ -332,7 +336,8 @@ impl Mirror {
                 node.font_size = r.f32();
                 r.take(2 + 4);
                 let alignment = r.u8();
-                node.text_align = alignment & 0x7f;
+                node.text_align = alignment & 0x3f;
+                node.cuts_middle = alignment & 0x40 != 0;
                 node.text_flags = r.u8();
                 node.has_text_color = (node.text_flags & 16) != 0;
                 node.pointer_none = (node.text_flags & 32) != 0;
@@ -411,6 +416,7 @@ impl Mirror {
                 }
                 node.picker = None;
                 node.choices = None;
+                node.range = None;
                 node.field_dark = false;
                 node.caret_color = None;
                 node.field_hints = match has_hints {
@@ -432,6 +438,10 @@ impl Mirror {
                             .map(|_| (r.string(), r.string(), r.u8() != 0))
                             .collect();
                         node.choices = Some((chosen, options));
+                        None
+                    }
+                    10 => {
+                        node.range = Some(std::array::from_fn(|_| r.f32()));
                         None
                     }
                     7 => {

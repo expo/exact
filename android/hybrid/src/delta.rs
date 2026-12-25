@@ -31,6 +31,7 @@ pub(crate) const KIND_SVG: u8 = 8;
 pub(crate) const KIND_NATIVE_VIEW: u8 = 9;
 /// The switch follows as 13.
 pub(crate) const KIND_CHECKBOX: u8 = 12;
+pub(crate) const KIND_RANGE: u8 = 14;
 pub(crate) const MASK_PAINT: u8 = 1 << 1;
 pub(crate) const MASK_TEXT_STYLE: u8 = 1 << 2;
 pub(crate) const MASK_CLIP: u8 = 1 << 3;
@@ -157,8 +158,10 @@ impl Session {
             {
                 *entry |= MASK_PAINT;
             }
-            // The state and `disabled` choose the colour that a toggle is drawn in.
-            if bit & MASK_GEOM != 0 && crate::fields::toggle(_item.node.kind) {
+            // The state and `disabled` choose the colour that a toggle or slider is drawn in.
+            let kind = _item.node.kind;
+            if bit & MASK_GEOM != 0 && (crate::fields::toggle(kind) || crate::fields::slider(kind))
+            {
                 *entry |= MASK_TEXT_STYLE;
             }
             // Each calendar button caption combines the ISO value and current bounds.
@@ -426,6 +429,13 @@ impl Session {
             #[cfg(all(exact_native, exact_date_input))]
             for row in &rev.form_controls {
                 if crate::fields::is_date(snapshot, row.node) {
+                    add_mask(row.node, MASK_META_STR);
+                }
+            }
+            #[cfg(all(exact_native, exact_android_slider))]
+            for row in &rev.form_controls {
+                let item = snapshot.item(row.node);
+                if item.is_some_and(|item| crate::fields::slider(item.node.kind)) {
                     add_mask(row.node, MASK_META_STR);
                 }
             }
@@ -916,6 +926,9 @@ impl Session {
                     };
                     #[cfg(exact_typography)]
                     {
+                        if ts.overflow == 2 {
+                            text_align |= 0x40;
+                        }
                         if ts.line_height_set != 0 {
                             line_height = ts.line_height;
                         }
@@ -958,7 +971,8 @@ impl Session {
                 push_f32(&mut buf, font_size);
                 push_u16(&mut buf, font_weight);
                 push_f32(&mut buf, line_height);
-                // The alignment byte announces an optional spacing after the line limit.
+                // The alignment byte also has the place of the ellipsis, and announces an optional
+                // spacing after the line limit.
                 buf.push(text_align | (u8::from(spacing != 0.) << 7));
                 // Bits 2 and 3 carry underline and line-through.
                 buf.push(text_flags | (has_text_color << 4));

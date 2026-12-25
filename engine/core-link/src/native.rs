@@ -301,6 +301,9 @@ pub fn enable_plan_updates(links: &mut String) {
         TEXT_FIT,
         REREADS,
         FORMAT_HOURS,
+        FIRST_DAY,
+        LOCALE_CHOICE,
+        FULL_DATES,
     ] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);
@@ -1173,7 +1176,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         OpenAnimation,
         HitSlop,
         InitialColour,
-        Range,
         Radio,
         PullToRefresh,
         Frame(String),
@@ -1191,9 +1193,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         });
     }
     let mut record = |gap, site| gaps.entry(gap).or_default().insert(site);
-    for node in exact_core_plan::range_inputs(p) {
-        record(Gap::Range, AdmissionSite::Node(node));
-    }
     for (i, node) in p.nodes.iter().enumerate() {
         let radio = node.node_type == exact_core_plan::vocab::NodeType::Control as u8
             && exact_core_plan::node_bindings(p, &node).any(|b| {
@@ -1305,11 +1304,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.initial-colour".into(),
                 "Android cannot read this record field as a colour.".into(),
                 "Initialize the field with a colour such as `#123456` or `AccentColor`.".into(),
-            ),
-            Gap::Range => (
-                "input.range".into(),
-                "Android cannot display or adjust `input type=\"range\"`.".into(),
-                "Use buttons to set the value or change it by one step.".into(),
             ),
             Gap::Radio => (
                 "host.android.unpresented-control.radio".into(),

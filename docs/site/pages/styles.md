@@ -38,6 +38,29 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 `exact check` refuses a `class=` that names no style in the file or its imports (`lower-unknown-class`), a parameterized style without arguments or a plain one with parentheses (`syntax-style-args`), a computed row in a style without parameters (`contract-style-literal`), a row written as CSS, such as `padding: 8` (`syntax-expected-attr`), `@media (prefers-color-scheme: dark)` in place of `light-dark()` (`syntax-media-unsupported`), and an attribute in `with style(...)` that children do not inherit (`syntax-with-style-non-inherited`).
 
+### Leave a property to the class
+
+Pass a `number?` or `string?` to a CSS property that takes that kind of value. With `some(64)`, the card below is 64 pixels wide. With `none`, the class supplies its width of 120 pixels. If neither a class nor an earlier declaration sets the property, the element keeps its usual value.
+
+```contract
+style Card:
+  width=120
+
+component App:
+  state maybeWidth: number? = none
+  action narrow:
+    maybeWidth = some(64)
+  action reset:
+    maybeWidth = none
+  view:
+    column:
+      column class=Card width=maybeWidth height=8 background-color="blue"
+      button "Narrow" press=narrow
+      button "Reset" press=reset
+```
+
+You can also write `top=(open ? some("3px") : none)`. Use one kind of present value, either numbers or strings. A quoted `"none"` is a CSS keyword, as in `display="none"`. Each host's limits on computed values still apply.
+
 ### Size a component where it is used
 
 A component can let each use set its size. It declares `style: sizing?` and writes `style=[style]` on its one outer element. The use passes a named style.
@@ -67,6 +90,20 @@ The first title fills the space beside the count and ends in an ellipsis when it
 - A component that starts with another component passes the style on: `Title(value=name, style=[style])`.
 - No style of the app can be named `style` (`syntax-sizing-name`).
 - `style` goes on one element that is always there (`syntax-sizing-place`). Put a `column` around a view that starts with an `if`, a loop or several elements.
+
+### Keep the end of a long file name
+
+On iOS, macOS, Android and Linux, `-exact-middle` puts the ellipsis in the middle of a line that is too long, so names that differ at the end stay apart.
+
+```contract
+component App:
+  view:
+    column width=200:
+      text "https://example.org/courses/2026/autumn/lesson-01.pdf" white-space="nowrap" overflow="hidden" text-overflow="-exact-middle"
+      text "https://example.org/courses/2026/autumn/lesson-02.pdf" white-space="nowrap" overflow="hidden" text-overflow="-exact-middle"
+```
+
+The `text` needs a literal `white-space="nowrap"` and no elements inside it. Screen readers and copied text have the whole line. The web, Windows and the terminal refuse the value: give the file name a `text` of its own there.
 
 ### Change a style with the width of the window
 
@@ -100,6 +137,18 @@ text "Label" class=(size == "sm" ? Small : size == "md" ? Medium : none)
 A choice can have up to 16 arms, including repeated names and `none`. The compiler checks every style name, even when a literal prop determines the choice at build time. If a style sets a prop such as `buttonStyle`, set it in every possible style or on the element itself.
 
 Use `style=[Badge(urgent)]` to pass state to a parameterized style. iOS, Android, macOS and Linux accept both forms. On the web, run `exact check web` to see which rows can change with state.
+
+### Set the height of a line
+
+A bare number in `line-height` is a multiple that each element applies to its own font size. `em` and a percentage are a length of the element that has the property, and the elements inside inherit that length, as in CSS.
+
+| `line-height` on a 20 px `column` | Its own lines | A 40 px `text` inside |
+|---|---|---|
+| `1.5` | 30 px | 60 px |
+| `"1.5em"` or `"150%"` | 30 px | 30 px |
+| `"24px"` | 24 px | 24 px |
+
+A number suits text of several sizes.
 
 ### Reserve room for lines of text
 
@@ -140,6 +189,42 @@ iOS draws one of these shadows for each element:
 - To stack two shadows, put a `drop-shadow()` on an element around the one that has the first shadow.
 - To combine a shadow with `blur()`, put the `blur()` on the inner element and the `drop-shadow()` on an element around it. iOS refuses a `blur()` around an element that has a shadow.
 - An element that clips or scrolls cannot cast either shadow. This includes `scroll`, `list` and any `overflow` other than `visible`. Put a `drop-shadow()` on an element around it.
+
+### Layer gradients behind a container
+
+`background-image` takes up to four gradients, separated by commas. The first one paints above the others. This card puts a glow over a diagonal gradient:
+
+```contract
+component App:
+  view:
+    view height=160 background-image="radial-gradient(circle at 25% 50%, #ffffff66, transparent 70%), linear-gradient(45deg, navy, teal)"
+```
+
+This app passes `exact check` on the web, iOS and macOS. Each host takes different gradients:
+
+- **iOS and macOS** draw linear and radial layers.
+- **Android** draws one linear gradient. Keep only the `linear-gradient()` layer there. To ship both versions in one app, choose by platform as in the example below.
+- **The web** also draws `conic-gradient()`, `repeating-linear-gradient()`, stops in `px`, system colors such as `AccentColor` in a stop, and an `in <space>` interpolation clause (such as `in oklch`) between plain sRGB colors.
+- **Linux, Windows and terminal apps** refuse `background-image`. Use `background-color` instead.
+
+On iOS, macOS and Android, each gradient can expand to at most 16 stops (stops after `0%` or before `100%`, `transparent` stops and transitions between different nonzero alphas add extra stops). Write stop positions as percentages or omit them, and use fixed colors or `light-dark()`. These hosts accept `background-image` only on box containers such as `view`, `column` or `row`, and refuse it on other elements such as `text`, `button` or `scroll`. Put it on a container around the element.
+
+Write each `background-image` as a complete literal. To switch gradients, choose between complete literals, as in `background-image=(on ? "linear-gradient(45deg, navy, teal)" : "linear-gradient(90deg, navy, teal)")`. `exact check` refuses an interpolated angle or color on the web and iOS, built macOS and Android apps cannot parse one at run time (see [Diagnose a style refusal](platforms/android.md#diagnose-a-style-refusal)), and the web also refuses a gradient read from a string state.
+
+This app reads the platform from [`exactPage()`](../../@main/modules/BUILTINS.md#read-the-time-the-screen-and-the-page) to draw one gradient on Android and both layers on the web, iOS and macOS:
+
+```contract
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.platform == "android":
+        view height=160 background-image="linear-gradient(45deg, navy, teal)"
+      else:
+        view height=160 background-image="radial-gradient(circle at 25% 50%, #ffffff66, transparent 70%), linear-gradient(45deg, navy, teal)"
+```
 
 ## Publish a value to a web stylesheet
 
@@ -253,6 +338,8 @@ component App:
         ::selection:
           background-color="light-dark(#bfdbfe, #1e3a8a)"
 ```
+
+A placeholder colour can follow state, such as `color=(invalid ? "#bc002d" : "#6b7280")` for an empty field that fails a check.
 
 This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses `::selection`.
 

@@ -254,7 +254,11 @@ fn paint_roles(snap: &Snapshot, id: u32) -> Option<ColourRoles> {
         use ColourRole as R;
         let mut roles = authored.unwrap_or_default();
         let node = &snap.item(id)?.node;
-        if node.kind == exact_scene::Kind::Progress as u32 {
+        if crate::fields::slider(node.kind) && node.flags & flag::DISABLED != 0 {
+            roles.tint = R::GrayText;
+        } else if node.kind == exact_scene::Kind::Progress as u32
+            || crate::fields::slider(node.kind)
+        {
             roles.tint = R::AccentColor;
         } else if let Some(on) = crate::fields::checked(snap, id) {
             roles.tint = match on {
@@ -404,7 +408,12 @@ pub(crate) fn collect_role_invalidations(
             Some(Table::Paint) => {
                 paint_changed.insert(id);
             }
-            Some(Table::ColourRoles | Table::Material | Table::ButtonFace) => {
+            #[cfg(exact_dynamic_colours)]
+            Some(Table::ColourRoles) => {
+                paint_changed.insert(id);
+                update_surface_chain(snap, id, state);
+            }
+            Some(Table::Material | Table::ButtonFace) => {
                 paint_changed.insert(id);
                 update_surface_chain(snap, id, state);
             }

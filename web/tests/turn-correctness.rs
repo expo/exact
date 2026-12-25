@@ -76,10 +76,22 @@ fn publish_files(
         {
             std::fs::rename(&out, dest.join(name)).unwrap();
         } else if regions.is_dir() {
-            // A stand-alone document still needs its external scripts.
-            let site = dest.join(name);
-            std::fs::create_dir(&site).unwrap();
-            std::fs::rename(regions, site.join("regions")).unwrap();
+            // A stand-alone document still needs the external scripts that it names. The other
+            // documents of its site, which stay behind, can name more.
+            let html = std::fs::read_to_string(out.join("index.html")).unwrap();
+            let own: Vec<_> = (std::fs::read_dir(regions).unwrap())
+                .map(|file| file.unwrap())
+                .filter(|file| html.contains(file.file_name().to_str().unwrap()))
+                .collect();
+            if !own.is_empty() {
+                let site = dest.join(name);
+                std::fs::create_dir(&site).unwrap();
+                std::fs::create_dir(site.join("regions")).unwrap();
+                for file in own {
+                    std::fs::rename(file.path(), site.join("regions").join(file.file_name()))
+                        .unwrap();
+                }
+            }
         }
     }
     result
@@ -233,12 +245,16 @@ fn literal_regions_survive_css_expansion() {
 #[test]
 fn a_page_with_its_own_scroll_box_has_no_literal_regions() {
     let source = include_str!("commit-windows/handoff-literal/app.contract");
-    for (own, split) in [
-        ("", true),
-        (" overflow-y=\"auto\" scroll-restoration=\"manual\"", false),
+    for (name, own, split) in [
+        ("literal-page-box", "", true),
+        (
+            "literal-own-box",
+            " overflow-y=\"auto\" scroll-restoration=\"manual\"",
+            false,
+        ),
     ] {
         let source = format!("{source}      column height=40{own}:\n        text \"Own\"\n");
-        let site = publish_with("literal-own-box", &source, false, |_| ());
+        let site = publish_with(name, &source, false, |_| ());
         let detail = &site.result["regions"]["templates"]["detail"];
         assert_eq!(detail.is_string(), split, "{detail}");
     }
@@ -988,10 +1004,10 @@ fn covered_members_fixture_publishes() {
         // `-window`, `-scroller` and `member-routed`.
         for (name, source, release, dev) in [
             ("member-shared", shared, 13765, 21321),
-            ("member-shared-window", &shared_window, 15673, 23390),
+            ("member-shared-window", &shared_window, 15830, 23390),
             ("member-shared-scroller", &shared_scroller, 14754, 22303), // Task placement adds 12 Brotli bytes.
             // Only the held field listens for its release: +5 development.
-            ("member-shared-equal", &shared_equal, 13443, 21327),
+            ("member-shared-equal", &shared_equal, 13466, 21327),
             (
                 "member-routed",
                 routed,
