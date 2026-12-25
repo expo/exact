@@ -970,6 +970,9 @@ impl Emitter<'_> {
                 }
                 format!("(.call \"t\" [{}])", parts.join(", "))
             }
+            Expr::Call(name, args, span) if name == "pending" && args.len() == 2 => {
+                return Err(refuse("keyed pending reads are outside the model", *span))
+            }
             // `pending(x)`/`failed(x)` name a resource or a mutation: a
             // prop's ascription around the name is not an expression here.
             Expr::Call(name, args, _)
@@ -1007,6 +1010,12 @@ impl Emitter<'_> {
                             }
                             exact_plan::StdlibDefault::Str(s) => format!("(.str {})", string(s)),
                         });
+                    }
+                    if f.platform() {
+                        parts.push(format!(
+                            "(.str {})",
+                            string(exact_plan::page::HOST_PLATFORM)
+                        ));
                     }
                     // The format locale, last, as lowering passes it.
                     if f.localized() {
@@ -1249,6 +1258,9 @@ impl Emitter<'_> {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 format!("(.command {} [{}])", string(name), parts.join(", "))
+            }
+            Stmt::Send { key: Some(key), .. } => {
+                return Err(refuse("keyed sends are outside the model", key.span()))
             }
             Stmt::Send {
                 target,

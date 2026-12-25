@@ -156,7 +156,8 @@ pub use native::{is_module_tag, module_tags, names_tokens_outside_views};
 pub use native_typed::{DeclaredView, EVENT_MARKER};
 pub use selection::{AttributeArms, Selection};
 pub use sites::{
-    ButtonSite, CaptureSites, Declared, EventFields, NodeSite, Origin, Presentation, Sites, Written,
+    ButtonSite, CaptureSites, Declared, EventFields, Expansions, NodeSite, Origin, Presentation,
+    Sites, Written,
 };
 pub use states::PRESS_OPACITY_TO;
 pub use stmts::merge_updates;
@@ -587,6 +588,9 @@ fn lower_with_sites(
     *cx = std::mem::take(&mut l.cx);
     match lowered {
         Ok(()) => {
+            if let Some(sites) = &mut l.sites {
+                sites.expansions = std::mem::take(&mut l.b.expansions);
+            }
             let mut plan = std::mem::take(&mut l.b).finish().map_err(|e| LowerError {
                 id: "lower-invalid-plan",
                 message: format!("{e:?}"),
@@ -802,6 +806,13 @@ fn lower_body<'a>(
             contract_syntax::MutationMode::Parallel => exact_plan::MutationMode::Parallel,
         };
         l.b.set_mutation_mode(l.mutations[i], mode);
+        if let Some(key) = root_types.send_keys.get(&i) {
+            let ty = l.ty_id(key)?;
+            l.b.send_key(l.mutations[i], ty);
+            if let Some(sites) = &mut l.sites {
+                sites.send_key.get_or_insert(m.span);
+            }
+        }
         if let Some((name, _)) = &m.then {
             let action = l.actions[l.action_names[name.as_str()]];
             l.b.set_mutation_then(l.mutations[i], action);

@@ -20,7 +20,7 @@ Choose a section by ID prefix.
 - [Imports and blocks](#imports-and-blocks): `contract-*`
 - [First frame](#first-frame): `bake-*`
 - [App manifests](#app-manifests): `manifest-*`, `app-*`, `grant-*`, `intents-*`, `module-*`, `quick-actions-*`, `search-index-*`, `strings-*`
-- [Hosts and targets](#hosts-and-targets): `android-*`, `character-range-*`, `event-stream-*`, `focus-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `screenshot-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
+- [Hosts and targets](#hosts-and-targets): `android-*`, `character-range-*`, `event-stream-*`, `focus-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `screenshot-*`, `send-key-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
 - [Design files](#design-files): `forma-*`
 - [Data and sources](#data-and-sources): `data-*`, `source-*`, `call-*`
 - [Widgets, watch and terminal](#widgets-watch-and-terminal): `snapshot-*`, `watch-*`, `terminal-*`
@@ -635,7 +635,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-expected-string`
@@ -4141,6 +4141,16 @@ component App:
 3:20 [type-scroll-into-view] a keyed reveal needs a `list virtualized=true` with `id="feed"`. To reveal an element, use `scrollIntoView("feed")` without a key
 ```
 
+### `type-send-key`
+
+```text
+Declare `…` as `parallel` or remove `key=` from this send.
+Supply `key=` on every send to `…`.
+Use `on failed(e)` or supply `key=` on every parallel send to `…`.
+Use a `…` key for `…` here as on its other sends. This key has type `…`.
+Use a string, number or bool as the key for `…`. This expression has type `…`.
+```
+
 ### `type-send-midi`
 
 ```contract
@@ -6738,14 +6748,13 @@ component App:
 ### `lower-fn-depth`
 
 ```text
-`…` expands too deeply
+… calls go more than … deep. The most steps so far: …. Give a value that several places read its own `derive`, and move a long calculation to `app.ts` behind a `resource`
 ```
 
 ### `lower-fn-size`
 
 ```text
-`fn` expansion exceeded … steps: move shared work into a `derive`
-`…` expands past … calls: move shared work into a `derive`
+… expands past …. The most steps so far: …. Give a value that several places read its own `derive`, and move a long calculation to `app.ts` behind a `resource`
 ```
 
 ### `lower-font-duplicate`
@@ -8612,8 +8621,8 @@ an `svg` or `g` holds SVG elements (svg, g, path, polyline, polygon, circle, ell
 ### `lower-svg-length`
 
 ```text
-`…()` on SVG `…` is refused: use user units (unitless), px, in, cm, mm, pt, pc or %, with no space before the unit
-`…` on SVG `…` is refused: use user units (unitless), px, in, cm, mm, pt, pc or %, with no space before the unit
+`…()` on SVG `…` is refused: use user units (unitless), px, in, cm, mm, Q, pt, pc or %, with no space before the unit
+`…` on SVG `…` is refused: use user units (unitless), px, in, cm, mm, Q, pt, pc or %, with no space before the unit
 ```
 
 ### `lower-svg-use-foreign-object`
@@ -10200,6 +10209,12 @@ Rebuild the plan for … to read exactPage().platform
 `…` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`.
 ```
 
+### `send-key-target`
+
+```text
+`…` cannot track parallel sends to `…` by `key=`. Use distinct mutations for fixed IDs or an app-owned write store for a dynamic list.
+```
+
 ### `share-file-target`
 
 ```text
@@ -11416,7 +11431,7 @@ a snapshot has no timer or `every`; return dated entries from the refresh functi
 ### `terminal-refused`
 
 ```text
-`…` on `…`: a terminal entry cannot draw `…`
+`…` on `…`: a terminal entry cannot draw `…`…
 ```
 
 ### `terminal-tag`
@@ -11626,10 +11641,6 @@ formatting would change the parsed program; source was not written
 ```
 
 ### `lean-unexpanded`
-
-Read the full message for this ID in the compiler output for your program.
-
-### `migrate-scoped-property`
 
 Read the full message for this ID in the compiler output for your program.
 
