@@ -299,7 +299,7 @@ pub(crate) fn script(
     }
     let texts = crate::texts::runtime(plan, census)?;
     if census.split_regions && crate::texts::loads(plan) {
-        (page.region_edits).extend(crate::texts::continued(&texts, js.len()));
+        (page.region_edits).extend(crate::texts::continued(plan, &texts, js.len()));
     }
     js.push_str(&texts);
     let persisted_slots = crate::web_persist::eligible_slots(plan, census, &reached);
