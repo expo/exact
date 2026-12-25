@@ -255,14 +255,14 @@ fn the_device_template_links_the_readers_of_every_app_it_accepts() {
 /// that asks for a development build is empty in it.
 #[test]
 fn the_module_sdk_links_the_hooks_of_the_device_template() {
-    let link = |build, options| {
-        let placeholder = root().join("apple/development/app.contract");
-        Linked::of(build, options, &placeholder, &Included::new()).unwrap()
+    let link = |build, options, app| {
+        Linked::of(build, options, &root().join(app), &Included::new()).unwrap()
     };
     let template = BuildAction::LinkOwn(Own::DynamicCore);
-    let template = link(template, Options::development(false));
+    let development = Options::development(false);
+    let template = link(template, development, "apple/development/app.contract");
     let kit = BuildAction::ModuleHost(Path::new("kit"));
-    let kit = link(kit, Options::release(false));
+    let kit = link(kit, Options::release(false), "apps/frame/app.contract");
     let (filled, in_kit) = (hooks(&template.links), hooks(&kit.links));
     let mut left_out = Vec::from_iter(filled.difference(&in_kit).copied());
     left_out.extend(template.names.difference(&kit.names).map(String::as_str));
@@ -271,8 +271,6 @@ fn the_module_sdk_links_the_hooks_of_the_device_template() {
         "func clearTextInputPrivateCapture",
         "func keepTurnRecords",
         "func recordTextInputSink",
-        // The sample app that the module SDK is built from has the grant that links the writer.
-        "apple/clipboard/ClipboardCommands.swift",
     ];
     assert_eq!(left_out, expected);
 }
