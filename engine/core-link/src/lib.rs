@@ -115,6 +115,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         scalars: plan.counts_scalars(),
         dates: plan.has_date_styles(),
         full_dates: plan.has_full_dates(),
+        file_sizes: prints_file_sizes(plan),
         first_day: exact_origin_state::time::reads_first_day(plan),
         locale_choice: plan.chooses_locale(),
         route_results: plan.has_route_results(),
@@ -202,6 +203,21 @@ fn selected(enabled: bool, link: &str) -> &str {
     } else {
         "None"
     }
+}
+
+/// Whether any code calls `formatNumber` with `"file"`: its style, no code and a format locale.
+fn prints_file_sizes(p: &Plan) -> bool {
+    use exact_plan::{Opcode, Stdlib, StrId};
+    let code = p.code_bytes();
+    let ops: Vec<_> = exact_plan::bytecode::instructions(&code)
+        .flatten()
+        .collect();
+    ops.windows(4).any(|call| {
+        call[3].op == Opcode::Call
+            && call[3].args[0] == Stdlib::FormatNumber as u64
+            && call[0].op == Opcode::Str
+            && p.str(StrId(call[0].args[0] as u32)) == "file"
+    })
 }
 
 /// Whether the app writes a time in its own language or reads the tag that names its hours.
@@ -311,6 +327,9 @@ fn link_product<const EMIT: bool>(
     }
     if module_development || p.has_full_dates() {
         out.push_str(exact_plan::code_links::FULL_DATES);
+    }
+    if module_development || prints_file_sizes(p) {
+        out.push_str(exact_plan::code_links::FILE_SIZES);
     }
     if module_development || uses_format_hours(p) {
         out.push_str(exact_plan::code_links::FORMAT_HOURS);
@@ -841,6 +860,7 @@ fn style_entries<const EMIT: bool>(
                         }
                         (F::Corner(i), V::Points(n)) => format!("points({i}, {n})"),
                         (F::Corner(i), V::Percent(n)) => format!("percent({i}, {n})"),
+                        (F::Corner(i), V::Concentric(n)) => format!("concentric({i}, {n})"),
                         (F::Translate, V::Pair(p)) => format!("translate({p:?})"),
                         (F::TranslatePercent, V::Pair(p)) => format!("translate_percent({p:?})"),
                         (F::TranslateZ, V::Points(n)) => format!("translate_z({n})"),
@@ -1091,7 +1111,12 @@ fn style_entries<const EMIT: bool>(
                 {
                     for &(name, _) in palette.iter() {
                         let value = Value::str(name);
-                        arm(&value, parse_fn(p, &b, &value)?)?;
+                        let declaration = parse_fn(p, &b, &value);
+                        // A placeholder takes no system colour, so a token with one has no arm.
+                        if declaration.is_none() && id == StyleId::PlaceholderColor {
+                            continue;
+                        }
+                        arm(&value, declaration?)?;
                     }
                 }
                 if native::supports_open_paint(host, id, field) {
