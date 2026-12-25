@@ -637,6 +637,8 @@ grow = [
   [7, "Leave out the window queries that no route has. A page with reused windows named them by its address and the identity queries in it."],
   [51, "The placeholder of a field can take its colour from state, a theme or a row, and shows it before the page's script runs."],
   [41, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
+  [1, "Publish web apps that read the platform only to choose a view. resource page = exactPage() as shape Page … if page.platform == \"web\": text \"Web arm\""],
+  [208, "A live page writes numbers, dates and times in the reader's language from the core's own locale records, and only a page that shows a localized value carries the functions and the forms."],
 ]
 
 [[piece]]
@@ -2032,6 +2034,7 @@ grow = [
   [185, "A paste is cut before it enters an iOS field, so Undo no longer ends the app."],
   [16, "A person can grab a Markdown block by its handle on macOS and drag it to another place, as on the web."],
   [42, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
+  [39, "A list keeps the rows a person is reading in place when a picture above them loads, on iOS, Android and macOS."],
 ]
 
 [[piece]]
@@ -5450,6 +5453,7 @@ grow = [
   [24, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
   [27, "On Linux, a drag, a hold or a swipe on an element inside a button runs its gesture and does not press the button, and a tap presses it."],
   [26, "Linux apps with translations, a clock or a countdown open windows with selects, checkboxes, menus and page facts, and a refused combination names what to leave out."],
+  [48, "Linux apps keep recent reminder destinations across exits and discard expired tickets without displacing actions in portable windows."],
 ]
 
 [[piece]]
@@ -6067,6 +6071,7 @@ grow = [
   [32, "An app can play, schedule and change its own short sounds on iOS and macOS."],
   [155, "A list on macOS keeps the rows a person is reading in place when new rows arrive during a scroll of any length."],
   [312, "A person can grab a Markdown block by its handle on macOS and drag it to another place, as on the web."],
+  [28, "A list keeps the rows a person is reading in place when a picture above them loads, on iOS, Android and macOS."],
 ]
 
 [[piece]]
