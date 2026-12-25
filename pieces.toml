@@ -606,6 +606,7 @@ grow = [
   [13, "Name the file that keeps a build from replacing its output, and accept the output once it is gone"],
   [4, "Refuse a damaged icon before a site is published"],
   [5, "Give the build command when the server has no record of the site"],
+  [26, "Bring routed web pages back under their byte limits. Back and Forward put focus on the element that had it, or else on the first heading of the page on top."],
 ]
 
 [[piece]]
@@ -4466,7 +4467,6 @@ grow = [
   [3, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
   [3, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
   [2, "A switch and a checkbox show their state on Android, turn on a tap on them, beside them or on their label, and say the state to a screen reader."],
-  [644, "Android apps can keep library classes used through reflection, preserve service discovery through shrinking and verify the selected classes and providers in the signed package."],
 ]
 
 [[piece]]
