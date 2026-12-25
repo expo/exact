@@ -1573,7 +1573,7 @@ component App
 | `currententrychange` | When the page shows another document, or its title or history changes. After a redirect, `e.url` is the final address. |
 | `navigatesuccess` | When the document has loaded. |
 | `navigateerror` | When a page fails to load. `e.error` is `NetworkError` for a failed request or an HTTP error status, `AbortError` after `stopLoading`, `InvalidStateError` when `traverseHistory` finds no entry, `NotSupportedError` for an address that is not HTTP, HTTPS or `about:blank`, and `crashed` when the page’s process ends. `e.message` gives the reason. |
-| `navigate` | Before the page follows a link that someone pressed. `e.destination` is the link and `e.url` the page that holds it. The page goes there by itself, and `exact check` refuses `preventDefault()` in the action. |
+| `navigate` | When someone presses a link that opens in the page. `e.destination` is the link and `e.url` the page that holds it. The page goes there without waiting for the action, and `exact check` refuses `preventDefault()` in the action. |
 
 Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true until the document has loaded. The `url` of a `data:text/html` page is `about:blank`. Android leaves the other fields empty.
 
