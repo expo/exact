@@ -181,7 +181,7 @@ colour: Keep default accents and controls. Prefer `label`, `secondary-label`, `s
     text("Total", color="-exact-secondary-label")
     view(padding=12, background-color="-exact-secondary-background"):
       text("Over", color="-exact-system-red")
-reading and writing data: Share HTTP via `api`. Draw rows while `current(x)`: they outlast a failed refresh; `match` (`Ok`, `Pending`, `Failed`, `Idle`) replaces them. `then act` runs on success. `added is Pending` guards retries. `parallel` runs both.
+reading and writing data: Share HTTP via `api`. Draw rows while `current(x)`: they survive failure; `match` (`Ok`, `Pending`, `Failed`, `Idle`) hides them. `then act` runs on success. `added is Pending` guards retries. `parallel` runs both.
   type Reply = { ok: bool }
   api store:
     url "https://api.example/items"
@@ -197,8 +197,8 @@ reading and writing data: Share HTTP via `api`. Draw rows while `current(x)`: th
     if current(items):
       text(items.join(", "))
     if failed(items):
-      text("Could not load.")
-a dated record: Log an `"iso"` day key. Use `formatDay` for Today and Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Pin `epoch` and `time-zone` in tests.
+      text("Failed")
+a dated record: Log an `"iso"` day key. Use `formatDay` for Today/Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Pin `epoch` and `time-zone` in tests.
   state days = []
   resource time = exactTime()
   action log:

@@ -1,5 +1,5 @@
 // What the guide's "Keep what loaded when a request fails" promises on the web: an answer
-// stays beside its failure, and a resource that failed offline loads when the network is back.
+// stays beside its failure, and a live source loads by itself when the network is back.
 import {expect, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -15,8 +15,7 @@ const shown=name=>`      if current(${name}):
       if failed(${name}):
         text "Failed"
 `;
-const app=`use networkChanges, NetworkState from "@exact/device"
-source article() -> string:
+const app=`source article() -> string:
   url "https://docs.example/article"
 source feed() -> string:
   url "https://docs.example/feed"
@@ -24,12 +23,6 @@ source feed() -> string:
 component App:
   resource body = article()
   resource news = feed()
-  resource link = networkChanges() as shape NetworkState
-  task reconnected key=link.revision:
-    after(1s, askAgain)
-  action askAgain:
-    if failed(body):
-      refresh body
   action reload:
     refresh body
     refresh news
@@ -37,13 +30,9 @@ component App:
     column testId="page":
 ${shown('body')}${shown('news')}      button "Reload" press=reload
 `;
-const manifest={
-  app:{id:'dev.exact.offline',name:'Offline'},
-  packages:['@exact/device'],
-  permissions:{'android.permission.ACCESS_NETWORK_STATE':'Asks again when the connection returns.'},
-};
+const manifest={app:{id:'dev.exact.offline',name:'Offline'}};
 
-test('an answer outlasts a lost connection, and a failed first load ends with it',async()=>{
+test('an answer outlasts a lost connection, and a live source asks again after it',async()=>{
   const root=mkdtempSync(join(tmpdir(),'exact-offline-')),out=join(root,'site');
   let browser,server;
   try{
@@ -85,6 +74,9 @@ test('an answer outlasts a lost connection, and a failed first load ends with it
       }
       up=true;
       await context.setOffline(false);
+      // Only a live source asks again by itself.
+      await show(opened==='online'?['/article','Failed','/feed']:['Failed','/feed']);
+      await page.getByRole('button',{name:'Reload'}).click();
       await show(['/article','/feed']);
       expect(errors).toEqual([]);
       await context.close();

@@ -159,7 +159,7 @@ main:
     text("Over", color="-exact-system-red")
 ```
 ### reading and writing data
-Share HTTP via `api`. Draw rows while `current(x)`: they outlast a failed refresh; `match` (`Ok`, `Pending`, `Failed`, `Idle`) replaces them. `then act` runs on success. `added is Pending` guards retries. `parallel` runs both.
+Share HTTP via `api`. Draw rows while `current(x)`: they survive failure; `match` (`Ok`, `Pending`, `Failed`, `Idle`) hides them. `then act` runs on success. `added is Pending` guards retries. `parallel` runs both.
 ```contract
 type Reply = { ok: bool }
 api store:
@@ -176,10 +176,10 @@ column:
   if current(items):
     text(items.join(", "))
   if failed(items):
-    text("Could not load.")
+    text("Failed")
 ```
 ### a dated record
-Log an `"iso"` day key. Use `formatDay` for Today and Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Pin `epoch` and `time-zone` in tests.
+Log an `"iso"` day key. Use `formatDay` for Today/Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Pin `epoch` and `time-zone` in tests.
 ```contract
 state days = []
 resource time = exactTime()
