@@ -414,6 +414,24 @@ fn layout_words(plan: &Plan, code: Code, mut scope: super::Scope) -> Checked<Vec
     .data_words)
 }
 
+pub(crate) fn block_handles(plan: &Plan, site: usize) -> Checked<bool> {
+    let Some(binding) =
+        crate::projection::props::binding(plan, site, exact_kernel_style::PropId::Dataset)
+    else {
+        return Ok(false);
+    };
+    let code = binding.expr;
+    let key = contract_lower::dataset::BLOCK_HANDLES_KEY;
+    if !plan.any_instruction(vec![code], |op| {
+        op.op == Opcode::Str && plan.str(exact_plan::StrId(op.args[0] as u32)) == key
+    }) {
+        return Ok(false);
+    }
+    Ok(layout_words(plan, code, Default::default())?
+        .iter()
+        .any(|word| word.name.strip_prefix("data-") == Some(key)))
+}
+
 /// Reserved CSS declarations stay literal beside live data words.
 pub(crate) fn surface_parts<'a>(
     plan: &'a Plan,
