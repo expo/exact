@@ -537,6 +537,7 @@ impl Selected {
     ) -> Result<()> {
         self.config.switch_control = exact_core_plan::needs_switch(plan);
         self.config.system_spacing = exact_core_plan::needs_system_spacing(plan);
+        self.config.shared_streams = exact_core_plan::shares_streams(plan);
         self.config.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
         self.config.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
         if !self.text_root && !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
@@ -555,7 +556,7 @@ impl Selected {
             self.config.localized = exact_origin_state::time::reads_region(plan);
             self.config.wall_clock =
                 exact_origin_state::time::reads_wall_clock(plan) || plan.has_live_sources();
-            self.config.root_settings = plan.root_settings_required();
+            self.config.root_settings = plan.preferences_required();
             let mut gaps = exact_core_link::ProductGaps::default();
             self.config.development = self.development;
             let links = self.config.emit_links(
@@ -856,6 +857,10 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             !(plan.system_spacing || plan.development),
             super::NO_SYSTEM_SPACING,
         ),
+        (
+            plan.app_modules && !(plan.shared_streams || plan.development),
+            "exact_no_shared_streams",
+        ),
         (plan.select_control, "exact_select_control"),
         (plan.date_picker, "exact_date_input"),
         (plan.live_options, "exact_live_options"),
@@ -1064,6 +1069,7 @@ pub struct CoreArchivePlan {
     pub list_selection: bool,
     pub selection_events: bool,
     pub mac_paragraph_menus: bool,
+    pub mac_file_drops: bool,
     pub mac_paste: bool,
     pub mac_paste_html: bool,
     pub composition: bool,
@@ -1088,6 +1094,8 @@ pub struct CoreArchivePlan {
     /// The `app.ts` sources that share one retained realm (LLP 1192 D1).
     pub data_actor: Vec<String>,
     pub app_modules: bool,
+    /// Resources that read one live stream share its provider call (LLP 1172.008.003 D4).
+    pub shared_streams: bool,
     pub app_module_views: bool,
     pub worker_haptics: bool,
     pub delivery_check: bool,
@@ -1278,6 +1286,7 @@ fn host_cfgs(
         (plan.sizing_titles, "exact_sizing_titles"),
         (mac && plan.selection_events, "exact_mac_selection"),
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
+        (mac && plan.mac_file_drops, "exact_mac_file_drops"),
         (mac && plan.mac_paste, "exact_mac_paste"),
         (mac && plan.mac_paste_html, "exact_mac_paste_html"),
         (mac && plan.mac_focus, "exact_mac_focus"),

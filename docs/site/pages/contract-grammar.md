@@ -1267,7 +1267,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `video` | A video. | Web, iOS, macOS, Android |
 | `audio` | A sound with playback events. | Web and standalone iOS and Android apps. Omit `controls` on iOS and Android. Android has no playback events. For background audio, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. |
 | `canvas` | A surface that a module or a game draws. | macOS, Android. Web, iOS and Linux need a drawing module or a game. |
-| `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS takes a local HTML file or a `data:text/html` URL. |
+| `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS and Windows take a local HTML file or a `data:text/html` URL. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
 
 ### SVG
@@ -1374,7 +1374,7 @@ component App:
         text("Remember me")
 ```
 
-Android refuses the range in this example, and Linux refuses its `::slider-track`.
+Linux refuses the `::slider-track` in this example. Android accepts it and keeps the look of its own slider.
 
 | Part | Element | Rows | Hosts |
 | --- | --- | --- | --- |
@@ -1400,7 +1400,11 @@ An element accepts `@media` with `min-width` or `max-width`. Put `prefers-reduce
 
 ### Popover position-area
 
-`position-area` says which side of its button a [popover](interactions.md#popovers) opens on. The web follows the full value. On iOS and macOS, the first word gives an anchored panel its preferred physical side, even in a right-to-left layout. For example, `top right` prefers above. The system centers the panel on the button, so `span-…` has no effect. Omit the property or use `center` or `none` for the system default. Android centers the panel on the screen. Linux accepts only `right span-bottom`, on a menu.
+`position-area` places a [popover](interactions.md#popovers) relative to its button. To open below the button and line up their starting edges, use `position-area="block-end span-inline-end"`. The left edges line up in a left-to-right document and the right edges line up in a right-to-left document.
+
+Each physical side in the table has a logical spelling. Replace `top` with `block-start`, `bottom` with `block-end`, `left` with `inline-start` and `right` with `inline-end` throughout a value, including after `span-`. Keep `span-all` as written. In a right-to-left document, `inline-start` is right and `inline-end` is left. Physical sides stay fixed.
+
+The web follows the document direction. On native hosts, give each button a fixed direction, such as `direction="ltr"`, when the root direction comes from state. Linux menus take a literal area and follow the root view’s direction. On iOS and macOS the first word gives an anchored panel its preferred side in the root view’s direction. The system centers the panel on that side and places menus itself. Omit the property or use `center` or `none` for the system default on Apple devices. Android centers the panel on the screen.
 
 | Side | Values |
 | --- | --- |
@@ -1412,7 +1416,7 @@ An element accepts `@media` with `min-width` or `max-width`. Put `prefers-reduce
 | Over the button | `center` |
 | Not set | `none` |
 
-On the web, `span-right` starts the popover at the button's left edge and extends it to the right. The other `span-` values follow the same pattern.
+On the web, use [`anchor-name` and `position-anchor`](interactions.md#popovers) to choose another box in place of the button. `span-right` starts the popover at the anchor’s left edge and extends it to the right. The other `span-` values follow the same pattern.
 
 ## Events
 
@@ -1441,7 +1445,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `press` | A control or a hidden mark | | `MouseEvent` | Web, iOS, Android, macOS, Linux and Windows supply the [local point and click count](motion.md#locate-a-press). On iOS and Android, use an ordinary button. Native actions such as alert buttons have neither. |
-| `input`, `change` | A text field, `textarea` or `select` | `value: string` | `InputEvent` | All five |
+| `input`, `change` | A text field, `textarea` or `select` | `value: string`, or `value: Id<T>` from a [`select` with an ID as its value](controls.md#choose-one-entity-by-its-id) | `InputEvent` | All five |
 | `input`, `change` | A range `input` | `value: number` | `InputEvent` | Web, iOS, macOS, Linux |
 | `change`, `input` | A checkbox or switch | `checked: bool` | `InputEvent` | All five for a switch (`input type="checkbox" switch`). iOS refuses a plain checkbox. |
 | `change`, `input` | A radio `input` | `value: string` | `InputEvent` | None. Every host refuses the control. |
@@ -1572,6 +1576,8 @@ These events end a drag that resizes or moves an element:
 
 On iOS and macOS, a button’s `press` or a row’s `delete` in a list keyed by strings can call `action archive(e: ListActionEvent)`. Pass no arguments at the call site. The action receives the row key in `e.keys`.
 
+On macOS, put `dropAccept="x-exact/file"` and a `drop` action on a view to receive regular files from Finder. During a drag, `event.types` contains `"Files"`. On drop, `event.files` contains paths to temporary copies in order, such as `app:/tmp/picked/…/0`. A local module needs `fs.read app:/tmp` to read them. The session removes the copies when it closes. A folder or an unreadable file prevents the entire drop. While the pointer is over the target, only the first 200 items are checked for folders. A larger selection can therefore look accepted and still be refused on release, which sends `dragleave` instead of `drop`.
+
 ### Clipboard
 
 | Event | On | Values | Record | Hosts |
@@ -1598,7 +1604,7 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
-| `load` | `image`, `iframe` | | All five on an `image`. On an `iframe`, Android, web previews and local macOS documents. Android sends one event per successful main document. |
+| `load` | `image`, `iframe` | | All five on an `image`. On an `iframe`, Android, web previews and local macOS and Windows documents. Android sends one event per successful main document. |
 | `error` | `image`, `video`, `audio` | `message: string` | All five on an `image`. Web and standalone iOS on a `video` or `audio`. |
 | `play`, `pause`, `ended` | `video`, `audio` | | Web, standalone iOS. |
 | `loadedmetadata`, `canplay`, `playing`, `waiting`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
@@ -1812,7 +1818,7 @@ and returns immediately.
 | `setRootFontSize(size)` | Sets the size that `rem` follows: a number of pixels, a percentage such as `"125%"`, or `"medium"` for the host's own. | All five |
 | `setMode(axis, value)` | Sets a mode that `app.forma` declares. | Web |
 | `setPageZoom(factor)` | Zooms the window's content. | macOS |
-| `setLocale(tag)` | Chooses a language for `t`. The choice lasts for the macOS session. A web page saves it for this app when local storage is available. Pass `""` to follow the system or browser language again. Requires string tables. | Live standalone web pages and macOS |
+| `setLocale(tag)` | Chooses a language for `t` and keeps it for the next launch. A web page keeps it when local storage is available. Pass `""` to follow the system or browser language again. Requires string tables. | iOS, macOS and live standalone web pages |
 
 ### Frames, canvases and games
 

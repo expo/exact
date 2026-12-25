@@ -256,6 +256,7 @@ pub(super) struct SwiftHooks {
     pub heading: bool,
     pub text_styles: bool,
     pub typography: bool,
+    pub middle_ellipsis: bool,
     pub inline_controls: bool,
     pub text_controls: bool,
     pub button: bool,
@@ -287,6 +288,8 @@ pub(super) struct SwiftHooks {
     pub vectors: bool,
     pub hrefs: bool,
     pub spring_links: bool,
+    /// A route names the element that its page grows out of.
+    pub route_zoom: bool,
     pub drag_links: bool,
     pub local_drops: bool,
     pub images: bool,
@@ -1051,6 +1054,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
 ",
         );
         swift_sources! { out;
+            self.typography && self.middle_ellipsis => ["@inline(__always) func cutsMiddle(_ overflow: UInt32) -> Bool { overflow == SceneKernelTextOverflow.exactmiddle.rawValue }\n"];
             self.native_tab_bar => ["@MainActor @inline(__always) func syncTabBarHostHook(_ view: SessionView) { view.syncTabBarHost() }\n\
                  @MainActor @inline(__always) func layoutTabBarHostHook(_ view: SessionView) { view.layoutTabBarHost() }\n\
                  @MainActor @inline(__always) func attachTabBarControllerHook(_ view: SessionView, _ owner: UIViewController) { view.attachTabBarController(to: owner) }\n\

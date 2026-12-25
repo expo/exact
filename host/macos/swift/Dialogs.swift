@@ -109,6 +109,7 @@ final class MacDialogOpening {
   weak var surface: NSView?
   var hiding = false
   var detach: (() -> Void)?
+  var movePopover: ((Snapshot) -> Void)?
   var height: MacSheetHeight = .automatic
 
   init(node: UInt32, generation: UInt32, kind: UInt32) {
@@ -303,6 +304,7 @@ final class MacDialogHost {
       if opening.kind == 3 {
         // The scene applier skips externally hosted views.
         nativePopovers.resize(id, to: node.frame.size)
+        if revision.dialogs.contains(where: { $0.node == id }) { opening.movePopover?(snapshot) }
         continue
       }
       guard let sheet = openSheets[id], let surface = opening.surface else { continue }
@@ -521,6 +523,11 @@ final class MacDialogHost {
         }
         guard shown else { return dismissDialog(dialogId, notifyClose: false) }
         MainActor.assumeIsolated { trackPopover(page, opening) }
+      }
+      if let invoker {
+        opening.movePopover = macPopoverMovement(
+          snapshot, dialogId, invoker, anchor, openBackgroundOverlays[dialogId],
+          nativePopovers.panel(dialogId))
       }
       host.resnapDescendants(dialogId, in: snapshot)
       present(opening)
