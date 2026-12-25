@@ -796,7 +796,7 @@ component App
 fn exact_content_draws_a_ring_and_state_as_a_second_colour() {
     use crate::exact_runner::Offer;
     use exact_kernel_style::style::roles::role;
-    use exact_kernel_style::{ColorValue, NodeType, PropId};
+    use exact_kernel_style::{ColorValue, NodeType, PropId, TextOverflow};
     let dir = Dir::new("content-state");
     let root = dir.write(
         "app.contract",
@@ -881,7 +881,7 @@ component App
         "held to 1"
     );
     assert_eq!(right.props.str(PropId::AccessibilityValueNow), Some("0"));
-    // A text wider than its part keeps its words and stays inside the part.
+    // A text wider than its part stays inside it and ends in an ellipsis.
     for (part, text, inside) in [
         ("long", "100,749 ml", 128.0),
         ("narrow-card", "100,749 ml", 80.0),
@@ -892,6 +892,7 @@ component App
             .find(|n| n.props.str(PropId::Text) == Some(text))
             .unwrap();
         assert_eq!(shown.frame.width, inside, "{part}");
+        assert_eq!(shown.style.text_overflow, TextOverflow::Ellipsis, "{part}");
     }
     // The ring's colour is the svg's: the accent, green at the goal, the tint.
     let ink = |t: &str| {
