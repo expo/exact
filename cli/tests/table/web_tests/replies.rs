@@ -282,12 +282,15 @@ component App:
   state id = "1"
   mutation reader as shape BrowserResult
   mutation saved as shape Note
+  mutation listed as shape Note parallel
   resource shown = note(id) as shape Note
   resource loud = shout(term) as shape string
   action read:
     send reader = openBrowser(url="https://example.org/")
   action keep:
     send saved = keepNote(term)
+  action keepEach(id: string):
+    send listed = keepNote(id) key=id
   action more:
     term = `${term}b`
   action another:
@@ -309,6 +312,9 @@ component App:
       text (pending(loud) ? "waiting" : failed(loud) ? "failed" : loud) testId="loud"
       text (pending(saved) ? "saving" : match saved { case some(s) => s.title, case none => "" }) testId="saved"
       text `${count}` testId="count"
+      for item in ["p", "q"] key=item:
+        button `Keep ${item}` press=keepEach(item) testId=`keep-${item}`
+        text (pending(listed, item) ? "saving" : "idle") testId=`state-${item}`
 "#;
     let functions = r#"export const shout = (term: string): string => term.toUpperCase();
 export async function keepNote(term: string): Promise<{ title: string }> {
@@ -361,6 +367,19 @@ test "a timer sends and the reply waits":
   release send saved
   expect text "saved" == "saved t2"
   expect sent keepNote times == 3 // wrong
+test "keyed sends":
+  defer send listed
+  tap "keep-p"
+  expect text "state-p" == "saving"
+  expect text "state-q" == "idle"
+  release send listed
+  expect text "state-p" == "idle"
+  expect sent keepNote.0 == "q" // wrong
+test "a cancelled read is not held":
+  before data
+  defer call "shout"
+  tap "more"
+  release call "shout" times 2 // wrong
 test "reload before data":
   before data
   expect text "loud" == "waiting"
@@ -392,6 +411,80 @@ test "held failure":
 "#;
     let manifest = MANIFEST.replacen('{', r#"{"packages":["@exact/in-app-browser"],"#, 1);
     only_the_wrong_lines_fail(&manifest, app, functions, suite);
+}
+
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn seeded_web_pages_of_a_read_match_the_hostless_driver() {
+    let app = r#"type Page = { items: string[], token: string? }
+component App:
+  resource feed = batch(cursor)
+    pages cursor: string
+    next page => page.token
+    limit 3
+    as shape Page
+  derive rows = feed.map(p => p.items).flat()
+  action again:
+    retry feed
+  action further:
+    more feed
+  view:
+    column:
+      text (pending(feed) ? "waiting" : failed(feed) ? "failed" : rows.join(" ")) testId="rows"
+      text (failedMore(feed) ? "no more" : pendingMore(feed) ? "asking" : "") testId="more"
+      button "Again" press=again testId="again"
+      button "Further" press=further testId="further"
+"#;
+    let functions = r#"export async function batch(cursor: string | null): Promise<{ items: string[], token: string | null }> {
+  return cursor === null ? { items: ["a", "b"], token: "2" } : { items: ["c"], token: null };
+}
+"#;
+    let suite = r#"test "own pages":
+  expect text "rows" == "a b"
+  tap "further"
+  expect text "rows" == "a b c"
+  expect no failures
+  expect text "rows" == "x" // wrong
+test "a first page that fails":
+  fail call "batch" as unavailable times 1
+  expect text "rows" == "failed"
+  expect no failures
+  tap "again"
+  expect text "rows" == "a b"
+  expect no failures
+  expect text "rows" == "x" // wrong
+test "a next page that fails":
+  fail call "batch" as unavailable times 2
+  tap "again"
+  tap "again"
+  expect text "rows" == "a b"
+  fail call "batch" as unavailable times 1
+  tap "further"
+  expect text "more" == "no more"
+  expect no failures
+  tap "again"
+  expect text "rows" == "a b c"
+  expect no failures
+  expect text "rows" == "x" // wrong
+test "a held page":
+  before data
+  defer call "batch"
+  expect text "rows" == "waiting"
+  clock data
+  expect text "rows" == "waiting"
+  release call "batch" times 1
+  expect text "rows" == "a b"
+  tap "further"
+  expect text "more" == "asking"
+  release call "batch"
+  expect text "rows" == "a b c"
+  expect text "rows" == "x" // wrong
+test "an answered page":
+  answer call "batch" with {"items":["z"],"token":null}
+  expect text "rows" == "z"
+  expect text "rows" == "x" // wrong
+"#;
+    only_the_wrong_lines_fail(MANIFEST, app, functions, suite);
 }
 
 #[test]

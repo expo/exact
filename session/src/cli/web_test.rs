@@ -337,7 +337,7 @@ impl Requests {
         // The page asks for its session even if the app reads no account.
         let data = match &reply {
             None => work.url != "exactAccount",
-            Some(reply) => matches!(reply, Reply::Response { .. }),
+            Some(reply) => !matches!(reply, Reply::Failed { .. }),
         };
         if data && self.faults.lock().before_data {
             self.held.push((work, reply));

@@ -160,7 +160,7 @@ test "A search shows its skeleton":
 - A held reply stays as it was when it became ready. A later `answer source` changes only later calls.
 - `release call` delivers the replies in the order they became ready. A reply that a newer read replaced is dropped, as in the running app. Add `times 1` to deliver only the oldest and keep holding the rest.
 - To hold one mutation when several use the same source, use [`defer send`](#press-save-while-a-send-is-pending). A reply that both match waits for both releases.
-- To hold a call made at launch, start the test with `before data` and let the app's function answer. A reply from `answer source`, `answer call` or `fail call` lands before the first step.
+- To hold a call made at launch, start the test with `before data` and put `defer call` before the first input.
 - A deferral that holds no reply fails the test at its line. A reload drops the deferral and its replies. A call that `app.ts` makes to a package isn't held.
 - These steps run in `exact test`, `exact verify` and `exact test web`.
 
@@ -514,6 +514,7 @@ test "A late read keeps the saved title":
 - `release fetch` needs the same prefix and method as its `defer fetch`. It delivers the replies in the order they became ready. Add `times 1` to deliver only the oldest and keep holding the rest.
 - A held reply is the one its request matched when it was made. A later `answer fetch` changes only later requests. `expect fetch` counts a held request.
 - A deferral that holds no reply fails the test at its line. A reload drops the deferral and its replies.
+- `defer fetch` also holds the reply to [a request from `app.ts`](#answer-a-request-from-typescript).
 - These steps run in `exact test`, `exact verify` and `exact test web`.
 
 ### Answer a request from TypeScript
@@ -564,7 +565,25 @@ Each request from `app.ts` needs a reply. One without a reply fails the test and
 
 `expect no failures` allows a function to throw when its last reply was a failure or an error status, or when the error contains the message of a request that `fail fetch` failed. If a request fails and a later one succeeds, any other error fails the test. The test can’t tell why the function threw after a failed last reply, so also check the result with `expect state` or `expect tree`.
 
-The function gets its reply before `fetch` returns. To test the screen while the send is pending, use [`defer send`](#press-save-while-a-send-is-pending). `defer fetch` doesn't hold these replies. A later `answer fetch` does not change the reply being held. Sending again or removing the component discards it.
+To test the screen while a request is out, hold its reply with `defer fetch`. The function waits in `fetch` until the test releases the reply.
+
+```contract-test
+test "Save finishes when the reply arrives":
+  answer fetch "https://api.example.com/meals" method POST with 201 {"id":"7"}
+  defer fetch "https://api.example.com/meals" method POST
+  tap "save"
+  clock settle
+  expect fetch "https://api.example.com/meals" method POST times == 1
+  expect state saved == none
+  release fetch "https://api.example.com/meals" method POST
+  expect state saved == "7"
+```
+
+- [The rules for a Contract source](#deliver-an-old-reply-late) apply: the reply is the one its request matched, and `times 1` delivers the oldest.
+- `app.ts` runs one function at a time, as on a device. While one waits in `fetch`, later calls to `app.ts` wait for it.
+- Sending again or removing the component ends the function and discards its held reply.
+- `defer fetch` holds a failure from `fail fetch` too.
+- To hold the function's result instead of its request, use [`defer send`](#press-save-while-a-send-is-pending) or [`defer call`](#check-the-screen-while-a-read-is-pending).
 
 `exact verify` withholds these replies as it does for a Contract source. The mutation stays pending, and the walk also checks what the app shows when the send fails.
 
@@ -710,7 +729,7 @@ Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launc
 | `prefer prefers-color-scheme dark`, `prefer prefers-reduced-motion reduce` | Set the opening media preferences. The other values are `light` and `no-preference`. |
 | `epoch "2026-03-08T06:59:59Z"`, `time-zone "America/New_York"`, `locale "fr-FR"` | Set the instant at clock zero, time zone and language. The defaults are Unix time zero, UTC and `en-US`. |
 | `stored draft "unfinished"` | Restore a root state declared with `persist` before the app initializes. The value must match the declared type and fit what the page saves: 16,384 bytes of JSON for a state in `web_settings`, 65,536 UTF-16 code units for any other. An app with [web sign-in](sign-in.md#sign-in-on-the-web) keeps these values for the signed-in account, so the line makes its test `unknown`. |
-| `before data` | Hold the first responses and the results of `app.ts` calls so you can check the loading screen. `clock data` or the first input releases them. `clock +300` does too, after the timers that are due. |
+| `before data` | Hold the responses and the results of calls so you can check the loading screen, as in a hostless test. A request that `fail fetch` fails isn’t held. `clock data` or the first input releases them. `clock +300` does too, after the timers that are due. |
 | `answer fetch "url" with 200 {…}`, `fail fetch "url"`, `pass fetch "url"` | [Answer requests](#answer-requests) as in a hostless test. The page receives the response or the lost connection from the browser’s network, and nothing reaches a server. The response counts as admitted for the page’s origin, so the test does not check the server’s CORS headers. |
 | `answer call "save" with {…}`, `fail call "save" as unavailable times 1` | [Answer a source or module](#answer-a-source-or-module) as in a hostless test. Other calls run the app’s own function, or the module’s browser code. A failed module call has the code `refused`, as in the published page. |
 | `defer send saved`, `defer fetch "url"`, `defer call "name"` and their `release` steps | [Hold a send](#press-save-while-a-send-is-pending), [the replies to matching requests](#deliver-an-old-reply-late) or [those to a source](#check-the-screen-while-a-read-is-pending) as in a hostless test. |
