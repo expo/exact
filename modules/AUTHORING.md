@@ -2128,6 +2128,32 @@ To run a worker of the app’s `modules/web`, write `import { moduleURL } from "
 and `new Worker(moduleURL("worker.mjs"), { type: "module" })`. In the worker,
 `new URL("./model.bin", import.meta.url)` names the file beside it.
 
+In TypeScript, an editor needs a declaration of `exact:modules`. Put it beside
+the provider, in `modules/viewer/web/exact-modules.d.ts`:
+
+```ts
+declare module "exact:modules" {
+  /** The address of a file in `modules/web`. Throws for a name outside that directory. */
+  export function moduleURL(name: string): string
+}
+```
+
+Then name that file in the first line of `modules/viewer/web/index.ts`:
+
+```ts
+/// <reference path="./exact-modules.d.ts" />
+import { moduleURL } from "exact:modules"
+
+class Viewer {
+  worker = new Worker(moduleURL("worker.mjs"), { type: "module" })
+  destroy() {
+    this.worker.terminate()
+  }
+}
+
+export const roster = { "viewer-view": { view: Viewer } }
+```
+
 `exact check` checks the declaration and its callers. Build each target to
 compile its provider. A mistake in a provider is listed by file, line and
 column. `exact dev macos --once` and `exact dev ios --once` compile Swift
