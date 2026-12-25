@@ -121,8 +121,7 @@ pub(crate) fn hold_pages(plan: &Plan) -> String {
 
 /// Adds the recorded size to the styles of a covered page before the patch compares them, so an
 /// update that leaves the page alone writes nothing. A kept row starts from its own styles again.
-/// Every page has them inline, as a document with covered pages shares no classes. A list in a
-/// split has no `inert` here.
+/// Every page has them inline (`can_share_class`). A list in a split has no `inert` here.
 pub(crate) fn hold_size(plan: &Plan, split: bool) -> String {
     let covered = choose(split, "row.attrs['data-route-top']===false", "row.inert");
     optional(page_in_flow(plan), || {
