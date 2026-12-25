@@ -436,6 +436,33 @@ component App:
   await shows('first');
 });
 
+published('a task starts on a page that opens with the fragment it waits for', 'fragment-task', `routes nav:
+  home "/" render=request
+  about "/about" render=request
+component App:
+  state shown = false
+  action show:
+    shown = true
+  task reveal when !shown && fragment(top(nav)) == "show":
+    after(10, show)
+  view:
+    column:
+      text \`Shown \${shown}\`
+      link "About" href="/about"
+`, '/#show', page => page.getByText('Shown true', {exact: true}).waitFor());
+
+published('a page without other actions follows its fragment', 'fragment-move', `routes nav:
+  home "/" render=build
+  about "/about" render=build
+component App:
+  action open:
+    nav = push(nav, "/about")
+  task leave when fragment(top(nav)) == "about":
+    after(10, open)
+  view:
+    h1 top(nav).name
+`, '/#about', page => heading(page, 'about'));
+
 published('a link of a small page opens a page with its fragment', 'fragment-opened', `routes nav:
   home "/" render=request
   item "/item/:id" render=request
