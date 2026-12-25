@@ -2068,6 +2068,7 @@ grow = [
   [6, "An iOS or macOS app logs the persisted value that is over the size limit (LLP 1272)."],
   [12, "An app with sign-in and an account collection links the account archive from its own folder, and is refused when it also sends state to a watch app."],
   [6, "A routed picker returns its selection to the editor visit that opened it: the receiver, its lifetime across both visits and the staged writes"],
+  [58, "One menu can serve every row of a list and any number of buttons on iOS. The check has to show that each opener finds exactly that menu in every state."],
 ]
 
 [[piece]]
@@ -3189,6 +3190,7 @@ grow = [
   [21, "Ask live reads again only after a write to a server, one ask at a time, and keep their waits after failures (LLP 1016.004 D3)."],
   [193, "A routed picker returns its selection to the editor visit that opened it: the receiver, its lifetime across both visits and the staged writes"],
   [3, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
+  [41, "One menu can serve every row of a list and any number of buttons. The engine finds the menu of an opener beside it, in its page or around the pages, by an index."],
 ]
 
 [[piece]]
