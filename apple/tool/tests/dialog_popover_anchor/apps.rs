@@ -123,16 +123,20 @@ fn dialogs_keep_their_place_in_every_kind_of_page() -> Result<()> {
           button `Open ${name}` commandfor=name command="show-modal"
       text "Foot"
 "##;
+    // XCTest cannot tap under the status bar, so the buttons stay clear of the edges.
     const DIALOGS: &str = r##"      dialog id="top" aria-label="At the top" position="absolute" top=0 left=0 right=0 margin=0 width="100%" max-width="100%" height="fit-content" background-color="#ffeecc":
-        button "Top" commandfor="top" command="close"
+        text "Top"
+        button "Close top" commandfor="top" command="close" margin-top=160
       dialog id="middle" aria-label="In the middle" position="absolute" inset=0 margin="auto" width=280 height="fit-content" background-color="#ffeecc":
-        button "Middle" commandfor="middle" command="close"
+        button "Close middle" commandfor="middle" command="close"
       dialog id="bottom" aria-label="At the bottom" position="absolute" bottom=0 left=0 right=0 margin=0 width="100%" max-width="100%" height="fit-content" background-color="#ffeecc":
-        button "Bottom" commandfor="bottom" command="close"
+        button "Close bottom" commandfor="bottom" command="close" margin-bottom=160
+        text "Bottom"
       dialog id="fill" aria-label="Over the page" position="absolute" inset=0 width="100%" height="100%" max-width="100%" max-height="100%" background-color="#ffeecc":
         column height="100%" justify-content="space-between":
-          button "First" commandfor="fill" command="close"
-          button "Last" commandfor="fill" command="close"
+          text "First"
+          button "Close fill" commandfor="fill" command="close"
+          text "Last"
 "##;
     let single = |fit: &str| {
         format!(
@@ -188,22 +192,26 @@ final class Observe: XCTestCase {{
       case "dialog-bar": XCTAssertTrue(bar.exists && head >= bar.frame.maxY - 1, "\(name) \(head)")
       default: XCTAssertTrue(head < 1 && foot > window.maxY - 1, "\(name) \(head) \(foot)")
       }}
-      let places: [(String, String, @MainActor (CGRect) -> CGFloat, CGFloat)] = [
-        ("top", "Top", {{ $0.minY }}, head),
-        ("middle", "Middle", {{ $0.midY }}, (head + foot) / 2),
-        ("bottom", "Bottom", {{ $0.maxY }}, foot),
-        ("fill", "First", {{ $0.minY }}, head),
-        ("fill", "Last", {{ $0.maxY }}, foot),
+      let texts = app.staticTexts
+      let places: [(String, [(XCUIElement, @MainActor (CGRect) -> CGFloat, CGFloat)])] = [
+        ("top", [(texts["Top"], {{ $0.minY }}, head)]),
+        ("middle", [(app.buttons["Close middle"], {{ $0.midY }}, (head + foot) / 2)]),
+        ("bottom", [(texts["Bottom"], {{ $0.maxY }}, foot)]),
+        ("fill", [(texts["First"], {{ $0.minY }}, head), (texts["Last"], {{ $0.maxY }}, foot)]),
       ]
-      for (dialog, label, edge, place) in places {{
+      for (dialog, edges) in places {{
         app.buttons["Open \(dialog)"].tap()
-        let button = app.buttons[label]
-        XCTAssertTrue(button.waitForExistence(timeout: 10), "\(name) \(label)")
-        let settled = NSPredicate {{ _, _ in abs(edge(button.frame) - place) < 1 }}
-        let waited = XCTWaiter().wait(for: [expectation(for: settled, evaluatedWith: nil)], timeout: 5)
-        XCTAssertEqual(waited, .completed, "\(name) \(label) \(edge(button.frame)) not \(place)")
-        button.tap()
-        XCTAssertTrue(button.waitForNonExistence(timeout: 10), "\(name) \(label) stays")
+        let close = app.buttons["Close \(dialog)"]
+        XCTAssertTrue(close.waitForExistence(timeout: 10), "\(name) \(dialog)")
+        for (element, edge, place) in edges {{
+          let deadline = Date(timeIntervalSinceNow: 5)
+          while abs(edge(element.frame) - place) >= 1 && Date() < deadline {{
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+          }}
+          XCTAssertEqual(edge(element.frame), place, accuracy: 1, "\(name) \(dialog)")
+        }}
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10), "\(name) \(dialog) stays")
       }}
     }}
   }}
