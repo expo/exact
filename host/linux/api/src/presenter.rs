@@ -3,7 +3,7 @@ use super::live;
 #[cfg(feature = "wall-clock")]
 use super::services;
 use super::{interactions, App, Interactions, Payload, Plan, Provider};
-use exact_core_plan::{lists, locale_repair};
+use exact_core_plan::lists;
 use std::collections::BTreeMap;
 
 pub const VIDEO_REFUSAL: &str = "The Linux host has no video player.";
@@ -19,7 +19,7 @@ pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
     for hint in missing.keys().filter_map(|key| match key.as_str() {
         "select.options" => Some("Use fixed options or put a button for each choice in a column."),
         "handlers.event.compositionend" => Some("Use submit instead."),
-        _ => locale_repair(key),
+        _ => None,
     }) {
         advice.push_str(". ");
         advice.push_str(hint.trim_end_matches('.'));
@@ -309,7 +309,7 @@ impl Provider {
             Self::SendsCommands => "sends-commands-v5",
         };
         format!(
-            "linux-x86_64/gtk4-v13/{}/{:016x}/{:016x}/{flavor}",
+            "linux-x86_64/gtk4-v14/{}/{:016x}/{:016x}/{flavor}",
             env!("CARGO_PKG_VERSION"),
             exact_plan::FORMAT_DIGEST,
             exact_schema::SCHEMA_DIGEST

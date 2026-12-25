@@ -226,7 +226,7 @@ extension SceneTextView {
     shortened: Bool, height: CGFloat, dark: Bool, in: CGContext) {}
 }
 "#);
-    swift_sources!(swift; selected.hrefs && (selected.inline_paragraphs || selected.origin) => [include_str!("../swift/InlineLinks.swift")]
+    swift_sources!(swift; selected.links && (selected.inline_paragraphs || selected.origin) => [include_str!("../swift/InlineLinks.swift")]
         else r#"struct MacInlineHits {
   @inline(__always) func link(in view: SceneTextView, at point: NSPoint) -> SceneLinkTextView? { nil }
 }
@@ -580,6 +580,10 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
                 include_str!("../swift/MacTimePicker.swift"),
                 "extension MacTimePicker: MacFormControl {}\n"
             ];
+            selected.archive_plan.file_picker => [
+                include_str!("../swift/FilePicker.swift"),
+                "extension MacFilePicker: MacFormControl {}\n"
+            ];
             selected.date_time_picker => [include_str!("../swift/MacDateTimePicker.swift")];
             selected.archive_plan.live_options => [include_str!("../swift/LiveOptions.swift")];
         }
@@ -599,6 +603,12 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
             (true, "range", "SceneRangeView", node),
             (selected.day_picker, "date", "", ""),
             (selected.time_picker, "time", "MacTimePicker", frame),
+            (
+                selected.archive_plan.file_picker,
+                "file",
+                "MacFilePicker",
+                frame,
+            ),
             (
                 selected.date_time_picker,
                 "datetimelocal",
