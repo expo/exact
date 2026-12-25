@@ -280,6 +280,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 mut journal,
                 mut demands,
                 sends,
+                #[cfg(exact_send_keys)]
+                    send_key: _,
                 mut commands,
                 head,
                 #[cfg(exact_locale_choice)]

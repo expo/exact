@@ -14,7 +14,7 @@ pub(crate) fn check_menu_placement(tag: &str, attr: &Attr) -> Result<(), LowerEr
     let invalid = || {
         err(
             "lower-menu-placement",
-            "`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone or `status` alone",
+            "`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone, or `status` or `selection` alone",
             attr.span,
         )
     };
@@ -25,7 +25,7 @@ pub(crate) fn check_menu_placement(tag: &str, attr: &Attr) -> Result<(), LowerEr
     if tag != "button" || rest.is_empty() {
         return invalid();
     }
-    if rest == "status" {
+    if rest == "status" || value == "selection" {
         return Ok(());
     }
     let mut destination = None;
