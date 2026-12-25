@@ -605,25 +605,15 @@ pub fn lint_with_views(
     lint_components(file, Some(views), |_| true)
 }
 
-/// A bad literal value (`color="notacolor"`) in a component of the root's
-/// file that nothing the root renders uses (LLP 1156.005 D3). Lowering walks
-/// from the root, so without this it built clean and was refused only at the
-/// component's first use, far from the edit.
-pub fn lint_unused(file: &File) -> Vec<LowerError> {
-    lint_unused_with_views(file, None)
-}
-
-/// [`lint_unused`] with optional declared package views.
-pub fn lint_unused_with_views(
-    file: &File,
-    views: Option<&std::collections::BTreeMap<String, crate::DeclaredView>>,
-) -> Vec<LowerError> {
-    let Some(root) = file.components.first() else {
-        return Vec::new();
-    };
+/// For each of the file's components, whether the root's view uses it, directly or
+/// through another component.
+pub(crate) fn reached(file: &File) -> Vec<bool> {
     let mut reached = vec![false; file.components.len()];
-    reached[0] = true;
-    let mut todo = vec![0];
+    let mut todo = Vec::new();
+    if let Some(root) = reached.first_mut() {
+        *root = true;
+        todo.push(0);
+    }
     while let Some(i) = todo.pop() {
         fn uses<'n>(nodes: &'n [Node], out: &mut Vec<&'n str>) {
             for n in nodes {
@@ -651,6 +641,26 @@ pub fn lint_unused_with_views(
             }
         }
     }
+    reached
+}
+
+/// A bad literal value (`color="notacolor"`) in a component of the root's
+/// file that nothing the root renders uses (LLP 1156.005 D3). Lowering walks
+/// from the root, so without this it built clean and was refused only at the
+/// component's first use, far from the edit.
+pub fn lint_unused(file: &File) -> Vec<LowerError> {
+    lint_unused_with_views(file, None)
+}
+
+/// [`lint_unused`] with optional declared package views.
+pub fn lint_unused_with_views(
+    file: &File,
+    views: Option<&std::collections::BTreeMap<String, crate::DeclaredView>>,
+) -> Vec<LowerError> {
+    let Some(root) = file.components.first() else {
+        return Vec::new();
+    };
+    let reached = reached(file);
     let own = root.span.source_id;
     let unused = |i: usize| !reached[i] && file.components[i].span.source_id == own;
     // The lint stands beside a type error; as the only verdict it may judge
