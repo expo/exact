@@ -596,6 +596,7 @@ grow = [
   [27, "Web apps restore focus, field choices and scroll positions on return, reveal fragment targets when no position was saved and keep windows with different queries separate."],
   [1, "A standalone Mac app moves a video with fastSeek and starts a finished one over, and a web player keeps a time that durationchange chooses."],
   [98, "Web menus follow keyboard focus across popovers and route changes, hints show shortcuts over blur without shifting the blur layer, and the publisher flags reserved alert IDs and blur radii without a matching material."],
+  [80, "The system controls show the picture of the last player on iOS, Android and the web, and a web player that may go on in a hidden page does."],
 ]
 
 [[piece]]
@@ -1930,6 +1931,7 @@ grow = [
   [14, "A standalone Mac app moves a video with fastSeek and starts a finished one over, and a web player keeps a time that durationchange chooses."],
   [932, "An iOS app can answer module calls in Rust with dependencies from Cargo or the app."],
   [97, "A press of the record button without microphone permission leads the person to the app and its Settings page."],
+  [88, "The system controls show the picture of the last player on iOS, Android and the web, and a web player that may go on in a hidden page does."],
 ]
 
 [[piece]]
@@ -2968,6 +2970,7 @@ grow = [
   [40, "A list checks that mounted rows fill the viewport where an instant reveal will move the clip, because the clip moves before the next scroll report is answered."],
   [129, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
   [18, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
+  [12, "The system controls show the picture of the last player on iOS, Android and the web, and a web player that may go on in a hidden page does."],
 ]
 
 [[piece]]
