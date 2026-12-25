@@ -231,3 +231,30 @@ fn the_device_template_links_the_readers_of_every_app_it_accepts() {
     left_out.retain(|name, _| !STAND_INS.contains(&&**name));
     assert!(left_out.is_empty(), "{left_out:#?}");
 }
+
+#[test]
+fn each_control_alone_links_the_input_that_it_sends() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    let manifest = r#"{"app":{"id":"org.example.controls","name":"Controls"}}"#;
+    fs::write(app.path().join("app.json"), manifest).unwrap();
+    for control in [
+        r#"type="range""#,
+        r#"type="range" appearance="-exact-stepper""#,
+        r#"type="checkbox" switch"#,
+        r#"type="date""#,
+        r#"type="time""#,
+        r#"type="file""#,
+    ] {
+        let page = format!(
+            "component App:\n  view:\n    column:\n      input {control} aria-label=\"Choice\"\n"
+        );
+        fs::write(&source, page).unwrap();
+        let options = Options::release(true);
+        let own = Linked::of(Own::Core, options, &source, &Included::new()).unwrap();
+        assert!(
+            own.names.contains("apple/swift/NativeInput.swift"),
+            "{control}"
+        );
+    }
+}
