@@ -681,7 +681,7 @@ impl<'a> NodeContext<'a> {
                         return Ok(());
                     }
                     if let Some(field) = head {
-                        let value = crate::head::expression(plan, prop, value)?;
+                        let value = crate::head::expression(plan, census, prop, value)?;
                         attrs.push(format!("'data-head-{field}':{}", keep(census, value)?));
                     } else if inert_key {
                         if let Some(index) = crate::route_scroll::frame(plan, b.expr, scope) {

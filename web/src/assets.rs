@@ -936,6 +936,7 @@ pub(crate) fn collect(
                 && node.node_type == exact_kernel_style::NodeType::Video as u8;
             if binding.kind != BindingKind::Prop
                 || !(binding.id == PropId::ImageSource as u16
+                    || binding.id == PropId::HeadImage as u16 && manifest.is_some()
                     || binding.id == PropId::Poster as u16
                     || is_media_src)
             {
@@ -945,7 +946,7 @@ pub(crate) fn collect(
                 Ok(Some(source)) => sources.push(source),
                 _ => {
                     dynamic_seeds.push((binding.expr, node.arm));
-                    if binding.id == PropId::Poster as u16 {
+                    if !is_media_src && binding.id != PropId::ImageSource as u16 {
                         if let Some(value) = crate::bindings::initial(plan, binding.expr) {
                             if let Some((name, _)) = value.as_str().and_then(local_asset) {
                                 computed.insert(name.to_owned());

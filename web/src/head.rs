@@ -50,17 +50,48 @@ pub(crate) fn validate(id: PropId, value: Option<&str>) -> Result<(), String> {
     }
 }
 
-pub(crate) fn expression(plan: &Plan, id: PropId, value: String) -> Result<String, String> {
+fn origin(census: &Census) -> Option<String> {
+    let url = url::Url::parse(census.webpage_origin.as_deref()?).ok()?;
+    (matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then(|| url.origin().ascii_serialization())
+}
+
+pub(crate) fn image(plan: &Plan, census: &Census, source: &str) -> Result<String, String> {
+    let path = crate::assets::url_for(plan, source);
+    if !path.starts_with("/assets/") {
+        return Ok(path.into_owned());
+    }
+    let origin = origin(census).ok_or("A local head image needs the public site address. Set app.origin in app.json or use an absolute image URL")?;
+    Ok(format!("{origin}{path}"))
+}
+
+pub(crate) fn expression(
+    plan: &Plan,
+    census: &Census,
+    id: PropId,
+    value: String,
+) -> Result<String, String> {
     if !matches!(id, PropId::HeadCanonical | PropId::HeadImage) {
         return Ok(value);
     }
     if let Ok(url) = serde_json::from_str::<String>(&value) {
         validate(id, Some(&url))?;
+        if id == PropId::HeadImage {
+            return Ok(crate::resource::quote(&image(plan, census, &url)?));
+        }
         Ok(value)
     } else {
         let mut rows = plan.facts.live_rows.borrow_mut();
         Ok(if id == PropId::HeadImage {
-            rows.image(&value)
+            let url = rows.image(&value);
+            if let Some(base) = origin(census).filter(|_| !plan.facts.asset_urls.is_empty()) {
+                let base = crate::resource::quote(&base);
+                format!("(s=>s.startsWith('/assets/')?{base}+s:s)({url})")
+            } else {
+                url
+            }
         } else {
             rows.href(&value)
         })

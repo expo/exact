@@ -370,3 +370,29 @@ fn embedded_counters_leave_the_host_head_alone() {
     assert_eq!(embed(lone), embed(&lone.replace("Count ${count}", "Count")));
     assert!(!embed(include_str!("../tests/standalone-head.contract")).contains("documentHead"));
 }
+
+#[test]
+fn shared_link_names_a_published_image_at_the_site_origin() {
+    let source = r#"component App:
+  view:
+    head title="Home" image="assets/red.png?size=2#top"
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    fs::create_dir(request.app.join("assets")).unwrap();
+    fs::write(request.app.join("assets/red.png"), "red").unwrap();
+    let missing = crate::build_unmeasured(&request);
+    assert_eq!(missing.exit_code, 1);
+    assert!(missing.findings[0].message.contains("app.origin"));
+    assert!(!request.out.exists());
+    fs::write(request.app.join("app.json"), r#"{"name":"Test","app":{"id":"dev.exact.test","name":"Test","origin":"https://example.com/"}}"#).unwrap();
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let html = fs::read_to_string(request.out.join("index.html")).unwrap();
+    let (_, tag) = html
+        .split_once(r#"property="og:image" content="https://example.com/"#)
+        .unwrap();
+    let (path, _) = tag.split_once("?size=2#top\"").unwrap();
+    assert_eq!(fs::read(request.out.join(path)).unwrap(), b"red");
+    assert!(!request.out.join("assets/red.png").exists());
+}

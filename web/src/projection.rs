@@ -298,6 +298,14 @@ pub(crate) fn project_plan<'p>(
         host_head: crate::commands::scheme_head(census.scheme_cookie.as_ref()),
         ..Page::default()
     };
+    if let Some(source) = page
+        .head
+        .image
+        .as_deref()
+        .filter(|_| crate::head::owns(plan, census))
+    {
+        page.head.image = Some(crate::head::image(plan, census, source).map_err(unsupported)?);
+    }
     page.cold.routed = plan.router.is_some();
     census.layout_defaults = styles::LayoutDefaults::default();
     census.editable_button_layout = false;
@@ -681,6 +689,11 @@ fn open(
     if node.node_type == NodeType::Head {
         for (id, value) in node.props.iter() {
             crate::head::validate(id, value.as_str()).map_err(|why| at(unsupported(why)))?;
+            if id == PropId::HeadImage {
+                if let Some(path) = crate::assets::image_paths::unmapped(plan, value.as_str()) {
+                    census.unmapped_images.insert((path, site.0 as usize));
+                }
+            }
         }
         if !*live {
             for id in authored.bindings.iter() {
