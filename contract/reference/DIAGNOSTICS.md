@@ -635,7 +635,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-expected-string`
@@ -8611,8 +8611,8 @@ an `svg` or `g` holds SVG elements (svg, g, path, polyline, polygon, circle, ell
 ### `lower-svg-length`
 
 ```text
-`…()` on SVG `…` is refused: use user units (unitless), px, in, cm, mm, pt, pc or %, with no space before the unit
-`…` on SVG `…` is refused: use user units (unitless), px, in, cm, mm, pt, pc or %, with no space before the unit
+`…()` on SVG `…` is refused: use user units (unitless), px, in, cm, mm, Q, pt, pc or %, with no space before the unit
+`…` on SVG `…` is refused: use user units (unitless), px, in, cm, mm, Q, pt, pc or %, with no space before the unit
 ```
 
 ### `lower-svg-use-foreign-object`
@@ -11634,10 +11634,6 @@ formatting would change the parsed program; source was not written
 ```
 
 ### `lean-unexpanded`
-
-Read the full message for this ID in the compiler output for your program.
-
-### `migrate-scoped-property`
 
 Read the full message for this ID in the compiler output for your program.
 
