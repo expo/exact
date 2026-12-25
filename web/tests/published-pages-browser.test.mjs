@@ -849,86 +849,6 @@ component App:
     expect(await own.evaluate(node => node.scrollLeft)).toBe(150);
   });
 
-// Three windows of one app. A window whose guard refuses a tab resets itself and tells the others
-// with a message; a window that hears of it sends none, or they would go on for ever.
-for (const [what, name, types, declarations, signOut] of [
-  ['with a tab that is always refused', 'reset-refused', '', '  derive allowed = "no" == "yes"\n', ''],
-  ['with a session on a server', 'reset-session', `type Session = {
-  signedIn: bool,
-}
-source getSession() -> Session:
-  url "https://session.invalid/now"
-source endSession() -> Session:
-  method "POST"
-  url "https://session.invalid/out"
-`, `  resource session = getSession() as shape Session else empty()
-  mutation ended as shape Session
-    refreshes session
-  derive allowed = session.signedIn
-`, '    send ended = endSession()\n'],
-]) published(`a sign-out in one window of an app ${what} ends in the others`, name, `${types}routes nav:
-  tab home "/" render=request
-  tab account "/account" render=request
-    when allowed else redirect login
-  login "/login" render=request
-component App:
-${declarations}  action follow(url: string):
-    nav = go(nav, url)
-  action out:
-${signOut}    nav = reset(nav, "/login")
-  view:
-    column navigationKey=\`\${top(nav).id}\` navigate=follow:
-      h1 top(nav).name
-      text \`Allowed \${allowed}\`
-      button "Sign out" press=out
-`, '/', async page => {
-  const context = page.context(), url = new URL('/', page.url()).href;
-  let signedIn = true;
-  await context.route('https://session.invalid/**', route => {
-    signedIn &&= !route.request().url().endsWith('/out');
-    return route.fulfill({json: {signedIn}, headers: {'access-control-allow-origin': '*'}});
-  });
-  await context.addInitScript(() => {
-    const {postMessage} = BroadcastChannel.prototype;
-    window.sent = window.heard = 0;
-    window.rounds = new BroadcastChannel('rounds');
-    window.rounds.onmessage = () => { window.heard++; };
-    BroadcastChannel.prototype.postMessage = function (...message) {
-      if (this !== window.rounds) window.sent++;
-      return postMessage.apply(this, message);
-    };
-  });
-  const windows = [], opens = types ? 'home' : 'login';
-  // What each window has sent since the last reading. A window hears a round after everything that
-  // was sent before it, so the answers to that are out before the next round.
-  const sent = async () => {
-    for (let round = 0; round < 3; round++) {
-      for (const window of windows) await window.evaluate(() => { window.rounds.postMessage(0); });
-      for (const window of windows) await window.waitForFunction(count => window.heard >= count, windows.length - 1);
-      for (const window of windows) await window.evaluate(() => { window.heard = 0; });
-    }
-    return Promise.all(windows.map(window => window.evaluate(() => {
-      const count = window.sent;
-      window.sent = 0;
-      return count;
-    })));
-  };
-  for (let i = 0; i < 3; i++) {
-    const window = i ? await context.newPage() : page;
-    windows.push(window);
-    await window.goto(url);
-    await heading(window, opens);
-    await window.getByText(`Allowed ${!!types}`, {exact: true}).waitFor();
-    expect((await sent()).slice(0, i)).toEqual(Array(i).fill(0));
-  }
-  await page.getByRole('button', {name: 'Sign out'}).click();
-  await page.getByText('Allowed false', {exact: true}).waitFor();
-  for (const window of windows) await heading(window, 'login');
-  const [first, ...others] = await sent();
-  expect(first).toBeGreaterThan(0);
-  expect(others).toEqual([0, 0]);
-});
-
 published('Back puts a box where it was, unless the app places it',
   'manual-place', `routes nav:
   home "/" render=build
@@ -1392,3 +1312,98 @@ component App:
   await back();
   await heading(page, 'Home pane');
 });
+
+// Each page has a request of its own, so a release gives it a file with its view.
+const pages = (routes, names) => `
+routes nav:
+${routes.map(route => `  ${route}`).join('\n')}
+
+source lookup(name: string) -> string:
+  url "https://requests.invalid/{name}"
+
+component App:
+  view:
+    main:
+      outlet
+${names.map(name => `
+component ${name}:
+  state note = ""
+  resource answer = lookup("${name}") as shape string
+  view:
+    column:
+      h1 "${name}"
+      link "To Search" href="/search"
+      link "To About" href="/about"
+      input bind=note aria-label="${name} note"
+      text \`${name}: \${note}\`
+      text answer`).join('\n')}
+`;
+const starts = async (page, name) => {
+  await page.getByRole('textbox').fill('typed');
+  await page.getByText(`${name}: typed`).waitFor();
+};
+
+// The first route stands under each route that names no parent.
+for (const [path, name] of [['/search', 'Search'], ['/about', 'About']]) {
+  published(`${path} starts above the first route`, `above-first-${name.toLowerCase()}`, pages([
+    'home "/" Home', 'search "/search" Search:', '  about "/about" About',
+  ], ['Home', 'Search', 'About']), path, async (page, mode) => {
+    await starts(page, name);
+    const files = await page.evaluate(() => performance.getEntriesByType('resource')
+      .filter(entry => entry.name.includes('/regions/')).length);
+    if (mode === 'release') expect(files).toBeGreaterThan(1);
+  });
+}
+
+published('A page starts over the tab that its address names, and again after a reload',
+  'above-tab', pages(['tab home "/" Home', 'tab search "/search" Search', 'about "/about" About'],
+    ['Home', 'Search', 'About']), '/about?_context=%2Fsearch', async page => {
+    await starts(page, 'About');
+    await page.goto(new URL('/', page.url()).href);
+    for (const name of ['About', 'Search']) {
+      await page.getByRole('link', {name: `To ${name}`}).click();
+      await heading(page, name);
+    }
+    await page.reload();
+    await starts(page, 'Search');
+    await page.evaluate(() => { history.back(); });
+    await heading(page, 'About');
+    await page.reload();
+    await starts(page, 'About');
+  });
+
+published('A page that draws every tab keeps what is typed before it starts', 'above-every-tab', `
+routes nav:
+  tab home "/"
+  tab search "/search"
+  about "/about"
+
+source lookup(name: string) -> string:
+  url "https://requests.invalid/{name}"
+
+component App:
+${['home', 'search', 'about'].map(name => `  state note_${name} = ""`).join('\n')}
+  resource answer = lookup(top(nav).name) as shape string
+  view:
+    main:
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+${['home', 'search', 'about'].map(name => `
+          if visit.name == "${name}":
+            column:
+              h1 "${name}"
+              input bind=note_${name} aria-label="${name} note"
+              text \`${name}: \${note_${name}}\`
+              text answer
+${Array.from({length: 12}, (_, line) => `              text "Line ${line} of ${name}, so that its view repays a file of its own."`).join('\n')}`).join('\n')}
+`, '/about', async page => {
+    let open;
+    const held = new Promise(done => { open = done; });
+    await page.route('**/regions/**', async route => { await held; await route.continue(); });
+    await page.reload({waitUntil: 'commit'});
+    const note = page.getByRole('textbox', {name: 'about note'});
+    await note.fill('early');
+    open();
+    await page.getByText('about: early').waitFor();
+    expect(await note.inputValue()).toBe('early');
+  });

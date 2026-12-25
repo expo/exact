@@ -6,7 +6,9 @@ use std::{env, fs, process};
 const QUERIES: &[&str] = &[
     "--has-accent-color",
     "--has-app-sources",
+    "--has-audio",
     "--has-backdrop-blur",
+    "--has-background-playback=<app.json>",
     "--has-box-shadows",
     "--has-bundle-version",
     "--has-caret-color",
@@ -62,6 +64,7 @@ const QUERIES: &[&str] = &[
     "--has-vectors",
     "--has-video",
     "--has-video-controls",
+    "--has-video-policy",
     "--has-wakelock",
     "--has-wall-clock",
     "--material-sp",
@@ -99,6 +102,15 @@ fn main() {
                 "--has-frames" => exact_core_link::reader::selected(&plan),
                 "--has-video" => exact_core_link::plan_uses_video(&plan),
                 "--has-video-controls" => exact_core_link::plan_uses_video_controls(&plan),
+                "--has-video-policy" => bindings
+                    .iter()
+                    .any(|b| b.is_prop(PropId::AudiovisualBackgroundPlaybackPolicy)),
+                flag if flag.starts_with("--has-background-playback=") => {
+                    let path = std::path::Path::new(flag.split_once('=').unwrap().1);
+                    exact_core_link::app_background_playback(&plan, path)
+                        .unwrap_or_else(|e| fail(e))
+                }
+                "--has-audio" => native_tables::uses_audio(&plan),
                 "--has-transforms" => exact_core_link::plan_uses_android_transforms(&plan),
                 "--has-gradients" => exact_core_link::plan_uses_gradient(&plan),
                 "--has-backdrop-blur" => exact_core_link::plan_uses_progressive_blur(&plan),
