@@ -182,7 +182,7 @@ colour: Keep default accents and controls. Prefer `label`, `secondary-label`, `s
     text("Total", color="-exact-secondary-label")
     view(padding=12, background-color="-exact-secondary-background"):
       text("Over", color="-exact-system-red")
-reading and writing data: Share HTTP via `api`. Match `Outcome` (`Ok`, `Pending`, `Failed`, `Idle`). `then act` runs on success. `added is Pending` guards retries. `parallel` runs both.
+reading and writing data: Share HTTP via `api`. Draw rows while `current(x)`; `match` (`Ok`, `Pending`, `Failed`, `Idle`) hides them on failure. `then act` runs on success. `added is Pending` guards retries. `parallel` runs both.
   type Reply = { ok: bool }
   api store:
     url "https://api.example/items"
@@ -195,14 +195,11 @@ reading and writing data: Share HTTP via `api`. Match `Outcome` (`Ok`, `Pending`
   action save:
     send added = store.add("Milk")
   column:
-    match items:
-      Ok(xs):
-        text(xs.join(", "))
-      Pending:
-        text("Loading…")
-      Failed(e):
-        text(e.message)
-a dated record: Log an `"iso"` day key. Use `formatDay` for Today and Yesterday. Imported: `utcOffsetAt(ms, time.timeZone)`. Pin `epoch` and `time-zone` in tests.
+    if current(items):
+      text(items.join(", "))
+    if failed(items):
+      text("Failed")
+a dated record: Log an `"iso"` day key. `formatDay` says Today/Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Pin `epoch` and `time-zone` in tests.
   state days = []
   resource time = exactTime()
   action log:
@@ -214,7 +211,7 @@ a test, and verify: Tests start empty. `clock data`/`settle` land replies/transi
     clock data
     reload
     expect text "n" == "1"
-composing a screen: One primary action: `buttonStyle="filled"`. Put `input(type="search")` in `header`, forms in `grouped-form`. In empty lists, indent a `button` under `EmptyState:`.
+composing a screen: One primary action: `buttonStyle="filled"`. Put `input(type="search")` in `header`, forms in `grouped-form`. Indent an empty list's `button` under `EmptyState:`.
   use SummaryCard from "exact:content"
   column(gap=16, padding=16):
     SummaryCard(label="Streak", value="12", detail="days", progress=none, symbol=none)

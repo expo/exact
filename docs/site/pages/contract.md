@@ -846,14 +846,13 @@ component App:
     column(gap=8):
       input(value=name, input=edit, aria-label="Name")
       button("Add", press=save, disabled=pending(added))
-      match items:
-        Ok(xs):
-          for i in xs key=i.id:
-            text(i.name)
-        Pending:
-          text("Loading…")
-        Failed(e):
-          text(e.message)
+      if current(items):
+        for i in items key=i.id:
+          text(i.name)
+      elif pending(items):
+        text("Loading…")
+      if failed(items):
+        text("Could not load the items.")
 ```
 
 - A source's lines are `url` (with `{param}` for an argument), `method`, `header "Name" "value"`, `body json` (the parameters as one JSON object, without any that only a `header` names), `graphql "..."`, and `pointer "/data"` (a JSON Pointer to the part of the answer to read). The answer is read field by field, and the fields that the type does not name are ignored.
@@ -884,7 +883,7 @@ Add `when cond` (for example `resource detail = store.item(id) when id != ""`) t
 
 `match` on a resource has four cases: `Ok(value)` for an answer, `Pending` while it is in flight, `Failed(e)` when it failed, and `Idle` for a resource whose `when` condition is false. A resource with no `when` is never `Idle`, so the compiler refuses that case for it (`type-match-unreachable`). Reading a resource directly without `match` (as in [The date](#the-date)) reads its current value, or the type's empty default until an answer arrives (`else empty()` sets an explicit placeholder).
 
-`Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. When an argument changes and the new request fails, as it does offline, `failed(items)` is true and `items` still reads the answer for the old argument. Check `current(items)` before you show a value beside an error. On the web, `current` cannot read a resource with `for`. `refresh items` in an action asks again.
+`Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. When an argument changes and the new request fails, as it does offline, `failed(items)` is true and `items` still reads the answer for the old argument, so [check `current(items)`](#keep-what-loaded-when-a-request-fails) before you show a value beside an error. On the web, `current` cannot read a resource with `for`. `refresh items` in an action asks again.
 
 A `Failure` keeps at most one string of the server's error body: `reason`, or the field that [`refusal`](#declare-http-sources) names. The app cannot read the other fields from it. To show them, let the server answer an expected refusal with HTTP 200, and declare its fields, each with a default:
 
@@ -911,6 +910,37 @@ component App:
 ```
 
 The answer `{"error":"taken","by":"Ada"}` shows "Ada has it." and `{}` shows "It is yours." Such a refusal counts as a success: `failed(claimed)` is false, and a mutation's `then` runs. If you cannot change the server, a mutation in a standalone iOS or macOS app can [read the status and the whole body in `app.ts`](typescript.md#what-a-function-can-use).
+
+### Keep what loaded when a request fails
+
+A failed request leaves the last answer in `name`. Show it while `current(name)` is true and put the failure beside it, as `Reader` does. `match` draws one case at a time, so `Pending` and `Failed(e)` replace an answer that is already on the screen.
+
+```contract
+use networkChanges, NetworkState from "@exact/device"
+
+source article(id: string) -> string:
+  url "https://api.example.com/articles/{id}"
+
+component Reader:
+  resource body = article("welcome")
+  resource link = networkChanges() as shape NetworkState
+  task reconnected key=link.revision:
+    after(1s, askAgain)
+  action askAgain:
+    if failed(body):
+      refresh body
+  view:
+    column:
+      if current(body):
+        text body
+      elif pending(body):
+        text "Loading…"
+      if failed(body):
+        text "Could not reach the server." role="status"
+        button "Try again" press=askAgain
+```
+
+Exact does not repeat a failed request by itself, so an article first opened offline would stay failed after the connection is back. Here `askAgain` runs one second after the network last changed, when the connection has settled, and asks again only after a failure. It needs [`@exact/device`](../../@main/contract/reference/docs/recipes/device.md) in `packages`, which works on iOS, macOS, Android and the web. A [`live`](#keep-a-resource-up-to-date) source asks again on its own and needs neither the task nor the package.
 
 ### Limit how long a request may take
 
