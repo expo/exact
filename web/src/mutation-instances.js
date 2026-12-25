@@ -29,8 +29,8 @@ function publishMutation(m) {
   if (failure >= 0) routeWrite(failure,m.key,m.failure);
 }
 
-function assignMutation(index,value) {
-  const m = mutations[index];
+function assignMutation(edit,value) {
+  const index = ~edit, m = mutations[index];
   m.value = value;
   m.failure = null;
   if (m.mode === 'newest' && withdraw(m)) {/*refresh{*/ended.add(index);/*}else{*//*}refresh*/}
