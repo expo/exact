@@ -43,6 +43,7 @@ impl Editor {
             "initializationOptions":options, "capabilities":{"general":{"positionEncodings":encodings}}
         }));
         assert_eq!(caps["capabilities"]["textDocumentSync"], 1);
+        assert!(caps["capabilities"]["completionProvider"].is_object());
         editor
     }
 
@@ -547,4 +548,65 @@ fn exit_without_shutdown_reports_an_error() {
     editor.send(json!({"method":"exit"}));
     editor.2.join().unwrap();
     assert_eq!(editor.0.wait().unwrap().code(), Some(1));
+}
+
+#[test]
+fn completions_follow_the_unsaved_view_and_expression_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = uri(&dir.path().join("app.contract"));
+    let mut editor = Editor::start(json!({}), json!([]));
+    let row = uri(&dir.path().join("row.contract"));
+    editor.edit(&row, 1, "component Row:\n  view:\n    text \"row\"\n");
+    editor.diagnostics(&row);
+    std::fs::write(
+        dir.path().join("app.forma"),
+        "forma palette\ntheme\n  tone.brand = #123456\n  size.step = 4px\n",
+    )
+    .unwrap();
+    let mut version = 0;
+    let mut complete = |marked: &str| {
+        let before = marked.split_once('|').unwrap().0;
+        let line = before.matches('\n').count();
+        let character = before.rsplit('\n').next().unwrap().encode_utf16().count();
+        version += 1;
+        editor.edit(&app, version, &marked.replace('|', ""));
+        editor.diagnostics(&app);
+        let items = editor.request(
+            "textDocument/completion",
+            json!({
+                "textDocument":{"uri":app}, "position":{ "line":line, "character":character }
+            }),
+        );
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["label"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    let view = "use Row as Tile from \"./row.contract\"\ncomponent App:\n  view:\n    ";
+    let heads = complete(&format!("{view}|\n"));
+    assert!(heads.contains(&"button".into()) && heads.contains(&"Tile".into()));
+    assert!(!heads.contains(&"Row".into()));
+    assert_eq!(complete(&format!("{view}but|")), ["button"]);
+    assert_eq!(complete(&format!("{view}select:\n      |")), ["option"]);
+    let bare = complete(&format!("{view}button | "));
+    assert!(bare.contains(&"press".into()) && !bare.contains(&"href".into()));
+    assert_eq!(complete(&format!("{view}input type=\"em|\"")), ["email"]);
+    assert_eq!(complete(&format!("{view}button \"🪴\" pr|=act")), ["press"]);
+    let attrs = complete(&format!("{view}button \"🪴\" | disabled=true\n"));
+    assert!(attrs.contains(&"press".into()));
+    for refused in ["href", "disabled", "alt", "onPress", "rows", "src"] {
+        assert!(!attrs.contains(&refused.into()), "{refused}");
+    }
+    assert_eq!(complete(&format!("{view}button disabled=f|")), ["false"]);
+    assert!(complete("style Card:\n  padding=8 border-r|").contains(&"border-radius".into()));
+    assert!(complete("style Card:\n  display=\"fl|\"").contains(&"flex".into()));
+    assert_eq!(complete("style Card:\n  color=\"|\""), ["tone.brand"]);
+    let data = "type User = { name: string, age: number }\ncomponent App:\n  state username = \"Sam\"\n  state user = User(name=\"Sam\", age=3)\n  view:\n    text ";
+    assert_eq!(complete(&format!("{data}user.|")), ["name", "age"]);
+    assert!(complete(&format!("{data}ua|")).is_empty());
+    assert!(complete(&format!("{data}`Hi ${{us|}}`")).contains(&"username".into()));
+    assert!(complete(&format!("{data}\"user.|\"")).is_empty());
+    editor.finish();
 }

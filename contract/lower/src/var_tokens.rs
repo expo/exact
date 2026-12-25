@@ -126,6 +126,19 @@ impl Tokens {
         )
     }
 
+    /// Design names that a row can read, using the same kinds as the unknown-token diagnostic.
+    pub fn for_attribute(&self, attr: &Attr) -> Vec<&str> {
+        self.matching(&kinds(attr))
+    }
+
+    fn matching(&self, kinds: &[forma::Kind]) -> Vec<&str> {
+        self.names
+            .iter()
+            .filter(|(_, k)| k.is_none_or(|k| kinds.contains(&k)))
+            .map(|(n, _)| n.as_str())
+            .collect()
+    }
+
     fn declares(&self, name: &str) -> bool {
         !self.parsed || self.names.iter().any(|(n, _)| n == name)
     }
@@ -866,12 +879,7 @@ fn refusal(a: &Attr, why: Why, literal: &str, span: Span, tokens: &Tokens) -> Lo
                 .map(|k| kind_words(*k))
                 .collect::<Vec<_>>()
                 .join(" or ");
-            let declared: Vec<&str> = tokens
-                .names
-                .iter()
-                .filter(|(_, k)| k.is_none_or(|k| kinds.contains(&k)))
-                .map(|(n, _)| n.as_str())
-                .collect();
+            let declared = tokens.matching(&kinds);
             let listed = match declared.len() {
                 0 if !tokens.designed => "this app has no design. Declare the token in `app.forma` or run `contract forma import css <stylesheet>`".to_string(),
                 0 => format!("the design declares no {said} token"),
