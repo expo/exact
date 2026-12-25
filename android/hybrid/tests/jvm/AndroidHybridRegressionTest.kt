@@ -579,6 +579,8 @@ object AndroidHybridRegressionTest {
         check("A🌱B", floatArrayOf(0f, 46.1f, 133.9f), floatArrayOf(46f, 88f, 0f, 44f), 0, 1, 3)
         check("🌱กำ", floatArrayOf(0f, 88f, 132f, 132f), floatArrayOf(88f, 0f, 78f, 0f), 0, 2, 3, 3)
         check("A🌱\u200Bz", floatArrayOf(0f, 46f, 134f, 134f), floatArrayOf(46f, 88f, 0f, 0f, 35f), 0, 1, 4, 4)
+        // The two APIs can round differently. The space must not share the emoji's offset.
+        check("A🌱\u200Bz", floatArrayOf(0f, 46.1f, 133.9f, 133.9f), floatArrayOf(46f, 88f, 0f, 0f, 35f), 0, 1, 4, 4)
         // The mark starts to the left of its letter.
         check("🌱x\u0302", floatArrayOf(0f, 88f, 85f), floatArrayOf(88f, 0f, 35f, 0f), 0, 2, 2)
         // From Android 15: a point comes before its letter and 26 px to its right.
