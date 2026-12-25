@@ -740,7 +740,7 @@ registration with Apple Push Notification service (APNs).
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool` and `tapUrl: string` (Android and Linux) | none | `notifications.deliver` |
+| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `tapUrl: string` (Android and Linux) and `channelId: string` (Android) | none | `notifications.deliver` |
 | `cancelLocal` | `id: string` (Linux) | none | `notifications.deliver` |
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
@@ -774,8 +774,37 @@ On Android, explain `android.permission.POST_NOTIFICATIONS` under
 [system request](https://developer.android.com/develop/ui/compose/notifications/notification-permission)
 after a press that passes `requestPermission=true`. Earlier versions allow
 notifications from installation. The call fails while notifications are
-off for the app. A reminder shows at once, on a channel with the app's
-name. Reuse an id to replace a reminder.
+off for the app or for the channel. A reminder shows at once. Reuse an id
+to replace a reminder.
+
+A reminder shows on an Android channel with the app's name. To give some
+reminders their own importance and sound, declare a channel in `app.json`
+and pass its id, as in `channelId="urgencies"`:
+
+```json
+{
+  "host": {
+    "android": {
+      "notificationChannels": [
+        { "id": "urgencies", "name": "Urgencies", "importance": "high", "sound": "assets/urgency.wav" }
+      ]
+    }
+  }
+}
+```
+
+`importance` is `min`, `low`, `default` or `high`, and defaults to
+`default`. The last two make a sound: the one that `sound` names, or the
+phone's own. The compiler refuses a literal id that `app.json` does not
+declare, and a computed one fails the call.
+
+Android [keeps a channel's importance and sound](https://developer.android.com/develop/ui/views/notifications/channels#UpdateChannel)
+once the app has posted a reminder, and the person can change them in
+Settings. To change them in an update, declare a channel with a new id.
+You can replace the contents of the sound file. To change the channel with
+the app's name, declare one with the id `default`. Other hosts ignore
+`channelId`.
+
 Pass `tapUrl=path("note", note.id)` to open a declared route when the
 person taps the reminder. The path reaches the running app as an external
 navigation, or starts the app there. If the installed version no longer has
