@@ -249,7 +249,7 @@ fn build_at(
         origin,
         haptics,
         app_bytecode,
-        share_bytecode,
+        share_code,
         standalone_drawers,
     } = admission::admit(
         &mut own,
@@ -493,6 +493,7 @@ fn build_at(
         hooks.field = commands.field;
         keyboard_host = hooks.field || fold_env || hooks.native_views;
         hooks.padded_fields = hooks.field && enabled(selection::field_insets);
+        hooks.spaced_fields = hooks.field && enabled(selection::spaced_field);
         let textarea = hooks.field && enabled(selection::textarea);
         hooks.field_decorations = own.config.field_decorations;
         hooks.decoration_checks =
@@ -1240,7 +1241,7 @@ fn build_at(
     publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
     let result = swift_link::compile_and_link(
         &swift_link::SwiftLinkInputs {
-            share_bytecode: share_bytecode.as_deref(),
+            share_code: share_code.as_ref(),
             flags,
             shared_host,
             manifest: &manifest,
