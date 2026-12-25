@@ -38,6 +38,8 @@ mod follow;
 pub mod headless;
 pub mod height;
 mod mount;
+#[cfg(feature = "pages")]
+pub mod pages;
 #[cfg(feature = "pointing")]
 pub mod pointing;
 mod scroll;
@@ -145,11 +147,7 @@ pub trait Http {
     }
 
     #[cfg(all(target_os = "linux", feature = "desktop"))]
-    fn image(
-        &self,
-        _url: String,
-        _answer: Box<dyn FnOnce(Option<exact_linux_api::Raster>) + Send>,
-    ) -> bool {
+    fn image(&self, _url: String, _answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
         false
     }
 
@@ -1068,18 +1066,21 @@ where
                 } if [x, y, scale].iter().all(|&a| (a as f32).is_finite()) && scale as f32 > 0. => {
                     (
                         Event::Transformrelease,
-                        &[
-                            Number(x),
-                            Number(y),
-                            Number(scale),
-                            Number(vx),
-                            Number(vy),
-                            Number(vscale),
-                        ],
+                        &[x, y, scale, vx, vy, vscale].map(Number),
                     )
                 }
                 LongPress => (Event::Longpress, &[]),
-                PanRelease { vx, vy } => (Event::Panrelease, &[Number(vx), Number(vy)]),
+                PanRelease {
+                    vx,
+                    vy,
+                    dx,
+                    dy,
+                    clause,
+                } => {
+                    let e = [dx, dy, clause.into()].map(Number).to_vec();
+                    let e = exact_plan::Value::record(e);
+                    (Event::Panrelease, &[Number(vx), Number(vy), e])
+                }
                 HeightRelease { height, velocity } => {
                     (Event::Heightrelease, &[Number(height), Number(velocity)])
                 }
