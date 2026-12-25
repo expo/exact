@@ -254,6 +254,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (s.origin && s.account.is_none(), "OriginStartup"),
         (s.video, "VideoView"),
         (s.video_controls, "VideoControls"),
+        (s.video_picture, "MacVideoPicture"),
         (s.worlds, "WorldView"),
         (s.field, "Field"),
         (s.field && s.recipient_fields, "Recipients"),
@@ -290,6 +291,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
             s.archive_plan.images || s.video,
             "apple/image-pipeline/ExactAppFiles.swift",
         ),
+        (s.video_picture, "apple/video/VideoPicture.swift"),
         (s.worlds, "apple/world/swift/WorldAudio.swift"),
         (s.worlds, "apple/world/swift/WorldGamepads.swift"),
         (
