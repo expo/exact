@@ -52,10 +52,13 @@ pub(super) fn product(
 ) -> Result<Product, BuildError> {
     let tools = Tools::resolve()?;
     let mut roots = req.dep_root.is_none().then(snapshot::PackageRoots::default);
-    let snapshot = match &mut roots {
+    let mut snapshot = match &mut roots {
         Some(roots) => snapshot::copy_hoisted(req, roots)?,
         None => snapshot::copy(req)?,
     };
+    if publication == Publication::Stateless && snapshot.path().join("node_modules").is_dir() {
+        snapshot.work.package_condition = Some("browser");
+    }
     let build = |map: Option<&mut String>| {
         let b = build_staged(
             &tools,

@@ -164,3 +164,37 @@ fn spread_resolves_a_browser_name_across_package_boundaries() {
         assert!(esm.contains("...frames"), "{esm}");
     }
 }
+
+#[test]
+fn stateless_checker_and_bundler_select_the_same_package_condition() {
+    use std::fs;
+    if resolve_tools_or_skip("package conditions").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let pkg = app.path().join("node_modules/choice");
+    fs::create_dir_all(&pkg).unwrap();
+    fs::write(
+        pkg.join("package.json"),
+        r#"{"exports":{"browser":"./portable.ts","default":"./server.ts"}}"#,
+    )
+    .unwrap();
+    fs::write(pkg.join("portable.ts"), "export const value = 'portable'").unwrap();
+    fs::write(pkg.join("server.ts"), "export const value = 42").unwrap();
+    fs::write(
+        app.path().join("app.ts"),
+        "import {value} from 'choice'; export function run(): string {return value}",
+    )
+    .unwrap();
+    let build = |stateless| {
+        run_driver(serde_json::json!({
+            "app_dir": app.path(), "sources": ["run"],
+            "contract_dts": "export interface TypeScriptSources { run(): string }",
+            "dev": false, "skip_typecheck": false, "stateless_native": stateless
+        }))
+    };
+    assert_eq!(build(false).unwrap_err()["code"], "contract-ts-typecheck");
+    assert!(build(true).unwrap()[0].contains("portable"));
+    fs::write(pkg.join("portable.ts"), "export const value = window.name").unwrap();
+    assert_eq!(build(true).unwrap_err()["code"], "contract-ts-admission");
+}

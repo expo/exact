@@ -595,11 +595,12 @@ pub const HTTP_CAPABILITY: &str = "exact:http";
 
 fn run_bundler(
     tools: &Tools,
-    stage: &Path,
+    snapshot: &snapshot::Snapshot,
     req: &BuildRequest<'_>,
     public_env: &PublicEnv,
     output: &ToolOutput<'_>,
 ) -> Result<(Metafile, Output), BuildError> {
+    let stage = snapshot.path();
     let out = output(
         Command::new(&tools.bundler)
             .arg(format!("./{}", req.entry_file))
@@ -620,6 +621,12 @@ fn run_bundler(
                 "--external:exact:http",
                 "--external:exact:secrets",
             ])
+            .args(
+                snapshot
+                    .work
+                    .package_condition
+                    .map(|c| format!("--conditions={c}")),
+            )
             .args(define_args(req.mode, public_env))
             .arg(format!("--target={TARGET_ECMASCRIPT_EDITION}"))
             .arg(format!("--outfile={BUNDLE_FILENAME}"))
@@ -667,7 +674,7 @@ fn bundle(
     confined: bool,
 ) -> Result<BuiltBundle, BuildError> {
     let stage = snapshot.path();
-    let (mut meta, mut out) = run_bundler(tools, stage, req, public_env, output)?;
+    let (mut meta, mut out) = run_bundler(tools, snapshot, req, public_env, output)?;
     let mut local = local::enabled(stage);
     // The checker visits imports inside type-only dependencies too. Only
     // keep the native pump if a binding made it into the executable graph.
@@ -678,7 +685,7 @@ fn bundle(
             .strip_suffix(local::REEXPORT)
             .ok_or_else(|| bundle_error("missing staged native re-export"))?;
         fs::write(entry, app)?;
-        (meta, out) = run_bundler(tools, stage, req, public_env, output)?;
+        (meta, out) = run_bundler(tools, snapshot, req, public_env, output)?;
         local = false;
     }
     let mut expected: BTreeSet<_> = req.expected_sources.iter().collect();
