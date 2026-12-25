@@ -2975,6 +2975,7 @@ grow = [
   [18, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
   [3, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
   [6, "Align style checks and painting with browser values. Reject empty SVG transform arguments and fractional z-index templates."],
+  [12, "A packaged picture on Linux and Windows is drawn in the colour its app gives it, also in dark mode and high contrast."],
 ]
 
 [[piece]]
@@ -5252,6 +5253,7 @@ grow = [
   [234, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
   [170, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
   [132, "A packaged Windows app shows its placed buttons in the window's menu bar, with the focused field's edit commands, and sends the page the keys that its shortcuts name."],
+  [42, "A packaged picture on Linux and Windows is drawn in the colour its app gives it, also in dark mode and high contrast."],
 ]
 
 [[piece]]
