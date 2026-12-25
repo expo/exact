@@ -10,6 +10,7 @@ import {popoverStack, stack} from './popover-stack.mjs';
 import {interceptPublication} from '../caltrain-home/support.mjs';
 import {handoff} from './handoff.mjs';
 import {leaving} from './leaving.mjs';
+import {inlineDevelopment} from '../support/route-scripts.mjs';
 
 const root = resolve(import.meta.dir, '../../..');
 const modes = ['release', 'development'];
@@ -45,9 +46,12 @@ beforeAll(async () => {
       const file = Bun.file(join(out, path.endsWith('/') ? path + 'index.html' :
         path.includes('.') ? path : path + '/index.html'));
       if (!await file.exists()) return new Response(null, {status: 404});
-      if (!failures.includes(fixture) || !path.endsWith('/')) return new Response(file);
-      const plain = await file.text(), seed = new URL(request.url).searchParams.get('seed');
-      const html = seed === 'native' ? plain : failureProbe(plain, fixture, mode, seed);
+      if (!path.endsWith('/')) return new Response(file);
+      // The seeds edit the document, so it holds the development script itself.
+      const plain = inlineDevelopment(out, await file.text());
+      const seed = new URL(request.url).searchParams.get('seed');
+      const html = !failures.includes(fixture) || seed === 'native' ? plain :
+        failureProbe(plain, fixture, mode, seed);
       return new Response(html, {headers: {'content-type': 'text/html'}});
     }});
     sites.set(fixture + '/' + mode, site);
@@ -169,26 +173,6 @@ test('awaited fields reject a newly passing case or a different change', () => {
   }
 });
 
-// A release page holds its activation inline. A development page can load it from a file.
-async function activation(url) {
-  const html = await (await fetch(url)).text();
-  const scripts = await Promise.all([...html.matchAll(/<script(?: src="([^"]+)"[^>]*)?>([\s\S]*?)<\/script>/g)]
-    .map(async ([tag, src, inline]) => ({tag, src, body: src ? await (await fetch(new URL(src, url))).text() : inline})));
-  const found = scripts.filter(({body}) => body.includes('function commitView()'));
-  expect(found).toHaveLength(1);
-  return {html, ...found[0]};
-}
-
-async function seedPublication(page, url, {from, to}) {
-  const {html, src, body} = await activation(url);
-  if (!src) return interceptPublication(page, url, from, to);
-  expect(body.split(from), 'seed anchor').toHaveLength(2);
-  // The seeded file no longer has the digest that the page names.
-  await page.route(url, route => route.fulfill({contentType: 'text/html', body: html.replaceAll(/ integrity="[^"]*"/g, '')}));
-  await page.route(new URL(src, url).href, route =>
-    route.fulfill({contentType: 'text/javascript', body: body.replace(from, () => to)}));
-}
-
 function add(name, fixture, run, selectedModes = modes, seed) {
   for (const mode of selectedModes) {
     const id = name + '/' + mode;
@@ -198,7 +182,7 @@ function add(name, fixture, run, selectedModes = modes, seed) {
       try {
         await page.addInitScript(observe);
         const url = sites.get(fixture + '/' + mode).url.href;
-        if (seed) await seedPublication(page, url, seed);
+        if (seed) await interceptPublication(page, url, seed.from, seed.to);
         const {before, after, extra = {}, detail = {}} = await run(page, url, mode);
         const failures = Object.keys(before).filter(key =>
           JSON.stringify(before[key]) !== JSON.stringify(after[key]));
@@ -762,7 +746,7 @@ async function detachedPopoverRollback(page, url, mode) {
     popoverOpen: trace.popoverOpenAfter,
   };
   const expected = {dialogOpen: false, popoverOpen: true};
-  // A patch can leave stale text at 1. Two accepted advances must reach 2 from the saved count.
+  // Two accepted advances must reach 2 from the saved count.
   const recovery = await recover(page, before);
   const next = await recover(page, {count: recovery.count});
   return {before: expected, after, extra: {recovery: recovery.fromSavedCount, next: next.count === '2'},
@@ -773,7 +757,7 @@ const detachedPopover = 'releaseDialogs detached popover restored after dom roll
 add(detachedPopover, 'popover', detachedPopoverRollback);
 const abortGuard = '_df=null;dialogBusy=0;dialogCommands=_dc;';
 add(detachedPopover + ' rejects a stuck dialog guard', 'popover', detachedPopoverRollback, modes, {
-  from: abortGuard, to: '_df=null;dialogCommands=_dc;', failures: ['next'],
+  from: abortGuard, to: '_df=null;dialogCommands=_dc;', failures: ['next', 'recovery'],
 });
 
 leaving(add, {draft, recover, settled, developmentVerdict, modes});
@@ -1197,14 +1181,17 @@ for (const [name, fixture, writes, model] of [
   ['a refused first routed turn discards its staged controls', 'admitted', 1, ''],
   ['a refused first routed turn outside admission delivers its early draft', 'route', 2, 'typed draft'],
 ]) add(name, fixture, async (page, url) => {
-  const {html, tag, src, body} = await activation(url);
+  const html = await (await fetch(url)).text();
+  const activation = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+    .filter(([, script]) => script.includes('function commitView()'));
+  expect(activation).toHaveLength(1);
   let resume;
   const held = new Promise(resolve => resume = resolve);
-  if (!src) await page.route(url, route => route.fulfill({contentType: 'text/html', body:
-    html.replace(tag, '<script src="/activation.js"></script>')}));
-  await page.route(new URL(src ?? '/activation.js', url).href, async route => {
+  await page.route(url, route => route.fulfill({contentType: 'text/html', body:
+    html.replace(activation[0][0], '<script src="/activation.js"></script>')}));
+  await page.route(url + 'activation.js', async route => {
     await held;
-    await route.fulfill({contentType: 'text/javascript', body});
+    await route.fulfill({contentType: 'text/javascript', body: activation[0][1]});
   });
   await page.goto(url, {waitUntil: 'commit'});
   let before;
@@ -1279,7 +1266,8 @@ function failureProbe(html, fixture, mode, seed) {
     ${seed === 'leak-window' ? 'window.rail.style.height=1+window.rail.offsetHeight+"px";' : ''}
     globalThis.startLate=false;
     (globalThis.failures??=[]).push({before,after:${rows},result,deliveryError,
-      pending:typeof mutations==='undefined'?[]:mutations.map(m=>m.pending),forced:[...forced]${late ? ',late:[initialized,read().at(-1)]' : ''}
+      pending:typeof mutations==='undefined'?[]:mutations.map(m=>m.pending),
+      forced:typeof forced==='undefined'?[]:[...forced]${late ? ',late:[initialized,read().at(-1)]' : ''}
       ${viewport ? ',sameRegions:regions.length===viewportRegions.size&&regions.every(([key,row])=>viewportRegions.get(key)===row)' : ''}
       ${viewport ? ',sameMeasurements:measurements===JSON.stringify(measured()),measured:JSON.parse(measurements).filter(row=>row[1]).length' : ''}
       ${countViewport ? ',counts:takeCounts()' : ''}});
