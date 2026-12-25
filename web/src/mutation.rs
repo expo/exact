@@ -591,7 +591,10 @@ pub(crate) fn script(
     let fast_adopt = cold_rows && viewport_lists && !startup;
     // The projected spans belong to the editor and have no authored child rows.
     let mut descend = String::from(pick(adopt_windows, "&&row.windowPitch===undefined"));
-    descend.push_if(f.replies.atoms, "&&!row.atoms");
+    let editor = f.replies.upgrade_row();
+    if f.replies.upgrades() {
+        descend.push_str(&format!("&&!{editor}"));
+    }
     let mut adoption = if cold_patch {
         String::new()
     } else if variable_address {
@@ -611,12 +614,12 @@ pub(crate) fn script(
         let rows = crate::viewport_list::adopt_rows(plan, development, filter_root);
         format!("function adopt(parent,rows){{{head}{rows}node.dataset.k=row.key;{adopt_site}if(row.children{descend})adopt(node,row.children);}});}}")
     };
-    if f.replies.atoms {
+    if f.replies.upgrades() {
         // List adoption matches a cursor before the development host checks the chosen node.
         for target in ["cursor", "node"] {
             let mismatch = format!("{target}.localName!==row.tag");
             if adoption.contains(&mismatch) {
-                adoption.after(&mismatch, &format!("&&!(row.atoms&&{target}._styled)"))?;
+                adoption.after(&mismatch, &format!("&&!({editor}&&{target}._styled)"))?;
             }
         }
     }
