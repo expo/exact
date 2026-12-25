@@ -19,6 +19,8 @@ component App:
     confirms = confirms + 1
   action closed:
     closes = closes + 1
+  action share(to: string):
+    chooser = chooser + to + " "
   action chooserCancelled:
     chooser = chooser + "cancel "
   action chooserClosed:
@@ -69,9 +71,9 @@ component App:
       button commandfor="share" command="show-modal" testId="choose":
         text "Share"
       dialog id="share" role="alertdialog" aria-label="Share" cancel=chooserCancelled close=chooserClosed testId="share":
-        button commandfor="share" command="close":
+        button press=share("mail") commandfor="share" command="close":
           text "Mail"
-        button commandfor="share" command="close":
+        button press=share("link") commandfor="share" command="close":
           text "Link"
       text chooser testId="chooser"
       button press=flash testId="flash":
