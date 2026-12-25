@@ -37,9 +37,11 @@ final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDel
     if window == nil { close() }
   }
 
+  override var isEnabled: Bool {
+    didSet { if !isEnabled { close() } }
+  }
+
   @objc private func openCalendar() {
-    // The keyboard would cover part of the month.
-    window?.endEditing(true)
     guard popover == nil, let value, let range = value.availableDays,
       let (owner, input) = presentation()
     else { return }
@@ -63,6 +65,9 @@ final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDel
     popover = panel
     selection = choice
     target = input
+    // The keyboard would cover part of the month. The end of editing can change or lock this field.
+    window?.endEditing(true)
+    guard popover === panel else { return }
     present(panel, from: owner)
   }
 

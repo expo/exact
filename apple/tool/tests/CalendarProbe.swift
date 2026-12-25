@@ -499,6 +499,7 @@ final class SessionView {
     scene.blocked = false
     let disabled = await open()
     picker.isEnabled = false
+    await wait { self.owner.presentedViewController == nil }
     picker.dateSelection(disabled, didSelectDate: today)
     picker.isEnabled = true
     let locked = await open()
