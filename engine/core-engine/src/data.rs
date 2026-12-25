@@ -367,16 +367,26 @@ where
         kept: bool,
         restores: u16,
     ) -> Verdict {
+        self.keep_window(focused, hidden, kept, restores)
+            .map_or(Verdict::CommitRefused, |_| Verdict::Accepted)
+    }
+
+    /// As [`Self::set_window_page`], and whether a subscription changed.
+    pub fn keep_window(
+        &mut self,
+        focused: bool,
+        hidden: bool,
+        kept: bool,
+        restores: u16,
+    ) -> Result<bool, ActionError> {
         let hidden = hidden || kept;
-        let page = Page {
+        self.publish_window_page(Page {
             has_focus: focused && !hidden,
             hidden,
             persisted: kept,
             restores,
             ..self.window_page()
-        };
-        self.publish_window_page(page)
-            .map_or(Verdict::CommitRefused, |_| Verdict::Accepted)
+        })
     }
 
     /// Backgrounding leaves the window's restoration history intact.
