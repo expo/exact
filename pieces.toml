@@ -621,6 +621,7 @@ grow = [
   [198, "An app can show local images by name on the web, with their size, a tint and tints chosen by the window, as on the other hosts."],
   [12, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
   [5, "Keep Markdown source as the person typed it. - Strike over `~a~ b` gave `~~~a~ b~~`: three tildes at the start of a line open a code block, and the rest of the note went into it."],
+  [41, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
 ]
 
 [[piece]]
@@ -1991,6 +1992,7 @@ grow = [
   [18, "Run every app.ts source that dataActor names in one retained realm, so that a read sees what a write stored, and report a failed call under its own source name (LLP 1192 D1)."],
   [7, "On iOS, two fingers that tap two buttons with a gesture inside press both of them."],
   [7, "Keep Markdown source as the person typed it. - Strike over `~a~ b` gave `~~~a~ b~~`: three tildes at the start of a line open a code block, and the rest of the note went into it."],
+  [42, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
 ]
 
 [[piece]]
@@ -3065,6 +3067,7 @@ grow = [
   [93, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
   [3, "Android fields report a change next to every edit, an alert holds its button until the app has taken the text, and a field without a font size follows the text size of the phone."],
   [1, "Keep Markdown source as the person typed it. - Strike over `~a~ b` gave `~~~a~ b~~`: three tildes at the start of a line open a code block, and the rest of the note went into it."],
+  [69, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
 ]
 
 [[piece]]
@@ -5046,6 +5049,7 @@ grow = [
   [177, "A page of a Windows app can show a picture that the app's own native module saved."],
   [65, "A packaged Windows app shows HEIC and AVIF photos with the codecs installed in Windows."],
   [3, "Give one quiet part of three host files near the 1,500-line limit a file of its own; the next changes would not fit"],
+  [8, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
 ]
 
 [[piece]]
@@ -6048,7 +6052,7 @@ path = "engine/origin-state"
 check = "cargo test -p exact-origin-state"
 seeded = "cargo test -p exact-origin-state seeded_"
 interface = "engine/origin-state/src/lib.rs"
-ceiling = 3253
+ceiling = 3270
 
 [[piece]]
 path = "game/fixtures/vector-swarm"
