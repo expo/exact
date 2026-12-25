@@ -605,18 +605,23 @@ pub(crate) fn may_have_ts_type_annotation(tokens: &[Tok<'_>]) -> bool {
     }
 
     // On one line JavaScript has neither `type name` nor `operand!`, except in `!=`.
+    // `type * n` can be a product, which the JavaScript parse settles.
     let typed = tokens.windows(2).enumerate().any(|(i, pair)| {
         let [left, right] = pair else { return false };
         left.line == right.line
             && match (&left.kind, &right.kind) {
-                (TokKind::Ident(id), TokKind::Ident(_) | TokKind::LBrace) => id == "type",
+                (TokKind::Ident(id), TokKind::Ident(_) | TokKind::LBrace | TokKind::Other('*')) => {
+                    id == "type"
+                }
                 (left, TokKind::Other('!')) => {
                     let operand = match left {
                         TokKind::Ident(id) => !is_expr_prefix_keyword(id),
                         kind => matches!(kind, TokKind::RParen | TokKind::RBracket),
                     };
-                    let next = tokens.get(i + 2).map(|t| &t.kind);
-                    operand && next != Some(&TokKind::Other('='))
+                    let unequal = tokens
+                        .get(i + 2)
+                        .is_some_and(|t| t.kind == TokKind::Other('=') && t.start == right.end);
+                    operand && !unequal
                 }
                 _ => false,
             }

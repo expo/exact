@@ -1084,6 +1084,8 @@ fn seeded_typescript_typeof_requires_a_bare_name() {
         "typeof <any>window",
         "typeof <any>window.title",
         "typeof window!",
+        "typeof window! === 'undefined'",
+        "typeof window! == 'undefined' && window.title",
         "typeof window!.title",
         "typeof window!![0]",
         "typeof window !== 'undefined' && window.title!.extra",
@@ -1185,6 +1187,8 @@ fn seeded_typescript_local_names_must_exist_at_run_time() {
             "import { $ as a } from 'x'; export const size = a.size;",
             "import { type $, a } from 'x'; export const size = a.size;",
             "import type { $ } from 'x'; import { a } from 'x'; export const size = a.size;",
+            "import type * as $ from 'x'; export const size = 1;",
+            "export type * from 'node:fs'; export type * as $ from 'x'; export const size = 1;",
         ] {
             let src = named(src);
             assert!(report(&src).passed(), "{src}: {:?}", report(&src));
@@ -1302,6 +1306,8 @@ fn seeded_typeof_guard_admits_no_read_that_runs() {
             r#"void typeof navigator !== "undefined" && navigator.x"#,
             r#"flag in typeof navigator !== "undefined" && navigator.x"#,
             r#"flag instanceof typeof navigator !== "undefined" && navigator.x"#,
+            r#"flag as typeof navigator !== "undefined" && navigator.x"#,
+            "flag satisfies\ntypeof navigator !== 'undefined' && navigator.x",
             r#""" + typeof navigator !== "undefined" && navigator.x"#,
             r#"flag === typeof navigator !== "undefined" && navigator.x"#,
             r#"flag == typeof navigator != "undefined" ? navigator.x : 0"#,

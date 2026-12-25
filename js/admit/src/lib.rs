@@ -1152,6 +1152,28 @@ fn rewrite<'a>(src: &'a str, report: &AdmissionReport) -> Cow<'a, str> {
     Cow::Owned(rewritten)
 }
 
+/// Whether a statement can end after this token. The words excluded here take the
+/// `typeof` that follows them as their operand or type.
+fn ends_operand(kind: &TokKind<'_>) -> bool {
+    use TokKind::*;
+    match kind {
+        Num | Str(_) | Regex | RParen | RBracket | TemplateEnd | PostfixUpdate => true,
+        Ident(word) => !matches!(
+            word.as_ref(),
+            "typeof"
+                | "void"
+                | "delete"
+                | "await"
+                | "in"
+                | "instanceof"
+                | "as"
+                | "satisfies"
+                | "keyof"
+        ),
+        _ => false,
+    }
+}
+
 /// `typeof X !== "undefined" && X.p` (or `? X.p`, `&& typeof X.p`, `=== "object"`, or
 /// the bundler's `typeof X < "u"`): a foreign global no native realm defines, read only
 /// behind a check that it exists, so the read never runs. Returns the property, the
@@ -1170,12 +1192,9 @@ fn guarded_read<'a>(
         (_, None) => true,
         (_, Some(LParen | LBracket | LBrace | RBrace | ControlRParen)) => true,
         (_, Some(Other(',' | ';' | ':'))) => true,
-        // `typeof` cannot continue an operand, so it starts the next statement.
-        (_, Some(Num | Str(_) | Regex | RParen | RBracket | TemplateEnd | PostfixUpdate)) => true,
-        (_, Some(Ident(word))) => !matches!(
-            word.as_ref(),
-            "typeof" | "void" | "delete" | "await" | "in" | "instanceof"
-        ),
+        (_, Some(Ident(word))) if word == "return" => true,
+        // `typeof` cannot continue an operand, so on a new line it starts a statement.
+        (_, Some(kind)) if tokens[at - 3].line < tokens[at - 2].line && ends_operand(kind) => true,
         (Some(Other('&')), Some(Other('&'))) | (Some(Other('=')), Some(Other('>'))) => true,
         (left, Some(Other('='))) => !matches!(left, Some(Other('=' | '!' | '<' | '>'))),
         (left, Some(Other('?'))) => !matches!(left, Some(Other('?'))),
