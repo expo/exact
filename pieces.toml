@@ -553,6 +553,7 @@ grow = [
   [261, "The browser presents modal routes as resizable sheets that keep their forms and chosen height through edits and open as full pages on direct visits."],
   [411, "A web Markdown field lets a reader move a whole block by keyboard, menu or drag and restore it with one Undo."],
   [24, "A responsive page can save the last scroll offset and first visible list row before a viewport change removes the pane."],
+  [3, "Reserve the data names of route sheets. A modal route that opens as a sheet marks its elements with `data-route-sheet`, `data-sheet-back` and `data-sheet-resize`."],
 ]
 
 [[piece]]
