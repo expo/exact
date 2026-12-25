@@ -5,7 +5,8 @@ use exact_grants::GrantSet;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, Mutex, Weak};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 const ROOT: &str = "app:/data/";
@@ -97,10 +98,19 @@ impl Files {
         if let Some(wake) = self.wake.take() {
             let (work, asked) = mpsc::channel();
             let (own, folder) = (self.own.0.clone(), self.folder.clone());
-            std::thread::spawn(move || {
-                for source in asked {
-                    settle(&own, &folder, source);
-                    wake();
+            std::thread::spawn(move || loop {
+                let next = if expire(&own) {
+                    asked.recv_timeout(KEPT)
+                } else {
+                    asked.recv().map_err(Into::into)
+                };
+                match next {
+                    Ok(source) => {
+                        settle(&own, &folder, source);
+                        wake();
+                    }
+                    Err(RecvTimeoutError::Timeout) => (),
+                    Err(RecvTimeoutError::Disconnected) => return,
                 }
             });
             self.work = Some(work);
@@ -108,6 +118,13 @@ impl Files {
         let _ = self.work.as_ref()?.send(source.into());
         None
     }
+}
+
+/// Drop the pictures that no page took in time. Whether others still wait.
+fn expire(own: &Held) -> bool {
+    let mut held = own.lock().unwrap();
+    held.retain(|_, state| !matches!(state, State::Ready(at, _) if at.elapsed() >= KEPT));
+    held.values().any(|state| matches!(state, State::Ready(..)))
 }
 
 fn settle(own: &Held, folder: &Path, source: String) {
@@ -118,9 +135,7 @@ fn settle(own: &Held, folder: &Path, source: String) {
             State::Failed(Instant::now())
         }
     };
-    let mut held = own.lock().unwrap();
-    held.retain(|_, state| !matches!(state, State::Ready(at, _) if at.elapsed() > KEPT));
-    held.insert(source, state);
+    own.lock().unwrap().insert(source, state);
 }
 
 fn read(folder: &Path, source: &str) -> Result<Picture, String> {
@@ -130,21 +145,27 @@ fn read(folder: &Path, source: &str) -> Result<Picture, String> {
             "name the file by its exact path below app:/data/, without `..`, `%` or `\\`.".into(),
         );
     }
-    // This opens each folder from the one before it, and no link, device or stream.
-    let folders = AppDirectories::snapshot(folder, folder, folder).map_err(|e| e.to_string())?;
+    // The system can keep the app's folder behind a link. Below it, this opens each folder
+    // from the one before it, and no link, device or stream.
+    let folder = folder.canonicalize().map_err(|e| e.to_string())?;
+    let folders = AppDirectories::snapshot(&folder, &folder, &folder);
+    let folders = folders.map_err(|e| e.to_string())?;
     let grant = GrantSet::parse("fs.read app:/data").map_err(|e| e.to_string())?;
     let file = folders
         .open_file(&grant, source)
         .map_err(|e| e.to_string())?;
-    let length = file.metadata().map_err(|e| e.to_string())?.len();
-    if length > MOST_BYTES {
-        return Err(format!(
+    let within = |length: u64| match length {
+        0..=MOST_BYTES => Ok(()),
+        _ => Err(format!(
             "it has {length} bytes. The limit is {MOST_BYTES} (32 MiB)."
-        ));
-    }
+        )),
+    };
+    let length = file.metadata().map_err(|e| e.to_string())?.len();
+    within(length)?;
     let mut bytes = Vec::with_capacity(length as usize);
-    file.take(MOST_BYTES)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
+    let read = file.take(MOST_BYTES + 1).read_to_end(&mut bytes);
+    read.map_err(|e| e.to_string())?;
+    // The module can still be writing.
+    within(bytes.len() as u64)?;
     crate::picture::fit(exact_linux_api::own_raster(&bytes)?, u16::MAX)
 }

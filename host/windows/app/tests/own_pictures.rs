@@ -101,6 +101,59 @@ fn seeded_a_modules_picture_is_in_the_frame_at_its_own_size_each_time_it_shows()
     }
 }
 
+/// Open a page on `name`, and expect what it tells to stay.
+fn said(folder: &Path, name: &str, told: &str) {
+    let mut page = open(&page(&format!("app:/data/{name}")), folder, SIZE);
+    page.says(told);
+    for _ in 0..3 {
+        show(&mut page.display);
+    }
+    let host = &page.display.host;
+    assert_eq!(host.text("told").as_deref(), Some(told), "{name}");
+}
+
+/// Make `link` lead to the folder `target`. Neither way needs a privilege.
+fn join(link: &Path, target: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    {
+        let mut make = std::process::Command::new("cmd");
+        make.args(["/c", "mklink", "/J"]).arg(link).arg(target);
+        assert!(make.output().unwrap().status.success());
+    }
+}
+
+#[test]
+fn seeded_every_format_can_hold_a_whole_display() {
+    let all = tempfile::tempdir().unwrap();
+    let data = all.path().join("moved");
+    let (w, h) = (3840, 2160);
+    let display = vec![0x80; (w * h * 4) as usize];
+    write(
+        &data,
+        "display.png",
+        &encoded((w, h), png::ColorType::Rgba, &display),
+    );
+    let most = vec![0x80; 4096 * 4096 * 4];
+    write(
+        &data,
+        "most.png",
+        &encoded((4096, 4096), png::ColorType::Rgba, &most),
+    );
+    let photo = image::RgbImage::from_pixel(w, h, image::Rgb([0x20, 0x40, 0x60]));
+    photo.save(data.join("photo.jpg")).unwrap();
+    photo.save(data.join("photo.webp")).unwrap();
+    // The system can keep the person's folders on another drive, behind a link.
+    let link = all.path().join("profile");
+    join(&link, &data);
+    for folder in [&data, &link] {
+        for name in ["display.png", "most.png", "photo.jpg", "photo.webp"] {
+            said(folder, name, "1 loaded, 0 failed");
+        }
+    }
+}
+
 #[test]
 fn seeded_a_file_that_is_not_the_apps_own_picture_reports_one_error() {
     let all = tempfile::tempdir().unwrap();
@@ -123,29 +176,11 @@ fn seeded_a_file_that_is_not_the_apps_own_picture_reports_one_error() {
         let file = fs::File::options().write(true).open(data.join(name));
         file.unwrap().set_len(length).unwrap();
     }
-    // Neither needs a privilege on Windows, where only a folder has such a link.
-    let (link, target) = (data.join("out"), all.path().join("other"));
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(target, link).unwrap();
-    #[cfg(windows)]
-    {
-        let mut make = std::process::Command::new("cmd");
-        make.args(["/c", "mklink", "/J"]).arg(link).arg(target);
-        assert!(make.output().unwrap().status.success());
-    }
+    join(&data.join("out"), &all.path().join("other"));
     assert!(data.join("out/a.png").exists());
 
-    let said = |name: &str, told: &str| {
-        let mut page = open(&page(&format!("app:/data/{name}")), &data, SIZE);
-        page.says(told);
-        for _ in 0..3 {
-            show(&mut page.display);
-        }
-        let host = &page.display.host;
-        assert_eq!(host.text("told").as_deref(), Some(told), "{name}");
-    };
-    said("sub/a.png", "1 loaded, 0 failed");
-    said("full.png", "1 loaded, 0 failed");
+    said(&data, "sub/a.png", "1 loaded, 0 failed");
+    said(&data, "full.png", "1 loaded, 0 failed");
     for name in [
         "missing.png",
         "../other/a.png",
@@ -160,7 +195,7 @@ fn seeded_a_file_that_is_not_the_apps_own_picture_reports_one_error() {
         "wide.png",
         "heavy.png",
     ] {
-        said(name, "0 loaded, 1 failed");
+        said(&data, name, "0 loaded, 1 failed");
     }
 
     // The page does not read the file again at every turn. A read would wake it.

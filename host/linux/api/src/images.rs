@@ -670,10 +670,13 @@ fn png_reader_of<const OWN: bool>(bytes: &[u8]) -> Result<PngReader<'_>, String>
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let reader = decoder.read_info().map_err(|e| e.to_string())?;
     let info = reader.info();
+    let animated = info.animation_control.is_some();
     if OWN {
         own_dimensions(info.width, info.height)?;
-    }
-    if info.animation_control.is_some() || !OWN && !valid_dimensions(info.width, info.height) {
+        if animated {
+            return Err("expected a static PNG".into());
+        }
+    } else if animated || !valid_dimensions(info.width, info.height) {
         return Err("expected a static PNG within 8192 pixels per side and 4 megapixels".into());
     }
     Ok(reader)
