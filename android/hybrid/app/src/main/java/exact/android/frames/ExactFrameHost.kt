@@ -180,9 +180,10 @@ internal class ExactFrameHost(
             when (command.kind) {
                 1 -> {
                     val url = command.url.trim { it <= ' ' }
-                    val uri = Uri.parse(url)
-                    // WebView ignores an address without a host.
-                    if (!url.equals("about:blank", true) && (!FrameDocument.link(uri.scheme) || uri.host == "")) {
+                    // WebView ignores an address without a host, and finds one after any number of slashes.
+                    val host = Uri.parse("http://" + url.substringAfter(':').trimStart('/', '\\')).host
+                    val opens = FrameDocument.link(Uri.parse(url).scheme) && host != ""
+                    if (!opens && !url.equals("about:blank", true)) {
                         Log.w(TAG, BLOCKED)
                         return send(FrameDocument.FAILED, "NotSupportedError", "navigate takes an http or https address")
                     }

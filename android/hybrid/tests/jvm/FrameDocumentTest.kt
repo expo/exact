@@ -55,9 +55,14 @@ internal object FrameDocumentTest {
         check(web.url == next && taken().isEmpty())
         command(2, delta = 5)
         check(taken() == listOf(line(4, 1, next, "\n\nInvalidStateError\nno history entry at 5")))
-        for (url in listOf("file:///private", "javascript:run()", "mailto:a@example.com", "https://", "")) {
+        for (url in listOf("file:///private", "javascript:run()", "mailto:a@example.com", "https:", "http:/", "https://", "")) {
             command(1, url = url)
             check(web.url == next && taken().single().second.contains("NotSupportedError"))
+        }
+        for (url in listOf("http:example.com/slashes", "https:/example.com/slashes")) {
+            command(1, url = url)
+            check(web.url == url && taken().isEmpty())
+            command(2, delta = -1)
         }
         // A load that has not started ends once when it is stopped.
         command(1, url = " https://example.com/slow ")
@@ -91,6 +96,14 @@ internal object FrameDocumentTest {
             check(reports.size == 2 && reports[0].second.startsWith("2\n"))
             check(reports[1] == line(4, 1, missing, "\n\nNetworkError\nHTTP 404"))
         }
+        fun <T> platform(type: Class<T>) = type.getConstructor().newInstance()
+        val offline = platform(android.webkit.WebResourceError::class.java)
+        start()
+        client.onReceivedError(web, request("$missing.png", main = false), offline)
+        client.onReceivedError(web, request(missing), offline)
+        finish()
+        shown()
+        check(taken().last() == line(4, 1, missing, "\n\nNetworkError\nnet::ERR_FAILED"))
         // A stop between the end of a failed load and its page still reports how the load ended.
         listOf(start, { error(missing, true) }, finish).forEach { it() }
         command(3)
@@ -137,6 +150,11 @@ internal object FrameDocumentTest {
         check(visit("https://example.com/?from=$private") == "https://example.com/?from=$private")
         command(1, url = "ABOUT:BLANK")
         check(inline.url == "ABOUT:BLANK" && taken().isEmpty())
+        val gone = platform(android.webkit.RenderProcessGoneDetail::class.java)
+        check(inline.webViewClient.onRenderProcessGone(inline, gone) && root.childCount == 1)
+        check(taken().single().second.contains("\ncrashed\nthe page's renderer ended\n"))
+        command(1, url = next)
+        check(inline.url == null && taken().isEmpty())
         scene.nodes.remove(node.id)
         host.sync()
         check(canvas.previewConflictCheck()?.invoke(1) != true)
