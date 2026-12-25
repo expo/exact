@@ -219,7 +219,7 @@ impl Features {
             if !self.image_data {
                 sources.push(src.join("images/stubs/ImageDataStub.kt"));
             }
-            let hybrid = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hybrid");
+            let hybrid = contract::root::checkout().join("android/hybrid");
             sources.push(sdk::tool_path(&hybrid.join("compile/ImageResultsStub.kt"))?);
         }
         sources.sort();
@@ -504,6 +504,7 @@ fn compile_for(
     if link::plan_uses_custom_fonts(&plan)
         || link::plan_uses_vectors(&plan)
         || link::plan_uses_video(&plan)
+        || exact_core_plan::native_tables::uses_audio(&plan)
         || link::plan_uses_native_views(&plan)
         || plan.account_call().is_some()
         || !plan.package_extensions().is_empty()
