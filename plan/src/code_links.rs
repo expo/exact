@@ -56,7 +56,7 @@ pub const DATE_SUFFIX: &str = "+dates";
 /// The engine's build input for a plan where a resource can start from the answer of another
 /// that calls the same function.
 pub const SHARED_ANSWERS: &str = "// shared answers\n";
-/// Archive marker for shared answers, after the marker for the language choice.
+/// Archive marker for shared answers, after the marker for route results.
 pub const ANSWER_SUFFIX: &str = "+answers";
 
 /// Final archive marker for repeated reads of a child derive.
@@ -105,7 +105,7 @@ pub struct Archive {
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 13] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 14] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
