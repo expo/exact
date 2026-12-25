@@ -326,8 +326,8 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
         selected.radio_strips,
     )] else r#"@inline(__always) func macTabContainer(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 @inline(__always) func macTabContainer(_ role: SceneRole) -> Bool { false }
-@MainActor func cacheMacDisplay(_ host: SessionView, _ view: NSView, _ bitmap: NSBitmapImageRep) {
-  view.cacheDisplay(in: view.bounds, to: bitmap)
+@MainActor func cacheMacDisplay(_ host: SessionView, _ view: NSView, _ area: NSRect, _ bitmap: NSBitmapImageRep) {
+  view.cacheDisplay(in: area, to: bitmap)
 }
 "#);
     hooks! { swift, tabs;
@@ -541,6 +541,7 @@ struct MacSectionHeaders {
   scroll.host = host
   let extent: ExactSceneScrollExtent? = snapshot.row(id, .scrollextent)
   scroll.reportAxis = extent?.report_axis ?? 0
+  scroll.overscrollY = extent?.overscroll_y ?? 0
 "#,
         optional(selected.refresh, "  MacRefreshControl.sync(scroll, id, snapshot)\n"),
         optional(selected.scroll_policy, r#"  let policy: ExactSceneScrollPolicy? = snapshot.row(id, .scrollpolicy)

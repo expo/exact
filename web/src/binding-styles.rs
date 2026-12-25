@@ -1,4 +1,5 @@
 //! Finite style alternatives for the live template and their build-time declarations.
+use crate::projection::props::artwork;
 use crate::{
     census::Census,
     expr::Scope,
@@ -23,9 +24,13 @@ pub(crate) fn has_live_shadow(plan: &Plan, site: exact_plan::NodesId) -> bool {
 pub(crate) fn live_choice(plan: &Plan, b: &BindingsRow) -> bool {
     b.kind == exact_plan::BindingKind::Style
         && match StyleId::from_bit(b.id.into()) {
-            Some(StyleId::PressColor | StyleId::PressBackgroundColor | StyleId::PressCursor) => {
-                crate::expr::constant(plan, b.expr, &Scope::default()).is_none()
-            }
+            Some(
+                StyleId::PressColor
+                | StyleId::PressBackgroundColor
+                | StyleId::PressCursor
+                | StyleId::PressOpacityTo
+                | StyleId::PressScale,
+            ) => crate::expr::constant(plan, b.expr, &Scope::default()).is_none(),
             Some(
                 StyleId::BoxShadow | StyleId::Animation | StyleId::ClipPath | StyleId::PressHaptic,
             ) => crate::active::reads_state(plan, b.expr),
@@ -398,7 +403,7 @@ impl Site<'_> {
             if themed {
                 tokens.insert(style.name(), value.text().to_string());
             }
-            let css = if style == StyleId::Display {
+            let mut css = if style == StyleId::Display {
                 census.frame_sizing.display(node_site, css.text)
             } else if style == StyleId::TextColor {
                 demand.color(plan, ink, css.text, themed.then_some((b, value)))?
@@ -410,6 +415,12 @@ impl Site<'_> {
                     style_scope.block_gutter,
                 )
             };
+            if style == StyleId::TintColor
+                && !exact_plan_kernel_helpers::bridge::unsets(b.id, value)
+                && artwork::templated(plan, &plan.node(exact_plan::NodesId(node_site as u32)))
+            {
+                css.push_str(&artwork::tint(&css));
+            }
             Ok(quote(&css))
         };
         let css = if let Some(dyn_css) =
