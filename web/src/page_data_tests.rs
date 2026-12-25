@@ -34,7 +34,7 @@ const RECORD: &str = "  state titles: string[] = []
 ";
 const TITLES: &str = "          for title in titles key=title:\n            text title\n";
 
-fn published(source: &str) -> (tempfile::TempDir, crate::Build, exact_diag::Envelope) {
+fn published(source: &str) -> (tempfile::TempDir, crate::Build, crate::Envelope) {
     let (temp, mut request) = fixture(source);
     request.development = false;
     if source.contains("changes()") {
