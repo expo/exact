@@ -608,6 +608,7 @@ grow = [
   [5, "Give the build command when the server has no record of the site"],
   [26, "Bring routed web pages back under their byte limits. Back and Forward put focus on the element that had it, or else on the first heading of the page on top."],
   [6, "On the web, a hold on a button, or on an element inside one, runs the long press and not the button's press as well."],
+  [125, "Virtualized web lists expose each option or grid row by name and position even when scrolling reuses rows."],
 ]
 
 [[piece]]
