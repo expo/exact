@@ -71,7 +71,7 @@ final class SceneStepper: UIStepper {
     guard runs > 0 else { return host.syncStepperFace(sent.node) }
     unanswered += runs
     for _ in 0..<runs {
-      host.runPosted(shown: true) { [weak self] _ in
+      host.runPosted(shown: true, activation: true) { [weak self] _ in
         guard let self, self.identity == sent else { return }
         self.unanswered -= 1
         // An action can keep the old value.

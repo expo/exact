@@ -26,7 +26,10 @@ final class SessionView: UIView {
     sent.append("\(kind == .controlinput ? "input" : "change") \(value)")
     return true
   }
-  func runPosted(shown: Bool, completion: @escaping (Bool) -> Void) { answers.append(completion) }
+  func runPosted(shown: Bool, activation: Bool, completion: @escaping (Bool) -> Void) {
+    precondition(activation)
+    answers.append(completion)
+  }
 }
 
 @main
