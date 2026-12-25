@@ -34,6 +34,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_android_open_url)");
     println!("cargo:rustc-check-cfg=cfg(exact_popovers)");
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_paste)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_paste_html)");
     println!("cargo:rustc-check-cfg=cfg(exact_composition)");
@@ -45,6 +46,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
     println!("cargo:rustc-check-cfg=cfg(exact_share_html)");
+    println!("cargo:rustc-check-cfg=cfg(exact_no_shared_streams)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_focus)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_characters)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_links)");
@@ -83,12 +85,13 @@ fn main() {
             println!("cargo:rustc-cfg=exact_dynamic_slider_text");
         }
     }
-    // Origin cannot receive copies of a Mac's pasted files.
+    // Origin cannot receive copies of a Mac's pasted or dropped files.
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     if enabled("HOST_APPKIT")
         && (!product || enabled("CORE_DYNAMIC"))
         && env::var_os("EXACT_ORIGIN_CODE").is_none()
     {
+        println!("cargo:rustc-cfg=exact_mac_file_drops");
         println!("cargo:rustc-cfg=exact_mac_paste");
         println!("cargo:rustc-cfg=exact_mac_paste_html");
     }

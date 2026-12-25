@@ -130,7 +130,7 @@ fn scan_required_links(units: &impl exact_plan::units::Units, origin: bool) -> R
         requests: requests.then(|| RequestFlag(units.needs_account_classification())),
         transport: transport.then_some(()),
         router: plan.router.is_some().then_some(()),
-        settings: (!origin && plan.root_settings_required()).then_some(()),
+        settings: (!origin && plan.preferences_required()).then_some(()),
         lists: lists.then_some(ListFlag(seek)),
         canvas: node(NodeType::Canvas).then_some(()),
         format: format.then_some(()),
@@ -987,6 +987,13 @@ pub fn typography(plan: &Plan) -> bool {
             })
         })
     })
+}
+
+/// Whether a text can keep both ends of a line that is too long for its box.
+pub fn middle_ellipsis(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| exact_core_plan::cuts_middle(plan, &b))
 }
 
 pub use exact_core_plan::needs_dialogs as alerts;
