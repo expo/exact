@@ -84,7 +84,8 @@ impl CoreLayoutDriver {
                 let own = resolve_length(out.max_size[axis], Some(basis), calc)
                     .map_err(|_| CoreFault::OutOfBounds)?
                     .unwrap_or(limit);
-                out.max_size[axis] = LengthValue::Px(own.min(limit).to_f64() as f32);
+                out.max_size[axis] =
+                    LengthValue::Px(own.clamp(LayoutUnit::ZERO, limit).to_f64() as f32);
             }
         }
         Ok(())

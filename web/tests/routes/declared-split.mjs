@@ -62,12 +62,13 @@ export function declaredSplitTests({ test, afterAll }) {
 
   const frames = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
+  const paintAfter = async (page, step) => {
+    await step;
+    await frames(page);
+  };
+
   async function resizeAndPaint(page, width) {
     await page.setViewportSize({ width, height: 760 });
-    await frames(page);
-  }
-  async function backAndPaint(page) {
-    await page.goBack();
     await frames(page);
   }
   async function paneFacts(page) {
@@ -100,19 +101,25 @@ export function declaredSplitTests({ test, afterAll }) {
     }
   }
 
-  regressionTest('split-binding', 600, 'refreshes rows when shown', async (page, url) => {
+  regressionTest('split-binding', 750, 'refreshes rows when shown', async (page, url) => {
+    const row = page.getByTestId('row-1');
+    const check = async (width, shown, value) => {
+      await resizeAndPaint(page, width);
+      assert.deepEqual([await row.isVisible(), await row.textContent()], [shown, value]);
+    };
     await page.goto(url.href);
     await page.getByTestId('first-link').click();
-    const row = page.getByTestId('row-1');
-    const check = async (shown, value) =>
-      assert.deepEqual([await row.isVisible(), await row.textContent()], [shown, value]);
     await page.getByTestId('rename').click();
-    await check(true, 'updated');
-    await resizeAndPaint(page, 599);
+    await check(750, true, 'updated');
+    await check(749, false, 'updated');
     await page.getByTestId('rename').click();
-    await check(false, 'updated');
-    await resizeAndPaint(page, 600);
-    await check(true, 'again');
+    await check(749, false, 'updated');
+    await check(750, true, 'again');
+    // The window is wide enough for the split. Its host is not.
+    await resizeAndPaint(page, 749);
+    await paintAfter(page, page.goto(new URL('/first', url).href));
+    assert.equal(await row.count(), 0, 'the first render leaves the covered list unread');
+    await check(750, true, 'initial');
   });
 
   regressionTest('split-reader', 699, 'reads splitCollapsed from the outlet', async (page, url) => {
@@ -154,7 +161,7 @@ export function declaredSplitTests({ test, afterAll }) {
       assert.equal(await page.getByText('Shortcuts').isVisible(), width === 700);
       if (width === 700) assert.equal(await separator.getAttribute('aria-valuenow'), '300');
     }
-    await backAndPaint(page);
+    await paintAfter(page, page.goBack());
     await check(false);
     await page.evaluate(() => document.documentElement.style.width = '700px');
     await frames(page);
@@ -408,8 +415,7 @@ export function declaredSplitTests({ test, afterAll }) {
     await press(page, 'One');
     await frames(page);
     assert.equal((await list.boundingBox()).width, 256, 'the returning list keeps its width');
-    await page.reload();
-    await frames(page);
+    await paintAfter(page, page.reload());
     assert.equal((await list.boundingBox()).width, 256, 'the saved width survives a reload');
   }, engines);
 
@@ -422,8 +428,7 @@ export function declaredSplitTests({ test, afterAll }) {
     await page.getByRole('separator').press('ArrowRight');
     await form.getByLabel('Search').fill('draft');
     assert.equal((await form.boundingBox()).width, 256);
-    await page.reload();
-    await frames(page);
+    await paintAfter(page, page.reload());
     assert.equal((await form.boundingBox()).width, 256, 'the form keeps its width on reload');
   }, engines);
 
@@ -435,8 +440,7 @@ export function declaredSplitTests({ test, afterAll }) {
         await admitted;
         await route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { ok: true } });
       });
-      await page.goto(url.href);
-      await frames(page);
+      await paintAfter(page, page.goto(url.href));
       assert.equal((await page.getByTestId('main').boundingBox()).width, 640, 'the tab bar sizes the panels');
       admit();
       for (const [name, count] of [['one', '1'], ['two', '1'], ['one', '2']]) {
@@ -510,8 +514,7 @@ export function declaredSplitTests({ test, afterAll }) {
     await press(page, 'One');
     assert.equal(await width(), 380, 'the narrow panel cannot clamp the previous drag');
     assert.equal(remaining, 0);
-    await page.reload();
-    await frames(page);
+    await paintAfter(page, page.reload());
     assert.equal(await width(), 380, 'the saved width survives a reload');
   }, engines);
 
@@ -553,8 +556,7 @@ export function declaredSplitTests({ test, afterAll }) {
         constructor(run) { super(run); window.observers++; }
       };
     });
-    await page.goto(url.href);
-    await frames(page);
+    await paintAfter(page, page.goto(url.href));
     const before = await page.evaluate(() => window.observers);
     assert.ok(before > 0);
     for (const name of ['Two', 'One', 'Two']) {
@@ -581,10 +583,9 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.equal(await list.evaluate(node => (node.scrollTop = 320, node.scrollTop)), 320);
     assert.equal(await detail.evaluate(node => (node.scrollTop = 48, node.scrollTop)), 48);
     await page.getByTestId('more').click();
-    await backAndPaint(page);
+    await paintAfter(page, page.goBack());
     assert.equal(new URL(page.url()).pathname, '/first');
-    await page.reload();
-    await frames(page);
+    await paintAfter(page, page.reload());
     const offsets = () => page.evaluate(() => navigation.currentEntry.getState().scroll?.nodes.map(([, , y]) => y));
     assert.deepEqual(await offsets(), [320, 48], 'the reloaded entry still holds its saved list and detail');
     assert.ok(await list.evaluate(node => node.scrollTop < 320), 'the short list leaves its saved offset waiting');
@@ -631,8 +632,7 @@ export function declaredSplitTests({ test, afterAll }) {
     await page.goto(new URL('/detail?cold', url).href);
     const cold = await geometry();
     assert.deepEqual(cold, [0, 280, 280, 620], 'the virtual cold mount reserves the list column');
-    await page.goto(new URL('/detail', url).href);
-    await frames(page);
+    await paintAfter(page, page.goto(new URL('/detail', url).href));
     assert.deepEqual(await geometry(), cold, 'activation preserves both column widths');
   });
 
@@ -650,8 +650,7 @@ export function declaredSplitTests({ test, afterAll }) {
     const covered = ['polygon(0px 0px)', false, false];
     assert.deepEqual(await readLink(), covered, 'the cold list clips the link and prevents focus and hits');
     assert.equal(await page.getByTestId('collapsed').evaluate(row => getComputedStyle(row).visibility), 'collapse');
-    await page.goto(new URL('/first', url).href);
-    await frames(page);
+    await paintAfter(page, page.goto(new URL('/first', url).href));
     const link = await readLink();
     if (link) assert.deepEqual(link, covered, 'a retained narrow link stays covered');
     assert.equal(await page.getByTestId('list').evaluate(node => node.inert), true);
@@ -696,7 +695,7 @@ export function declaredSplitTests({ test, afterAll }) {
           if (id) window.fallbackFocus.push(id);
         });
       });
-      await backAndPaint(page);
+      await paintAfter(page, page.goBack());
       apply(model, ['traverse', -1]);
       const { entry, active, visits } = await page.evaluate(() => ({
         entry: navigation.currentEntry.getState(),
@@ -818,7 +817,7 @@ export function declaredSplitTests({ test, afterAll }) {
       assert.ok(saved[1].includes(240), 'the previous entry saved the disclosure scroll');
       await scroller.evaluate(node => { node.scrollTop = 0; });
       await panel.evaluate((node, name) => { node[name] = true; }, cover);
-      await backAndPaint(page);
+      await paintAfter(page, page.goBack());
       assert.equal(await page.evaluate(() => navigation.currentEntry.key), saved[0]);
       assert.equal(await panel.evaluate((node, name) => node[name], cover), true);
       assert.equal(await scroller.evaluate(node => node.scrollTop), 0);
@@ -940,7 +939,7 @@ export function declaredSplitTests({ test, afterAll }) {
       await page.getByTestId('more').click();
       await page.getByTestId('pane-second').getByTestId('shrink').click();
       const departed = await page.evaluate(() => window.detailScrollWork.measures);
-      await backAndPaint(page);
+      await paintAfter(page, page.goBack());
       assert.ok(await page.evaluate(() => navigation.currentEntry.getState().scroll.nodes
         .some(([, , y]) => y === 320)), 'the real traversal has a saved position');
       assert.ok(await detail.evaluate(node => node.scrollTop) < 320, 'the shorter detail leaves the restore waiting');
@@ -1034,7 +1033,7 @@ export function declaredSplitTests({ test, afterAll }) {
         });
         assert.ok(savedListEntry[1].includes(64), 'the departing record includes the shown list scroller');
         await page.setViewportSize({ width: 899, height: 760 });
-        await backAndPaint(page);
+        await paintAfter(page, page.goBack());
         assert.equal(new URL(page.url()).pathname, '/first');
         assert.deepEqual(await page.evaluate(() => {
           const entry = navigation.currentEntry;
@@ -1063,8 +1062,7 @@ export function declaredSplitTests({ test, afterAll }) {
           }
           requestAnimationFrame(read);
         });
-        await page.goto(first.href);
-        await frames(page);
+        await paintAfter(page, page.goto(first.href));
         assert.deepEqual(await paneFacts(page), cold, 'activation preserves cold pane facts');
         const paints = await page.evaluate(() => window.listPaints);
         assert.ok(paints.length >= 2 && paints.every(shown => shown === 'visible'), 'the list paints through activation without being covered');
@@ -1094,7 +1092,7 @@ export function declaredSplitTests({ test, afterAll }) {
         assert.equal(await focus(), 'heading-second');
         assert.equal(await scroll('detail-scroll'), 0);
         if (width === 900) assert.equal(await scroll('list-scroll', 134), 134);
-        await backAndPaint(page);
+        await paintAfter(page, page.goBack());
         assert.equal(new URL(page.url()).pathname, '/first');
         assert.equal(await focus(), 'heading-first', 'the traversal fallback heading belongs to the top');
         assert.equal(await scroll('detail-scroll'), 0);
@@ -1107,7 +1105,7 @@ export function declaredSplitTests({ test, afterAll }) {
             error.message.startsWith('traversal leaves a still-shown list'));
           await scroll('list-scroll', 134);
         }
-        await backAndPaint(page);
+        await paintAfter(page, page.goBack());
         assert.equal(new URL(page.url()).pathname, '/');
         assert.equal(await focus(), 'first-link', 'Back restores the list control');
         if (width === 900) assert.equal(await scroll('list-scroll'), 134, 'the returning list keeps its still-shown scroller');

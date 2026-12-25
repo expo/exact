@@ -189,6 +189,7 @@ fn declared_split_regression_publication() {
         "split-binding" => CONTRACT
             .replace("home \"/\"", "home \"/\" split width=280 minWidth=600")
             .replace(" navigationSplit=280", "")
+            .replace("main navigationKey", "main width=\"80%\" navigationKey")
             .replace("label = \"updated\"","label = (label == \"updated\" ? \"again\" : \"updated\")")
             .replace("            header:\n              text \"List\"", "            for i in range(2) key=i:\n              text label testId=`row-${i}`\n            header:\n              text \"List\""),
         "split-reader" => READER.to_owned(),

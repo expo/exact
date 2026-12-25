@@ -174,7 +174,7 @@ impl SizeIndex {
             members: Membership::new(Vec::new(), Default::default()),
             tree: SumTree::empty(0, 0)?,
             estimate,
-            epoch: 1,
+            epoch: u64::from(RETAINED) + 1,
             next_generation: 0,
             padding: [0.; 2],
             journal: None,
@@ -199,7 +199,7 @@ impl SizeIndex {
             return Ok(ReplaceSummary {
                 survived: new_len,
                 survived_measured: (0..new_len)
-                    .filter(|&i| self.tree.leaf(i).epoch != 0)
+                    .filter(|&i| self.tree.leaf(i).epoch > RETAINED)
                     .map(|i| (i, i))
                     .collect(),
                 start_paged: false,
@@ -236,7 +236,7 @@ impl SizeIndex {
                     _ => {}
                 }
                 let size = self.tree.leaf(at);
-                if size.epoch != 0 {
+                if size.epoch > RETAINED {
                     survived_measured.push((at, i));
                 }
                 (self.members.get(at).unwrap().clone(), size)
@@ -421,9 +421,7 @@ impl SizeIndex {
             return None;
         }
         let row = self.tree.leaf(index);
-        (row.epoch != self.tree.pack_epoch(self.epoch)
-            && (row.epoch != 0 || row.height != self.estimate))
-            .then_some(row.height)
+        (row.epoch != 0 && row.epoch != self.tree.pack_epoch(self.epoch)).then_some(row.height)
     }
 
     /// Height of rows `[0, end)`, including `end == len()`; O(log N).
@@ -483,8 +481,10 @@ impl SizeIndex {
     pub fn invalidate_all(&mut self) -> Result<(), IndexError> {
         self.epoch = next_generation(self.epoch)?;
         if self.epoch - self.tree.epoch_base >= u64::from(u32::MAX) {
-            self.tree
-                .rebase(self.epoch - 1, active_journal(&mut self.journal));
+            self.tree.rebase(
+                self.epoch - u64::from(RETAINED) - 1,
+                active_journal(&mut self.journal),
+            );
         }
         Ok(())
     }
@@ -494,9 +494,11 @@ impl SizeIndex {
         let i = self.position(key).ok_or(IndexError::UnknownKey)?;
         let generation = next_generation(self.next_generation)?;
         self.next_generation = generation;
-        self.note_row(i, self.tree.leaf(i));
+        let row = self.tree.leaf(i);
+        self.note_row(i, row);
         *self.members.generation_mut(i) = generation;
-        self.tree.set_epoch(i, 0);
+        self.tree
+            .set_epoch_raw(self.tree.head + i, row.epoch.min(RETAINED));
         Ok(MeasurementToken {
             epoch: self.epoch,
             generation,

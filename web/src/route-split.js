@@ -15,7 +15,7 @@ function routeSplitObserve(host){
 function routeSplitWidth(){
   return routeSplitMeasuredW??((routeSplitHostEl??r).clientWidth||0);
 }
-/*split-reader{*/function routeSplitStart(){
+/*split-columns{*/function routeSplitStart(){
   const stack=/*split-tabs{*/(published&&routeTab(published.tabs,nav.tab)?.[1])??/*}else{*//*}split-tabs*/nav.stack;
   for(const [id]of stack){
     const pane=r.querySelector('[data-exact-visit="'+id+'"]');
@@ -24,7 +24,7 @@ function routeSplitWidth(){
   const top=r.querySelector('[data-exact-visit][data-route-top=true]');
   routeSplitObserve(top?.parentElement??r.querySelector('[data-exact-visit]')?.parentElement??r);
 }
-/*}else{*//*}split-reader*//*split-columns{*/function routeSplitFold(){return /*split-fold{*/routeFoldMedia.matches/*}else{*/false/*}split-fold*/;}
+function routeSplitFold(){return /*split-fold{*/routeFoldMedia.matches/*}else{*/false/*}split-fold*/;}
 function routeSplitOpen(spec,w=routeSplitWidth(),fold=routeSplitFold()){return !!spec&&(fold||w>=spec[1]);}
 /*}else{*//*}split-columns*//*split-reader{*/function routeSplitChanged(){
   if(!platformSample()&&!hidden)routeSplitDeclCommit();
@@ -149,6 +149,7 @@ function routeSplitKeep(pane){
 function routeSplitBinding(key,visit,read){
   const top=visit[0]===routeTop()[0];
   if(!routeSplits[visit[1]])return {children:read(top)};
+  if(!routeSplitHostEl?.isConnected)routeSplitStart();
   const shown=top||routeSplitVisible(visit);
   const view=routeSplitView(key,shown,read);
   if(shown)view.splitProject=undefined;
