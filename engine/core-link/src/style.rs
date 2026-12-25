@@ -677,6 +677,7 @@ fn set(
                 K::LineHeight => StyleValue::Em(n.to_bits()),
                 _ => StyleValue::Factor(n.to_bits()),
             },
+            Some((Unit::LineGap, px)) => exact_core::style_ir::literal::line_gap(px)?,
             _ if id == K::LineHeight => match patch.line_height {
                 exact_kernel_style::LineHeight::Normal => StyleValue::Auto,
                 exact_kernel_style::LineHeight::Number(n) if n.is_finite() && n >= 0. => {
