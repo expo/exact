@@ -88,6 +88,7 @@ pub(crate) struct Scope {
     pub(crate) swatch: Option<Swatch>,
     pub(crate) svg_length: Option<exact_kernel_style::StyleId>,
     pub(crate) numeric_style: Option<exact_kernel_style::StyleId>,
+    pub(crate) block_gutter: bool,
     pub(crate) flat: bool,
     pub(crate) direct_rows: bool,
     pub(crate) shared_press: bool,
