@@ -1085,7 +1085,7 @@ fn button_window(input: Sender<Action>) -> WindowState {
         #[cfg(feature = "world-trial")]
         game_output: None,
         fixed,
-        layers: layers::Display::new(&root, &window, input.clone()),
+        layers: layers::Display::new(&root, &window, input.clone(), Default::default()),
         editors: Rc::default(),
         body: gtk4::ScrolledWindow::new(),
         card: Rc::new(native::DialogSlot::new(&root)),

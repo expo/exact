@@ -36,9 +36,16 @@ pub(super) struct Stack {
     active: u64,
     serial: u64,
     bindings: Vec<Binding>,
+    hint: Option<Binding>,
 }
 
 impl Stack {
+    /// Whether this control is the root of the open hint.
+    pub fn is_hint(&self, target: Target) -> bool {
+        let root = self.hint.as_ref().map(|h| h.root);
+        root.is_some_and(|r| (r.node, r.generation) == (target.node, target.generation))
+    }
+
     pub fn read(surface: &backend::Surface<'_>, active: u64) -> Self {
         let Some(menus) = surface.view.menus else {
             return Self::default();
@@ -47,6 +54,7 @@ impl Stack {
             active,
             serial: menus.serial,
             bindings: menus.stack.clone(),
+            hint: menus.hint.clone(),
         }
     }
 }
@@ -104,11 +112,19 @@ impl Shown {
 
 pub(super) struct Display {
     pub root: gtk4::Overlay,
+    hints: std::cell::OnceCell<Rc<hint::Hints>>,
+    hint_delays: [Option<u16>; 2],
+    tx: Sender<Action>,
     shown: Rc<RefCell<Shown>>,
 }
 
 impl Display {
-    pub fn new(root: &gtk4::Overlay, window: &Window, tx: Sender<Action>) -> Self {
+    pub fn new(
+        root: &gtk4::Overlay,
+        window: &Window,
+        tx: Sender<Action>,
+        hint_delays: [Option<u16>; 2],
+    ) -> Self {
         let shown = Rc::new(RefCell::new(Shown::default()));
         let state = shown.clone();
         root.connect_get_child_position(move |root, child| {
@@ -139,6 +155,7 @@ impl Display {
         window.add_controller(keys);
         let state = shown.clone();
         let press = gtk4::GestureClick::new();
+        let send = tx.clone();
         press.set_button(0);
         press.set_propagation_phase(gtk4::PropagationPhase::Capture);
         press.connect_pressed(move |click, _, x, y| {
@@ -156,17 +173,45 @@ impl Display {
                 .any(|l| inside(&l.root) || inside(&l.opener))
             {
                 shown.outside = true;
-                shown.dismiss(&tx, 0);
+                shown.dismiss(&send, 0);
             }
         });
         window.add_controller(press);
         Self {
             root: root.clone(),
+            hints: Default::default(),
+            hint_delays,
+            tx,
             shown,
         }
     }
 
+    /// The first button with a hint sets up what a window needs to show one.
+    pub fn watch_hint(&self, button: &Widget, target: Target) {
+        self.hints
+            .get_or_init(|| hint::Hints::attach(&self.root, self.tx.clone(), self.hint_delays))
+            .watch(button, target);
+    }
+
+    pub fn mount(&self, stack: &Stack, widget: &Widget, target: Target) {
+        match self.hints.get().filter(|_| stack.is_hint(target)) {
+            Some(hints) => hints.hold(widget),
+            None => self.root.add_overlay(widget),
+        }
+    }
+
     pub fn update(&self, stack: Stack, widgets: &HashMap<Target, Native>) -> Option<Widget> {
+        if let Some(hints) = self.hints.get() {
+            let opener = stack.hint.as_ref().and_then(|hint| {
+                let target = Target {
+                    visit: stack.active,
+                    node: hint.opener.node,
+                    generation: hint.opener.generation,
+                };
+                Some((target, &widgets.get(&target)?.widget))
+            });
+            hints.present(stack.hint.as_ref(), opener);
+        }
         let mut previous = self.shown.borrow_mut();
         if previous.layers.is_empty() && stack.bindings.is_empty() {
             return None;

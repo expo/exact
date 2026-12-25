@@ -1122,6 +1122,21 @@ where
             })
     }
 
+    /// Show the hint of `opener`, or none. The presenter owns the delay.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn show_hint(&mut self, opener: Option<u32>) {
+        let hint = opener.and_then(|node| {
+            self.companion.hint_binding(&self.snapshot, node, |n| {
+                self.navigation.covered(&self.snapshot, n)
+            })
+        });
+        if self.menus.hint != hint {
+            self.menus.hint = hint;
+            self.project_panes();
+            self.stale = true;
+        }
+    }
+
     fn menu_back(&mut self, repeat: bool) -> bool {
         let depth = self.menus.stack.len();
         if depth > 0 && !repeat {

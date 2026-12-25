@@ -482,6 +482,15 @@ pub(super) fn scene<const SELECT: u32>(
                 StyleValue::Keyword(1),
             );
         }
+        // GTK shows a hint in a popover. Its text takes no room beside the button.
+        #[cfg(any(not(exact_core_product), not(exact_native), target_os = "linux"))]
+        if kind == LayoutKind::Text
+            && (links.native).is_some_and(|t| t.host == Some(crate::AdmissionHost::Gtk))
+            && crate::sites::own_window(p, &n)
+        {
+            const ABSOLUTE: StyleValue = StyleValue::Keyword(2);
+            crate::tags::implied(&mut rules, StylePropId::POSITION, ABSOLUTE);
+        }
         for binding_id in n.bindings.iter() {
             let b = p.binding(binding_id);
             if defer_properties || SELECT & crate::LISTS != 0 && crate::implicit_control_size(&b) {

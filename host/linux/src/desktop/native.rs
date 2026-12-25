@@ -1305,6 +1305,9 @@ impl Native {
             }
             _ => {}
         }
+        if c.meta.described_by.is_some() {
+            w.update_property(&[Property::Description(&c.description)]);
+        }
         let selected = c.state & state::SELECTED != 0;
         let checked = c.state & state::CHECKED != 0;
         let pressed = c.state & state::PRESSED != 0;

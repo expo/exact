@@ -225,7 +225,7 @@ where
         if let Some(panes) = self.engine.inactive_panes() {
             self.snapshot.restore_panes();
             let dialogs = crate::paint::open_dialogs(&self.companion);
-            let menus = self.menus.stack.iter().map(|m| m.root.node);
+            let menus = self.menus.layers().map(|m| m.root.node);
             self.snapshot.cover_panes(panes, dialogs.chain(menus));
             self.navigation
                 .hidden
@@ -241,6 +241,7 @@ where
             != (self.navigation.visit, &self.navigation.panels)
         {
             self.menus.dismiss(0);
+            self.menus.hint = None;
             self.editor = None;
         } else {
             self.menus.refresh(&self.snapshot, &self.companion, |n| {
@@ -759,6 +760,7 @@ where
         self.follow.clear();
         self.typed.clear();
         self.menus.dismiss(0);
+        self.menus.hint = None;
         self.focus = None;
         // An applied revision may still be waiting for its first staging.
         // Refuse that revision too. Its controls refer to the previous visit.
