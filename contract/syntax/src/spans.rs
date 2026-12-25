@@ -224,7 +224,7 @@ structs! {
     CollectionFieldPath { field, field_span, pointer, pointer_span }
     ServedFrom { source, span, arguments }
     CollectionWrite { action, target, target_span, op, op_span, result }
-    File { names, routes, uses, fonts, sounds, shapes, enums, styles, decorations, decoration_scopes, atoms, atom_scopes, keyframes, timelines, color_profiles, theme, design, package_designs, library, library_packages, fns, sources, modules, view_events, tests, properties, launch, components, members, deferred }
+    File { names, routes, uses, fonts, sounds, shapes, enums, styles, decorations, decoration_scopes, atoms, atom_scopes, call_scopes, keyframes, timelines, color_profiles, theme, design, package_designs, library, library_packages, fns, sources, modules, view_events, tests, properties, launch, components, members, deferred }
     KeyframesDecl { name, frames, span }
     TimelineDecl { name, span }
     ColorProfileDecl { name, attrs, span }

@@ -1410,6 +1410,8 @@ component Chat:
     ratio = divisor
   action breakEnd:
     divisor = 0
+  action again:
+    refresh message
   view:
     column:
       text (failed(message) ? "failed" : pending(message) ? "waiting" : "ready") testId="status"
@@ -1418,6 +1420,7 @@ component Chat:
       text seen testId="seen"
       text share testId="share"
       button "Break" press=breakEnd testId="break"
+      button "Again" press=again testId="again"
 `);
     writeFileSync(join(app,'app.test.contract'),cases.map(([name,broken,events,want])=>[
       `test "${name}":`,
@@ -1437,9 +1440,9 @@ component Chat:
       await page.route('https://ends.example/',route=>route.fulfill({path:join(out,'index.html')}));
       await page.addInitScript(()=>{
         globalThis.fetch=async()=>new Response(new ReadableStream({start(control){
-          globalThis.play=texts=>{
+          globalThis.play=(texts,open)=>{
             for(const text of texts)control.enqueue(new TextEncoder().encode('data: '+JSON.stringify({text})+'\n\n'));
-            control.close();
+            if(!open)control.close();
           };
         }}),{headers:{'Content-Type':'text/event-stream'}});
       });
@@ -1447,14 +1450,23 @@ component Chat:
       await until(()=>page.evaluate(()=>!!globalThis.play),'subscription');
       if(broken)await page.getByTestId('break').click();
       await page.evaluate(texts=>play(texts),events);
-      // The page still calls the placeholder current after a close with no event.
-      const expected=name==='close first'?['ready','current','current','']:want;
       let shown;
       await until(async()=>{
         shown=await Promise.all(ids.map(id=>page.getByTestId(id).textContent()));
-        return shown.join()===expected.join();
+        return shown.join()===want.join();
       },name+' end').catch(()=>{});
-      expect(shown,name).toEqual(expected);
+      expect(shown,name).toEqual(want);
+      if(name==='close first'){
+        // An event is current while its stream is open, and when the next one brings none.
+        for(const texts of [['a'],[]]){
+          await page.evaluate(()=>{delete globalThis.play;});
+          await page.getByTestId('again').click();
+          await until(()=>page.evaluate(()=>!!globalThis.play),'another subscription');
+          await page.evaluate(texts=>play(texts,texts.length),texts);
+          await until(async()=>await page.getByTestId('status').textContent()==='ready','another end');
+          expect(await page.getByTestId('current').textContent()).toBe('current');
+        }
+      }
       await page.close();
     }
   }finally{
