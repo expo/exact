@@ -623,3 +623,27 @@ component Badge:
         .iter()
         .all(|f| !f.message.contains("layout.position.fixed")));
 }
+
+#[test]
+fn check_accepts_a_test_file_beside_its_app() {
+    let check = |suite: &[u8]| {
+        run(
+            "exact check app.test.contract",
+            &[
+                (
+                    "app.contract",
+                    b"component App\n  view\n    text \"Ready\" testId=\"status\"\n",
+                ),
+                ("app.test.contract", suite),
+            ],
+        )
+        .0
+    };
+    let out = check(b"test \"ready\"\n  expect text \"status\" == \"Ready\"\n");
+    assert_eq!(out.exit_code, 0, "{out:?}");
+    assert_eq!(out.result["ok"], true);
+    let broken = check(b"test \"ready\"\n  tapp \"status\"\n");
+    assert_eq!(broken.exit_code, 1);
+    assert_eq!(broken.findings.len(), 1);
+    assert!(broken.findings[0].message.contains("syntax-expected-step"));
+}

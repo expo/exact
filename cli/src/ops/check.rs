@@ -510,11 +510,13 @@ fn check_report(
             diag.range = locate(&path, text, span);
             findings.push(diag);
         }
-        if !findings.is_empty() {
-            report
-                .diagnostics
-                .retain(|d| d.error.id != "analyze-no-component");
-        }
+    }
+    // A standalone test file gets its root component from the app.
+    if target.ends_with(".test.contract") || !findings.is_empty() {
+        report
+            .diagnostics
+            .retain(|d| d.error.id != "analyze-no-component");
+        report.ok = report.error_count() == 0;
     }
     let mut source_range = |file, span| {
         let text = report.files.get(Path::to_string_lossy(file).as_ref())?;
