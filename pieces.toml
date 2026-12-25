@@ -3188,6 +3188,7 @@ grow = [
   [31, "A Mac app can hide a column of its workspace table and bring it back at the width that a person gave it, and a Mac app with a collection shows the sort arrow and receives the events of its native views."],
   [21, "Ask live reads again only after a write to a server, one ask at a time, and keep their waits after failures (LLP 1016.004 D3)."],
   [193, "A routed picker returns its selection to the editor visit that opened it: the receiver, its lifetime across both visits and the staged writes"],
+  [3, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
 ]
 
 [[piece]]
