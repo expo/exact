@@ -274,21 +274,23 @@ fn bundled_page_refuses_navigation_without_changing_its_sandbox() {
 }
 
 #[test]
-fn android_links_refuse_navigation_on_a_passive_frame() {
-    let plan = contract::compile(
-        r#"component App
+fn android_frames_report_navigation_and_refuse_a_veto() {
+    let source = r#"component App
   state last = ""
   action went(e: FrameNavigation)
     last = e.destination
+  action moved(e: FrameNavigation)
+    last = e.url
   view
-    iframe "data:text/html,Hello" sandbox="" navigate=went
-"#,
-    )
-    .unwrap();
+    iframe "data:text/html,Hello" sandbox="allow-scripts" navigate=went currententrychange=moved navigatesuccess=moved navigateerror=moved
+"#;
+    let vetoed = source.replace("    last = e.destination", "    preventDefault()");
+    let [plan, vetoed] = [source, &vetoed].map(|src| contract::compile(src).unwrap());
     for target in android_targets() {
-        let error = require_presenters(&plan, Some(target)).unwrap_err();
+        require_presenters(&plan, Some(target)).unwrap();
+        let error = require_presenters(&vetoed, Some(target)).unwrap_err();
         assert!(
-            error.contains("`navigate=`") && error.contains("iframe"),
+            error.contains("`preventDefault()`") && error.contains("iframe"),
             "{error}"
         );
     }

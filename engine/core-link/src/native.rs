@@ -1129,7 +1129,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         InitialColour,
         Range,
         PullToRefresh,
-        FrameNavigation,
         Frame(String),
     }
 
@@ -1148,13 +1147,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 continue;
             }
             let site = AdmissionSite::Node(NodesId(i as u32));
-            if node
-                .handlers
-                .iter()
-                .any(|id| p.handler(id).event == exact_plan::EventKind::Navigate)
-            {
-                record(Gap::FrameNavigation, site);
-            } else if let Err(error) = super::reader::android(p, node) {
+            if let Err(error) = super::reader::android(p, node) {
                 record(Gap::Frame(error), site);
             }
             if let Some(reason) = &command {
@@ -1270,12 +1263,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             Gap::Frame(message) => (
                 "host.android.iframe".into(),
                 message,
-                r#"Use an HTTPS or data:text/html source with sandbox="" or sandbox="allow-scripts" and only a load handler."#.into(),
-            ),
-            Gap::FrameNavigation => (
-                "host.android.iframe-navigate".into(),
-                "Android cannot deliver `navigate=` on an `iframe`.".into(),
-                "Use a Contract link to open the destination.".into(),
+                r#"Use an HTTPS or data:text/html source with sandbox="" or sandbox="allow-scripts". It takes the load, navigate, currententrychange, navigatesuccess and navigateerror handlers."#.into(),
             ),
         };
         PresenterRefusal { key, message, repair, sites }

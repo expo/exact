@@ -1529,14 +1529,53 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `message` | `canvas`, `iframe` | `data: string` | | macOS and Android accept it on a bare `canvas`. Web, iOS and Linux accept it on a `canvas` with a drawing module or a game. A macOS `iframe` needs local HTML or `data:text/html` with `sandbox="allow-scripts"`. A web `iframe` needs `allow-scripts allow-same-origin` and a configured `web_previews` origin. |
-| `navigate` | `iframe` | | `FrameNavigation` | macOS with `sandbox=""` |
-| `currententrychange`, `navigatesuccess`, `navigateerror` | `iframe` | | `FrameNavigation` | None yet |
+| `navigate` | `iframe` | | `FrameNavigation` | Android. macOS with `sandbox=""` |
+| `currententrychange`, `navigatesuccess`, `navigateerror` | `iframe` | | `FrameNavigation` | Android |
 | `newwindow` | `iframe` | | `FrameNewWindow` | None yet |
 | `download` | `iframe` | | `FrameDownload` | None yet |
 | `capture` | `iframe` | | `FrameCapture` | None yet |
 | `userpromptopened` | `iframe` | | `FrameUserPrompt` | None yet |
 
 On Android, use `iframe id="credits" src="https://example.com/" width=300 height=200 load=loaded`. Omit `sandbox` or set `sandbox=""` to keep scripts off. Set `sandbox="allow-scripts"` to run the page’s JavaScript. The page scrolls inside its box. A failed request shows Android’s error page and leaves `loaded` uncalled. Call `reload("credits")` to try again.
+
+On Android, an `iframe` can be the page of a browser tab. Give it an `id`, keep its `src` at the first address and move it with commands. A new `src` starts a new page with an empty history.
+
+```contract
+component App
+  state address = "https://example.com/"
+  state title = ""
+  state back = false
+  state problem = ""
+  action moved(e: FrameNavigation)
+    address = e.url
+    title = e.title
+    back = e.canGoBack
+    problem = ""
+  action failed(e: FrameNavigation)
+    problem = e.message
+  action typed(value: string)
+    address = value
+  action goBack
+    traverseHistory("tab", -1)
+  action go
+    navigate("tab", address)
+  view
+    column
+      button "Back" press=goBack disabled=(!back)
+      input value=address input=typed aria-label="Address" submit=go
+      text title
+      text problem
+      iframe id="tab" src="https://example.com/" sandbox="allow-scripts" height=400 currententrychange=moved navigateerror=failed
+```
+
+| Event | Runs |
+| --- | --- |
+| `currententrychange` | When the page shows another document, or its title or history changes. After a redirect, `e.url` is the final address. |
+| `navigatesuccess` | When the document has loaded. |
+| `navigateerror` | When a page fails to load. `e.error` is `NetworkError` for a failed request or an HTTP error status, `AbortError` after `stopLoading`, `InvalidStateError` when `traverseHistory` finds no entry, `NotSupportedError` for an address that is not HTTP, HTTPS or `about:blank`, and `crashed` when the page’s process ends. `e.message` gives the reason. |
+| `navigate` | Before the page follows a link that someone pressed. `e.destination` is the link and `e.url` the page that holds it. The page goes there by itself, and `exact check` refuses `preventDefault()` in the action. |
+
+Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true until the document has loaded. The `url` of a `data:text/html` page is `about:blank`. Android leaves the other fields empty.
 
 On macOS, `navigate=` requires a passive frame with `sandbox=""` and no `message=` or `close=` handler. When someone clicks an HTTP or HTTPS link that targets the same frame, the action receives the link in `e.destination`. The frame blocks the navigation even without `preventDefault()`. The message stays visible and the committed URL in `e.url` stays `about:blank`. To open the link in the default browser, call `openURL` in the action.
 
@@ -1695,7 +1734,7 @@ and returns immediately.
 | `postMessage(text, target)` | Sends text to a `canvas` by surface name or an `iframe` by element `id`. | Android accepts a `canvas`. macOS accepts either target. A macOS `iframe` needs a local HTML file or `data:text/html` with `sandbox="allow-scripts"`. Web, iOS and Linux accept a game surface declared in `worlds`. |
 | `sendGameMessage(surface, topic, payload[, reply])` | Sends a message to a game (`surface` and nonempty `topic` are string literals). | Web, in an app that [mounts a game](../../@main/web/GAME-INPUT.md) |
 | `reload(id[, ignoreCache=])` | Loads an `iframe` again. | macOS with a local HTML file or `data:text/html`. Android takes `reload(id)` only. |
-| `navigate(id, url)`, `traverseHistory(id, delta)`, `stopLoading(id)` | Moves an `iframe` to a page, moves through its history, or stops it loading. | None yet |
+| `navigate(id, url)`, `traverseHistory(id, delta)`, `stopLoading(id)` | Moves an `iframe` to a page, moves through its history (`-1` is back), or stops it loading. Does nothing when no `iframe` has that `id`. | Android |
 | `captureScreenshot(id, path[, clip=])`, `openDevTools(id)` | Saves a picture of an `iframe`, or opens its inspector. | None yet |
 
 ### Media and MIDI

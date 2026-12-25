@@ -82,6 +82,8 @@ pub mod forms;
 #[cfg(not(exact_core_no_std))]
 mod host_commands;
 #[cfg(not(exact_core_no_std))]
+#[cfg(all(exact_native, exact_android_frames))]
+pub use host_commands::FrameCommand;
 pub use host_commands::{
     EditorCommand, HostCommand, RangeMode, ReplacementSelection, RevealPosition, ShareRequest,
     TextRange, TextReplacement,
