@@ -693,12 +693,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 {
     /// On the Android canvas, the scene carries the modal policy. Only a popover opening uses HTML mode defaults.
     pub fn popover_closedby(&self, row: &exact_scene::Dialog) -> u32 {
-        let props = self
-            .view
-            .last
-            .as_ref()
-            .and_then(|frame| frame.dialogs.parts.get(&row.node))
-            .and_then(|(props, _)| props.carried());
+        // An edit that sends no revision leaves the projection's facts behind.
+        let props = self.session.as_ref().and_then(|session| {
+            let reader = session.reader();
+            let slot = self.view.numbers.resolve(&reader, row.node)?;
+            reader.get(slot)?.properties.carried()
+        });
         let Some(props) = props else {
             return row.closedby;
         };
