@@ -3161,6 +3161,7 @@ grow = [
   [229, "Resources that ask a live stream the same question read one provider call, with typed arguments and errors on Apple hosts, and an app without such a stream leaves the sharing out."],
   [59, "An app with a language setting keeps the chosen language for its next launch, and only an app that sets one has the code."],
   [11, "A line height in em or percent is a length of the element's own font size that children inherit, as on the web."],
+  [55, "An app can ask for a date with a time in one control on iOS and macOS, and Core holds the choice to one interval across midnight."],
 ]
 
 [[piece]]
@@ -6130,6 +6131,7 @@ grow = [
   [41, "A typed letter on macOS stays with a focused web page and does not press a button in a closed popover."],
   [1, "Resources that ask a live stream the same question read one provider call, with typed arguments and errors on Apple hosts, and an app without such a stream leaves the sharing out."],
   [23, "A Mac app draws its first window sooner: one background task reads the glyph metadata of the three system font weights before the menu bar and the window ask for it on several threads."],
+  [36, "An app can ask for a date with a time in one control on iOS and macOS, and Core holds the choice to one interval across midnight."],
 ]
 
 [[piece]]
