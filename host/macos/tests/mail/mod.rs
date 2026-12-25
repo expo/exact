@@ -3,6 +3,7 @@ mod bar;
 mod blank;
 pub(super) mod clipboard;
 mod dialog;
+mod file_drop;
 mod interrupted;
 mod leaves;
 mod live;
@@ -883,7 +884,7 @@ pub(super) fn exercise_list_fixture(
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();
     fs::write(dir.join("app.contract"), contract).unwrap();
-    if case == "Spring" || case == "Share" {
+    if matches!(case, "Spring" | "Share" | "Atoms" | "FieldAtoms") {
         fs::create_dir(dir.join("assets")).unwrap();
         fs::write(
             dir.join("assets/sender.png"),
@@ -897,7 +898,7 @@ pub(super) fn exercise_list_fixture(
     }
     let mut manifest = serde_json::json!({
         "lang": language,
-        "data": if case == "Collection" { vec!["markdown-links"] } else { vec![] },
+        "data": if matches!(case, "Atoms" | "Collection") { vec!["markdown-links"] } else { vec![] },
         "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
         "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement"), "compactToolbar":compact_toolbar}}}
     });

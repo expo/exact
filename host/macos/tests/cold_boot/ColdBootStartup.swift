@@ -1,6 +1,11 @@
 import AppKit
 import Foundation
 
+func macSystemTextWeight(_ font: CTFont, _ weight: UInt32) -> CTFont {
+  precondition(!ExactWindow.headless, "background launch prepared menu fonts")
+  return font
+}
+
 let macAccessory = false
 let macosHasHiddenTitle = true
 let macosHasWindowBackground = true
@@ -83,6 +88,7 @@ final class ExactWindow: NSWindow {
 @MainActor func openingViewportCover(_ raw: UnsafeMutableRawPointer) -> Bool { false }
 @MainActor func exact_session_viewport_cover(_ raw: UnsafeMutableRawPointer) -> Bool { false }
 @MainActor func refreshNavigationInsets(_ view: SessionView) {}
+@MainActor func installMacDocuments() {}
 @MainActor func installMacDocumentCommands() { print("menu") }
 @MainActor func addMacServices(to menu: NSMenu) {}
 @MainActor func identifyMacMenu(_ item: NSMenuItem, _ name: String) {}

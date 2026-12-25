@@ -344,20 +344,44 @@ component Row
 }
 
 #[test]
-fn android_links_refuse_range_and_radio_inputs() {
-    for kind in ["range", "radio"] {
+fn android_links_a_range_and_refuses_a_radio_input() {
+    for (kind, presented) in [("range", true), ("radio", false)] {
         let source =
             format!("component App:\n  view:\n    input type=\"{kind}\" aria-label=\"Level\"\n");
         let plan = contract::compile(&source).unwrap();
-        for host in [AdmissionHost::AndroidCanvas, AdmissionHost::AndroidHybrid] {
-            let target = NativeTarget {
-                host,
-                scene_admission: None,
-            };
-            let error = emit_for(&plan, false, false, false, Some(target), false, false)
-                .expect_err("Android has no presenter for this control");
-            assert!(error.contains(kind) && error.contains("button"), "{error}");
+        for target in android_targets() {
+            let linked = emit_for(&plan, false, false, false, Some(target), false, false);
+            assert_eq!(linked.is_ok(), presented, "{kind}: {:?}", linked.err());
+            if let Err(error) = linked {
+                assert!(error.contains(kind) && error.contains("button"), "{error}");
+            }
         }
+    }
+}
+
+#[test]
+fn two_scale_factors_link_only_where_keyframes_play_them() {
+    use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, UIKit};
+
+    let source = r#"keyframes shrink:
+  to scale="0.4 0.55" opacity=0
+component App:
+  view:
+    box animation="shrink 200ms" -exact-exit-animation="shrink 200ms"
+"#;
+    let plan = contract::compile(source).unwrap();
+    for (name, host, plays) in [
+        ("iOS", UIKit, true),
+        ("macOS", AppKit, true),
+        ("Android canvas", AndroidCanvas, false),
+        ("Android hybrid", AndroidHybrid, false),
+    ] {
+        let target = NativeTarget {
+            host,
+            scene_admission: plays.then_some(true),
+        };
+        let linked = emit_for(&plan, false, false, false, Some(target), plays, false);
+        assert_eq!(linked.is_ok(), plays, "{name}: {:?}", linked.err());
     }
 }
 
@@ -624,6 +648,68 @@ fn only_an_app_that_writes_or_shows_times_links_the_chosen_hours() {
         assert_eq!(links.contains(FORMAT_HOURS), linked, "{text}");
         enable_plan_updates(&mut links);
         assert_eq!(links.matches(FORMAT_HOURS).count(), 1, "{text}");
+    }
+}
+
+#[test]
+fn only_an_app_that_reads_the_first_day_of_the_week_has_it() {
+    use exact_plan::code_links::{Archive, FIRST_DAY};
+    let source =
+        "component App:\n  resource clock = exactTime()\n  view:\n    text `${clock.FIELD}`\n";
+    for (field, linked) in [("utcOffset", false), ("firstDayOfWeek", true)] {
+        let plan = contract::compile(&source.replace("FIELD", field)).unwrap();
+        let clock = plan.resources[0].ty;
+        assert_eq!(plan.field_index(clock, "firstDayOfWeek").is_some(), linked);
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(FIRST_DAY), linked, "{field}");
+        let archive = crate::archive_code(&plan).to_string();
+        assert_eq!(Archive::parse(&archive).unwrap().links(FIRST_DAY), linked);
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(FIRST_DAY).count(), 1, "{field}");
+    }
+}
+
+#[test]
+fn only_an_app_that_chooses_its_language_links_the_choice() {
+    use exact_plan::code_links::{Archive, LOCALE_CHOICE};
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../semantics/corpus/localized/texts.contract");
+    let source = "component App:\n  state n = 0\n  action go:\n    STEP\n  view:\n    button t(\"plain\") press=go\n";
+    for (step, linked) in [("n = 1", false), ("setLocale(\"fr\")", true)] {
+        let plan = contract::compile_path_source(&app, &source.replace("STEP", step)).unwrap();
+        assert!(!plan.root_settings_required());
+        assert_eq!(plan.preferences_required(), linked, "{step}");
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(LOCALE_CHOICE), linked, "{step}");
+        let archive = crate::archive_code(&plan).to_string();
+        assert_eq!(
+            Archive::parse(&archive).unwrap().links(LOCALE_CHOICE),
+            linked
+        );
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(LOCALE_CHOICE).count(), 1, "{step}");
+    }
+}
+
+#[test]
+fn only_an_app_that_prints_a_whole_date_with_its_weekday_links_that_form() {
+    use exact_plan::code_links::{Archive, DATE_STYLES, FULL_DATES};
+    for (style, names, full) in [
+        ("medium", false, false),
+        ("weekday-short", true, false),
+        ("full", true, true),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    text formatDate(\"2026-12-24\", 0, \"{style}\")\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(DATE_STYLES), names, "{style}");
+        assert_eq!(links.contains(FULL_DATES), full, "{style}");
+        let archive = crate::archive_code(&plan).to_string();
+        assert_eq!(Archive::parse(&archive).unwrap().links(FULL_DATES), full);
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(FULL_DATES).count(), 1, "{style}");
     }
 }
 
@@ -1045,6 +1131,35 @@ fn a_plan_or_its_replacement_selects_the_row_and_order_readers_it_declares() {
             for marker in [GRID_ROWS, ITEM_ORDER] {
                 assert_eq!(links.matches(marker).count(), 1, "{attrs}");
             }
+        }
+    }
+}
+
+#[test]
+fn only_a_shrinking_text_or_a_replaceable_plan_selects_text_fit() {
+    use exact_plan::code_links::TEXT_FIT;
+    for (style, measures, shrinks) in [
+        ("", false, false),
+        (r#"white-space="nowrap""#, true, false),
+        (r#"white-space="nowrap" text-fit="shrink 90%""#, true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    text \"Wednesday\" {style}\n"
+        ))
+        .unwrap();
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(TEXT_FIT), shrinks);
+            assert_eq!(
+                links.contains("exact_core_layout::with_text_fit"),
+                shrinks,
+                "{links}"
+            );
+            // An update can bring a text that shrinks. A product that measures no typography
+            // refuses `white-space`, which such a text needs.
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(TEXT_FIT).count(), 1);
+            assert_eq!(links.contains("exact_core_layout::with_text_fit"), measures);
         }
     }
 }

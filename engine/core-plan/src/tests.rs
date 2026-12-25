@@ -55,7 +55,7 @@ pub(crate) const DYNAMIC: Links = Links {
         offsets: Some(&OFFSET_BASES),
         math: Some(dynamic_style::math::attach),
         font_math: Some(dynamic_style::math::resolve_font),
-        typography: Some(exact_core_layout::with_typography),
+        typography: Some(exact_core_layout::with_text_fit),
         insets: Some(exact_core::layout_seam::enable_insets),
         named: Some(NAMED_STYLES),
         metric: Some(dynamic_style::metric),
@@ -620,14 +620,11 @@ component App:
             }
         }
         assert!(expected.remove("style.writing_mode"));
-        if matches!(host, AdmissionHost::AppKit | AdmissionHost::Portable) {
+        if matches!(
+            host,
+            AdmissionHost::AppKit | AdmissionHost::UIKit | AdmissionHost::Portable
+        ) {
             expected.extend(support::LOCALIZED.iter().copied().map(String::from));
-        }
-        if host == AdmissionHost::UIKit {
-            let formats = support::LOCALIZED
-                .iter()
-                .filter(|key| **key == "header.format");
-            expected.extend(formats.copied().map(String::from));
         }
         if matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas)
             && cfg!(any(
@@ -725,7 +722,10 @@ component App:
         }
         if host == AdmissionHost::UIKit {
             assert!(expected.insert("prop.decorations".into()));
+        }
+        if apple {
             assert!(expected.insert("prop.atomFaces".into()));
+            assert!(expected.insert("table.sounds".into()));
         }
         if host != AdmissionHost::AppKit {
             assert!(expected.remove("stdlib.rangeFrame"));

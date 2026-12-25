@@ -12,6 +12,28 @@ use exact_plan::{BindingKind, BindingsRow, NodesId, Plan, Value};
 
 pub use crate::paint_field::PaintField;
 
+/// Codes 1 through 4 are the physical sides on a Dialog row. Keep the
+/// inline sides distinct until the containing block has a direction.
+pub fn popover_side(word: &str) -> Option<u32> {
+    Some(match word {
+        "top" | "block-start" => 1,
+        "bottom" | "block-end" => 2,
+        "left" => 3,
+        "right" => 4,
+        "inline-start" => 5,
+        "inline-end" => 6,
+        "center" | "none" => 0,
+        _ => return None,
+    })
+}
+
+pub fn physical_side(side: u32, rtl: bool) -> u32 {
+    match side {
+        5 | 6 => 3 + u32::from((side == 6) != rtl),
+        _ => side,
+    }
+}
+
 pub fn field(name: &str) -> Option<PaintField> {
     crate::paint_field::field::<{ cfg!(any(not(exact_core_product), exact_vectors)) }>(name)
 }
@@ -122,16 +144,10 @@ impl PaintInputs<'_> {
 /// The linked declaration owns the storage, shared by repeated mounts.
 pub type Palette = alloc::sync::Arc<[[u32; 3]]>;
 
-/// Baked direction components as binary32 and the two resolved stop lists.
-/// A repeated mount shares both lists with its declaration.
-#[derive(Debug, PartialEq, Eq)]
-pub struct LinearFill {
-    pub axis: [u32; 2],
-    pub corner: bool,
-    pub ramps: [alloc::boxed::Box<[[u32; 2]]>; 2],
-}
-
-pub type Gradient = alloc::sync::Arc<LinearFill>;
+#[path = "gradients.rs"]
+mod gradients;
+pub use exact_schema::gradient as shape;
+pub use gradients::{paints_layers, Gradient, LinearFill, Ramps, LAYERS};
 
 #[derive(Default)]
 pub struct PaintInputs<'a> {

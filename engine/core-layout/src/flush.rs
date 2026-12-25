@@ -187,7 +187,7 @@ impl CoreLayoutDriver {
         *self.measurer.borrow_mut() = text.clone();
         self.flush_dirty_buttons();
         self.summarize_measured_text(slices).await?;
-        self.asked.set(0);
+        self.asked.host.set(0);
         let mut root_specs = core::mem::take(&mut self.root_specs);
         for &slot in &self.roots {
             slices.charge().await;
@@ -339,6 +339,10 @@ impl CoreLayoutDriver {
             };
             let delta = if meta.participates {
                 let offset = self.placed_box_offset(slot, meta);
+                let first_line = meta.first_baseline;
+                #[cfg(exact_text_fit)]
+                let [shrunk, first_line] =
+                    crate::leaf::fit::settled(self, meta).unwrap_or([0, first_line]);
                 PublishedDelta {
                     rect: Rect {
                         x: offset.x.raw(),
@@ -347,7 +351,9 @@ impl CoreLayoutDriver {
                         height: meta.size.height.raw(),
                     },
                     baseline: meta.baseline.raw().clamp(0, meta.size.height.raw()),
-                    first_line: meta.first_baseline,
+                    first_line,
+                    #[cfg(exact_text_fit)]
+                    shrunk,
                     participates: true,
                     interior: meta.interior.clone(),
                 }
@@ -372,7 +378,7 @@ impl CoreLayoutDriver {
         self.releafed = dirty_emit;
         root_specs.clear();
         self.root_specs = root_specs;
-        stats.host_measurements = self.asked.get();
+        stats.host_measurements = self.asked.host.get();
         Ok(stats)
     }
 }

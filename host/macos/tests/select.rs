@@ -5,6 +5,8 @@ use exact_macos::{
 };
 use std::path::Path;
 
+#[path = "select/atoms.rs"]
+mod atoms;
 #[path = "select/motion.rs"]
 mod motion;
 
@@ -336,6 +338,7 @@ component App:
     assert!(!selected.field);
     let (_, links) = emit_links(&selected);
     assert!(links.contains("as? LinkSource"));
+    assert!(!links.contains("struct PickedFiles"));
     assert!(links.contains("registerForDraggedTypes"));
 }
 
@@ -479,18 +482,22 @@ fn linear_background_uses_native_paint_and_refuses_unrepresented_stops() {
         ("none",true,false),
         ("linear-gradient(red 5px, green)",false,false),
         ("linear-gradient(red,blue,red,blue,red,blue,red,blue,red,blue,red,blue,red,blue,red,blue,red,blue)",false,false),
-        ("radial-gradient(red, green)",false,false),
-        ("linear-gradient(red, green), linear-gradient(red, blue)",false,false),
+        ("conic-gradient(red, green)",false,false),
+        ("radial-gradient(red, green)",true,true),
+        ("linear-gradient(red, green), linear-gradient(red, blue)",true,true),
+        ("radial-gradient(red, green), conic-gradient(red, blue)",false,false),
     ] {
         let source = format!("component App:\n  view:\n    view width=120 height=60 background-image=\"{css}\"\n");
         let plan = contract::compile(&source).unwrap();
         let report = exact_core_link::dynamic_images(exact_core_plan::StyleColumn::Web).admit_appkit(&plan).unwrap();
         assert_eq!(report.missing.is_empty(),accepted,"{css}: {:?}",report.missing);
         if !accepted { continue; }
+        let layers = css.starts_with("radial") || css.matches("-gradient(").count() > 1;
         for release in [false,true] {
             let features = select_for_plan(&plan,&config,release);
             let (_,links) = emit_links(&features);
             assert_eq!(links.contains("CAGradientLayer"),selected,"{css}");
+            assert_eq!(links.contains("layer.type = "),layers,"{css}");
             if selected { assert!(features.native_hints); }
         }
     }
@@ -895,6 +902,20 @@ fn only_an_app_with_controls_links_the_first_click() {
 }
 
 #[test]
+fn only_a_plan_that_cuts_a_line_in_its_middle_says_so() {
+    let config = MacosAppConfig::defaults_for("Middle");
+    for (cut, middle) in [("ellipsis", false), ("-exact-middle", true)] {
+        let source = format!(
+            "component App:\n  view:\n    text \"01.pdf\" white-space=\"nowrap\" text-overflow=\"{cut}\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
+        let says = format!("macosHasMiddleEllipsis: Bool = {middle}");
+        assert!(links.contains(&says), "{cut}");
+    }
+}
+
+#[test]
 fn wall_clock_follows_the_resource_even_without_a_timer() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/select");
     let config = MacosAppConfig::load(&app).unwrap();
@@ -1048,7 +1069,7 @@ fn admit_appkit_matches_emit_appkit_and_tracks_svg_rect_dimensions() {
 }
 
 #[test]
-fn only_a_localized_plan_samples_the_system_language_and_hour_cycle() {
+fn only_an_app_that_follows_the_regional_settings_samples_them() {
     let app = tempfile::tempdir().unwrap();
     let strings = app.path().join("strings");
     std::fs::create_dir(&strings).unwrap();
@@ -1071,6 +1092,10 @@ fn only_a_localized_plan_samples_the_system_language_and_hour_cycle() {
     assert!(formatted.texts.is_empty() && formatted.format.is_some());
     let plain = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let clock = contract::compile(clock_source).unwrap();
+    let weekly = contract::compile(
+        "component App:\n  resource clock = exactTime()\n  view:\n    text `${clock.firstDayOfWeek}`\n",
+    )
+    .unwrap();
     let config = MacosAppConfig::defaults_for("locale");
     for release in [false, true] {
         for (plan, expected) in [
@@ -1078,6 +1103,7 @@ fn only_a_localized_plan_samples_the_system_language_and_hour_cycle() {
             (&clock, false),
             (&localized, true),
             (&formatted, true),
+            (&weekly, true),
         ] {
             let (selected, args) =
                 exact_macos::build::preview_recipe_args(plan, &config, release).unwrap();
@@ -1265,5 +1291,50 @@ fn a_button_that_names_its_titles_selects_their_layout() {
         let plan = contract::compile(&source).unwrap();
         let product = select_for_plan(&plan, &config, true);
         assert_eq!(product.archive_plan.sizing_titles, selected);
+    }
+}
+
+#[test]
+fn finder_drop_registers_a_destination_without_a_drag_source() {
+    let config = MacosAppConfig::defaults_for("files");
+    let plan = contract::compile(
+        r#"
+component App:
+  state names = ""
+  action receive(e: DragEvent):
+    names = e.files.join(",")
+  view:
+    column dropAccept="x-exact/file" drop=receive:
+      text names
+"#,
+    )
+    .unwrap();
+    let selected = select_for_plan(&plan, &config, true);
+    assert!(!selected.field && !selected.drag_links);
+    let (_, links) = emit_links(&selected);
+    assert!(links.contains("registerForDraggedTypes") && links.contains(".fileURL"));
+    assert!(links.contains("struct PickedFiles") && selected.native_events);
+    assert!(!links.contains("struct LinkOffer") && !links.contains("services.registerPickedFiles"));
+
+    // The engine reads the list of files only for an app with a file target.
+    for (accepted, linked) in [("x-exact/file", true), ("x-exact/landmark", false)] {
+        let source = format!(
+            r#"
+component App:
+  state types = ""
+  action receive(e: DragEvent):
+    types = e.types.join(",")
+  view:
+    column dropAccept="{accepted}" drop=receive:
+      text types
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let (_, args) = exact_macos::build::preview_recipe_args(&plan, &config, true).unwrap();
+        assert_eq!(
+            args.join(" ").contains("exact_mac_file_drops"),
+            linked,
+            "{accepted}"
+        );
     }
 }

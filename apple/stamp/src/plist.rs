@@ -193,6 +193,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "where",
     "while",
     // Apple, Swift, and Exact modules imported by the Apple host sources.
+    "AVFAudio",
     "AVFoundation",
     "AVKit",
     "Accelerate",
@@ -200,6 +201,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "ActivityKit",
     "AppIntents",
     "AppKit",
+    "AudioToolbox",
     "AuthenticationServices",
     "BackgroundTasks",
     "Builtin",
@@ -238,6 +240,8 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "SwiftUI",
     "UIKit",
     "UniformTypeIdentifiers",
+    "WatchConnectivity",
+    "WatchKit",
     "WidgetKit",
     "XCTest",
     "_Concurrency",
@@ -882,6 +886,14 @@ impl Entitlements {
         self.extension(manifest, "widgets", Vec::new())
     }
 
+    /// The watch app keeps its state in its own container.
+    pub fn watch_app(&self, manifest: &contract::Manifest) -> Self {
+        Self {
+            keychain_access_groups: Vec::new(),
+            ..self.extension(manifest, "watchkitapp", Vec::new())
+        }
+    }
+
     fn extension(
         &self,
         manifest: &contract::Manifest,
@@ -1010,7 +1022,7 @@ pub fn derive_plan_grants(plan: &Plan) -> BTreeSet<String> {
             grants.insert(format!("net.fetch {origin}"));
         }
     }
-    if plan.slots.iter().any(|s| s.persist) {
+    if plan.slots.iter().any(|s| s.persist) || plan.chooses_locale() {
         grants.insert("storage.persist".into());
     }
     if exact_core_plan::clipboard_writer_required(plan) {

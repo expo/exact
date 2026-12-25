@@ -102,7 +102,7 @@ fn scan_required_links(units: &impl exact_plan::units::Units, origin: bool) -> R
                     ) => format = true,
                     Some(
                         Frame | Measure | RangeFrame | ElementFromPoint | ElementsFromPoint
-                        | QuerySelectorAll,
+                        | QuerySelectorAll | ScrollMetrics,
                     ) => geometry = true,
                     _ => {}
                 },
@@ -130,7 +130,7 @@ fn scan_required_links(units: &impl exact_plan::units::Units, origin: bool) -> R
         requests: requests.then(|| RequestFlag(units.needs_account_classification())),
         transport: transport.then_some(()),
         router: plan.router.is_some().then_some(()),
-        settings: (!origin && plan.root_settings_required()).then_some(()),
+        settings: (!origin && plan.preferences_required()).then_some(()),
         lists: lists.then_some(ListFlag(seek)),
         canvas: node(NodeType::Canvas).then_some(()),
         format: format.then_some(()),
@@ -450,6 +450,7 @@ fn paint_style(style: StyleId) -> bool {
     matches!(field, "background_color" | "background_image") || field.starts_with("border_")
 }
 
+pub(crate) use exact_core_link::plan_uses_background_layers as background_layers;
 pub(crate) use exact_core_plan::native_tables::uikit_popover_side as popover_side;
 
 pub fn mac_popover_side(plan: &Plan) -> bool {
@@ -526,15 +527,15 @@ pub fn native(plan: &Plan, kind: &str) -> bool {
 
 mod fields;
 pub(crate) use exact_core_plan::native_tables::uses_field_length as field_length;
-pub use exact_origin_state::time::reads_wall_clock;
+pub use exact_origin_state::time::{reads_region, reads_wall_clock};
 pub use fields::{
-    alert_default, bare_field, block_moves, date_picker, field_submit, field_without_value,
-    growing_textarea, header_default, markdown_editor, password_field, prompt_fields, search_field,
-    spaced_field, textarea, textarea_input,
+    alert_default, bare_field, block_handles, block_moves, date_picker, field_submit,
+    field_without_value, growing_textarea, header_default, markdown_editor, password_field,
+    prompt_fields, search_field, spaced_field, textarea, textarea_input,
 };
 pub(crate) use fields::{
-    field_completion, field_handles, field_insets, field_policy, markdown_menu, secure_field_text,
-    DatePickers,
+    field_completion, field_handles, field_insets, field_policy, field_refuses, markdown_menu,
+    secure_field_text, DatePickers,
 };
 
 pub(crate) fn textarea_dismissal(plan: &Plan) -> bool {
@@ -819,9 +820,10 @@ pub(crate) fn moving_mounts(plan: &Plan) -> bool {
                 }))
 }
 
-/// Select a native wake handler when the engine can report a deadline.
+/// Select a native wake handler when the engine can report a deadline, and for sounds, whose
+/// voices start and end on the engine's clock.
 pub fn clock(plan: &Plan) -> bool {
-    !exact_core_plan::never_wakes(plan)
+    !exact_core_plan::never_wakes(plan) || exact_core_plan::sounds_required(plan)
 }
 
 /// An image below a pressable control must pass the hit to that control.
@@ -960,13 +962,15 @@ pub fn requires_label_breaks(plan: &Plan) -> bool {
         .any(|b| matches!(b.style_id(), Some(StyleId::Hyphens | StyleId::TextBoxTrim)))
 }
 
+/// A field's atoms come in the same scene row as a Markdown label's runs.
 pub fn markdown_labels(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|n| {
-        n.node_type == NodeType::Text as u8
-            && crate::admit::last_prop(plan, &n, PropId::Markup).is_some_and(|b| {
-                literal_string(plan, b.expr).is_none_or(|s| s.eq_ignore_ascii_case("markdown"))
-            })
-    })
+    exact_core_plan::field_atoms(plan)
+        || plan.nodes.iter().any(|n| {
+            n.node_type == NodeType::Text as u8
+                && crate::admit::last_prop(plan, &n, PropId::Markup).is_some_and(|b| {
+                    literal_string(plan, b.expr).is_none_or(|s| s.eq_ignore_ascii_case("markdown"))
+                })
+        })
 }
 
 /// Optional typography fields select a separate catalogue; unused styles change no core records.
@@ -983,6 +987,13 @@ pub fn typography(plan: &Plan) -> bool {
             })
         })
     })
+}
+
+/// Whether a text can keep both ends of a line that is too long for its box.
+pub fn middle_ellipsis(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| exact_core_plan::cuts_middle(plan, &b))
 }
 
 pub use exact_core_plan::needs_dialogs as alerts;
