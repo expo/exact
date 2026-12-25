@@ -252,6 +252,19 @@ pub(super) fn plan_refusals(
     if is_origin {
         out.extend(check_list_placement(plan, false).err());
     }
+    let atoms = if is_origin {
+        exact_apple_stamp::classify::unlinked_atom_faces(plan)
+    } else {
+        exact_core_plan::needs_tier2_text(plan)
+            .then(|| exact_apple_stamp::classify::tier2_atom_faces(plan))
+            .flatten()
+    };
+    out.extend(atoms.map(|(key, message)| keyed(key, message)));
+    out.extend(
+        exact_core_link::check_atoms(plan)
+            .err()
+            .map(|message| keyed("prop.atomFaces", message)),
+    );
     for (required, key, missing, fix) in [
         (
             exact_core_plan::wakelock_required(plan),

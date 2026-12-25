@@ -33,6 +33,8 @@ paths = [
     "apple/sound",
     "apple/tool/src/build/sounds.rs",
     "apple/clipboard/ClipboardCommands.swift",
+    "apple/fonts/AtomPill.swift",
+    "apple/fonts/FieldAtoms.swift",
     "apple/selection/TextReplacement.swift",
     "apple/native-views/AppWorker.swift",
     "apple/native-views/HttpSender.swift",

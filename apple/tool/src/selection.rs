@@ -961,13 +961,15 @@ pub fn requires_label_breaks(plan: &Plan) -> bool {
         .any(|b| matches!(b.style_id(), Some(StyleId::Hyphens | StyleId::TextBoxTrim)))
 }
 
+/// A field's atoms come in the same scene row as a Markdown label's runs.
 pub fn markdown_labels(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|n| {
-        n.node_type == NodeType::Text as u8
-            && crate::admit::last_prop(plan, &n, PropId::Markup).is_some_and(|b| {
-                literal_string(plan, b.expr).is_none_or(|s| s.eq_ignore_ascii_case("markdown"))
-            })
-    })
+    exact_core_plan::field_atoms(plan)
+        || plan.nodes.iter().any(|n| {
+            n.node_type == NodeType::Text as u8
+                && crate::admit::last_prop(plan, &n, PropId::Markup).is_some_and(|b| {
+                    literal_string(plan, b.expr).is_none_or(|s| s.eq_ignore_ascii_case("markdown"))
+                })
+        })
 }
 
 /// Optional typography fields select a separate catalogue; unused styles change no core records.

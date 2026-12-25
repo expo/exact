@@ -598,7 +598,7 @@ pub fn check_ios_plan(
         if let Err(message) = link::check_uikit_decorations(plan) {
             refusals.push(app_error(Some("prop.decorations".into()), message, None));
         }
-        if let Err(message) = link::check_uikit_atoms(plan) {
+        if let Err(message) = link::check_atoms(plan) {
             refusals.push(app_error(Some("prop.atomFaces".into()), message, None));
         }
     }
