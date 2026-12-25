@@ -1003,10 +1003,14 @@ fn bind<const ROWS: u32, const DYNAMIC: bool, const OPEN_FILTERS: bool>(
 
 fn dynamic_paint<const ROWS: u32>(p: &Plan, b: &BindingsRow) -> bool {
     use crate::support::Lower::{Paint, PlaceholderColour};
-    matches!(
-        crate::support::binding(b.kind, b.id),
-        Some(Paint(_) | PlaceholderColour)
-    ) && crate::code::guarded_values::<ROWS>(p, b, |_| Some(())).is_none()
+    use crate::{vocab::StyleId, BindingKey};
+    // A build tool admits AppKit plans from a table that calls the cursor metadata.
+    (b.is_style(StyleId::Cursor)
+        || matches!(
+            crate::support::binding(b.kind, b.id),
+            Some(Paint(_) | PlaceholderColour)
+        ))
+        && crate::code::guarded_values::<ROWS>(p, b, |_| Some(())).is_none()
 }
 
 fn prepare_node<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(

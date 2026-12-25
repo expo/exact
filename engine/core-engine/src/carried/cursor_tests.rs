@@ -1,6 +1,9 @@
 use crate::failure_tests::{Host, Op};
 use exact_engine_api::Engine;
+#[cfg(not(exact_host_appkit))]
+use exact_engine_api::{Answered, Question};
 
+#[cfg(all(exact_native, exact_host_appkit))]
 fn cursors(host: &mut Host, names: &[&str]) -> Vec<Option<String>> {
     names
         .iter()
@@ -12,13 +15,15 @@ fn cursors(host: &mut Host, names: &[&str]) -> Vec<Option<String>> {
         .collect()
 }
 
+#[cfg(all(exact_native, exact_host_appkit))]
 #[test]
 fn a_constant_cursor_needs_no_other_paint() {
     let plan = contract::compile(
         r#"component App:
   view:
-    view cursor="grab" testId="constant"
-    view cursor="auto" testId="auto"
+    column:
+      view cursor="grab" testId="constant"
+      view cursor="auto" testId="auto"
 "#,
     )
     .unwrap();
@@ -31,6 +36,7 @@ fn a_constant_cursor_needs_no_other_paint() {
     );
 }
 
+#[cfg(all(exact_native, exact_host_appkit))]
 #[test]
 fn a_bound_cursor_follows_its_state_and_leaves_with_auto() {
     let plan = contract::compile(
@@ -42,12 +48,13 @@ fn a_bound_cursor_follows_its_state_and_leaves_with_auto() {
   action down(e: PointerEvent):
     shape = "grab"
   view:
-    button "Next" press=next testId="next"
-    view cursor=shape testId="state"
-    view cursor=(shape == "grab" ? "pointer" : "auto") testId="choice"
-    view cursor=shape pointerdown=down testId="heard"
-    each word in words key=word:
-      view cursor=word testId=word
+    column:
+      button "Next" press=next testId="next"
+      view cursor=shape testId="state"
+      view cursor=(shape == "grab" ? "pointer" : "auto") testId="choice"
+      view cursor=shape pointerdown=down testId="heard"
+      for word in words key=word:
+        view cursor=word testId=word
 "#,
     )
     .unwrap();
@@ -66,4 +73,35 @@ fn a_bound_cursor_follows_its_state_and_leaves_with_auto() {
         host.apply(&Op::Press("next"));
         host.apply(&Op::Present);
     }
+}
+
+#[cfg(not(exact_host_appkit))]
+#[test]
+fn another_host_ignores_a_bound_cursor() {
+    let plan = contract::compile(
+        r#"component App:
+  state shape = "grab"
+  state words = ["text", "move"]
+  action next:
+    shape = "not a cursor"
+  view:
+    column:
+      button "Next" press=next testId="next"
+      view cursor=shape testId="state"
+      view cursor=(shape == "grab" ? "pointer" : "auto")
+      for word in words key=word:
+        view cursor=word
+      text shape testId="shape"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.engine.open("/").unwrap();
+    host.apply(&Op::Present);
+    let pressed = host.apply(&Op::Press("next"));
+    let shown = host.apply(&Op::Present);
+    let node = host.node("shape");
+    let text = host.engine.sync(Question::Text { node });
+    let expected = Answered::Texts(vec!["not a cursor".into()]);
+    assert_eq!(text, Ok(expected), "{pressed} {shown}");
 }

@@ -861,7 +861,8 @@ fn style_entries<const EMIT: bool>(
         {
             continue;
         }
-        if exact_core_plan::unread_style(id)
+        let pointer = id == StyleId::Cursor && host == AdmissionHost::AppKit;
+        if !pointer && exact_core_plan::unread_style(id)
             || exact_core_plan::implicit_control_size(&b)
             || exact_core_plan::visibility::declaration(&b)
         {

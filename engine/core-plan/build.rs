@@ -101,8 +101,14 @@ macro_rules! admission {
             } else {
                 paint_field::field::<false>
             };
+            let appkit = env::var_os("CARGO_CFG_EXACT_HOST_APPKIT").is_some();
             for &id in styles {
                 let name = id.name();
+                // Mounting reads this table without a host, so only an AppKit build parses it.
+                if id == StyleId::Cursor && !appkit {
+                    emit(&format!("style.{name}"), "Metadata");
+                    continue;
+                }
                 let text = match id {
                     $(StyleId::$side => Some(stringify!($edge)),)*
                     StyleId::LineHeight => Some("LINE_HEIGHT"),
