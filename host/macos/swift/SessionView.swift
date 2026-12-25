@@ -23,6 +23,13 @@ func macFieldHasReader(_ flags: UInt32) -> Bool {
     || flags & (SceneFlag.fieldInput | SceneFlag.fieldChange) != 0
 }
 
+// The scene reads a field without a value as empty. Its text belongs to the editor, so writing
+// that back would erase it. A constant or computed value is the page's.
+func macFieldHasValue(_ flags: UInt32) -> Bool {
+  flags & SceneFlag.fieldPolicy == 0
+    || flags & (SceneFlag.fieldLiteral | SceneFlag.fieldComputed) != 0
+}
+
 /// One session owns the window's page and its single tracking area (LLP 1252 D3).
 final class SessionView: SessionViewBase {
   var session: UnsafeMutableRawPointer?

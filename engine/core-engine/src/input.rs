@@ -975,7 +975,12 @@ where
                 }
                 if kind == NativeEvent::Contextmenu {
                     #[cfg(exact_host_appkit)]
-                    return match gesture_commit::parse_core_gesture_commit(kind, value, [0.; 2]) {
+                    return match gesture_commit::parse_core_gesture_commit(
+                        kind,
+                        value,
+                        [0.; 2],
+                        self.names_character(),
+                    ) {
                         Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
                         None => Verdict::AppRefused,
                     };

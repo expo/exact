@@ -178,7 +178,8 @@ extension SessionView {
     let point = event.locationInWindow
     var view = appContextHit(self, point)
     while let hit = view {
-      if let id = (hit as? SceneBoxView)?.nodeId ?? macFieldNodeId(hit) ?? macFormControlNodeId(hit)
+      if let id = (hit as? SceneBoxView)?.nodeId ?? macFieldNodeId(hit)
+        ?? macFormControlNodeId(hit) ?? appContextText(self, hit)
       {
         if triggerContextMenu(for: id, at: convert(point, from: nil), event) { return }
         break
