@@ -1144,8 +1144,10 @@ Animate its local position and bounds between completed placements (LLP
 Inside a scroll view, animate a box when any part of its way crosses the
 visible part of the clip. The way starts where the box is shown, also while an
 earlier change still runs, and includes a box that enters at one edge and
-leaves at the other. If the way stays outside, settle the box at its
-destination so scrolling it into view reveals the final layout.
+leaves at the other. Include the motion of each enclosing box up to the
+clip. A row just outside the clip can need its own slide to cancel the
+motion of its parent and stay in place. If the way stays outside, settle
+the box at its destination so scrolling it into view reveals the final layout.
 Capture the retained views that placement moves, including a card whose
 layout-only parent moved. Compute percentage translation against the
 starting size during box playback. The box clock already accounts for
