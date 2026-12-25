@@ -814,6 +814,21 @@ fn only_an_absent_platform_file_falls_back() {
     symlink(tmp.path().join("sections.ios.contract"), &ios).unwrap();
     check("contract-use-path");
     fs::remove_file(&ios).unwrap();
+    // A buffer that would lie outside the app is refused like a saved file.
+    symlink(tmp.path(), app.join("out")).unwrap();
+    symlink(
+        app.join("sections.contract"),
+        tmp.path().join("lib.contract"),
+    )
+    .unwrap();
+    let entry = fs::read_to_string(app.join("app.contract")).unwrap();
+    let linked = entry.replace("./sections.contract", "./out/lib.contract");
+    let mut session = CompileSession::new();
+    session.set_contract_overlay(&app.join("app.contract"), linked);
+    assert!(!links_entry(&mut session, &app, Some("ios")).unwrap());
+    session.set_contract_overlay(&tmp.path().join("lib.ios.contract"), IOS);
+    let errors = links_entry(&mut session, &app, Some("ios")).unwrap_err();
+    assert_eq!(errors[0].id, "contract-use-path", "{errors:?}");
     symlink(app.join("gone.contract"), &ios).unwrap();
     check("contract-use-unreadable");
     fs::remove_file(&ios).unwrap();
@@ -1014,4 +1029,82 @@ fn a_retargeted_platform_link_is_followed_and_watched() {
             assert!(paths.contains(read), "{}: {paths:?}", read.display());
         }
     }
+}
+
+#[test]
+fn a_platform_import_answers_to_the_named_slots() {
+    let tmp = shop("platform-slots");
+    let root = tmp.path().canonicalize().unwrap();
+    let app = "use Sections from \"./sections.contract\" by platform\ncomponent App\n  view\n    Sections()\n";
+    fs::write(root.join("app.contract"), app).unwrap();
+    let sections = |slot: &str| {
+        let drawn = slot.trim_end_matches('?');
+        format!("component Sections(@{slot}: view)\n  view\n    column\n      @{drawn}\n")
+    };
+    // `slot header` and `@header?: view` declare the same slot.
+    let shared = "component Sections\n  slot header\n  view\n    column\n      @header\n";
+    fs::write(root.join("sections.contract"), shared).unwrap();
+    for (slot, want) in [
+        ("header?", None),
+        ("footer?", Some("has no slot `@header`")),
+        ("header", Some("needs `@header`")),
+    ] {
+        fs::write(root.join("sections.ios.contract"), sections(slot)).unwrap();
+        links_entry(&mut CompileSession::new(), &root, Some("web")).unwrap();
+        let checked = links_entry(&mut CompileSession::new(), &root, Some("ios"));
+        let Some(want) = want else {
+            checked.unwrap();
+            continue;
+        };
+        let errors = checked.unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].id, "contract-use-interface", "{errors:?}");
+        assert!(errors[0].message.contains(want), "{errors:?}");
+    }
+}
+
+#[test]
+fn a_related_file_is_shown_within_the_workspace_read_limit() {
+    let tmp = shop("platform-related-limit");
+    let root = tmp.path().canonicalize().unwrap();
+    let ios = root.join("sections.ios.contract");
+    let text = format!(
+        "{}// {}\n",
+        IOS.replace("    pick: action(string)\n", ""),
+        "x".repeat(10_000)
+    );
+    fs::write(&ios, &text).unwrap();
+    let entry = root.join("app.contract");
+    let app = fs::read_to_string(&entry).unwrap();
+    // Loading reads the iOS file once, and showing it reads it again.
+    for (limit, shown) in [(16_384, None), (65_536, Some(text.len()))] {
+        let policy = contract::WorkspacePolicy::new(&root, 16_384, limit).unwrap();
+        let mut session = CompileSession::with_workspace_policy(policy);
+        let report = session.check_path_source_for_target(&entry, &app, Some("ios"));
+        assert_eq!(report.diagnostics[0].error.id, "contract-use-interface");
+        let held = report.files.get(ios.to_str().unwrap());
+        assert_eq!(held.map(String::len), shown, "{limit}");
+    }
+}
+
+#[test]
+fn an_editor_fix_keeps_a_platform_import() {
+    let tmp = shop("platform-fix");
+    let root = tmp.path().canonicalize().unwrap();
+    let shared = format!("{SHARED}fn label() -> string = \"Aisles\"\n");
+    fs::write(root.join("sections.contract"), shared).unwrap();
+    let entry = root.join("app.contract");
+    let app = fs::read_to_string(&entry).unwrap();
+    let app = app.replace("text code", "text label");
+    let report = CompileSession::new().check_path_source_for_target(&entry, &app, Some("ios"));
+    let fixes = report.diagnostics.iter().flat_map(|d| &d.fixes);
+    let edits: Vec<_> = fixes
+        .flat_map(|f| &f.files)
+        .flat_map(|f| &f.replacements)
+        .collect();
+    let [edit] = &edits[..] else {
+        panic!("expected one edit: {report:?}");
+    };
+    assert_eq!(edit.text, "use label from \"./sections.contract\"\n");
+    assert_eq!(edit.start, edit.end);
 }

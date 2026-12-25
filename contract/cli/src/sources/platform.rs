@@ -74,11 +74,15 @@ impl Loader<'_, '_> {
                 specifier: sibling,
                 interface: Some(named),
             }),
-            Err(_) if crate::cx::missing_file_key(&dir.join(&sibling)).is_some() => Ok(Selected {
-                resolved: named,
-                specifier: u.path.clone(),
-                interface: None,
-            }),
+            Err(("contract-use-unreadable", _))
+                if crate::cx::missing_file_key(&dir.join(&sibling)).is_some() =>
+            {
+                Ok(Selected {
+                    resolved: named,
+                    specifier: u.path.clone(),
+                    interface: None,
+                })
+            }
             Err(refusal) => Err(refuse(self, refusal, unreadable)),
         }
     }
@@ -254,8 +258,20 @@ fn differences(
     if want.binding.is_some() && pair(want) != pair(have) {
         found.push(("declares another `bind` pair".into(), None, have.span));
     }
-    if (want.slot && !have.slot) || (want.unnamed_slot && !have.unnamed_slot) {
+    if want.unnamed_slot && !have.unnamed_slot {
         found.push(("takes no such slot".into(), None, have.span));
+    }
+    let slots = having.named_slots(&have.name);
+    for slot in wanted.named_slots(&want.name) {
+        if !slots.iter().any(|s| s.name == slot.name) {
+            found.push((format!("has no slot `@{}`", slot.name), None, have.span));
+        }
+    }
+    for slot in slots.iter().filter(|s| s.required) {
+        let mut shared = wanted.named_slots(&want.name).iter();
+        if !shared.any(|s| s.name == slot.name && s.required) {
+            found.push((format!("needs `@{}`", slot.name), None, have.span));
+        }
     }
     for exposed in &want.exposes {
         if !have.exposes.iter().any(|e| e.name == exposed.name) {
