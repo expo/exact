@@ -1182,6 +1182,13 @@ momentum can use that choice. A new drag chooses again in the current
 hierarchy even if the view missed its start and the previous drag had
 no momentum.
 
+For a vertical gesture on a scroll view or list, CSS
+[`overscroll-behavior-y`](https://www.w3.org/TR/css-overscroll-1/#overscroll-behavior-properties)
+defaults to `auto`. Both `contain` and `none` keep the gesture in the
+inner view at either edge. If it has no vertical travel, keep it still
+through momentum. Otherwise `contain` keeps AppKit's vertical elasticity
+and `none` disables it. Horizontal gestures still chain.
+
 A strip can move between lists while scrolling. Keep a weak reference to
 its original enclosing view and check its window and incarnation before
 forwarding. A recycled list must never inherit the gesture. A mouse wheel
