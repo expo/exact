@@ -263,6 +263,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (s.clock, "Wake"),
         (s.custom_fonts, "Fonts"),
         (s.archive_plan.development, "ControlServer"),
+        (s.archive_plan.development, "ControlTrace"),
     ] {
         if enabled {
             sources.push(dir.join(format!("{name}.swift")));
