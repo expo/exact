@@ -585,7 +585,9 @@ grow = [
   [170, "The web publisher checks images, video posters and link previews against the files, content types and redirects a visitor receives."],
   [21, "Keep the width of a covered page beside its scroll bar. A page that another page covers keeps its size."],
   [31, "Web apps discard inert presses, receive file choices on each route, preserve percentage offsets during drags and honor the latest playback choice and accepted media errors."],
-  [40, "Web split panes preserve scroll positions under sheets and across tabs, release resized offsets when columns no longer fit, refresh hidden lists on reveal and keep folded controls out of the tab order."],
+  [13, "Move focus with Home and End in web menus. In a menu that scrolls, End moved the list and left the focus on a command that was no longer visible."],
+  [32, "A published page without a script loads the page that Back or Forward leads to after a reload, where another page of the app can open it in place."],
+  [6, "A modal route is a dialog only over a page that has been on the screen in the open document."],
 ]
 
 [[piece]]
@@ -783,6 +785,7 @@ grow = [
   [1, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
   [11, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
   [17, "Hostless tests can start an app with declared credentials, check signed requests without exposing values and verify that sign-out clears the account secret."],
+  [46, "The command keeps hard-linked sources whole, names an unreadable file or unset toolchain origin as the caller's to repair, closes one device of a session, and republishes an Apple catalogue that has a wrong stamp."],
 ]
 
 [[piece]]
@@ -1911,6 +1914,8 @@ grow = [
   [348, "A long press or a secondary click reaches the contextmenu action of any element on iOS and names the character under it, with the gesture arbitration, the hit test and the text measurement that this takes."],
   [9, "A Mac app can pause its work when its window is covered, minimized or hidden."],
   [466, "The pill, its pictures, its measurement and the check that draws them on iOS."],
+  [12, "The command keeps hard-linked sources whole, names an unreadable file or unset toolchain origin as the caller's to repair, closes one device of a session, and republishes an Apple catalogue that has a wrong stamp."],
+  [1, "Do not leave a link's dim or a lifted row's hold on a fill on iOS. A box with a fill, children and an opacity below one paints its fill inside its own layer."],
 ]
 
 [[piece]]
@@ -2002,6 +2007,8 @@ grow = [
   [257, "A hostless test answers the HTTP requests that an app's TypeScript makes from the test's own fixtures, and the verifier withholds those replies as it does for a Contract source."],
   [332, "Apps can test typed HTTP and local module streams on a virtual clock and check that leaving a page cancels pending events."],
   [212, "Hostless tests can start an app with declared credentials, check signed requests without exposing values and verify that sign-out clears the account secret."],
+  [1, "The command keeps hard-linked sources whole, names an unreadable file or unset toolchain origin as the caller's to repair, closes one device of a session, and republishes an Apple catalogue that has a wrong stamp."],
+  [17, "A hostless test fails when a TypeScript function recovers from one failed request and then throws for another reason, and a missing request is explained only by an app call that still stands failed."],
 ]
 
 [[piece]]
@@ -2942,6 +2949,8 @@ grow = [
   [105, "A length in `lh` is the used line height of its own element: layout measures a line of the element's font and solves these lengths again when the text size or the fonts change."],
   [16, "A Mac app can pause its work when its window is covered, minimized or hidden."],
   [479, "The style table of each atom and the room of a pill, resolved once for measurement and paint; 53 of the lines are in engine/core."],
+  [18, "A switch and a checkbox show their state on Android, turn on a tap on them, beside them or on their label, and say the state to a screen reader."],
+  [17, "Give a part of four engine files near the line limit a file of its own; the next changes to them would not fit"],
 ]
 
 [[piece]]
@@ -4345,6 +4354,7 @@ grow = [
   [269, "An Android app can run a linked Rust source on a worker and wake an idle session to display its reply or start a dependent request."],
   [1, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
   [5, "Give a part of three Android files near the line limit a file of its own; the next changes to them would not fit"],
+  [62, "A switch and a checkbox show their state on Android, turn on a tap on them, beside them or on their label, and say the state to a screen reader."],
 ]
 
 [[piece]]
@@ -4401,6 +4411,7 @@ grow = [
   [74, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
   [3, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
   [3, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
+  [2, "A switch and a checkbox show their state on Android, turn on a tap on them, beside them or on their label, and say the state to a screen reader."],
 ]
 
 [[piece]]
@@ -5791,6 +5802,7 @@ grow = [
   [10, "Give a part of three host files at or near the line limit a file of its own; the next changes to them would not fit"],
   [54, "A Mac app can pause its work when its window is covered, minimized or hidden."],
   [1, "The Mac refuses the new property until the next commit."],
+  [98, "Lets a tool capture, resize and measure the window of a Mac app in development while it is hidden: element frames, scroll positions, probe numbers and a picture that waits for the current Metal frame."],
 ]
 
 [[piece]]
