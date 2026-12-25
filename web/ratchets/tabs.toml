@@ -2,7 +2,7 @@
 # Each response compresses separately. The document includes the inline loader.
 # Cold JS totals 45,265 raw / 13,871 Brotli bytes against the former inline limits of 43,871 / 12,146.
 [tabs]
-document = { raw = 3450, brotli = 904 }
+document = { raw = 0, brotli = 0 }
 loader = { raw = 588, brotli = 352 }
 runtime = { raw = 30694, brotli = 8739 }
 home = { raw = 13983, brotli = 4780 }
