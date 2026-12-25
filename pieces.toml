@@ -572,6 +572,7 @@ grow = [
   [299, "A dialog or popover plays its exit when it closes in place, and the dialog stays modal until the exit ends."],
   [24, "Give a part of four web files near the line limit a file of its own; the next changes to them would not fit"],
   [23, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
+  [71, "A page that cannot draw another page's Markdown leaves a link to it to the browser."],
 ]
 
 [[piece]]
