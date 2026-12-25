@@ -242,8 +242,10 @@ pub struct UnkeptStep {
 
 /// The pickers offer every day, and count minutes from the hour.
 pub fn unkept_step(plan: &Plan, node: &NodesRow) -> Option<UnkeptStep> {
-    let mut ids = node.bindings.iter().rev();
-    let binding = ids.find(|&id| plan.binding(id).is_prop(PropId::Step))?;
+    let ids = node.bindings.iter();
+    let binding = ids
+        .filter(|&id| plan.binding(id).is_prop(PropId::Step))
+        .last()?;
     let step = single_constant_word(plan, &plan.binding(binding)).and_then(|s| s.parse().ok());
     match exact_scene::kind_of_schema(NodeType::Control, selection::control_kind(plan, node))? {
         Kind::Date => (step != Some(1)).then_some(UnkeptStep {
