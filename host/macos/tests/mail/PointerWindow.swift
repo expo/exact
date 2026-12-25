@@ -188,10 +188,52 @@ extension ExactMacAppDelegate {
         "inline link accessibility: \(String(describing: labels())), \(link.accessibilityFrame()), \(opened)"
       )
     }
+    let beforeLink = host.views[find("link")!]!
+    let hidden = host.views[find("hiddenLink")!]!
+    guard window.makeFirstResponder(beforeLink) else { fatalError("focus the standalone link") }
+    func key(_ code: UInt16, _ characters: String, shift: Bool = false) -> NSEvent {
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: shift ? [.shift] : [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, characters: characters,
+        charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
+    }
+    beforeLink.keyDown(with: key(48, "\t"))
+    guard window.firstResponder === link,
+      link.convert(link.focusRingMaskBounds, to: nil).contains(overLink),
+      !link.convert(link.focusRingMaskBounds, to: nil).contains(besideLink),
+      hidden.focusRingMaskBounds.isEmpty, hidden.nextKeyView == nil
+    else { fatalError("Tab should put the ring on the inline link") }
+    let mask = macDrawBitmap(paragraph.bounds.size, 1) { context in
+      let origin = link.convert(NSPoint.zero, to: paragraph)
+      context.translateBy(x: origin.x, y: origin.y)
+      link.drawFocusRingMask()
+    }!
+    let pixels = NSBitmapImageRep(cgImage: mask)
+    precondition(pixels.colorAt(x: 8, y: pixels.pixelsHigh / 2)!.alphaComponent > 0)
+    precondition(pixels.colorAt(x: 95, y: pixels.pixelsHigh / 2)!.alphaComponent == 0)
+    let rebuilds = host.keyLoopRebuildCount
+    link.keyDown(with: key(36, "\r"))
+    link.keyDown(with: key(48, "\t", shift: true))
+    guard opened == Array(repeating: "https://example.test/details", count: 3),
+      window.firstResponder === beforeLink, host.keyLoopRebuildCount == rebuilds
+    else { fatalError("Return and reverse Tab on an inline link") }
+    let port = host.views[find("linkPort")!]! as! NSScrollView
+    let lastLine = host.views[find("lastLine")!]!
+    let clip = port.contentView
+    func inView() -> Bool {
+      clip.bounds.intersects(lastLine.convert(lastLine.focusRingMaskBounds, to: clip))
+    }
+    precondition(!inView())
+    window.selectKeyView(following: lastLine.previousKeyView!)
+    guard window.firstResponder === lastLine, inView() else { fatalError("reveal the last line") }
     hit.mouseDown(with: edge(.leftMouseDown))
     hit.mouseUp(with: edge(.leftMouseUp, flags: [.command, .shift, .option]))
     until("modified press at release") {
       text("detail") == "pickSAM/\(Int(x))/\(Int(yPick))/2"
+    }
+    host.rebuildKeyViewLoopIfNeeded()
+    guard !hidden.focusRingMaskBounds.isEmpty, hidden.nextKeyView != nil else {
+      fatalError("a shorter line must uncover the second link in the Tab order")
     }
     precondition(host.performAccessiblePress(find("pick")!))
     until("accessibility clears the mouse record") { text("detail") == "pick/0/0/0" }

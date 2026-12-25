@@ -471,6 +471,13 @@ extension SessionView {
       if previous == nil { newlyMountedIds.append(id) }
       let nextZ = try configureView(
         view, id: id, node: node, snapshot: snapshot, fonts: &fonts, fresh: fresh)
+      // A text edit or resize can reveal a link behind an ellipsis without
+      // changing the link control's own empty frame.
+      if MacInlineRuns.enabled, macosHasHrefs,
+        (view as? SceneTextView)?.label?.runs.hasLinks == true
+      {
+        focusTopologyChanged = true
+      }
       if nextZ != 0 { inOrder = false }
       if !whole && (previous !== view || (checkGlass && glass !== macGlassContent(view))) {
         movedParents.insert(id)
