@@ -1,4 +1,6 @@
 import {expect} from 'bun:test';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {doubled, heading, publishedPages, requested, rows, sections, tabbed} from './support/published-pages.mjs';
 
 const {published, holdScripts} = publishedPages();
@@ -1068,6 +1070,68 @@ published('a page opens with what its view reads of the address', 'opened-addres
 });
 
 // A release gives each of these routes a file of its own, so a reloaded page has one of them.
+published('a tab under a page has pages of its own', 'nested-tabs', `routes nav:
+  section "/section" render=build Section:
+    tab home "/" render=build Home:
+      tab account "/account" render=build Account:
+        detail "/detail" render=build Detail
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    column:
+      text \`\${top(nav).name}, \${depth(nav)} in \${nav.tab}, \${nav.tabs.length} tabs\` testId="nav"
+      button "Home tab" press=pick("home")
+      button "Account tab" press=pick("account")
+      outlet
+component Section:
+  view:
+    text "Section"
+component Home:
+  view:
+    text "Home"
+component Account:
+  view:
+    text "Account"
+component Detail:
+  view:
+    text "Detail"
+`, '/', async page => {
+  const shows = async (path, what) => {
+    await page.waitForURL('**' + path);
+    await page.getByText(what, {exact: true}).waitFor();
+  };
+  for (const [path, what] of [
+    ['/section', 'section, 2 in home, 2 tabs'],
+    ['/account', 'account, 1 in account, 2 tabs'],
+    ['/detail', 'detail, 2 in account, 2 tabs'],
+  ]) {
+    await page.goto(new URL(path, page.url()).href);
+    await shows(path, what);
+  }
+  // The pages of the outlet lie over the buttons.
+  const press = name => page.getByRole('button', {name}).evaluate(button => button.click());
+  await press('Home tab');
+  await shows('/', 'home, 1 in home, 2 tabs');
+  await press('Account tab');
+  await shows('/detail', 'detail, 2 in account, 2 tabs');
+});
+
+const storefront = readFileSync(join(import.meta.dir, 'fixtures/storefront/app.contract'), 'utf8');
+const column = '    column navigationKey="main" navigate=goTo:\n';
+if (storefront.split(column).length !== 2) throw new Error('the storefront has another root');
+published('a link in an app that loads the router later keeps the pages below', 'later-router',
+  storefront.replace(column, column + '      text `${depth(nav)} in ${nav.tab}, ${nav.tabs.length} tabs`\n'),
+  '/order', async page => {
+    await page.getByText('2 in home, 1 tabs', {exact: true}).waitFor();
+    await page.getByRole('link', {name: 'Catering', exact: true}).first().click();
+    await page.waitForURL('**/catering');
+    await page.getByText('3 in home, 1 tabs', {exact: true}).waitFor();
+    await page.goBack();
+    await page.waitForURL('**/order');
+    await page.getByText('2 in home, 1 tabs', {exact: true}).waitFor();
+  });
+
 published('Back after a reload loads the route of the visit it goes to', 'split-back', `
 routes nav:
   tab home "/" render=build:
@@ -1236,3 +1300,75 @@ ${Array.from({length: 12}, (_, line) => `              text "Line ${line} of ${n
     await page.getByText('about: early').waitFor();
     expect(await note.inputValue()).toBe('early');
   });
+
+published('a password field shows its text and keeps its value and selection',
+  'show-password', `component App:
+  state shown = false
+  state secret = ""
+  state signedIn = false
+  action signIn:
+    signedIn = true
+  action toggle:
+    shown = !shown
+  action edit(value: string):
+    secret = value
+  view:
+    column:
+      input autocomplete="username" aria-label="User"
+      input type=(shown ? "text" : "password") autocomplete="current-password" value=secret input=edit submit=signIn aria-label="Password"
+      if signedIn:
+        text "Signed in"
+      button (shown ? "Hide" : "Show") press=toggle
+`, '/',
+  async page => {
+    const field = page.getByLabel('Password');
+    const read = () => field.evaluate(node => [node.type, node.value, node.selectionStart, node.selectionEnd]);
+    const paired = () => field.evaluate(node => !!node.form && node.form === document.querySelector('[autocomplete=username]').form);
+    const original = await field.elementHandle();
+    expect(await paired()).toBe(true);
+    await field.pressSequentially('hunter2');
+    await field.evaluate(node => node.setSelectionRange(2, 4));
+    for (const [name, type] of [['Show', 'text'], ['Hide', 'password']]) {
+      await page.getByRole('button', {name}).click();
+      expect(await read()).toEqual([type, 'hunter2', 2, 4]);
+      expect(await paired()).toBe(true);
+    }
+    expect(await field.evaluate((node, first) => node === first, original)).toBe(true);
+    await field.press('Enter');
+    await page.getByText('Signed in').waitFor();
+  });
+
+for (const [name, attrs] of [['block', ''], ['column', ' display="flex" flex-direction="column"']])
+  published(`a list without a style draws its rows as written, ${name}`,
+    `plain-list-${name}`, `component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      list height=200${attrs} testId="list":
+        for i in range(200) key=i:
+          column flex-shrink=0 testId="row":
+            text \`Row \${i}\` height=20
+            if open:
+              text "More" height=20 testId="more"
+`, '/',
+    async page => {
+      const list = page.getByTestId('list');
+      const shown = id => list.evaluate((port, id) => {
+        const {top, bottom} = port.getBoundingClientRect();
+        return [...port.querySelectorAll(`[data-testid=${id}]`)].filter(node => {
+          const box = node.getBoundingClientRect();
+          return box.bottom > top && box.top < bottom;
+        }).length;
+      }, id);
+      expect(await list.getAttribute('role')).toBe('list');
+      expect([await shown('row'), await shown('more')]).toEqual([10, 0]);
+      expect(await page.getByTestId('row').first().evaluate(node => getComputedStyle(node).paddingLeft)).toBe('0px');
+      await page.getByRole('button', {name: 'Toggle'}).click();
+      expect([await shown('row'), await shown('more')]).toEqual([5, 5]);
+      await list.evaluate(port => { port.scrollTop = 4000; });
+      expect([await shown('row'), await shown('more')]).toEqual([5, 5]);
+      expect(await page.getByTestId('row').count()).toBe(200);
+    });

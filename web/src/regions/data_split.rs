@@ -19,6 +19,7 @@ use crate::control_emission::{optional, pick};
 use crate::projection::props::artwork::{pressed, Pressed};
 use crate::{census::Census, plan::Plan, resource};
 use exact_kernel_style::PropId;
+use exact_plan::RoutesRow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
@@ -46,7 +47,6 @@ const SCRIPT_END: &str = "})();</script>";
 /// The media events from before the first held press come first.
 fn runtime(
     library: Option<&str>,
-    enabled: &str,
     arrow: &str,
     mouse: Mouse,
     drawings: Pressed,
@@ -158,7 +158,7 @@ fn runtime(
             "{change}}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
             "{rewind}{after}{redrawn}{early}",
-            "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n){enabled}){arrow}n.{click};}}",
+            "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n)&&!n.closest(':disabled:not(fieldset),[inert]')){arrow}n.{click};}}",
             "if(last)put(now,last);{finish}}},error=>{{regionOpening=null;throw error;}});}}"
         ),
         finish = finish,
@@ -187,7 +187,6 @@ fn runtime(
             checkbox && media,
             "if(n.type==='checkbox'&&!open(n))change(n,n.value,!n.checked);else "
         ),
-        enabled = enabled,
         click = if drawings.any && !mouse.event {
             "click?.()"
         } else {
@@ -313,10 +312,10 @@ fn capture(
     format!(
         concat!(
             "<script>{{{setup}let s=document.currentScript,r=s.parentNode,w=500,o,t,d=e=>{{",
-            "if(e){{if(e.target.closest('a[href]'))return;",
+            "if(e){{if(e.target.closest('a[href],[inert],:disabled:not(fieldset)'))return;",
             "e.preventDefault();e.stopImmediatePropagation();{icon}{point}d.held.push([{pressed},d.values(){event}]);}}",
             "o||={open}.catch(e=>{{{refuse};console.error(e);if(s.isConnected){{o=0;{retry}",
-            "for(const n of['online','pointerdown','keydown','input'])addEventListener(n,go,{{once:1}})}}}})}},",
+            "['online','keydown','pointerdown','input'].map(n=>addEventListener(n,go,{{once:1}}))}}}})}},",
             "go=e=>{{if(e)w=500;d()}};",
             "d.values=()=>{snapshot}{values}{end};",
             "{take}{defer}d.held=[];r.addEventListener('click',d,true);d()}}",
@@ -403,18 +402,21 @@ fn shell_boot(
     capture(&setup, open, mouse, drawings, cold, markup)
 }
 
-/// The routes a cold entry of `route` stands on, itself first: its parents, and the root under
-/// a not-found route, as the router opens it.
+/// `route` and the routes it is declared under, up to its tab, and the first root under a not-found
+/// route. A page beside the tabs opens above the first root too (`opened_stack`).
 pub(crate) fn chain<'p>(plan: &'p Plan, route: usize) -> Vec<&'p str> {
+    // A tab starts a stack, also when it is declared under a page.
+    let parent = |row: &RoutesRow| row.parent.filter(|_| !row.tab).map(|p| p.0 as usize);
     let row = &plan.routes[route];
     let mut chain = vec![plan.str(row.name)];
-    let mut parent = match row.notfound {
+    let mut below = match row.notfound {
         true => crate::routes::first_root(plan),
-        false => row.parent.map(|p| p.0 as usize),
+        false => parent(row),
     };
-    while let Some(at) = parent {
-        chain.push(plan.str(plan.routes[at].name));
-        parent = plan.routes[at].parent.map(|p| p.0 as usize);
+    while let Some(at) = below {
+        let row = &plan.routes[at];
+        chain.push(plan.str(row.name));
+        below = parent(row);
     }
     chain
 }
@@ -649,20 +651,11 @@ pub(crate) fn split(
         matches!(kind.as_deref(), Some("checkbox" | "switch"))
     });
     let cooperative = census.cooperative_boot;
-    let enabled = if drawings.in_control {
-        "&&!n.closest(':disabled:not(fieldset),[inert]')"
-    } else {
-        pick(mouse.event, "&&!n.closest(':disabled:not(fieldset)')")
-    };
     let below = Below::new(plan, census);
     let mut contexts = below.contexts();
     contexts.retain(|_, name| views.contains_key(*name));
     let mut source = runtime(
         library.as_deref(),
-        &crate::control_emission::disabled_guard(
-            enabled,
-            mouse.event && !plan.disabled_fieldsets().is_empty(),
-        ),
         plan.facts.tab_keys.replay_arrow(),
         mouse,
         drawings,
