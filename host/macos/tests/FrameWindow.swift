@@ -1,5 +1,6 @@
 extension MacWakeHost {
   var activeTimer: DispatchSourceTimer? { timer }
+  func tolerance(_ requested: Double) -> DispatchTimeInterval { timerTolerance(requested) }
 }
 
 // Hold callbacks across invalidation so a stale delivery is deterministic.
@@ -32,7 +33,9 @@ final class FrameWindow: NSWindow {
 }
 
 final class SessionView {
-  let clock = MacWakeHost(framePaced: true)
+  let clock: MacWakeHost
+  var leeway = 0.0
+  init(framePaced: Bool = true) { clock = MacWakeHost(framePaced: framePaced) }
   var window: NSWindow?
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
   var links: [CADisplayLink] = []
@@ -62,6 +65,7 @@ func queryAppDeadline(
   let host = Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue()
   guard host.draining, let next = host.next else { return false }
   at = next
+  leeway = host.leeway
   host.arms += 1
   token = OpaquePointer(raw)
   return true
@@ -170,4 +174,26 @@ MainActor.assumeIsolated {
     precondition(host.arms == 0)
   }
   precondition(pending.isCancelled && host.clock.activeTimer == nil)
+
+  for paced in [true, false] {
+    let timerHost = SessionView(framePaced: paced)
+    timerHost.window = window
+    timerHost.next = macHostNowMs() + 60_000
+    timerHost.leeway = 6_000
+    window.show(true)
+    timerHost.take()
+    let clock = timerHost.clock
+    let source = clock.activeTimer!
+    precondition(clock.tolerance(100) == .microseconds(100_000))
+    precondition(clock.tolerance(6_000) == .microseconds(500_000), "visible minute timer")
+    window.show(false)
+    precondition(clock.tolerance(6_000) == .microseconds(6_000_000))
+    precondition(clock.tolerance(30_000) == .microseconds(30_000_000))
+    window.show(true)
+    precondition(clock.tolerance(30_000) == .microseconds(500_000))
+    precondition(clock.activeTimer === source && timerHost.arms == 1 && timerHost.wakes == 0)
+    timerHost.next = nil
+    timerHost.take()
+    precondition(source.isCancelled && timerHost.arms == 0)
+  }
 }
