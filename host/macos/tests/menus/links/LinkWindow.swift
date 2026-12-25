@@ -159,10 +159,14 @@ extension ExactMacAppDelegate {
         }
       }
       click("guide")
+      // A background run draws a dialog inside the page. Use a real sheet.
+      let dialogs = MacDialogHost(background: false)
+      dialogs.host = host
+      host.dialogHostStorage = dialogs
       precondition(host.performAccessiblePress(id("about")!))
       until("sheet") {
         guard let link = id("website"), let input = host.views[link]?.window else { return false }
-        return input !== window && host.activePointerRoot(in: input) != nil
+        return input.sheetParent === window && host.activePointerRoot(in: input) != nil
       }
       click("website")
       precondition(host.performAccessiblePress(id("close")!))
