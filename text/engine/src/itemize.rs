@@ -567,11 +567,11 @@ async fn fallback_runs(
                 "invalid fallback range"
             );
             consumed = range.end;
-            // A host can give a mark another face than its base. The face of the
-            // grapheme's first scalar takes the whole grapheme.
+            // A mark takes its base's face only as far as the next style or
+            // bidi split, which can fall inside the paragraph's grapheme.
             let end = match &bounds {
                 _ if at + range.end == target_end => next,
-                Some((bounds, origin)) => bounds.ceil(origin + at + range.end) - origin,
+                Some((bounds, origin)) => (bounds.ceil(origin + at + range.end) - origin).min(next),
                 None => at + range.end,
             };
             if end <= start {

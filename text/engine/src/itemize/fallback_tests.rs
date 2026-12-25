@@ -414,7 +414,7 @@ fn contextual_fallback_edits_match_fresh_layout() {
 }
 
 /// Each scalar takes the first face that has a glyph for it. Face 1 has the Latin
-/// letters, face 2 the Hebrew point and face 3 the virama and the grave accent.
+/// letters, face 2 the Hebrew point and face 3 the virama and the accents.
 struct ScalarFaces;
 
 impl Shaper for ScalarFaces {
@@ -424,7 +424,7 @@ impl Shaper for ScalarFaces {
         let mut run = DeterministicShaper::default().shape(req);
         for glyph in &mut run.glyphs {
             glyph.advance = match char::from_u32(glyph.id) {
-                Some('\u{94d}' | '\u{5b8}' | '\u{300}') => 0.,
+                Some('\u{94d}' | '\u{5b8}' | '\u{300}' | '\u{301}') => 0.,
                 _ => 56.,
             };
         }
@@ -440,7 +440,7 @@ impl Shaper for ScalarFaces {
             .map(|(at, ch)| {
                 let face = match ch {
                     '\u{5b8}' => 2,
-                    '\u{94d}' | '\u{300}' => 3,
+                    '\u{94d}' | '\u{300}' | '\u{301}' => 3,
                     _ => 1,
                 };
                 (at..at + ch.len_utf8(), FontId(face))
@@ -463,11 +463,35 @@ fn a_grapheme_takes_the_face_of_its_base_when_its_marks_have_others() {
         items::Items,
         lines::{Prepared, Settings},
     };
-    for (text, width) in [
-        ("a\u{94d}b", 112),
-        ("a\u{5b8}\u{300}b", 112),
-        ("ab\u{300}\u{5b8}", 112),
-        ("\u{5b8}\u{300}b", 56),
+    use Script::{Devanagari, Hebrew, Latin};
+    let grave = script_extensions('\u{300}')[0];
+    for (text, width, expected) in [
+        (
+            "a\u{94d}b",
+            112,
+            &[(0..1, Latin, 1), (1..4, Devanagari, 1), (4..5, Latin, 1)][..],
+        ),
+        (
+            "a\u{5b8}\u{300}",
+            56,
+            &[(0..1, Latin, 1), (1..3, Hebrew, 1), (3..5, grave, 1)],
+        ),
+        (
+            "a\u{5b8}\u{300}b",
+            112,
+            &[(0..1, Latin, 1), (1..3, Hebrew, 1), (3..6, Latin, 1)],
+        ),
+        (
+            "ab\u{300}\u{5b8}",
+            112,
+            &[(0..4, Latin, 1), (4..6, Hebrew, 1)],
+        ),
+        (
+            "\u{5b8}\u{300}b",
+            56,
+            &[(0..2, Hebrew, 2), (2..4, Latin, 2), (4..5, Latin, 1)],
+        ),
+        ("a\u{300}b", 112, &[(0..4, Latin, 1)]),
     ] {
         for direction in [Direction::Ltr, Direction::Rtl] {
             let settings = Settings {
@@ -487,18 +511,36 @@ fn a_grapheme_takes_the_face_of_its_base_when_its_marks_have_others() {
                 "{text:?} {direction:?}"
             );
             let runs = &p.itemization.runs;
-            assert!(runs.windows(2).all(|r| r[0].bytes.end == r[1].bytes.start));
-            let base = if text.starts_with('\u{5b8}') { 2 } else { 1 };
-            assert_eq!(runs[0].font, FontId(base), "{text:?} {direction:?}");
+            assert_eq!(runs.len(), expected.len(), "{text:?} {direction:?}");
+            for (run, (bytes, script, face)) in runs.iter().zip(expected) {
+                assert_eq!(
+                    (&run.bytes, run.script, run.font),
+                    (bytes, *script, FontId(*face)),
+                    "{text:?} {direction:?}"
+                );
+            }
         }
     }
-    // Two graphemes of one face and script stay one shaping run.
-    let p = Prepared::new(
-        &Items::plain("a\u{300}b"),
-        &[TextStyle::default()],
-        Settings::default(),
-        &mut ScalarFaces,
-    )
-    .unwrap();
-    assert_eq!(p.itemization.runs.len(), 1);
+}
+
+#[test]
+fn fallback_stops_at_a_style_change_inside_a_grapheme() {
+    let mut items = crate::items::Items::plain("a\u{300}");
+    items.push_text("\u{301}", 3, 1);
+    let mut styles = [TextStyle::default(), TextStyle::default()];
+    styles[1].font.weight = 700;
+    let flow = crate::whitespace::phase_one(&items, &styles);
+    let levels = crate::bidi::resolve(&flow.text, None);
+    let runs = itemize(&flow, &styles, &levels, &mut ScalarFaces)
+        .unwrap()
+        .runs;
+    assert_eq!(runs.len(), 2);
+    assert_eq!(
+        (&runs[0].bytes, runs[0].style, runs[0].font),
+        (&(0..3), 0, FontId(1))
+    );
+    assert_eq!(
+        (&runs[1].bytes, runs[1].style, runs[1].font),
+        (&(3..5), 1, FontId(3))
+    );
 }
