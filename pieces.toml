@@ -608,7 +608,7 @@ grow = [
   [5, "Give the build command when the server has no record of the site"],
   [26, "Bring routed web pages back under their byte limits. Back and Forward put focus on the element that had it, or else on the first heading of the page on top."],
   [6, "On the web, a hold on a button, or on an element inside one, runs the long press and not the button's press as well."],
-  [1, "An app can let a single line of text shrink to fit its box down to a limit it names, and a native build that cannot do this tells the author which styles shorten the line instead."],
+  [7, "A live resource that waits after failures asks at once when its server answers another request."],
 ]
 
 [[piece]]
@@ -812,7 +812,6 @@ grow = [
   [14, "Hostless tests read the app’s window, locale and component state, deliver clipboard events in order and locate errors in the test file."],
   [77, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
   [5, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
-  [1, "An app can let a single line of text shrink to fit its box down to a limit it names, and a native build that cannot do this tells the author which styles shorten the line instead."],
 ]
 
 [[piece]]
@@ -967,6 +966,7 @@ grow = [
   [12, "A shared iOS host names the way to move a video with fastSeek instead of accepting an app whose command does nothing."],
   [13, "The stamp records which apps bind atom faces, so that others keep their product."],
   [7, "The iOS share extension posts a share with a kept secret and shows the answer of the server."],
+  [8, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
 ]
 
 [[piece]]
@@ -1957,6 +1957,8 @@ grow = [
   [9, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
   [80, "UIKit icons and text over artwork cast shadows that follow their painted content, appearance and motion while retaining their tap targets."],
   [51, "iOS writes dates, times and numbers in the app's language and reads the hours a person chose, and only an app that writes times links that reader."],
+  [2, "An iOS app with a live resource tells the engine when it returns to the front."],
+  [251, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
 ]
 
 [[piece]]
@@ -2051,6 +2053,7 @@ grow = [
   [1, "The command keeps hard-linked sources whole, names an unreadable file or unset toolchain origin as the caller's to repair, closes one device of a session, and republishes an Apple catalogue that has a wrong stamp."],
   [17, "A hostless test fails when a TypeScript function recovers from one failed request and then throws for another reason, and a missing request is explained only by an app call that still stands failed."],
   [140, "Hostless tests read the app’s window, locale and component state, deliver clipboard events in order and locate errors in the test file."],
+  [182, "A hostless test can hold back the reply to an HTTP request and deliver it after a newer one, to show that a late read does not overwrite a save."],
 ]
 
 [[piece]]
@@ -3007,6 +3010,11 @@ grow = [
   [252, "UIKit icons and text over artwork cast shadows that follow their painted content, appearance and motion while retaining their tap targets."],
   [37, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
   [35, "iOS writes dates, times and numbers in the app's language and reads the hours a person chose, and only an app that writes times links that reader."],
+  [18, "A live resource that waits after failures asks at once when its server answers another request or the app or its focus returns."],
+  [26, "Leave list selection out of the shared mobile engines. An iOS app whose list binds a selection builds an engine of its own, and Android has no such list."],
+  [5, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
+  [130, "Let an app use an Android iframe as a browser tab: navigate, traverse history and stop loading by command, and receive the page's address, title, history state, pressed links and load errors."],
+  [33, "A Mac app can change the cursor of a box with its state."],
 ]
 
 [[piece]]
@@ -4421,6 +4429,7 @@ grow = [
   [1, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
   [5, "Give a part of three Android files near the line limit a file of its own; the next changes to them would not fit"],
   [62, "A switch and a checkbox show their state on Android, turn on a tap on them, beside them or on their label, and say the state to a screen reader."],
+  [20, "Let an app use an Android iframe as a browser tab: navigate, traverse history and stop loading by command, and receive the page's address, title, history state, pressed links and load errors."],
 ]
 
 [[piece]]
@@ -5884,6 +5893,8 @@ grow = [
   [40, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
   [71, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
   [8, "A Mac dialog with a width in percent follows the window while it is open, so it no longer sticks out of a window made narrower."],
+  [20, "A box in a Mac scroll view slides to its new place only when a part of its way is visible, also when it passes through or is interrupted."],
+  [172, "Lets a tool record each update of the window of a Mac app in development while it is hidden, to find late, repeated and blank frames."],
 ]
 
 [[piece]]

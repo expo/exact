@@ -447,6 +447,7 @@ pub(super) fn parse(
         F::GlassTint => PaintOp::glass_tint(literal_pair(patch.rare.glass_tint.fallback())?),
         F::ScrollEdgeEffect => PaintOp::scroll_edge_effect(patch.scroll_edge_effect.into()),
         F::ScrollEdgeHidden => PaintOp::scroll_edge_hidden(patch.scroll_edge_effect_hidden.into()),
+        F::Cursor => PaintOp::cursor(patch.cursor as u32),
         F::Translate => PaintOp::translate(point(patch.translate.x, patch.translate.y)),
         F::TranslatePercent => {
             let t = patch.translate_percent;

@@ -41,6 +41,7 @@
     let generation: UInt32
     let row: ExactSceneTransform
     let opacity: CGFloat
+    let shown: CGRect
     let size: CGSize
     let position: CGPoint
     let parent: NSView?
@@ -110,9 +111,13 @@
         correction = CGPoint(x: half.x * delta, y: half.y * delta)
       }
     }
+    // A box that is still on its way starts from where its layer shows it.
+    let moving = view.layer?.animationKeys()?.contains(where: Self.layoutKeys.contains) == true
+    let live = moving ? view.layer?.presentation()?.frame : nil
     prior[id] = Before(
       view: view, generation: node.generation, row: row, opacity: view.alphaValue,
-      size: view.bounds.size, position: view.layer?.position ?? .zero,
+      shown: live ?? Self.box(view), size: view.bounds.size,
+      position: view.layer?.position ?? .zero,
       parent: view.superview, correction: correction, keyframe: MacScaleSample(value: sample))
   }
 
@@ -145,6 +150,21 @@
         : layer.animation(forKey: "exact.transform.scale.x") != nil
     else { return }
     for key in scaleKeys { layer.removeAnimation(forKey: key) }
+  }
+
+  /// The area that a scaled or turned view covers in its parent.
+  private static func box(_ view: NSView) -> CGRect {
+    view.convert(view.bounds, to: view.superview)
+  }
+
+  /// Whether a scroll view shows any part of the way from `start` to the box's new place.
+  private static func showsPlacement(_ view: NSView, from start: CGRect) -> Bool {
+    guard let parent = view.superview, let clip = view.enclosingScrollView?.contentView,
+      parent.isDescendant(of: clip)
+    else { return true }
+    // The clip's visible part also accounts for any outer scroller.
+    let visible = clip.convert(clip.visibleRect, to: parent)
+    return visible.intersects(start.union(box(view)))
   }
 
   static func clearLayout(_ layer: CALayer?) {
@@ -221,7 +241,7 @@
       let timing = row.layout_timing
       let movingBox =
         layout && !viewportChanged && view.superview === old.parent
-        && timing.duration + timing.delay > 0
+        && timing.duration + timing.delay > 0 && Self.showsPlacement(view, from: old.shown)
       if layout {
         if !movingBox {
           Self.clearLayout(layer)
