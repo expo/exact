@@ -604,9 +604,9 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
         await frame();
         return copies;
       `);
-      // Include the wrapped line, a blank line and the zero-width marker.
-      const throughLine = 9 * row.length + 2;
-      expect(measured).toEqual([throughLine, throughLine, text.length + 1]);
+      // Each copy ends with a line break and the zero-width marker.
+      const throughLine = 9 * row.length + 1;
+      expect(measured).toEqual([throughLine, throughLine, text.length + 2]);
     });
     test(`${mode} a zoomed textarea keeps a visible caret deep in the draft`, async () => {
       const lines = 2048;
@@ -629,7 +629,7 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
     });
     // Each caret line starts at the bottom of the field. Narrowing it moves the line down.
     const places = {
-      word: ['aaaaaaaaaaaa bbbbbbbb\n' + row.repeat(9), 15],
+      word: ['aaaaaaaaaa bbbbbbbb\n' + row.repeat(9), 13],
       rtl: ['שלום עולם שלום עולם שלום עולם שלום עולם\n' + row.repeat(9), 27],
       end: ['end', 3],
       empty: ['', 0],
@@ -653,9 +653,11 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
       const kept = {};
       for (const [name, [tail, offset]] of Object.entries(${JSON.stringify(places)})) {
         const before = ${JSON.stringify(row)}.repeat(10), at = before.length + offset;
-        entry.style.cssText = 'width:32ch;height:100px;font:16px/20px monospace;padding:0;border:0;overflow-wrap:anywhere;direction:' + (name === 'rtl' ? 'rtl' : 'ltr');
         entry.value = before + tail;
         entry.dispatchEvent(new Event('input', {bubbles:true}));
+        // Development writes the style again with the text.
+        await frame();
+        entry.style.cssText = 'width:32ch;height:100px;font:16px/20px monospace;padding:0;border:0;overflow-wrap:anywhere;direction:' + (name === 'rtl' ? 'rtl' : 'ltr');
         entry.focus();
         entry.setSelectionRange(at, at);
         entry.scrollTop = top(at) - 80;
@@ -673,7 +675,7 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
       expect(await keepsPlaces()).toEqual({word:true, rtl:true, end:true, empty:true});
     });
     test(`${mode} seed: a caret line measured without the rest of its paragraph`, async () => {
-      expect(await keepsPlaces(patch("value.slice(at,lf)+'\\n\\n'", "'\\n\\n'"))).toMatchObject({word:false, end:true, empty:true});
+      expect(await keepsPlaces(patch("n.value.slice(at).split('\\n',1)[0]", "''"))).toMatchObject({word:false, end:true, empty:true});
     });
     for (const [name, anchor, change, lost] of [
       ['without the watcher', "if(n.localName==='textarea')watchCaret(n);", '',

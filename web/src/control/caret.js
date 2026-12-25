@@ -20,11 +20,9 @@ function caretView(n){
 }
 function caretLine(n,{mirror}){
   const at=n.selectionDirection==='backward'?n.selectionStart:n.selectionEnd,rest=document.createElement('span');
-  // Text after the next hard break cannot move this line. The rest of its own paragraph can: a word wraps as a whole.
-  const value=n.value,lf=mirror.style.whiteSpace==='pre-wrap'?value.indexOf('\n',at):-1;
-  // A blank line before the marker keeps WebKit's first rect on the same line.
-  rest.textContent=(lf<0?value.slice(at):value.slice(at,lf)+'\n\n')+'\u200b';
-  mirror.replaceChildren(value.slice(0,at),rest);
+  // Later paragraphs cannot move the caret line. The rest of its own can: a word wraps as a whole.
+  rest.append(n.value.slice(at).split('\n',1)[0]+'\n\u200b');
+  mirror.replaceChildren(n.value.slice(0,at),rest);
   r.append(mirror);
   const line=rest.getClientRects()[0],box=mirror.getBoundingClientRect(),scale=box.height/mirror.offsetHeight;
   mirror.remove();
@@ -35,8 +33,7 @@ function keepCaret(n){
   if(!n.clientHeight)return;
   const seen=n._caret,view=caretView(n);
   if(seen&&!n.readOnly&&(seen.mirror.style.cssText!==view.mirror.style.cssText||seen.height!==view.height)&&n.scrollHeight>view.height){
-    const old=caretLine(n,seen),middle=old&&old[0]+old[1]/2-seen.top;
-    const line=middle>=0&&middle<seen.height&&caretLine(n,view);
+    const old=caretLine(n,seen),middle=old&&old[0]+old[1]/2-seen.top,line=middle>=0&&middle<seen.height&&caretLine(n,view);
     if(line)n.scrollTo({top:Math.min(line[0],Math.max(n.scrollTop,line[0]+line[1]-view.height)),behavior:'instant'});
   }
   view.top=n.scrollTop;
