@@ -965,7 +965,7 @@ fn check_report(
             let sites = r.sites().collect();
             refuse(r.message, r.key, r.guidance, sites);
         }
-        if let Some(Err(why)) = (map.admitted_manifest()).map(|(m, _)| m.check_icons(app_dir, host))
+        if let Some(Err(why)) = (map.admitted_manifest()).map(|(m, _)| m.check_files(app_dir, host))
         {
             findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
         }

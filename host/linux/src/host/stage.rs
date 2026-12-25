@@ -316,8 +316,13 @@ impl<
             ("postMessage", Some(text)) => {
                 if let [_, id, _] = arguments {
                     let id = id.as_str().unwrap_or_default();
-                    self.posts.push((id.into(), text.into()));
+                    self.asks.push((id.into(), pages::Ask::Post(text.into())));
                 }
+            }
+            #[cfg(feature = "pages")]
+            ("reload", Some(id)) => {
+                let whole = arguments.get(1) == Some(&Value::Bool(true));
+                self.asks.push((id.into(), pages::Ask::Reload { whole }));
             }
             ("blur", _) => {
                 self.blur = self.editor.as_ref().map(|e| e.field);
@@ -569,6 +574,9 @@ impl<
     pub(super) fn painted_focus(&self) -> (Option<u32>, Option<u32>) {
         let field = self.focus.filter(|&focus| self.editable(focus));
         let ring = self.focus.filter(|_| self.ring).or(field);
+        // The document in an `iframe` shows where the keyboard is.
+        #[cfg(feature = "pages")]
+        let ring = ring.filter(|&node| self.kind(node) != Some(Kind::WebView));
         (ring, field.filter(|_| self.keys == Keys::Keyboard))
     }
 

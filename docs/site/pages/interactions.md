@@ -617,6 +617,7 @@ component App:
 
 To keep a title and a source line above the card, put a column of text
 labels in the section header. Each label can have its own font and colour.
+For a picture beside a label, put one `text` and its images in a `row`.
 
 ```contract
 section:
