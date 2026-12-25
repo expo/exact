@@ -110,9 +110,11 @@ import AVKit
         window.startPictureInPicture()
       }
     }
+    // The system can also drop a request without a word, as while another app's window closes.
     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self, weak window] in
-      guard let self, let window, self.window === window, self.possible != nil else { return }
+      guard let self, let window, self.window === window, !self.isOpen else { return }
       self.release()
+      self.closing = false
       self.report(.pictureerror, "NotAllowedError")
     }
   }
