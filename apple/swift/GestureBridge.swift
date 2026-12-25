@@ -112,8 +112,10 @@ final class GestureSessionHost {
     return held
   }
 
+  /// Cancel the button under each contact that `bridge` measures or presses.
   fileprivate func cancelPresses(_ bridge: ExactGestureBridge) {
-    for held in touches.values where held.owner == ObjectIdentifier(bridge) {
+    for held in touches.values
+    where held.owner == ObjectIdentifier(bridge) || held.target === bridge {
       if let origin = held.origin { bridge.cancelPress(from: origin) }
     }
   }
@@ -172,7 +174,9 @@ final class GestureSessionHost {
         event == .longpress || event == .swipeleft || event == .swiperight,
         let target = bridges[node]
       {
-        target.cancelPress(from: touches.values.first(where: { $0.target === target })?.origin)
+        cancelPresses(target)
+        // A swipe commits after its contact is gone.
+        target.cancelPress()
       }
       onCommit(node, wire, payload)
     }
@@ -492,16 +496,20 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       ? (right, left) : (left, right)
   }
 
-  // The photo measures both contacts, even when UIKit delivers them to different buttons first.
+  /// The bridge whose press `touch` delivers when this one measures it. The photo measures both
+  /// contacts. UIKit asks the views of a touch in no fixed order.
   fileprivate func target(for touch: UITouch) -> ExactGestureBridge? {
-    guard registration.photo || registration.pressOnly, let origin = touch.view else { return self }
+    guard let origin = touch.view else { return self }
+    let drags = !registration.photo && !registration.pressOnly
     var inner: ExactGestureBridge?
     for v in sequence(first: origin, next: \.superview) {
       for case let bridge as ExactGestureBridge in v.gestureRecognizers ?? [] where bridge.isEnabled
       {
-        guard bridge.hostSession === hostSession else { return inner === self ? self : nil }
-        if bridge.registration.photo { return bridge === self ? inner ?? self : nil }
-        guard bridge.registration.pressOnly else { return inner === self ? self : nil }
+        let mine = bridge.hostSession === hostSession
+        if mine && bridge.registration.photo { return bridge === self ? inner ?? self : nil }
+        guard mine && bridge.registration.pressOnly else {
+          return drags || inner === self ? self : nil
+        }
         if inner == nil { inner = bridge }
       }
     }
@@ -578,6 +586,12 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
         if registration.photo { hostSession.cancelPresses(self) } else { cancelPress() }
       }
       if phase >= 2 { hostSession.releaseTouch(touch) }
+      // A scroll view waits for the press that this photo delivers.
+      if let target = held.target, target !== self, target.state == .possible,
+        exact_gesture_node_failed(raw, target.nodeId)
+      {
+        target.state = .failed
+      }
       applyState(nextState & 7, phase: phase)
     }
     guard let latestTime else { return }
@@ -638,9 +652,16 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   }
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
     feed(touches, phase: 2)
+    failUndecided(event)
   }
   override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
     feed(touches, phase: 3)
+    failUndecided(event)
+  }
+  /// UIKit can withhold the end of a press from its button while an outer recognizer is undecided.
+  private func failUndecided(_ event: UIEvent) {
+    let over = event.touches(for: self)?.allSatisfy { $0.phase == .ended || $0.phase == .cancelled }
+    if over ?? true, state == .possible { state = .failed }
   }
   override func reset() {
     clearFoldGestureDrag(hostSession, self)

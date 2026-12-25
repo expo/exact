@@ -98,14 +98,13 @@ final class Observe: XCTestCase {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()
     defer { app.terminate() }
-    let left = app.buttons["Left"]
-    let right = app.buttons["Right"]
+    var left = app.buttons["Left"]
+    var right = app.buttons["Right"]
     XCTAssertTrue(left.waitForExistence(timeout: 10))
     let totals = app.staticTexts["totals"]
-    let original = left.frame
-    let seam = original.maxX
-    let y = original.midY
+    var original = left.frame
     func pinch(_ from: CGFloat, _ to: CGFloat) throws {
+      let (seam, y) = (original.maxX, original.midY)
       try touches(
         [-1.0, 1.0].map { sign in
           let end = CGPoint(x: seam + sign * to, y: y)
@@ -128,6 +127,27 @@ final class Observe: XCTestCase {
     right.press(forDuration: 0.6)
     left.tap()
     check([2, 0.5, 1, 1])
+    // A sheet around the photo leaves its touches alone.
+    (left, right) = (app.buttons["Sheet left"], app.buttons["Sheet right"])
+    original = left.frame
+    left.tap()
+    right.press(forDuration: 0.6)
+    check([2, 0.5, 2, 2])
+    try pinch(40, 80)
+    check([3, 2, 2, 2])
+    // A pager around it turns under a press that the photo delivers.
+    left = app.buttons["First page"]
+    original = left.frame
+    let (from, to) = (CGPoint(x: original.midX + 100, y: original.midY), original.midX - 100)
+    try touches([
+      (0...8).map {
+        (CGPoint(x: from.x + (to - from.x) * CGFloat($0) / 8, y: from.y), Double($0) / 32)
+      }
+    ])
+    let turned = NSPredicate { _, _ in left.frame.minX < original.minX - 300 }
+    let arrival = XCTNSPredicateExpectation(predicate: turned, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [arrival], timeout: 4), .completed, "\(left.frame)")
+    check([3, 2, 2, 2])
   }
 
   func testDragTakesThePress() throws {

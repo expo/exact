@@ -625,3 +625,42 @@ fn the_bridge_reports_that_a_drag_takes_the_press() {
     step(0, 100., 5.);
     assert_eq!(step(1, 106., 6.) & BRIDGE_TAKES_PRESS, 0);
 }
+
+#[test]
+fn a_scroll_view_stops_waiting_when_the_press_in_a_photo_fails() {
+    let mut session = AppleGestureSession::new();
+    let photo = "photo-transform(min-scale=0.5, max-scale=3, scroll=yield)";
+    session.register_dsl(1, photo).unwrap();
+    session
+        .register_dsl(2, "long-press(duration=0.4); tap()")
+        .unwrap();
+    let raw = std::ptr::from_mut(&mut session).cast();
+    let failed = |node| unsafe { exact_gesture_node_failed(raw, node) };
+    let step = |id, phase, x, at| unsafe {
+        let hit = if phase == 0 { &[2, 1][..] } else { &[] };
+        let edge = f64::INFINITY;
+        exact_gesture_step_pointer(
+            raw,
+            id,
+            phase,
+            x,
+            0.0,
+            at,
+            edge,
+            edge,
+            hit.as_ptr(),
+            hit.len(),
+        );
+    };
+    step(1, 0, 0.0, 0.0);
+    step(1, 1, 2.0, 0.1);
+    assert!(!failed(2), "the press can still begin");
+    step(1, 1, 40.0, 0.2);
+    assert!(failed(2) && !failed(1));
+    step(1, 2, 40.0, 0.3);
+    // A hold that has begun keeps the scroll view still.
+    step(2, 0, 0.0, 1.0);
+    unsafe { exact_gesture_advance(raw, 1.5) };
+    step(2, 1, 40.0, 1.6);
+    assert!(!failed(2));
+}

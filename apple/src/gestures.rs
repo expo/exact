@@ -336,6 +336,16 @@ pub unsafe extern "C" fn exact_gesture_scroll_arbitration(
     session.scroll_arbitration(GestureId(gesture_id), axes)
 }
 
+/// Whether every press on `node` has failed, so that a scroll view need not wait for it.
+///
+/// # Safety
+/// `raw` must be a live handle.
+#[no_mangle]
+pub unsafe extern "C" fn exact_gesture_node_failed(raw: *mut c_void, node: u64) -> bool {
+    let session = gesture_session!(raw);
+    session.runtime.arena().node_failed(node)
+}
+
 // UIKit may pass null for an empty hit chain or DSL. A non-null pointer
 // must be readable for len elements for the duration of the call.
 unsafe fn borrowed_slice<'a, T>(ptr: *const T, len: usize) -> Option<&'a [T]> {
