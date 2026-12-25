@@ -52,10 +52,10 @@ mod desktop {
         pub fn accepts(&self, text: &str) -> bool {
             use crate::input::controls::{accepts_time, time_units};
             accepts_time(self.kind, text, |id| {
-                let limit = if id == PropId::Min {
-                    &self.min
-                } else {
-                    &self.max
+                let limit = match id {
+                    PropId::Min => &self.min,
+                    PropId::Max => &self.max,
+                    _ => return None,
                 };
                 time_units(self.kind, limit.as_deref()?)
             })
@@ -370,7 +370,7 @@ impl FormState {
 
                 Some(Self::Toggle { checked, mixed })
             }
-            exact_scene::Kind::Range => {
+            exact_scene::Kind::Range | exact_scene::Kind::Stepper => {
                 let (min, max, step) = crate::carried::range_bounds_from_props(properties);
                 let text = properties.owned(StringProperty::Value).ok().flatten();
                 let shown = crate::carried::shown_range_value(

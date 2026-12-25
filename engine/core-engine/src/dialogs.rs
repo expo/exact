@@ -65,7 +65,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.select_declared_back_guards();
         }
         if let Some(session) = self.session.as_mut().filter(|_| required) {
-            session.select_dialog_commands(&self.links);
+            session.select_dialog_commands(self.admitted.links());
         }
         Ok(required)
     }
@@ -78,7 +78,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub(super) fn sync_dialog_open(&mut self) {
         self.view.dialogs.clear_open();
         if let Some(session) = self.session.as_mut().filter(|_| self.view.dialogs.selected) {
-            session.select_dialog_commands(&self.links);
+            session.select_dialog_commands(self.admitted.links());
         }
     }
 
