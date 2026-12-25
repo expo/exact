@@ -1129,6 +1129,8 @@ pub(crate) fn prepare_with_expanded_tier(
     }
     if allow_frames {
         let before = census.is_some().then(|| keep.clone());
+        // A child copied into a shared wrapper also loses the caller's ancestors.
+        copied.retain(|name| !placed_vars.contains(name));
         crate::components_frames::prune_nested_dag(file, &mut keep, &copied);
         if let Some(before) = before {
             crate::components_census::record_pruned(

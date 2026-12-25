@@ -77,7 +77,9 @@ impl Reads {
 fn result_operand(parent: &Expr, index: usize) -> bool {
     match parent {
         Expr::Typed(..) | Expr::Template(..) | Expr::Binary(BinOp::Add, ..) => true,
-        Expr::Ternary(..) | Expr::Match { .. } | Expr::Let { .. } => index > 0,
+        Expr::Ternary(..) | Expr::Match { .. } | Expr::EnumMatch { .. } | Expr::Let { .. } => {
+            index > 0
+        }
         _ => false,
     }
 }
@@ -354,6 +356,33 @@ fn specialize_view(nodes: &mut [Node], id: usize, bound: &mut Vec<String>, chang
             bound.truncate(depth);
         }
     }
+}
+
+pub(super) fn check_scoped_inputs(file: &mut File, tokens: &Tokens, out: &mut Rewritten) {
+    if tokens.properties.is_empty() {
+        return;
+    }
+    let mut check = |e: &Expr| {
+        super::scoped::references(e, |name| {
+            if tokens.properties.contains_key(&name) {
+                out.refused.push(crate::LowerError {
+                    id: "lower-attr-value",
+                    message: format!("An element declares `--{name}`. Write `var(--{name})` directly in the style row."),
+                    span: e.span(),
+                });
+            }
+        });
+    };
+    if let Some(v) = file.vnext() {
+        for e in v.prop_defaults.values() {
+            check(e);
+        }
+    }
+    bindings(file, |_, key, e| {
+        if key.is_some() {
+            check(e);
+        }
+    });
 }
 
 pub(super) fn rewrite(file: &mut File, tokens: &Tokens, out: &mut Rewritten) {

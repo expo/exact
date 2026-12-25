@@ -368,11 +368,12 @@ impl Loader<'_, '_> {
         match self.scope() {
             Ok((mut file, mut scopes)) => {
                 if let Some(tokens) = &self.vars {
-                    self.sources
-                        .var_fallbacks
-                        .extend(contract_lower::var_tokens::rewrite_inputs(
-                            &mut file, tokens,
-                        ));
+                    let inputs = contract_lower::var_tokens::rewrite_inputs(&mut file, tokens);
+                    if !inputs.refused.is_empty() {
+                        let errors = inputs.refused.into_iter().map(CompileError::from).collect();
+                        return Err(resolve(&self.sources, errors));
+                    }
+                    self.sources.var_fallbacks.extend(inputs.fallbacks);
                 }
                 contract_syntax::normalize_merged(&mut file)
                     .map_err(|e| resolve(&self.sources, vec![e.into()]))?;

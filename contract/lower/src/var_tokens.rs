@@ -150,7 +150,9 @@ pub fn rewrite(file: &mut File, tokens: &Tokens) -> Rewritten {
     all.declare_elements(file);
     let tokens = &all;
     let mut out = rewrite_rows(file, tokens);
-    out.fallbacks.extend(rewrite_inputs(file, tokens));
+    let inputs = rewrite_inputs(file, tokens);
+    out.refused.extend(inputs.refused);
+    out.fallbacks.extend(inputs.fallbacks);
     out
 }
 
@@ -181,9 +183,10 @@ pub fn rewrite_rows(file: &mut File, tokens: &Tokens) -> Rewritten {
 
 /// Resolve whole token references after imports have their program names.
 /// A value forwarded to a custom property must reach the browser as CSS.
-pub fn rewrite_inputs(file: &mut File, tokens: &Tokens) -> Vec<(Span, String)> {
+pub fn rewrite_inputs(file: &mut File, tokens: &Tokens) -> Rewritten {
     let published = bindings::published_inputs(file);
     let mut out = Rewritten::default();
+    bindings::check_scoped_inputs(file, tokens, &mut out);
     let mut rewrite = |e: &mut Expr| {
         if !published.contains(&e.span()) {
             value(e, tokens, Mode::Whole, &mut out, &mut None);
@@ -198,7 +201,7 @@ pub fn rewrite_inputs(file: &mut File, tokens: &Tokens) -> Vec<(Span, String)> {
         }
         arguments(&mut c.view, &mut rewrite);
     }
-    out.fallbacks
+    out
 }
 
 /// An app's design as [`Tokens::of`] reads it: `app.forma`'s text, its
@@ -312,6 +315,7 @@ fn mentions(e: &Expr, at: &impl Fn(Span) -> bool) -> bool {
             value: l, body: r, ..
         } => mentions(l, at) || mentions(r, at),
         Expr::Binary(contract_syntax::BinOp::Add, l, r, _) => mentions(l, at) || mentions(r, at),
+        Expr::EnumMatch { arms, .. } => arms.iter().any(|arm| mentions(&arm.body, at)),
         Expr::Typed(inner, ..) => mentions(inner, at),
         _ => false,
     }
@@ -579,6 +583,11 @@ fn value(e: &mut Expr, tokens: &Tokens, mode: Mode, out: &mut Rewritten, refused
             value(yes, tokens, mode, out, refused);
             value(no, tokens, mode, out, refused);
         }
+        Expr::EnumMatch { arms, .. } => {
+            for arm in arms {
+                value(&mut arm.body, tokens, mode, out, refused);
+            }
+        }
         Expr::Match { some, none, .. } => {
             value(some, tokens, mode, out, refused);
             value(none, tokens, mode, out, refused);
@@ -710,16 +719,23 @@ fn text(
                 name,
                 fallback,
             } => {
-                if host_property(&name) || tokens.properties.contains_key(&name) {
+                if host_property(&name) {
                     continue;
                 }
+                let scoped = tokens.properties.contains_key(&name);
                 if !tokens.declares(&name) {
+                    if scoped {
+                        continue;
+                    }
                     return Err(Why::Unknown(name, fallback.is_some()));
                 }
                 // A design that does not parse names no token: its refusal
                 // fails the build, and no fallback is said to be unused.
                 if fallback.is_some() && tokens.parsed {
                     fallbacks.push(text[range.clone()].to_string());
+                }
+                if scoped {
+                    continue;
                 }
                 // A CSS substitution cannot join two tokens into a new design name.
                 out.push_str(&text[at..range.start]);

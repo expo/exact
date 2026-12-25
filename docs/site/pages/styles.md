@@ -109,7 +109,9 @@ If a component writes `box --badge=tint`, passing `tint="var(--ink)"` leaves `va
 
 To draw the fill on every host, give the inner box `width="var(--slider-progress, 0%)"`. The same declaration on the outer box supplies the percentage. You can omit the stylesheet and its link.
 
-A style row reads the nearest declaration on its element or an ancestor, through components and slots. A property that names another property reads it where the first is declared. Exact refuses cycles. When a value is `none`, Exact tries the next declaration outward, then a [design token](forma.md) of that name, then the fallback. If none supplies a value, the row clears. If the property is declared only in another branch, provide a fallback or a token. A name the app never declares is an error even with a fallback.
+A style row reads the nearest declaration on its element or an ancestor, through components and slots. Write the read directly in the row. A `derive`, state, function or prop default has no element to read from. To refer to another property in a declaration, use the reference as the whole value, as in `--fill="var(--slider-progress)"`. The reference reads the value where `--fill` is declared. Exact refuses cycles.
+
+When a value is `none` or `""`, Exact tries the next declaration outward, then a [design token](forma.md) of that name, then the fallback. If none supplies a value, the row clears. If the property is declared only in another branch, provide a fallback or a token. A name the app never declares is an error even with a fallback.
 
 `contract migrate` preserves declarations in current-format Slate files. It inlines local literals and leaves computed reads for the compiler. It removes the declarations only when converting older syntax to Slate.
 

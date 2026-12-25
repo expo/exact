@@ -26,7 +26,7 @@ impl Tokens {
     }
 }
 
-fn references(e: &Expr, mut visit: impl FnMut(String)) {
+pub(super) fn references(e: &Expr, mut visit: impl FnMut(String)) {
     let mut scan = |s: &str| {
         let mut pending = calls(s, false, &mut None);
         while let Some(call) = pending.pop() {
@@ -59,7 +59,21 @@ pub(crate) struct Properties {
     pub(crate) references: BTreeSet<String>,
     pub(crate) design: BTreeSet<String>,
     used: BTreeSet<String>,
-    stack: Vec<BTreeMap<String, (Expr, Ty)>>,
+    stack: Vec<BTreeMap<String, Property>>,
+}
+
+enum Property {
+    Bound(Expr, Ty),
+    Pending(std::sync::Arc<Pending>),
+    Shared(u32, Ty, Span),
+}
+
+struct Pending {
+    value: Expr,
+    scope: Scope,
+    arm: Option<ArmsId>,
+    instance: u32,
+    locals: u16,
 }
 
 impl Properties {
@@ -129,6 +143,7 @@ pub(crate) fn placed(file: &File) -> BTreeSet<&str> {
         .iter()
         .any(|s| s.attrs.iter().any(|a| reads(&a.value)));
     for c in &file.components {
+        let slot = crate::components_frames::has_children_slot(c);
         for node in Node::walk(&c.view) {
             match node {
                 Node::Use { name, args, .. } if args.iter().any(|a| reads(&a.value)) => {
@@ -138,9 +153,10 @@ pub(crate) fn placed(file: &File) -> BTreeSet<&str> {
                     if attrs.iter().any(|a| {
                         reads(&a.value)
                             || classes && a.name == "class"
-                            || a.name
-                                .strip_prefix("--")
-                                .is_some_and(|n| p.used.contains(n))
+                            || slot
+                                && a.name
+                                    .strip_prefix("--")
+                                    .is_some_and(|n| p.used.contains(n))
                     }) =>
                 {
                     placed.insert(c.name.as_str());
@@ -161,47 +177,57 @@ impl Lowerer<'_> {
         arm: Option<ArmsId>,
         locals: u16,
     ) -> Result<Option<Box<Scope>>, LowerError> {
-        if self.sharing.properties.used.is_empty() {
+        let properties = &self.sharing.properties;
+        if properties.declarations.is_empty() {
             return Ok(None);
         }
         let mut frame = BTreeMap::new();
         let mut names = Vec::new();
         for a in attrs {
-            if !dataset::custom(tag, &a.name)
-                || !self.sharing.properties.used.contains(&a.name[2..])
-            {
+            if !dataset::custom(tag, &a.name) {
                 continue;
             }
             let name = &a.name[2..];
             let span = a.value.span();
-            let depth = self.sharing.properties.stack.len();
+            if !matches!(a.value, Expr::Str(..)) {
+                let mut reference = false;
+                references(&a.value, |n| reference |= !host_property(&n));
+                if reference {
+                    return err(
+                        "lower-attr-value",
+                        format!("For `--{name}`, write the `var()` reference as the whole value."),
+                        span,
+                    );
+                }
+            }
+            if !properties.used.contains(name) {
+                continue;
+            }
+            let depth = properties.stack.len();
             let key = format!("$css{depth}_{name}");
             let entry = match &a.value {
-                Expr::Str(..) | Expr::Number(..) | Expr::None(_) => (a.value.clone(), Ty::Unknown),
+                Expr::Str(..) | Expr::Number(..) | Expr::None(_) => {
+                    Property::Bound(a.value.clone(), Ty::Unknown)
+                }
                 _ => {
                     let direct = match &a.value {
                         Expr::Ident(n, _) => scope.lookup(n),
                         _ => None,
                     };
-                    let (binding, ty) = match direct {
-                        Some((r, t))
-                            if !matches!(r, Ref::Item(1..) | Ref::Index(1..) | Ref::Bound(1..)) =>
-                        {
-                            (r, t.clone())
-                        }
-                        _ => {
-                            let (code, ty) = self.typed_code(&a.value, scope, locals)?;
-                            let name = format!("$css{}_{name}", self.derives.len());
-                            let (index, _) = if arm.is_none() {
-                                self.push_view_derive(name, &ty, code, span)?
-                            } else {
-                                self.push_unsettled_derive(name, &ty, code, arm, span)?
-                            };
-                            (Ref::Derive(index), ty)
-                        }
-                    };
-                    names.push((key.clone(), binding, ty.clone()));
-                    (Expr::Ident(key, span), ty)
+                    if let Some((r, t)) = direct.filter(|(r, _)| {
+                        !matches!(r, Ref::Item(1..) | Ref::Index(1..) | Ref::Bound(1..))
+                    }) {
+                        names.push((key.clone(), r, t.clone()));
+                        Property::Bound(Expr::Ident(key, span), t.clone())
+                    } else {
+                        Property::Pending(std::sync::Arc::new(Pending {
+                            value: a.value.clone(),
+                            scope: scope.clone(),
+                            arm,
+                            locals,
+                            instance: self.sharing.instance,
+                        }))
+                    }
                 }
             };
             frame.insert(name.to_owned(), entry);
@@ -220,45 +246,96 @@ impl Lowerer<'_> {
     }
 
     pub(crate) fn resolve_properties(
-        &self,
+        &mut self,
         tag: &str,
         attrs: &mut std::borrow::Cow<'_, [Attr]>,
-    ) -> Result<(), LowerError> {
+        scope: &Scope,
+    ) -> Result<Option<Box<Scope>>, LowerError> {
         let p = &self.sharing.properties;
         if p.used.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
+        let end = p.stack.len();
+        let mut resolver = Resolver {
+            lower: self,
+            names: Vec::new(),
+            active: Vec::new(),
+            budget: 0,
+        };
         for i in 0..attrs.len() {
             let a = &attrs[i];
             if dataset::custom(tag, &a.name) {
-                let name = &a.name[2..];
-                if let Some((value @ Expr::Ident(..), _)) = p.stack.last().and_then(|f| f.get(name))
-                {
-                    if let Some(e) = dataset::refused(a) {
-                        return Err(e);
+                if resolver.lower.cx.web_target && end > 0 {
+                    if let Some((value @ Expr::Ident(..), _)) =
+                        resolver.property(end - 1, &a.name[2..])?
+                    {
+                        if let Some(e) = dataset::refused(a) {
+                            return Err(e);
+                        }
+                        attrs.to_mut()[i].value = value;
                     }
-                    attrs.to_mut()[i].value = value.clone();
                 }
             } else if tags::style(&a.name) && mentions(&a.value, &|_| true) {
-                let mut resolver = Resolver {
-                    p,
-                    active: Vec::new(),
-                    budget: 16 * 1024 * 1024,
-                };
-                resolver.expr(&mut attrs.to_mut()[i].value, p.stack.len())?;
+                resolver.budget = 16 * 1024 * 1024;
+                resolver.expr(&mut attrs.to_mut()[i].value, end)?;
             }
         }
-        Ok(())
+        if resolver.names.is_empty() {
+            return Ok(None);
+        }
+        let mut inner = Box::new(scope.clone());
+        inner.push(resolver.names);
+        Ok(Some(inner))
     }
 }
 
-struct Resolver<'a> {
-    p: &'a Properties,
+struct Resolver<'a, 'b> {
+    lower: &'a mut Lowerer<'b>,
+    names: Vec<(String, Ref, Ty)>,
     active: Vec<(usize, String)>,
     budget: usize,
 }
 
-impl Resolver<'_> {
+impl Resolver<'_, '_> {
+    // Only a reader or the web declaration itself needs a plan binding.
+    fn property(&mut self, i: usize, name: &str) -> Result<Option<(Expr, Ty)>, LowerError> {
+        let l = &mut self.lower;
+        let Some(entry) = l.sharing.properties.stack[i].get(name) else {
+            return Ok(None);
+        };
+        let (index, ty, span) = match entry {
+            Property::Bound(e, ty) => return Ok(Some((e.clone(), ty.clone()))),
+            Property::Shared(index, ty, span) => (*index, ty.clone(), *span),
+            Property::Pending(pending) => {
+                let pending = pending.clone();
+                let arm = pending.arm;
+                let span = pending.value.span();
+                let previous = (l.sharing.arm, l.sharing.instance);
+                (l.sharing.arm, l.sharing.instance) = (arm, pending.instance);
+                let result = (|| {
+                    let (code, ty) =
+                        l.typed_code(&pending.value, &pending.scope, pending.locals)?;
+                    let key = format!("$css{}_{name}", l.derives.len());
+                    let (index, _) = if arm.is_none() {
+                        l.push_view_derive(key, &ty, code, span)?
+                    } else {
+                        l.push_unsettled_derive(key, &ty, code, arm, span)?
+                    };
+                    Ok::<_, LowerError>((index, ty))
+                })();
+                (l.sharing.arm, l.sharing.instance) = previous;
+                let (index, ty) = result?;
+                l.sharing.properties.stack[i]
+                    .insert(name.to_owned(), Property::Shared(index, ty.clone(), span));
+                (index, ty, span)
+            }
+        };
+        let key = format!("$css{index}");
+        self.names
+            .push((key.clone(), Ref::Derive(index), ty.clone()));
+        Ok(Some((Expr::Ident(key, span), ty)))
+    }
+
     fn expr(&mut self, e: &mut Expr, end: usize) -> Result<(), LowerError> {
         match e {
             Expr::Str(s, span) => *e = self.text(s, *span, end, &mut None)?,
@@ -298,6 +375,11 @@ impl Resolver<'_> {
             | Expr::Binary(BinOp::Add, a, b, _) => {
                 self.expr(a, end)?;
                 self.expr(b, end)?;
+            }
+            Expr::EnumMatch { arms, .. } => {
+                for arm in arms {
+                    self.expr(&mut arm.body, end)?;
+                }
             }
             Expr::Typed(inner, ..) => self.expr(inner, end)?,
             _ => {}
@@ -370,11 +452,11 @@ impl Resolver<'_> {
         let mut found = false;
         let mut result = None;
         for i in (0..end).rev() {
-            let Some((value, ty)) = self.p.stack[i].get(name) else {
+            let Some((mut value, ty)) = self.property(i, name)? else {
                 continue;
             };
             found = true;
-            if matches!(value, Expr::None(_)) || matches!(value, Expr::Str(s, _) if s.is_empty()) {
+            if matches!(value, Expr::None(_)) || matches!(&value, Expr::Str(s, _) if s.is_empty()) {
                 continue;
             }
             let key = (i, name.to_string());
@@ -386,25 +468,47 @@ impl Resolver<'_> {
                 );
             }
             self.active.push(key);
-            let mut value = value.clone();
             self.expr(&mut value, i + 1)?;
             self.active.pop();
-            if let Ty::Option(inner) = ty {
-                options.push((value, **inner == Ty::Number));
+            if ty == Ty::String || matches!(&ty, Ty::Option(t) if **t == Ty::String) {
+                let empty = Expr::Str(String::new(), span);
+                let optional = ty != Ty::String;
+                let empty = if optional {
+                    Expr::Some(Box::new(empty), span)
+                } else {
+                    empty
+                };
+                let test = Expr::Binary(BinOp::Eq, Box::new(value.clone()), Box::new(empty), span);
+                let present = if optional {
+                    value
+                } else {
+                    Expr::Some(Box::new(value), span)
+                };
+                let subject = Expr::Ternary(
+                    Box::new(test),
+                    Box::new(Expr::None(span)),
+                    Box::new(present),
+                    span,
+                );
+                options.push((subject, false));
+            } else if let Ty::Option(inner) = ty {
+                options.push((value, *inner == Ty::Number));
             } else {
                 result = Some(value);
                 break;
             }
         }
         // CSS counts references in a declaration's unused fallback in its cycle.
-        if !self.active.is_empty() && (result.is_some() || self.p.design.contains(name)) {
+        if !self.active.is_empty()
+            && (result.is_some() || self.lower.sharing.properties.design.contains(name))
+        {
             if let Some(other) = fallback {
                 self.text(other, span, end, &mut None)?;
             }
         }
         let mut value = if let Some(v) = result {
             v
-        } else if self.p.design.contains(name) {
+        } else if self.lower.sharing.properties.design.contains(name) {
             Expr::Str(name.into(), span)
         } else if let Some(other) = fallback {
             self.active.push((end, name.to_string()));
@@ -415,7 +519,9 @@ impl Resolver<'_> {
             Expr::Str("unset".into(), span)
         } else {
             let location = self
-                .p
+                .lower
+                .sharing
+                .properties
                 .declarations
                 .get(name)
                 .map(|(component, at)| {

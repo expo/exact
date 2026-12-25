@@ -1729,8 +1729,12 @@ component App
       box position="absolute" top=0 bottom=0 width="var(--image-cropper-dragging)"
 ```
 
-A declaration reads names where it is written, including a reference to another
-property. Exact refuses a cycle. When a declaration yields `none`, lookup continues
+A declaration reads names where it is written. To refer to another property,
+write the reference as the whole value, as in `--fill="var(--slider-progress)"`.
+Exact refuses cycles. Read an element property directly in a style row. A
+`derive`, state, function or prop default has no element to read it from.
+
+When a declaration yields `none` or `""`, lookup continues
 outward, then tries a design token, then the fallback in
 `var(--slider-progress, 0%)`. With no value left the row clears. A name declared only
 in another branch needs a fallback or a token. Exact refuses a name that the app

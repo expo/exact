@@ -178,7 +178,7 @@ fn a_fallback_is_ignored_and_warned_once() {
         "fallback",
         &[
             ("app.forma", DESIGN),
-            ("app.contract", "component App\n  view\n    column color=\"var(--ink, #000)\" padding=\"var(--space.row, 4px)\"\n      text \"a\" border=\"1px solid var(--ink, rgb(0 0 0))\"\n"),
+            ("app.contract", "component App\n  view\n    column color=\"var(--ink, #000)\" padding=\"var(--space.row, 4px)\"\n      box --ink=\"red\"\n      text \"a\" border=\"1px solid var(--ink, rgb(0 0 0))\"\n"),
         ],
     );
     let (result, warnings) = contract::compile_path_all_warned(&path, false);
@@ -439,6 +439,7 @@ fn element_custom_properties_cost_no_native_plan_bytes() {
     column:
       box:
         text progress
+      box width="4px" height="3px"
       Meter(progress=42)
       Meter(progress=75)
 component Meter:
@@ -452,7 +453,9 @@ component Meter:
             "box:",
             "box --slider-progress=`${progress}%` --2-axis=2 --unused=none:",
         )
-        .replace("    column\n", "    column --progress=progress\n");
+        .replace("    column\n", "    column --progress=progress\n")
+        .replace("4px", "var(--slider-progress, 4px)")
+        .replace("3px", "var(--progress, 3px)");
     let app = crate::diagnostics::App::new("element-properties");
     let path = app.write("app.contract", &declared);
     let mut session = contract::CompileSession::default();
@@ -469,7 +472,7 @@ component Meter:
         };
         plan.encode()
     };
-    let native = ["ios", "macos", "android", "linux"].map(|host| (host, bytes(host)));
+    let native = ["ios", "macos", "android", "linux", "windows"].map(|host| (host, bytes(host)));
     let web = bytes("web");
     app.write("app.contract", source);
     for (host, plan) in native {
@@ -679,4 +682,63 @@ fn scoped_vars_require_an_element_outside_media_and_keyframes() {
         let error = contract::compile(source).unwrap_err();
         assert!(error.message.contains("@media") || error.id == "forma-unknown-token", "{error}");
     }
+}
+
+#[test]
+fn scoped_vars_in_bindings_need_a_style_row_even_with_a_token() {
+    let source = "component App\n  derive w = \"var(--size)\"\n  view\n    column --size=\"10px\"\n      box width=w\n";
+    for app in [
+        source.to_owned(),
+        source.replace("derive", "state"),
+        "component App\n  state w = some(\"var(--size)\")\n  view\n    box --size=\"10px\" width=(match w { case some(x) => x, case none => \"5px\" })\n".into(),
+        "fn pick() -> string = \"var(--size)\"\ncomponent App\n  view\n    box --size=\"10px\" width=pick()\n".into(),
+        "component App\n  view\n    column --size=\"10px\"\n      Child()\ncomponent Child(w: string = \"var(--size)\"):\n  view:\n    box width=w\n".into(),
+    ] {
+        for theme in ["", "theme\n  size = \"42px\"\n"] {
+            let error = contract::compile(&format!("{theme}{app}")).unwrap_err();
+            assert!(error.message.contains("--size") && error.message.contains("style row"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn scoped_vars_in_computed_declarations_need_a_whole_value() {
+    for value in [
+        r#"(flag ? "var(--a)" : "20px")"#,
+        r#"some("var(--a)")"#,
+        r#"`${flag ? "var(--a)" : "20px"}`"#,
+    ] {
+        let source = format!("component App\n  state flag = true\n  view\n    box --a=\"10px\" --b={value}\n      box --a=\"55px\" width=\"var(--b)\"\n");
+        for app in [source.as_str(), source.split("      box").next().unwrap()] {
+            let error = contract::compile(app).unwrap_err();
+            assert!(
+                error.message.contains("--b") && error.message.contains("whole value"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn scoped_vars_cross_repeated_wrappers() {
+    let uses = "      Outer()\n".repeat(8);
+    let source = format!("component App\n  view\n    column --size=\"10px\"\n{uses}component Outer\n  view\n    column\n      Inner()\ncomponent Inner\n  view\n    column width=\"var(--size)\"\n");
+    contract::compile(&source).unwrap();
+}
+
+#[test]
+fn scoped_vars_in_enum_results_resolve_in_the_style_row() {
+    let source = r#"enum Mark = Small | Large
+component App
+  state mark = Mark.Small
+  view
+    column --size="10px"
+      box width=(match mark { case Small => "var(--size)", case Large => "18px" })
+"#;
+    assert_eq!(
+        contract::compile(source).unwrap().encode(),
+        contract::compile(&source.replace("var(--size)", "10px"))
+            .unwrap()
+            .encode()
+    );
 }

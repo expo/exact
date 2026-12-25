@@ -821,7 +821,7 @@ test('scoped style reads match CSS through slots, shadowed loop names and remova
       root.innerHTML = '<div style="${active ? '--size:22px' : ''}"><div style="--ink:#ff8800">' +
         box('var(--size)') + '</div>' + box('var(--size)').repeat(2) + '</div>' +
         [16,24].map(x => '<div style="--local:'+x+'">'+box('calc(var(--local) * 1px + 2px)')+'</div>').join('') +
-        box('var(--local, 10px)');
+        box('var(--local, 10px)') + box('${active ? "20px" : "var(--size)"}') + box('var(--size)');
       document.body.append(root);
       const read = els => [...els].map(el => {
         const {x,y,width,height} = el.getBoundingClientRect();

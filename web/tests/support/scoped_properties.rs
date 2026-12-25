@@ -19,6 +19,8 @@ const TREE: &str = r##"component App
           for x in [80] key=x.toString()
             box width="calc(var(--local) * 1px + 2px)" height=4 background-color="var(--ink)" testId="row"
       box width="var(--local, 10px)" height=4 background-color="var(--ink)" testId="end"
+      box --size=(active ? "20px" : "") width="var(--size)" height=4 background-color="var(--ink)" testId="empty"
+      box --size=(active ? some("") : none) width="var(--size)" height=4 background-color="var(--ink)" testId="optional"
       button "Toggle" press=toggle testId="toggle"
 component Frame
   slot
@@ -35,7 +37,7 @@ fn frames(source: &str) -> Vec<Vec<serde_json::Value>> {
         let tree = runner.kernel();
         let layout = runner.layout_frames(tree.roots()[0], 390., 844.).unwrap();
         let mut rows = vec![];
-        for id in ["slot", "one", "two", "row", "end"] {
+        for id in ["slot", "one", "two", "row", "end", "empty", "optional"] {
             for key in tree.find_by_test_id(id) {
                 let b = layout[&key];
                 let fill = tree
@@ -69,6 +71,8 @@ fn frames(source: &str) -> Vec<Vec<serde_json::Value>> {
 #[test]
 fn scoped_reads_distinguish_outermost_and_rebound_names() {
     let actual = frames(TREE);
+    assert_eq!(actual[0][7][2], 14.0);
+    assert_eq!(actual[1][6][2], 14.0);
     assert_ne!(actual, frames(&TREE.replace("var(--size)", "14px")));
     assert_ne!(
         actual,
