@@ -30,6 +30,10 @@ mod nodes_tests;
 mod painted_reads;
 #[path = "props.rs"]
 pub(crate) mod props;
+#[path = "state_paint.rs"]
+mod state_paint;
+#[path = "style_insets.rs"]
+mod style_insets;
 #[path = "styles.rs"]
 pub(crate) mod styles;
 #[cfg(test)]
@@ -694,7 +698,12 @@ fn open(
         .then(|| crate::list_window::pitch(plan, site))
         .flatten()
         .filter(|w| *live || w.complete(runner.collection(node.id)));
-    if cold_mount && window.is_none() && !(*split && split::pane(plan, site.0 as usize)) {
+    // A scalar script never patches the list, so an empty one is published whole.
+    let empty = census.split_regions
+        && runner
+            .collection(node.id)
+            .is_some_and(|list| list.count == 0);
+    if cold_mount && window.is_none() && !empty && !(*split && split::pane(plan, site.0 as usize)) {
         if census.split_regions {
             page.region_site(site, &suffix);
         }

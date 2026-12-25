@@ -164,6 +164,7 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
         include_str!("../../../apple/selection/ParagraphStorage.swift"),
         include_str!("../../../modules/apple-runtime/ExactAppModules.swift"),
         include_str!("../swift/TextMark.swift"),
+        include_str!("../../../apple/fonts/LineRoom.swift"),
         include_str!("IdleLayerParity.swift"),
     ]);
 }
