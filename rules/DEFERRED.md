@@ -327,18 +327,12 @@ than the beta still needs that reason answered.
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.
 
-- **Web exit animations and layout transitions** (LLP 1172.012 E4). Under
-  the owner’s delegation, the panel issued a beta waiver pending owner
-  ratification. During the beta, the web publisher accepts
-  `-exact-exit-animation` and `-exact-layout-transition` on ordinary
-  elements. The owner waiver of 2026-12-23 covers independent scale factors
-  in web keyframes and finite exits on plain conditional boxes. Other exits
-  and layout changes take effect immediately. The declarations keep
-  their layout consequences as on every host. A node with either effect is a
-  containing block for absolutely positioned descendants. For example, a
-  default button with a layout transition or a color-changing exit is drawn
-  by Exact instead of by the platform. Only the motion is missing. The waiver
-  closes when web playback lands.
+- **Web layout transitions** (LLP 1172.012 E4). The owner waiver of
+  2026-12-23 releases finite web exits, including keyed rows, routed pages
+  and embedded views. The panel waiver pending owner ratification still
+  covers `-exact-layout-transition` on ordinary web elements. Layout changes
+  take effect immediately. The element remains a containing block for
+  absolutely positioned descendants. The waiver closes when playback lands.
 
 - **Web dialog backdrop colors** (LLP 1207 D8, LLP 1172.011 E6). The panel
   granted this waiver on 2026-12-19, pending owner ratification. A dialog
@@ -506,7 +500,8 @@ than the beta still needs that reason answered.
   `<audio>` playback, media events, local asset hashing, and gallery/route transition pause/cleanup,
   preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`). Standalone iOS
   `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
-  `currentTime` and `fastSeek` (owner waiver 2026-12-23).
+  `currentTime` and `fastSeek`, and `fastSeek` moves a Web `video` or `audio` (owner waiver
+  2026-12-23).
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)
