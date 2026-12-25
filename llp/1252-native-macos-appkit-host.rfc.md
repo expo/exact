@@ -340,6 +340,14 @@ release window and a virtualized list on the worker.
      hover when the window changes. Use the current pane for hit tests,
      cursor updates, client coordinates and the display link. Keep offsets
      relative to the original target.
+   - A native popover has its own window. While it is open, give its content
+     one tracking area that stays active when the app is active. The document
+     or sheet keeps its area. Use the window that received the movement for
+     both hover and cursor hits. A click can give the popover the keyboard, so
+     keep its hover when the document window stops being key. A manual popover
+     stays open when the app stops being active, so end its hover then. When
+     the popover closes, remove its area and
+     clear only hover that still belongs to it.
    - Pointer hover (`SceneNativeEvent.hoverenter`/`hoverleave`) and `NSCursor` (`.arrow`, `.pointingHand`, `.iBeam`) resolve from one hit-test against the published `Snapshot` (accumulating scroll offsets, ancestor clips, and paint order — exposing a clean FFI helper over `Snapshot::hit` / hover-target query in `apple/src/snapshot.rs` so geometry hit-testing stays single-source in Rust, `P11`!).
    - Text, pictures and drawings let clicks through to the control that holds them. One with a hover, pointer or wheel handler holds a clear box of its size, which receives those events under the same node and passes a click on to its button. A plain box with a hover handler gets a view even when it draws nothing.
    - Re-evaluate the resting pointer target after (a) mouse move (throttled to display refresh), (b) revision apply under a stationary pointer, and (c) scroll end / 100 ms scroll rest.
@@ -386,6 +394,7 @@ release window and a virtualized list on the worker.
    - A scripted `submit` step and the control socket’s `submit` command use the same mounted field and Return handler. Refuse while the editor holds marked text. Otherwise commit its draft, even when the field has no submit handler. Check that the original field generation still has an enabled single-line submit handler and that the scene accepts the target. The same editor policy as for `type` applies to disabled and inert fields, including toolbar search.
      Count and time an accepted post even when its handler leaves the scene unchanged. Record a refusal in `script.missed` and continue, or return `ok: false` on the socket. A worker can accept a post before applying a draft that removes the field. That submit counts even if the engine later drops it.
      `seeded_probe_waits_only_for_the_named_mount` checks six refusals and two handlers through both paths. It also checks draft commits with no handler and with a field that disappears. `seeded_worker_probe_misses_text_a_person_cannot_type` checks five refusals and a following submit in a release app on a worker.
+   - The control socket measures and captures a hidden window. `resize` sets the content size. All sizes and positions are in page points. At a page zoom of 2, `resize` makes the window twice as large. `layout` gives the frame of each identified element from the top left corner of its window or sheet, also of a box without a view and of a search field in the toolbar, and the position and extent of a scroll view. `scroll` takes a position as `offset` or a distance as `deltaY`, which leaves the other axis alone. Refuse a value of the wrong type. `metrics` returns the fields of a probe report. `snapshot` writes a PNG through the same capture as `--exact-snapshot-png`. A development host with the socket reads back Metal frames (LLP 1258.000 D3). If a visible world has no frame at its current size, refuse and leave the file alone, since a frame from before a resize would fill the picture stretched. A release host has no socket. `a_control_socket_captures_and_measures_a_hidden_window` checks both appearances, the refusals and the numbers. `a_control_socket_captures_each_size_of_a_metal_world` resizes a game between two captures. `a_control_socket_measures_a_toolbar_a_sheet_and_a_zoomed_page` also holds back an image while it captures.
    - A packaged probe can pass `--exact-settings-dir <dir>` with `--exact-probe`. Only plans with persisted root slots link the store. Validate the directory before the engine opens and install the session's store with the same app identity, encoding and per-value limit as preferences (LLP 1172.009 E12). An empty directory starts fresh. Reusing it restores the last saved values. Report a directory or save failure before publishing the report, without falling back to preferences. Omitting the flag keeps the app's preferences. `--exact-origin-dir <dir>` selects the collection store independently.
    - If `scroll` or `scroll-settle` cannot find a scroll view at the requested test ID, append the original command to `script.missed` and continue. Do the same when a `scroll` offset is missing or fails to parse as a finite number. Clamp a finite offset to the scroll range and count the step even when the position stays the same. `flat_rows_share_the_document_translation` checks the report and the following action.
    - A scripted `request-close` step counts when the host posts the request to an open dialog that accepts close requests, even if its `cancel` handler keeps it open. Record a text label, a closed dialog or a dialog with `closedby="none"` in `script.missed` and continue. `seeded_probe_misses_a_close_request_no_open_dialog_receives` checks these refusals, two requests that a guarded dialog’s `cancel` handler refuses, a dialog the request closes and an explicit close followed by a refused request.
@@ -1092,7 +1101,7 @@ removes the image on completion. No display callback drives the fade.
 
 Use the same Core Animation timing functions as UIKit (LLP 1172.012 E1).
 Each instance selects one fixed transition list or `none`. Admit positive
-scale, opacity and two-dimensional translation for playback. Reject lists
+scale, opacity, two-dimensional translation and planar rotation for playback. Reject lists
 with unsupported properties or timing functions. Scale changes through
 zero or inversion take effect immediately.
 
@@ -1104,6 +1113,19 @@ together while opacity and translation continue. Start a reversal at the
 presentation layer. Cancel playback on
 `none`, reduced motion or identity change. A recycled view inherits no
 animation. The release host has no per-frame callback for this work.
+
+For a `rotate` transition, turn the box around its centre on the authored
+curve. The model already holds the destination. Each keyframe combines the
+remaining turn with that placement. An unrelated commit leaves the clock
+running. A reversal starts at the angle on the old clock. When the box
+changes size or scale during its turn, make its keyframes again about the
+new centre and keep their clock.
+
+Sample the curve into the keyframes. Core Animation stops keyframes at
+their last value when a curve overshoots, but not a basic animation.
+Reject a spring on `rotate` because it has no curve to sample. Each
+keyframe replaces the whole transform, so also reject a list that names
+`scale` or `translate`.
 
 A mounted view can independently select `-exact-layout-transition`.
 Animate its local position and bounds between completed placements (LLP

@@ -6,7 +6,7 @@ use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "binding-constants.rs"]
 mod constants;
-pub(crate) use constants::{evaluate, settled, ConstantScope};
+pub(crate) use constants::{evaluate, initial, settled, ConstantScope};
 #[path = "binding-members.rs"]
 mod members;
 #[path = "binding-stops.rs"]
@@ -769,6 +769,10 @@ pub(crate) fn row_plan(
             (None, _) => "nav".into(),
         };
         deps.push(visibility);
+        // Opening a column can reveal stale bindings without changing the route.
+        if plan.facts.split_navigation && !plan.route_splits.is_empty() && !plan.reads_split() {
+            deps.push("routeSplitRevision".into());
+        }
     }
     Ok(crate::binding_elide::RowPlan::new(
         plan,

@@ -357,7 +357,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   }
 
   override func accessibilityChildrenInNavigationOrder() -> [NSAccessibilityElementProtocol]? {
-    axHidden ? [] : super.accessibilityChildrenInNavigationOrder()
+    axHidden ? [] : macReadingOrder(host, super.accessibilityChildrenInNavigationOrder())
   }
 
   override func accessibilityContents() -> [Any]? {

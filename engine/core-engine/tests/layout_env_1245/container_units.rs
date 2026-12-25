@@ -973,7 +973,7 @@ fn vertical_overscroll_follows_the_scrollport_even_without_travel() {
   view:
     column:
       button "Change" press=change testId="change"
-      scroll testId="outer" height=200 overscroll-behavior-y=edge:
+      scroll testId="outer" height=200 order=-1 overscroll-behavior-y=edge:
         list testId="nested" height=80 overscroll-behavior-y="contain":
           text "One"
       scroll testId="other" height=100:
@@ -993,6 +993,10 @@ fn vertical_overscroll_follows_the_scrollport_even_without_travel() {
                 .map_or(0, |(row, _)| row.overscroll_y)
         });
         assert_eq!(values, [expected, 1, 0]);
+        assert!(
+            node_frame(&mut engine, &scene, "outer").1
+                < node_frame(&mut engine, &scene, "change").1
+        );
         if expected == 0 {
             break;
         }
