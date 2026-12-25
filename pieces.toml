@@ -548,6 +548,7 @@ grow = [
   [14, "A request-rendered page that reads the fragment of its address starts with the full script, since the small one cannot follow it. The small script and its link loader hand on the fragment that a page opened with."],
   [182, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
   [189, "After a sign-out every window of a web app asks the server again before a route guard decides, and drops the answers from before it."],
+  [411, "A web Markdown field lets a reader move a whole block by keyboard, menu or drag and restore it with one Undo."],
 ]
 
 [[piece]]
