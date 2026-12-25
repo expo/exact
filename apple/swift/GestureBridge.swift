@@ -539,7 +539,9 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
           raw, id, phase, Double(rawPt.x), feedY, touch.timestamp, leading, trailing,
           $0.baseAddress, $0.count)
       }
-      applyState(nextState, phase: phase)
+      // BRIDGE_TAKES_PRESS in apple/src/gestures.rs.
+      if nextState & 8 != 0 { cancelPress() }
+      applyState(nextState & 7, phase: phase)
     }
     guard let latestTime else { return }
     if phase >= 2 && !hostSession.hasActiveTouches(for: self) {
@@ -564,7 +566,11 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       let button = sequence(first: origin, next: \.superview).first(where: { $0 is UIControl })
         as? UIControl,
       button.isTracking, button.isDescendant(of: root),
-      button.actions(forTarget: hostSession.sessionView, forControlEvent: .touchUpInside) != nil
+      !(button is UISlider || button is UISwitch),
+      // A label and a date, time or file input are their own target.
+      button.allTargets.contains(button)
+        || button.actions(forTarget: hostSession.sessionView, forControlEvent: .touchUpInside)
+          != nil
     else { return }
     button.cancelTracking(with: nil)
   }
@@ -586,7 +592,8 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-    if pressOrigin == nil { pressOrigin = touches.first?.view }
+    // Only the first finger can press. A view that leaves its touch to a nested one is not reset.
+    if event.touches(for: self)?.isSubset(of: touches) ?? true { pressOrigin = touches.first?.view }
     feed(touches, phase: 0)
   }
   override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
