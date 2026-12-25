@@ -77,19 +77,24 @@ fi
 # The steps have a descriptor of their own. R8 and other tools print notes to standard output.
 exec 3>&1
 [ "$report" = 1 ] || exec > /dev/null
+# Cargo is silent for minutes when a tool is new. A caller can capture standard output.
+compile_tools() {
+    if [ ! -x "${CARGO_TARGET_DIR:-$root/target}/host-dev/exact-core-link" ]; then
+        echo "Compiling the build tools. This takes a few minutes, and later builds reuse them." >&3
+    fi
+    cargo build --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev --bins "$@"
+}
 host_tool() (
     name=$1
     shift
     if [ "$installed" = 1 ]; then
         exec "$root/bin/android/$name" "$@"
     fi
-    # Cargo is silent for minutes when a tool is new. A caller can capture standard output.
-    if [ ! -x "${CARGO_TARGET_DIR:-$root/target}/host-dev/$name" ]; then
-        echo "Compiling the build tool $name. This takes a few minutes, and later builds reuse it." >&3
-    fi
-    exec cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev \
-        -p "$name" --bin "$name" -- "$@"
+    export EXACT_ROOT="$root"
+    exec "${CARGO_TARGET_DIR:-$root/target}/host-dev/$name" "$@"
 )
+# Built alone, each tool would select other features of the crates they share and compile them again.
+[ "$installed" = 1 ] || compile_tools -p exact-android-tool -p contract -p exact-core-link
 out_dir=$storage
 if [ -n "$out_apk" ]; then out_dir=$(dirname -- "$out_apk"); fi
 mkdir -p "$out_dir" "$storage"
@@ -634,6 +639,7 @@ else
     # shellcheck disable=SC2086
     (
         export CARGO_TARGET_DIR="$link_dir" RUSTFLAGS="$link_cfg"
+        compile_tools -p exact-core-link
         host_tool exact-core-link "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
     )
 fi
