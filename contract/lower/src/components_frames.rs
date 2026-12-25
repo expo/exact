@@ -183,7 +183,7 @@ pub(crate) fn framed_candidate<'a>(
     if !(props_ok && states_ok && derives_ok && actions_ok) {
         return Err("incomplete-types-or-impure-action");
     }
-    // View root check (single element, optionally wrapped in `Node::WithStyle`).
+    // One root: an element or an `if`, which a `Node::WithStyle` can wrap.
     let Some(root_tag) = root_element_tag(&c.view) else {
         return Err("disallowed-view-root");
     };
@@ -244,6 +244,24 @@ pub(crate) fn framed_candidate<'a>(
     Ok((saw_framed_feature, untyped))
 }
 
+/// The calls that a shared body needs, where `nested` tells that another shared body calls it.
+/// An `if` at the root adds a region to the body, and an app that shares nothing else links the
+/// engine's component code for it, so a few small calls do not repay it.
+pub(crate) fn min_uses(file: &contract_syntax::File, name: &str, nested: bool) -> usize {
+    let conditional = |c: &Component| matches!(c.view.as_slice(), [Node::When { .. }]);
+    if file
+        .components
+        .iter()
+        .any(|c| c.name == name && conditional(c))
+    {
+        4
+    } else if nested {
+        1
+    } else {
+        2
+    }
+}
+
 fn root_element_tag(view: &[Node]) -> Option<&str> {
     if view.len() != 1 {
         return None;
@@ -255,6 +273,15 @@ fn root_element_tag(view: &[Node]) -> Option<&str> {
             Some(tag.as_str())
         }
         Node::WithStyle { body, .. } => root_element_tag(body),
+        // Each arm mounts one root or none, in the region that takes the place of the root.
+        Node::When {
+            then, otherwise, ..
+        } if [then, otherwise]
+            .iter()
+            .all(|arm| arm.is_empty() || root_element_tag(arm).is_some_and(|tag| tag != "svg")) =>
+        {
+            Some("if")
+        }
         _ => None,
     }
 }

@@ -1329,10 +1329,10 @@ pub(crate) fn prepare_with_expanded_tier(
                 by_ctx.entry(ctx).or_default().push(span);
             }
             let had_valid_ctx = !by_ctx.is_empty();
-            let min_uses = if single_use(name) || body_called.contains(name.as_str()) {
+            let min_uses = if single_use(name) {
                 1
             } else {
-                2
+                crate::components_frames::min_uses(file, name, body_called.contains(name.as_str()))
             };
             let mut groups: Vec<(ContextKey, Vec<Span>)> = by_ctx
                 .into_iter()
