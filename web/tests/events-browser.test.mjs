@@ -327,6 +327,8 @@ test('paste reaches the action before the field, and files stay out of the field
       // An office app adds a picture of the copied text. The text is what the person copied.
       await copied(field, ['image.png'], {'text/plain': 'cell', 'text/html': '<td>cell</td>'});
       expect(await seen.textContent()).toBe(`${name}|cell||<td>cell</td>|${now}`);
+      await copied(field, ['image.png', 'c.png'], {'text/plain': 'cell'});
+      await seen.filter({hasText: 'picked:image.png,picked:c.png'}).waitFor();
       await copied(field, ['image.png'], {'text/plain': 'https://a.test/i', 'text/html': '<img src="https://a.test/i">'});
       await seen.filter({hasText: `${name}|https://a.test/i|picked:image.png|`}).waitFor();
     }
@@ -340,6 +342,7 @@ test('paste reaches the action before the field, and files stay out of the field
     ['stopPropagation() {},});}, true);', 'stopPropagation() {},});});'],
     ['if (files.length) e.preventDefault();', ''],
     ['drawn ? [] : ', ''],
+    ['data.files.length === 1 && ', ''],
     ['n.readOnly || ', ''],
   ]);
 }, 60000);
@@ -370,11 +373,17 @@ test('a file drag enters and leaves each drop target once, and a drop leaves onl
           box height=60 testId="child"
       text log testId="log"
       button "Clear" press=clear
-`, async (page, app) => {
-    const client = await page.context().newCDPSession(page);
+`, async (top, app) => {
+    // Leaving the frame leaves the page, which the browser reports as it does at a window's edge.
+    await top.route('https://app.test/frame', route => route.fulfill({contentType: 'text/html', body:
+      '<p data-testid="outside">Outside</p><iframe src="/" width="600" height="400"></iframe>'}));
+    await top.goto('https://app.test/frame');
+    const page = top.frames()[1];
+    await page.getByTestId('edge').waitFor();
+    const client = await top.context().newCDPSession(top);
     const file = join(app, 'a.pdf');
     const drag = async (type, id, x, y, data = {items: [], files: [file]}) => {
-      const box = await page.getByTestId(id).boundingBox();
+      const box = await (id === 'outside' ? top : page).getByTestId(id).boundingBox();
       await client.send('Input.dispatchDragEvent',
         {type, x: box.x + x, y: box.y + y, data: {dragOperationsMask: 1, ...data}});
     };
@@ -395,12 +404,13 @@ test('a file drag enters and leaves each drop target once, and a drop leaves onl
     await logged('\\+outer\\+inner@30,8F0');
     await drag('dragOver', 'edge', 5, 5);
     await logged('-inner-outer');
-    await drag('dragOver', 'child', 5, 5);
-    // The protocol's `dragCancel` sends the page no event. A browser sends this one when a
-    // person presses Escape or leaves the window.
-    await page.getByTestId('child').evaluate(node => node.dispatchEvent(new DragEvent('dragleave',
-      {bubbles: true, dataTransfer: new DataTransfer()})));
-    await logged(String.raw`\+outer\+inner@\S+F0-inner-outer`);
+    // `enter` replaces the text under the pointer, so the browser leaves a detached element.
+    for (const id of ['child', 'inner']) {
+      await drag('dragOver', id, 5, 5);
+      await page.getByText('Drop it here').waitFor();
+      await drag('dragOver', 'outside', 5, 5);
+      await logged(String.raw`\+outer\+inner@\S+F0-inner-outer`);
+    }
     await drag('dragOver', 'edge', 5, 5);
     await drag('dragOver', 'child', 5, 5);
     await drag('drop', 'child', 5, 5);
@@ -413,9 +423,10 @@ test('a file drag enters and leaves each drop target once, and a drop leaves onl
     pickFiles: files => files.map(f => ({path: 'picked:' + f.name, name: f.name, type: f.type, size: f.size})),
   });`, [
     ['if (e.target === dragAt) ', ''],
+    ["e.target.addEventListener('dragleave', dragLeft);", "r.addEventListener('dragleave', dragLeft, true);"],
     ['n !== taker && ', ''],
     ['drops ? path : []', 'path'],
-    ["e.dataTransfer?.types.includes('Files')) dragTo", 'e.dataTransfer) dragTo'],
+    ["if (!e.dataTransfer?.types.includes('Files')) return;", ''],
   ]);
 }, 60000);
 
@@ -430,26 +441,65 @@ test('a drop that the app cannot take leaves its target', async () => {
   action receive(e: DragEvent):
     over = false
     taken = e.files.length
+  action pasted(e: ClipboardEvent):
+    taken = e.files.length
   view:
     column testId="zone" height=100 dragenter=enter dragleave=leave drop=receive:
-      text (over ? "Drop it here" : \`Received \${taken}\`)
+      text (over ? "Drop it here" : \`Received \${taken}\`) testId="state"
+      textarea dragleave=leave paste=pasted aria-label="Note"
 `, async (page, app, errors) => {
     const client = await page.context().newCDPSession(page);
     const data = {items: [], files: [join(app, 'a.pdf')], dragOperationsMask: 1};
     const {x, y} = await page.getByTestId('zone').boundingBox();
-    for (const type of ['dragEnter', 'dragOver']) await client.send('Input.dispatchDragEvent', {type, x: x + 5, y: y + 5, data});
-    expect(await page.getByTestId('zone').textContent()).toBe('Drop it here');
-    await client.send('Input.dispatchDragEvent', {type: 'drop', x: x + 5, y: y + 5, data});
-    await page.getByText('Received 0').waitFor();
-    expect(errors.splice(0)).toEqual(['Error: too many files']);
-  }, `export const implementation = () => ({pickFiles() { throw Error('too many files'); }});`,
-    [['node._drag?.dragleave?.(data);', '']]);
+    const failed = async (...reasons) => {
+      for (const reason of reasons) {
+        while (!errors.some(error => error.includes(reason))) await page.waitForEvent('pageerror');
+      }
+      errors.splice(0);
+    };
+    const drag = async type => client.send('Input.dispatchDragEvent', {type, x: x + 5, y: y + 5, data});
+    const refused = async (...reasons) => {
+      for (const type of ['dragEnter', 'dragOver']) await drag(type);
+      await page.getByText('Drop it here').waitFor();
+      await drag('drop');
+      await failed(...reasons);
+      await page.getByText('Received 0').waitFor();
+    };
+    await refused('too many files');
+    await refused('late', 'pickFiles must return an array');
+    // A paste that fails says nothing about a drag.
+    for (const type of ['dragEnter', 'dragOver']) await drag(type);
+    await page.getByText('Drop it here').waitFor();
+    await page.getByRole('textbox').evaluate(node => {
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File(['x'], 'a.pdf'));
+      node.dispatchEvent(new ClipboardEvent('paste', {clipboardData, cancelable: true}));
+    });
+    await failed('no paste');
+    expect(await page.getByTestId('state').textContent()).toBe('Drop it here');
+    await page.route('**/exact-modules.*', route => route.abort());
+    await page.reload();
+    await failed('Failed to fetch');
+    await refused('Failed to fetch');
+  }, `let calls = 0;
+export const implementation = () => ({pickFiles() {
+  if (++calls === 2) return Promise.reject(Error('late'));
+  throw Error(calls === 1 ? 'too many files' : 'no paste');
+}});`, [
+    ['data.target._drag?.dragleave?.(data);', ''],
+    ["if (!Array.isArray(dropped.picked)) throw Error('pickFiles must return an array');", ''],
+    ['return function (event) { return (event.files.length ? take : handler).call(this, event); };',
+      'return function (event) { return take.call(this, event).catch(error => {event.target._drag.dragleave(event); throw error;}); };'],
+  ]);
 }, 60000);
 
 test('beforeinput reaches the action before the field, which can cancel the edit', async () => {
-  await published(`component App:
+  await published(`atom mention prefix="@"
+component App:
   state draft = ""
   state notes = ""
+  state tagged = ""
+  state faces: AtomFace[] = []
   state seen = ""
   state shown = false
   action open:
@@ -458,15 +508,18 @@ test('beforeinput reaches the action before the field, which can cancel the edit
     draft = value
   action note(value: string):
     notes = value
+  action tag(value: string):
+    tagged = value
   action before(e: InputEvent):
     seen = e.inputType + "|" + (match e.data { case some(d) => d, case none => "none" }) + "|" + e.value + "|" + e.selectionStart.toString()
-    if e.inputType == "historyUndo" || e.inputType == "historyRedo" || e.data == some("#") || e.data == some("no"):
+    if e.inputType == "historyUndo" || e.inputType == "historyRedo" || e.data == some("#") || e.data == some("no") || e.inputType == "deleteByCut" && e.value == "keep":
       preventDefault()
   view:
     column:
       textarea value=draft input=edit beforeinput=before aria-label="Plain"
       if shown:
         textarea value=notes input=note beforeinput=before markup="markdown" aria-label="Notes"
+      textarea value=tagged input=tag beforeinput=before atoms="mention" atomFaces=faces aria-label="Tags"
       button "Open" press=open
       text seen testId="seen"
 `, async page => {
@@ -505,10 +558,21 @@ test('beforeinput reaches the action before the field, which can cancel the edit
         await shows(label, 'abcde', 'historyUndo|none|abcde|5');
       }
     }
+    // The editor of a field with atoms also cuts by itself.
+    const tags = page.getByRole('textbox', {name: 'Tags'});
+    await tags.focus();
+    for (const [text, value, left] of [['keep', 'keep', 'keep'], ['s', 'keeps', '']]) {
+      await page.keyboard.press('End');
+      await page.keyboard.type(text);
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.press('ControlOrMeta+x');
+      await shows('Tags', left, `deleteByCut|none|${value}|0`);
+    }
   }, undefined, [
     ['raw.preventDefault()', '0'],
     ['stopPropagation(){}}),true);', 'stopPropagation(){}}));'],
     ["if(type==='insertFromPaste'&&!propose(type,data))return;", ''],
+    ["propose('deleteByCut')&&", ''],
     ["propose(k==='z'&&!e.shiftKey?'historyUndo':'historyRedo')", "history(k==='z'&&!e.shiftKey)"],
   ]);
 }, 60000);

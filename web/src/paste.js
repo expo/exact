@@ -7,7 +7,7 @@ function attachPaste(n, run) {
     if (!text && !file) return;
     // Browsers name a picture without a file `image.png`. Office apps copy one of their text,
     // and a browser can copy an image's address beside it.
-    const drawn = text && file?.name === 'image.png' && !text.includes(file.name)
+    const drawn = text && data.files.length === 1 && file.name === 'image.png' && !text.includes(file.name)
       && !(/^https?:\S+$/.test(text) && /<img/i.test(html));
     const files = drawn ? [] : Array.from(data.files);
     if (files.length) e.preventDefault();

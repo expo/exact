@@ -13,10 +13,15 @@ function dragTo(event, at, taker) {
   for (const n of past) if (n !== taker && !dragOver.includes(n)) send(n, 'dragleave');
   for (const n of [...dragOver].reverse()) if (!past.includes(n)) send(n, 'dragenter');
 }
+const dragLeft = e => { if (e.target === dragAt) dragTo(e, null); };
 if (!r._dragged) {
   r._dragged = true;
-  r.addEventListener('dragenter', e => { if (e.dataTransfer?.types.includes('Files')) dragTo(e, e.target); }, true);
-  r.addEventListener('dragleave', e => { if (e.target === dragAt) dragTo(e, null); }, true);
+  r.addEventListener('dragenter', e => {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    // An action can replace this element. Its leave then no longer passes through the page.
+    e.target.addEventListener('dragleave', dragLeft);
+    dragTo(e, e.target);
+  }, true);
   r.addEventListener('drop', e => {
     let taker = e.dataTransfer?.files.length ? e.target : null;
     while (taker && !taker._drag?.drop) taker = taker.parentElement;

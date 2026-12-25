@@ -18,17 +18,25 @@
     if (gen !== accountGen) return;/*}else{*/const app = pickerHost ??= await (await $modReady).dataSources();/*}login*/
     if (!node.isConnected || node._retired || !r.contains(node) || (node._k ?? node.dataset.k) !== key) return;
     if (!app.pickFiles) throw Error('Provide pickFiles on app-sources');
-    /*drag{*/let picked;
-    try { picked = app.pickFiles(data.files); }
-    catch (error) {
-      // Nothing was dropped, so the target must not stay marked.
-      node._drag?.dragleave?.(data);
-      throw error;
-    }
-    return handler.call(this, {...data, picked, stopPropagation() {}});/*}else{*/return handler.call(this, {...data, picked: app.pickFiles(data.files), stopPropagation() {}});/*}drag*/
+    return handler.call(this, {...data, picked: app.pickFiles(data.files), stopPropagation() {}});
   };
 }
-/*paste{*/function filePaste(handler) {
+/*drag{*/function fileDrop(handler) {
+  return async function (event) {
+    const data = readDrop(event);
+    try {
+      await fileChange(dropped => {
+        if (!Array.isArray(dropped.picked)) throw Error('pickFiles must return an array');
+        return handler.call(this, dropped);
+      }, () => data)(event);
+    } catch (error) {
+      // The action did not hear the drop, so the target must not stay marked.
+      data.target._drag?.dragleave?.(data);
+      throw error;
+    }
+  };
+}
+/*}else{*//*}drag*//*paste{*/function filePaste(handler) {
   // Text must reach the action before the field, which cannot wait for the module.
   const take = fileChange(handler, event => event);
   return function (event) { return (event.files.length ? take : handler).call(this, event); };

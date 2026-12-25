@@ -265,6 +265,41 @@ fn event_payloads_of_a_drag_need_a_drop_action() {
             "{findings:?}"
         );
     }
+    // Files over one element never reach a drop target beside it.
+    let zones = |around: &str, inside: &str, beside: &str| {
+        format!(
+            r#"component App:
+  state over = false
+  action enter:
+    over = true
+  action got:
+    over = false
+  view:
+    column:
+      column{around}:
+        Zone():
+          text `${{over}}` dragenter=enter
+      column{beside}:
+        text "Other"
+component Zone:
+  slot
+  state taken = false
+  action got:
+    taken = true
+  view:
+    column{inside}:
+      children
+"#
+        )
+    };
+    for (around, inside, beside, heard) in [
+        (" drop=got", "", "", true),
+        ("", " drop=got", "", true),
+        ("", "", " drop=got", false),
+    ] {
+        let findings = exact_static_web::check_source(&entry, &zones(around, inside, beside));
+        assert_eq!(findings.is_empty(), heard, "{findings:?}");
+    }
     // A page that only takes files carries none of the tracking.
     let html = published_html(&source("drop=leave"));
     assert!(html.contains("dragover") && !html.contains("dragenter"));

@@ -1,6 +1,6 @@
 //! Every generated event has a web disposition. Only reached attachment mechanisms ship.
 use crate::control_emission::{choose, disabled_guard, optional, pick, select_template, RowHooks};
-use exact_plan::{BindingsRow, EventKind, HandlersRow, NodesRow, Plan};
+use exact_plan::{BindingsRow, EventKind, HandlersRow, NodesId, NodesRow, Plan};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Carried {
     /// Fixed arguments need no specialization for controls, windows or data flow.
@@ -226,21 +226,34 @@ pub(crate) fn on_text(plan: &Plan, mut row: Lowered) -> Lowered {
     }
     row
 }
+/// Whether a file over the element can be over an element with `drop`.
+fn meets_drop(plan: &Plan, id: NodesId) -> bool {
+    let mut index = exact_core_plan::ComponentCache::default();
+    let mounts = exact_core_plan::Mounts::new(plan, &mut index);
+    let around = mounts.ancestors(&plan.node(id));
+    plan.nodes.iter().enumerate().any(|(site, node)| {
+        let target = NodesId(site as u32);
+        node.handlers
+            .iter()
+            .any(|h| plan.handler(h).event == EventKind::Drop)
+            && (target == id || around.contains(&target) || mounts.ancestors(&node).contains(&id))
+    })
+}
+
 /// An event that only some elements can hear, or whose record depends on the plan.
 pub(crate) fn on_node(
     plan: &Plan,
-    node: &NodesRow,
+    id: NodesId,
     kind: EventKind,
     mut row: Lowered,
 ) -> Result<Lowered, String> {
     if kind == EventKind::Paste {
-        if !exact_core_plan::hears_paste(plan, node) {
+        if !exact_core_plan::hears_paste(plan, &plan.node(id)) {
             return Err("paste needs a `textarea` or a one-line text `input`. Password, search and `multiple` inputs keep the browser's paste".into());
         }
         row.carried = Carried::Paste(exact_core_plan::paste_html_required(plan));
     }
-    let hears = |event| plan.handlers.iter().any(|h| h.event == event);
-    if drags(&[kind]) && !hears(EventKind::Drop) {
+    if drags(&[kind]) && !meets_drop(plan, id) {
         return Err(format!(
             "{} needs a `drop` action on this element, around it or inside it",
             row.dom

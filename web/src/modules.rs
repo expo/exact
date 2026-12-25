@@ -666,6 +666,13 @@ pub(crate) fn is_file_input(plan: &Plan, site: usize, node: &NodesRow) -> bool {
         && props::literal(plan, site, PropId::Type).as_deref() == Some("file")
 }
 
+/// Whether a drop that reaches no action must send `dragleave` to its target.
+fn marks_drop(plan: &Plan) -> bool {
+    plan.handlers
+        .iter()
+        .any(|h| h.event == EventKind::Dragleave)
+}
+
 pub(crate) fn handler(
     plan: &Plan,
     h: &exact_plan::HandlersRow,
@@ -676,7 +683,13 @@ pub(crate) fn handler(
     if plan.action(h.action).params.len > h.args.len {
         match event.carried {
             Carried::Files => return Ok(format!("fileChange({handler})")),
-            Carried::Drag => return Ok(format!("fileChange({handler},readDrop)")),
+            Carried::Drag => {
+                return Ok(if marks_drop(plan) {
+                    format!("fileDrop({handler})")
+                } else {
+                    format!("fileChange({handler},readDrop)")
+                })
+            }
             Carried::Paste(_) if plan.reads_paste_files(h) => {
                 return Ok(format!("filePaste({handler})"))
             }
@@ -750,12 +763,7 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     let host_url = import(&m.host);
     let picker = optional(m.file_input || m.file_drop || m.file_paste, || {
         let picker = select_template(include_str!("file-picker.js"), "input", m.file_input);
-        let drag = m.file_drop
-            && plan
-                .handlers
-                .iter()
-                .any(|h| h.event == EventKind::Dragleave);
-        let picker = select_template(&picker, "drag", drag);
+        let picker = select_template(&picker, "drag", m.file_drop && marks_drop(plan));
         let picker = select_template(&picker, "paste", m.file_paste);
         crate::events::compact_script(&select_template(&picker, "login", m.account_sources))
     });
