@@ -1910,6 +1910,7 @@ grow = [
   [348, "A long press or a secondary click reaches the contextmenu action of any element on iOS and names the character under it, with the gesture arbitration, the hit test and the text measurement that this takes."],
   [9, "A Mac app can pause its work when its window is covered, minimized or hidden."],
   [466, "The pill, its pictures, its measurement and the check that draws them on iOS."],
+  [81, "A button around an element with a gesture is pressed by a tap, and a drag, a hold or a scroll on that element does not press it."],
 ]
 
 [[piece]]
