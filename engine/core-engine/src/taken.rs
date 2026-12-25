@@ -83,6 +83,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &mut self,
         project: impl Fn(&Self, Call<Capability>, bool) -> T,
     ) -> Vec<T> {
+        if !DATA {
+            return Vec::new();
+        }
         let calls = self
             .session
             .as_mut()

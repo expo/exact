@@ -88,7 +88,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
     pub fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict> {
         #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
-        let stream = self.stream_state(cap);
+        let stream = if DATA { self.stream_state(cap) } else { None };
         #[cfg(not(all(feature = "app-modules", not(exact_core_no_std))))]
         let stream = None;
         self.admit(cap, stream)

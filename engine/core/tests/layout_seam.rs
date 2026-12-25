@@ -123,6 +123,23 @@ fn a_launch_refuses_a_misplaced_parent_and_a_negative_root() {
 }
 
 #[test]
+fn mounting_an_unchecked_launch_refuses_a_parent_that_is_not_mounted() {
+    let mut launch = LaunchScene::new(Constraints::new(64, 64));
+    launch
+        .push(LayoutKind::Container, Some(0), "", &[])
+        .unwrap();
+    let mut s = CoreSession::new(1);
+    s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+    assert_eq!(
+        s.boot_named(&launch, |_| false).err(),
+        Some(CoreVerdict::Refused(RefusalCause::Fault(
+            CoreFault::InvalidPlan
+        )))
+    );
+    assert!(s.reader().is_empty());
+}
+
+#[test]
 fn refused_query_restores_cache_and_next_ordinary_layout() {
     let mut s = CoreSession::new(1);
     s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));

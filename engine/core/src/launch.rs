@@ -117,7 +117,10 @@ impl Turn<'_> {
         let mut mounted = Vec::new();
         self.stage(|_| Ok(mounted.try_reserve_exact(scene.boxes.len())?))?;
         for (index, node) in scene.boxes.iter().enumerate() {
-            let parent = node.parent.map(|p| mounted[p as usize]);
+            let parent = match node.parent {
+                Some(p) => Some(*mounted.get(p as usize).ok_or(CoreFault::InvalidPlan)?),
+                None => None,
+            };
             let site = node.site.clone();
             let id = self.layout_node(node.text, parent, node.kind, scene.space, site)?;
             if let Err(fault) = mount(self, index, id) {

@@ -68,6 +68,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// UIKit can take the calls of several turns together, including due timers.
     /// AppKit and hosts without captured input supply their own activation.
     pub fn take_module_calls(&mut self, activated: bool) -> Vec<IssuedCall> {
+        if !DATA {
+            return Vec::new();
+        }
         if !SHARED {
             return self.issued_calls(activated);
         }
@@ -210,6 +213,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// A provider lost its presenting owner while the mutation itself was still live.
     pub fn retire_module_call(&mut self, cap: &Capability) -> Verdict {
+        if !DATA {
+            return Verdict::UnknownCapability;
+        }
         self.record_reply(cap, None, None, false)
     }
 
