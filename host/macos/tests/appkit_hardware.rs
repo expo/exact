@@ -440,6 +440,9 @@ fn build_window_fixture(
             "Input.swift" if live => mail::window_input(&root, "MailWheelWindow"),
             "Input.swift" if name == "ListWeights" => mail::window_input(&root, "LabelScaleWindow"),
             "Input.swift" if name == "Words" => mail::window_input(&root, "WordsWindow"),
+            "Input.swift" if name == "ListEditorEvents" => {
+                mail::window_input(&root, "EditorWindow")
+            }
             _ => host.join(source),
         };
         compile.arg(path);

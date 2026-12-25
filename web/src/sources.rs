@@ -19,8 +19,8 @@ mod topology;
 pub(crate) use pages::page_helpers;
 pub(crate) use pages::row as paginated_row;
 pub(crate) use platform_sources::{
-    guard_sources, guards_wait, omit_unread_viewport, platform, platforms, renumber_guards,
-    subscription_only, viewport_placeholder,
+    guard_sources, guards_read, guards_wait, omit_unread_viewport, platform, platforms,
+    renumber_guards, subscription_only, viewport_placeholder,
 };
 use platform_sources::{viewport_size, VIEWPORT_PLACEHOLDER_REFUSAL};
 pub(crate) use topology::paint_guard;
@@ -713,6 +713,7 @@ pub(crate) fn wire(
         || request_helpers(plan)
         || keyed(plan)
         || !plan.resource_pages.is_empty()
+        || crate::routes::fence_calls(plan)
         || read_only(plan) && retry_turn(plan);
     let gates = reuse.then_some(choose(routed_reads, "routeGates();", "gates();"));
     runtime = spent(plan, runtime, gates, instances, late)?;
