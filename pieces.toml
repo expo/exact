@@ -837,6 +837,7 @@ grow = [
   [6, "The web server of `exact dev` keeps the files of a build that changed nothing until the next one has linked its images and fonts."],
   [8, "Choose the iOS Simulator before exact dev ios builds the web preview."],
   [1, "Show the steps of an Android build while it runs."],
+  [427, "Contract editors show checked types and call parameters, follow quoted design tokens to their declarations and complete test targets and attributes while a view is unfinished."],
 ]
 
 [[piece]]
