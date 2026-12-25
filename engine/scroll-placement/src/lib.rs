@@ -491,6 +491,11 @@ impl Planner {
             self.epochs.0 = ack.epoch;
             if live {
                 self.hold_rows();
+                // A host can skip every report before a list's first drag.
+                if self.has(F_TRANSLATED) && !self.has(F_HAS_POS) {
+                    self.pos = [ack.offset; 2];
+                    self.flags |= F_HAS_POS;
+                }
             }
             return self.publish_end(false);
         }

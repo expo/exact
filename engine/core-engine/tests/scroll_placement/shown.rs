@@ -24,6 +24,8 @@ struct Case {
     raw: f64,
     shown: f64,
     epoch: u32,
+    /// The host has yet to report this list.
+    unseen: bool,
     errors: Vec<String>,
 }
 
@@ -118,6 +120,7 @@ impl Case {
             raw: start,
             shown: start,
             epoch: 0,
+            unseen: false,
             errors: vec![],
         };
         case.take();
@@ -197,6 +200,7 @@ impl Case {
                         y(6) != 0.,
                     )
                 }
+                "scroll" if self.unseen => continue,
                 "scroll" => {
                     self.engine.set_scroll_interactive(y(3) != 0.);
                     scroll_observation(h.session, h.generation, target, y(1), y(2), y(4) != 0.)
@@ -317,8 +321,10 @@ impl Case {
 
     fn run(mut self, host: &mut Host, steps: &str, finish: f64) -> Vec<String> {
         let (port, extent) = self.geometry();
+        self.unseen = steps.starts_with("unseen");
         self.send(host, &format!("open {port} {extent} {}", self.raw));
         self.send(host, "range");
+        self.unseen = false;
         self.drain(host);
         if !steps.contains("begin") {
             self.send(host, "begin");
@@ -340,6 +346,7 @@ impl Case {
                 }
                 "begin" | "queue" | "lift" | "flush" | "range" => self.send(host, word),
                 "ack" => self.ack(),
+                "unseen" => {}
                 _ if word.starts_with(['=', '~']) => {
                     self.deliver(host, word[1..].parse().unwrap());
                     if word.starts_with('=') {
@@ -590,8 +597,31 @@ pub fn exercise(command: &mut Command) {
             40.,
         ),
         (400., 200, 40, false, "trim =-320 -300 60 lift queue", 60.),
-        // A drag can enter the added rows before it ends.
-        (100., 200, 40, false, "page =80 -140 lift queue", 40.),
+        // A list without listeners reports nothing before its first drag.
+        (
+            0.,
+            200,
+            40,
+            false,
+            "unseen begin 50 page =80 lift queue",
+            130.,
+        ),
+        (
+            0.,
+            200,
+            40,
+            false,
+            "unseen begin 50 crop =-50 lift queue",
+            0.,
+        ),
+        (
+            0.,
+            380,
+            80,
+            false,
+            "unseen begin 50 page =1600 lift queue",
+            1650.,
+        ),
         // Rows go out above a still finger near the start.
         (100., 200, 40, false, "crop =-160 lift queue", 0.),
         (100., 200, 40, false, "crop =-160 40 lift queue", 40.),
@@ -600,9 +630,19 @@ pub fn exercise(command: &mut Command) {
         errors.extend(Case::new(start, port, height, follow).run(&mut host, steps, finish));
     }
     if cfg!(exact_android_canvas) {
-        // UIKit resists travel beyond its own start. Android reports it.
-        let steps = "page =1600 -800 flush drain -200 flush drain lift queue";
-        errors.extend(Case::new(100., 380, 80, false).run(&mut host, steps, 700.));
+        // A drag can enter the added rows before it ends. UIKit resists
+        // travel beyond its own start, which the fixture does not model.
+        for (port, height, steps, finish) in [
+            (200, 40, "page =80 -140 lift queue", 40.),
+            (
+                380,
+                80,
+                "page =1600 -800 flush drain -200 flush drain lift queue",
+                700.,
+            ),
+        ] {
+            errors.extend(Case::new(100., port, height, false).run(&mut host, steps, finish));
+        }
     }
     for start in [0, 1, 40, 400] {
         for by in [1, 39, 40, 50, 79, 80, 81] {

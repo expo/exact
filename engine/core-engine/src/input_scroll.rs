@@ -426,7 +426,7 @@ where
             let remeasures = session.window_remeasures(id);
             if let Some((offset, maximum)) = session.observed_window_position(id) {
                 let mut at = apply(offset, maximum)?;
-                #[cfg(all(exact_native, exact_android_canvas))]
+                #[cfg(exact_native)]
                 let reported = at;
                 // A window with no scroll listeners may be reporting a prefetch hint.
                 let native = native_maximum
@@ -469,11 +469,12 @@ where
                 if let (Some(limit), Some(pixel)) = (native_maximum, self.view.places_lists) {
                     let clip = at;
                     // A drag into added rows is above the gesture's own start.
-                    #[cfg(exact_android_canvas)]
-                    {
-                        at = reported;
-                    }
-                    at = session.report_list(id, at, limit, self.view.scroll_live, pixel);
+                    let from = if cfg!(exact_android_canvas) {
+                        reported
+                    } else {
+                        at
+                    };
+                    at = session.report_list(id, from, limit, self.view.scroll_live, pixel);
                     drawn = at - clip;
                 }
                 let mut maximum = maximum;
