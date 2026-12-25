@@ -5,6 +5,8 @@ use exact_windows::{
     titlebar::{Cutout, TitleBar},
     Answer, Calls, Sources,
 };
+#[path = "desktop/alone.rs"]
+mod alone;
 #[path = "desktop/isolated.rs"]
 mod isolated;
 #[allow(dead_code)]
@@ -360,8 +362,6 @@ unsafe fn composed(hwnd: HWND, x: i32, y: i32) -> COLORREF {
     pixel
 }
 
-const DESKTOP: &str = "EXACT_TITLE_BAR_DESKTOP";
-
 struct Page;
 
 impl Calls for Page {
@@ -377,28 +377,9 @@ impl Sources for Page {
 #[test]
 #[ignore = "requires a signed-in Windows session"]
 fn a_page_keeps_its_button_and_moves_by_the_space_beside_it() {
-    // The app presents from a thread of its own. A new thread starts on the desktop of its
-    // process, and GDI refuses to clear a window on any other, so run on the private one.
-    let Ok(made) = std::env::var(DESKTOP) else {
-        let desktop = isolated::enter().unwrap();
-        let program = std::env::current_exe().unwrap();
-        let name = std::thread::current().name().unwrap().to_owned();
-        let arguments = format!("--ignored --exact {name} --nocapture");
-        let made = desktop.as_ref().to_string();
-        let variables = Some(&[(DESKTOP, made.as_str())][..]);
-        unsafe {
-            use windows::Win32::{Foundation::WAIT_OBJECT_0, System::Threading::*};
-            let program = program.to_str().unwrap();
-            let (child, _) =
-                process::start_with(desktop.as_ref(), program, &arguments, variables).unwrap();
-            assert_eq!(WaitForSingleObject(*child.0, 90_000), WAIT_OBJECT_0);
-            let mut code = 1;
-            GetExitCodeProcess(*child.0, &mut code).unwrap();
-            assert_eq!(code, 0);
-        }
+    if !alone::alone(90) {
         return;
-    };
-    assert!(isolated::private(&made.into()).unwrap());
+    }
     let source = r##"component App:
   state count = 0
   action add:

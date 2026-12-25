@@ -4585,10 +4585,11 @@ entry.
     focus even with the control focused on its own thread.
     [Select a read-only note](../host/windows/form/tests/desktop/reflow.rs)
     there, then Tab to an editable subject. At each stop check thread
-    focus, both inactive flags and the live caret offset. In the
-    [foreground draft](../host/windows/form/tests/mixed.rs) require focus
-    to follow Tab and check the [active caret](../host/windows/form/tests/desktop/ranges.rs)
-    at the selected range's end.
+    focus, both inactive flags and the live caret offset. In a
+    [draft of another process](../host/windows/form/tests/mixed.rs) require
+    thread focus to follow Tab and check the [caret](../host/windows/form/tests/desktop/ranges.rs)
+    at the selected range's end. No test opens a foreground window, so
+    look at both active flags by hand.
   - Expose [Text and Text2](../host/windows/src/field/control/access/range.rs)
     on ordinary fields. Use Edit for a single line and Document for multiple
     lines. Report text changes after posting edits and selection changes
@@ -4880,6 +4881,8 @@ entry.
     and selection again before applying a command. Cancel on any change.
     [Dismiss an active menu](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-endmenu)
     on close so the window pump can finish pending edits.
+    [Choose by key](../host/windows/form/tests/desktop/menu.rs) in the menu
+    loop itself, and close the window from inside it.
     W3 still qualifies the Forma menu and touch handles.
   - In an editable ordinary field with a constant `spellcheck=true`,
     offer corrections for one selected word of up to 64 UTF-16 units.
@@ -4899,8 +4902,8 @@ entry.
     the range before showing the menu. Query again after the choice
     and repeat the focus and selection checks before [reconversion](https://learn.microsoft.com/en-us/windows/win32/api/ctffunc/nf-ctffunc-itffnreconversion-reconvert).
     [Select a syllable between emoji](../host/windows/form/tests/desktop/conversion.rs)
-    from another process. Check the Menu key, Shift+F10, commit, Undo,
-    Redo and dismissal after returning to the original reading.
+    from another process. Check commit, Undo, Redo and
+    dismissal after returning to the original reading.
   - While the field owns mouse capture, extend a drag beyond the left
     or right edge of an input or above or below a textarea. Use the
     latest pointer position on each timer tick. Preserve the anchor and
