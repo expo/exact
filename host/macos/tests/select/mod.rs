@@ -132,13 +132,15 @@ fn stepper_holds_at_its_last_step() {
   state perDay = 10
   state locked = false
   state log = ""
+  action choose(n: number):
+    perDay = n
   action commit(n: number):
     log = `${log}${n} `
   action lock:
     locked = !locked
   view:
     column align-items="flex-start":
-      input type="range" appearance="-exact-stepper" min=5 max=32 step=5 bind=perDay change=commit disabled=locked aria-label="New cards"
+      input type="range" appearance="-exact-stepper" min=5 max=32 step=5 value=perDay input=choose change=commit disabled=locked aria-label="New cards"
       button "Lock" press=lock aria-label="Lock"
       text `${perDay}: ${log}`
 "#,

@@ -612,7 +612,8 @@ fn macos_locates_unpresented_roles_and_field_types_before_packaging() {
         .replace("marquee", "group")
         .replace("type=\"file\"", "type=\"checkbox\"")
         .replace("type=\"radio\"", "type=\"date\"")
-        .replace(" step=\"900\"", "");
+        .replace(" min=\"2027\" step=\"90\"", "")
+        .replace(" step=\"7\"", "");
     for ty in ["text", "email", "password"] {
         let app = shown.replace("type=\"color\"", &format!("type=\"{ty}\""));
         let (out, _) = run(
