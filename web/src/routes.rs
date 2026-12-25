@@ -1281,6 +1281,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         .iter()
         .any(|r| r.presentation != exact_plan::RoutePresentation::Push);
     let source = select_template(&source, "modal", has_modal);
+    let source = select_template(&source, "sheets", split::declared_sheets(plan));
     let source = select_template(&source, "tab-contexts", tab_contexts(plan));
     let source = select_template(&source, "reset", ops.reset || refusable_tabs(plan));
     let source = select_template(&source, "select", ops.select);
