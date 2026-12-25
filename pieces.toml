@@ -614,6 +614,7 @@ grow = [
   [14, "Labels apply word spacing across no-break spaces, and web Markdown keeps headings, lists and quotes accessible around empty lines and blocks without text."],
   [53, "App diagnostics count character columns, locate invalid region children, identify SVG filter primitives and preserve the player requirement when a literal media target has its own error."],
   [27, "On the web, a pressed element takes the opacity and scale of its `:active` block and eases to them."],
+  [52, "Publish a constant condition that owns a child's state like its arm. A page with `if true` around a component that owns state did not build: the state counted as local to a region that can change."],
 ]
 
 [[piece]]
