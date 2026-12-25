@@ -180,90 +180,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 }
 
-#[cfg(all(feature = "app-modules", not(exact_core_product)))]
-impl<const SELECT: u32> Session<true, SELECT> {
-    /// The callback sees the proposed event. Commit its writes and the resource
-    /// together, consuming the request only on close or failure.
-    pub fn stream_turn(
-        &mut self,
-        cap: crate::WorkCapability,
-        answer: Option<exact_core_data::Answer>,
-        callback: Option<ActionsId>,
-        terminal: bool,
-    ) -> Result<Vec<SlotsId>, ActionError> {
-        use exact_core_eval::ResourcePart;
-        let Some(crate::WorkTarget::Resource(index)) = self.work_target(cap) else {
-            return Err(ActionError::MissingRouter);
-        };
-        let mut changes = BTreeMap::new();
-        if let Some(value) = &answer {
-            let state = self.state.as_ref().ok_or(ActionError::MissingRouter)?;
-            let book = self.data().ok_or(ActionError::MissingRouter)?;
-            let cell = |part| book.cell(index, part);
-            if let Ok(value) = value {
-                changes.insert(
-                    cell(ResourcePart::Value),
-                    state.resource_write(index, value.clone()),
-                );
-            }
-            changes.insert(cell(ResourcePart::Pending), Value::Bool(false));
-            changes.insert(cell(ResourcePart::Failed), Value::Bool(value.is_err()));
-            changes.insert(cell(ResourcePart::Current), Value::Bool(value.is_ok()));
-            if let Some(cell) = state.failure_cell(index) {
-                changes.insert(cell, crate::WorkFailure::option(value.as_ref().err()));
-            }
-        }
-        let (reply, sample) = if terminal {
-            (answer.map(|value| (cap, value)), None)
-        } else {
-            (
-                None,
-                answer.and_then(Result::ok).map(|value| (index, value)),
-            )
-        };
-        self.settle_with_reply(
-            &Context::default(),
-            |plan, state| {
-                // Resolve the event's dependent derives before the callback reads
-                // them. Settlement publishes dependencies only if the turn commits.
-                let Some(action) = callback else {
-                    return Ok(ActionIntents::default());
-                };
-                let graph = &state.graph;
-                let mut affected: BTreeSet<_> = changes
-                    .keys()
-                    .flat_map(|&i| graph.readers[i].iter())
-                    .collect();
-                let mut scratch = exact_core_eval::Scratch::default();
-                while let Some(i) = affected.pop_first() {
-                    let target = &graph.bindings[i].target;
-                    let Destination::Derive(slot, ..) = target else {
-                        continue;
-                    };
-                    let mut scope = Image::<true>::new(state, &changes);
-                    let (value, _) = state
-                        .eval_binding(plan, i, target, &mut scope, &mut scratch)
-                        .map_err(ActionError::Trap)?;
-                    let cell = slot.0 as usize;
-                    let previous = changes.get(&cell).unwrap_or(&graph.slots[cell].value);
-                    if !exact_core_eval::equivalent(previous, &value) {
-                        changes.insert(cell, value);
-                        affected.extend(graph.readers[cell].iter());
-                    }
-                }
-                let mut scope = Image::<true, SELECT>::new(state, &changes);
-                scope.evaluate(plan, Call::new(plan, action, &[])?)?;
-                scope.intents()
-            },
-            |_, _| Ok(()),
-            reply,
-            false,
-            [],
-            sample,
-        )
-    }
-}
-
 /// Refuse an invalid input before reserving a turn. Calls made within a turn use the same check.
 pub(super) struct Call<'a>(ActionsId, &'a [Value]);
 
@@ -350,7 +266,7 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
         Ok(())
     }
 
-    fn intents(self) -> Result<ActionIntents, ActionError> {
+    pub(super) fn intents(self) -> Result<ActionIntents, ActionError> {
         if DATA {
             for send in &self.turn.sends {
                 send.check_arguments().map_err(ActionError::Trap)?;

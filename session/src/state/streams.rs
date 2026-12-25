@@ -117,6 +117,13 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 };
             }
         }
+        if let api::TestComparison::Sent(_) = comparison {
+            if let Some((source, _)) = path.split_once('.').filter(|(s, _)| local_stream(plan, s)) {
+                return Err(format!(
+                    "The runner keeps no arguments for the local stream `{source}`. Count its subscriptions with `expect sent {source} times == N`."
+                ));
+            }
+        }
         self.engine.test_matches(path, comparison)
     }
 
@@ -167,7 +174,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     pub(super) fn advance_test(&mut self, step: TestClock) -> Result<Option<TestClock>, String> {
         let now = self.engine.read_engine().now_ms();
         let (until_ms, fired) = match step {
-            TestClock::Advance(ms) | TestClock::RealSlice(ms) => (now + ms, 0),
+            TestClock::Advance(ms) => (now + ms, 0),
+            // Each slice already follows the wall clock, so an event lands at its end.
+            TestClock::RealSlice(_) => return self.engine.test_clock(step),
             TestClock::Resume { until_ms, fired } => (until_ms, fired),
         };
         let Some((_, at)) = self.next_stream().filter(|(_, at)| *at < until_ms) else {
@@ -201,7 +210,6 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             return false;
         }
         let stream = self.streams.get_mut(&ticket).unwrap();
-        let (cap, work) = &self.books.held[&ticket];
         let end = match &stream.fixture.provider {
             Provider::Http(spec) => spec.on_end,
             Provider::Module(_) => None,
@@ -209,31 +217,32 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         let next = stream.take(end);
         let mut invalid = next.is_err();
         let mut event = next.unwrap_or(TestStream::End(Some("Invalid stream value"), end));
-        let mut verdict = self.engine.test_stream(cap, &event);
-        if matches!(verdict, Verdict::ReplyRefused | Verdict::CommitRefused) {
-            invalid = true;
-            if !matches!(event, TestStream::End(..)) {
-                event = TestStream::End(Some("Invalid stream event"), end);
-                verdict = self.engine.test_stream(cap, &event);
+        loop {
+            let (cap, work) = &self.books.held[&ticket];
+            let verdict = self.engine.test_stream(cap, &event);
+            let ending = matches!(event, TestStream::End(..));
+            let refused = matches!(verdict, Verdict::ReplyRefused | Verdict::CommitRefused);
+            if !refused && verdict != Verdict::Accepted {
+                table.error(format!(
+                    "Stream {} delivery was refused ({verdict:?})",
+                    work.target
+                ));
             }
-            if verdict == Verdict::CommitRefused && end.is_some() {
-                event = TestStream::End(Some("Stream end action refused"), None);
-                verdict = self.engine.test_stream(cap, &event);
+            let ended = ending || !refused && verdict != Verdict::Accepted;
+            if ended {
+                self.books.outstanding.remove(&ticket);
+                self.streams.remove(&ticket);
             }
+            self.absorb(Some((ticket, Entry::Stream(ticket, event))));
+            if ended || !refused {
+                break;
+            }
+            invalid |= verdict == Verdict::ReplyRefused;
+            event = TestStream::End(Some("Invalid stream event"), end);
         }
-        if verdict != Verdict::Accepted {
-            table.error(format!(
-                "Stream {} delivery was refused ({verdict:?})",
-                work.target
-            ));
-        }
-        if matches!(event, TestStream::End(..)) || verdict != Verdict::Accepted {
-            self.books.outstanding.remove(&ticket);
-            self.streams.remove(&ticket);
-        }
-        self.absorb(Some((ticket, Entry::Stream(ticket, event))));
+        // A refused callback is reported by its own turn.
         if invalid {
-            self.record_test_failure(ticket, verdict);
+            self.record_test_failure(ticket, Verdict::ReplyRefused);
         }
         true
     }
@@ -248,7 +257,8 @@ impl<C> Books<C> {
     ) -> Result<(), String> {
         let (cap, _) = self.held.get(&ticket).ok_or("stream was never released")?;
         let verdict = engine.test_stream(cap, event);
-        if verdict != Verdict::Accepted {
+        // The refused turn is in the journal, so it refuses again.
+        if !matches!(verdict, Verdict::Accepted | Verdict::CommitRefused) {
             return Err(format!("stream delivery replays as {verdict:?}"));
         }
         if matches!(event, TestStream::End(..)) {
