@@ -146,9 +146,9 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
     window?.makeFirstResponder(self)
     takeAnchor()
     if unit == .character, event.modifierFlags.contains(.shift), let base = anchor?.range {
-      let fixed =
-        (selectedRange?.lowerBound ?? base.lowerBound) < base.lowerBound
-        ? base.upperBound : base.lowerBound
+      // A click before the selected word keeps that word.
+      let start = min(selectedRange?.lowerBound ?? base.lowerBound, range.lowerBound)
+      let fixed = start < base.lowerBound ? base.upperBound : base.lowerBound
       anchor = (fixed..<fixed, .character)
     } else {
       anchor = (range, unit)

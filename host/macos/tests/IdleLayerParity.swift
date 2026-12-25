@@ -412,6 +412,9 @@ private func checkGlyphSelection(_ host: SessionView) {
   precondition(
     replaceParagraph(longer, in: storage, keeping: selected, keepOnAppend: true) == selected)
   point(10, clicks: 2)
+  point(4, shift: true)
+  precondition(label.selectedRange == 4..<11, "a Shift-click dropped the selected word")
+  point(10, clicks: 2)
   precondition(label.selectedRange == 7..<11, "double click selected the whole label")
   point(14, drag: true)
   precondition(label.selectedRange == 7..<16)
