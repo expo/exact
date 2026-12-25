@@ -268,6 +268,11 @@ than the beta still needs that reason answered.
   in its [dashboard pattern](../contract/reference/docs/patterns/dashboard/app.contract)
   and [money recipe](../contract/reference/docs/recipes/money.md).
 
+- **Formats in the app's language on iOS** (LLP 1060 §2). The owner waiver of 2026-12-23
+  covers `formatDate`, `formatDay`, `formatTime` and `formatNumber` with string tables on iOS.
+  A weekly chart names its bars in Japanese with them. All four remain deferred on Android and
+  Linux in other languages than `en-US`.
+
 - **Manual iOS update checks** (LLP 1207 D8, LLP 1172.014 E8), granted 2026-12-18 under the owner's delegation, pending ratification.
   The food log settings screen can call `deliveryCheck()` when the app
   links signed delivery. It reads the result through `exactDelivery()`.
@@ -412,7 +417,7 @@ than the beta still needs that reason answered.
   ([LLP 1209.009](../llp/1209.009-authoring-ergonomics-and-ide-tooling.rfc.md) D3): compiler-table
   syntax grammar (`P11`/`P15`), `exact fmt`, and save-time `exact check --json` diagnostics.
   The owner waiver of 2026-12-23 admits `exact lsp` for live Contract checks,
-  symbol navigation, rename, formatting and suggested edits.
+  completion, symbol navigation, rename, formatting and suggested edits.
 - **Reactive documents, server-driven screens, and streamed widgets**
   ([LLP 1210](../llp/1210-server-driven-ui-and-streamed-widgets.research.md),
   [LLP 1210.000](../llp/1210.000-reactive-documents-and-streamed-widgets.rfc.md) D1–D7; owner
@@ -505,8 +510,9 @@ than the beta still needs that reason answered.
   `<audio>` playback, media events, local asset hashing, and gallery/route transition pause/cleanup,
   preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`). Standalone iOS
   `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
-  `currentTime` and `fastSeek`. `fastSeek` also moves a Web `video` or `audio` and a video of a
-  standalone iOS or Mac app (owner waiver 2026-12-23).
+  `currentTime` and `fastSeek`. A standalone iOS `video` reports the same events. `fastSeek` also
+  moves a Web `video` or `audio` and a video of a standalone iOS or Mac app (owner waiver
+  2026-12-23).
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)
