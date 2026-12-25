@@ -43,6 +43,19 @@ fn points_to(props: &Properties, name: &Text) -> bool {
     })
 }
 
+/// UIKit's order for the rows of the menu this trigger opens.
+pub(super) fn menu_order(props: &Properties) -> u32 {
+    let columns = props.carried();
+    match columns
+        .as_ref()
+        .and_then(|c| c.get(PropId::MenuOrder as u16))
+    {
+        Some(Value::Str(order)) if *order == "fixed" => 1,
+        Some(Value::Str(order)) if *order == "priority" => 2,
+        _ => 0,
+    }
+}
+
 impl Dialogs {
     pub(super) fn menus<'a>(
         &self,
@@ -102,13 +115,27 @@ impl Dialogs {
                 flat.insert(node);
             }
             let mut opened = false;
+            // A section adds its rows to the menu. Its text is the title.
+            let role = |id: u32| {
+                sides
+                    .roles
+                    .get(&u64::from(id))
+                    .map_or(0, |(row, _)| row.role)
+            };
+            let mut rows = Vec::new();
             for &child in children {
-                if Some(child) == submenu
-                    || sides
-                        .roles
-                        .get(&u64::from(child))
-                        .is_some_and(|(row, _)| row.role == exact_scene::Role::Separator as u32)
-                {
+                if role(child) != exact_scene::Role::Group as u32 {
+                    rows.push(child);
+                    continue;
+                }
+                for &row in &item_at(child)?.children {
+                    if item_at(row)?.node.kind != Kind::Text as u32 {
+                        rows.push(row);
+                    }
+                }
+            }
+            for child in rows {
+                if Some(child) == submenu || role(child) == exact_scene::Role::Separator as u32 {
                     continue;
                 }
                 let (p, pressed) = self.parts.get(&child).ok_or(POPOVER_ERR)?;
@@ -243,6 +270,10 @@ impl Menus {
         {
             return Err(POPOVER_ERR.into());
         }
-        Ok(Some(exact_scene::ContextMenu::new(node, *root)))
+        Ok(Some(exact_scene::ContextMenu::new(
+            node,
+            *root,
+            menu_order(props),
+        )))
     }
 }

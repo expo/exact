@@ -2648,6 +2648,15 @@
             1,
             6
           ]
+        ],
+        [
+          "menu_order",
+          "u32",
+          [
+            0,
+            2
+          ],
+          "UIKit's order for the menu's rows: 0 automatic, 1 fixed, 2 priority"
         ]
       ]
     },
@@ -3610,6 +3619,15 @@
         [
           "target",
           "u32"
+        ],
+        [
+          "menu_order",
+          "u32",
+          [
+            0,
+            2
+          ],
+          "UIKit's order for the menu's rows: 0 automatic, 1 fixed, 2 priority"
         ]
       ]
     },
@@ -5799,8 +5817,8 @@
   "advisory_version_bit": 524288,
   "field_decorations_version_bit": 2097152,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 326,
-  "admission_version": 327,
+  "native_version": 330,
+  "admission_version": 331,
   "field_traits": {
     "content": [
       [
@@ -6512,8 +6530,8 @@
   },
   "vector_version": 307,
   "typography_vector_version": 308,
-  "native_vector_version": 328,
-  "admission_vector_version": 329,
+  "native_vector_version": 332,
+  "admission_vector_version": 333,
   "vector_kinds": [
     {
       "name": "Svg",

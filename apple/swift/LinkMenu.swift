@@ -64,13 +64,31 @@ final class LinkMenu: UIContextMenuInteraction {
 
   // A deferred placeholder changes the size of the menu during the lift.
   // Only use one while a previous input is still in flight.
-  static func menu(_ host: SessionView, _ provider: @escaping Provider) -> UIMenu? {
+  static func menu(
+    _ host: SessionView, title: @escaping @MainActor () -> String = { "" },
+    _ provider: @escaping Provider
+  ) -> UIMenu? {
     guard host.canResolveMenuNow else {
-      return UIMenu(children: [UIDeferredMenuElement(provider)])
+      // The input in flight can change the title, so it arrives with the rows.
+      return UIMenu(children: [
+        UIDeferredMenuElement { complete in
+          provider { items in
+            let title = title()
+            complete(
+              items.isEmpty || title.isEmpty
+                ? items : [UIMenu(title: title, options: .displayInline, children: items)])
+          }
+        }
+      ])
     }
     var items: [UIMenuElement] = []
     provider { items = $0 }
-    return items.isEmpty ? nil : UIMenu(children: items)
+    return items.isEmpty ? nil : UIMenu(title: title(), children: items)
+  }
+
+  fileprivate func title(_ host: SessionView) -> String {
+    guard let scene = host.snapshot, let menu = source(host) else { return "" }
+    return menuTitle(scene, menu.node)
   }
 
   private func source(_ host: SessionView) -> ExactSceneNode? {
@@ -131,11 +149,15 @@ extension SessionView: UIContextMenuInteractionDelegate {
   func contextMenuInteraction(
     _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
   ) -> UIContextMenuConfiguration? {
-    guard let opening = (interaction as? LinkMenu)?.opening(self) else { return nil }
-    return UIContextMenuConfiguration(identifier: opening.id, previewProvider: nil) {
-      [weak self] _ in
+    guard let link = interaction as? LinkMenu, let opening = link.opening(self) else { return nil }
+    let configuration = UIContextMenuConfiguration(identifier: opening.id, previewProvider: nil) {
+      [weak self, weak link] _ in
       guard let self else { return nil }
-      return LinkMenu.menu(self, opening.provider)
+      return LinkMenu.menu(
+        self, title: { [weak self] in self.flatMap { link?.title($0) } ?? "" }, opening.provider)
     }
+    let binding: ExactSceneContextMenu? = snapshot?.row(link.id, .contextmenu)
+    configuration.preferredMenuElementOrder = menuElementOrder(binding?.menu_order)
+    return configuration
   }
 }

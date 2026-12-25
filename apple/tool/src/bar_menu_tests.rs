@@ -526,3 +526,62 @@ fn bar_menu_checks_retained_spacers_and_slot_fills() {
             .any(|r| r.key.as_deref() == Some("host.ios.unpresented-popover")));
     }
 }
+
+#[test]
+fn a_titled_section_keeps_the_rules_of_its_menu() {
+    let page = r#"component App:
+  state picked = ""
+  action pick(v: string):
+    picked = v
+  view:
+    column:
+      button "Sort" popovertarget="m"
+      column id="m" role="menu" popover="auto":
+        column role="group" aria-label="Library":
+          button "Title" press=pick("title") popovertarget="m" popovertargetaction="hide"
+      text picked
+"#;
+    let titled = page.replace(
+        "aria-label=\"Library\":\n",
+        "aria-labelledby=\"library\":\n          text \"Library\" id=\"library\"\n",
+    );
+    let bar = BAR_MENU
+        .replace(
+            "            for i in",
+            "            column role=\"group\" aria-label=\"Library\":\n             for i in",
+        )
+        .replace("              button role", "               button role")
+        .replace("                text i", "                 text i");
+    let check = |source: &str| {
+        let (dir, plan) = compile_ios_plan(source);
+        admit_ios_plan(&plan, dir.path(), false)
+    };
+    for source in [page, &titled, &bar] {
+        check(source).unwrap_or_else(|e| panic!("{source}\n{e:?}"));
+    }
+    let row = page
+        .lines()
+        .find(|line| line.contains("press=pick"))
+        .unwrap();
+    for (source, from, to) in [
+        (page, "action=\"hide\"", "action=\"show\""),
+        (page, "role=\"group\"", "role=\"list\""),
+        (page, row, "          hr"),
+        (page, row, "          text \"Title\""),
+        (
+            page,
+            row,
+            &format!("          column role=\"group\":\n  {row}"),
+        ),
+        (&titled, "id=\"library\"", "id=\"other\""),
+    ] {
+        assert!(source.contains(from), "{from}");
+        let errors = check(&source.replace(from, to)).expect_err(to);
+        assert!(
+            errors
+                .iter()
+                .any(|r| r.key.as_deref() == Some("host.ios.unpresented-popover")),
+            "{to}: {errors:?}"
+        );
+    }
+}
