@@ -33,7 +33,7 @@ pub(super) fn desugar_binds(c: &mut Component, pairs: &ComponentPairs) -> Result
 struct Bindings<'a> {
     pairs: &'a ComponentPairs,
     states: BTreeSet<&'a str>,
-    setters: BTreeMap<(String, Option<String>), crate::Action>,
+    setters: BTreeMap<(String, String), crate::Action>,
     list_press: Option<crate::Span>,
 }
 
@@ -69,7 +69,10 @@ impl Bindings<'_> {
         let next = self.setters.len();
         let setter = self
             .setters
-            .entry((path.clone(), ty.map(ToString::to_string)))
+            .entry((
+                path.clone(),
+                ty.map_or("string".into(), ToString::to_string),
+            ))
             .or_insert_with(|| {
                 // The update reads its base on dispatch. Its parameter must never hide that base.
                 let param = if field.is_some() {
@@ -87,6 +90,7 @@ impl Bindings<'_> {
                     },
                 };
                 let name = match ty {
+                    None => format!("@__bind_{path}_string"),
                     Some(TypeExpr::Named(n, _))
                         if matches!(n.as_str(), "string" | "number" | "bool") =>
                     {
@@ -110,6 +114,10 @@ impl Bindings<'_> {
                     span,
                 }
             });
+        // A text control and a `select` on one state share its setter, which then takes a string.
+        if let (Some(ty), [param]) = (ty, setter.params.as_mut_slice()) {
+            param.ty.get_or_insert_with(|| ty.clone());
+        }
         bind.name = prop.into();
         attrs.insert(
             pos + 1,

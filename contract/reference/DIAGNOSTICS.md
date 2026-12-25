@@ -2800,7 +2800,7 @@ component Region:
 ```
 
 ```text
-5:23 [type-handler-event] `select` uses `change=handler` when an option is chosen (receiving the selected `string`); `select=` is the text-selection event (`MarkdownSelection` / `InputEvent`)
+5:23 [type-handler-event] `select` uses `change=handler` when an option is chosen (receiving the option's `value`); `select=` is the text-selection event (`MarkdownSelection` / `InputEvent`)
 ```
 
 ### `type-handler-payload`
