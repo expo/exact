@@ -1138,6 +1138,7 @@ fn origin_archives_select_catalog_and_list_readers_from_the_envelope() -> Result
             archive,
             origin: &selected,
             press_detail: false,
+            context_events: true,
             popover_side: false,
             button_hints: false,
             live_options: false,
@@ -1150,6 +1151,7 @@ fn origin_archives_select_catalog_and_list_readers_from_the_envelope() -> Result
         )?;
         let (_, account) =
             delivery::archive_command(target, "account-origin", Some(account), false)?;
+        assert!(account.iter().any(|s| s.contains("exact_context_events")));
         for args in [origin, account] {
             assert_eq!(
                 args.iter().any(|s| s.contains("exact_localized")),

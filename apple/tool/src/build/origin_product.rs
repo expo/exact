@@ -181,6 +181,7 @@ pub(super) fn product_archive(
                 origin,
                 button_hints: hooks.button_hints,
                 press_detail: hooks.press_detail,
+                context_events: hooks.context_events,
                 popover_side: hooks.popover_side,
                 live_options: hooks.live_options,
             }),
@@ -212,7 +213,7 @@ pub(super) fn command(
     catalogue_flags(&mut flags, catalogue, images);
     let supported = if selected.list_selection {
         flags.contains(&"exact_native")
-    } else if hooks.press_detail {
+    } else if hooks.press_detail || hooks.context_events {
         catalogue == "rust-native"
     } else {
         catalogue == "rust"
@@ -228,6 +229,9 @@ pub(super) fn command(
     );
     if hooks.press_detail {
         directory.as_mut_os_string().push("-press-detail");
+    }
+    if hooks.context_events {
+        directory.as_mut_os_string().push("-context");
     }
     if images {
         directory.as_mut_os_string().push("-img");
@@ -253,6 +257,7 @@ pub(super) fn command(
     }
     flags.extend(cfgs([
         (hooks.press_detail, "exact_press_detail"),
+        (hooks.context_events, "exact_context_events"),
         (selected.localized, "exact_localized"),
         (selected.list_selection, "exact_list_selection"),
     ]));

@@ -413,6 +413,7 @@ pub(super) struct SwiftHooks {
     pub app_accent: Option<[u32; 2]>,
     pub window_tint: bool,
     pub hover: bool,
+    pub context_events: bool,
     pub visual_effects: bool,
     pub snap: bool,
     pub document_head: bool,
@@ -603,6 +604,7 @@ impl SwiftHooks {
         self.keyboard_geometry = shared || selection::keyboard_geometry(plan);
         self.field_keys = shared || selection::window_keys(plan);
         self.hover = shared || selection::listens(plan, exact_plan::EventKind::Hover);
+        self.context_events = shared || selection::context_events(plan);
         self.group_opacity = appearance || selection::group_opacity(plan);
         self.spring_links = shared || selection::spring_links(plan);
         self.drag_links = shared || selection::drag_links(plan);
