@@ -122,8 +122,8 @@ Every host accepts all seven fields of `exactTime()`.
 | `onLine` | `bool` | Web | `true` |
 | `navigationType` | `string` | Web | `""` |
 | `name` | `string` | macOS (the window's name) | `""`. The web refuses it |
-| `persisted` | `bool` | macOS, Windows ([with `keepRunning`](../docs/site/pages/platforms/windows.md#keep-running-without-a-window)) | `false`. The web refuses it |
-| `restores` | `number` | macOS, Windows ([with `keepRunning`](../docs/site/pages/platforms/windows.md#keep-running-without-a-window)) | 0. The web refuses it |
+| `persisted` | `bool` | macOS, Windows (with [`keepRunning`](../docs/site/pages/platforms/windows.md#keep-running-without-a-window) or [an icon in the notification area](../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area)) | `false`. The web refuses it |
+| `restores` | `number` | macOS, Windows (with [`keepRunning`](../docs/site/pages/platforms/windows.md#keep-running-without-a-window) or [an icon in the notification area](../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area)) | 0. The web refuses it |
 | `frozen`, `canShareFiles`, `canOpenFiles`, `iframePartition` | `bool` | None | `false`. The web refuses them |
 
 Because `onLine` is always `true` in a native app, handle a failed request
