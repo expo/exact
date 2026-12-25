@@ -12,7 +12,7 @@ pub(super) enum Publication {
 
 /// Omit ESM when admission relies on the native carrier.
 pub fn stateless_product(req: &BuildRequest<'_>, env: &PublicEnv) -> Result<Product, BuildError> {
-    product(req, env, Publication::Stateless, None)
+    product(req, env, Publication::Stateless, None, None)
 }
 
 type Product = (Option<String>, String, Vec<u8>);
@@ -31,6 +31,7 @@ pub fn native_product(
             Publication::Shared
         },
         None,
+        None,
     )
 }
 
@@ -40,7 +41,7 @@ pub fn native_product_with_map(
     env: &PublicEnv,
 ) -> Result<(Product, String), BuildError> {
     let mut map = String::new();
-    let product = product(req, env, Publication::Shared, Some(&mut map))?;
+    let product = product(req, env, Publication::Shared, Some(&mut map), None)?;
     Ok((product, map))
 }
 
@@ -49,6 +50,7 @@ pub(super) fn product(
     env: &PublicEnv,
     publication: Publication,
     map: Option<&mut String>,
+    kept: Option<&exact_js_admit::secrets::Reservations>,
 ) -> Result<Product, BuildError> {
     let tools = Tools::resolve()?;
     let mut roots = req.dep_root.is_none().then(snapshot::PackageRoots::default);
@@ -84,7 +86,10 @@ pub(super) fn product(
             exact_js_admit::check_actor_globals(&b.bundle_mjs)
                 .map_err(|why| BuildError::new("contract-ts-admission", why))?;
         }
-        let bytes = compile_to_ibc(&b)?;
+        let bytes = match kept {
+            Some(reserved) => crate::compile_with_reservations(&b, reserved)?,
+            None => compile_to_ibc(&b)?,
+        };
         let manifest = if let Some(map) = map {
             let stage = snapshot.path();
             let raw = fs::read_to_string(stage.join(BUNDLE_FILENAME))?;

@@ -662,9 +662,28 @@ fn compile_module(
         sources: &sources,
         settings,
         api_bases: map.api_bases(),
+        auth_secret: contract::SecretNames::read(app)
+            .ok()
+            .and_then(|names| names.account),
+        header_secrets: header_secrets(plan),
     })
     .map_err(|e| format!("compile app.ts {reason}: {e}"))?;
     Ok(Module::TypeScript(bytes))
+}
+
+/// Every name a `{secret:name}` header of the plan's requests uses.
+fn header_secrets(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> {
+    let mut names = std::collections::BTreeSet::new();
+    for row in &plan.fetches {
+        for (_, value) in plan.fetch_parts(row.headers) {
+            for rest in value.split("{secret:").skip(1) {
+                if let Some((name, _)) = rest.split_once('}') {
+                    names.insert(name.to_owned());
+                }
+            }
+        }
+    }
+    names
 }
 
 /// Answers a call, or gives nothing where the reply to its HTTP request is withheld.
@@ -733,10 +752,15 @@ fn script_worker(
         let replies = _faults.filter(|_| !matches!(_mode, CompileMode::Verification));
         let http = crate::test_http::Http::new(replies.cloned());
         let issued = http.clone();
+        let secrets = _faults.cloned().map(|faults| {
+            Arc::new(crate::test_faults::KeptSecrets(faults))
+                as Arc<dyn exact_js_ibex::capsec_secrets::SecretStore>
+        });
         let replies = HostlessReplies {
             http: Arc::new(http.clone()),
             issued: Box::new(move || issued.target()),
             local,
+            secrets,
         };
         let worker =
             IbexCarrierWorker::start_hostless(plan.encode(), bytes, config, thread, replies)?;

@@ -52,6 +52,8 @@ mod mutation_guide_tests;
 mod off_screen_tests;
 #[path = "test_driver_tests/script_http_tests.rs"]
 mod script_http_tests;
+#[path = "test_driver_tests/script_secrets_tests.rs"]
+mod script_secrets_tests;
 #[path = "test_driver_tests/source_error_code_tests.rs"]
 mod source_error_code_tests;
 #[path = "test_driver_tests/state_literal_tests.rs"]
