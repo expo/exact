@@ -618,7 +618,7 @@ class SceneTextAreaView: NSTextView {
     publishEdit()
   }
 
-  func publishEdit(_ kind: String? = nil) {
+  func publishEdit(_ kind: String? = nil, data: String? = nil) {
     formatting?.refresh()
     publishDraftChange()
   }

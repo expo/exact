@@ -587,7 +587,8 @@ fn multiline_edits_follow_the_mount_across_scene_changes() {
   state seen = ""
   state locked = false
   action edit(value: string, e: InputEvent):
-    draft = value
+    if value != "no":
+      draft = value
     let data = match e.data { case some(s) => s, case none => "-" }
     seen = seen + `${e.inputType}[${data}]${e.selectionStart}-${e.selectionEnd};`
   action moved(e: InputEvent):
@@ -645,6 +646,9 @@ fn multiline_edits_follow_the_mount_across_scene_changes() {
     let deletion = "deleteContentBackward\n0\n0 0 none measure\n";
     assert_eq!(send(&mut host, draft, deletion), Verdict::Accepted);
     host.apply(&Op::Present);
+    let refused = "insertText\n2\nno2 2 none measure\nno";
+    assert_eq!(send(&mut host, draft, refused), Verdict::Accepted);
+    host.apply(&Op::Present);
     assert_eq!(host.apply(&Op::Press("lock")), "(Queued, Accepted)");
     assert_eq!(send(&mut host, draft, first), Verdict::Dropped);
     let session = host.engine.session.as_ref().unwrap();
@@ -655,7 +659,7 @@ fn multiline_edits_follow_the_mount_across_scene_changes() {
     assert_eq!(
         session.slot(exact_plan::SlotsId(1)),
         Some(&exact_plan::Value::str(
-            "insertFromPaste[🌊]2-2;move[🌊]2-2;deleteContentBackward[-]0-0;move[]0-0;"
+            "insertFromPaste[🌊]2-2;move[🌊]2-2;deleteContentBackward[-]0-0;move[]0-0;insertText[no]2-2;"
         ))
     );
 }

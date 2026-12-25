@@ -18,6 +18,20 @@ extension ExactMacAppDelegate {
       }
     }
     until { find("editor") != nil }
+    let rich = (host.views[find("rich")!] as! SceneTextAreaScroll).textArea
+    precondition(window.makeFirstResponder(rich))
+    rich.selectAll(nil)
+    let bold = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: .command,
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, characters: "b", charactersIgnoringModifiers: "b", isARepeat: false, keyCode: 11
+    )!
+    precondition(rich.performKeyEquivalent(with: bold))
+    until { text("rich") == "**hello**" && macEditsSettled(host) }
+    guard text("moves") == "insertReplacementText[**hello**]2:7;2:7;" else {
+      fatalError("bold moves \(text("moves") ?? "nil")")
+    }
+
     let area = (host.views[find("editor")!] as! SceneTextAreaScroll).textArea
     precondition(window.makeFirstResponder(area))
     let typing = NSRange(location: NSNotFound, length: 0)
@@ -52,6 +66,18 @@ extension ExactMacAppDelegate {
     check("🌊xy\n", "historyRedo[-]4-4;")
 
     let both = (host.views[find("both")!] as! SceneTextAreaScroll).textArea
+    area.setMarkedText(
+      "한", selectedRange: NSRange(location: 1, length: 0), replacementRange: typing)
+    precondition(window.makeFirstResponder(both))
+    check("🌊xy한\n", "insertText[한]5-5;")
+    precondition(window.makeFirstResponder(area))
+    area.writingValue = true
+    _ = area.shouldChangeText(
+      inRanges: [NSValue(range: area.selectedRange())], replacementStrings: ["stale"])
+    area.writingValue = false
+    area.textStorage!.deleteCharacters(in: NSRange(location: 4, length: 1))
+    area.didChangeText()
+    check("🌊xy\n", "deleteContentBackward[-]4-4;")
     precondition(window.makeFirstResponder(both))
     for part in ["ㅎ", "하"] {
       both.setMarkedText(

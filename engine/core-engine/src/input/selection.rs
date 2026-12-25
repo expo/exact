@@ -141,6 +141,14 @@ where
             {
                 return verdict;
             }
+            // A controlled field can reject or rewrite the edit in its input handler.
+            let row = self.session.as_ref().and_then(|s| s.reader().get(slot));
+            if row
+                .and_then(|row| row.properties.string(StringProperty::Value))
+                .is_some_and(|text| text != edit.text)
+            {
+                return verdict;
+            }
         }
         let before = self.log.refused.len();
         let verdict = self.deliver_action_args(slot, Selectionchange, &[record("", None)], writes);

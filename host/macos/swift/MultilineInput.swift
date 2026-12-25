@@ -54,14 +54,14 @@ class MacInputArea: MacInputBase {
     guard super.shouldChangeText(inRanges: ranges, replacementStrings: strings) else {
       return false
     }
-    if let strings { inserted = strings.joined() }
+    if !writingValue { inserted = strings?.joined() ?? "" }
     return true
   }
 
-  override func publishEdit(_ kind: String? = nil) {
-    if kind == "historyUndo" || kind == "historyRedo" { inserted = "" }
+  override func publishEdit(_ kind: String? = nil, data: String? = nil) {
+    if kind != nil { inserted = data ?? "" }
     defer { inserted = "" }
-    editing(kind) { super.publishEdit(kind) }
+    editing(kind) { super.publishEdit(kind, data: data) }
   }
 
   func postEdit(_ host: SessionView, _ text: String) -> Bool {
@@ -78,6 +78,7 @@ class MacInputArea: MacInputBase {
     let kind = command ?? (inserted.isEmpty ? "deleteContentBackward" : "insertText")
     let record =
       "\(kind)\n\(inserted.utf8.count)\n\(inserted)\(caret.location) \(NSMaxRange(caret)) none measure\n\(text)"
+    inserted = ""
     guard
       postAppNativeEventWithRequest(
         session, target, SceneNativeEvent.rangereplacement.rawValue, 0, record, scene)

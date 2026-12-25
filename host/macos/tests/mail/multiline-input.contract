@@ -5,6 +5,15 @@ component App:
   state other = ""
   state order = ""
   state count = 0
+  state rich = "hello"
+  state moves = ""
+  action bold(value: string, e: InputEvent):
+    rich = value
+    let data = match e.data { case some(s) => s, case none => "-" }
+    moves = moves + `${e.inputType}[${data}]${e.selectionStart}:${e.selectionEnd};`
+  action observe(e: InputEvent):
+    if e.value == "**hello**":
+      moves = moves + `${e.selectionStart}:${e.selectionEnd};`
   action typeLetter(value: string, e: InputEvent):
     other = value
     let next = count + 1
@@ -23,6 +32,8 @@ component App:
       textarea testId="editor" aria-label="Message" value=draft input=edit width=240 height=80
       textarea testId="both" aria-label="Notes" value=other input=typeLetter selectionchange=moved width=240 height=60
       textarea testId="selection" aria-label="Preview" value="abc" selectionchange=moved width=240 height=60
+      textarea testId="rich" aria-label="Rich" value=rich input=bold selectionchange=observe markup="markdown" width=220 height=60
+      text moves testId="moves"
       text log testId="log"
       text order testId="order"
       text `${count}` testId="count"
