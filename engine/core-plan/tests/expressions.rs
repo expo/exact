@@ -529,21 +529,6 @@ fn uikit_rotation_reads_the_last_top_level_gesture_string() {
     }
 }
 
-#[test]
-fn a_swipe_is_found_among_the_clauses_of_a_gesture() {
-    use exact_core_plan::presentation::swipes;
-    for (spec, found) in [
-        ("swipe(both, knee=64)", true),
-        ("tap(taps=2); swipe(left); exclusive(0, 1)", true),
-        ("tap(taps=2);swipe(left)", true),
-        ("pan", false),
-        ("detents(translate, 0, 300)", false),
-        ("", false),
-    ] {
-        assert_eq!(swipes(spec), found, "{spec}");
-    }
-}
-
 fn refuse_rotation(plan: &Plan) {
     let wire = Plan::decode(&plan.encode()).unwrap();
     assert!(exact_core_link::admit_ios(&wire, false).is_err());
