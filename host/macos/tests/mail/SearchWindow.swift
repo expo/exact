@@ -30,6 +30,13 @@ extension ExactMacAppDelegate {
       check(fields.count <= 1)
       return fields.first
     }
+    func typing(_ field: NSTextField?) -> [Bool] {
+      guard let editor = field?.currentEditor() as? NSTextView else { return [] }
+      return [
+        editor.isAutomaticQuoteSubstitutionEnabled, editor.isAutomaticDashSubstitutionEnabled,
+        editor.isContinuousSpellCheckingEnabled,
+      ]
+    }
     window.setContentSize(NSSize(width: 390, height: 688))
     until("search toolbar") { search()?.searchField.window === window && find("search") != nil }
     // On the direct owner, a blur can replace the next editor inside the focus request.
@@ -64,6 +71,13 @@ extension ExactMacAppDelegate {
     check(host.focusMacNodeById(id, notifyEngine: true))
     until("native focus") { text("events") == "FBF" && field.currentEditor() != nil }
     guard let editor = field.currentEditor() as? NSTextView else { fatalError("missing editor") }
+    check(typing(field) == [true, false, false])
+    press("relax")
+    until("typing follows the app") { typing(field) == [true, true, true] }
+    // A person's own choice in the Edit menu survives an update that changes something else.
+    editor.isAutomaticQuoteSubstitutionEnabled = false
+    press("relax")
+    until("strict typing") { typing(field) == [false, false, false] }
     func scope() -> NSButton? {
       window.toolbar?.items.first { $0.label == "All decks" }?.view as? NSButton
     }
@@ -290,5 +304,19 @@ extension ExactMacAppDelegate {
       window.setContentSize(NSSize(width: width, height: 688))
       checkSplit(width, left, right)
     }
+    // The window has one shared editor. Each field sets it up before the first keystroke.
+    press("block")
+    until("unblocked search") { search()?.searchField.isEnabled == true }
+    guard let prior = find("prior") else { fatalError("missing prose field") }
+    check(host.focusMacNodeById(id, notifyEngine: true))
+    until("strict toolbar search") { typing(search()?.searchField) == [true, false, false] }
+    check(host.focusMacNodeById(prior, notifyEngine: true))
+    until("ordinary prose") { typing(host.views[prior] as? NSTextField) == [true, true, true] }
+    check(window.makeFirstResponder(host))
+    until("search in the page") {
+      search() == nil && host.views[id]?.isHiddenOrHasHiddenAncestor == false
+    }
+    check(host.focusMacNodeById(id, notifyEngine: true))
+    until("strict page search") { typing(host.views[id] as? NSTextField) == [true, false, false] }
   }
 }

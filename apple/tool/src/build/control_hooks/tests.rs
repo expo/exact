@@ -219,3 +219,33 @@ fn grouped_labels_choose_switches_and_accept_time_inputs() {
     }
     compile("label:\n          text \"Time\"\n          input type=\"time\"").unwrap();
 }
+
+#[test]
+fn smart_typing_links_only_for_quotes_and_dashes() {
+    for (attribute, linked) in [
+        ("", false),
+        ("-exact-text-replacement=false", false),
+        ("-exact-smart-quotes=curly", true),
+        ("-exact-smart-dashes=false", true),
+    ] {
+        let source = format!(
+            r#"component App:
+  state curly = false
+  view:
+    textarea aria-label="Draft" {attribute}
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let smart_typing = crate::selection::smart_typing(&plan);
+        assert_eq!(smart_typing, linked, "{attribute}");
+        let mut links = String::new();
+        let hooks = SwiftHooks {
+            field: true,
+            native_hints: true,
+            smart_typing,
+            ..Default::default()
+        };
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("applySmartTyping("), linked, "{attribute}");
+    }
+}

@@ -12,6 +12,9 @@ component App:
   state rows = range(80)
   state blocked = false
   state extra = false
+  state literal = true
+  action relax:
+    literal = !literal
   state localSearch = false
   state term = ""
   state scope = "current"
@@ -64,7 +67,7 @@ component App:
               column height=10
             header inert=blocked:
               h2 "Mail"
-              input id="q" type="search" value=query input=changeQuery compositionend=compose focus=focusSearch blur=blurSearch submit=submitSearch placeholder="Find mail" aria-label="Find mail" testId="search" aria-controls="matches" searchResultsPlacement="detail"
+              input id="q" type="search" -exact-smart-dashes=!literal spellcheck=!literal value=query input=changeQuery compositionend=compose focus=focusSearch blur=blurSearch submit=submitSearch placeholder="Find mail" aria-label="Find mail" testId="search" aria-controls="matches" searchResultsPlacement="detail"
               button aria-label="All decks" aria-pressed=all aria-controls="q" toolbarPlacement="search" press=decks testId="scope":
                 image "symbol:sf/folder" width=20 height=20
             text searches testId="searches"
@@ -72,6 +75,7 @@ component App:
             button press=disable testId="block":
               text "Block"
             button "Hold" press=hold testId="hold"
+            button "Relax" press=relax testId="relax"
             button press=move testId="move":
               text "Move"
             link href="/page" testId="open":

@@ -516,6 +516,7 @@ fn build_at(
         );
         hooks.field_selection = hooks.field && enabled(selection::field_selection);
         own.config.selection_events = hooks.field_selection;
+        hooks.smart_typing = hooks.field && enabled(selection::smart_typing);
         own.config.composition = hooks.field
             && captured_inputs::add_composition_sources(&mut sources, &plan, reloadable);
         flags.field_policy = own.config.field_length || enabled(selection::field_policy);

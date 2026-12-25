@@ -560,6 +560,10 @@ pub(crate) fn field_selection(plan: &Plan) -> bool {
     field_handles(plan, EventKind::Selectionchange)
 }
 
+pub(crate) fn smart_typing(plan: &Plan) -> bool {
+    native_property(plan, &[PropId::SmartQuotes, PropId::SmartDashes])
+}
+
 pub(crate) fn next_on_pad(plan: &Plan) -> bool {
     use exact_apple_stamp::popovers::{all_closed_words, last_prop};
 
