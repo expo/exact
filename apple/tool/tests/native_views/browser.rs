@@ -403,33 +403,3 @@ fn build_pages(app: &Path, out: &Path) -> exact_apple_tool::Result<(Vec<PathBuf>
     let links = packages.attach(&ctx, &mut host)?;
     Ok((host, links))
 }
-
-#[test]
-fn reading_desk_requires_its_declared_access() {
-    let source = super::repo_root().join("apps/reading-room");
-    let temp = tempfile::tempdir().unwrap();
-    let app = temp.path();
-    for name in [
-        "modules/reading-desk/module.contract",
-        "modules/reading-desk/macos/ReadingDesk.swift",
-        "modules/reading-desk/macos/ArticleFiles.swift",
-    ] {
-        let file = app.join(name);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::copy(source.join(name), file).unwrap();
-    }
-    let mut manifest: serde_json::Value =
-        serde_json::from_slice(&fs::read(source.join("app.json")).unwrap()).unwrap();
-    let plan = macos_plan(&source);
-    let approved = manifest["grants"].take();
-    let grants = approved.as_array().unwrap();
-    assert_eq!(grants.len(), 4);
-    for denied in grants {
-        manifest["grants"] = grants.iter().filter(|g| *g != denied).cloned().collect();
-        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
-        let error = local::macos(&plan, app)
-            .err()
-            .expect("missing approval must block access");
-        assert!(error.contains(denied.as_str().unwrap()), "{error}");
-    }
-}

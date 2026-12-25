@@ -98,7 +98,9 @@ Focusing a floating article makes the panel key so it receives keyboard
 input and can present file sheets. Reading Room validates the filename
 in the save sheet. WebKit requires a new file at the chosen URL.
 
-Run `cargo test -p exact-apple-tool --test native_views reading_desk -- --include-ignored`
-for provider composition, grant refusals, focused shortcuts in both
-windows, snapshots, inspection, file sheets and redirect cancellation.
-Run `cargo test -p exact-apple-tool --lib reading_desk` for provider order.
+Run `cargo test -p exact-module-schema --lib reading_desk_requires` for
+grant refusals and `cargo test -p exact-apple-tool --lib reading_desk` for
+provider order. On a Mac with an unlocked screen, run
+`cargo test -p exact-apple-tool --test native_views reading_desk -- --ignored`
+for provider composition, focused shortcuts in both windows, snapshots,
+inspection, file sheets and redirect cancellation.

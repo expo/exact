@@ -59,10 +59,8 @@ impl NavigationPolicy {
         if trimmed.is_empty() || trimmed.len() > 4096 {
             return blocked("URL must be 1..=4096 bytes");
         }
-        if trimmed
-            .bytes()
-            .any(|b| b < 0x20 || b == 0x7f || b == b'\\' || b.is_ascii_whitespace())
-        {
+        let forbidden = |b: u8| b.is_ascii_control() || matches!(b, b' ' | b'\\');
+        if trimmed.bytes().any(forbidden) {
             return blocked("URL contains forbidden control characters or whitespace");
         }
         let Some((scheme, rest)) = trimmed.split_once("://") else {
