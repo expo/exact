@@ -29,10 +29,14 @@ final class Observe: XCTestCase {
     defer { app.terminate() }
     let review = app.buttons["Review"]
     let below = app.staticTexts["Outside card"]
+    // The build links the bar because a page has a header. No page has a bar property.
+    let title = app.navigationBars["Study"].staticTexts["Study"]
     func open() {
       XCTAssertTrue(review.waitForExistence(timeout: 8))
+      XCTAssertTrue(title.waitForExistence(timeout: 5), "the first page has no title")
       review.tap()
       XCTAssertTrue(below.waitForExistence(timeout: 8))
+      XCTAssertTrue(title.waitForExistence(timeout: 5), "the pushed page has no title")
     }
     func drag(_ y: CGFloat, _ x: CGFloat, to end: CGFloat, _ speed: XCUIGestureVelocity = 1000) {
       let origin = app.coordinate(withNormalizedOffset: .zero)
