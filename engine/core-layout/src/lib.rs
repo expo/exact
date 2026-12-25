@@ -147,7 +147,7 @@ pub struct CoreLayoutDriver {
     abs_nodes: BTreeSet<SlotId>,
     buttons: Option<ButtonMap>,
     measurer: Rc<RefCell<TextSource>>,
-    asked: Rc<Cell<u64>>,
+    asked: Rc<leaf::Asked>,
     txn_active: bool,
     rollback_count: Option<usize>,
     /// Recheck these boxes even without a solver receipt. A new leaf can move
@@ -202,6 +202,8 @@ pub struct CoreLayoutDriver {
     /// Button owners whose caption subtree or style changed and need one coalesced leaf rebuild
     /// inside `flush_at` after `TextSource` is installed.
     dirty_buttons: BTreeSet<SlotId>,
+    /// The distances on both sides of a button's title, in 1/64 px.
+    title_insets: i32,
     /// An unmount some of whose box's children are still to be made roots.
     unmounting: Option<unmount::Unmounting>,
     tracks: Option<templates::Tracks>,
@@ -292,6 +294,10 @@ impl CoreLayoutDriver {
         }
         self.styled
             .drain(..self.styled.len().saturating_sub(KEPT_STYLES));
+        // The turn's end can release a calculation that only such a style names.
+        let calc = self.job.tree().calc_table();
+        self.styled
+            .retain(|(_, _, solved)| !calc.can_release(solved));
         if self.styled.capacity() > KEPT_STYLES * 2 {
             self.styled.shrink_to(KEPT_STYLES);
         }
@@ -435,6 +441,8 @@ impl CoreLayoutDriver {
             DriverUndo::DirtyButton(slot, was) => {
                 set_member(&mut self.dirty_buttons, slot, was);
             }
+            #[cfg(any(target_os = "ios", test))]
+            DriverUndo::TitleInsets(old) => self.title_insets = old,
             DriverUndo::Keyed(key) => {
                 self.key_to_slot.remove(&key);
             }
@@ -471,7 +479,7 @@ impl CoreLayoutDriver {
             abs_nodes: BTreeSet::new(),
             buttons,
             measurer: Rc::new(RefCell::new(TextSource::default())),
-            asked: Rc::new(Cell::new(0)),
+            asked: Rc::default(),
             txn_active: false,
             rollback_count: None,
             releafed: Vec::new(),
@@ -508,6 +516,7 @@ impl CoreLayoutDriver {
             terminal_tables: false,
             native_button_sizing: false,
             dirty_buttons: BTreeSet::new(),
+            title_insets: flush::title_insets(0.),
             unmounting: None,
             tracks: None,
             typography: None,
@@ -731,7 +740,6 @@ impl CoreLayoutDriver {
         }
         self.styled_cached(kind, style, None)
     }
-
 }
 
 impl LayoutDriver for CoreLayoutDriver {
@@ -1201,7 +1209,11 @@ impl LayoutDriver for CoreLayoutDriver {
 
     fn set_root_font(&mut self, body: exact_core::style_ir::BodyFont) -> Result<bool, CoreFault> {
         unmounted!(self, "set_root_font");
-        self.update_root_font(body)
+        #[cfg(target_os = "ios")]
+        let retitled = self.set_title_insets(flush::title_insets(body.points()));
+        #[cfg(not(target_os = "ios"))]
+        let retitled = false;
+        Ok(self.update_root_font(body)? | retitled)
     }
     fn set_env(&mut self, env: &exact_core::layout_seam::LayoutEnv) -> Result<(), CoreFault> {
         unmounted!(self, "set_env");

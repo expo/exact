@@ -38,6 +38,8 @@ mod follow;
 pub mod headless;
 pub mod height;
 mod mount;
+#[cfg(feature = "pages")]
+pub mod pages;
 #[cfg(feature = "pointing")]
 pub mod pointing;
 mod scroll;
@@ -145,11 +147,7 @@ pub trait Http {
     }
 
     #[cfg(all(target_os = "linux", feature = "desktop"))]
-    fn image(
-        &self,
-        _url: String,
-        _answer: Box<dyn FnOnce(Option<exact_linux_api::Raster>) + Send>,
-    ) -> bool {
+    fn image(&self, _url: String, _answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
         false
     }
 
@@ -734,6 +732,8 @@ where
             for (name, arguments) in commands {
                 self.command(&name, &arguments);
             }
+            // The action after an answer.
+            self.obey();
             self.take()?;
             if quiet && !std::mem::take(&mut self.posted) {
                 if self.unshown.is_none() && !self.awaiting_display {

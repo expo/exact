@@ -259,6 +259,7 @@ pub(crate) struct ViewIndex {
 
 #[derive(Default)]
 pub(crate) struct Facts {
+    pub(crate) anchor_rows: OnceCell<Option<BTreeSet<ArmsId>>>,
     pub(crate) fixed_ancestors: OnceCell<BTreeSet<NodesId>>,
     pub(crate) replies: crate::live_replies::Replies,
     pub(crate) early_input: OnceCell<std::rc::Rc<crate::control::admission::Admission>>,
@@ -293,7 +294,7 @@ pub(crate) struct Facts {
     pub(crate) action_clock: OnceCell<bool>,
     focus_paths: OnceCell<BTreeSet<HandlersId>>,
     pub(crate) wall_fields: OnceCell<BTreeSet<String>>,
-    pub(crate) date_fields: OnceCell<BTreeSet<&'static str>>,
+    pub(crate) formats: OnceCell<BTreeSet<crate::formats::Form>>,
     pub(crate) adoption: OnceCell<crate::viewport_list::Adoption>,
     pub(crate) viewport_bake: BTreeMap<u32, (exact_plan::Value, bool)>,
     pub(crate) derive_cache: Cell<bool>,

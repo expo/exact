@@ -578,6 +578,43 @@ fn only_a_fixed_literal_uses_the_text_session() {
 }
 
 #[test]
+fn a_store_build_of_a_fixed_text_compiles_the_text_session() {
+    let literal = "component App:\n  view:\n    text \"Other text\"\n";
+    let boxes = "component App:\n  view:\n    box:\n      text \"Other text\"\n";
+    // Every feature beside the text needs links that the text session does not hold.
+    let selections: [(&str, &str, fn(&mut Selected)); 7] = [
+        ("text", literal, |_| {}),
+        ("box", boxes, |_| {}),
+        ("updates", literal, |s| s.config.delivery_check = true),
+        ("world", literal, |s| s.set_worlds(true)),
+        ("watch", literal, |s| s.config.watch_state = true),
+        ("background", literal, |s| s.background_tasks = true),
+        ("observed", literal, |s| s.observed = true),
+    ];
+    for (name, source, select) in selections {
+        let fixed = name == "text";
+        let plan = contract::compile(source).unwrap();
+        let action = BuildAction::LinkPath {
+            core: true,
+            out: None,
+        };
+        let mut selected = Selected::for_build(&action, false);
+        select(&mut selected);
+        assert_eq!(selected.base_session(&plan), "session");
+        let (_, registry) = register(&mut selected, &plan, false, false, false, ("", ""));
+        let out = tempfile::tempdir().unwrap();
+        let options = Options::release(false);
+        let (_, args) = command(out.path(), options, ("rust", "session"), &selected).unwrap();
+        let has = |word: &str| args.iter().any(|arg| arg.contains(word));
+        assert_eq!(has("exact_text_root"), fixed, "{name}");
+        assert_eq!(has("EXACT_CORE_LINKS"), !fixed, "{name}");
+        assert!(has("exact_core_product"), "{name}");
+        assert_eq!(registry.contains("fixedTextRoot"), fixed, "{name}");
+        assert!(!fixed || selected.delivery.is_none(), "{name}");
+    }
+}
+
+#[test]
 fn the_slot_parent_decides_whether_a_link_needs_inline_controls() {
     let calls = "      Panel():\n        text \"Other\" href=\"/\"\n".repeat(64);
     let source = format!(
@@ -855,6 +892,39 @@ fn only_an_app_with_the_systems_gap_links_its_distances() {
         assert_eq!(session.is_some_and(|archive| archive.system_spacing), links);
         let origin = crate::build::origin_product::target_flags(&core);
         assert_eq!(origin.contains(&"exact_no_system_spacing"), !links);
+    }
+}
+
+#[test]
+fn only_an_app_with_a_latest_value_stream_links_the_sharing_of_its_calls() {
+    let source = "component App:\n  resource v = weight() as shape number\n  view:\n    text v\n";
+    for (stream, links) in [("", false), ("lossless", false), ("latest-value", true)] {
+        let plan = contract::compile(source).unwrap();
+        let mut plan = exact_plan::builder::PlanBuilder::from_plan(plan);
+        let kind = format!(r#"{{"stream":{{"kind":"{stream}"}}}}"#);
+        let (live, name) = (!stream.is_empty(), ("scale", "local/scale"));
+        plan.module(
+            exact_plan::SourcesId(0),
+            name,
+            "weight",
+            false,
+            live,
+            "",
+            "",
+            &kind,
+        );
+        let target = ("rust-native", "aarch64-apple-ios", "session");
+        let mut core =
+            Selected::of(&BuildAction::LinkOwn(Own::Core)).ios_plan(false, target, false);
+        core.app_modules = true;
+        core.shared_streams = exact_core_plan::shares_streams(&plan.finish().unwrap());
+        let omits = |core: &CoreArchivePlan| {
+            let args = core_archive_recipe("rust-core", core, Some("links.rs")).unwrap();
+            args.iter().any(|a| a.contains("exact_no_shared_streams"))
+        };
+        assert_eq!(omits(&core), !links, "{stream}");
+        core.development = true;
+        assert!(!omits(&core), "{stream}");
     }
 }
 

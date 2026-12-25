@@ -151,6 +151,8 @@ macro_rules! selection_flags {
             pub(crate) fn capabilities(&self) -> std::collections::BTreeSet<&'static str> {
                 let CoreArchivePlan {
                     target: _, deployment_target: _, catalogue: _, piece: _, playback: _,
+                    // The Mac has no shared text session: a fixed text compiles its own record.
+                    text_root: _,
                     mac_store, mac_store_package, mac_store_sources, data_actor, $($core,)*
                 } = &self.archive_plan;
                 let mut flags = std::collections::BTreeSet::new();
@@ -196,6 +198,7 @@ selection_flags! {
         mac_paragraph_menus: true derived(base.text_selection
             && plan.nodes.iter().any(|node| exact_core_plan::paragraph_context_menu(plan, &node))),
         composition: true [shown] from handles(plan, &[Compositionend]),
+        mac_file_drops: true [shown] derived(base.file_drops),
         mac_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
         mac_paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
             && exact_core_plan::paste_html_required(plan)),
@@ -218,6 +221,7 @@ selection_flags! {
             && exact_core_plan::has_app_sources(plan),
         app_http: false,
         app_modules: false from app_modules,
+        shared_streams: true from exact_core_plan::shares_streams(plan),
         app_module_views: false from local_views,
         worker_haptics: false,
         delivery_check: false,
@@ -247,7 +251,7 @@ selection_flags! {
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
         sizing_titles: true from exact_core_plan::sizing_titles(plan),
-        date_picker: true derived(base.day_picker || base.time_picker),
+        date_picker: true derived(base.day_picker || base.time_picker || base.date_time_picker),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
         live_options: true from exact_core_plan::select_mounts(plan).next().is_some(),
@@ -255,14 +259,14 @@ selection_flags! {
         system_spacing: true from exact_core_plan::needs_system_spacing(plan),
         grouped_rows: false,
         section_reorder: false,
-        localized: false from plan.locale.is_some(),
+        localized: false from selection::reads_region(plan),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
         button_metrics: false,
         sheet_return: false,
         modal_blur: false,
         share_html: true from exact_core_plan::share_html_required(plan),
-        root_settings: true from plan.root_settings_required(),
+        root_settings: true from plan.preferences_required(),
         watch_state: false,
         shared_settings: true derived(base.multi_window && base.archive_plan.root_settings),
         timer_delays: true from plan.has_timer_delays(),
@@ -271,6 +275,7 @@ selection_flags! {
         worker_engine: false,
         typography: true => "macosHasTypography" from selection::typography(plan)
             || exact_core_link::plan_uses_font_typography(plan),
+        middle_ellipsis: true => "macosHasMiddleEllipsis" from selection::middle_ellipsis(plan),
         text_box: true from has_style(plan, StyleId::TextBoxTrim),
         custom_fonts: true [standard_library] from exact_core_link::plan_uses_custom_fonts(plan),
         font_families: true derived(base.custom_fonts || base.archive_plan.markdown_runs
@@ -292,9 +297,10 @@ selection_flags! {
         scroll_positions: true from selection::native_property(plan, &[PropId::ScrollLeft, PropId::ScrollTop]),
         scroll_geometry: true [hint] from selection::geometry_scroll(plan),
         scroll: true => "macosHasScroll" from selection::native(plan, "Scroll"),
+        overscroll: true [hint] derived(base.scroll && has_style(plan, StyleId::OverscrollBehaviorY)),
         virtual_lists: true derived(base.scroll && exact_core_plan::lists::uses_window(plan)),
         pinned_headers: true derived(base.scroll && selection::pinned_headers(plan)),
-        grouped_rows: true from presentation::has_grouped_rows(plan),
+        grouped_rows: true [hint] from presentation::has_grouped_rows(plan),
         viewport: true [hint],
         screen_reader: true from selection::reads_resource(plan, "exactViewport", &["screenReader"]),
         system_scheme: true derived(base.screen_reader || selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"])),
@@ -328,12 +334,14 @@ selection_flags! {
         markdown_editor: true [hint, standard_library] from selection::markdown_editor(plan),
         block_moves: true derived(base.markdown_editor && selection::block_moves(plan)),
         field_atoms: false from exact_core_plan::field_atoms(plan),
+        block_handles: true derived(base.markdown_editor && selection::block_handles(plan)),
         textarea: true from selection::textarea(plan),
         editor_padding: true [hint] derived(base.textarea && selection::inset_readers::inset_readers(plan).scroll_credit),
         growing_textarea: true [hint] from selection::growing_textarea(plan),
         form_controls: true [shown] derived(base.archive_plan.control_label || plan_uses_form_controls(plan)),
         day_picker: true from selection::native(plan, "Date"),
         time_picker: true from selection::native(plan, "Time"),
+        date_time_picker: true from selection::native(plan, "DateTimeLocal"),
         tab_strips: true from plan_uses_segments(plan, "tablist", "tab", AccessibilitySelected),
         radio_strips: true from plan_uses_segments(plan, "radiogroup", "radio", AccessibilityChecked),
         choice_states: true from selection::native_property(plan, &[
@@ -412,7 +420,10 @@ selection_flags! {
         external_links: true from exact_core_plan::plan_uses_hrefs(plan),
         link_titles: true from selection::appkit::titled_links(plan),
         drag_links: true from selection::drag_links(plan),
-        local_drops: true from selection::local_drops(plan),
+        file_drops: true [shown] from plan.bindings.iter()
+            .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(plan) == Some("x-exact/file")),
+        local_drops: true derived(base.file_drops || selection::local_drops(plan)),
+        picked_files: false,
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
             || exact_core_link::plan_uses_glass_button(plan),
@@ -427,6 +438,7 @@ selection_flags! {
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),
         scale_keyframes: true => "macScaleKeyframes" derived(base.fades && exact_core_link::appkit_scale_keyframes(plan)),
+        scale_pairs: true => "macScalePairs" derived(base.fades && exact_core_link::appkit_scale_pairs(plan)),
         transitions: true,
         layout_transitions: true,
         hover: true [input] => "macosHasHover" from handles(plan, &[Hover]),

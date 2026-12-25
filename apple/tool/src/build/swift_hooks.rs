@@ -69,8 +69,10 @@ pub(super) fn swift<'a>(selected: bool, enabled: &'a str, disabled: &'a str) -> 
 pub(super) mod background;
 #[path = "control_hooks.rs"]
 mod control_hooks;
+pub use control_hooks::{
+    length_override, standalone_search_hooks, text_input_hints, HEADER_SELECTION,
+};
 pub(super) use control_hooks::{link_markdown, markdown_source, NO_SELECTION};
-pub use control_hooks::{standalone_search_hooks, text_input_hints, HEADER_SELECTION};
 #[path = "hook_selection.rs"]
 mod hook_selection;
 #[path = "row_raster.rs"]
@@ -254,6 +256,7 @@ pub(super) struct SwiftHooks {
     pub heading: bool,
     pub text_styles: bool,
     pub typography: bool,
+    pub middle_ellipsis: bool,
     pub inline_controls: bool,
     pub text_controls: bool,
     pub button: bool,
@@ -262,6 +265,7 @@ pub(super) struct SwiftHooks {
     pub header_search: bool,
     pub search_field: bool,
     pub padded_fields: bool,
+    pub field_length: bool,
     pub spaced_fields: bool,
     pub field_input: bool,
     pub field_keys: bool,
@@ -781,7 +785,13 @@ struct HistoryPop {
         }
         if self.field {
             out.when(!self.spaced_fields, "  @inline(__always) func applyFieldSpacing(_ field: UITextField, _ id: UInt32) {}\n");
-            out.when(!self.padded_fields, "  typealias PlatformTextField = UITextField\n  @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}\n  @inline(__always) func fieldContentInsets(_ id: UInt32) -> UIEdgeInsets { .zero }\n");
+            let limited = "  typealias PlatformTextField = LimitedTextField\n";
+            let plain = "  typealias PlatformTextField = UITextField\n";
+            out.when(
+                !self.padded_fields,
+                swift(self.field_length, limited, plain),
+            );
+            out.when(!self.padded_fields, "  @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}\n  @inline(__always) func fieldContentInsets(_ id: UInt32) -> UIEdgeInsets { .zero }\n");
             let listens = self.field_input
                 || self.development
                 || self.navigation_acceptance
@@ -797,7 +807,7 @@ struct HistoryPop {
     let bytes = Array(delivered.utf8)
     let queued = bytes.withUnsafeBufferPointer { exact_session_text(session, &target, $0.baseAddress, $0.count) }
     if !queued { refuse(sessionError()) }
-    runPosted()
+    runPosted(activation: true)
   "#);
             }
             out.when(self.field_keys, "  func clearTextInputHeldKeys(_ id: UInt32) { heldKeys = heldKeys.filter { $0.value != id } }\n");
@@ -989,6 +999,7 @@ struct HistoryPop {
             out.push_str(&super::swift_link::switch_hooks(self.colour_scopes));
         }
         out.when(self.vectors, "@MainActor @inline(__always) func isVectorViewHook(_ view: SessionView, _ child: UIView) -> Bool { child is SceneVectorView }\n");
+        out.when(self.tier2_text, "@MainActor @inline(__always) func isGlyphTextHook(_ view: SessionView, _ child: UIView) -> Bool { child is GlyphTextView }\n");
         self.emit_media_hooks(out);
         swift_sources! { out;
             self.header_default => [include_str!("../../../confirmation/BarConfirmation.swift")]
@@ -1042,6 +1053,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
 ",
         );
         swift_sources! { out;
+            self.typography && self.middle_ellipsis => ["@inline(__always) func cutsMiddle(_ overflow: UInt32) -> Bool { overflow == SceneKernelTextOverflow.exactmiddle.rawValue }\n"];
             self.native_tab_bar => ["@MainActor @inline(__always) func syncTabBarHostHook(_ view: SessionView) { view.syncTabBarHost() }\n\
                  @MainActor @inline(__always) func layoutTabBarHostHook(_ view: SessionView) { view.layoutTabBarHost() }\n\
                  @MainActor @inline(__always) func attachTabBarControllerHook(_ view: SessionView, _ owner: UIViewController) { view.attachTabBarController(to: owner) }\n\
@@ -1116,6 +1128,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         out.when(self.ibex_carrier,
             "func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) { IbexCarrierHost.attach(screen.prepareIbexCarrier() as? IbexCarrierHost, to: view) }\n\
              func closeIbexCarrierHost(_ view: SessionView) { IbexCarrierHost.detach(from: view) }\n",
+        );
+        out.when(
+            self.app_modules,
+            super::native_views::calls::notice(self.development),
         );
         super::native_views::calls::pump(
             self.app_modules,

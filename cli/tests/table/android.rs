@@ -85,7 +85,7 @@ component App:
         let message = &out.findings[0].message;
         for detail in [
             "local/recorder -> AndroidManifest.xml",
-            "application/service example.RecorderService",
+            "the service example.RecorderService in the module's package",
             "LLP 1172.008.003 D2–D3",
         ] {
             assert!(message.contains(detail), "{command}: {message}");
@@ -170,7 +170,7 @@ pub(super) fn run_app(command: &str, source: &str) -> exact_op::Envelope {
 }
 
 #[test]
-fn android_locates_range_inputs_and_accepts_buttons_for_the_same_action() {
+fn android_accepts_sliders_and_a_label_around_one() {
     let source = r#"component App:
   state level = 3
   action update(value: number):
@@ -178,29 +178,19 @@ fn android_locates_range_inputs_and_accepts_buttons_for_the_same_action() {
   view:
     column:
       text `Level ${level}`
-      button "Set seven" press=update(7)
       input type="range" min=0 max=10 step=1 value=level input=update aria-label="Level"
-      input type="range" bind=level aria-label="Other level"
+      label:
+        text "Other level"
+        input type="range" bind=level
 "#;
-    let (buttons, _) = source.split_once("      input").unwrap();
     for command in [
         "exact check android --strict",
         "exact build android --profile app-drop --plan",
+        "exact check ios",
+        "exact check web",
     ] {
         let out = run_app(command, source);
-        assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
-        assert_eq!(
-            finding_sites(&out, "input.range"),
-            [("app.contract", 9), ("app.contract", 10)]
-        );
-        let issue = finding(&out, "input.range").unwrap();
-        assert!(issue.expected.as_deref().unwrap().contains("button"));
-        let fixed = run_app(command, buttons);
-        assert_eq!(fixed.exit_code, 0, "{command}: {:?}", fixed.findings);
-    }
-    for command in ["exact check ios", "exact check web"] {
-        let other = run_app(command, source);
-        assert_eq!(other.exit_code, 0, "{command}: {:?}", other.findings);
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
     }
 }
 
@@ -240,6 +230,33 @@ fn android_locates_radio_inputs_and_accepts_the_choices_it_can_show() {
         assert!(issue.expected.as_deref().unwrap().contains("select"));
         let fixed = run_app(command, &(shown.to_owned() + choices));
         assert_eq!(fixed.exit_code, 0, "{command}: {:?}", fixed.findings);
+    }
+}
+
+#[test]
+fn android_locates_each_input_type_it_cannot_draw() {
+    let types = ["time", "datetime-local", "color", "month", "week"];
+    let app = |types: &[&str]| {
+        let mut app = String::from(
+            "component App:\n  state v = \"\"\n  action edit(text: string):\n    v = text\n  view:\n    column:\n",
+        );
+        for ty in types {
+            app += &format!("      input type=\"{ty}\" value=v change=edit aria-label=\"Value\"\n");
+        }
+        app
+    };
+    for command in [
+        "exact check android --strict",
+        "exact build android --profile app-drop --plan",
+    ] {
+        let out = run_app(command, &app(&types));
+        assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
+        for (i, ty) in types.iter().enumerate() {
+            let key = format!("host.android.unpresented-control.{ty}");
+            assert_eq!(finding_sites(&out, &key), [("app.contract", 7 + i)]);
+        }
+        let drawn = run_app(command, &app(&["date", "text", "password", "number"]));
+        assert_eq!(drawn.exit_code, 0, "{command}: {:?}", drawn.findings);
     }
 }
 

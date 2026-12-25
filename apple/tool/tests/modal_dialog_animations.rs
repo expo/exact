@@ -379,6 +379,7 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
     let swift_dir = repo_root().join("apple/swift");
     let applier_src = fs::read_to_string(swift_dir.join("Applier.swift")).unwrap();
     let nav_src = fs::read_to_string(swift_dir.join("Navigation.swift")).unwrap()
+        + &fs::read_to_string(swift_dir.join("BackStack.swift")).unwrap()
         + &fs::read_to_string(swift_dir.join("HistoryPop.swift")).unwrap();
     let modal_src = fs::read_to_string(swift_dir.join("ModalPresent.swift")).unwrap();
     let dialogs_src = fs::read_to_string(swift_dir.join("Dialogs.swift")).unwrap();
@@ -394,6 +395,7 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
     let nav_path = tmp.path().join("Navigation.swift");
     let modal_path = tmp.path().join("ModalPresent.swift");
     let dialogs_path = tmp.path().join("Dialogs.swift");
+    let update_path = repo_root().join("apple/swift/AlertUpdate.swift");
     let content_path = tmp.path().join("SceneContent.swift");
     let modal_harness_path = tmp.path().join("ModalRacesHarness.swift");
     let dialog_harness_path = tmp.path().join("DialogRacesHarness.swift");
@@ -434,6 +436,7 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
             &anim_path,
             &depart_path,
             &dialogs_path,
+            &update_path,
             &dialog_harness_path,
         ],
     )?;
@@ -448,6 +451,7 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
             &nav_path,
             &modal_path,
             &dialogs_path,
+            &update_path,
             &content_path,
             &cross_harness_path,
         ],
@@ -487,7 +491,13 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
             tag,
             "DialogRacesProbe",
             &["ALERTS", "DIALOG_COMMANDS"],
-            &[&anim_path, &depart_path, &p, &dialog_harness_path],
+            &[
+                &anim_path,
+                &depart_path,
+                &p,
+                &update_path,
+                &dialog_harness_path,
+            ],
         )
     };
     let build_cross_seed = |tag: &str,
@@ -527,6 +537,7 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
                 &nav_file,
                 &modal_file,
                 &dialogs_file,
+                &update_path,
                 &content_path,
                 &cross_harness_path,
             ],

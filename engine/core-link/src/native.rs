@@ -301,6 +301,9 @@ pub fn enable_plan_updates(links: &mut String) {
         TEXT_FIT,
         REREADS,
         FORMAT_HOURS,
+        FIRST_DAY,
+        LOCALE_CHOICE,
+        FULL_DATES,
     ] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);
@@ -1174,8 +1177,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         BorderPattern,
         HitSlop,
         InitialColour,
-        Range,
-        Radio,
+        Input(String),
         PullToRefresh,
         Frame(String),
         FrameCommand(String),
@@ -1192,16 +1194,26 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         });
     }
     let mut record = |gap, site| gaps.entry(gap).or_default().insert(site);
-    for node in exact_core_plan::range_inputs(p) {
-        record(Gap::Range, AdmissionSite::Node(node));
-    }
     for (i, node) in p.nodes.iter().enumerate() {
-        let radio = node.node_type == exact_core_plan::vocab::NodeType::Control as u8
-            && exact_core_plan::node_bindings(p, &node).any(|b| {
-                b.is_prop(exact_core_plan::vocab::PropId::Type) && b.direct_text(p) == Some("radio")
-            });
-        if radio {
-            record(Gap::Radio, AdmissionSite::Node(NodesId(i as u32)));
+        use exact_core_plan::{native_tables::unsupported_field_type, vocab};
+        let control = node.node_type == vocab::NodeType::Control as u8;
+        let field = node.node_type == vocab::NodeType::TextInput as u8;
+        for b in exact_core_plan::node_bindings(p, &node) {
+            let kind = if field {
+                unsupported_field_type(p, &b)
+            } else {
+                b.direct_text(p).filter(|kind| {
+                    control
+                        && b.is_prop(vocab::PropId::Type)
+                        && matches!(*kind, "radio" | "time" | "datetime-local")
+                })
+            };
+            if let Some(kind) = kind {
+                record(
+                    Gap::Input(kind.into()),
+                    AdmissionSite::Node(NodesId(i as u32)),
+                );
+            }
         }
     }
     for site in super::refresh_sites(p) {
@@ -1315,15 +1327,16 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "Android cannot read this record field as a colour.".into(),
                 "Initialize the field with a colour such as `#123456` or `AccentColor`.".into(),
             ),
-            Gap::Range => (
-                "input.range".into(),
-                "Android cannot display or adjust `input type=\"range\"`.".into(),
-                "Use buttons to set the value or change it by one step.".into(),
-            ),
-            Gap::Radio => (
-                "host.android.unpresented-control.radio".into(),
-                "Android cannot display `input type=\"radio\"`.".into(),
-                "Use a `select`, or a `role=\"radiogroup\"` of `button role=\"radio\"` choices.".into(),
+            Gap::Input(kind) => (
+                format!("host.android.unpresented-control.{kind}"),
+                format!("Android cannot display `input type=\"{kind}\"`."),
+                match kind.as_str() {
+                    "radio" => "Use a `select`, or a `role=\"radiogroup\"` of `button role=\"radio\"` choices.",
+                    "time" => "Use a `select` of the times to offer, or a text field.",
+                    "datetime-local" => "Use `input type=\"date\"` for the day, and a `select` or a text field for the time.",
+                    _ => "Use a `select` of the values to offer, or a text field.",
+                }
+                .into(),
             ),
             Gap::PullToRefresh => (
                 "host.android.pull-to-refresh".into(),

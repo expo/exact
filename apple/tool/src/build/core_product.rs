@@ -50,7 +50,9 @@ pub(super) struct Selected {
     /// The manifest declares `background_tasks`: the app links `ExactBackgroundAdapter` and
     /// `apple/background/BackgroundHost.swift` (`LLP 1266.003`).
     pub(super) background_tasks: bool,
-    /// The app's id and the states that the watch trial's phone build sends.
+    /// The watch app that this build embeds.
+    pub(super) watch: Option<contract::WatchEntry>,
+    /// The app's id and the states that it sends to its watch app.
     pub(super) watch_state: Option<(String, Vec<String>)>,
     pub(super) links: Option<String>,
     pub(super) delivery: Option<delivery::LinkedValues>,
@@ -201,6 +203,11 @@ impl Selected {
     /// Whether the product builds on the incremental core.
     pub(super) fn is_core(&self) -> bool {
         self.module_host || matches!(self.own, Some(Own::Core | Own::Tier2))
+    }
+
+    /// Whether the product links only its plan's record.
+    pub(super) fn is_record(&self) -> bool {
+        self.own == Some(Own::Core) && !self.module_host
     }
 
     /// Whether the product selects the Tier-2 inline text stack (`LLP 1186.003` D4).
@@ -467,15 +474,18 @@ impl Selected {
 
     fn fixed_text_root(&self, plan: &exact_plan::Plan) -> bool {
         !self.development
+            && !self.observed
+            && !self.background_tasks
             && !self.packages.selected()
-            && !self.config.delivery_check
+            // The text session has no part of any feature that the app or its host selects.
+            && self.config == CoreArchivePlan::default()
             && exact_core_plan::plain_text_root(plan)
             && plan.populated_tables_mask() & !exact_plan::input::TEXT_ROOT_TABLES == 0
     }
 
     pub(super) fn base_session(&mut self, plan: &exact_plan::Plan) -> &'static str {
         self.text_root = self.fixed_text_root(plan);
-        if self.text_root {
+        if self.text_root || self.is_record() {
             "session"
         } else {
             // Transport exports the general session. Without a request entry
@@ -527,13 +537,15 @@ impl Selected {
     ) -> Result<()> {
         self.config.switch_control = exact_core_plan::needs_switch(plan);
         self.config.system_spacing = exact_core_plan::needs_system_spacing(plan);
+        self.config.shared_streams = exact_core_plan::shares_streams(plan);
         self.config.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
         self.config.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
         if !self.text_root && !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
             return Ok(());
         }
         self.config.images = images;
-        if matches!(self.own, Some(Own::Core | Own::Tier2)) {
+        // The shared text session holds the links of a fixed text.
+        if matches!(self.own, Some(Own::Core | Own::Tier2)) && !self.text_root {
             self.config.markdown_runs = crate::selection::markdown_labels(plan);
             self.config.control_label = crate::selection::control_label(plan);
             self.config.select_control = exact_core_link::plan_uses_select(plan);
@@ -541,10 +553,10 @@ impl Selected {
             self.config.key_routes = crate::selection::window_keys(plan);
             self.config.context_events = crate::selection::context_events(plan);
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
-            self.config.localized = plan.locale.is_some();
+            self.config.localized = exact_origin_state::time::reads_region(plan);
             self.config.wall_clock =
                 exact_origin_state::time::reads_wall_clock(plan) || plan.has_live_sources();
-            self.config.root_settings = plan.root_settings_required();
+            self.config.root_settings = plan.preferences_required();
             let mut gaps = exact_core_link::ProductGaps::default();
             self.config.development = self.development;
             let links = self.config.emit_links(
@@ -578,7 +590,7 @@ impl Selected {
         let image_shims = if images { CORE_IMAGE_SHIMS } else { "" };
         *registry = format!("import UIKit\n{OPENS}\n{entries}{image_shims}");
         // A fixed label has no commands, callbacks or changing links.
-        if self.text_root || self.own == Some(Own::Core) && self.fixed_text_root(plan) {
+        if self.text_root {
             registry.push_str(
                 r"struct FixedTextPublication {
   var sequence: UInt64 { get { 0 } set {} }
@@ -586,12 +598,8 @@ impl Selected {
   var failure: String? { get { nil } set {} }
 }
 func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
+@inline(__always) func fixedTextRoot(_: SessionView) -> Bool { true }
 ",
-            );
-        }
-        if self.text_root {
-            registry.push_str(
-                "@inline(__always) func fixedTextRoot(_: SessionView) -> Bool { true }\n",
             );
         }
         Ok(())
@@ -650,6 +658,7 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
             piece: piece.into(),
             tier2: self.is_tier2(),
             tier2_stress_lab: self.has_tier2_stress_lab(),
+            text_root: self.text_root,
             host_requires_std,
             app_modules: self.packages.calls,
             app_module_views: self.packages.local_views(),
@@ -831,7 +840,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         args.extend(["--features".into(), features.join(",")]);
     }
     let mut flags: Vec<&str> = Vec::new();
-    let product = links.is_some() || plan.mac_dynamic(links);
+    let product = links.is_some() || plan.text_root || plan.mac_dynamic(links);
     if product {
         flags.extend(REMAP);
     }
@@ -847,6 +856,10 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (
             !(plan.system_spacing || plan.development),
             super::NO_SYSTEM_SPACING,
+        ),
+        (
+            plan.app_modules && !(plan.shared_streams || plan.development),
+            "exact_no_shared_streams",
         ),
         (plan.select_control, "exact_select_control"),
         (plan.date_picker, "exact_date_input"),
@@ -864,6 +877,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     if product {
         flags.extend(["--cfg", SELECTS]);
         flags.extend(cfgs([
+            (plan.text_root, "exact_text_root"),
             (
                 plan.positions
                     && !plan.appkit_host
@@ -923,6 +937,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     flags.extend(host_cfgs(plan, links));
     flags.extend_from_slice(release_size_flags(target, plan.development));
     push_rustflags(&mut args, &flags);
+    push_own_std(&mut args, target, plan.development);
     args
 }
 
@@ -1025,7 +1040,7 @@ fn core_links(out: &Path, source: &str) -> Result<String> {
 }
 
 /// Shared single-archive Apple Core-product recipe plan (`LLP 1252` D1.2, `P11`).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct CoreArchivePlan {
     pub target: String,
     pub deployment_target: Option<String>,
@@ -1039,6 +1054,8 @@ pub struct CoreArchivePlan {
     /// `--cfg exact_tier2_text` when a world or Tier-2 product declares a gesture.
     pub gestures: bool,
     pub tier2_stress_lab: bool,
+    /// Whether the plan is one fixed text, which the shared text session shows.
+    pub text_root: bool,
     pub literal_colours: bool,
     /// Emit DWARF line tables inside the release staticlib so macOS `dsymutil` captures Rust
     /// symbols before `strip -S -x` strips the shipping executable (`LLP 1258.002` D3).
@@ -1053,6 +1070,7 @@ pub struct CoreArchivePlan {
     pub list_selection: bool,
     pub selection_events: bool,
     pub mac_paragraph_menus: bool,
+    pub mac_file_drops: bool,
     pub mac_paste: bool,
     pub mac_paste_html: bool,
     pub composition: bool,
@@ -1077,6 +1095,8 @@ pub struct CoreArchivePlan {
     /// The `app.ts` sources that share one retained realm (LLP 1192 D1).
     pub data_actor: Vec<String>,
     pub app_modules: bool,
+    /// Resources that read one live stream share its provider call (LLP 1172.008.003 D4).
+    pub shared_streams: bool,
     pub app_module_views: bool,
     pub worker_haptics: bool,
     pub delivery_check: bool,
@@ -1255,6 +1275,10 @@ fn host_cfgs(
             plan.development && links_path.is_some(),
             "exact_core_development",
         ),
+        (
+            mac && plan.development && links_path.is_none(),
+            "exact_names_issuers",
+        ),
         (mac && plan.shared_settings, SHARED_SETTINGS),
         (mac && plan.interest, "exact_interest"),
         (plan.popover_side, "exact_popover_side"),
@@ -1267,6 +1291,7 @@ fn host_cfgs(
         (plan.sizing_titles, "exact_sizing_titles"),
         (mac && plan.selection_events, "exact_mac_selection"),
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
+        (mac && plan.mac_file_drops, "exact_mac_file_drops"),
         (mac && plan.mac_paste, "exact_mac_paste"),
         (mac && plan.mac_paste_html, "exact_mac_paste_html"),
         (mac && plan.mac_focus, "exact_mac_focus"),

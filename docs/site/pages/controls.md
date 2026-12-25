@@ -13,11 +13,11 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Checkbox (`input type="checkbox"`) | Yes | Refused | Yes | Yes | Yes | Yes |
 | Radio button (`input type="radio"`) | Refused | Refused | Refused | Refused | Refused | Refused |
 | Picker (`select`) | Yes | Yes | Yes | Yes | Yes | Yes |
-| Slider (`input type="range"`) | Yes | Yes | Yes | Refused | Yes | Yes |
+| Slider (`input type="range"`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Date (`input type="date"`) | Yes | Yes | Yes | Yes | Yes | Refused |
-| Time (`input type="time"`) | Yes | Yes | Yes | Not yet | Yes | Refused |
-| Date and time (`input type="datetime-local"`) | Yes | Refused | Refused | Not yet | Refused | Refused |
-| Colour (`input type="color"`) | Yes | Not yet | Refused | Not yet | Not yet | Refused |
+| Time (`input type="time"`) | Yes | Yes | Yes | Refused | Yes | Refused |
+| Date and time (`input type="datetime-local"`) | Yes | Yes | Yes | Refused | Refused | Refused |
+| Colour (`input type="color"`) | Yes | Not yet | Refused | Refused | Not yet | Refused |
 | File (`input type="file"`) | Refused | Yes | Refused | Refused | Yes | Refused |
 | Progress bar (`progress value=…`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Spinner (`progress`) | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -26,14 +26,30 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 
 - **Web:** `<button>`, `<input>`, `<textarea>`, `<input role="switch">`, `<select>`, and `<progress>`.
 - **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with `UIMenu` (picker), `UISlider`, `UIDatePicker`, `UIDocumentPickerViewController`, `UIProgressView`, and `UIActivityIndicatorView`.
-- **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSDatePicker` (date or time), a drawn bar (progress), and `NSProgressIndicator` (spinner).
-- **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker, a `DatePickerDialog` for a date, and a canvas for buttons, switches, checkboxes, progress bars and spinners. On controls marked "Not yet", TalkBack still reads the control's role and state.
+- **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSDatePicker` (date, time or both), a drawn bar (progress), and `NSProgressIndicator` (spinner).
+- **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker, a `DatePickerDialog` for a date, and a canvas for buttons, switches, checkboxes, sliders, progress bars and spinners. [What Android shows](platforms/android.md#what-android-shows) covers the controls marked "Not yet".
 - **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`. A date or time button opens an editable field with a calendar or hour and minute lists. A file button opens a `GtkFileDialog`.
 - **Windows:** drawn by Exact, with a system menu for a `select` and a native text editor over the focused field. A spinner is a still ring.
 
 ## Buttons
 
 A `button` uses the host's default appearance. Styles such as `width`, `margin`, `opacity` or `flex-grow` keep that appearance. A `background-color`, a border or a corner radius turns it into a plain box that draws your styles. `appearance="none"` asks for the plain box even without those styles. `appearance="auto"` asks for the default appearance, and `exact check` refuses it with a background (`lower-button-style-attr`).
+
+A plain box lays out its children as a CSS block does, on every host. Its text is centered on a line of its own, so an `svg` or `image` before it stands above it, at the left edge on the native hosts. To put an icon beside a label, make the button a flex container:
+
+```contract
+component App:
+  state sent = false
+  action send:
+    sent = true
+  view:
+    button appearance="none" display="flex" align-items="center" justify-content="center" gap=8 press=send:
+      svg width=20 height=20 viewBox="0 0 20 20" aria-hidden=true:
+        circle cx=10 cy=10 r=8
+      text (sent ? "Sent" : "Send times")
+```
+
+Add `flex-direction="column"` to center the icon over the label. Without `display="flex"`, `flex-direction`, `gap` and `align-items` do nothing, and `exact check` says so (`lower-flex-on-block`). It also warns about an icon and a label with no layout at all (`lower-button-stacks`).
 
 A plain box fades to 45% while it is `disabled`. To draw your own disabled look, write an `opacity`, or read the same state in the button's `background-color`, `color`, border or `filter`, directly or through a `derive`. `opacity=1` keeps full strength. In a Windows contrast theme, the box keeps full strength and its text takes the theme's disabled color.
 
@@ -161,6 +177,29 @@ component App:
 
 On Android, Linux and Windows, use fixed options and bind a value that matches one of them. For a changing list on these hosts, put a button for each choice in a column (`select.options`).
 
+### Choose one entity by its ID
+
+Give a `select` an `Id<T>` value to have the compiler hold every option and the change action to that entity. The host still receives strings.
+
+```contract
+type Deck = { id: Id<Deck>, name: string }
+
+component App:
+  state deck = parseId<Deck>("inbox")
+  state inbox = Deck(id=parseId<Deck>("inbox"), name="Inbox")
+  state travel = Deck(id=parseId<Deck>("travel"), name="Travel")
+  action choose(value: Id<Deck>):
+    deck = value
+  view:
+    column gap=8 padding=16:
+      select value=deck change=choose aria-label="Deck":
+        option inbox.name value=inbox.id
+        option travel.name value=travel.id
+      text `Deck: ${formatId(deck)}`
+```
+
+To omit the action, write `select bind=deck aria-label="Deck":`. An option with a card's ID is refused at that option (`type-id-mismatch`), as is one with a plain string or no `value` (`type-id-raw`). An action that takes another type is refused at `change` (`type-handler-payload`). The `value` of the action's optional `InputEvent` stays a string.
+
 ### Limit a time to an overnight range
 
 On `input type="time"`, a `min` later than `max` sets a range that runs past midnight. This app keeps a time from 23:00 through 02:00:
@@ -177,7 +216,24 @@ component App:
 
 The macOS and Linux pickers accept only times in the range. In a browser, a person can still type a time outside it, so check the value in the action as shown. The `v != ""` test ignores a cleared field.
 
-iOS refuses a `min` later than `max` (`host.ios.time-precision`). For iOS, leave out `min` and `max` and keep the check in the action. Android accepts this app but does not draw a time input yet, and Windows refuses time inputs.
+iOS refuses a `min` later than `max` (`host.ios.time-precision`). For iOS, leave out `min` and `max` and keep the check in the action. Android and Windows refuse time inputs.
+
+### Ask for a date with a time
+
+`input type="datetime-local"` picks a date and a time in one control. Its value is text such as `"2027-01-09T00:30"` with no time zone, so it names the same wall time wherever the app runs. This app offers the 90 minutes around midnight:
+
+```contract
+component App:
+  state reminder = ""
+  view:
+    column gap=8 padding=16:
+      input type="datetime-local" min="2027-01-08T23:30" max="2027-01-09T01:00" bind=reminder aria-label="Reminder"
+      text (reminder == "" ? "No reminder" : reminder)
+```
+
+The iOS and macOS pickers offer 00:30 on the ninth and not on the eighth. They open at the current minute, moved into the limits, and write the state when you press Done. An empty value shows a calendar symbol with no date.
+
+Both hosts step by one minute. `exact check ios` and `exact check macos` refuse a `step`, a literal that is not written `YYYY-MM-DDTHH:mm`, and a `min` later than `max` (`host.ios.time-precision`, `host.macos.time-precision`). Android, Linux and Windows refuse the control. There, use `input type="date"` with a `select` for the time, or a text field on Windows.
 
 ### State-bound attributes on the web
 
@@ -246,6 +302,8 @@ Enter clicks the focused widget after your `keydown` actions. Space does too unl
 
 `progress` with a `value` is a bar, and without one a spinner. `max` is 1 unless it is a number above 0, and `value` is 0 unless you give one, held between 0 and `max`. Android uses the nearest `accent-color` for both indicators. With animations off, the spinner shows a still ring.
 
+On Android a slider is 48 px high in the nearest `accent-color`. A press on its track moves the thumb there. A drag along the slider moves the thumb, and a drag that starts across it scrolls the page. The action hears `input` for each new value and `change` when the finger lifts. If the system takes the touch back, the slider returns to the value it had, with one more `input` and no `change`.
+
 ```contract
 component App:
   state volume = 50
@@ -258,7 +316,7 @@ component App:
       progress aria-label="Loading"
 ```
 
-This app passes `exact check` on the web, iOS, macOS and Linux. Android refuses the range (`input.range`): use buttons that set the value or change it by one step. A range and a progress bar fill the width they are given. `width="auto"`, or a parent that shrinks to fit its content, gives them their own width instead. A `select` is no wider than the element that holds it.
+This app passes `exact check` on the web, iOS, macOS, Android and Linux. A range and a progress bar fill the width they are given. `width="auto"`, or a parent that shrinks to fit its content, gives them their own width instead. A `select` is no wider than the element that holds it.
 
 ## Accessible names and roles
 
@@ -269,7 +327,7 @@ This app passes `exact check` on the web, iOS, macOS and Linux. Android refuses 
 3. For an `input`, `textarea` or `select`, the nonempty `text` title in a `label` that wraps the title and that one control.
 4. For a button, link, option or role named from its content, the text inside it or an image with nonempty `alt`.
 
-On Android, a `label` can wrap a text field, a `textarea`, a checkbox or a switch. Put `aria-label` directly on any other control.
+On Android, a `label` can wrap a text field, a `textarea`, a checkbox, a switch or a slider. Put `aria-label` directly on any other control.
 
 A `placeholder` is not a name, and neither is a symbol's own name, so a button that holds only `image "symbol:add"` needs an `aria-label`. A control with `aria-hidden` needs none. [`lower-control-unnamed`](../../@main/diag/REFERENCE.md#lower-control-unnamed) reports a control that nothing names, and [`lower-control-image-unnamed`](../../@main/diag/REFERENCE.md#lower-control-image-unnamed) a control that shows only an image.
 
@@ -301,7 +359,7 @@ component App:
       input type="range" min=0 max=10 value=5 aria-label="Level"
 ```
 
-With `"host": {"ios": {"minimumOS": "17.0"}, "macos": {"minimumOS": "14.0"}}` in `app.json`, this app passes `exact check` on the web, iOS, macOS and Linux, with a warning that macOS draws the switch and the slider in the system accent. Android refuses the slider (`input.range`). Without the `host` keys, `exact check` does not warn.
+With `"host": {"ios": {"minimumOS": "17.0"}, "macos": {"minimumOS": "14.0"}}` in `app.json`, this app passes `exact check` on the web, iOS, macOS, Android and Linux, with a warning that macOS draws the switch and the slider in the system accent. Without the `host` keys, `exact check` does not warn.
 
 ## Content helpers
 
