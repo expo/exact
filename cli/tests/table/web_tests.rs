@@ -240,6 +240,8 @@ defer send saved
 release send saved
 defer fetch "/a" method GET
 release fetch "/a" method GET times 1
+emit "id" done with 1
+release emit first
 pass fetch "/a"
 request POST "/a" {}
 fresh
@@ -358,15 +360,31 @@ fn the_grammar_reference_separates_the_steps_exact_test_cannot_run() {
     let mut cases = examples.hostless;
     cases.extend(examples.unsupported);
     let suite = cases.concat();
-    let app = br#"component App:
+    let app = br#"use Reading, handwriting-pad from "local/handwriting"
+component App:
   state draft = "" persist
   resource meals = loadMeals() as shape string else empty()
+  action ink(count: number):
+    draft = `${count}`
+  action recognize(result: Reading):
+    draft = result.text
   view:
     column:
       text(meals)
+      handwriting-pad(request=1, strokes=ink, recognized=recognize, testId="pad")
 "#;
     let dir = Scratch::new(&[
         ("app.contract", app),
+        (
+            "app.json",
+            include_bytes!("../../../session/tests/fixtures/handwriting/app.json"),
+        ),
+        (
+            "modules/handwriting/module.contract",
+            include_bytes!(
+                "../../../session/tests/fixtures/handwriting/modules/handwriting/module.contract"
+            ),
+        ),
         (
             "app.ts",
             br#"export const grants = "secret.keep auth.token";"#,
