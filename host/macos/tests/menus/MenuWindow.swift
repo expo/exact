@@ -451,9 +451,10 @@ extension ExactMacAppDelegate {
       handler.validateMenuItem(archive)
     else { fatalError("the menu bar ran a command for a letter typed in a sheet") }
     sheet.close()
-    // Closing a focused page moves the focus without a click.
+    // The host takes the focus back after a revision that removes a focused page.
     precondition(window.makeFirstResponder(page) && archive.keyEquivalent.isEmpty)
     page.removeFromSuperview()
+    host.restoreRootResponder()
     guard archive.keyEquivalent == "e" else {
       fatalError("the closed page kept the letters: \(String(describing: window.firstResponder))")
     }
