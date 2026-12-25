@@ -314,7 +314,7 @@ fn capture(
             "if(e){{if(e.target.closest('a[href],[inert],:disabled:not(fieldset)'))return;",
             "e.preventDefault();e.stopImmediatePropagation();{icon}{point}d.held.push([{pressed},d.values(){event}]);}}",
             "o||={open}.catch(e=>{{{refuse};console.error(e);if(s.isConnected){{o=0;{retry}",
-            "for(const n of['online','pointerdown','keydown','input'])addEventListener(n,go,{{once:1}})}}}})}},",
+            "['online','keydown','pointerdown','input'].map(n=>addEventListener(n,go,{{once:1}}))}}}})}},",
             "go=e=>{{if(e)w=500;d()}};",
             "d.values=()=>{snapshot}{values}{end};",
             "{take}{defer}d.held=[];r.addEventListener('click',d,true);d()}}",
