@@ -588,17 +588,17 @@ pub(crate) fn route_restore(
     )
 }
 
-pub(crate) fn styles_rows(plan: &Plan, virtualized: exact_plan::BindingsRow) -> bool {
-    !matches!(
-        scalar_literal(plan, virtualized.expr),
-        Some(Value::Bool(false))
-    )
+pub(crate) fn styles_rows(plan: &Plan, site: usize, virtualized: exact_plan::BindingsRow) -> bool {
+    !windows(plan).contains_key(&site)
+        && !matches!(
+            scalar_literal(plan, virtualized.expr),
+            Some(Value::Bool(false))
+        )
 }
 
 pub(crate) fn containment(plan: &Plan) -> bool {
     plan.nodes.iter().enumerate().any(|(i, node)| {
-        !windows(plan).contains_key(&i)
-            && first_prop(plan, &node, PropId::Virtualized).is_some_and(|b| styles_rows(plan, b))
+        first_prop(plan, &node, PropId::Virtualized).is_some_and(|b| styles_rows(plan, i, b))
     })
 }
 
@@ -724,6 +724,29 @@ impl Selection {
     pub(crate) fn enabled(self) -> bool {
         self.proven || self.estimated
     }
+}
+
+pub(crate) fn recycle_styles(
+    windows: &mut String,
+    plan: &Plan,
+    census: &crate::census::Census,
+) -> Result<(), String> {
+    if !census.list_windows.recycle || !crate::expr::Helper::Custom.needed(plan) {
+        return Ok(());
+    }
+    // A recycled node changes owners even when both rows have a style attribute.
+    windows.after(
+        "function windowReuse(node,row){",
+        "if(node._customAttrs||row.attrs.$css)node.removeAttribute('style');node._customStyle=node._customAttrs=node._row=null;",
+    )?;
+    let mut step = crate::bindings::custom_step(plan).to_owned();
+    if census.sdui_document {
+        windows.after("function windowReuse(node,row){", "node._x3st=null;")?;
+        if !census.development {
+            step.push_str("if(name==='style'){$sduiStyle(node,value);continue;}");
+        }
+    }
+    windows.after("const value=attrs[name];", &step)
 }
 
 #[derive(Default)]

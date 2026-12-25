@@ -57,7 +57,7 @@ Set the oldest macOS the app supports in `host.macos.minimumOS`. The default is 
 exact build macos
 ```
 
-The build writes an ad hoc signed app bundle, `.exact/build/macos/<name>.app`, which runs on the Mac that built it.
+The build writes an ad hoc signed app bundle, `.exact/build/macos/<name>.app`, which runs on the Mac that built it. Its icon is the largest PNG in `icons` of `app.json`, taking one with the `any` purpose first. macOS 26 and later round the corners of a full square. Earlier versions show the picture as drawn.
 
 To share the app, build a release signed with a Developer ID and notarize it:
 
@@ -774,5 +774,5 @@ Return `false` on `.cancel`. If the destination is missing or the write fails, t
 
 - Only Macs with Apple silicon. There is no Intel build.
 - Keyframe animations support `opacity`, `translate`, `scale` and rotation about the z axis (`rotate`) with fixed timing choices. `exact check macos` refuses other tracks, such as `background-color`.
-- `exact check macos` refuses tactile press feedback (`-exact-press-opacity` or `:active` scale, opacity or background).
+- `:hover` and `:focus-visible` looks and press feedback (`-exact-press-opacity`, or `:active` with a scale, opacity or background) pass `exact check macos`, but the Mac shows the resting style. [Styles](../styles.md#states) shows how to draw a hover look.
 - Unsupported `input` types, AppKit roles outside the presented set and non-planar (x/y) rotations are also refused by `exact check macos`.

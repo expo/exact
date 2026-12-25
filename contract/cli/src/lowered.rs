@@ -473,7 +473,7 @@ fn compile_loaded_lowered_with_holes(
         }
     }
     if let Some(target @ ("ios" | "macos" | "android" | "linux")) = host {
-        if file.collections().is_empty() {
+        if target == "linux" || file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
         }
     }
@@ -751,10 +751,6 @@ fn compile_loaded_lowered_with_holes(
                     span: row.map_or(routes.span, |row| row.span),
                 };
                 return Err(vec![sources.resolve(err.into())]);
-            }
-            if enabled {
-                contract_types::routes::check_reserved_paths(&file)
-                    .map_err(|error| vec![sources.resolve(error.into())])?;
             }
         }
         if let Some(target) = host {
@@ -1107,9 +1103,10 @@ fn compile_file_as_shared<'a>(
     (host, web_target): (Option<&str>, bool),
     declared_views: BTreeMap<String, DeclaredView>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
-    let reserve_literals = (holes_out.is_some()
-        || matches!(capture, CaptureSites::Publication { .. }))
-        && manifest.is_some_and(|m| m["web_routes"]["reserved_literals"] == true)
+    let web_reservations =
+        web_target && manifest.is_some_and(|m| m["web_routes"]["reserved_literals"] == true);
+    let reserve_literals = web_reservations
+        && (holes_out.is_some() || matches!(capture, CaptureSites::Publication { .. }))
         && file
             .routes
             .as_ref()
@@ -1262,6 +1259,12 @@ fn compile_file_as_shared<'a>(
             } else {
                 &checked
             };
+            if web_reservations {
+                contract_types::routes::check_reserved_paths(file, &checked.expanded.root)
+                    .map_err(CompileError::from)?;
+            } else {
+                contract_types::routes::check_mounts(lower_ref.file).map_err(CompileError::from)?;
+            }
             contract_lower::lower_admitted_with_options(
                 lower_ref,
                 (asset_root, manifest),
