@@ -8,11 +8,25 @@ use crate::events::Template;
 use crate::plan::Plan;
 use exact_kernel_style::{NodeType, PropId};
 
+/// Whether a turn can take the element out. A page of one route never draws the other arms of the
+/// route's match, and never leaves its own.
+fn leaves(plan: &Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
+    crate::regions::emitted_node(plan, node)
+        && (crate::list_window::contains_node(plan, node)
+            || crate::projection::props::idref::arms(plan, site)
+                .into_iter()
+                .map(|arm| plan.arm(arm).region)
+                .any(|id| {
+                    plan.route_arm(id.0).is_none()
+                        && crate::bindings::constant_condition(plan, plan.region(id)).is_none()
+                }))
+}
+
 /// Whether an element that can leave holds state that no row describes.
 pub(crate) fn holds_state(plan: &Plan) -> bool {
     use NodeType::*;
     plan.view_nodes().any(|(site, node)| {
-        !crate::control::unconditional(plan, &node)
+        leaves(plan, site, &node)
             && (matches!(
                 NodeType::from_wire(node.node_type),
                 Some(TextInput | Video | WebView | NativeView)
