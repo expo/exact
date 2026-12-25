@@ -1098,7 +1098,7 @@ To show a package that is already saved, pass its location: `openDocument(self, 
 
 Closing the window of an unsaved document or quitting asks whether to save it. If an edit takes more than two seconds to reach Swift, the window stays open.
 
-AppKit also autosaves a document that was never saved, media included, to a draft in its Autosave Information folder. If the app stops, the next launch gives the draft to `read(from:)` when `open` calls `openDocument(self)`, and the document is again unsaved and has no name. Saving or discarding it removes the draft.
+AppKit also autosaves a document that was never saved, media included, to a draft in its Autosave Information folder. If the app stops, the next launch gives the draft to `read(from:)` when `open` calls `openDocument(self)`, and the document is again unsaved and has no name. Saving or discarding it removes the draft. Where macOS is set to keep windows when an app quits, quitting keeps the draft too, and does not ask.
 
 - The files of the document are in `document.fileURL`, or in `document.autosavedContentsFileURL` before the first save. Play a recording from there, because its place changes with the first save.
 - Each call of `openDocument(self)` takes one draft. Others wait for another call or another launch.

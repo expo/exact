@@ -98,7 +98,8 @@ fn seeded_draft_comes_back_until_it_is_saved_or_discarded() {
     fs::create_dir(&home).unwrap();
     let launch = |steps: &str, more: &[(&str, &str)]| {
         let mut cmd = Command::new(&executable);
-        cmd.env("CFFIXED_USER_HOME", &home)
+        cmd.args(["-NSQuitAlwaysKeepsWindows", "YES"])
+            .env("CFFIXED_USER_HOME", &home)
             .env("LESSON_CHECK", steps)
             .envs(more.iter().copied());
         let status = run_probe_command(&executable, &mut cmd);
@@ -126,6 +127,11 @@ fn seeded_draft_comes_back_until_it_is_saved_or_discarded() {
     launch("recover", &[("LESSON_THEN", "discard")]);
     launch("new", &[]);
     assert!(drafts().is_empty());
+
+    // Where macOS keeps the windows of an app that quits, it keeps the draft and does not ask.
+    launch("quit", &[]);
+    launch("recover", &[]);
+    assert!(saved("text.txt").contains('Y'));
 
     // The module cannot read this one. It stays after the app quits.
     launch("draft", &[("LESSON_TEXT", "?")]);
