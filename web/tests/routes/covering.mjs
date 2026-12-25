@@ -26,12 +26,13 @@ const paneStyles = `Object.fromEntries(${panes}.map(n=>
 const flags = `${panes}.map(n=>[n.dataset.testid,!!n.inert,n.hasAttribute('inert')])`;
 const rules = `[...document.head.querySelectorAll('style')].filter(n=>n.textContent.includes(${JSON.stringify(marker)})).length`;
 const scriptCount = 'document.scripts.length';
+const backReload = readFileSync(new URL('../../src/back-reload.js',import.meta.url),'utf8').trim();
 const settle = 'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))';
 const measure = value => [Buffer.byteLength(value), brotliCompressSync(value, { params: {
   [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_LGWIN]: 22,
 } }).length];
 function assertScriptBytes(actual, limit, key) {
-  assert.ok(actual.every((n,i)=>n<=limit[i]),key+' script bytes');
+  assert.ok(actual.every((n,i)=>n<=limit[i]),`${key} script bytes ${actual} over ${limit}`);
 }
 
 function publicationText(html, mode, seed) {
@@ -527,7 +528,8 @@ ${rowPane}`)});
   test('covering agrees on the native literal document',async()=>{
     const fixture = 'native-cold';
     await observe(fixture,'release','/',{check:async page=>{
-      assert.equal(await page.evaluate(scriptCount),0,'release proves this document native');
+      assert.deepEqual(await page.evaluate('Array.from(document.scripts,s=>s.textContent.trim())'),[backReload],
+        'release proves this document native');
     }});
     await observe(fixture,'release','/other',{check:async page=>{
       assert.equal(await page.evaluate(node('back')+'.disabled'),false,'Other keeps its active Back control');
@@ -728,7 +730,7 @@ ${rowPane}`)});
       const routeSeed = measureScript('route');
       assert.equal(routeSeed[0],script[0]+1,'the route seed adds one measured script byte');
       assert.throws(()=>assertScriptBytes(routeSeed,script,key),
-        {code:'ERR_ASSERTION',message:key+' script bytes'});
+        e=>e.code==='ERR_ASSERTION'&&e.message.startsWith(key+' script bytes'));
       if (mode==='development') assert.deepEqual(measureScript('host'),script,'the host seed preserves script bytes');
       await observe(fixture,mode,entry,{cold:true,check});
       await observe(fixture,mode,entry+'#covering-marker',{cold:true,check:async page=>{
@@ -837,7 +839,8 @@ ${rowPane}`)});
       }});
       if (!joined) {
         await observe(fixture,mode,'/detail',{cold:true,check:cold});
-        publishesNoCover(fixture,mode,'/detail');
+        // A split can cover either page later.
+        publishesNoCover(fixture,mode,'/detail',split);
         const mark = html=>once(html,'</head>',`<style>${marker}</style></head>`);
         await assertSeed(()=>observe(fixture,mode,'/detail',{cold:true,check:cold,mutate:mark}),'cold document has no covering rule');
       }

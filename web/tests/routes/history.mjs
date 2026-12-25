@@ -355,7 +355,8 @@ export function historyTests({test,tab,afterAll}){
   const opener=cases['browser entry keeps the opener across reload'];
   for(const fault of [
    "if(row.key.includes('['))node.dataset.k=row.key;",
-   "if(!aw&&(nv?nv.currentEntry?.getState()?.router:history.state?.router))wake();",
+   // Whether the page reads its address decides the condition.
+   /if\(!aw(?:&&\([^;]+\))?\)wake\(\);/,
   ]){
    await assert.rejects(()=>run(opener,s=>once(s,fault,''),'release'),
     e=>e.code==='ERR_ASSERTION'&&e.message.startsWith('Back after reload restores the opener'));
