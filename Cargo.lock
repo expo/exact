@@ -1570,6 +1570,7 @@ dependencies = [
  "exact-js-ibex-compile",
  "exact-loader",
  "exact-module-schema",
+ "exact-native-cache",
  "exact-origin-state",
  "exact-pkg-device",
  "exact-pkg-in-app-browser",
@@ -2911,6 +2912,7 @@ name = "exact-js-ts-build"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-grants",
  "exact-js-admit",
  "exact-js-ibex-compile",
  "exact-js-prelude",
