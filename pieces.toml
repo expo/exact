@@ -2043,6 +2043,7 @@ grow = [
   [7, "Build a fixed text for the store on the shared text session. The store recipe, build device core, compiled apps/hello as a general session with a generated record."],
   [7, "Read image data URLs that arrive at runtime in native releases. A release of an iOS, Android or Mac app links the reader of raster data URLs only when its plan needs it."],
   [5, "The code for drags inside an app also carries the files of a drop from Finder."],
+  [13, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
 ]
 
 [[piece]]
@@ -3140,6 +3141,7 @@ grow = [
   [69, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
   [10, "Read an inherited design colour again at a mode or scheme boundary. A design's colour can have another value in a dark subtree or below a mode pin."],
   [30, "The engine reads the ordered file list of a drop with the checks of the file picker, only in apps with a file target."],
+  [12, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
 ]
 
 [[piece]]
@@ -4580,6 +4582,7 @@ grow = [
   [7, "An action in a dialog can scroll the page beneath it to an element."],
   [3, "An app with a document head builds for Android as it does for the other hosts."],
   [8, "Android turns a box over the time that its transition gives, with the easings of the other transitions."],
+  [3, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
 ]
 
 [[piece]]
@@ -5466,6 +5469,7 @@ grow = [
   [26, "Linux apps with translations, a clock or a countdown open windows with selects, checkboxes, menus and page facts, and a refused combination names what to leave out."],
   [48, "Linux apps keep recent reminder destinations across exits and discard expired tickets without displacing actions in portable windows."],
   [1, "Linux and Windows apps can shrink a line of text to fit its box."],
+  [6, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
 ]
 
 [[piece]]
@@ -6088,6 +6092,7 @@ grow = [
   [1, "Build a fixed text for the store on the shared text session. The store recipe, build device core, compiled apps/hello as a general session with a generated record."],
   [214, "A macOS view can take files that a person drags from Finder. The host copies them away from the main thread, checks session, window and target again, gives the session the copies before the drop action runs and removes them with it. Only an app with a file target links it."],
   [1, "A Mac app with a scroll view and no other native feature builds again."],
+  [34, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
 ]
 
 [[piece]]
