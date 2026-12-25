@@ -293,6 +293,7 @@ provider_flag() {
 has_inputs=$(provider_flag single_line_inputs)
 has_keyboard=$(provider_flag keyboard)
 child_order=$(provider_flag child_order)
+has_image_data=$(provider_flag image_data)
 material_backdrop=$(provider_flag material_backdrop)
 text_root=$(provider_flag text_root)
 tap_positions=$(provider_flag tap_positions)
@@ -410,6 +411,7 @@ for option in \
     "$has_wall_clock:--cfg exact_wall_clock" \
     "$has_page:--cfg exact_page" \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
+    "$has_frames:--cfg exact_android_frames" \
     "$has_video:--cfg exact_video" \
     "$has_field_commands:--cfg exact_field_commands" \
     "$has_list_reveals:--cfg exact_list_reveals" \
@@ -657,6 +659,7 @@ fi
 if [ "$profile" = host-dev ]; then
     field_length=1
     tap_positions=1
+    has_image_data=1
 elif [ "$gestures" = 0 ]; then
     stub_gestures=1
     rustflags="--cfg exact_no_gestures $rustflags"
@@ -862,6 +865,7 @@ for f in "$host_dir"/*.kt; do
         "$has_set_scheme:scheme/AppScheme.kt" \
         "$has_hrefs:ExactExternalLinkStub.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
+        "$has_frames:ExactFrameHostStub.kt" \
         "$has_video:ExactVideoHostStub.kt" \
         "$has_dialogs:ExactDialogHostStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
@@ -883,6 +887,10 @@ if [ "$has_wall_clock" = "1" ]; then
         *) echo "Update exact-android-tool to report the offset wake." >&2; exit 1 ;;
     esac
     set -- "$@" "$host_dir/clock/ExactWallClock.kt" "$host_dir/$version_source" "$host_dir/$languages_source"
+fi
+if [ "$has_frames" = 1 ]; then
+    set -- "$@" "$host_dir"/frames/*.kt
+    [ "$has_video" = 1 ] || set -- "$@" "$host_dir/video/VideoGeometry.kt"
 fi
 if [ "$has_video" = "1" ]; then
     set -- "$@" "$host_dir/video/VideoGeometry.kt" "$host_dir/video/ExactVideoHost.kt"
@@ -933,6 +941,9 @@ if [ "$has_images" = "1" ]; then
     for imf in "$root"/android/hybrid/app/src/main/java/exact/android/images/*.kt; do
         if [ "$has_image_sizes" != "1" ] && [ "${imf##*/}" = ImageSizes.kt ]; then
             continue
+        fi
+        if [ "$has_image_data" = 0 ] && [ "${imf##*/}" = ImageData.kt ]; then
+            imf="$host_dir/images/stubs/ImageDataStub.kt"
         fi
         if [ "$has_image_events" != "1" ]; then
             case "${imf##*/}" in
@@ -1117,7 +1128,7 @@ compile_host() {
     # These hold only constants, inlined functions or type aliases: no DEX needs them.
     (
         cd "$stage/classes/exact/android"
-        rm -f ImageEventsStubKt.class images/ImageResultsStubKt.class LayoutPanStubKt.class \
+        rm -f ImageEventsStubKt.class images/ImageResultsStubKt.class images/ImageDataStubKt.class LayoutPanStubKt.class \
             LinkRoleStubKt.class \
             SettingsStubKt.class ScrollSnapStubKt.class orientation/ScreenActivityStubKt.class \
             HapticsStubKt.class \
@@ -1138,6 +1149,10 @@ compile_host() {
             PressDetailStubKt.class ExactExternalLinkStubKt.class \
             HitSlopStubKt.class
     )
+    if [ "$has_frames" = 0 ]; then
+        rm -f "$stage/classes/exact/android/ExactFrameHostStubKt.class" \
+            "$stage/classes/exact/android/ExactFrameHost.class"
+    fi
     if [ "$has_field_commands$has_list_reveals" = "00" ]; then
         rm -f "$stage/classes/exact/android/SceneCommandsKt.class"
     fi

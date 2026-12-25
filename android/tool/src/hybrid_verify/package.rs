@@ -236,7 +236,7 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
     let placement = src.join("PlacementStub.kt").is_file();
     let commands =
         src.join("FieldCommandsStub.kt").is_file() && src.join("ListRevealsStub.kt").is_file();
-    "ImageEventsStubKt images/ImageResultsStubKt images/ImageSizesStubKt images/ImageSizesStub
+    "ImageEventsStubKt images/ImageResultsStubKt images/ImageDataStubKt images/ImageSizesStubKt images/ImageSizesStub
         InlineControlsStubKt LinkRoleStubKt ExactControlsStubKt RoundedClipsStubKt VirtualHitTestStubKt
         StatusBarStubKt BoxShadowStubKt HitSlopStubKt TapPositionsStubKt
         PressDetailStubKt ExactExternalLinkStubKt
@@ -246,8 +246,9 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
          ExactPickerHostStubKt CaretStubKt CompositionStubKt FieldLengthStubKt FieldCommandsStubKt ProgressStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
         FieldSchemeStubKt ExactDynamicPaletteStubKt
          ExactLocalCallsStubKt ExactWallClockStubKt PreferredLanguagesStubKt OffsetWakeStubKt ExactPageStubKt WindowSchemeStubKt MotionPreferenceStubKt KeyboardMotionStubKt
-         ExactNativeViewHostStubKt GrowingFieldStubKt InputEditTextStubKt DeliveryStubKt"
+         ExactNativeViewHostStubKt ExactFrameHostStubKt GrowingFieldStubKt InputEditTextStubKt DeliveryStubKt"
         .split_whitespace()
+        .chain(src.join("ExactFrameHostStub.kt").is_file().then_some("ExactFrameHost"))
         .chain(placement.then_some("PlacementStub"))
         .chain(placement.then_some("PlacementNative"))
         .chain(commands.then_some("SceneCommandsKt"))
