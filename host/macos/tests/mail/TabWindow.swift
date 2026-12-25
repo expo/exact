@@ -1,0 +1,59 @@
+extension ExactMacAppDelegate {
+  @MainActor func exerciseWindow() {
+    applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    guard let window, let host = sessionView, macCoreOffMain == expectsWorker
+    else { fatalError("missing window or wrong owner") }
+    func find(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
+    func keys() -> String { find("keys").flatMap { host.snapshot?.text($0) } ?? "" }
+    func until(_ label: String, _ ready: () -> Bool) {
+      let deadline = Date().addingTimeInterval(10)
+      while !ready() {
+        if Date() > deadline {
+          fatalError(
+            "waiting for \(label), \(keys()), \(String(describing: window.firstResponder))")
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+      }
+    }
+    func tab(back: Bool = false) {
+      let key = back ? "\u{19}" : "\t"
+      window.sendEvent(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: back ? .shift : [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false,
+          keyCode: 48)!)
+    }
+    if !window.isKeyWindow { window.becomeKey() }
+    until("mount") { find("last") != nil }
+    let first = host.views[find("first")!]!
+    let last = host.views[find("last")!]!
+    let area = (host.views[find("draft")!] as! SceneTextAreaScroll).textArea
+    let reader = MacParagraph.reader(host.views[find("reader")!] as! SceneTextView)!
+    precondition(window.makeFirstResponder(host))
+    tab()
+    until("veto at root") { keys() == "T" && !host.shortcutInput.hasPendingKey }
+    precondition(window.firstResponder === host)
+    tab()
+    until("first button") {
+      keys() == "TT" && window.firstResponder === first
+        && host.snapshot?.text(find("active")!) == "Focus on first"
+    }
+    precondition(window.makeFirstResponder(reader))
+    reader.selectAll(nil)
+    tab()
+    until("veto at selection") { keys() == "TTT" && !host.shortcutInput.hasPendingKey }
+    precondition(window.firstResponder === reader && reader.selectedRange().length == 9)
+    tab()
+    until("next after selection") { keys() == "TTTT" && window.firstResponder === area }
+    tab()
+    until("leave text area") {
+      window.firstResponder === last && host.snapshot?.text(find("next")!) == "draft>last"
+    }
+    tab(back: true)
+    until("return to text area") { window.firstResponder === area }
+    tab(back: true)
+    until("skip negative rank") { window.firstResponder === first }
+    precondition(area.string == "Draft")
+  }
+}

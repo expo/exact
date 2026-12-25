@@ -575,7 +575,10 @@ class SceneTextAreaView: NSTextView {
   override func keyDown(with event: NSEvent) {
     let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
     if plainPaste(event, modifiers) { return }
-    if event.keyCode == 48 && (modifiers == .control || modifiers == [.control, .shift]) {
+    let plainTab = macKeyboardNavigation && (modifiers.isEmpty || modifiers == .shift)
+    if event.keyCode == 48,
+      modifiers == .control || modifiers == [.control, .shift] || (plainTab && !hasMarkedText())
+    {
       modifiers.contains(.shift)
         ? window?.selectKeyView(preceding: self) : window?.selectKeyView(following: self)
       return

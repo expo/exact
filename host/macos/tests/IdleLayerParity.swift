@@ -126,6 +126,7 @@ protocol MacAccessibilityLeaf: AnyObject {
 
 typealias MacInterestControl = SceneBoxView
 
+let macKeyboardNavigation = false
 let macHasTabRanks = false
 let macosHasTypography = false
 let macosHasScroll = false

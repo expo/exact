@@ -1,0 +1,31 @@
+component App:
+  state rows = range(80)
+  state draft = "Draft"
+  state keys = ""
+  state active = "page"
+  action entered(e: FocusEvent):
+    active = e.target
+  state next = ""
+  action left(e: FocusEvent):
+    next = e.target + ">" + match e.relatedTarget { case some(id) => id, case none => "-" }
+  action hear(k: string):
+    if k == "Tab":
+      if keys == "" || keys == "TT":
+        preventDefault()
+      keys = keys + "T"
+  action clear:
+    keys = ""
+  view:
+    column keydown=hear focusin=entered focusout=left:
+      text ("Focus on " + active) testId="active"
+      button "First" id="first" press=clear testId="first"
+      button "Skip" press=clear tabindex=-1 testId="skip"
+      text "Read this" user-select="text" testId="reader" width=160 height=40
+      textarea id="draft" bind=draft testId="draft" aria-label="Draft" width=160 height=60
+      button "Last" id="last" press=clear testId="last"
+      text keys testId="keys"
+      text next testId="next"
+      list virtualized=true listStyle="none" width=320 height=180 estimated-item-height=40:
+        for i in rows key=`m${i}`:
+          row height=40:
+            text `Message ${i}`

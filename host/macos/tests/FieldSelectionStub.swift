@@ -1,3 +1,4 @@
+let macKeyboardNavigation = false
 final class MacFieldSelection {
   var onChange: (() -> Void)?
   func selectionChanged() { onChange?() }

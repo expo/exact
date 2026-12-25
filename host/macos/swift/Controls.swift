@@ -71,7 +71,8 @@ class SceneBoxView: SceneLayerNode {
     {
       return rank >= 0
     }
-    return listensKey || (isPressable ? NSApp.isFullKeyboardAccessEnabled : super.canBecomeKeyView)
+    guard isPressable, !listensKey else { return listensKey || super.canBecomeKeyView }
+    return macKeyboardNavigation || NSApp.isFullKeyboardAccessEnabled
   }
 
   override func keyDown(with event: NSEvent) {

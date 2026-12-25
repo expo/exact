@@ -787,7 +787,20 @@ where
                         return verdict;
                     }
                 }
-                self.dispatch_focus(id, check, writes, Verdict::Accepted)
+                let related = if check {
+                    None
+                } else {
+                    value.split_once(' ').and_then(|(node, generation)| {
+                        let next = Target::new(
+                            target.revision,
+                            node.parse().ok()?,
+                            generation.parse().ok()?,
+                        );
+                        self.live_native_slot(next, true)
+                            .filter(|other| *other != id)
+                    })
+                };
+                self.dispatch_focus(id, check, related, writes, Verdict::Accepted)
             }
             NativeEvent::LocalDrop
             | NativeEvent::LocalDropPreviewed
