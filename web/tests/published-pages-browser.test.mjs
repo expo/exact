@@ -1017,3 +1017,75 @@ ${Array.from({length: 12}, (_, line) => `              text "Line ${line} of ${n
     await page.getByText('about: early').waitFor();
     expect(await note.inputValue()).toBe('early');
   });
+
+published('a password field shows its text and keeps its value and selection',
+  'show-password', `component App:
+  state shown = false
+  state secret = ""
+  state signedIn = false
+  action signIn:
+    signedIn = true
+  action toggle:
+    shown = !shown
+  action edit(value: string):
+    secret = value
+  view:
+    column:
+      input autocomplete="username" aria-label="User"
+      input type=(shown ? "text" : "password") autocomplete="current-password" value=secret input=edit submit=signIn aria-label="Password"
+      if signedIn:
+        text "Signed in"
+      button (shown ? "Hide" : "Show") press=toggle
+`, '/',
+  async page => {
+    const field = page.getByLabel('Password');
+    const read = () => field.evaluate(node => [node.type, node.value, node.selectionStart, node.selectionEnd]);
+    const paired = () => field.evaluate(node => !!node.form && node.form === document.querySelector('[autocomplete=username]').form);
+    const original = await field.elementHandle();
+    expect(await paired()).toBe(true);
+    await field.pressSequentially('hunter2');
+    await field.evaluate(node => node.setSelectionRange(2, 4));
+    for (const [name, type] of [['Show', 'text'], ['Hide', 'password']]) {
+      await page.getByRole('button', {name}).click();
+      expect(await read()).toEqual([type, 'hunter2', 2, 4]);
+      expect(await paired()).toBe(true);
+    }
+    expect(await field.evaluate((node, first) => node === first, original)).toBe(true);
+    await field.press('Enter');
+    await page.getByText('Signed in').waitFor();
+  });
+
+for (const [name, attrs] of [['block', ''], ['column', ' display="flex" flex-direction="column"']])
+  published(`a list without a style draws its rows as written, ${name}`,
+    `plain-list-${name}`, `component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      list height=200${attrs} testId="list":
+        for i in range(200) key=i:
+          column flex-shrink=0 testId="row":
+            text \`Row \${i}\` height=20
+            if open:
+              text "More" height=20 testId="more"
+`, '/',
+    async page => {
+      const list = page.getByTestId('list');
+      const shown = id => list.evaluate((port, id) => {
+        const {top, bottom} = port.getBoundingClientRect();
+        return [...port.querySelectorAll(`[data-testid=${id}]`)].filter(node => {
+          const box = node.getBoundingClientRect();
+          return box.bottom > top && box.top < bottom;
+        }).length;
+      }, id);
+      expect(await list.getAttribute('role')).toBe('list');
+      expect([await shown('row'), await shown('more')]).toEqual([10, 0]);
+      expect(await page.getByTestId('row').first().evaluate(node => getComputedStyle(node).paddingLeft)).toBe('0px');
+      await page.getByRole('button', {name: 'Toggle'}).click();
+      expect([await shown('row'), await shown('more')]).toEqual([5, 5]);
+      await list.evaluate(port => { port.scrollTop = 4000; });
+      expect([await shown('row'), await shown('more')]).toEqual([5, 5]);
+      expect(await page.getByTestId('row').count()).toBe(200);
+    });

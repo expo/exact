@@ -99,9 +99,10 @@ fn seeded_tx_single_session_splitting_derive_pruning_tab_keys_and_guards() {
     let (_dir, out, built) = build_app(&src);
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
 
-    // 1. Static /about route still ships 0 B JS!
+    // 1. The static /about route ships only the listener for Back after a reload.
     let about_html = std::fs::read_to_string(out.join("about/index.html")).unwrap();
-    assert!(!about_html.contains("<script"), "/about must ship 0 B JS");
+    let about_html = about_html.replace(crate::native_route::RELOAD, "");
+    assert!(!about_html.contains("<script"), "/about has a script");
 
     // 2. Cold / ships single-session split: ZERO ORDER_ONLY_MARKER, ZERO 24-item catalog,
     // ZERO inline tab-keys, retains unread validation derive `1 / zero` (D_valid_all),
@@ -1059,5 +1060,57 @@ fn split_routes_keep_the_helpers_their_mutations_call() {
             crate::chunk_api::missing_session_helpers(&template, &["array", "scalar", "urlEncode"])
                 .unwrap();
         assert!(missing.is_empty(), "unbound helpers {missing:?}");
+    }
+}
+
+#[test]
+fn standalone_date_helpers_carry_only_the_names_they_read() {
+    let state = r#"  state day = "2026-12-24"
+  action next:
+    day = "2027-01-01"
+"#;
+    let body = r#"        text "weekday"
+        text formatDate(day, 0, "month")
+        button "Next" press=next
+"#;
+    let plain = format!(
+        "component App:\n{state}  view:\n    column:\n{}",
+        body.replace("        ", "      ")
+    );
+    let split = two_pages("", "", state, body);
+    for (source, tags) in [
+        (&plain, &["de"][..]),
+        (&plain, &["en", "de"]),
+        (&split, &["en", "de"]),
+    ] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
+        let strings = request.app.join("strings");
+        std::fs::create_dir(&strings).unwrap();
+        for tag in tags {
+            std::fs::write(strings.join(format!("{tag}.json")), "{}").unwrap();
+        }
+        std::fs::write(
+            request.app.join("app.json"),
+            format!(
+                r#"{{"app":{{"id":"test.date","name":"Date"}},"strings":{{"base":"{}"}}}}"#,
+                tags[0]
+            ),
+        )
+        .unwrap();
+        let result = crate::build(&request);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let file = if source == &split {
+            result.result["regions"]["templates"]["second"]
+                .as_str()
+                .unwrap()
+                .trim_start_matches('/')
+        } else {
+            "index.html"
+        };
+        let script = std::fs::read_to_string(request.out.join(file)).unwrap();
+        assert!(script.contains("function $dateName("));
+        assert!(script.contains("const $names=") && script.contains("Januar"));
+        assert!(!script.contains("Sonntag"));
     }
 }
