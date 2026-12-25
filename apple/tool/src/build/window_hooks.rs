@@ -624,12 +624,12 @@ fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks) {
         };
         let _ = writeln!(
             out,
-            r#"  guard let entry = sheetEntry(host, id),
-    let content = host.controllers[entry.visit]?.viewIfLoaded,
-    let frame = host.snapshot?.node(id)?.frame
+            r#"  guard let entry = sheetEntry(host, id), let page = host.controllers[entry.visit],
+    let content = page.viewIfLoaded, let frame = host.snapshot?.node(id)?.frame
   else {{ return }}
   applyFitSheetGround(content, frame, host.{paint} ?? host.views[id]?.layer, traits: {traits}, width: host.entryContent(entry).width, base: {base})"#
         );
+        out.when(hooks.chrome_badges, "  host.refreshBarGround(page, id)\n");
     }
     out.push_str("}\n");
     return_if!(!routes);
@@ -645,6 +645,10 @@ fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks) {
   else {{ return nil }}
   return entry
 }}"#
+    );
+    out.when(
+        hooks.chrome_badges,
+        include_str!("../../../swift/SheetBar.swift"),
     );
 }
 

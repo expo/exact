@@ -332,17 +332,19 @@ fn grouped_paint_changes_only_the_selected_reorder_and_sheet_hooks() {
 }
 
 #[test]
-fn every_sheet_route_continues_its_page_colour() {
-    for (modal_sheets, appearance, grouped_rows) in [
-        (true, true, true),
-        (true, true, false),
-        (true, false, false),
-        (false, true, false),
+fn every_sheet_route_continues_its_page_colour_and_only_a_bar_follows_it() {
+    for (modal_sheets, appearance, chrome_badges, grouped_rows) in [
+        (true, true, true, true),
+        (true, true, true, false),
+        (true, true, false, false),
+        (true, false, false, false),
+        (false, true, true, false),
     ] {
         let hooks = SwiftHooks {
             window_host: true,
             modal_sheets,
             appearance,
+            chrome_badges,
             grouped_rows,
             route_detents: vec![(2, vec!["medium".into(), "large".into()])],
             ..Default::default()
@@ -358,6 +360,11 @@ fn every_sheet_route_continues_its_page_colour() {
         assert_eq!(
             output.contains("width: host.entryContent(entry).width"),
             painted
+        );
+        assert_eq!(output.contains("func barGround("), painted && chrome_badges);
+        assert_eq!(
+            output.contains("host.refreshBarGround(page, id)"),
+            painted && chrome_badges
         );
         assert_eq!(
             output.contains("base: groupedSheetGround(host, id)"),
