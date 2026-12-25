@@ -226,22 +226,31 @@ On iOS 18 and later and on Android, a new screen can grow out of the photo or ca
 
 ```contract
 routes nav:
-  home "/"
-  photo "/photo/:id"
+  home "/" Photos
+  photo "/photo/:id" Photo
 
 component App:
-  action close:
+  view:
+    main navigationBack="back" width="100%" height="100%" position="relative":
+      outlet
+
+component Photos:
+  view:
+    column position="absolute" inset=0:
+      header padding=16:
+        text "Photos" role="heading" aria-level=1
+      for n in ["1", "2", "3", "4"] key=n:
+        link `Photo ${n}` id=`photo-${n}` href=path("photo", n) width="8rem" height="6rem"
+
+component Photo(id: string):
+  action leave:
     nav = back(nav)
   view:
-    main navigationBack="back" width="100%" height="100%":
-      for e in stack(nav) key=e.id:
-        column navigationKey=`${e.id}` navigationSource=(e.name == "photo" ? `photo-${e.params.id}` : "") position="absolute" inset=0:
-          if e.name == "home":
-            for n in [1, 2, 3, 4] key=n:
-              link `Photo ${n}` id=`photo-${n}` href=path("photo", `${n}`) width="8rem" height="6rem"
-          else:
-            button "Back" id="back" press=close
-            text `Photo ${e.params.id}` role="heading" aria-level=1
+    column navigationSource=`photo-${id}` position="absolute" inset=0:
+      header display="flex" align-items="center" gap=8 padding=16:
+        button id="back" press=leave aria-label="Back":
+          image "symbol:back"
+        text `Photo ${id}` role="heading" aria-level=2 flex=1
 ```
 
 The element must be on the screen right below. On iOS, Back returns the screen to it, and a person can also pinch the screen or drag it down. On Android, Back moves as it does everywhere else.
