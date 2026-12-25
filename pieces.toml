@@ -2070,6 +2070,7 @@ grow = [
   [12, "An app with sign-in and an account collection links the account archive from its own folder, and is refused when it also sends state to a watch app."],
   [6, "A routed picker returns its selection to the editor visit that opened it: the receiver, its lifetime across both visits and the staged writes"],
   [6, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
+  [14, "A tap beside an iOS sheet of actions runs the authored Cancel."],
 ]
 
 [[piece]]
