@@ -374,6 +374,13 @@ pub(super) struct Case {
 impl Case {
     pub(super) fn prepare(mut self, app: &AppPlan, launch: &[Step]) -> Result<Self, String> {
         let mut table = self.faults.lock();
+        let plan = match app {
+            AppPlan::Ordinary(plan, map) => {
+                table.prepare_streams(plan, map)?;
+                plan
+            }
+            AppPlan::Collection(app) => app.plan(),
+        };
         table.before_data = launch.iter().any(|s| matches!(s, Step::BeforeData { .. }));
         let opening = table.active_step;
         for step in launch {
@@ -409,10 +416,7 @@ impl Case {
             store.0.lock().unwrap().insert(name.clone(), text);
         }
         table.active_step = opening;
-        table.prepare_calls(match app {
-            AppPlan::Ordinary(plan, _) => plan,
-            AppPlan::Collection(app) => app.plan(),
-        })?;
+        table.prepare_calls(plan)?;
         drop(table);
         Ok(self)
     }

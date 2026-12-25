@@ -1038,6 +1038,31 @@ fn unsupported_numeric_spellings_do_not_compile_as_decimal_prefixes() {
 }
 
 #[test]
+fn event_offsets_include_zero_and_keep_wire_order() {
+    for schedule in [
+        "[at 5 1, at 4 2]",
+        "[at 0 1, at 1 2] close at 0",
+        "[at 1.5 true]",
+        "[at -1 false]",
+        "[] error at 4294967296",
+        "[] close",
+        "[at 1 {}] error at 1 close at 2",
+    ] {
+        let line = format!("answer events \"message\" with {schedule}\n");
+        assert!(parse(&line).is_err(), "{line}");
+    }
+    parse(
+        r#"answer events "message" with [
+  at 0 null,
+  at 0 {"text":"Hi"}
+] close at 0
+answer events "reading" with [] error at 1
+"#,
+    )
+    .unwrap();
+}
+
+#[test]
 fn an_exact_2_stream_fixture_explains_how_to_run_independent_tests() {
     let source = r#"answer stream "/events" with 200
   event "first"
@@ -1049,10 +1074,9 @@ test "independent":
     assert_eq!(
         err.message,
         "The Exact 2 `answer stream` fixture prevents this file from running. \
-         Hostless tests cannot script streams. \
+         Use `answer events` to schedule values on a declared stream. \
          Use `answer fetch` to answer separate requests one at a time. \
-         Run an independent test in its own file with `exact test FILE`. \
-         Declared event streams run on the web."
+         Run an independent test in its own file with `exact test FILE`."
     );
     assert_eq!(err.id, "syntax-expected-step");
 }

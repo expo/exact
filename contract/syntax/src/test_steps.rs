@@ -11,6 +11,17 @@ impl std::fmt::Debug for SecretValue {
     }
 }
 
+/// A delivery to one subscription in an authored test.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamEvent {
+    /// JSON checked by the issuing source when the event arrives.
+    Value(String),
+    /// The provider finished normally.
+    Close,
+    /// The connection failed.
+    Error,
+}
+
 /// An assertion on HTTP releases since the first launch of a test.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FetchAssertion {
@@ -304,6 +315,15 @@ pub enum Step {
     /// `before data` skips the initial `clock data` wait. A native app runs
     /// on real time before the driver connects; the web uses the agent's.
     BeforeData {
+        /// Where.
+        span: Span,
+    },
+    /// One schedule per subscription to a declared stream.
+    AnswerEvents {
+        /// Resource selected by the app.
+        resource: String,
+        /// Milliseconds after opening, in delivery order.
+        events: Vec<(u32, StreamEvent)>,
         /// Where.
         span: Span,
     },

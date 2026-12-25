@@ -72,10 +72,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             Ok(verdict) => {
                 self.books.outstanding.remove(&ticket);
-                self.absorb(Some((
-                    ticket,
-                    saved.expect("admitted reply has no journal record"),
-                )));
+                let reply = saved.expect("admitted reply has no journal record");
+                self.absorb(Some((ticket, Entry::Deliver(ticket, Some(reply)))));
                 self.record_test_failure(ticket, verdict);
                 verdict
             }
@@ -91,19 +89,15 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     /// Observe each release once, independently of when its reply lands.
     pub fn serve_fetches(&mut self, faults: &Faults) -> bool {
         let mut served = false;
-        for work in std::mem::take(self.test_work.as_mut().expect("test session")) {
+        for mut work in std::mem::take(self.test_work.as_mut().expect("test session")) {
             let mut table = faults.lock();
             let ticket = work.capability.ticket;
-            // Only the local responder sees filled fields. The journal and
-            // the request batch retain the engine's sealed handles.
-            let mut signed;
-            let outgoing = if work.headers.iter().any(|(_, v)| v.contains('\u{1}')) {
-                signed = work.clone();
+            if work.headers.iter().any(|(_, v)| v.contains('\u{1}')) {
                 let seal = self.engine.read_engine().account_seal().unwrap_or_default();
-                match table.secrets.fill(&mut signed.headers, seal) {
+                // The journal, the responder and the request batch keep the sealed handles.
+                match table.secrets.fill(&mut work.headers.clone(), seal) {
                     Ok(labels) => {
                         table.secret_headers.insert(ticket, labels);
-                        &signed
                     }
                     Err(unsigned) => {
                         if unsigned.absent {
@@ -122,17 +116,31 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         continue;
                     }
                 }
+            }
+            if !self.test_live(ticket) {
+                table.observe_fetch(&work);
+            } else if self.subscribe(ticket, &table) {
+                work.headers
+                    .push(("Accept".into(), "text/event-stream".into()));
+                table.observe_fetch(&work);
             } else {
-                &work
-            };
-            if self.test_live(ticket) {
-                served |= table.deliver(Release::Fetch(outgoing), |reply, fixture| {
+                served |= table.deliver(Release::Fetch(&work), |reply, fixture| {
                     self.test_delivery(ticket, reply, fixture)
                 });
-            } else {
-                table.cancelled(outgoing);
             }
             self.work.push(work);
+        }
+        if self.asked.is_empty() && self.streams.is_empty() {
+            return served;
+        }
+        let mut table = faults.lock();
+        if !table.streams.is_empty() {
+            for ticket in std::mem::take(&mut self.asked) {
+                if self.test_live(ticket) && !self.subscribe(ticket, &table) {
+                    self.asked.push(ticket);
+                }
+            }
+            served |= self.serve_stream(&mut table);
         }
         served
     }
@@ -142,7 +150,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     }
 
     /// A second delivery can clear this failure before the driver reads the next step.
-    fn record_test_failure(&mut self, ticket: Ticket, verdict: Verdict) {
+    pub(super) fn record_test_failure(&mut self, ticket: Ticket, verdict: Verdict) {
         let Some(Ok(events)) = &mut self.pending_failures else {
             return;
         };
@@ -190,7 +198,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     pub(super) fn test_schedule(&self) -> Result<api::TestSchedule, String> {
         self.require_test()?;
         Ok(api::TestSchedule {
-            next: self.engine.read_engine().deadline(),
+            next: self.test_deadline(),
             held_sends: self.sends.counts(),
         })
     }
@@ -238,6 +246,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.deferred.is_none()
             && self.books.outstanding.iter().any(|t| {
                 self.books.is_call(t)
+                    && !self.streams.contains_key(t)
                     && !self.browsers.contains(t)
                     && !self.withheld.contains(t)
                     && !self.sends.holds(&self.books.held[t].1)
