@@ -611,6 +611,7 @@ grow = [
   [7, "A live resource that waits after failures asks at once when its server answers another request."],
   [1, "An app can let a single line of text shrink to fit its box down to a limit it names, and a native build that cannot do this tells the author which styles shorten the line instead."],
   [6, "Apps on iOS, macOS, Android and the web can follow the network and tell a reconnect from no change, so an offline edit can be checked again when a path returns."],
+  [14, "Labels apply word spacing across no-break spaces, and web Markdown keeps headings, lists and quotes accessible around empty lines and blocks without text."],
 ]
 
 [[piece]]
@@ -1964,6 +1965,9 @@ grow = [
   [251, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
   [200, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
   [1, "Apps on iOS, macOS, Android and the web can follow the network and tell a reconnect from no change, so an offline edit can be checked again when a path returns."],
+  [10, "Paints the background of inline text behind its glyphs, with round ends, also in shortened, right-to-left and selectable paragraphs."],
+  [4, "Taking a revision opens the run loop's own transaction first, so that Core Animation cannot show a part of the frame before the rest."],
+  [12, "A test lists the Swift that a build would link, so an iOS app never loses a feature in the prebuilt device host without a word."],
 ]
 
 [[piece]]
@@ -3021,6 +3025,7 @@ grow = [
   [130, "Let an app use an Android iframe as a browser tab: navigate, traverse history and stop loading by command, and receive the page's address, title, history state, pressed links and load errors."],
   [33, "A Mac app can change the cursor of a box with its state."],
   [67, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
+  [13, "Paints the background of inline text behind its glyphs, with round ends, also in shortened, right-to-left and selectable paragraphs."],
 ]
 
 [[piece]]
@@ -4044,6 +4049,7 @@ grow = [
   [52, "Lay out only the changed items of a long column of given height after an edit, answer an automatic size where a flex item's box is read, and keep the former answer of a held box without a copy (LLP 1186.006)."],
   [26, "Tables size captions against the used columns, padding, borders and spacing so percentage margins stay aligned when the table changes width."],
   [497, "Boxes as wide as their content, tables in rows, and the equal columns of web frameworks are laid out in one pass and measure fewer texts."],
+  [18, "Labels apply word spacing across no-break spaces, and web Markdown keeps headings, lists and quotes accessible around empty lines and blocks without text."],
 ]
 
 [[piece]]
@@ -4276,6 +4282,7 @@ grow = [
   [2, "A press of the record button without microphone permission leads the person to the app and its Settings page."],
   [194, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
   [175, "Apps on iOS, macOS, Android and the web can follow the network and tell a reconnect from no change, so an offline edit can be checked again when a path returns."],
+  [9, "Draw translucent selection and module marks behind shaped text on macOS. The selection of a shaped label covered a coloured surface with an opaque colour."],
 ]
 
 [[piece]]
@@ -4794,7 +4801,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1230
+ceiling = 1233
 
 [[piece]]
 path = "host/windows/app"
@@ -4806,6 +4813,7 @@ grow = [
   [6, "A persisted state may hold a record, which is read back only under the fields it was kept with."],
   [2, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
   [5, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
+  [3, "A page of a Windows app can show a picture that the app's own native module saved."],
 ]
 
 [[piece]]
@@ -4989,6 +4997,7 @@ grow = [
   [11, "Give a part of three host files at or near the line limit a file of its own; the next changes to them would not fit"],
   [334, "A packaged Windows app shows its placed buttons in the window's menu bar, with the focused field's edit commands, and sends the page the keys that its shortcuts name."],
   [110, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
+  [177, "A page of a Windows app can show a picture that the app's own native module saved."],
 ]
 
 [[piece]]
@@ -5311,6 +5320,7 @@ grow = [
   [42, "A packaged picture on Linux and Windows is drawn in the colour its app gives it, also in dark mode and high contrast."],
   [60, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
   [24, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
+  [27, "On Linux, a drag, a hold or a swipe on an element inside a button runs its gesture and does not press the button, and a tap presses it."],
 ]
 
 [[piece]]
@@ -5403,6 +5413,7 @@ grow = [
   [1, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
   [1, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
   [1, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
+  [36, "A page of a Windows app can show a picture that the app's own native module saved."],
 ]
 
 [[piece]]
@@ -5905,6 +5916,9 @@ grow = [
   [20, "A box in a Mac scroll view slides to its new place only when a part of its way is visible, also when it passes through or is interrupted."],
   [172, "Lets a tool record each update of the window of a Mac app in development while it is hidden, to find late, repeated and blank frames."],
   [1, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
+  [70, "Draw translucent selection and module marks behind shaped text on macOS. The selection of a shaped label covered a coloured surface with an opaque colour."],
+  [198, "Paints the background of inline text behind its glyphs, with round ends, also in shortened, right-to-left and selectable paragraphs."],
+  [28, "A row in a Mac scroll view stays in place while its parent slides, also when the parent is still on its way from an earlier change."],
 ]
 
 [[piece]]
