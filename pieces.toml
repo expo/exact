@@ -584,6 +584,7 @@ grow = [
   [1, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
   [170, "The web publisher checks images, video posters and link previews against the files, content types and redirects a visitor receives."],
   [21, "Keep the width of a covered page beside its scroll bar. A page that another page covers keeps its size."],
+  [32, "A published page without a script loads the page that Back or Forward leads to after a reload, where another page of the app can open it in place."],
 ]
 
 [[piece]]
