@@ -631,6 +631,7 @@ grow = [
   [34, "Controls with the same state styles share one copy of their rules in a page, and the declarations of one state share a block."],
   [1, "Read an asset again when the build that held its published copy is gone"],
   [83, "Browser tests share one app publication per file and restore each case’s viewport, media preferences, local time, language and saved state in a fresh context."],
+  [87, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
 ]
 
 [[piece]]
@@ -3105,6 +3106,7 @@ grow = [
   [5, "Apps can fit dialogs inside calculated padding and height limits, draw precise rectangle outlines and measure list rows again when they return before publication."],
   [268, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
   [14, "An app can play, schedule and change its own short sounds on iOS and macOS."],
+  [1, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
 ]
 
 [[piece]]
@@ -4902,7 +4904,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1233
+ceiling = 1234
 
 [[piece]]
 path = "host/windows/app"
@@ -5520,6 +5522,7 @@ grow = [
   [36, "A page of a Windows app can show a picture that the app's own native module saved."],
   [5, "Give one quiet part of three host files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [34, "Linux apps with translations, a clock or a countdown open windows with selects, checkboxes, menus and page facts, and a refused combination names what to leave out."],
+  [1, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
 ]
 
 [[piece]]
