@@ -36,7 +36,7 @@ struct ExactSceneControllerMargins {
   var additional_bottom: Float = 0, additional_right: Float = 0
 }
 func decodeChromeItemSpec(_ raw: String) -> (String, String, String) {
-  ("All decks", "", "Search all decks")
+  ("All decks", raw, "Search all decks")
 }
 enum Table { case chrome, chromeitem, controllermargins }
 final class Snapshot {
@@ -114,7 +114,9 @@ final class SessionView: UIView {
   var editable = true
   var fieldValues = [UInt32: String]()
   var edits = [String]()
-  func chromeSideText(_ table: Table, _ id: UInt32) -> String { "" }
+  var symbol = ""
+  func chromeSideText(_ table: Table, _ id: UInt32) -> String { symbol }
+  func symbolImage(_ key: String) -> UIImage? { UIImage(systemName: key) }
   var choices = [String]()
   var decline = false
   func deliverSelectValue(_ id: UInt32, _ value: String) {
@@ -302,6 +304,14 @@ func checkSearchClear() {
   // UIKit asks for the class bundle while building an accessibility snapshot.
   precondition(Bundle(for: type(of: scope)) == .main)
   precondition(scope.accessibilityLabel == "Search all decks" && !scope.isSelected)
+  for symbol in ["folder", "no.such.symbol", "folder"] {
+    host.symbol = symbol
+    refresh()
+    let drawn = symbol == "folder"
+    precondition((scope.image(for: .normal) != nil) == drawn, "symbol in the search field")
+    precondition(scope.title(for: .normal) == (drawn ? nil : "All decks"), "text in the field")
+    precondition(scope.accessibilityLabel == "Search all decks", "spoken name of the symbol")
+  }
   scene.allowed = false
   delta(11)
   precondition(!scope.isEnabled, "inert action")
