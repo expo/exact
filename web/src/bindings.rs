@@ -99,9 +99,11 @@ fn changing_slots<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<u32> {
     })
 }
 
+/// Whether one value stands for a slot on the whole page. Each use of a component starts its own
+/// state, so there the start value has to be a literal.
 pub(crate) fn fixed_slot(plan: &Plan, id: u32) -> bool {
     let slot = &plan.slots[id as usize];
-    let shared = || exact_plan::bytecode::is_literal(plan, plan.code(slot.init));
+    let shared = || crate::plan::scalar_literal(plan, slot.init).is_some();
     (slot.owner.is_none() || shared()) && !slot.persist && !changing_slots(plan).contains(&id)
 }
 
