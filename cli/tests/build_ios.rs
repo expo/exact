@@ -1272,6 +1272,25 @@ fn an_account_collection_needs_a_standalone_ios_link() {
         assert!(message.contains("auth needs a standalone iOS"), "{message}");
     }
 
+    // The app can carry a watch app, which gets no state from it.
+    let manifest = fs::read_to_string(dir.join("app.json")).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    let watch = "component Wrist\n  view\n    text \"Notes\"\n";
+    fs::write(dir.join("watch.contract"), watch).unwrap();
+    manifest["watch"] = serde_json::json!({"source": "watch.contract", "component": "Wrist"});
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    let build = plan("--sdk simulator");
+    assert_eq!(build["exit_code"], 0, "{build}");
+    let mut synced = manifest.clone();
+    synced["watch"]["sync"] = serde_json::json!({"state": ["selected"]});
+    fs::write(dir.join("app.json"), synced.to_string()).unwrap();
+    for refused in [mobile(dir, "check ios", false), plan("--sdk simulator")] {
+        assert_eq!(refused["exit_code"], 1, "{refused}");
+        let message = refused["findings"][0]["message"].as_str().unwrap();
+        assert!(message.contains("remove watch.sync"), "{message}");
+    }
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+
     // Without its account partition the app is refused as `exact check ios` refuses it.
     let source = fs::read_to_string(dir.join("app.contract")).unwrap();
     let shared = source.replace("  partition account keep-sealed\n", "");

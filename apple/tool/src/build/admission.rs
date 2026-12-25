@@ -84,7 +84,7 @@ pub(super) fn admit(
             .map_err(|e| Failure::finding(e, &["exact", "check", "ios"]))?;
         origin = selected;
         if origin.is_some() {
-            own.leave_core();
+            own.leave_core(manifest)?;
         }
         let standalone = !shared_host
             && origin.is_none()
