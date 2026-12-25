@@ -1359,3 +1359,50 @@ ${prose}
       }
     }
   });
+
+for (const [what, name, box] of [
+  ['the box that holds it', 'part-in-box', '        scroll height=300 overflow-y="auto" testId="box":'],
+  ['the window beside a box', 'part-beside-box',
+    '        scroll height=100 overflow-y="auto" testId="box":\n          text "Side" height=600 min-height=600\n        column:'],
+]) published(`a link to a part of a page scrolls ${what}`, name, `routes nav:
+  home "/"
+  guide "/guide"
+  notfound render=build
+component App:
+  state count = 0
+  action add:
+    count = count + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      button "Add" press=add
+      text \`\${count}\`
+      if top(nav).name == "home":
+        h1 "Home"
+        link "Install" href="/guide#install"
+      if top(nav).name == "guide":
+        h1 "Guide"
+${box}
+          text "Before" height=1500 min-height=1500
+          h2 "Install" id="install"
+          text "After" height=1500 min-height=1500
+`, '/guide#install',
+  async page => {
+    const shown = () => page.waitForFunction(() => {
+      const part = document.getElementById('install'), box = part?.closest('[data-testid=box]');
+      const {top, bottom} = box?.getBoundingClientRect() ?? {top: 0, bottom: innerHeight};
+      const at = part?.getBoundingClientRect().top;
+      return at >= top - 1 && at < Math.min(bottom, innerHeight);
+    });
+    // Two frames pass before the check, so that no later placement moves the part away.
+    const settled = async () => {
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await shown();
+    };
+    await settled();
+    await page.goto(new URL('/', page.url()).href);
+    await page.getByRole('link', {name: 'Install'}).click();
+    await heading(page, 'Guide');
+    await settled();
+  });
