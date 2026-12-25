@@ -1094,7 +1094,7 @@ For each save, autosaves included, Exact first commits the field being edited an
 - `write` must not wait for the main actor, because AppKit can block it until a save ends.
 - Keep the source of each new media file until a save has written it.
 
-To show a package that is already saved, pass its location: `openDocument(self, at: url)` calls `read(from:)` with it. Calling `openDocument` again replaces the window's document. It throws while the current one has unsaved edits or is saving.
+To show a package that is already saved, pass its location: `openDocument(self, at: url)` calls `read(from:)` with it if the module has one. Calling `openDocument` again replaces the window's document. It throws while the current one has unsaved edits or is saving.
 
 Closing the window of an unsaved document or quitting asks whether to save it. If an edit takes more than two seconds to reach Swift, the window stays open.
 

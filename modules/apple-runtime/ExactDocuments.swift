@@ -338,11 +338,12 @@ private class ExactPackageDocument: NSDocument {
     originalContentsURL saved: URL?
   ) throws {
     guard let write = try snapshot?.get() else { throw CocoaError(.userCancelled) }
+    // The main thread can change both locations once it runs again.
+    let old = saved ?? fileURL ?? autosavedContentsFileURL
     unblockUserInteraction()
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     // These replace the package that they read. A first save copies from the draft.
     let replaces = operation != .saveAsOperation && operation != .saveToOperation
-    let old = saved ?? fileURL ?? autosavedContentsFileURL
     let package = ExactDocumentPackage(url: url, saved: old, linked: replaces)
     let finished = DispatchSemaphore(value: 0)
     nonisolated(unsafe) var failure: Error?
@@ -370,7 +371,7 @@ private final class ExactDraftDocument: ExactPackageDocument {
 }
 
 extension ExactDocumentReader {
-  /// Read the oldest draft that waits for a window.
+  /// Read the first draft that waits for a window.
   fileprivate func takeDraft() throws -> ExactDraftDocument? {
     let documents = NSDocumentController.shared.documents.lazy
     let waiting = documents.compactMap { $0 as? ExactDraftDocument }.first { $0.wait == .window }
