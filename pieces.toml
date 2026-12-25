@@ -3103,7 +3103,7 @@ grow = [
   [40, "A list checks that mounted rows fill the viewport where an instant reveal will move the clip, because the clip moves before the next scroll report is answered."],
   [129, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
   [18, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
-  [-312, "Hand the core typed launch boxes and gate data delivery on one constant instead of a trait with two implementations (LLP 1190)."],
+  [-313, "Hand the core typed launch boxes and gate data delivery on one constant instead of a trait with two implementations (LLP 1190)."],
   [3, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
   [6, "Align style checks and painting with browser values. Reject empty SVG transform arguments and fractional z-index templates."],
   [1, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],

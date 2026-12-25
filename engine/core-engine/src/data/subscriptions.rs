@@ -15,10 +15,7 @@ type IssuedCall = (
     Option<exact_engine_api::ContentOwnerId>,
 );
 
-fn reads<const DATA: bool, const SELECT: u32>(
-    session: &Session<DATA, SELECT>,
-    reader: &Capability,
-) -> bool {
+fn reads<const D: bool, const S: u32>(session: &Session<D, S>, reader: &Capability) -> bool {
     matches!(session.work_state(reader.record), TicketState::Live)
 }
 
@@ -35,7 +32,7 @@ struct Shared {
 }
 
 impl Shared {
-    fn open<const DATA: bool, const SELECT: u32>(&self, session: &Session<DATA, SELECT>) -> bool {
+    fn open<const D: bool, const S: u32>(&self, session: &Session<D, S>) -> bool {
         self.readers.iter().any(|(_, r)| reads(session, r))
     }
 }
@@ -53,10 +50,7 @@ impl Streams {
         shared.iter().position(|s| s.call.ticket() == cap.ticket())
     }
 
-    fn end_unread<const DATA: bool, const SELECT: u32>(
-        &mut self,
-        session: Option<&Session<DATA, SELECT>>,
-    ) {
+    fn end_unread<const D: bool, const S: u32>(&mut self, session: Option<&Session<D, S>>) {
         let ended = &mut self.ended;
         self.shared.retain(|stream| {
             let open = session.is_some_and(|s| stream.open(s));
