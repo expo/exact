@@ -239,9 +239,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         return Ok(a);
     }
     let nodes = p.nodes.len();
-    let limit = exact_core::vm::VmBudget::default().mount_limit();
     record("nodes.empty-revision", usize::from(nodes == 0));
-    record("nodes.boot-budget", nodes.saturating_sub(limit));
+    record(
+        "nodes.boot-budget",
+        nodes.saturating_sub(exact_core::launch::MOUNT_LIMIT),
+    );
     if SELECT & COMPONENTS == 0 || links.property_mask & COMPONENTS == 0 {
         record("components.unlinked", p.component_defs.len());
     }
@@ -1234,12 +1236,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 && !(uikit
                     && links.native.is_some_and(|n| n.selection_groups)
                     && selectable_group(p, node_id, &b))
-                && !(apple
+                && !((apple || host == AdmissionHost::AndroidCanvas)
                     && links.native.is_some_and(|n| n.selectable_paragraphs)
                     && selection_binding(p, &b)
                     && selectable_text::<SELECT>(p, node_id, host)
                     && (is_leaf(i)
-                        || !uikit
+                        || host == AppKit
                             && !split
                                 .get_or_insert_with(|| sites::split_paragraphs(&opt_outs.mounts))
                                 .contains(&node_id))

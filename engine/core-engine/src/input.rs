@@ -86,8 +86,6 @@ pub(super) fn mask(event: &mut Event) -> SecureEdit {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// The canvas must project even changes that may leave the revision unchanged.
     #[cfg(exact_android_image_events)]
@@ -281,7 +279,9 @@ where
                 }),
                 Some((Kind::Progress | Kind::Select, _)) => Some(TextQuery::Field { mask: None }),
                 #[cfg(any(not(exact_core_product), exact_date_input))]
-                Some((Kind::Date | Kind::Time, _)) => Some(TextQuery::Field { mask: None }),
+                Some((Kind::Date | Kind::Time | Kind::DateTimeLocal, _)) => {
+                    Some(TextQuery::Field { mask: None })
+                }
                 _ => None,
             })
             .map_err(|_| Verdict::AppRefused)
@@ -548,7 +548,7 @@ where
                 let Some(id) = self.view.numbers.resolve(&reader, *node) else {
                     return Verdict::CommitRefused;
                 };
-                if self.view.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
+                if self.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
                     return Verdict::Dropped;
                 }
                 let paste = matches!(event, Event::Paste { .. });
@@ -575,8 +575,15 @@ where
                         return Verdict::AppRefused;
                     }
                     #[cfg(any(not(exact_core_product), exact_date_input))]
-                    if let Some((k @ (Kind::Date | Kind::Time), _)) = site {
-                        return self.dispatch_date_or_time_text(id, k, text, writes);
+                    if let Some((k @ (Kind::Date | Kind::Time | Kind::DateTimeLocal), _)) = site {
+                        return self.dispatch_date_or_time_text(
+                            id,
+                            k,
+                            text,
+                            writes,
+                            #[cfg(exact_engine_development)]
+                            detail,
+                        );
                     }
                     #[cfg(not(exact_core_product))]
                     if let Some((control, _)) = site.filter(|(kind, _)| *kind != Kind::Field) {

@@ -46,8 +46,6 @@ impl CoreEngine {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// The session identifier this engine was constructed with.
     pub fn session(&self) -> u64 {
@@ -395,7 +393,10 @@ where
             #[cfg(any(not(exact_core_product), exact_date_input))]
             let accepts = matches!(
                 kind,
-                exact_scene::Kind::Field | exact_scene::Kind::Date | exact_scene::Kind::Time
+                exact_scene::Kind::Field
+                    | exact_scene::Kind::Date
+                    | exact_scene::Kind::Time
+                    | exact_scene::Kind::DateTimeLocal
             );
             #[cfg(not(any(not(exact_core_product), exact_date_input)))]
             let accepts = kind == exact_scene::Kind::Field;

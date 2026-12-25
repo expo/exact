@@ -3,8 +3,6 @@ use super::*;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// `source` is what the player had loaded. An earlier event in the queue can replace it.
     /// A floating window outlives a change of the source, so its events carry an error's name.

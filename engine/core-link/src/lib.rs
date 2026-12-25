@@ -117,6 +117,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         full_dates: plan.has_full_dates(),
         first_day: exact_origin_state::time::reads_first_day(plan),
         locale_choice: plan.chooses_locale(),
+        route_results: plan.has_route_results(),
         shared_derives: exact_core_eval::shares(plan),
     }
 }
@@ -147,12 +148,6 @@ fn hostless() -> Links {
 /// Inspect table rows and referenced bodies, without issuing work or booting.
 pub fn admit(plan: &Plan) -> Result<Admission, String> {
     hostless().admit(plan)
-}
-
-/// Compile a complete admitted stateless plan to the core wire format. Root
-/// constraints are supplied by the host in 1/64 px.
-pub fn translate(plan: &Plan, space: Constraints) -> Result<Vec<u8>, String> {
-    exact_core_plan::translate(plan, space, hostless())
 }
 
 /// Boot under a fresh host-issued session identity, in the column its caller states.
@@ -307,6 +302,9 @@ fn link_product<const EMIT: bool>(
     }
     if module_development || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);
+    }
+    if module_development || has("table.route_results") {
+        out.push_str(exact_plan::code_links::ROUTE_RESULTS);
     }
     if module_development || has("table.date_styles") {
         out.push_str(exact_plan::code_links::DATE_STYLES);
@@ -770,13 +768,12 @@ fn style_entries<const EMIT: bool>(
         let id = StyleId::from_bit(u32::from(b.id))?;
         let operand = style_operand(id);
         let literal = exact_core_plan::literal_value(p, &b);
-        if matches!(id, StyleId::LineHeight | StyleId::LetterSpacing) {
-            if let Some(Declaration::Set(StyleValue::Rem(_))) =
-                literal.as_ref().and_then(|v| parse_fn(p, &b, v))
-            {
-                body = true;
-                record(index, "body", None)?;
-            }
+        // A mounted box takes a new text size only through the body reader.
+        if let Some(Declaration::Set(StyleValue::Rem(_))) =
+            literal.as_ref().and_then(|v| parse_fn(p, &b, v))
+        {
+            body = true;
+            record(index, "body", None)?;
         }
         let mut link_math = |source: style::math::Source, insets: &mut bool| {
             if operand.is_some_and(|prop| prop.font_math()) {
