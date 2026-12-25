@@ -2,7 +2,7 @@
 
 # Recipe: subscribe to a WebSocket on the web
 
-Connect to a declared WebSocket on the web, send a subscription when the socket opens and receive typed JSON messages.
+Open a declared WebSocket on a web page, subscribe to a feed, and show the latest price it sends.
 
 **Targets** Web
 
