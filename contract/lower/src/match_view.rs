@@ -7,7 +7,7 @@ use contract_syntax::ast::vnext::{MatchPattern, OutcomeSubject};
 use contract_syntax::{Attr, Expr, Node, Span, ViewMatchArm};
 use contract_types::{Ref, Scope, Ty};
 use exact_plan::asm::Asm;
-use exact_plan::{ArmsId, Code, DerivesId, NodesId, Opcode, RegionKind, Value};
+use exact_plan::{ArmsId, Code, DerivesId, NodesId, Opcode, RegionKind, Stdlib, TypeKind, Value};
 
 /// Inherited/contextual properties applied to immediate child containers by `with style(...)`.
 const CONTAINER_INHERITED: &[&str] = &["color-scheme", "direction"];
@@ -868,7 +868,14 @@ impl Lowerer<'_> {
         op: Opcode,
     ) -> &'a mut Asm {
         match (op, self.b.plan().mutation_status(id.0 as usize)) {
-            (Opcode::PendingMutation, Some([slot, _])) => asm.load_slot(slot),
+            (Opcode::PendingMutation, Some([slot, _])) => {
+                asm.load_slot(slot);
+                let slot = self.b.plan().slot(slot);
+                if self.b.plan().type_(slot.ty).kind == TypeKind::List {
+                    asm.call(Stdlib::Length).number(0.).simple(Opcode::Ne);
+                }
+                asm
+            }
             (Opcode::FailureMutation, Some([_, slot])) => {
                 self.b.read_failure_payload(id, slot);
                 asm.load_slot(slot)

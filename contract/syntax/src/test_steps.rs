@@ -130,6 +130,7 @@ impl Step {
         match self {
             Self::StoredSecret { name, .. } => Some(("stored secret", name)),
             Self::ExpectStoredSecret { name, .. } => Some(("expect stored secret", name)),
+            Self::FailSecret { name, .. } => Some(("fail secret", name)),
             _ => None,
         }
     }
@@ -140,7 +141,7 @@ impl Step {
             Self::Burst { .. } => return Some(format!(
                 "{host} tests do not support `burst`. Remove any `on` list and run `exact test` without a host, on macOS or Linux, to hold replies between inputs."
             )),
-            Self::FailCall { .. } => "fail call",
+            Self::FailCall { .. } if host != "web" => "fail call",
             _ => self.secret_step()?.0,
         };
         Some(format!(
@@ -391,6 +392,14 @@ pub enum Step {
         kind: CallFailure,
         /// How many matching calls fail.
         times: u32,
+        /// Where.
+        span: Span,
+    },
+    /// Fail the next admitted `exact:secrets` operation on a declared name without changing
+    /// its value.
+    FailSecret {
+        /// The declared secret name.
+        name: String,
         /// Where.
         span: Span,
     },
@@ -946,6 +955,9 @@ impl Step {
                     CallFailure::Error(code) => format!("error {}", quote(code)),
                 }
             )),
+            Self::FailSecret { name, .. } => {
+                Some(format!("fail secret {} as unavailable", quote(name)))
+            }
             _ => None,
         }
     }

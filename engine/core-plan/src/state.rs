@@ -719,6 +719,9 @@ struct ActionIntents {
     journal: Vec<String>,
     demands: BTreeMap<usize, Demand>,
     sends: Vec<exact_core_data::Send>,
+    /// The key of the send that the next instruction makes.
+    #[cfg(exact_send_keys)]
+    send_key: Option<Value>,
     commands: Vec<(String, Vec<Value>)>,
     head: Option<usize>,
     did_reset: bool,
@@ -956,7 +959,14 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
             index,
             source,
             args,
+            #[cfg(exact_send_keys)]
+            key: self.turn.send_key.take(),
         });
+        Ok(())
+    }
+    #[cfg(exact_send_keys)]
+    fn send_key(&mut self, key: Value, _pc: usize) -> Result<(), Trap> {
+        self.turn.send_key = Some(key);
         Ok(())
     }
     fn call_action_prop(
@@ -1197,6 +1207,8 @@ mod data_work_tests;
 #[cfg(test)]
 #[path = "state/door_tests.rs"]
 mod door_tests;
+#[cfg(all(test, exact_send_keys))]
+mod keyed_tests;
 
 pub(crate) mod delivered;
 pub use delivered::{
@@ -1213,6 +1225,8 @@ mod landed_tests;
 mod local_write_tests;
 #[cfg(test)]
 mod remount_tests;
+#[cfg(test)]
+mod shared_answer_tests;
 #[cfg(test)]
 mod shared_tests;
 #[cfg(test)]

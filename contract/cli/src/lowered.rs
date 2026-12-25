@@ -107,6 +107,13 @@ pub(crate) fn compile_path_warned_inline(
     .map(ordinary)
 }
 
+/// Whether an authored test can answer this operation of an Exact package.
+pub fn answers_in_tests(package: &str, request: &str) -> bool {
+    package.starts_with("@exact/")
+        && package != "@exact/clipboard"
+        && request.starts_with("schema:")
+}
+
 enum PathMode<'a> {
     Compile(ComponentTier),
     Check(&'a mut CheckedDiagnostics),
@@ -143,9 +150,7 @@ fn compile_path_lowered(
         if cx.authored_test && file.collections().is_empty() {
             // Unit commands need a private mutation to receive a test reply.
             for m in &mut file.modules {
-                if m.package.starts_with("@exact/")
-                    && m.package != "@exact/clipboard"
-                    && m.request.starts_with("schema:")
+                if answers_in_tests(&m.package, &m.request)
                     && m.kind != contract_syntax::ModuleKind::Event
                 {
                     m.package.insert_str(0, "local/");
@@ -736,7 +741,7 @@ fn compile_loaded_once(
     };
     let joined = |mut all: Vec<CompileError>| {
         all.extend(surface.iter().cloned());
-        cap_diagnostics(all)
+        all
     };
     if let Some(ret) = cx.retention.as_mut() {
         ret.keep_paths(sources.paths());
@@ -959,7 +964,7 @@ fn compile_loaded_once(
         )
     })?;
     if !surface.is_empty() {
-        return Err(cap_diagnostics(surface));
+        return Err(surface);
     }
     // Only an account partition can select the door that fills sealed headers.
     let finish_without_account = |plan: &mut Plan| {
@@ -1227,7 +1232,7 @@ fn compile_file_as_shared<'a>(
     // Each pass runs on what the one before it accepted, and reports all of
     // its own refusals.
     fn each<E: Into<CompileError>>(all: Vec<E>) -> Vec<CompileError> {
-        cap_diagnostics(all.into_iter().map(Into::into).collect())
+        all.into_iter().map(Into::into).collect()
     }
     // Lowering needs what types and analysis establish; when either refuses,
     // what it would find without them (tags, attribute names, literal values)
@@ -1238,7 +1243,7 @@ fn compile_file_as_shared<'a>(
                 .into_iter()
                 .map(CompileError::from),
         );
-        cap_diagnostics(all)
+        all
     };
     contract_analyze::check_routes_root(file, true).map_err(CompileError::from)?;
     let held = strings.clone();

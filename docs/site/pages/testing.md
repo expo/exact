@@ -51,6 +51,7 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 | --- | --- |
 | `stored secret "auth.token" "abc"` | Seeds a declared secret before launch. Use a made-up value. |
 | `expect stored secret "auth.token" none` | Checks that the secret is absent. |
+| `fail secret "totp.entries" as unavailable` | Fails the next `exact:secrets` operation on that name and keeps its value. The test fails when no operation uses it. |
 | `at "/notes/1"`, `before data` | Sets the launch URL or skips the wait for initial data. Put these lines at the start of the test. |
 | `prefer prefers-reduced-motion reduce` | Requests reduced motion. Use `no-preference` to clear the setting. |
 | `prefer prefers-color-scheme dark` | Sets the color scheme to `dark` or `light`. |
@@ -159,9 +160,9 @@ test "A search shows its skeleton":
 - A held reply stays as it was when it became ready. A later `answer source` changes only later calls.
 - `release call` delivers the replies in the order they became ready. A reply that a newer read replaced is dropped, as in the running app. Add `times 1` to deliver only the oldest and keep holding the rest.
 - To hold one mutation when several use the same source, use [`defer send`](#press-save-while-a-send-is-pending). A reply that both match waits for both releases.
-- To hold a call made at launch, start the test with `before data` and let the app's function answer. A reply from `answer source`, `answer call` or `fail call` lands before the first step.
+- To hold a call made at launch, start the test with `before data` and put `defer call` before the first input.
 - A deferral that holds no reply fails the test at its line. A reload drops the deferral and its replies. A call that `app.ts` makes to a package isn't held.
-- These steps run in `exact test` and `exact verify`. `exact test web` reports the test as `unknown`.
+- These steps run in `exact test`, `exact verify` and `exact test web`.
 
 ## Answer a source or module
 
@@ -513,7 +514,8 @@ test "A late read keeps the saved title":
 - `release fetch` needs the same prefix and method as its `defer fetch`. It delivers the replies in the order they became ready. Add `times 1` to deliver only the oldest and keep holding the rest.
 - A held reply is the one its request matched when it was made. A later `answer fetch` changes only later requests. `expect fetch` counts a held request.
 - A deferral that holds no reply fails the test at its line. A reload drops the deferral and its replies.
-- These steps run in `exact test` and `exact verify`. `exact test web` reports the test as `unknown`.
+- `defer fetch` also holds the reply to [a request from `app.ts`](#answer-a-request-from-typescript).
+- These steps run in `exact test`, `exact verify` and `exact test web`.
 
 ### Answer a request from TypeScript
 
@@ -563,7 +565,25 @@ Each request from `app.ts` needs a reply. One without a reply fails the test and
 
 `expect no failures` allows a function to throw when its last reply was a failure or an error status, or when the error contains the message of a request that `fail fetch` failed. If a request fails and a later one succeeds, any other error fails the test. The test can’t tell why the function threw after a failed last reply, so also check the result with `expect state` or `expect tree`.
 
-The function gets its reply before `fetch` returns. To test the screen while the send is pending, use [`defer send`](#press-save-while-a-send-is-pending). `defer fetch` doesn't hold these replies. A later `answer fetch` does not change the reply being held. Sending again or removing the component discards it.
+To test the screen while a request is out, hold its reply with `defer fetch`. The function waits in `fetch` until the test releases the reply.
+
+```contract-test
+test "Save finishes when the reply arrives":
+  answer fetch "https://api.example.com/meals" method POST with 201 {"id":"7"}
+  defer fetch "https://api.example.com/meals" method POST
+  tap "save"
+  clock settle
+  expect fetch "https://api.example.com/meals" method POST times == 1
+  expect state saved == none
+  release fetch "https://api.example.com/meals" method POST
+  expect state saved == "7"
+```
+
+- [The rules for a Contract source](#deliver-an-old-reply-late) apply: the reply is the one its request matched, and `times 1` delivers the oldest.
+- `app.ts` runs one function at a time, as on a device. While one waits in `fetch`, later calls to `app.ts` wait for it.
+- Sending again or removing the component ends the function and discards its held reply.
+- `defer fetch` holds a failure from `fail fetch` too.
+- To hold the function's result instead of its request, use [`defer send`](#press-save-while-a-send-is-pending) or [`defer call`](#check-the-screen-while-a-read-is-pending).
 
 `exact verify` withholds these replies as it does for a Contract source. The mutation stays pending, and the walk also checks what the app shows when the send fails.
 
@@ -709,8 +729,10 @@ Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launc
 | `prefer prefers-color-scheme dark`, `prefer prefers-reduced-motion reduce` | Set the opening media preferences. The other values are `light` and `no-preference`. |
 | `epoch "2026-03-08T06:59:59Z"`, `time-zone "America/New_York"`, `locale "fr-FR"` | Set the instant at clock zero, time zone and language. The defaults are Unix time zero, UTC and `en-US`. |
 | `stored draft "unfinished"` | Restore a root state declared with `persist` before the app initializes. The value must match the declared type and fit what the page saves: 16,384 bytes of JSON for a state in `web_settings`, 65,536 UTF-16 code units for any other. An app with [web sign-in](sign-in.md#sign-in-on-the-web) keeps these values for the signed-in account, so the line makes its test `unknown`. |
-| `before data` | Hold the first responses and `app.ts` calls so you can check the loading screen. The first input delivers the responses. The browser cannot yet release them with `clock data`. |
+| `before data` | Hold the responses from `answer fetch` and the results of `app.ts` calls so you can check the loading screen. A request that `fail fetch` fails isn’t held. The first input delivers what was held. The browser cannot yet release it with `clock data`. |
 | `answer fetch "url" with 200 {…}`, `fail fetch "url"`, `pass fetch "url"` | [Answer requests](#answer-requests) as in a hostless test. The page receives the response or the lost connection from the browser’s network, and nothing reaches a server. The response counts as admitted for the page’s origin, so the test does not check the server’s CORS headers. |
+| `answer call "save" with {…}`, `fail call "save" as unavailable times 1` | [Answer a source or module](#answer-a-source-or-module) as in a hostless test. Other calls run the app’s own function, or the module’s browser code. A failed module call has the code `refused`, as in the published page. |
+| `defer send saved`, `defer fetch "url"`, `defer call "name"` and their `release` steps | [Hold a send](#press-save-while-a-send-is-pending), [the replies to matching requests](#deliver-an-old-reply-late) or [those to a source](#check-the-screen-while-a-read-is-pending) as in a hostless test. |
 | `expect fetch`, `expect request`, `expect no requests` | Check the app’s requests as in a hostless test. |
 | `tap "id"` | The center must be in the viewport and hit the control, its label or a decoration. A trusted click must reach the requested control. Hitting a nested control fails the tap and identifies that control. A covered, disabled, inert or hidden control fails. Exact does not scroll it into view. |
 | `type "id" "text"` | The field must receive the press, take focus and receive a trusted edit. Both the delivered value and the value read back from that field must match the entire string. Failures show the expected and actual values except for password fields. |
@@ -724,11 +746,11 @@ After input and before each observation, Exact waits two animation frames for a 
 
 If a step starts loading a local `app.ts` module, Exact waits for the module and its relative imports before checking the frames. You can assert the result of a synchronous mutation on the next line. Asynchronous calls can still be pending. The test clock stays at zero.
 
-The app’s HTTP requests stay in the page until the test answers them. After the launch and each input, Exact answers the new requests in order, then those that a reply leads to. A request without a reply stays pending, and if any `answer fetch` rule is active it fails the test. Name a request to the page’s own origin by its path, such as `"/api/note"`. An event stream or WebSocket counts as a request and stays open without events. An app with [web sign-in](sign-in.md#sign-in-on-the-web) opens signed out, a sign-in is cancelled, and these requests are not counted.
+The app’s HTTP requests stay in the page until the test answers them. After the launch and each input, Exact answers the new requests in order, then those that a reply leads to. A request without a reply stays pending, and if any `answer fetch` rule is active it fails the test. Name a request to the page’s own origin by its path, such as `"/api/note"`. An event stream or WebSocket counts as a request and stays open without events. An app with [web sign-in](sign-in.md#sign-in-on-the-web) opens signed out, a sign-in is cancelled, and these requests are not counted. To open it signed in, use `answer call "exactAccount"`, as in a [hostless test](#test-an-account-collection). After a sign-in the page asks for the account again, and `fail call "exactAccount"` gives an account whose state is `"error"`. In a hostless test the account keeps its first answer, and the failure makes the resource `Failed`.
 
 For a screenshot comparison, pick a target that survives the action. Keep the caret and changing controls outside the crop. A crop that overlaps a visible password field gives `unknown`. Check the content before the action and its effect afterwards so that two blank frames or a missed submission cannot pass unnoticed. Start with an exact match. If two renderers smooth edges differently, try `within N` and verify that moving the drawing one pixel still fails.
 
-Every other step makes the whole case `unknown`. This includes modified and point taps, other gestures, drag and drop, other key sequences, clipboard operations, appends, pickers, authorization, refusal checks, stored secrets, changes to preferences after launch, device and keyboard changes, clock controls, replies to calls and streams, deferred replies, reload, close, saving screenshots to files, MIDI, performance measurements and all other assertions. A test limited to other hosts is also `unknown`. Exact checks the whole case before opening a browser for it. The first unsupported step appears with its file, line and column in `verify.incomplete`. Failed and unknown cases both give exit status 1.
+Every other step makes the whole case `unknown`. This includes modified and point taps, other gestures, drag and drop, other key sequences, clipboard operations, appends, pickers, authorization, refusal checks, stored secrets, changes to preferences after launch, device and keyboard changes, clock controls, stream events, reload, close, saving screenshots to files, MIDI, performance measurements and all other assertions. A test limited to other hosts is also `unknown`. Exact checks the whole case before opening a browser for it. The first unsupported step appears with its file, line and column in `verify.incomplete`. Failed and unknown cases both give exit status 1.
 
 After the file runs, Exact closes the browser and server and removes the private directory even when a step fails. Each browser exchange has a 30-second limit. A test that times out or loses its browser is `unknown`, and the next test starts another browser on the same publication. A timeout during launch, presentation, input, observation or cleanup gives `unknown` and a `verify.incomplete` finding naming the stage. Publication runs separately. Ctrl-C during publication takes effect when publication finishes.
 
@@ -737,18 +759,25 @@ After the file runs, Exact closes the browser and server and removes the private
 `exact verify` opens the app at every route its walk reaches, presses each control, scrolls each list and goes Back. In separate runs it fails each request, and delivers replies late, twice and out of order. It prints one claim for each fact:
 
 - `no-runtime-error`: no input made the engine fail.
-- `termination`: every loop the view renders has a bound. When it is `unknown`, the claim lists each cause once with its places, those that an edit can bound first. An app with an `outlet` keeps this claim `unknown`, because `outlet` keeps every visit.
+- `termination`: every loop the view renders has a bound. When it is `unknown`, the claim lists each cause once with its places, those that an edit can bound first. An `outlet` keeps every visit and takes no limit, so an app with an `outlet` never has this claim `held`. When nothing else is open, the claim is `not proven`.
 - `urls`: each state the walk reached matches a cold open at its URL.
 - `reachability`: the walk reached every declared route.
 - `controls`: every control has a role and a name.
 - `requests`: each request the walk reaches fails once in a separate run, with each kind of failure.
 - `single-results`: replies arrive late, twice and newer first.
 
-Each claim is `held`, `false` or `unknown`. The verdict is `verified (hostless)` only when no claim is false and none is unknown. An unknown claim names what would decide it, and a false one carries a counterexample: the inputs from launch and a failing test you can add to `app.test.contract`. Either one makes the command exit with status 1.
+Each claim has one of four outcomes:
+
+- `held`: the claim names its evidence.
+- `false`: the claim carries a counterexample, which is the inputs from launch and a failing test you can add to `app.test.contract`.
+- `unknown`: the claim names what would decide it, such as a limit on a list or a reply for a request.
+- `not proven`: the analysis cannot decide the claim, and no edit of the app changes that. The claim gives the reason. JSON spells it `not-proven`.
+
+A false or unknown claim makes the command exit with status 1. Otherwise the verdict is `verified (hostless)`. A claim that is not proven does not fail the command, but it is no proof: the verdict counts it, as in `verified (hostless): 6 held, 0 false, 0 unknown, 1 not proven`.
 
 `exact verify` also reports a claim for each test in `app.test.contract`. Each test starts in a fresh session with request counts at zero. It runs the same steps and fixtures as `exact test`, even when the walk has a lower depth limit. A test that needs a host is `unknown`.
 
-The walk does not run native modules. It leaves a call to one waiting for an answer, checks everything else, and adds a `native-calls` claim that is always `unknown` and names the operations. In an app that also has an `app.ts`, the walk fails the call instead and adds no such claim; `protocol-coverage` is `unknown` and names the module. Cover their replies with [`answer call`](#answer-a-source-or-module) in your tests, and run the app on its platform.
+The walk does not run native modules. It leaves a call to one waiting for an answer, checks everything else, and adds a `native-calls` claim that is always `not proven` and names the operations. In an app that also has an `app.ts`, the walk fails the call instead and adds no such claim. In both cases `protocol-coverage` is `not proven` and names each module that has no model for the walk. An app cannot supply such a model. Cover the replies of a module with [`answer call`](#answer-a-source-or-module) in your tests, and run the app on its platform.
 
 Each run compiles the app again with the settings of the command you run: its environment first, then `.env.local` and `.env`. You can change a setting without closing the session.
 

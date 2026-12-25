@@ -33,6 +33,9 @@ pub struct MutationEffects {
     pub flags: Vec<(usize, bool, Option<Failure>)>,
     pub value: Option<(SlotsId, Value)>,
     pub refresh: Vec<usize>,
+    /// The keys of the sends of a keyed mutation that have not ended.
+    #[cfg(exact_send_keys)]
+    pub keys: Vec<(usize, Value)>,
     prepared: Box<dyn Any>,
 }
 
@@ -45,6 +48,8 @@ impl MutationEffects {
             value: changes.value.take(),
             // Preparation needs every occurrence after demand combines equal targets.
             refresh: changes.refresh.clone(),
+            #[cfg(exact_send_keys)]
+            keys: Vec::new(),
             prepared: Box::new(changes),
         }
     }
@@ -66,6 +71,8 @@ pub struct ResourceRows<'a> {
     pub(crate) rows: &'a [Resource],
     owners: Option<&'static OwnerLinks>,
     project: Option<Project>,
+    #[cfg(exact_shared_answers)]
+    pub(crate) since: u64,
 }
 
 impl Asked {
@@ -333,6 +340,8 @@ book! {
             } else {
                 None
             },
+            #[cfg(exact_shared_answers)]
+            since: self.since,
         }
     }
 
@@ -434,6 +443,17 @@ book! {
                 acc.cached = Some(value.clone());
             }
         }
+    }
+
+    /// The login can have changed. No other resource takes an answer to an earlier request.
+    #[cfg(exact_shared_answers)]
+    fn keep_answers_apart(&mut self) {
+        self.since = self.next;
+    }
+
+    #[cfg(exact_shared_answers)]
+    fn heard(&self) -> bool {
+        self.heard
     }
 
     fn due(&self) -> Option<(f64, Due)> {
@@ -583,6 +603,11 @@ book! {
         self.mutations[index].next_failure()
     }
 
+    #[cfg(exact_send_keys)]
+    fn next_failure_key(&self, index: usize) -> Option<&Value> {
+        self.mutations[index].next_failure_key()
+    }
+
     fn finish_follow(&mut self, index: usize, now: f64) {
         Data::finish_follow(self, index, now);
     }
@@ -652,6 +677,8 @@ book! {
             Question::Close | Question::Unmount(_) => false,
             Question::Ask { .. } if row.stream::<CALLS>().is_some() => false,
             Question::Family(update) | Question::Pages(update) => update.current,
+            #[cfg(exact_shared_answers)]
+            Question::Ask { taken: Some(_), .. } => true,
             #[cfg(exact_rereads)]
             Question::Reread(args) => row.held.is_current(args, row.context),
             Question::Reuse { args }
@@ -910,6 +937,10 @@ book! {
         let Some((_, target)) = self.live.remove(&cap.ticket) else {
             return;
         };
+        #[cfg(exact_shared_answers)]
+        {
+            self.heard = true;
+        }
         match target {
             Target::Resource(index) => {
                 if let Some(cause) = refused {
@@ -918,6 +949,10 @@ book! {
                     let held = &mut self.resources[index].held;
                     if outcome.is_ok() {
                         held.answered = held.asked.clone();
+                        #[cfg(exact_shared_answers)]
+                        {
+                            held.by = cap.ticket;
+                        }
                     }
                     #[cfg(not(exact_core_no_std))]
                     {
@@ -998,7 +1033,12 @@ book! {
             }
         }
         let changes = Data::mutations(self, plan, sends, assigned, writes, head, landed)?;
-        Ok(Some(MutationEffects::from_changes::<OWNERS, F>(changes)))
+        #[cfg(exact_send_keys)]
+        let keys = changes.keys(plan, |i| self.declaration(i));
+        let effects = MutationEffects::from_changes::<OWNERS, F>(changes);
+        #[cfg(exact_send_keys)]
+        let effects = MutationEffects { keys, ..effects };
+        Ok(Some(effects))
     }
 
     fn prepare<'a>(

@@ -11,7 +11,7 @@ publish = false
 modules = []
 
 [dependencies]
-exact-core-link = { path = "../../../engine/core-link", features = ["desktop"] }
+exact-core-link = { path = "../../../engine/core-link", features = ["frame-moves"] }
 exact-core-route = { path = "../../../engine/core-route" }
 exact-core-plan = { path = "../../../engine/core-plan" }
 exact-kernel-style = { path = "../../../kernel/style" }

@@ -44,6 +44,7 @@ const BETA: &[(&str, &[Adapter])] = &[
     package!("location"),
     package!("media", "audio", "camera"),
     package!("oauth"),
+    package!("passkeys"),
     package!("photos"),
     package!("sign-in", "apple", "google"),
     package!("webview"),
@@ -67,8 +68,12 @@ pub(crate) struct Modules {
     needs_activation: bool,
     /// A `local/*` provider can start a worker of `modules/web`.
     pub(crate) local_workers: bool,
+    /// The page loads the app's trusted module, which can hold file handlers.
+    pub(crate) app_sources: bool,
     pub(crate) file_picker: bool,
     pub(crate) file_input: bool,
+    /// An action can share files, and the app has a module to supply them.
+    pub(crate) shares_files: bool,
     pub(crate) account_sources: bool,
     file_drop: bool,
     file_paste: bool,
@@ -299,11 +304,14 @@ impl Modules {
                     .any(|event| matches!(event, EventKind::Input | EventKind::Change))
             });
 
+        let shares_files = trusted && crate::outbound::shares_files(plan);
+
         let account = crate::admission::auth::declared(plan);
         let mut account_sources = false;
         let mut account_named = false;
         let needs_app = if account {
-            trusted && (file_picker || !crate::app_data::source_names(plan).is_empty())
+            shares_files
+                || trusted && (file_picker || !crate::app_data::source_names(plan).is_empty())
         } else {
             manifest.get("modules").is_some()
         };
@@ -332,9 +340,18 @@ impl Modules {
             }
         } else if trusted && app.join("app.ts").is_file() {
             let (text, names) = crate::app_data::types::signatures(plan, map)?;
-            if file_picker || !names.is_empty() {
+            if file_picker || shares_files || !names.is_empty() {
                 account_sources = account;
                 account_named = account;
+                let saves_file = crate::commands::reaches_command(plan, "saveFile");
+                let handlers: Vec<_> = [
+                    (file_picker, "pickFiles"),
+                    (saves_file, "saveFile"),
+                    (shares_files, "shareFiles"),
+                ]
+                .into_iter()
+                .filter_map(|(used, name)| used.then_some(name))
+                .collect();
                 let files = exact_js_ts_build::bundle_app_sources(
                     &crate::app_data::types::required(app)?,
                     app,
@@ -343,8 +360,7 @@ impl Modules {
                     map.api_bases(),
                     &text,
                     &names,
-                    file_picker,
-                    crate::commands::reaches_command(plan, "saveFile"),
+                    &handlers,
                     account,
                     app_bundle,
                     |path| {
@@ -367,13 +383,14 @@ impl Modules {
             loaders.insert(ext.to_owned(), bundle.path);
         }
 
-        if file_drop && !(trusted && loaders.contains_key("app")) {
+        let app_sources = trusted && loaders.contains_key("app");
+        if file_drop && !app_sources {
             return Err(
                 "a drop action taking DragEvent needs an app-sources web module with pickFiles"
                     .into(),
             );
         }
-        if file_paste && !(trusted && loaders.contains_key("app")) {
+        if file_paste && !app_sources {
             return Err(
                 "a paste action reading `files` needs an app-sources web module with pickFiles"
                     .into(),
@@ -395,13 +412,19 @@ impl Modules {
             );
         }
         runtime = select_template(&runtime, "files", files);
-        runtime = select_template(
-            &runtime,
-            "waits",
-            loaders
-                .get("location")
-                .is_some_and(|path| path.starts_with("exact-pkg/location/")),
-        );
+        // The packages of this app whose calls wait for a person.
+        let waits: Vec<_> = ["location", "passkeys"]
+            .into_iter()
+            .filter(|name| {
+                let standard = format!("exact-pkg/{name}/");
+                loaders
+                    .get(*name)
+                    .is_some_and(|path| path.starts_with(&standard))
+            })
+            .map(|name| format!("extension === \"{name}\""))
+            .collect();
+        runtime = select_template(&runtime, "waits", !waits.is_empty())
+            .replace("extension === \"location\"", &waits.join(" || "));
         runtime = select_template(&runtime, "named", account_named);
         runtime = select_template(&runtime, "login", account_sources);
         let runtime = runtime.into_bytes();
@@ -435,8 +458,10 @@ impl Modules {
         Ok(Self {
             host,
             account_sources,
-            file_picker: file_picker && loaders.contains_key("app"),
+            app_sources,
+            file_picker: file_picker && app_sources,
             file_input,
+            shares_files: shares_files && app_sources,
             file_drop,
             file_paste,
             loaders,
@@ -509,6 +534,7 @@ impl Modules {
             package.starts_with("local/")
                 || package == exact_module_schema::local::browser::PACKAGE_ID
                 || package == exact_module_schema::local::location::PACKAGE_ID
+                || package == exact_module_schema::local::passkeys::PACKAGE_ID
                 || row.live && STREAMS.contains(&package)
         })
     }
@@ -723,11 +749,17 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
         (true, false) => (direct.into(), "$browser.destroy();"),
         _ => (mounted.into(), "$modHost?.destroy();"),
     };
+    let call = crate::test_hooks::operation_call(plan, "ext", "args", call, "entry");
     if host {
         init.push_str(&module_host(plan, census));
     }
+    let [key, sent] = if plan.has_send_keys() {
+        ["key,", ",key"]
+    } else {
+        [""; 2]
+    };
     format!(
-        "{init}function moduleSend(idx,ext,op,args,command){{send(idx,[ext,op,command],args);}}\
+        "{init}function moduleSend({key}idx,ext,op,args,command){{send(idx,[ext,op,command],args{sent});}}\
         function moduleStart(entry){{const {{module:[ext,op,command],args}}=entry.request,{{capability}}=entry;const signal=(entry.controller??=new AbortController()).signal;\
         {call}.then(v=>{{if(!signal.aborted)complete(capability,{{status:200,body:JSON.stringify(v??null)}});}}).catch(e=>{{if(!signal.aborted)complete(capability,{{kind:'Refused',message:String(e?.message??e)}});}});}}\
         addEventListener('pagehide',e=>{{if(!e.persisted){stop}}});"
@@ -774,7 +806,7 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     } else {
         "function moduleCommand([ext,op,args]){$modReady.then(h=>h?.command(ext,op,args)).catch(e=>console.error('exact: '+op+' did nothing.',e));}"
     };
-    let view_helpers = pick(m.has_views(), "function $modDispatch(node,name,payload){const h=node._modEvents?.[name];if(h){const args=h.moduleArgs?$modHost.decode(payload,h.moduleArgs):null;if(h.moduleArgs&&!args)return;h({args,target:node,key:payload,data:payload,value:payload,payload,type:name==='hover'?(payload?'pointerenter':'pointerleave'):name,/*cancel{*/preventDefault(){},/*}else{*//*}cancel*/stopPropagation(){}});}}\
+    let view_helpers = pick(m.has_views(), "function $modDispatch(node,name,payload){const h=node._modEvents?.[name];if(h){const args=h.moduleArgs?$modHost.decode(payload,h.moduleArgs,name):null;if(h.moduleArgs&&!args)return;h({args,target:node,key:payload,data:payload,value:payload,payload,type:name==='hover'?(payload?'pointerenter':'pointerleave'):name,/*cancel{*/preventDefault(){},/*}else{*//*}cancel*/stopPropagation(){}});}}\
         function $modMountView(node,spec){if(!spec)return;const [tag,props]=spec;node._modSpec=spec;const emit=(n,p)=>$modDispatch(node,n,p);if($modHost){$modHost.mountView(node,tag,props,emit);}else{$modReady.then(h=>{if(!hidden&&node.isConnected&&node._modSpec)h.mountView(node,node._modSpec[0],node._modSpec[1],emit);},()=>{});}}\
         function $modUnmountView(node){if(node._modSpec)delete node._modSpec;$modHost?.unmountView(node);if(node.children)for(const c of node.children)$modUnmountView(c);}");
     let cancel = crate::commands::reaches_command(plan, "preventDefault");
