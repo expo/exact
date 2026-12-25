@@ -304,6 +304,7 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
   if view.toolTip != help {
     view.toolTip = help
     view.setAccessibilityHelp(help)
+    if view is SceneLinkTextView { MacInlineToolTips.changed(view) }
   }
 }"#];
     }
