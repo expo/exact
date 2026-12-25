@@ -676,6 +676,7 @@ grow = [
   [17, "A local SVG or PNG on a static web image gets the size a browser gives it, from its lengths, its case-sensitive names and the eXIf orientation of a PNG."],
   [36, "Published pages keep an app's colors, link ink and fixed embed scheme the same as in development, in light and dark mode."],
   [1, "A web build takes navigationSource and opens the page without a zoom."],
+  [18, "Let a web app hand the files that it holds to the browser's share sheet, and tell it through `canShareFiles` where the browser takes them."],
 ]
 
 [[piece]]
