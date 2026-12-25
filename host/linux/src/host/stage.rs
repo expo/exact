@@ -23,8 +23,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     pub(super) fn take_mail(&self) -> Vec<Mail> {
         #[cfg(feature = "paired-arrows")]

@@ -17,8 +17,6 @@ struct ScrollOutcome {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Read the retained host offset after a refused scroll without sending another input.
     #[cfg(debug_assertions)]

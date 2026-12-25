@@ -1,8 +1,8 @@
 //! Module calls keep the activation of their issuing input. Ordered samples use a live lease.
 use super::*;
 
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    CoreEngine<true, EDITS, ROUTES, SELECT>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
     /// UIKit can take the calls of several turns together, including due timers.
     /// AppKit and hosts without captured input supply their own activation.
@@ -40,6 +40,9 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         sequence: u64,
         value: exact_plan::Value,
     ) -> Verdict {
+        if !DATA {
+            return Verdict::AppRefused;
+        }
         if let Err(verdict) = self.check_reply_admitted(cap) {
             return verdict;
         }
@@ -68,18 +71,5 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.timing.arm.commit_arrival(arrival);
         self.view.status.changed(false);
         Verdict::Accepted
-    }
-}
-
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    CoreEngine<false, EDITS, ROUTES, SELECT>
-{
-    pub fn publish_module_value(
-        &mut self,
-        _: &Capability,
-        _: u64,
-        _: exact_plan::Value,
-    ) -> Verdict {
-        Verdict::AppRefused
     }
 }
