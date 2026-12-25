@@ -141,6 +141,7 @@ extension SessionView {
   }
 
   func routePointer(_ event: NSEvent, from sender: NSWindow) -> Bool {
+    if appControlClick(self, event, sender), contextClick(event) { return true }
     let handled = pointerInput.route(self, event, from: sender)
     // Pointer down can present a sheet before the hover hit.
     if macosHasHover, event.type == .leftMouseDown, event.belongs(to: sender),
@@ -174,6 +175,10 @@ extension SessionView {
   }
 
   override func rightMouseDown(with event: NSEvent) {
+    if !contextClick(event) { super.rightMouseDown(with: event) }
+  }
+
+  private func contextClick(_ event: NSEvent) -> Bool {
     flushPendingFocusOut()
     let point = event.locationInWindow
     var view = appContextHit(self, point)
@@ -181,12 +186,11 @@ extension SessionView {
       if let id = (hit as? SceneBoxView)?.nodeId ?? macFieldNodeId(hit)
         ?? macFormControlNodeId(hit) ?? appContextText(self, hit)
       {
-        if triggerContextMenu(for: id, at: convert(point, from: nil), event) { return }
-        break
+        return triggerContextMenu(for: id, at: convert(point, from: nil), event)
       }
       view = hit.superview
     }
-    super.rightMouseDown(with: event)
+    return false
   }
 
   @discardableResult
