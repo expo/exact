@@ -1257,6 +1257,8 @@ supported shortcut.
 
 On Mac, the placement also accepts `dock` beside a menu id or alone. A `status` hint
 must stand alone (`lower-menu-status`, LLP 1133.025). iPad ignores these hints.
+Windows has no menu bar yet and refuses every placement except `status`, which puts
+the button in the notification area (LLP 1271.005 D7).
 The agent taps the button. On Mac a root
 `-exact-menu-remove="show-tab-bar autofill close-all"` removes selected
 standard items and their menu equivalents. The fixed ids are `close-all`, `autofill`, `show-tab-bar`, `show-all-tabs`, `enter-full-screen`,
@@ -1265,7 +1267,7 @@ standard items and their menu equivalents. The fixed ids are `close-all`, `autof
 Develop menu; its chords stay), `paste-and-match-style`, `find`,
 `spelling-and-grammar`, `substitutions`, `transformations`, `app-help` (Help ▸
 *App* Help), `actual-size`, `zoom-in`, `zoom-out`, and `status-quit` (the
-host's Quit ending a status item's menu).
+host's Quit ending a status item's menu, on Windows its Exit).
 The whitespace-separated list must be literal; unknown ids and nested use fail
 with `lower-menu-remove`, naming the set. Empty removes nothing; duplicates
 are harmless. The view’s root is a node, not a conditional. Root replacement and
