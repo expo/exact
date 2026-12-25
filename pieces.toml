@@ -569,6 +569,13 @@ grow = [
   [1, "A route guard counts among the things that lay one page over another, so the page under the login page is hidden."],
   [2, "Start a task that waits for the fragment a page opens with. A task whose `when` reads `fragment(top(nav))` never ran in a release build if the condition was false without a fragment."],
   [15, "A page tells a stream that closed before its first event from one that brought a value."],
+  [299, "A dialog or popover plays its exit when it closes in place, and the dialog stays modal until the exit ends."],
+  [24, "Give a part of four web files near the line limit a file of its own; the next changes to them would not fit"],
+  [23, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
+  [71, "A page that cannot draw another page's Markdown leaves a link to it to the browser."],
+  [46, "Load the reader's language where a component draws a translated text. A page without a script stayed in the base language if a component or a loop got the translation from its caller, as in `Badge(label=t(\"add\"))`."],
+  [62, "Give a covered page of a web split no room either. In a window narrower than its split, an app shows one page at a time."],
+  [136, "A declared web feed can receive typed WebSocket messages, send a subscription on open and close on silence or retirement."],
 ]
 
 [[piece]]
@@ -1880,6 +1887,8 @@ grow = [
   [51, "Announce the last of several quick status changes on iOS. A polite live region is announced at most every 350 ms, so that a streamed answer is not read word by word."],
   [10, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
   [18, "An iOS app opens on the background colour and in the appearance that its app.json names."],
+  [7, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
+  [6, "Give a part of four files near the line limit a file of its own; the next changes to them would not fit"],
 ]
 
 [[piece]]
@@ -2895,6 +2904,10 @@ grow = [
   [226, "Apps can test typed HTTP and local module streams on a virtual clock and check that leaving a page cancels pending events."],
   [10, "Run app tests again when an svg is turned or a box is clipped. `exact test` runs an app without a host and accepts styles that only a host paints."],
   [37, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
+  [8, "Skip prop lookups in plans without component definitions. An unsettled derive can stand for a prop only if the plan defines a component."],
+  [23, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
+  [34, "A list whose window shrinks back shows the rows of its old reading position at once instead of a blank area."],
+  [16, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
 ]
 
 [[piece]]
@@ -4645,7 +4658,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1105
+ceiling = 1123
 
 [[piece]]
 path = "host/windows/app"
@@ -4655,6 +4668,7 @@ interface = "host/windows/app/src/lib.rs"
 ceiling = 555
 grow = [
   [6, "A persisted state may hold a record, which is read back only under the fields it was kept with."],
+  [2, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
 ]
 
 [[piece]]
@@ -4833,6 +4847,7 @@ grow = [
   [132, "Koma takes one consented still of every display from a global shortcut or a button, keeps the picture in its session, and checks its own question on a private desktop."],
   [22, "A photo that cannot be read because COM did not start says so, and a global shortcut needs a button that a person can reach."],
   [164, "Desktop apps can keep Windows caption buttons visible and clickable through resizes and colour changes and show smooth circular photos without a placeholder halo."],
+  [80, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
 ]
 
 [[piece]]
@@ -5146,6 +5161,8 @@ grow = [
   [15, "A source's `timeout` replaces the transfer's shorter limits, on Linux and Windows."],
   [6, "A button or context menu on a page opens a menu that sits beside the navigation stack on Linux and Windows."],
   [172, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
+  [8, "A list whose window shrinks back shows the rows of its old reading position at once instead of a blank area."],
+  [21, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
 ]
 
 [[piece]]
