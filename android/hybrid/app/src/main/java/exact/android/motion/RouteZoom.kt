@@ -43,15 +43,23 @@ internal open class RouteZoom {
     private var height = 0f
     private var radius = 0f
 
-    /** Whether `page` was just pushed over the page that shows its source. */
-    fun growsFrom(scene: SceneState, page: StackTarget?, density: Float, width: Float, height: Float): Boolean {
+    /** The change that lets `page` grow, if it was just pushed over the page that shows its source. */
+    fun growing(scene: SceneState, page: StackTarget?, density: Float, width: Float, height: Float): StackTarget? {
         val before = shown
         shown = scene.entries.filter { scene.nodes[it.nodeId]?.isCovered == false }.map { it.visit }.toLongArray()
-        // A replacement or a switch of tabs reveals a page that was not in view.
-        if (page == null || page.singleIncomingVisit !in before || page.outgoingVisit in before) return false
-        val source = scene.nodes[scene.entryByNode[page.outgoingNodeId]?.sourceNode ?: 0] ?: return false
+        val entry = scene.entryByNode[page?.outgoingNodeId ?: 0]
+        if (page == null || entry == null || page.outgoingVisit in before) return null
+        val source = scene.nodes[entry.sourceNode] ?: return null
+        // The preview of Back shows no page beneath one that guards Back. A zoom needs it.
+        var beneath = source
+        while (scene.entryByNode[beneath.id]?.outlet != entry.outlet) {
+            beneath = scene.nodes[beneath.parentId] ?: return null
+        }
+        // Beside a page in a column nothing grows, and a replacement or a switch of tabs reveals
+        // a page that was not in view.
+        if (!beneath.isCovered || scene.entryByNode[beneath.id]?.visit !in before) return null
         // A field is a view of its own and would not be cut to the shape of the page.
-        if (ExactPredictiveBack.anyHasEditableDescendant(scene, intArrayOf(page.outgoingNodeId))) return false
+        if (ExactPredictiveBack.anyHasEditableDescendant(scene, intArrayOf(page.outgoingNodeId))) return null
         val origin = ExactPredictiveBack.absOriginPx(scene, source.id, density)
         val left = ExactPredictiveBack.unpackOriginX(origin)
         val top = ExactPredictiveBack.unpackOriginY(origin)
@@ -59,7 +67,7 @@ internal open class RouteZoom {
         ExactPredictiveBack.computeAncestorClipRect(scene, source.id, density, clip)
         val seenWidth = min(left + source.shownWidth * density, min(clip[2], width)) - max(left, max(clip[0], 0f))
         val seenHeight = min(top + source.shownHeight * density, min(clip[3], height)) - max(top, max(clip[1], 0f))
-        if (seenWidth < 1f || seenHeight < 1f) return false
+        if (seenWidth < 1f || seenHeight < 1f) return null
         val at = ExactPredictiveBack.absOriginPx(scene, page.outgoingNodeId, density)
         x = left - ExactPredictiveBack.unpackOriginX(at)
         y = top - ExactPredictiveBack.unpackOriginY(at)
@@ -67,7 +75,7 @@ internal open class RouteZoom {
         this.height = source.shownHeight * density
         radius = source.radiusTL * density
         zooming = true
-        return true
+        return page.over(intArrayOf(beneath.id))
     }
 
     /** `remaining` falls from 1, where the page covers its source, to 0, where it is in place. */

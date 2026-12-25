@@ -11,10 +11,12 @@ import UIKit
     page.preferredTransition = nil
     return
   }
-  // UIKit's own drag and pinch close the page without asking the guarded Back.
-  let guarded = entry.backGuarded
   let options = UIViewController.Transition.ZoomOptions()
-  options.interactiveDismissShouldBegin = { $0.willBegin && !guarded }
+  // UIKit's own drag and pinch close the page without asking a guarded Back, and a page can
+  // begin to guard Back while it is open.
+  options.interactiveDismissShouldBegin = { [weak host] in
+    $0.willBegin && host?.entryByNode[entry.node]?.backGuarded != true
+  }
   // Without a view on the screen, UIKit uses the middle of the page.
   page.preferredTransition = .zoom(options: options) { [weak host] _ in
     guard let view = host?.views[row.source], let window = view.window,

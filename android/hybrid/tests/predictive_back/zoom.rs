@@ -2,7 +2,8 @@
 use super::*;
 use exact_android::entries_delta::ROUTE_SOURCES_TAIL_MAGIC;
 
-/// Photos of 100 by 80 in a list 400 high, each of which opens its page.
+/// Photos of 100 by 80 in a list 400 high, each of which opens its page. The second page has a
+/// Back button of its own.
 const PHOTOS: &str = r##"
 routes nav:
   home "/"
@@ -10,6 +11,8 @@ routes nav:
   note "/note/:id"
 
 component App:
+  action close:
+    nav = back(nav)
   action show(id: number):
     nav = push(nav, path("photo", `${id}`))
   action swap:
@@ -17,7 +20,7 @@ component App:
   action write:
     nav = push(nav, "/note/1")
   view:
-    column width="100%" height="100%":
+    column width="100%" height="100%" navigationBack="back":
       for e in stack(nav) key=e.id:
         column navigationKey=`${e.id}` navigationSource=(e.name == "home" ? "" : `photo-${e.params.id}`) position="absolute" inset=0:
           if e.name == "home":
@@ -30,6 +33,9 @@ component App:
           elif e.name == "note":
             input aria-label="Note" testId="note"
           else:
+            if e.params.id == "2":
+              button id="back" press=close:
+                text "Back"
             text `Photo ${e.params.id}` testId="title"
             button press=show(3) testId="next":
               text "Next"
@@ -50,6 +56,8 @@ pub(super) fn steps(source: &str) -> Vec<(&'static str, Option<u8>, Vec<u8>)> {
         ("back", None),
         ("photo-1", Some(1)),
         ("swap", None),
+        ("back", None),
+        ("photo-3", Some(3)),
         ("back", None),
         ("photo-8", None),
         ("back", None),
@@ -97,6 +105,8 @@ fn only_a_page_whose_source_is_beneath_it_sends_one() {
         ("back", false),
         ("photo-1", true),
         ("swap", true),
+        ("back", false),
+        ("photo-3", true),
         ("back", false),
         ("photo-8", true),
         ("back", false),

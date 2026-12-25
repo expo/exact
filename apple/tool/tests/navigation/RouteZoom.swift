@@ -22,9 +22,11 @@ final class Observe: XCTestCase {
     dragDown()
     shows("Photos depth 1 asked 0")
 
-    // A page that asks before it closes keeps its place.
+    // A page that asks before it closes keeps its place, also when it began to ask after it opened.
     app.buttons["Photo 3"].tap()
     shows("Page 3 depth 2 asked 0")
+    app.buttons["Edit"].tap()
+    XCTAssertTrue(app.navigationBars.buttons["Ask"].waitForExistence(timeout: 5))
     dragDown()
     shows("Page 3 depth 2 asked 0")
     app.navigationBars.buttons["Ask"].tap()

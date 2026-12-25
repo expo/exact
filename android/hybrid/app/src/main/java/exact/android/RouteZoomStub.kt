@@ -12,8 +12,8 @@ internal typealias RouteZoom = Any
 
 internal inline fun SceneState.readRouteSources(buf: ByteBuffer) {}
 internal inline val PredictiveBackController.zooming get() = false
-internal inline fun PredictiveBackController.growsFrom(
-    scene: SceneState, page: Any?, density: Float, width: Float, height: Float,
-) = false
+internal inline fun <T> PredictiveBackController.growing(
+    scene: SceneState, page: T?, density: Float, width: Float, height: Float,
+): T? = null
 internal inline fun PredictiveBackController.zoomFrame(remaining: Float, width: Float, height: Float): StackFrame? = null
 internal inline fun PredictiveBackController.endZoom() {}

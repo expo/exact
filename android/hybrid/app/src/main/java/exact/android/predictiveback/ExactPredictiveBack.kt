@@ -49,6 +49,9 @@ internal object ExactPredictiveBack {
         val primaryIncomingNodeId: Int
             get() = if (incomingNodeIds.isNotEmpty()) incomingNodeIds[0] else 0
 
+        /** The same page over `beneath`, whether or not it guards Back. */
+        fun over(beneath: IntArray) = StackTarget(outgoingVisit, outgoingNodeId, beneath, backGuarded = false)
+
         fun containsIncoming(nodeId: Int): Boolean {
             for (i in incomingNodeIds.indices) {
                 if (incomingNodeIds[i] == nodeId) return true
@@ -686,7 +689,7 @@ internal class PredictiveBackController : RouteZoom() {
             }
             return false
         }
-        if (phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) {
+        if (phase == ExactPredictiveBack.Phase.SETTLING_COMMIT || zooming) {
             resetPreviewOnly()
         }
         swipeInvalidated = false
@@ -736,8 +739,8 @@ internal class PredictiveBackController : RouteZoom() {
     ): Boolean {
         if (ROUTE_ZOOM) {
             val still = inProgress || hasOpenDialog || ExactPredictiveBack.isReducedMotion()
-            val page = if (still) null else ExactPredictiveBack.resolveStackTarget(scene)
-            if (!growsFrom(scene, page, density, widthPx, heightPx) || page == null) return false
+            val top = if (still) null else ExactPredictiveBack.resolveStackTarget(scene)
+            val page = growing(scene, top, density, widthPx, heightPx) ?: return false
             target = page
             progress = 1f
             cancelStartProgress = 1f
@@ -1016,11 +1019,12 @@ internal class PredictiveBackController : RouteZoom() {
             resetPreviewOnly()
             return true
         }
-        target = next
+        val shown = if (zooming) next.over(cur.incomingNodeIds) else next
+        target = shown
         bypassCacheIds = ExactPredictiveBack.collectPreviewBypassIds(
             scene,
-            next.outgoingNodeId,
-            next.incomingNodeIds,
+            shown.outgoingNodeId,
+            shown.incomingNodeIds,
         )
         invalidateCachedFrame()
         return false

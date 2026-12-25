@@ -48,15 +48,25 @@ object RouteZoomTest {
             near(80f * DENSITY, start.outgoingHeightPx * scale, "$step height")
             near(10f * DENSITY, start.cornerRadiusPx * scale, "$step corners")
             near(0f, start.outgoingAlpha, "$step fades in")
-            same(true, back.isIncomingNode(scene.entries.single { it.isBackIncoming }.nodeId), "$step page beneath")
+            fun beneath(label: String) = same(true, back.isIncomingNode(scene.entries.first().nodeId), "$step $label")
+            beneath("page beneath")
             same(true, back.stepAnimation(now + ROUTE_ZOOM_MS / 2), "$step half way")
             val middle = frame()
             same(true, middle.outgoingScale > scale && middle.outgoingScale < 1f, "$step scale half way")
+            // A change that leaves the page in place does not disturb it.
+            back.onSceneUpdated(scene, false, now + ROUTE_ZOOM_MS / 2)
+            beneath("page beneath half way")
             if (grown == 1) continue
+            if (grown == 3) {
+                same(true, back.onStarted(scene, ExactPredictiveBack.EDGE_LEFT, 0f, false, false), "$step swiped back")
+                back.onProgressed(0.5f, ExactPredictiveBack.EDGE_LEFT, 0f)
+                same(Float.MAX_VALUE, frame().outgoingWidthPx, "$step moves with the finger")
+                continue
+            }
             same(false, back.stepAnimation(now + ROUTE_ZOOM_MS), "$step at its end")
             same(false, back.isActive, "$step is in place")
         }
-        same(2, grown, "pages that grew")
+        same(3, grown, "pages that grew")
         println("RouteZoomTest passed")
     }
 }
