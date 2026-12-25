@@ -6,7 +6,7 @@ use crate::test_faults::Faults;
 use crate::{Carrying, Hosts, Started};
 use contract_syntax::{LayoutOperand, Span, StateComparison, Step, TapForm, TestDecl};
 use exact_core_engine::{Compiled, CoreEngine};
-use exact_engine_api::{Answered, Event, Question, TestClock, Verdict, Viewport, DEFAULT_VIEWPORT};
+use exact_engine_api::{Answered, Event, Question, TestClock, Verdict, DEFAULT_VIEWPORT};
 use exact_origin_state::time::WallTime;
 use exact_plan::{Plan, SlotsId, Value};
 use exact_plan_observe::{decode, restore, save, PERSIST_LIMIT};

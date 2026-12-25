@@ -1,5 +1,5 @@
 //! The questions a hostless test asks its session, and the window sizes it sets.
-use super::{settle, Answer, Client, Op, Span, Step, TestOrientation};
+use super::{settle, Answer, Client, Op, Step, TestOrientation};
 use exact_engine_api::{Answered, Question, Verdict, Viewport, DEFAULT_VIEWPORT};
 
 pub(super) fn call(client: &Client, op: Op) -> Result<Answer, String> {
