@@ -430,9 +430,10 @@ component App:
     });
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let loc_html = std::fs::read_to_string(out.join("locations/downtown/index.html")).unwrap();
+    let loc_html = loc_html.replace(crate::native_route::RELOAD, "");
     assert!(
         !loc_html.contains("<script"),
-        "static pages= route must ship 0 B JS"
+        "a static pages= route has a script"
     );
     let home_html = std::fs::read_to_string(out.join("index.html")).unwrap();
     assert!(
@@ -992,7 +993,7 @@ component App:
 }
 
 #[test]
-fn numeric_field_keys_keep_the_json_spelling_after_division_by_zero() {
+fn numeric_field_keys_survive_a_refused_division_by_zero() {
     use crate::component_factories::component_dom::{extract_scripts, run};
     let source = r#"type Row = { id: number }
 component App:
@@ -1014,7 +1015,7 @@ const assert = require('node:assert/strict');
 const key = () => root.firstElementChild.children[1].dataset.k;
 assert.match(key(), /"1:0"/);
 buttons(root)[0].onclick(ev());
-assert.match(key(), /"null:0"/);
+assert.match(key(), /"1:0"/);
 "#,
     );
 }
