@@ -77,6 +77,28 @@ fn seeded_a_relaunch_opens_with_the_saved_state() {
 }
 
 #[test]
+fn seeded_a_kept_record_returns_only_under_the_same_fields() {
+    let source = "type Game = { title: string, by: string }
+component App:
+  state games: Game[4] = [] persist
+  action add:
+    games = games.concat([Game(title=\"t\", by=\"b\")]).slice(0, 4)
+  view:
+    column:
+      text `held ${games.map(g => g.title).join(\"\")}` testId=\"shown\"
+      button \"Add\" press=add testId=\"add\"
+";
+    let plan = contract::compile(source).unwrap();
+    let data = tempfile::tempdir().unwrap();
+    press(&mut launch(&plan, data.path()), "add");
+    assert_eq!(shown(&mut launch(&plan, data.path())), "held t");
+    // The fields change places, so each would take the other's value.
+    let moved = source.replace("title: string, by: string", "by: string, title: string");
+    let moved = contract::compile(&moved).unwrap();
+    assert_eq!(shown(&mut launch(&moved, data.path())), "held ");
+}
+
+#[test]
 fn seeded_only_the_first_copy_of_an_app_saves() {
     let plan = contract::compile(APP).unwrap();
     let data = tempfile::tempdir().unwrap();
