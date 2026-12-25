@@ -869,16 +869,26 @@ pub fn unlinked_audio(plan: &Plan) -> Option<(&'static str, &'static str)> {
         .then_some(("node.Audio", "Omit audio or build a standalone UIKit app."))
 }
 
+fn is_video(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    node.node_type == exact_schema::NodeType::Video as u8
+        && !exact_core_plan::native_tables::is_audio(plan, node)
+}
+
 /// A shared host moves no video for a command.
 pub fn unlinked_video_seek(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    let video = |n: &exact_plan::NodesRow| {
-        n.node_type == exact_schema::NodeType::Video as u8
-            && !exact_core_plan::native_tables::is_audio(plan, n)
-    };
     let seeks = exact_core_plan::any_command(plan, |name, _| name == "fastSeek");
-    (seeks && plan.nodes.iter().any(|n| video(&n))).then_some((
+    (seeks && plan.nodes.iter().any(|n| is_video(plan, &n))).then_some((
         "command.fastSeek",
         "Build a standalone UIKit app to move a video with fastSeek.",
+    ))
+}
+
+/// A shared host reports no playback of a video.
+pub fn unlinked_video_events(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    let hears = |n: &_| exact_core_plan::native_tables::hears_player(plan, n) && is_video(plan, n);
+    plan.nodes.iter().any(|n| hears(&n)).then_some((
+        "handlers.player-unlinked",
+        "Build a standalone UIKit app to receive playback events from a video.",
     ))
 }
 
@@ -995,6 +1005,7 @@ fn classify_plan(
         ("audio_unlinked", unlinked_audio(plan)),
         ("video_policy_unlinked", unlinked_video_policy(plan)),
         ("video_seek_unlinked", unlinked_video_seek(plan)),
+        ("video_events_unlinked", unlinked_video_events(plan)),
         ("list_placement_unlinked", unlinked_list_placement(plan)),
         ("list_selection_unlinked", unlinked_list_selection(plan)),
         ("split_reader_unlinked", unlinked_split_reader(plan)),
