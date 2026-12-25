@@ -140,7 +140,7 @@ impl Ground {
         )
     }
 
-    fn texture(pixels: Vec<u8>, (w, h): (u32, u32)) -> gdk::MemoryTexture {
+    pub(super) fn texture(pixels: Vec<u8>, (w, h): (u32, u32)) -> gdk::MemoryTexture {
         // The native-endian ARGB words are opaque or transparent black.
         let format = if cfg!(target_endian = "little") {
             gdk::MemoryFormat::B8g8r8a8Premultiplied

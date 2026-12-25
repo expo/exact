@@ -119,10 +119,10 @@ pub const FIRST_DAY: bool = cfg!(exact_first_day);
 pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, delivery_check_key,
     dialog_commands_required, direct_dialog_commands_required, frame_command,
-    haptic_commands_required, has_app_sources, list_seek_required, modal_back_required,
-    needs_dialogs, never_wakes, open_url_required, paste_html_required, root_font_command_required,
-    share_html_required, share_required, shares_stream, shares_streams, sounds_required,
-    surface_resource_reads, uses_range_frame, FRAME_EVENTS,
+    haptic_commands_required, has_app_sources, hears_paste, list_seek_required,
+    modal_back_required, needs_dialogs, never_wakes, open_url_required, paste_html_required,
+    root_font_command_required, share_html_required, share_required, shares_stream, shares_streams,
+    sounds_required, surface_resource_reads, uses_range_frame, FRAME_EVENTS,
 };
 mod mounts;
 mod regions;
@@ -764,7 +764,7 @@ impl Links {
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.compositionend"))
-                .or_else(|| metadata(apple && support::sound(key)))
+                .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,
                     "handlers.event.currententrychange" | "handlers.event.navigatesuccess" | "handlers.event.navigateerror")))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
