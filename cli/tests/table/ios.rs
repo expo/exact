@@ -61,6 +61,31 @@ fn native_targets_shrink_one_line_of_plain_text() {
 }
 
 #[test]
+fn the_choice_guides_checklist_passes_the_ios_check() {
+    let guide = include_str!("../../../contract/cli/src/vocab/concepts.md");
+    let (_, example) = guide.split_once("A checklist every host accepts:").unwrap();
+    let example = example.split("```").nth(1).unwrap();
+    let example = example.strip_prefix("contract\n").unwrap();
+    let manifest = br#"{"app":{"id":"org.example.checklist","name":"Checklist"}}"#;
+    let files = [
+        ("app.contract", example.as_bytes()),
+        ("app.json", manifest.as_slice()),
+    ];
+    let mut refused = Vec::new();
+    for host in ["ios", "macos", "android", "linux", "windows", "web"] {
+        let command = format!("exact check {host}");
+        let out = run(&command, &files).0;
+        if out.exit_code != 0 {
+            refused.push((host, out.findings));
+        }
+    }
+    assert!(refused.is_empty(), "{refused:?}");
+    let plain = "component App:\n  state on = false\n  action set(v: bool):\n    on = v\n  view:\n    input type=\"checkbox\" checked=on change=set aria-label=\"Milk\"\n";
+    let out = run("exact check ios", &[("app.contract", plain.as_bytes())]).0;
+    assert_ne!(out.exit_code, 0);
+}
+
+#[test]
 fn a_line_is_cut_in_its_middle_where_the_target_can_draw_it() {
     let source = |view: &str| {
         format!("component App:\n  view:\n    {view} overflow=\"hidden\" text-overflow=\"-exact-middle\"\n")
