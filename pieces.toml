@@ -860,6 +860,7 @@ grow = [
   [14, "A refused build names the app that an earlier build left in its output folder, and a changing direction on a native control has a remedy."],
   [2, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
   [10, "Show HEIC and AVIF photos on the Linux desktop with the decoders installed on the computer, and recommend their packages in a Debian package that holds such a photo (LLP 1231.000 D3)."],
+  [4, "An app with sign-in is checked and built from source on iOS, and a named prebuilt host is refused with the reason."],
 ]
 
 [[piece]]
@@ -2060,6 +2061,7 @@ grow = [
   [14, "A Mac app's own module answers from the Rust provider that iOS and Android already share."],
   [4, "A paragraph drawn by glyphs is told apart from other views where a clip is chosen, so that it can use its layer's bounds instead of a mask that draws offscreen on every frame."],
   [6, "An iOS or macOS app logs the persisted value that is over the size limit (LLP 1272)."],
+  [12, "An app with sign-in and an account collection links the account archive from its own folder, and is refused when it also sends state to a watch app."],
 ]
 
 [[piece]]
