@@ -841,6 +841,7 @@ fn style_entries<const EMIT: bool>(
                         }
                         (F::Corner(i), V::Points(n)) => format!("points({i}, {n})"),
                         (F::Corner(i), V::Percent(n)) => format!("percent({i}, {n})"),
+                        (F::Corner(i), V::Concentric(n)) => format!("concentric({i}, {n})"),
                         (F::Translate, V::Pair(p)) => format!("translate({p:?})"),
                         (F::TranslatePercent, V::Pair(p)) => format!("translate_percent({p:?})"),
                         (F::TranslateZ, V::Points(n)) => format!("translate_z({n})"),
@@ -1091,7 +1092,12 @@ fn style_entries<const EMIT: bool>(
                 {
                     for &(name, _) in palette.iter() {
                         let value = Value::str(name);
-                        arm(&value, parse_fn(p, &b, &value)?)?;
+                        let declaration = parse_fn(p, &b, &value);
+                        // A placeholder takes no system colour, so a token with one has no arm.
+                        if declaration.is_none() && id == StyleId::PlaceholderColor {
+                            continue;
+                        }
+                        arm(&value, declaration?)?;
                     }
                 }
                 if native::supports_open_paint(host, id, field) {

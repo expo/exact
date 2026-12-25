@@ -294,7 +294,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::ScrollRestoration => Inert("the session of a site with routes reads it"),
         P::ScrollDocument => Attribute("data-exact-scroll-document", Printer::Presence, Target::Any),
         P::ScrollFollowEnd | P::ScrollStart => {
-            Inert("a virtualized list's window reads it, and admission refuses it on other lists")
+            Inert("a list's window or a scroll's own script reads it, and admission refuses it elsewhere")
         }
         P::ShowsScrollIndicator | P::Selectable | P::Focusable | P::ScrollLocked | P::NativeViewModuleName |
         P::NativeViewProps | P::ScrollTop | P::SwipeIndicator |

@@ -41,6 +41,7 @@ mod components_admit;
 mod components_census;
 pub use components_census::{ComponentCensus, FramingCensus, FramingStage};
 mod components_frames;
+mod components_inputs;
 mod components_svg_tint;
 pub use collection::check_collection_port;
 mod color_profile;
@@ -163,7 +164,7 @@ pub use sites::{
     Sites, Written,
 };
 pub use states::PRESS_OPACITY_TO;
-pub use stmts::merge_updates;
+pub use stmts::{local_effect, merge_updates};
 pub use swipe_rows::expand_row_deletes;
 pub use theme::{lint_folding, native_palette, vocab as forma_vocab};
 
