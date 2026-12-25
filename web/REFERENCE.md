@@ -1048,6 +1048,9 @@ page with a single palette. An authored subtree scheme takes precedence.
 Fixed and empty shadows leave the page's scheme alone. A color with a side for
 each scheme does the same as a paired shadow: `light-dark()`, a color role such
 as `-exact-background`, or an `-exact-platform-color()` with a paired fallback.
+An `--embed` build with a fixed `userInterfaceStyle` keeps that scheme and its
+text color inside any page. Give its root a background. Without the setting, it
+takes the scheme of the page around it.
 
 Development can apply edits to the fixed style table. A token edit that
 changes a live shadow alternative requires a rebuild. Source and token edits
