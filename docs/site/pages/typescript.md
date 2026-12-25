@@ -345,7 +345,7 @@ The web and ibex give `app.ts` different sets of globals. This table lists what 
 
 The web refuses each "No" when it builds the app, with `web.static-required`. The native build refuses `Math.random()`, `setTimeout`, and `Date` and `crypto` without their grants, with `contract-ts-admission`, and `window`, `document`, `navigator` and `self` as forbidden globals. ibex has no global `fetch` or `Intl`. In an ordinary app a call that uses either fails. If the app declares `dataActor`, the build rejects global `fetch`. Use the [granted import](#share-typescript-state-across-calls) inside the actor.
 
-For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, or a standalone iOS or macOS app, with neither a collection nor `dataActor`, you can use `import { fetch } from "exact:http"` for a mutation. In `exact test`, [the test answers the request](testing.md#answer-a-request-from-typescript). Android rejects this import at check time.
+For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, or a standalone iOS or macOS app without a collection, you can use `import { fetch } from "exact:http"` for a mutation. In an app with `dataActor`, the [session actor](#share-typescript-state-across-calls) can also use it to answer a resource. In `exact test`, [the test answers the request](testing.md#answer-a-request-from-typescript). Android rejects this import at check time.
 
 `exact:http` is the only `exact:` import that `app.ts` can use. The build refuses every other one, including `exact:env`, `exact:fs` and `exact:mod/*`, with `Cannot find module`. On Android, run the build to catch unsupported imports because `exact check android` skips TypeScript compilation.
 
@@ -357,9 +357,9 @@ For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, or a sta
 | Show an empty state | [`use EmptyState from "exact:content"`](controls.md#content-helpers) in a Contract file |
 | Animate a loading indicator | [Contract keyframes](motion.md#play-a-sequence-with-keyframes). No host plays the shared clock from `exact:motion` yet. |
 
-The `fetch` URL must match a `net.fetch` grant in `app.ts`. Only a non-durable mutation issued by a Contract action with `send` can make a request. Module initialization and resource reads cannot send requests, even when the resource calls the same function as the mutation.
+The `fetch` URL must match a `net.fetch` grant in `app.ts`. Module initialization cannot send requests. The session actor can send one on any call. Any other function can send one only for a non-durable mutation that a Contract action issued with `send`. A resource read cannot, even when it calls the same function as the mutation.
 
-Use `fetch(url, method?, body?)` to send text and read the response as text. To set headers, send bytes or read the status, pass an options object.
+Use `fetch(url, method?, body?)` to send text and read the response as text. To set headers, send bytes or read the status, pass an options object. An app with `dataActor` has only the options form, and every function in its `app.ts` must `await` the result.
 
 ```ts
 const response = fetch(url, {

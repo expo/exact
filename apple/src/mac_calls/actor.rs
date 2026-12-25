@@ -113,7 +113,7 @@ pub(super) struct Actor {
     digest: [u8; 32],
     #[cfg(any(exact_app_http, test))]
     http: Option<(super::url_session::Sender<()>, Sender<super::Request>)>,
-    calls: BTreeMap<u64, (ActorTicket, Ticket)>,
+    pub(super) calls: BTreeMap<u64, (ActorTicket, Ticket)>,
 }
 
 impl Actor {
@@ -205,7 +205,7 @@ impl Actor {
         self.drain(token, cap, &lease, dispatch)
     }
 
-    fn drain(
+    pub(super) fn drain(
         &mut self,
         token: ActorInstance,
         cap: Ticket,
@@ -293,9 +293,8 @@ impl Actor {
         let (sender, resume) = self.http.as_ref().unwrap();
         let mut sender = sender.clone();
         let resume = resume.clone();
-        let Some(owner) = lease.http_owner() else {
-            return Ok(());
-        };
+        // A reset can end the lease while the turn runs. The error retires the VM.
+        let owner = lease.http_owner().ok_or(std::io::ErrorKind::Interrupted)?;
         sender.owner = Arc::downgrade(&owner);
         std::thread::Builder::new()
             .name("exact.actor.http".into())
