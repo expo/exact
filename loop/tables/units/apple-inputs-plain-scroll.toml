@@ -7,6 +7,6 @@ gate = true
 
 package = "exact-apple-inputs"
 
-paths = ["apple/transport/carrier.rs", "apple/inputs", "apple/include/Session.h", "apple/src"]
+paths = ["apple/transport/carrier.rs", "apple/inputs", "apple/include/Session.h", "apple/src", "engine/cost/fixtures/rows.contract"]
 
 reason = "Call the four plain scroll hooks by their C names. The default input suite builds without them."
