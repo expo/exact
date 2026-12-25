@@ -916,18 +916,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                 }
             }
+            let restored =
+                next.restore_edit(&index, offset - previous_leading, height, &anchor, Some)?;
             if !anchor.follows_end && offset <= previous_leading {
                 next.offset = (offset.max(0.0) - leading).min(index.max_offset(height));
+            } else if matches!(target, WindowTarget::NativeEnd { .. }) {
+                // Use the restored row to select the next window. Sending its
+                // displacement to AppKit would override the end on release.
+                next.offset = restored.offset;
             } else {
-                let restored =
-                    next.restore_edit(&index, offset - previous_leading, height, &anchor, Some)?;
-                if matches!(target, WindowTarget::NativeEnd { .. }) {
-                    // Use the restored row to select the next window. Sending its
-                    // displacement to AppKit would override the end on release.
-                    next.offset = restored.0;
-                } else {
-                    next.apply_anchor(restored);
-                }
+                next.apply_anchor(restored);
             }
             if report {
                 next.observed_offset = (next.offset + leading).max(0.);
