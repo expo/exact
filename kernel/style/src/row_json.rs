@@ -118,6 +118,12 @@ pub fn row_json(row: StyleId, v: RowValue<'_>, out: &mut String) {
                 let _ = write!(out, "{}px\"", exact_num::Shortest32(n));
             }
         },
+        RowValue::Number(100.0) if row == StyleId::Fit => out.push_str("\"none\""),
+        RowValue::Number(limit) if row == StyleId::Fit => {
+            out.push_str("\"shrink ");
+            write_num(limit, out);
+            out.push_str("%\"");
+        }
         RowValue::Number(n) => write_num(n, out),
         RowValue::ColorValue(ColorValue::Fixed(c)) => {
             out.push('"');
@@ -203,5 +209,18 @@ mod tests {
         assert_eq!(print(StyleId::MaxWidth, auto()), "\"none\"");
         assert_eq!(print(StyleId::MaxHeight, auto()), "\"none\"");
         assert_eq!(print(StyleId::Width, auto()), "\"auto\"");
+    }
+
+    #[test]
+    fn a_text_fit_prints_as_css_does() {
+        for (limit, css) in [
+            (100., "\"none\""),
+            (90., "\"shrink 90%\""),
+            (62.5, "\"shrink 62.5%\""),
+        ] {
+            let mut out = String::new();
+            row_json(StyleId::Fit, RowValue::Number(limit), &mut out);
+            assert_eq!(out, css);
+        }
     }
 }
