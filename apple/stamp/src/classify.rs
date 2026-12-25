@@ -380,6 +380,14 @@ pub(crate) fn classify_and_compile(
             }
         }
     }
+    if packages
+        .values()
+        .any(|id| local::provider_interface(id) == local::passkeys::PACKAGE_ID)
+    {
+        let domain = local::passkeys::rp_id(&manifest.json)
+            .map_err(|e| StampError::new("stamp.compile-failed", e))?;
+        entitlements.enable_passkeys(domain);
+    }
     let mut needs_entitlements = false;
     if development && req.sdk == SdkTarget::Simulator {
         for (field, kind) in simulator_link_fields(&manifest) {
@@ -821,7 +829,7 @@ fn module_link(
         "native_module_dir" => local && r.path.as_deref() == Some("modules"),
         "manifest_native_binary" => match r.key.as_deref() {
             Some("/grants" | "/protocol_handlers") => true,
-            Some("/apple" | "/packages") => local,
+            Some("/apple" | "/config" | "/packages") => local,
             Some("/host/ios/backgroundModes") => {
                 local::ios_background_audio(manifest, packages.values().copied(), false) == Ok(true)
             }
@@ -917,6 +925,14 @@ pub fn unlinked_video_events(plan: &Plan) -> Option<(&'static str, &'static str)
     plan.nodes.iter().any(|n| hears(&n)).then_some((
         "handlers.player-unlinked",
         "Build a standalone UIKit app to receive playback events from a video.",
+    ))
+}
+
+/// A shared host floats no video.
+pub fn unlinked_video_picture(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::native_tables::drives_picture(plan).then_some((
+        "command.requestPictureInPicture",
+        "Build a standalone UIKit app to float a video above other apps.",
     ))
 }
 
@@ -1042,6 +1058,7 @@ fn classify_plan(
         ("video_policy_unlinked", unlinked_video_policy(plan)),
         ("video_seek_unlinked", unlinked_video_seek(plan)),
         ("video_events_unlinked", unlinked_video_events(plan)),
+        ("video_picture_unlinked", unlinked_video_picture(plan)),
         ("list_placement_unlinked", unlinked_list_placement(plan)),
         ("list_selection_unlinked", unlinked_list_selection(plan)),
         ("split_reader_unlinked", unlinked_split_reader(plan)),
@@ -1156,7 +1173,7 @@ fn classify_plan(
     let mut style_sites = BTreeSet::new();
     let admission = links
         .admit_on(AdmissionHost::UIKit, plan, |site, key| {
-            if let Some(repair) = exact_core_plan::native_tables::video_repair(key, "ios") {
+            if let Some(repair) = exact_core_plan::native_tables::video_repair(key) {
                 let (path, detail) = match site {
                     exact_core_plan::AdmissionSite::NodeBinding(node, id) => {
                         binding_detail(node.0, id, repair)

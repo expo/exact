@@ -92,6 +92,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.event.transformgeometry", r#"If you only need the release, remove `transformDragFor` and `transformgeometry`. Put `gesture="photo-transform()"` and `transformrelease=` on the moving element."#),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
         ("handlers.player-target", "Put this handler on a `video` or an `audio`."),
+        ("handlers.picture-target", "Put this handler on a `video`."),
         ("handlers.refresh-target", "attach `refresh=` only on `<scroll>` or `<list>` nodes"),
         ("value.prop.navigationDetent", "use ascending space-separated sheet heights such as `medium large`, `45% large`, `300 large` or `fit-content large` in every branch"),
         ("value.prop.navigationGrabber", "choose `visible`, `hidden` or `auto` in every branch"),
@@ -353,6 +354,8 @@ pub struct Playback {
     pub video_reports: bool,
     pub video_ticks: bool,
     pub video_policy: bool,
+    /// A video can float above other apps, for the app's command or the system's own button.
+    pub picture: bool,
     pub background: bool,
     pub exclusive: bool,
     /// A player can name a picture for the system's controls.
@@ -364,6 +367,24 @@ impl Playback {
     pub(crate) fn drives_video(self) -> bool {
         self.video_seek || self.video_reports
     }
+
+    /// Whether a host that several apps share lacks this playback.
+    pub(crate) fn needs_own_app(self) -> bool {
+        self.audio || self.video_policy || self.picture || self.drives_video()
+    }
+}
+
+/// Why a video of this app cannot float for one of its commands.
+pub fn picture_refusal(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    let calls = |wrong: fn(&str, u64) -> bool| exact_core_plan::any_command(plan, wrong);
+    let repair = if calls(|name, args| name == "requestPictureInPicture" && args != 1) {
+        "Pass requestPictureInPicture the id of a video alone. Remove the image window options."
+    } else if !link::plan_uses_video(plan) && calls(|name, _| name.ends_with("PictureInPicture")) {
+        "Give requestPictureInPicture the id of a video."
+    } else {
+        return None;
+    };
+    Some(("command.requestPictureInPicture", repair))
 }
 
 pub(crate) fn playback(
@@ -372,7 +393,8 @@ pub(crate) fn playback(
     standalone: bool,
 ) -> Result<Playback, (&'static str, &'static str)> {
     use exact_apple_stamp::classify::{
-        unlinked_audio, unlinked_video_events, unlinked_video_policy, unlinked_video_seek,
+        unlinked_audio, unlinked_video_events, unlinked_video_picture, unlinked_video_policy,
+        unlinked_video_seek,
     };
     let mode = modules::requests_background_audio(manifest);
     if mode && !standalone {
@@ -392,8 +414,23 @@ pub(crate) fn playback(
     ));
     let policy = unlinked_video_policy(plan);
     let events = unlinked_video_events(plan);
-    let_or_return!(Some(reason) = policy.or(audio).or(video_seek).or(events) => Ok(Playback::default()));
-    reject_if!(!standalone => reason);
+    let picture = unlinked_video_picture(plan);
+    let button = mode && exact_core_plan::native_tables::picture_button(plan, false);
+    let reason = policy.or(audio).or(video_seek).or(events).or(picture);
+    reject_if!(!standalone && reason.is_some() => reason.unwrap_or_default());
+    if picture.is_some() {
+        picture_refusal(plan).map_or(Ok(()), Err)?;
+        reject_if!(!mode => (
+            "host.ios.backgroundModes",
+            r#"A floating video plays on behind other apps. Set "host": { "ios": { "backgroundModes": ["audio"] } } in app.json."#,
+        ));
+    }
+    let Some(reason) = reason else {
+        return Ok(Playback {
+            picture: button,
+            ..Default::default()
+        });
+    };
     if players().any(|n| !exact_core_plan::native_tables::foreground_audio(plan, &n)) {
         return Err(("node.Audio", "Use audio without controls. Bind src, paused, autoplay, loop, muted, volume, playbackRate or currentTime, and handle play, pause, ended, error, timeupdate or durationchange."));
     }
@@ -418,6 +455,7 @@ pub(crate) fn playback(
         video_reports: events.is_some(),
         video_ticks: plan.nodes.iter().any(|n| !is_audio(&n) && ticks(&n)),
         video_policy: policy.is_some(),
+        picture: picture.is_some() || button,
         background,
         exclusive: mode && session == Some("playback"),
         artwork: link::plan_uses_media_artwork(plan),
@@ -620,7 +658,7 @@ pub fn check_ios_plan(
         Ok(elements) if background => modules::ios_background_audio(
             &manifest.json,
             modules::provider_ids(plan),
-            elements.audio || elements.video_policy,
+            elements.audio || elements.video_policy || elements.picture,
         )
         .err(),
         Ok(_) => None,
