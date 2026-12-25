@@ -137,6 +137,30 @@ fn without_ibex_reject_bytecode_and_require_exactly_the_linked_sources() {
         )
         .unwrap();
         assert!(!plain.owner_wake(1));
+        // A provider can leave a call queued until its worker has room for it.
+        let (wake, wakes) = std::sync::mpsc::channel();
+        let inputs = exact_android::BootInputs::default().with_linked_sources(
+            (&["greet"], |wake| {
+                Box::new(move |session, now| {
+                    if now >= 5 && !session.take_source_calls(now).is_empty() {
+                        wake();
+                    }
+                })
+            }),
+            std::sync::Arc::new(move || wake.send(()).unwrap()),
+        );
+        let mut deferred = Session::boot_with_inputs(
+            &src_plan,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            inputs,
+        )
+        .unwrap();
+        assert!(wakes.try_recv().is_err());
+        assert!(!deferred.owner_wake(5), "taking a call requested a drain");
+        assert!(wakes.try_recv().is_ok());
         let other = contract::compile(&source.replace("greet", "welcome"))
             .unwrap()
             .encode();
@@ -698,43 +722,7 @@ export function greet(seed: string): { value: string } {
         );
     }
 
-    #[cfg(feature = "ibex-carrier")]
-    #[test]
-    fn ibex_delivery_syncs_sibling_window_auth_epoch() {
-        use exact_core_engine::ibex_carrier::drive_ibex_calls_with_fence;
-        use exact_core_engine::{CoreEngine, ExactApp, HostInputs};
-        use exact_core_plan::StyleColumn;
-        use exact_engine_api::{
-            Answered, Engine, Event, Metrics, Question, StyledPlatform, Verdict,
-        };
-        use exact_js_api::EngineConfig;
-        use exact_loader::{Exchange, Loader, Request, Transport};
-        use std::sync::Arc;
-
-        struct FixedPlatform;
-        impl StyledPlatform for FixedPlatform {
-            fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
-                let size = r.runs.first().map_or(16.0, |run| run.style.font_size);
-                let chars: usize = r.runs.iter().map(|run| run.text.chars().count()).sum();
-                Metrics::new(chars as f32 * size * 0.5, size * 1.2, size * 0.8)
-            }
-        }
-
-        #[derive(Default)]
-        struct RecordingTransport {
-            started: Vec<String>,
-            aborted: usize,
-        }
-        impl Transport for RecordingTransport {
-            fn start(&mut self, _exchange: Exchange, request: &Request) {
-                self.started.push(request.url.clone());
-            }
-            fn abort(&mut self, _exchange: &Exchange) {
-                self.aborted += 1;
-            }
-        }
-
-        const AUTH_CONTRACT: &str = r#"
+    const AUTH_CONTRACT: &str = r#"
 routes nav
   home "/home" Home
     secret "/secret" Secret window=reuse
@@ -787,6 +775,102 @@ component NotFound
   view
     text "NotFound"
 "#;
+
+    #[cfg(exact_rust_sources)]
+    #[test]
+    fn a_sibling_sign_out_revokes_a_worker_call_before_its_reply_lands() {
+        use exact_android::window::AndroidApp;
+        use exact_engine_api::Verdict;
+        let plan = contract::compile(AUTH_CONTRACT).unwrap().encode();
+        // The reply can arrive on the wake, on another owner turn, or with no fence wake.
+        type Turn = fn(&mut Session);
+        let turns: [Turn; 3] = [
+            |session| assert!(session.owner_wake(20)),
+            |session| assert!(session.take_source_calls(20).is_empty()),
+            |_| {},
+        ];
+        for turn in turns {
+            let app = AndroidApp::from_bytes(&plan).unwrap();
+            let open = |id, primary, url| {
+                let inputs = exact_android::BootInputs {
+                    rust_sources: &["loadSecret"],
+                    ..Default::default()
+                };
+                Session::new_in_app_with_hook(
+                    &app,
+                    id,
+                    primary,
+                    !primary,
+                    url,
+                    None,
+                    inputs,
+                    viewport(),
+                    SafeAreaInsets::default(),
+                    FixedMeasure,
+                    || {},
+                    |_| Ok(()),
+                )
+                .unwrap()
+            };
+            let mut first = open(1, true, "/home");
+            let mut second = open(2, false, "/secret");
+            let [call]: [_; 1] = second.take_source_calls(1).try_into().unwrap();
+            assert!(first.take_and_acknowledge_delta().is_some());
+            assert!(second.take_and_acknowledge_delta().is_some());
+
+            let (id, generation) = button_id_and_gen(first.snapshot());
+            assert!(first.press(first.snapshot().header.revision, id, generation, 10));
+            assert_eq!(app.auth_epoch(), 1);
+
+            turn(&mut second);
+            let secret = exact_plan::Value::record(vec![exact_plan::Value::str("TOP_SECRET")]);
+            let verdict = second.complete_source(&call.capability, Ok(secret.to_bytes()), 21);
+            assert!(
+                matches!(verdict, Verdict::StaleGeneration | Verdict::Cancelled),
+                "{verdict:?}"
+            );
+            assert!(second.take_and_acknowledge_delta().is_some());
+            let texts = scene_texts(second.snapshot());
+            assert!(!texts.iter().any(|t| t.contains("Secret")), "{texts:?}");
+        }
+    }
+
+    #[cfg(feature = "ibex-carrier")]
+    #[test]
+    fn ibex_delivery_syncs_sibling_window_auth_epoch() {
+        use exact_core_engine::ibex_carrier::drive_ibex_calls_with_fence;
+        use exact_core_engine::{CoreEngine, ExactApp, HostInputs};
+        use exact_core_plan::StyleColumn;
+        use exact_engine_api::{
+            Answered, Engine, Event, Metrics, Question, StyledPlatform, Verdict,
+        };
+        use exact_js_api::EngineConfig;
+        use exact_loader::{Exchange, Loader, Request, Transport};
+        use std::sync::Arc;
+
+        struct FixedPlatform;
+        impl StyledPlatform for FixedPlatform {
+            fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+                let size = r.runs.first().map_or(16.0, |run| run.style.font_size);
+                let chars: usize = r.runs.iter().map(|run| run.text.chars().count()).sum();
+                Metrics::new(chars as f32 * size * 0.5, size * 1.2, size * 0.8)
+            }
+        }
+
+        #[derive(Default)]
+        struct RecordingTransport {
+            started: Vec<String>,
+            aborted: usize,
+        }
+        impl Transport for RecordingTransport {
+            fn start(&mut self, _exchange: Exchange, request: &Request) {
+                self.started.push(request.url.clone());
+            }
+            fn abort(&mut self, _exchange: &Exchange) {
+                self.aborted += 1;
+            }
+        }
+
         const AUTH_TS: &str = r#"
 export function loadSecret(path: string): { token: string } {
   return { token: path === "/secret" ? "TOP_SECRET" : "NONE" };

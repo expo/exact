@@ -120,7 +120,7 @@ impl Session {
         self.source_calls.dispatching = Some(Vec::new());
         (provider.1)(self, now_ms);
         let batch = self.source_calls.dispatching.take().unwrap();
-        let changed = !batch.is_empty() || progress(self) != before;
+        let changed = progress(self) != before;
         self.source_calls
             .issued
             .extend(batch.into_iter().map(|cap| (cap.ticket(), cap)));
