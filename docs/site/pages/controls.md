@@ -120,7 +120,7 @@ A component can declare one pair. To validate an edit or handle an optional reco
 
 Use a switch for a setting that is on or off. iOS refuses a plain checkbox. For one choice among several, use a `select`. The web, iOS, macOS and Linux refuse `input type="radio"`. Android accepts it but does not draw it yet.
 
-On Android a switch is 52 by 32 and a checkbox 18 by 18, the sizes of Material 3, unless you give it a size of its own. It is drawn in the nearest `accent-color`. A tap on the `label` around it, or in the 48 by 48 area around its middle, changes it as well. On Android 11 and later, TalkBack says its state in the same words as for a system control.
+On Android a switch is 52 by 32 and a checkbox 18 by 18, the sizes of Material 3, unless you give it a size of its own. When it is on, it is drawn in the nearest `accent-color`. A tap on the `label` around it, or in the 48 by 48 area around its middle, changes it as well. On Android 11 and later, TalkBack says its state in the same words as for a system control.
 
 ```contract
 component App:

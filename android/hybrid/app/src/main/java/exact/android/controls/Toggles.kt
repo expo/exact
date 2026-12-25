@@ -157,6 +157,16 @@ private fun reaches(at: Float, from: Float, to: Float, size: Float): Boolean {
     return at >= (if (from > 0f) from else -beside) && at <= (if (to < size) to else size + beside)
 }
 
+/** Whether the node or something around it is rotated. */
+private fun SceneState.isTurned(node: SceneNode, transformFor: (Int) -> GestureController.TransformState?): Boolean {
+    var at: SceneNode? = node
+    while (at != null) {
+        if ((transformFor(at.id)?.rotateDeg ?: 0f) != 0f) return true
+        at = nodes[at.parentId]
+    }
+    return false
+}
+
 /**
  * Gives a touch that no control took to the toggle whose label it is on, or else to the nearest toggle
  * whose touch target it is on.
@@ -171,21 +181,16 @@ internal fun CanvasHitResult.pressToggle(
     if (pressableId != 0 || fieldId != 0 || nativeViewId != 0 || videoTap != null) return
     val holder = if (label != 0) label else first
     var nearest = Float.MAX_VALUE
-    var turned = false
     val place = FieldPlacement()
     for (toggle in scene.toggles.keys) {
         if (!toggle.isPressable || toggle.isDisabled || toggle.isPointerNone || toggle.isCovered || toggle.inert) continue
         if (holder != 0 && !scene.isWithin(toggle.id, holder)) continue
-        turned = false
-        val placed = place.resolve(scene, toggle, root, 1f) { id ->
-            transformFor(id).also { if (it != null && it.rotateDeg != 0f) turned = true }
-        }
-        if (!placed || place.alpha <= 0f) continue
+        if (!place.resolve(scene, toggle, root, 1f, transformFor) || place.alpha <= 0f) continue
         if (label == 0) {
             val atX = (x - place.x) / place.scale
             val atY = (y - place.y) / place.scale
             val away = hypot(maxOf(-atX, atX - toggle.shownWidth, 0f), maxOf(-atY, atY - toggle.shownHeight, 0f))
-            if (away >= nearest || turned || place.right <= place.left || place.bottom <= place.top ||
+            if (away >= nearest || scene.isTurned(toggle, transformFor) || place.right <= place.left || place.bottom <= place.top ||
                 !reaches(atX, place.left, place.right, toggle.shownWidth) ||
                 !reaches(atY, place.top, place.bottom, toggle.shownHeight)
             ) continue

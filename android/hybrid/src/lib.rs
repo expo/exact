@@ -918,6 +918,11 @@ impl Session {
     ) -> bool {
         self.drain_engine();
         let edited = edit(self.engine_mut()) == Ok(true);
+        #[cfg(exact_local_calls)]
+        if edited {
+            self.pump_after_activation(Verdict::Accepted, now_ms);
+            return true;
+        }
         self.pump_loader(now_ms);
         edited
     }
