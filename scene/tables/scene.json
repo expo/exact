@@ -672,7 +672,9 @@
     },
     {
       "name": "spinbutton",
-      "uikit": null,
+      "uikit": "",
+      "uikit_catalogue": "native",
+      "appkit": "adjustable",
       "name_from": "author",
       "control": true
     },
@@ -1317,6 +1319,26 @@
         "Control:Range"
       ],
       "role": "slider",
+      "drawn_by_role": true,
+      "flags": [
+        "focusable"
+      ],
+      "tier": {
+        "uikit": "View",
+        "painted": "View",
+        "android": "Nothing"
+      },
+      "presented": [
+        "uikit"
+      ],
+      "uikit_catalogue": "native"
+    },
+    {
+      "name": "Stepper",
+      "from": [
+        "Control:Stepper"
+      ],
+      "role": "spinbutton",
       "drawn_by_role": true,
       "flags": [
         "focusable"
@@ -3581,7 +3603,7 @@
         "android": "Nothing"
       },
       "rules": {
-        "flags": "On a Box this row marks the enclosing label of one control. On a control, bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date, Time and DateTimeLocal use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. DateTimeLocal counts days as Date does, with the minute of the day for min in bits 10 to 20 and for max in bits 21 to 31. File uses bit 5 for multiple selection, bit 6 for a cancel handler and the node text for its accept list. Switch uses bit 7 for a press handler. Select uses bit 8 for search scopes."
+        "flags": "On a Box this row marks the enclosing label of one control. On a control, bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date, Time and DateTimeLocal use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. DateTimeLocal counts days as Date does, with the minute of the day for min in bits 10 to 20 and for max in bits 21 to 31. File uses bit 5 for multiple selection, bit 6 for a cancel handler and the node text for its accept list. Switch uses bit 7 for a press handler. Select uses bit 8 for search scopes. Range uses bit 9 for a neutral value and bits 10 to 31 for its place on the track, from 0 at min to 4194303 at max."
       }
     },
     {

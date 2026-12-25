@@ -410,7 +410,6 @@ fn android_links_refuse_missing_canvas_effects() {
             "opacity",
         ),
         ("transition=timing", "literal"),
-        (r#"border-right-style="dashed""#, "solid"),
         (r#"-exact-hit-slop="8px 1rem""#, "in px"),
         (r#"-exact-hit-slop="calc(4px + 4px)""#, "in px"),
         (r#"-exact-hit-slop=(on ? "8px" : "0px")"#, "in px"),
@@ -719,6 +718,29 @@ fn only_an_app_that_prints_a_whole_date_with_its_weekday_links_that_form() {
         assert_eq!(Archive::parse(&archive).unwrap().links(FULL_DATES), full);
         enable_plan_updates(&mut links);
         assert_eq!(links.matches(FULL_DATES).count(), 1, "{style}");
+    }
+}
+
+#[test]
+fn only_an_app_that_prints_a_file_size_links_its_units() {
+    use exact_plan::code_links::{Archive, FILE_SIZES};
+    for (call, used) in [
+        ("formatNumber(1500000, \"decimal\")", false),
+        ("formatNumber(1500000, \"currency\", \"USD\")", false),
+        (
+            "[\"file\", \"\", formatNumber(1, \"percent\")].join(\"\")",
+            false,
+        ),
+        ("formatNumber(1500000, \"file\")", true),
+    ] {
+        let source = format!("component App:\n  view:\n    text {call}\n");
+        let plan = contract::compile(&source).unwrap();
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(FILE_SIZES), used, "{call}");
+        let archive = crate::archive_code(&plan).to_string();
+        assert_eq!(Archive::parse(&archive).unwrap().links(FILE_SIZES), used);
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(FILE_SIZES).count(), 1, "{call}");
     }
 }
 

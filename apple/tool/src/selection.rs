@@ -97,8 +97,8 @@ fn scan_required_links(units: &impl exact_plan::units::Units, origin: bool) -> R
                 }
                 Opcode::Call => match Stdlib::from_wire(args[0] as u8) {
                     Some(
-                        FormatDate | FormatDateRange | FormatNumber | ToFixed | FormatDecimal
-                        | FormatDay,
+                        FormatDate | FormatDateRange | FormatDuration | FormatNumber | ToFixed
+                        | FormatDecimal | FormatDay,
                     ) => format = true,
                     Some(
                         Frame | Measure | RangeFrame | ElementFromPoint | ElementsFromPoint
@@ -498,6 +498,10 @@ pub(crate) fn select_control(plan: &Plan, canvas: bool, all_controls: bool) -> b
 
 pub(crate) fn slider(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
     !canvas && (all_controls || native(plan, "Range"))
+}
+
+pub(crate) fn stepper(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
+    !canvas && (all_controls || exact_core_plan::needs_stepper(plan))
 }
 
 /// Whether this UIKit product links `Switch.swift`.
