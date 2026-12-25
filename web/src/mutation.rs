@@ -171,7 +171,7 @@ pub(crate) fn script(
     let kept_windows = if routed {
         crate::list_window::kept_ports(
             cap_plan,
-            crate::resource::repeat_keys_qualified(plan, instances, census.session_selection),
+            crate::resource::repeat_keys_qualified(plan, instances, census),
         )
     } else {
         None
@@ -180,7 +180,7 @@ pub(crate) fn script(
     let shell = authored.unwrap_or(plan);
     let startup = routed && page.initial_read && !platform && large_view(shell);
     if launch {
-        js.push_str(&crate::routes::requests::attach_launch(startup));
+        js.push_str(&crate::routes::requests::attach_launch(plan, startup));
         js.push_if(development, "r.routeRequestWork=launch.work;");
     }
     js.push_str(&page.cold.activation());
@@ -556,7 +556,7 @@ pub(crate) fn script(
         &mut js,
         &controls,
         adoption_inputs,
-        (shaped, offsets, focus, restore_controls, development),
+        (shaped, offsets, focus, development),
     );
     let viewport_lists = crate::viewport_list::enabled(plan);
     // The viewport patch leaves every child without a key in place, the sheet included.
@@ -1115,7 +1115,7 @@ pub(crate) fn script(
             kinds.contains(&E::Intersect),
             (
                 crate::bindings::scoped(plan),
-                crate::resource::repeat_keys_qualified(plan, instances, census.session_selection),
+                crate::resource::repeat_keys_qualified(plan, instances, census),
                 crate::projection::nodes::scoped_ids(plan),
             ),
         )?;

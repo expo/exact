@@ -519,16 +519,6 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
     !windows(plan).is_empty()
 }
 
-// The continuation looks up an enclosing list by its full path. A reachstart
-// queue also compares the first two keys across the handoff.
-pub(crate) fn needs_cold_keys(plan: &Plan) -> bool {
-    windows(plan).iter().any(|(&site, w)| {
-        let node = plan.node(NodesId(site as u32));
-        (w.start || plan.repeated(node.arm))
-            && crate::regions::included(plan, node.parent, node.arm)
-    })
-}
-
 pub(crate) fn kept_ports(plan: &Plan, qualified_keys: bool) -> Option<(bool, bool)> {
     let mut ports = (false, false);
     for (&site, window) in windows(plan).iter().filter(|(_, window)| window.measured) {
