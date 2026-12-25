@@ -172,12 +172,17 @@ fn files(root: &Path, selected: &live::Selection, projector: bool) -> Result<Sou
 fn sources(root: &Path, selected: &live::Selection, projector: bool) -> Result<Sources, String> {
     let mut files = files(root, selected, projector)?;
     if selected.supply == Supply::SdkAndApp {
-        let sdk = selected.sdk.canonicalize().map_err(io)?;
-        let manifest = format!("[dependencies]\napp-data = {}\n", app_data(selected)?);
-        let inputs = brought(selected, &sdk, manifest, String::new())?;
-        files.insert("data.sha256".into(), inputs.sources()?.to_vec());
+        let digest = data_inputs(selected)?.sources()?;
+        files.insert("data.sha256".into(), digest.to_vec());
     }
     Ok(files)
+}
+
+/// What the data crate alone brings, without the crates that the build generates.
+fn data_inputs(selected: &live::Selection) -> Result<Inputs, String> {
+    let sdk = selected.sdk.canonicalize().map_err(io)?;
+    let manifest = format!("[dependencies]\napp-data = {}\n", app_data(selected)?);
+    brought(selected, &sdk, manifest, String::new())
 }
 
 /// The dependency on the data crate in its own folder, under the name that the build uses.
@@ -526,11 +531,12 @@ fn main()->Result<(),String>{{
         fs::write(out.join("app.exact"), bytes).map_err(io)?;
     }
     build.compile("presenter", out.join("app"))?;
-    if let (Some(own), true) = (&own, updates.is_some()) {
+    if own.is_some() && updates.is_some() {
         // A later content build compares the sources without building them.
+        let data = data_inputs(&selected)?;
         for bin in ["queries", "presenter"] {
-            let others = own.others(&build.product(bin), [dir, &target])?;
-            if let Some(file) = others.iter().find(|file| !file.starts_with(&sdk)) {
+            let uncovered = data.uncovered(&build.product(bin), [dir, &target])?;
+            if let Some(file) = uncovered.first() {
                 return Err(format!(
                     "The data crate reads {}. An app with signed updates needs that file inside data/ or another local crate.",
                     file.display()

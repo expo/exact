@@ -331,6 +331,18 @@ fn the_sources_of_an_app_are_the_same_in_another_folder() {
         assert_ne!(next, last, "{}", path.display());
         last = next;
     }
+
+    // What a build read: a crate, a file beside it, and a tool of the computer.
+    let app = f.data.canonicalize().unwrap();
+    let app = app.parent().unwrap();
+    let (beside, tool) = (app.join("depth.txt"), f.root.join("tool"));
+    let read = [app.join("data/src/lib.rs"), beside.clone(), tool];
+    let read = read.map(|path| path.display().to_string()).join(" ");
+    fs::write(f.root.join("product.d"), format!("product: {read}\n")).unwrap();
+    let out = f.root.join("out");
+    let inputs = f.inputs(BTreeMap::new()).unwrap();
+    let uncovered = inputs.uncovered(&f.root.join("product"), [&out, &out]);
+    assert_eq!(uncovered.unwrap(), BTreeSet::from([beside]));
 }
 
 #[test]

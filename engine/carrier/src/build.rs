@@ -356,7 +356,7 @@ impl Inputs {
     }
 
     /// The files outside the local crates that the build of `product` in the `built` folders read.
-    pub fn others(&self, product: &Path, built: [&Path; 2]) -> Result<BTreeSet<PathBuf>, String> {
+    fn others(&self, product: &Path, built: [&Path; 2]) -> Result<BTreeSet<PathBuf>, String> {
         let record = read(&product.with_extension("d"))?;
         let real = built.map(|path| path.canonicalize().unwrap_or(path.to_owned()));
         Ok(rust::build::recorded(&record)
@@ -366,26 +366,45 @@ impl Inputs {
             .collect())
     }
 
+    /// The files of the app among [`Inputs::others`], which [`Inputs::sources`] cannot cover.
+    pub fn uncovered(
+        &self,
+        product: &Path,
+        built: [&Path; 2],
+    ) -> Result<BTreeSet<PathBuf>, String> {
+        let (mut others, home) = (self.others(product, built)?, self.home()?);
+        others.retain(|file| file.starts_with(home));
+        Ok(others)
+    }
+
+    /// The local crates that are not Exact's.
+    fn own_crates(&self) -> impl Iterator<Item = &PathBuf> + Clone {
+        let crates = self.crates.iter();
+        crates.filter(|folder| !folder.starts_with(&self.tree))
+    }
+
+    /// The nearest folder that holds the app and its crates. What is above it belongs to the
+    /// computer.
+    fn home(&self) -> Result<&Path, String> {
+        let mut above = self.data.ancestors().skip(1);
+        let holds = |folder: &&Path| {
+            let mut inside = self.own_crates().chain([&self.lock_folder]);
+            folder.parent().is_some() && inside.all(|path| path.starts_with(folder))
+        };
+        above
+            .find(holds)
+            .ok_or_else(|| format!("{} and its crates share no folder", self.data.display()))
+    }
+
     /// The digest of what the app brings: its lock, its local crates and Cargo's files beside
     /// them. A copy of the app in another folder has the same one.
     pub fn sources(&self) -> Result<[u8; 32], String> {
-        let own = |path: &&PathBuf| !path.starts_with(&self.tree);
-        let crates: Vec<_> = self.crates.iter().filter(own).collect();
-        let folders = crates.iter().copied().chain([&self.lock_folder]);
-        let above = self.data.ancestors().skip(1);
-        let top = above
-            .take_while(|folder| folder.parent().is_some())
-            .find(|folder| folders.clone().all(|path| path.starts_with(folder)))
-            .ok_or_else(|| format!("{} and its crates share no folder", self.data.display()))?;
-        let files = self.files.iter().filter(own);
+        let home = self.home()?;
+        let files = self.files.iter();
+        let files = files.filter(|file| file.starts_with(home) && !file.starts_with(&self.tree));
         let mut hash = CacheKey::default();
         hash.frame(self.app_lock.as_deref().unwrap_or_default().as_bytes());
-        hash_inputs(
-            files.filter(|file| file.starts_with(top)),
-            crates.iter().copied(),
-            top,
-            &mut hash,
-        )?;
+        hash_inputs(files, self.own_crates(), home, &mut hash)?;
         Ok(hash.0.finalize().into())
     }
 
