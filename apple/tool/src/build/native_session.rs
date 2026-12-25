@@ -388,10 +388,11 @@ impl Host {
             player: self.command_drain,
             ..commands
         };
+        let answers = commands.reveal_results;
         sharing::emit(Some(carrier), commands, files, header, swift);
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);
-        let native = receiver || keys || hooks.hover || hooks.alerts || composition;
+        let native = receiver || keys || hooks.hover || hooks.alerts || composition || answers;
         captured_inputs::add_event_sources(files, plan, hooks.field, false, native);
         if hooks.field {
             files.swift(hooks.field_length, "controls/FieldLength");
