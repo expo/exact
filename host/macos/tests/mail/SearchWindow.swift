@@ -80,6 +80,9 @@ extension ExactMacAppDelegate {
     check(text("searches") == "" && text("events") == "FBF")
     editor.insertText("仮名", replacementRange: candidate)
     until("apply converted query once") { text("searches") == "all仮名" }
+    // Edits in one turn of the run loop, or directly after each other, are one undo step.
+    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    editor.breakUndoCoalescing()
     editor.insertText("fuji", replacementRange: NSRange(location: 0, length: 2))
     until("results") { text("echo") == "Query: fuji" }
     editor.undoManager!.undo()
