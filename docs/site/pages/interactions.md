@@ -349,6 +349,21 @@ component Chapters:
 - On the web, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
 - There is no `scrollTo`.
 
+### Rest on a card or a page
+
+Put `scroll-snap-type` on a `scroll` and `scroll-snap-align` on each element it can rest on. A flick through this row ends with a card in the middle:
+
+```contract
+component Days:
+  view:
+    scroll display="flex" flex-direction="row" gap=12 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" aria-label="Days":
+      for name in ["Monday", "Tuesday", "Wednesday"] key=name:
+        column width="80%" height=160 flex-shrink=0 padding=16 background-color="-exact-fill" scroll-snap-align="center":
+          text name
+```
+
+`mandatory` always rests on an element. `scroll-snap-type="x"` does so only when the scroll ends near one. For pages, give each child `width="100%"` and `scroll-snap-align="start"`. All hosts take these two attributes on a `scroll`. `scroll-snap-stop="always"`, which keeps a flick from passing an element, works on the web, iOS and Android, and `exact check` refuses it elsewhere.
+
 ### Pull to refresh
 
 On iOS, macOS and the web, set `refresh=reload` on a `list` or `scroll` to run `reload` when someone pulls down from the top and releases. Use a trackpad on macOS or a touch screen on the web. Set `refreshing` to `true` while the request runs and clear it on success or failure.

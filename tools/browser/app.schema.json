@@ -1219,7 +1219,7 @@
       "x-ios-impact": "native-binary"
     },
     "dataActor": {
-      "description": "Keep one app.ts source in a private realm until navigation resets or the session ends.",
+      "description": "Keep the named app.ts sources together in one private realm until navigation resets or the session ends.",
       "type": "object",
       "additionalProperties": false,
       "required": ["scope", "sources"],
@@ -1228,7 +1228,7 @@
         "sources": {
           "type": "array",
           "minItems": 1,
-          "maxItems": 1,
+          "uniqueItems": true,
           "items": { "type": "string", "minLength": 1 }
         }
       },
