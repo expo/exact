@@ -295,6 +295,7 @@ final class AlertChecks {
       check(alert !== opened && titles == expected, "expected new actions, got \(titles)")
       check(covers > 0 && bareFrames == 0, "\(bareFrames) frames without the alert")
       covers = 0
+      opened = alert
     }
     switch stage {
     case 0:
@@ -326,22 +327,29 @@ final class AlertChecks {
       opened = alert
       update("Restore action")
     case 8:
-      shownAgain(["Keep here", "Close options"])
+      shownAgain(["Keep here", "Mail", "Link", "Close options"])
       check(anchored(), "the sheet lost its button")
-      opened = nil
-      action("Close options")
+      update("Move action")
     case 9:
-      state("share|3")
-      press("Name")
+      shownAgain(["Keep here", "Link", "Mail", "Close options"])
+      update("Remove action")
     case 10:
+      shownAgain(["Keep here", "Link", "Close options"])
+      check(anchored(), "the sheet lost its button after three updates")
+      opened = nil
+      action("Keep here")
+    case 11:
+      state("keep|3")
+      press("Name")
+    case 12:
       field?.insertText("!")
       opened = alert
       update("Add prompt action")
-    case 11:
+    case 13:
       let expected = ["Close name", "Keep name", "Share name"]
       check(alert === opened && titles == expected, "added to \(titles)")
       update("Rename action")
-    case 12:
+    case 14:
       check(
         host.failure?.text?.contains("an open alert with a text field cannot rename") == true,
         "refusal: \(host.failure?.text ?? "none")")

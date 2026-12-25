@@ -23,3 +23,5 @@ component App:
         input bind=name aria-label="Name"
         button commandfor="confirm" command="close":
           text (changed ? "Updated action" : "Original action")
+        button press=change commandfor="confirm" command="close":
+          text "Save"

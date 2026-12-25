@@ -265,7 +265,7 @@ fn run_live_update(device: &mut Simulator, development: bool) -> Result<()> {
         ),
         (
             "alert-update-replaces-prompt",
-            Some("stage 12 refusal: none"),
+            Some("stage 14 refusal: none"),
         ),
     ] {
         if !development && expected.is_some() {
@@ -909,7 +909,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                     .display()
                     .to_string(),
                 root()
-                    .join("apple/controls/AlertUpdate.swift")
+                    .join("apple/swift/AlertUpdate.swift")
                     .display()
                     .to_string(),
                 dir.join("ProbeApp.swift").display().to_string(),

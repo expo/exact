@@ -325,6 +325,13 @@ fn seeded_editor_commands_bring_their_sources() {
 }
 
 #[test]
+fn seeded_an_alert_host_links_the_updates_of_an_open_alert() {
+    let bindings = host_without("").emit(&plan(ALERT)).unwrap();
+    let path = crate::root().join("apple/swift/AlertUpdate.swift");
+    assert!(bindings.required_sources.contains(&path));
+}
+
+#[test]
 fn seeded_gesture_commits_link_a_bridge_even_before_the_first_handler() {
     let linked = Host::default()
         .appearance()

@@ -1198,16 +1198,16 @@
       "replace": "    }\n    #if NAVIGATION && DEVELOPMENT\n      if host.seeded(\"dialog-retirement-extra-work\") {\n        for id in controllers.keys {\n          _ = s.inert(id)\n          host.worked(\"dialog-retirement\", id)\n        }\n      }\n    #endif\n    reconcilePresented()\n"
     },
     {
-      "file": "../controls/AlertUpdate.swift",
+      "file": "AlertUpdate.swift",
       "seeds": [
         "alert-keeps-action-update"
       ],
       "infrastructure": false,
       "find": "    if shape.starts(with: old) {\n",
-      "replace": "    if host?.seeded(\"alert-keeps-action-update\") == true { return }\n    if shape.starts(with: old) {\n"
+      "replace": "    if host?.seeded(\"alert-keeps-action-update\") == true { return true }\n    if shape.starts(with: old) {\n"
     },
     {
-      "file": "../controls/AlertUpdate.swift",
+      "file": "AlertUpdate.swift",
       "seeds": [
         "alert-update-uncovered"
       ],
@@ -1216,7 +1216,7 @@
       "replace": "    if host?.seeded(\"alert-update-uncovered\") != true { window.addSubview(cover) }\n"
     },
     {
-      "file": "../controls/AlertUpdate.swift",
+      "file": "AlertUpdate.swift",
       "seeds": [
         "alert-update-replaces-prompt"
       ],
@@ -1225,7 +1225,7 @@
       "replace": "    } else if alert.textFields?.isEmpty != false\n      || host?.seeded(\"alert-update-replaces-prompt\") == true\n    {\n"
     },
     {
-      "file": "../controls/AlertUpdate.swift",
+      "file": "AlertUpdate.swift",
       "seeds": [
         "alert-update-ignores-press"
       ],
@@ -1239,8 +1239,8 @@
         "alert-update-forgets-opener"
       ],
       "infrastructure": false,
-      "find": "      if presented[id] != nil, replacing.contains(id) { return actionSheetOpener }\n",
-      "replace": "      if presented[id] != nil, replacing.contains(id) {\n        return host.seeded(\"alert-update-forgets-opener\") ? nil : actionSheetOpener\n      }\n"
+      "find": "      if replacing.contains(id) { return actionSheetOpeners[id] }\n",
+      "replace": "      if replacing.contains(id) {\n        return host.seeded(\"alert-update-forgets-opener\") ? nil : actionSheetOpeners[id]\n      }\n"
     },
     {
       "file": "Dialogs.swift",

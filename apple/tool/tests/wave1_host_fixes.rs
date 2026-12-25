@@ -515,8 +515,7 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
     let applier_src = fs::read_to_string(repo_root().join("apple/swift/Applier.swift")).unwrap();
     let anim_helpers = applier_helpers::extract_applier_animation_helpers(&applier_src);
     let dialogs_src = fs::read_to_string(repo_root().join("apple/swift/Dialogs.swift")).unwrap();
-    let update_src =
-        fs::read_to_string(repo_root().join("apple/controls/AlertUpdate.swift")).unwrap();
+    let update_src = fs::read_to_string(repo_root().join("apple/swift/AlertUpdate.swift")).unwrap();
 
     let style = include_str!("../../swift/Style.swift");
     let from = style
@@ -637,6 +636,18 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
             "guard scene.authority?.same(as: held.authority) == true else { return nil }",
             "",
             "a Close crossed into another construction",
+        ),
+        (
+            "abandoned",
+            "if replacing.contains(id) { removePendingShow(id) }",
+            "",
+            "an update that cannot show its alert again must close it",
+        ),
+        (
+            "disposed",
+            "(pendingShows, pendingShowOrder, replacing, deferredRetirements) = ([:], [], [], [])",
+            "(pendingShows, pendingShowOrder, deferredRetirements) = ([:], [], [])",
+            "a disposed host kept an update",
         ),
     ] {
         let sources = [&dialogs_src, &update_src];
@@ -846,7 +857,7 @@ fn session_view_dispose_clears_held_state_and_refuses_leak_seed() {
                 applier_path.to_str().unwrap(),
                 swift.join("Dialogs.swift").to_str().unwrap(),
                 repo_root()
-                    .join("apple/controls/AlertUpdate.swift")
+                    .join("apple/swift/AlertUpdate.swift")
                     .to_str()
                     .unwrap(),
                 swift.join("ModalPresent.swift").to_str().unwrap(),

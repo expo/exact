@@ -638,7 +638,7 @@ fn popover_light_dismissal_and_w1_negative_controls() -> exact_apple_tool::Resul
     let sim = Simulator::fresh_named("popover-light-dismiss")?;
     let root = repo_root();
     let dialogs_src = fs::read_to_string(root.join("apple/swift/Dialogs.swift")).unwrap();
-    let update_path = root.join("apple/controls/AlertUpdate.swift");
+    let update_path = root.join("apple/swift/AlertUpdate.swift");
     let applier_src = fs::read_to_string(root.join("apple/swift/Applier.swift")).unwrap();
     let helpers_src = applier_helpers::extract_applier_animation_helpers(&applier_src);
     let tmp = tempfile::tempdir().unwrap();

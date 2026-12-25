@@ -13,12 +13,13 @@ extension DialogHost {
   }
 
   /// UIKit can add an action to an open alert, but it cannot rename, move or remove one.
+  /// Returns `false` if the host refused the change.
   func updateActions(
     _ id: UInt32, _ alert: UIAlertController, from old: [String], to shape: [String],
     in s: Snapshot
-  ) {
+  ) -> Bool {
     if shape.starts(with: old) {
-      for part in alertActions(id)[old.count...] where !add(part, to: alert, in: s) { return }
+      for part in alertActions(id)[old.count...] where !add(part, to: alert, in: s) { return false }
       actionShapes[id] = shape
     } else if alert.textFields?.isEmpty != false {
       replaceAlert(id)
@@ -26,7 +27,9 @@ extension DialogHost {
       // The keyboard would leave and come back.
       host?.refuse(
         "an open alert with a text field cannot rename, move or remove an action; close it first")
+      return false
     }
+    return true
   }
 
   /// Show the alert again, and cover the frames without it with a picture of the window.

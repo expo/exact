@@ -394,7 +394,7 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
     let nav_path = tmp.path().join("Navigation.swift");
     let modal_path = tmp.path().join("ModalPresent.swift");
     let dialogs_path = tmp.path().join("Dialogs.swift");
-    let update_path = repo_root().join("apple/controls/AlertUpdate.swift");
+    let update_path = repo_root().join("apple/swift/AlertUpdate.swift");
     let content_path = tmp.path().join("SceneContent.swift");
     let modal_harness_path = tmp.path().join("ModalRacesHarness.swift");
     let dialog_harness_path = tmp.path().join("DialogRacesHarness.swift");

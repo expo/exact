@@ -48,7 +48,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   var actionShapes: [UInt32: [String]] = [:]
   // An alert that is shown again with other actions stays presented for the app.
   var replacing: Set<UInt32> = [], waiting: Set<UInt32> = []
-  private var actionSheetOpener: SheetOpener?
+  // An open action sheet that is shown again starts at the same button.
+  private var actionSheetOpeners: [UInt32: SheetOpener] = [:]
   var pending: (UInt64, UInt32)?, request: UInt64 = 0
   private var pendingCascaded: UInt64?, deferredRetirements: [(UInt64, NativeTarget)] = []
   typealias Presentation = (seq: UInt64, shown: NativeTarget)
@@ -139,6 +140,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   }
   @discardableResult private func detach(_ id: UInt32, retiring: Bool = false) -> Presentation? {
     guard let item = presented.removeValue(forKey: id) else { return nil }
+    actionSheetOpeners[id] = nil
     dialogMenuChanged(self)
     (controllers[id] as? ContentController)?.opener = nil
     if retiring { noteRetiredPresentation() }
@@ -808,7 +810,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       if let old = actionShapes[id], old != shape {
         if let alert = controllers[id] as? UIAlertController, alert.presentingViewController != nil
         {
-          updateActions(id, alert, from: old, to: shape, in: s)
+          guard updateActions(id, alert, from: old, to: shape, in: s) else { return }
         } else {
           removeController(id)
         }
@@ -887,10 +889,13 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       removePendingShow(id)
       return publishRetiredStack()
     }
-    guard let owner = owner() else { return publishRetiredStack() }
+    guard let owner = owner() else {
+      if replacing.contains(id) { removePendingShow(id) }
+      return publishRetiredStack()
+    }
     let opener: SheetOpener? = {
       if fromQueue { return pendingShows[id]?.opener }
-      if presented[id] != nil, replacing.contains(id) { return actionSheetOpener }
+      if replacing.contains(id) { return actionSheetOpeners[id] }
       guard let invoker, let target = host.snapshot?.nativeTarget(invoker)?.target,
         invokerGen == nil || invokerGen == target.generation
       else { return nil }
@@ -937,7 +942,6 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         configure(panel, dialog, resized: dialog.kind == 3)
       }
     }
-    if dialog?.kind == 2 { actionSheetOpener = opener }
     if dialog?.kind == 2 || controller.modalPresentationStyle == .popover {
       configurePopoverAnchor(
         for: controller, opener: opener, in: host,
@@ -987,6 +991,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       if pending?.1 == id { pendingCascaded = nil }
       nextSeq += 1
       presented[id] = (nextSeq, presentedTarget)
+      if dialog?.kind == 2 { actionSheetOpeners[id] = opener }
       // This presentation can close again before the previous Close reaches the main queue.
       for seq in pendingPostedCloses.keys {
         pendingPostedCloses[seq]?.removeAll(where: reopened)
@@ -1292,7 +1297,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   func resetRequests() {
     waitingForRow = nil
     (pending, pendingCascaded) = (nil, nil)
-    (pendingShows, pendingShowOrder, deferredRetirements) = ([:], [], [])
+    (pendingShows, pendingShowOrder, replacing, deferredRetirements) = ([:], [], [], [])
     deferredCloseTargets.removeAll()
     pendingPostedCloses.removeAll()
     #if DIALOG_COMMANDS
@@ -1301,7 +1306,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   }
   func dispose() {
     resetRequests()
-    (handlers, actionShapes, presented) = ([:], [:], [:])
+    (handlers, actionShapes, presented, actionSheetOpeners) = ([:], [:], [:], [:])
     clearIdentifierActions()
     let active = Array(controllers.values) + dismissEpochs.values.compactMap { $0.controller() }
     (controllers, controllerIDs, dismissEpochs) = ([:], [:], [:])

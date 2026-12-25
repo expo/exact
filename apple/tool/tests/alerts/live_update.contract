@@ -4,6 +4,7 @@ component Updates:
   state label = "Keep"
   state more = false
   state extra = false
+  state ways = ["Mail", "Link"]
   state draft = "Practice"
 
   action rename:
@@ -11,6 +12,12 @@ component Updates:
 
   action restore:
     label = "Keep"
+
+  action move:
+    ways = ["Link", "Mail"]
+
+  action drop:
+    ways = ["Link"]
 
   action add:
     more = true
@@ -35,6 +42,8 @@ component Updates:
       button "Name" command="show-modal" commandfor="name"
       button "Rename action" press=rename
       button "Restore action" press=restore
+      button "Move action" press=move
+      button "Remove action" press=drop
       button "Add action" press=add
       button "Add prompt action" press=addToPrompt
       dialog id="choice" role="alertdialog" aria-label="Keep the copy?" close=closed:
@@ -45,6 +54,8 @@ component Updates:
           button "Share" press=share command="close" commandfor="choice"
       dialog id="options" role="alertdialog" aria-label="Options" close=closed:
         button `${label} here` press=keep command="close" commandfor="options"
+        for way in ways key=way:
+          button way press=share command="close" commandfor="options"
         button "Close options" command="close" commandfor="options"
       dialog id="name" role="alertdialog" aria-label="Name the copy" close=closed:
         text "It is shown in the list."

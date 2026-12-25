@@ -450,11 +450,40 @@ struct DialogsMain {
     window.isHidden = true
   }
 
+  /// UIKit has dismissed the alert for an update, and the host leaves before it can show it again.
+  static func checkAbandonedUpdate() {
+    let owner = UIViewController()
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    window.rootViewController = owner
+    window.isHidden = false
+    let host = SessionView(frame: owner.view.bounds)
+    owner.view.addSubview(host)
+    let s = host.snapshot!
+    s.dialogs[1] = ExactSceneDialog(node: 1, kind: 0, commanded: 1, closedby: 1)
+    s.nodes[1] = ExactSceneNode(
+      node: 1, generation: 1, kind: SceneKind.box.rawValue, flags: 0, width: 300, height: 180)
+    host.dialogues.refresh(replaced: [])
+    host.dialogues.show(1)
+    check(host.dialogues.presented[1] != nil, "the alert to update is missing")
+
+    host.dialogues.replacing = [1]
+    host.dialogues.controllers[1] = UIAlertController()
+    host.removeFromSuperview()
+    host.dialogues.show(1)
+    host.dialogues.reconcilePresented()
+    check(host.closes.count == 1, "an update that cannot show its alert again must close it")
+    host.dialogues.replacing = [1]
+    host.dialogues.dispose()
+    check(host.dialogues.replacing.isEmpty, "a disposed host kept an update")
+    window.isHidden = true
+  }
+
   static func main() {
     checkSheet()
     checkSheetGround()
     checkAlert(replaceAuthority: false)
     checkAlert(replaceAuthority: true)
+    checkAbandonedUpdate()
     checkCloseTargets()
     print("DIALOGS_DYNAMIC_DISABLED_AND_RETRY_PASSED")
     exit(0)

@@ -976,7 +976,7 @@ fn open_alert_refusal_keeps_the_held_projections() -> Result<()> {
         );
         assert_eq!(
             before["alert"],
-            json!({"title":"Confirm","actions":["Original action"]})
+            json!({"title":"Confirm","actions":["Original action","Save"]})
         );
         assert_eq!(before["admission"]["title"], "Platform fixture");
         assert!(
