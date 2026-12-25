@@ -16,6 +16,7 @@ pub(crate) const TIMESTAMP_BUTTON: &str = r#"component App:
       text formatDate(stamp, 60, "weekday-short") testId="short"
       text formatDate(stamp, -60, "month") testId="month"
       text formatDate(stamp, -60, "month-short") testId="brief"
+      text formatDateRange(formatDate(stamp, 60, "iso"), "1970-01-09", "medium") testId="range"
       text formatDate(formatDate(stamp, 60, "iso"), -720, "weekday-narrow") testId="narrow"
       button "Reset" press=reset testId="run"
 "#;
@@ -57,6 +58,69 @@ fn english_months_share_the_utc_date_table() {
     let html = build(TIMESTAMP_BUTTON).unwrap();
     assert_eq!(html.matches("'January'").count(), 1);
     assert!(!html.contains("Intl.DateTimeFormat"));
+}
+
+#[test]
+fn a_range_ships_its_helper_only_in_a_page_that_changes_it() {
+    use crate::expr::Helper;
+    for route in ["", BUILD_ROUTE] {
+        let source = format!(
+            r#"{route}component App:
+  state last = "2026-09-03"
+  action next:
+    last = "2026-09-09"
+  view:
+    button press=next:
+      text formatDateRange("2026-09-03", last, "medium") testId="label"
+"#
+        );
+        let html = build(&source).unwrap();
+        assert_eq!(engine(&source, &["label".into()])["label"], "Sep 3, 2026");
+        assert!(html.contains(">Sep 3, 2026<"));
+        let counts = [Helper::Date, Helper::DateRange, Helper::Weekday]
+            .map(|helper| html.matches(helper.source()).count());
+        assert_eq!(counts, [1, 1, 0]);
+        let dead = unused(&html);
+        assert!(dead.is_empty(), "unused helpers {dead:?} in {source}");
+        let fixed = source
+            .replace("last = \"2026-09-03\"", "last = \"2026-09-09\"")
+            .replace("  action next:\n    last = \"2026-09-09\"\n", "")
+            .replace("button press=next", "column");
+        let html = build(&fixed).unwrap();
+        assert!(html.contains(">Sep 3 – 9, 2026<") && !html.contains("<script"));
+    }
+}
+
+#[test]
+fn a_live_range_reads_as_the_runner_prints_it() {
+    let days = [
+        "2026-09-03",
+        "2026-09-09",
+        "2026-12-29",
+        "2027-09-03",
+        "0000-01-01",
+        "2026-02-30",
+    ];
+    let mut source = row_fixture();
+    let mut ids = Vec::new();
+    for style in ["medium", "month-year", "month-day"] {
+        for from in days {
+            for to in days {
+                // A part of the row keeps the publisher from computing the text.
+                let case = format!("{style}-{from}-{to}");
+                source.push_str(&format!(
+                    "        text formatDateRange(`${{r.id.slice(0, 0)}}{from}`, \"{to}\", \"{style}\") testId=`{case}-${{r.id}}`\n"
+                ));
+                for row in rows().as_array().unwrap() {
+                    ids.push(format!("{case}-{}", row["id"].as_str().unwrap()));
+                }
+            }
+        }
+    }
+    let expected = engine(&source, &ids);
+    let label = &expected["medium-2026-09-09-2026-09-03-a"];
+    assert_eq!(label, "Sep 9 – 3, 2026");
+    assert_eq!(pages(&[build(&source).unwrap()], &ids)[0], expected);
 }
 
 #[test]
@@ -239,6 +303,10 @@ fn fixed_and_inert_offsets_keep_the_direct_counter_script() {
         ),
         (r#"utcOffsetAt(at + 100, "America/New_York") ?? 0"#, "-300"),
         (r#"utcOffsetAt(0, "Z") ?? 22"#, "22"),
+        (
+            r#"timestampAt("2026-03-08", "05:00", "America/New_York") ?? 0"#,
+            "1772960400000",
+        ),
     ] {
         let html = build(&counter.replace("OFFSET", lookup)).unwrap();
         assert!(html.contains(&format!(">0 {value}<")), "{lookup}");
@@ -282,7 +350,46 @@ pub(super) fn offset_pages() -> serde_json::Value {
         names.map(|name| format!(r#"utcOffsetAt(1772944200000, flag ? "{name}" : "UTC") ?? 1"#));
     let literal = offset_page(&calls.join("} ${"));
     assert!(!literal["html"].as_str().unwrap().contains("$zones"));
-    serde_json::json!({"branches": branches, "names": [literal, offset_page(&changing.join("} ${"))]})
+    let times = [
+        ("2026-03-07", "05:00", "America/New_York"),
+        ("2026-03-08", "05:00", "america/new_york"),
+        ("2026-10-31", "05:00", "America/New_York"),
+        ("2026-11-01", "05:00", "America/New_York"),
+        // The clocks skip the first of these and show the second twice.
+        ("2026-03-08", "02:30", "America/New_York"),
+        ("2026-11-01", "01:30", "America/New_York"),
+        ("2026-03-08", "01:59", "America/New_York"),
+        ("2026-03-08", "03:00", "America/New_York"),
+        ("2026-11-01", "00:59", "America/New_York"),
+        ("2026-11-01", "02:00", "America/New_York"),
+        ("1800-01-01", "00:00", "America/New_York"),
+        // Samoa had no December 30 in 2011.
+        ("2011-12-30", "12:00", "Pacific/Apia"),
+        ("2011-12-31", "12:00", "Pacific/Apia"),
+        ("0001-01-01", "00:00", "UTC"),
+        ("9999-12-31", "23:59", "UTC"),
+        ("2026-02-29", "05:00", "UTC"),
+        ("2026-03-07", "24:00", "UTC"),
+        ("2026-03-07", "05:60", "UTC"),
+        ("2026-03-07", "5:00", "UTC"),
+        ("2026-03-07", "05:00", "Mars/Olympus"),
+    ];
+    let fixed = times.map(|(day, time, zone)| {
+        format!(r#"timestampAt(flag ? "2026-07-01" : "{day}", "{time}", "{zone}") ?? 1"#)
+    });
+    let named = times.map(|(day, time, zone)| {
+        format!(r#"timestampAt("{day}", "{time}", flag ? "UTC" : "{zone}") ?? 1"#)
+    });
+    let instants = [fixed, named].map(|calls| offset_page(&calls.join("} ${")));
+    let label = instants[0]["labels"][0].as_str().unwrap();
+    let expected = "false 1772877600000 1772960400000 1793437200000 1793527200000 1 1 ";
+    assert!(label.starts_with(expected), "{label}");
+    let names = [
+        vec![literal, offset_page(&changing.join("} ${"))],
+        instants.into(),
+    ]
+    .concat();
+    serde_json::json!({"branches": branches, "names": names})
 }
 
 fn offset_page(expression: &str) -> serde_json::Value {

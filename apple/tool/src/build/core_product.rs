@@ -248,6 +248,10 @@ impl Selected {
             reject_if!(!standalone => message.into());
             self.config.wakelock = true;
         }
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_sounds(plan) {
+            reject_if!(!per_app => message.into());
+            self.config.sounds = true;
+        }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_field_decorations(plan) {
             reject_if!(!per_app => message.into());
             self.config.field_decorations = true;
@@ -275,7 +279,7 @@ impl Selected {
         if !self.config.playback.audio
             && !self.config.playback.video_policy
             && !self.config.playback.drives_video()
-            && self.config.data_actor.is_none()
+            && self.config.data_actor.is_empty()
             && !local
             && !self.config.field_decorations
             && !self.config.inline_atoms
@@ -284,6 +288,7 @@ impl Selected {
             && !self.config.geometry_observers
             && !(standalone && self.config.list_selection)
             && !screen
+            && !self.config.sounds
             && !(per_app && self.config.timer_delays)
             && !self.config.button_metrics
         {
@@ -314,6 +319,8 @@ impl Selected {
         }
         self.config.popover_side =
             resident || self.is_dynamic_core() || selection::popover_side(plan);
+        self.config.background_layers =
+            resident || self.is_dynamic_core() || selection::background_layers(plan);
         self.config.positions = !has_canvas && !resident && keyed_translation(plan);
         let standalone = !resident && !origin && !has_canvas && !self.config.worlds;
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_selection(plan) {
@@ -539,7 +546,7 @@ impl Selected {
             self.config.key_routes = crate::selection::window_keys(plan);
             self.config.context_events = crate::selection::context_events(plan);
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
-            self.config.localized = plan.locale.is_some();
+            self.config.localized = exact_origin_state::time::reads_region(plan);
             self.config.wall_clock =
                 exact_origin_state::time::reads_wall_clock(plan) || plan.has_live_sources();
             self.config.root_settings = plan.root_settings_required();
@@ -791,7 +798,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     } else {
         "tier2-text"
     };
-    let actor = plan.data_actor.is_some();
+    let actor = !plan.data_actor.is_empty();
     let modules = plan.app_modules;
     let mut features = selected([
         (plan.tier2, text),
@@ -819,8 +826,8 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             format!("env.{name}.force=true"),
         ]);
     };
-    if let Some(name) = &plan.data_actor {
-        force(&mut args, "EXACT_DATA_ACTOR", name);
+    if actor {
+        force(&mut args, "EXACT_DATA_ACTOR", &plan.data_actor.join("\n"));
     }
     if plan.worker_haptics {
         features.push("worker-haptics".to_owned());
@@ -909,6 +916,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.playback.video_policy, "exact_video_policy"),
             (plan.playback.now_playing(), "exact_now_playing"),
             (plan.wakelock, "exact_wakelock"),
+            (plan.sounds, "exact_sounds"),
             (plan.uses_no_std(), NO_STD),
         ]));
         args.push("--config".into());
@@ -920,6 +928,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     flags.extend(host_cfgs(plan, links));
     flags.extend_from_slice(release_size_flags(target, plan.development));
     push_rustflags(&mut args, &flags);
+    push_own_std(&mut args, target, plan.development);
     args
 }
 
@@ -948,6 +957,7 @@ fn ios_dynamic_recipe(
         (true, "exact_date_input"),
         (true, "exact_field_length"),
         (true, "exact_popover_side"),
+        (true, "exact_background_layers"),
         (true, "exact_wall_clock"),
         (true, "exact_localized"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
@@ -1053,6 +1063,7 @@ pub struct CoreArchivePlan {
     pub composition: bool,
     pub field_length: bool,
     pub popover_side: bool,
+    pub background_layers: bool,
     pub mac_split_resize: bool,
     pub mac_replacements: bool,
     pub mac_focus: bool,
@@ -1068,7 +1079,8 @@ pub struct CoreArchivePlan {
     /// Enable `ibex-carrier` when `app.ibc` ships beside `app.contract` (LLP 1208, P9).
     pub ibex_carrier: bool,
     pub app_http: bool,
-    pub data_actor: Option<String>,
+    /// The `app.ts` sources that share one retained realm (LLP 1192 D1).
+    pub data_actor: Vec<String>,
     pub app_modules: bool,
     pub app_module_views: bool,
     pub worker_haptics: bool,
@@ -1077,6 +1089,8 @@ pub struct CoreArchivePlan {
     /// The plan binds `wakelock`: the archive compiles its holders (`exact_wakelock`) and
     /// the app links `Wakelock.swift`.
     pub wakelock: bool,
+    /// The app links `apple/sound` and the archive hands it the voice table's operations.
+    pub sounds: bool,
     pub field_decorations: bool,
     pub inline_atoms: bool,
     pub orientationlock: bool,
@@ -1217,8 +1231,8 @@ pub fn core_archive_recipe(
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
     let screen = plan.wakelock || plan.orientationlock;
-    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.audio || plan.playback.video_policy || plan.playback.drives_video() || plan.hatches || screen || plan.shortcut_rows || plan.field_decorations || plan.inline_atoms) =>
-        "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, wakelock or orientationlock.".into());
+    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.audio || plan.playback.video_policy || plan.playback.drives_video() || plan.hatches || screen || plan.sounds || plan.shortcut_rows || plan.field_decorations || plan.inline_atoms) =>
+        "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, sounds, wakelock or orientationlock.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
         args.extend(strings(&[
@@ -1249,6 +1263,7 @@ fn host_cfgs(
         (mac && plan.shared_settings, SHARED_SETTINGS),
         (mac && plan.interest, "exact_interest"),
         (plan.popover_side, "exact_popover_side"),
+        (plan.background_layers, "exact_background_layers"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.share_html, "exact_share_html"),
@@ -1271,7 +1286,10 @@ fn host_cfgs(
         (mac && plan.mac_type_select, "exact_mac_type_select"),
         (plan.list_selection, "exact_list_selection"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
-        (mac && calls && plan.data_actor.is_none(), "exact_mac_calls"),
+        (
+            mac && calls && plan.data_actor.is_empty(),
+            "exact_mac_calls",
+        ),
     ])
 }
 
