@@ -304,7 +304,7 @@ async function blurTabChange(page) {
     hold();
     click('outer');
     return {before, after:read().slice(0, 2), detached:!input.isConnected,
-      paths:navigation.entries().map(entry => new URL(entry.url).pathname).slice(-2)};
+      paths:navigation.entries().map(entry => new URL(entry.url).pathname)};
   });
   at(before, '/', 600);
   assert.equal(detached, true);
@@ -315,7 +315,10 @@ async function blurTabChange(page) {
     return [path, text, document.activeElement.dataset.testid];
   });
   // Back returned the focus to the field, so its handler decides this press too.
-  await page.evaluate(() => scrollProbe.click('outer'));
+  await page.evaluate(() => {
+    scrollProbe.set(600);
+    scrollProbe.click('outer');
+  });
   await releaseAndSettle(page);
   return {after, paths, back, again:await page.evaluate(() => scrollProbe.read())};
 }
