@@ -305,7 +305,7 @@ fn press_counter(html: &str, check: &str) {
     crate::tests::run_js(&format!(
         r#"import assert from 'node:assert/strict';
 const nodes = new Map(), root = {{querySelector: key => nodes.get(key)}};
-const script = {{parentElement:root, parentNode:root, replaceWith(){{}}}};
+const script = {{parentElement:root, parentNode:root, remove(){{}}, replaceWith(){{}}}};
 const document = {{currentScript:script, head:{{querySelector(){{}}}}, title:'Host'}};
 new HTMLRewriter().on('[data-x]', {{element(e) {{
   const attrs = new Map(e.attributes);

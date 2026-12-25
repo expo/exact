@@ -5601,7 +5601,7 @@ dependencies = [
 [[package]]
 name = "ibex-aot"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
+source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
 dependencies = [
  "ibex-bc",
  "ibex-value",
@@ -5612,7 +5612,7 @@ dependencies = [
 [[package]]
 name = "ibex-bc"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
+source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
 dependencies = [
  "cc",
  "ibex-value",
@@ -5621,7 +5621,7 @@ dependencies = [
 [[package]]
 name = "ibex-compile"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
+source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
 dependencies = [
  "ibex-bc",
  "ibex-value",
@@ -5639,7 +5639,7 @@ dependencies = [
 [[package]]
 name = "ibex-heap"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
+source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
 dependencies = [
  "ibex-value",
  "libc",
@@ -5649,7 +5649,7 @@ dependencies = [
 [[package]]
 name = "ibex-inspect"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
+source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
 dependencies = [
  "ibex-heap",
  "ibex-value",
@@ -5659,7 +5659,7 @@ dependencies = [
 [[package]]
 name = "ibex-seam"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
+source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
 dependencies = [
  "cc",
  "ibex-heap",
@@ -5670,7 +5670,7 @@ dependencies = [
 [[package]]
 name = "ibex-standalone"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
+source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
 dependencies = [
  "aes",
  "aws-lc-rs",
@@ -5748,7 +5748,7 @@ dependencies = [
 [[package]]
 name = "ibex-ts"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
+source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
 dependencies = [
  "ibex-compile",
  "oxc_allocator",
@@ -5761,18 +5761,19 @@ dependencies = [
 [[package]]
 name = "ibex-value"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
+source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
 
 [[package]]
 name = "ibex-vm"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
+source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
 dependencies = [
  "cc",
  "getrandom 0.3.4",
  "ibex-bc",
  "ibex-heap",
  "ibex-value",
+ "libc",
  "unicode-normalization",
  "zmij_ecma",
 ]
@@ -5780,13 +5781,14 @@ dependencies = [
 [[package]]
 name = "ibex-web-core"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
+source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
 dependencies = [
  "aes",
  "encoding_rs",
  "flate2",
  "hkdf 0.12.4",
  "hmac 0.12.1",
+ "ibex-bc",
  "ibex-compile",
  "ibex-heap",
  "ibex-value",
@@ -5801,7 +5803,7 @@ dependencies = [
 [[package]]
 name = "ibex-web-data"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
+source = "git+https://github.com/expo/ibex3?branch=main#c10b8cadcff5e1e5f3dd8d7da7ec4585915153b9"
 
 [[package]]
 name = "icu_calendar"
