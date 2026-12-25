@@ -103,6 +103,7 @@ final class Observe: XCTestCase {
     XCTAssertTrue(left.waitForExistence(timeout: 10))
     let totals = app.staticTexts["totals"]
     var original = left.frame
+    var spot = 0.0
     func pinch(_ from: CGFloat, _ to: CGFloat) throws {
       let (seam, y) = (original.maxX, original.midY)
       try touches(
@@ -115,7 +116,8 @@ final class Observe: XCTestCase {
     func check(_ expected: [Double]) {
       // Wait for the commit and the spring. The next pinch starts at the scale it catches.
       let settled = NSPredicate { _, _ in
-        self.numbers(totals.label) == expected && abs(left.frame.width - original.width) < 0.5
+        self.numbers(totals.label) == expected + [spot]
+          && abs(left.frame.width - original.width) < 0.5
       }
       let arrival = XCTNSPredicateExpectation(predicate: settled, object: nil)
       XCTAssertEqual(XCTWaiter.wait(for: [arrival], timeout: 4), .completed, totals.label)
@@ -135,9 +137,14 @@ final class Observe: XCTestCase {
     check([2, 0.5, 2, 2])
     try pinch(40, 80)
     check([3, 2, 2, 2])
-    // A pager around it turns under a press that the photo delivers.
+    // The photo delivers a double tap with its place in the box that handles it.
     left = app.buttons["First page"]
     original = left.frame
+    app.coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: original.maxX + 20, dy: original.midY)).doubleTap()
+    spot = 20
+    check([3, 2, 2, 2])
+    // A pager around the photo turns under a press that the photo delivers.
     let (from, to) = (CGPoint(x: original.midX + 100, y: original.midY), original.midX - 100)
     try touches([
       (0...8).map {
