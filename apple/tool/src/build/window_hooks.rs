@@ -366,15 +366,12 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         split, "disposeSplitHost()" => "(splitHost as? SplitHost)?.dispose(); splitHost = nil";
     }
     if hooks.window_host && hooks.in_app_abi {
-        let (create_in_app, measure) = if hooks.in_app_styled {
-            ("exact_session_create_styled_in_app", "measureStyledText")
-        } else {
-            ("exact_session_create_in_app", "measureText")
-        };
+        let create = super::in_app_constructor(hooks.in_app_styled);
+        let (_, measure) = super::measurement(hooks.in_app_styled);
         let (links, keep) = super::session_links(hooks.resident);
         let _ = writeln!(
             out,
-            "  func createSessionInApp(_ app: UnsafeMutableRawPointer, _ id: UInt64, _ primary: Bool, _ rooted: Bool, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool) -> UnsafeMutableRawPointer? {{\n    let box = Unmanaged.passRetained(WeakSessionBox(self)).toOpaque()\n    let made = {create_in_app}(app, id, primary, rooted, w, h, font, {measure}, {links}, nil, 0, box, exactWakeSessionBox, exactDropSessionBox)\n    {keep}return made\n  }}"
+            "  func createSessionInApp(_ app: UnsafeMutableRawPointer, _ id: UInt64, _ primary: Bool, _ rooted: Bool, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool) -> UnsafeMutableRawPointer? {{\n    let box = Unmanaged.passRetained(WeakSessionBox(self)).toOpaque()\n    let made = exact_session_{create}(app, id, primary, rooted, w, h, font, {measure}, {links}, nil, 0, box, exactWakeSessionBox, exactDropSessionBox)\n    {keep}return made\n  }}"
         );
     } else {
         out.push_str("  @inline(__always) func createSessionInApp(_ app: UnsafeMutableRawPointer, _ id: UInt64, _ primary: Bool, _ rooted: Bool, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool) -> UnsafeMutableRawPointer? { nil }\n");
@@ -939,7 +936,7 @@ impl super::SwiftHooks {
         self.header_default = chrome && (reloadable || selection::header_default(plan));
         self.chrome_prominence = chrome
             && self.button
-            && self.button_face
+            && self.native_hints
             && (reloadable || selection::prominent_header_button(plan));
         self.chrome_readouts = chrome && (reloadable || selection::has_role(plan, &["status"]));
         sources.swift(self.chrome_readouts, "swift/ChromeReadout");
