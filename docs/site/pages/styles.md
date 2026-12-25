@@ -167,6 +167,25 @@ component App:
 
 The room follows the reader's text size, a `line-height` that the element sets, and a font that changes under the same text. `min-height="calc(2lh + 4px)"` adds to it. `line-clamp` stays a limit of its own: without it a longer text takes the lines it needs. In a terminal app `lh` is one row of cells. In other properties, such as `gap`, `1lh` is 16 px.
 
+### Fit a corner to the box around it
+
+On iOS, macOS, Android, Linux and Windows, `border-radius="-exact-concentric"` gives a box corners that run parallel to the corners of the card it stands in.
+
+```contract
+component App:
+  view:
+    column border-radius=24 padding=8 background-color="-exact-secondary-background":
+      view height=160 border-radius="-exact-concentric" background-color="AccentColor"
+```
+
+The inner radius is 16, the radius of the card less the 8 points between the two edges. It changes with the padding and with the card.
+
+- The nearest box around with a round corner counts, also the card of a grouped list. Boxes between the two only add distance.
+- Each corner has its own distance to the two sides that meet there. Where they differ, the corner is an ellipse; Android draws a circle there, with the horizontal radius.
+- A corner as far away as the radius is square. For a least radius, write `border-radius="max(6px, -exact-concentric)"`.
+- A `dialog` or a popover does not follow the box that declares it. Transforms and scrolling change no radius.
+- `exact check` refuses the value on the web and in the terminal. Write the difference there, such as `border-radius=16`.
+
 ### Cast a shadow from text or artwork
 
 `box-shadow` follows the box of an element. To follow the letters of a label, use `text-shadow`. To follow everything that an element draws, including its children, use `filter` with `drop-shadow()`.
@@ -189,6 +208,42 @@ iOS draws one of these shadows for each element:
 - To stack two shadows, put a `drop-shadow()` on an element around the one that has the first shadow.
 - To combine a shadow with `blur()`, put the `blur()` on the inner element and the `drop-shadow()` on an element around it. iOS refuses a `blur()` around an element that has a shadow.
 - An element that clips or scrolls cannot cast either shadow. This includes `scroll`, `list` and any `overflow` other than `visible`. Put a `drop-shadow()` on an element around it.
+
+### Layer gradients behind a container
+
+`background-image` takes up to four gradients, separated by commas. The first one paints above the others. This card puts a glow over a diagonal gradient:
+
+```contract
+component App:
+  view:
+    view height=160 background-image="radial-gradient(circle at 25% 50%, #ffffff66, transparent 70%), linear-gradient(45deg, navy, teal)"
+```
+
+This app passes `exact check` on the web, iOS and macOS. Each host takes different gradients:
+
+- **iOS and macOS** draw linear and radial layers.
+- **Android** draws one linear gradient. Keep only the `linear-gradient()` layer there. To ship both versions in one app, choose by platform as in the example below.
+- **The web** also draws `conic-gradient()`, `repeating-linear-gradient()`, stops in `px`, system colors such as `AccentColor` in a stop, and an `in <space>` interpolation clause (such as `in oklch`) between plain sRGB colors.
+- **Linux, Windows and terminal apps** refuse `background-image`. Use `background-color` instead.
+
+On iOS, macOS and Android, each gradient can expand to at most 16 stops (stops after `0%` or before `100%`, `transparent` stops and transitions between different nonzero alphas add extra stops). Write stop positions as percentages or omit them, and use fixed colors or `light-dark()`. These hosts accept `background-image` only on box containers such as `view`, `column` or `row`, and refuse it on other elements such as `text`, `button` or `scroll`. Put it on a container around the element.
+
+Write each `background-image` as a complete literal. To switch gradients, choose between complete literals, as in `background-image=(on ? "linear-gradient(45deg, navy, teal)" : "linear-gradient(90deg, navy, teal)")`. `exact check` refuses an interpolated angle or color on the web and iOS, built macOS and Android apps cannot parse one at run time (see [Diagnose a style refusal](platforms/android.md#diagnose-a-style-refusal)), and the web also refuses a gradient read from a string state.
+
+This app reads the platform from [`exactPage()`](../../@main/modules/BUILTINS.md#read-the-time-the-screen-and-the-page) to draw one gradient on Android and both layers on the web, iOS and macOS:
+
+```contract
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.platform == "android":
+        view height=160 background-image="linear-gradient(45deg, navy, teal)"
+      else:
+        view height=160 background-image="radial-gradient(circle at 25% 50%, #ffffff66, transparent 70%), linear-gradient(45deg, navy, teal)"
+```
 
 ## Publish a value to a web stylesheet
 
@@ -460,6 +515,8 @@ The button is as wide as the longest of these titles and its own, in its current
 - `symbol:sf/<name>` names an SF Symbol. If the name matches a Forma icon or a role, the compiler uses that icon or role and warns with `lower-symbol-alias`. For example, `symbol:sf/gearshape` becomes `symbol:settings`. For other SF Symbols, `exact check` warns with `lower-symbol-platform` about hosts listed under `host` in `app.json` that leave the image blank.
 - `symbol:icon.<name>` is an icon token from the `icons` block of `app.forma` (see [Design tokens with Forma](forma.md)), such as `icon.split = icon(sf "rectangle.split.2x1", svg "icons/split.svg")`. `sf` names an SF Symbol, and `svg` names a file under `assets/` by its path there.
 
+To change a symbol, write each one in the image's source, as in `image (liked ? "symbol:heart-fill" : "symbol:heart") alt=""`. Unless the app declares icons in `app.forma` or template images in `app.json`, an image on the web cannot take a changing symbol from a state or a function call, and cannot change between a symbol and a file. For the latter, use two images and an `if`.
+
 ```contract
 component App:
   view:
@@ -530,7 +587,7 @@ On every host, `width`, `min-width` and `max-width` take three [CSS sizing keywo
 
 A flex item with `width="max-content"` can shrink. Set `min-width="max-content"` to keep it from shrinking below that width. To switch a bound from state, choose between literal values, as in `max-width=(capped ? "max-content" : "none")`.
 
-For `height`, `min-height` and `max-height`, all three keywords use the content height after wrapping at the chosen width. A scroller with `max-height="max-content"` can still grow as tall as its contents. Give it a limit such as `max-height=400` to make longer content scroll.
+For `height`, `min-height` and `max-height`, all three keywords use the content height after wrapping at the chosen width. A scroller sized by one of them, in `height` or `max-height`, can still grow as tall as its contents. Give it a limit such as `max-height=400` to make longer content scroll.
 
 ## Calculated sizes, padding and offsets
 

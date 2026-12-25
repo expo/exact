@@ -144,6 +144,25 @@ pub fn scroll_offset(props: &exact_core::scene_delta::Properties, prop: PropId) 
     }
 }
 
+/// Whether a plan has an ordinary scroll that opens at its trailing edge.
+pub fn has_scroll_from_end(p: &Plan) -> bool {
+    p.nodes.iter().any(|node| {
+        node.node_type == NodeType::ScrollView as u8
+            && node.bindings.iter().map(|id| p.binding(id)).any(|b| {
+                option(&b, PropId::ScrollStart)
+                    && crate::literal_value(p, &b).is_some_and(|v| v.as_str() == Some("end"))
+            })
+    })
+}
+
+/// Whether an ordinary horizontal scroll opens at its trailing edge.
+pub fn scroll_opens_at_end(props: &exact_core::scene_delta::Properties) -> bool {
+    use exact_core::scene_delta::columns::Value;
+    props.carried().is_some_and(|props| {
+        matches!(props.get(PropId::ScrollStart as u16), Some(Value::Str(word)) if word.with_str(|s| s == "end"))
+    })
+}
+
 pub fn uses_selection(p: &Plan) -> bool {
     p.nodes.iter().any(|n| selection(p, &n).is_some())
 }
@@ -279,7 +298,7 @@ fn style_bindings(p: &Plan, id: NodesId) -> impl Iterator<Item = (StyleId, Bindi
 
 // Keep the inset test inside the selected list paths in release products.
 #[inline(always)]
-fn unsupported_window_inset(p: &Plan, b: &BindingsRow) -> bool {
+fn unsupported_window_inset(p: &Plan, b: &BindingsRow, vertical: bool) -> bool {
     use StyleId::{
         ColumnGap, PaddingBottom, PaddingInlineEnd, PaddingInlineStart, PaddingLeft, PaddingRight,
         PaddingTop, RowGap,
@@ -289,6 +308,7 @@ fn unsupported_window_inset(p: &Plan, b: &BindingsRow) -> bool {
     }
     let horizontal_padding = match StyleId::from_bit(u32::from(b.id)) {
         Some(PaddingLeft | PaddingRight | PaddingInlineStart | PaddingInlineEnd) => true,
+        Some(PaddingTop | PaddingBottom) if vertical => return false,
         Some(PaddingTop | PaddingBottom | RowGap | ColumnGap) => false,
         _ => return false,
     };
@@ -303,13 +323,22 @@ fn unsupported_window_inset(p: &Plan, b: &BindingsRow) -> bool {
     }
 }
 
+/// Whether the host reports the padding above and below its rows to the window.
+fn places_vertical_padding(host: AdmissionHost, links: &crate::Links) -> bool {
+    use AdmissionHost::{AndroidCanvas, AppKit};
+    matches!(host.presenter(), AppKit | AndroidCanvas) || host.uikit_viewport(links.style_column)
+}
+
 /// Whether a virtualized list uses container insets, a non-block axis, or a window policy
 /// outside the windowed fast path (rendered eagerly on contextual hosts).
 pub(crate) fn fallback_eager(p: &Plan, id: NodesId, links: &crate::Links) -> bool {
     let hostless = links.regions.is_some_and(|r| r.hostless_lists());
-    let end = hostless || places_end(AdmissionHost::CURRENT);
-    bindings(p, id)
-        .any(|b| window_policy_gap(p, &b, end).is_some() || unsupported_window_inset(p, &b))
+    let host = links.admission_host();
+    let end = hostless || places_end(host);
+    let vertical = places_vertical_padding(host, links);
+    bindings(p, id).any(|b| {
+        window_policy_gap(p, &b, end).is_some() || unsupported_window_inset(p, &b, vertical)
+    })
 }
 
 pub const SECTION_REORDER: bool = cfg!(any(not(exact_core_product), exact_section_reorder));
@@ -1266,18 +1295,9 @@ pub(super) fn inspect<const SELECT: u32>(
         count("list.nested-window".into(), AdmissionSite::Node(id));
     }
     if !crate::theme::contextual(links) {
-        let vpad = matches!(
-            host.presenter(),
-            AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
-        ) || host.uikit_viewport(links.style_column);
+        let vertical = places_vertical_padding(host, &links);
         for (site, b) in binding_sites(p, id) {
-            let vertical = vpad
-                && b.kind == BindingKind::Style
-                && matches!(
-                    StyleId::from_bit(u32::from(b.id)),
-                    Some(StyleId::PaddingTop | StyleId::PaddingBottom)
-                );
-            if !vertical && unsupported_window_inset(p, &b) {
+            if unsupported_window_inset(p, &b, vertical) {
                 count("list.window-insets".into(), site);
             }
             if let Some(r) = window_policy_gap(p, &b, places_end(host)) {

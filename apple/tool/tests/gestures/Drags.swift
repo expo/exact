@@ -1,6 +1,28 @@
 import XCTest
 
 final class Observe: XCTestCase {
+  func testChoiceActivates() {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    func hears(_ name: String) {
+      XCTAssertTrue(
+        app.staticTexts[name].waitForExistence(timeout: 5),
+        "expected \(name) in \(app.staticTexts.allElementsBoundByIndex.map(\.label))")
+    }
+    hears("none")
+    app.switches["Switch"].tap()
+    hears("switch")
+    app.buttons["Size"].tap()
+    app.buttons["Large"].tap()
+    hears("select")
+    app.sliders["Level"].adjust(toNormalizedSliderPosition: 0.8)
+    hears("level")
+    // Only the input event of a drag runs this action.
+    app.sliders["Drag"].adjust(toNormalizedSliderPosition: 0.8)
+    hears("refused")
+  }
+
   func testSwipeBack() {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()
@@ -240,6 +262,15 @@ final class Observe: XCTestCase {
     expect("second finger", [1: 1])
     try drag("Pan", [CGVector(dx: 60, dy: 0)])
     expect("pan", [4: 1])
+    let panned = app.staticTexts["panned"]
+    XCTAssertEqual(numbers(panned.label).first, 0, panned.label)
+    // The pan that begins keeps the drag through a change of course.
+    try drag("Pan", [y(60), CGVector(dx: 60, dy: 60)])
+    expect("pan down, then across", [4: 1])
+    let travel = numbers(panned.label)
+    XCTAssertEqual(travel.first, 1, panned.label)
+    XCTAssertEqual(travel[1], 60, accuracy: 2, panned.label)
+    XCTAssertTrue((1...30).contains(travel[2]), panned.label)
     try drag("Photo", [CGVector(dx: 60, dy: 0)])
     expect("photo", [3: 1])
     try drag("Photo", [CGVector(dx: 60, dy: 0), .zero])

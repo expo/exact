@@ -229,7 +229,7 @@ fn burst_keys_need_a_handler_to_support_request_claims() {
 }
 
 #[test]
-fn request_assertions_accept_repeated_values_only_on_wired_controls() {
+fn request_assertions_accept_repeated_and_refused_values_only_on_wired_controls() {
     let dir = crate::replay::Dir(crate::replay::fresh().unwrap());
     std::fs::write(
         dir.0.join("app.contract"),
@@ -244,6 +244,7 @@ fn request_assertions_accept_repeated_values_only_on_wired_controls() {
     column:
       input type="range" value=level step=5 input=adjust aria-label="Volume" testId="volume"
       input type="radio" value="red" checked=(color == "red") change=choose aria-label="Red" testId="red"
+      input type="range" value=level aria-label="Unwired" testId="unwired"
       input aria-label="Title" testId="title"
 "#,
     )
@@ -252,6 +253,10 @@ fn request_assertions_accept_repeated_values_only_on_wired_controls() {
         r#"test "unchanged":
   type "volume" "42"
   tap "red"
+  type "volume" "loud" expect refusal
+  expect no requests
+test "unwired":
+  type "unwired" "loud" expect refusal
   expect no requests
 test "focus only":
   tap "title"
@@ -263,12 +268,14 @@ test "focus only":
     let app = super::TestApp::new(&dir.0, &carrier);
     let check = |test| super::check(test, app, false, &super::Journal::default());
     let repeated = check(&tests[0]);
-    let focus = check(&tests[1]);
+    let unwired = check(&tests[1]);
+    let focus = check(&tests[2]);
     assert!(matches!(repeated.outcome(), super::Outcome::Held { .. }), "{repeated}");
     let super::Outcome::Unknown { obligation } = focus.outcome() else {
         panic!("{focus}");
     };
     assert!(obligation.contains("press title did not run its input handler"), "{focus}");
+    assert!(matches!(unwired.outcome(), super::Outcome::Unknown { .. }), "{unwired}");
 }
 
 #[test]
@@ -323,21 +330,23 @@ fn an_event_from_a_view_that_does_not_listen_is_false() {
 }
 
 #[test]
-fn a_failed_expectation_after_deferred_fetches_is_false_and_a_failed_step_unknown() {
-    let root =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/late-replies");
+fn a_failed_expectation_after_deferred_replies_is_false_and_a_failed_step_unknown() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures");
     let carrier = exact_session::built_carrier();
-    let app = super::TestApp::new(&root, &carrier);
-    for test in super::read(&root).unwrap() {
-        let claim = super::check(&test, app, false, &super::Journal::default());
-        let outcome = claim.outcome();
-        let expected = if test.name.starts_with("fails at 28:") {
-            matches!(outcome, super::Outcome::False { .. })
-        } else if test.name.starts_with("fails at ") {
-            matches!(outcome, super::Outcome::Unknown { .. })
-        } else {
-            matches!(outcome, super::Outcome::Held { .. })
-        };
-        assert!(expected, "{claim}");
+    for (fixture, untrue) in [("late-replies", "fails at 28:"), ("held-calls", "fails at 17:")] {
+        let root = fixtures.join(fixture);
+        let app = super::TestApp::new(&root, &carrier);
+        for test in super::read(&root).unwrap() {
+            let claim = super::check(&test, app, false, &super::Journal::default());
+            let outcome = claim.outcome();
+            let expected = if test.name.starts_with(untrue) {
+                matches!(outcome, super::Outcome::False { .. })
+            } else if test.name.starts_with("fails at ") {
+                matches!(outcome, super::Outcome::Unknown { .. })
+            } else {
+                matches!(outcome, super::Outcome::Held { .. })
+            };
+            assert!(expected, "{claim}");
+        }
     }
 }

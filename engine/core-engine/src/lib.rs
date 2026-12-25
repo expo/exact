@@ -27,7 +27,7 @@ mod data;
 pub mod sounds;
 #[cfg(not(exact_core_no_std))]
 pub use data::stream;
-pub use data::{Capability, DataPath};
+pub use data::Capability;
 
 /// The source declared by the live owner of a one-shot HTTP capability.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -389,8 +389,6 @@ impl CoreEngine {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     // A native reveal owns both the list window seek and the post-apply scroll.
     const HOST_REVEALS: bool = cfg!(all(
@@ -918,8 +916,6 @@ where
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> Engine
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     type Capability = Capability;
 
@@ -1060,32 +1056,12 @@ where
             && queued.order == clock_arm::PostedOrder::Arrival
             && !self.plan.modules.is_empty()
         {
-            use exact_engine_api::ContentOwnerId;
-            match *input {
-                Event::Press { node } => self
-                    .node_generation(node)
-                    .map(|generation| ContentOwnerId { node, generation }),
-                #[cfg(exact_native)]
-                Event::Native {
-                    target,
-                    kind,
-                    ref value,
-                    ..
-                } if kind == exact_scene::NativeEvent::Submit
-                    || cfg!(exact_press_detail)
-                        && kind == exact_scene::NativeEvent::Activate
-                        && !value.is_empty() =>
-                {
-                    Some(ContentOwnerId {
-                        node: target.node,
-                        generation: target.generation,
-                    })
-                }
-                _ => None,
-            }
+            self.person_behind(input)
         } else {
             None
         };
+        #[cfg(all(exact_native, feature = "app-modules", exact_names_issuers))]
+        let issuer = self.issuing_action(input);
         let mut writes = Vec::new();
         #[cfg(any(exact_native, exact_engine_development))]
         self.start_password_turn();
@@ -1134,6 +1110,12 @@ where
             self.calls
                 .activated
                 .extend(turn.released.iter().map(|&ticket| (ticket, origin)));
+        }
+        #[cfg(all(exact_native, feature = "app-modules", exact_names_issuers))]
+        if let Some(name) = issuer.filter(|_| verdict == Verdict::Accepted) {
+            let released = &self.log.turns.last().expect("recorded input").released;
+            let named = released.iter().map(|&ticket| (ticket, name));
+            self.calls.issuers.extend(named);
         }
         #[cfg(exact_engine_development)]
         if let Some((input, old)) = dev_aimed {
@@ -1255,6 +1237,11 @@ where
         } else {
             result
         }
+    }
+
+    #[cfg(exact_names_issuers)]
+    fn take_measure_error(&mut self) -> Option<String> {
+        self.log.measure_error.take()
     }
 
     #[cfg(not(exact_core_no_std))]
