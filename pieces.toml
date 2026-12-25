@@ -616,6 +616,7 @@ grow = [
   [27, "On the web, a pressed element takes the opacity and scale of its `:active` block and eases to them."],
   [52, "Publish a constant condition that owns a child's state like its arm. A page with `if true` around a component that owns state did not build: the state counted as local to a region that can change."],
   [425, "Sites can publish metadata, styles, analytics, structured data and imports on every web page while the server checks script hashes and route module integrity."],
+  [12, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
 ]
 
 [[piece]]
@@ -1977,6 +1978,7 @@ grow = [
   [12, "A test lists the Swift that a build would link, so an iOS app never loses a feature in the prebuilt device host without a word."],
   [34, "An iOS photo measures both fingers in its own coordinates and still delivers taps and holds to the buttons under them, also in sheets and pagers."],
   [21, "The title and buttons of a page's header show in the iOS bar of an app that uses no other bar feature."],
+  [1, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
 ]
 
 [[piece]]
@@ -3037,6 +3039,7 @@ grow = [
   [67, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
   [13, "Paints the background of inline text behind its glyphs, with round ends, also in shortened, right-to-left and selectable paragraphs."],
   [8, "Move blocks out of two development files near the line limit. Two files near the limit of 1,500 lines change often: development/mod.rs of the engine (1,481) and controls_tests.rs of the session (1,485)."],
+  [89, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
 ]
 
 [[piece]]
