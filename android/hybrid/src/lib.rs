@@ -17,6 +17,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[cfg(any(exact_app_scheme, not(exact_core_product)))]
 mod app_scheme;
+#[cfg(all(exact_native, exact_audio))]
+pub mod audio;
 #[cfg(all(exact_native, exact_backdrop_blur))]
 mod backdrop_blur;
 mod core_engine;
@@ -176,7 +178,8 @@ pub struct Session {
     pub(crate) roots: Vec<u32>,
     pub(crate) cover_roots: BTreeSet<u32>,
     pub(crate) prev_quiet: BTreeMap<u32, (f32, f32, bool)>,
-    pub(crate) sent_nodes: HashMap<u32, u32>,
+    /// The generation sent for each node, and whether it was disabled.
+    pub(crate) sent_nodes: HashMap<u32, (u32, bool)>,
     pub(crate) sent_geom: HashMap<u32, crate::delta::SentGeom>,
     pub(crate) sent_geom_walks: u64,
     pub(crate) sent_children: HashMap<u32, Vec<u32>>,
@@ -221,6 +224,8 @@ pub struct Session {
     pub(crate) tier2_delta: tier2_text::Tier2DeltaState,
     #[cfg(all(exact_native, exact_video))]
     pub(crate) live_videos: BTreeSet<u32>,
+    #[cfg(all(exact_native, exact_audio))]
+    pub(crate) sent_audio: Vec<u8>,
     #[cfg(exact_vectors)]
     pub(crate) live_vectors: BTreeSet<u32>,
     #[cfg(feature = "ibex-carrier")]
@@ -508,6 +513,8 @@ impl Session {
             tier2_delta: tier2_text::Tier2DeltaState::default(),
             #[cfg(all(exact_native, exact_video))]
             live_videos: BTreeSet::new(),
+            #[cfg(all(exact_native, exact_audio))]
+            sent_audio: Vec::new(),
             #[cfg(exact_vectors)]
             live_vectors: BTreeSet::new(),
             #[cfg(feature = "ibex-carrier")]
@@ -655,7 +662,14 @@ impl Session {
 
     /// Take newly issued HTTP requests queued by the loader since the previous call.
     pub fn take_http_requests(&mut self) -> Vec<PendingHttp> {
-        std::mem::take(&mut self.transport.started)
+        let mut started = std::mem::take(&mut self.transport.started);
+        for request in &mut started {
+            let exchange = self.transport.exchanges.get(&request.id);
+            let asker = exchange.and_then(|x| self.loader.asker(x));
+            let limit = asker.and_then(|cap| self.engine.request_limit(cap));
+            request.limit = limit.unwrap_or(0);
+        }
+        started
     }
 
     /// Take IDs of already-dispatched HTTP requests cancelled by the loader (`LLP 1240.001` D4).

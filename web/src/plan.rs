@@ -1057,6 +1057,16 @@ impl<'p> Plan<'p> {
         })
     }
 
+    /// Every arm around children that a component shows more than once.
+    pub(crate) fn keyed_fill_arms(&self) -> impl Iterator<Item = ArmsId> + '_ {
+        self.component_use_frames
+            .iter()
+            .filter_map(|frame| self.fill_call(frame.slot_arm?))
+            .filter(|u| self.keyed_fills().contains(&u.def))
+            .flat_map(|u| self.lexical_arms(self.caller_arm(u)))
+            .map(|(arm, _)| arm)
+    }
+
     pub(crate) fn repeat_regions(
         &self,
         arm: Option<ArmsId>,
@@ -1234,6 +1244,21 @@ impl<'p> Plan<'p> {
     ) -> Option<(&[usize], &[usize])> {
         let (nodes, regions, uses, slots) = self.children_all(parent, arm);
         (uses.is_empty() && slots.is_empty()).then_some((nodes, regions))
+    }
+
+    /// Whether a region, component, slot or head outside any arm comes before `order` in a parent.
+    /// The markup leaves a head out, and the first update puts its place holder in.
+    pub(crate) fn rows_before(&self, parent: Option<exact_plan::NodesId>, order: u32) -> bool {
+        let (nodes, regions, uses, slots) = self.children_all(parent, None);
+        let head = |node: exact_plan::NodesRow| {
+            node.node_type == exact_kernel_style::NodeType::Head as u8 && node.order < order
+        };
+        nodes
+            .iter()
+            .any(|i| head(self.node(exact_plan::NodesId(*i as u32))))
+            || regions.iter().any(|i| self.regions[*i].order < order)
+            || uses.iter().any(|i| self.component_uses[*i].order < order)
+            || slots.iter().any(|i| self.component_slots[*i].order < order)
     }
 
     /// Whether an element of the root view holds this region and nothing else.

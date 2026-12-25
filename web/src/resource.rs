@@ -49,6 +49,7 @@ fn independent_turns(plan: &Plan) -> bool {
         || !plan.mutations.is_empty()
         || plan.facts.replies.enabled()
         || crate::live_reads::enabled(plan)
+        || plan.has_timeouts()
         || !plan.resource_pages.is_empty()
         || crate::list_window::enabled(plan)
         || crate::web_persist::has_persisted_slots(plan)
@@ -443,6 +444,8 @@ impl<'a> NodeContext<'a> {
         let mut form_attrs = (form && !plan.route_splits.is_empty()).then(Vec::new);
         let mut always_shown = false;
         let mut sizing = String::new();
+        let mut sheet_visit = None;
+        let sheets = split::declared_sheets(plan) && plan.facts.cold_region.is_none();
         let (mut presentation, mut modal_key) = (None, String::from("''"));
         let level = shape.map(|(_, site)| site.level);
         let site_expr = || level.map_or_else(|| id.to_string(), |level| format!("s[{level}]"));
@@ -610,6 +613,10 @@ impl<'a> NodeContext<'a> {
                     let head = (node.node_type == NodeType::Head as u8)
                         .then(|| crate::head::field(prop))
                         .flatten();
+                    if sheets && prop == PropId::NavigationBack {
+                        let name = read(census);
+                        attrs.push(format!("'data-sheet-back':{name}"));
+                    }
                     let nav = matches!(prop, PropId::NavigationKey | PropId::NavigationBack);
                     let inert_key = prop == PropId::NavigationKey
                         && !outlet.is_empty()
@@ -681,12 +688,25 @@ impl<'a> NodeContext<'a> {
                             scroll_frame = format!(",scrollFrame:items[{index}][0]");
                         }
                         let value = keep(census, value)?;
-                        let visit = (split && !plan.route_splits.is_empty())
-                            .then(|| split::visit_id(plan, scope, node.arm))
+                        let declared = sheets
+                            && !split::top_only(plan)
+                            && (!split::owns_modal_presentation(plan, node_site)
+                                || props::direct(plan, node_site, PropId::NavigationPresentation)
+                                    == Some("modal"));
+                        let entry = (declared || split && !plan.route_splits.is_empty())
+                            .then(|| split::visit_entry(plan, scope, node.arm))
                             .flatten();
+                        let visit = entry
+                            .as_ref()
+                            .filter(|_| split && !plan.route_splits.is_empty())
+                            .map(|item| format!("{item}[0]"));
                         let identity = visit
                             .as_ref()
                             .map_or_else(|| value.clone(), |id| format!("String({id})"));
+                        if declared {
+                            let lookup = || split::visit_by_key(plan, &identity, false);
+                            sheet_visit = Some(entry.unwrap_or_else(lookup));
+                        }
                         sizing = split::form_attrs(plan, node_site, b.expr, scope, &identity);
                         let (key, top) = match visit.as_deref() {
                             Some(id) => (id, "routeTop()[0]"),
@@ -1190,6 +1210,10 @@ impl<'a> NodeContext<'a> {
                 row
             };
             let row = part.wrap(plan, id, row);
+            let row = match sheet_visit {
+                Some(visit) => format!("routeSheet({visit},{row})"),
+                None => row,
+            };
             if let Some((shapes, site)) = shape {
                 return Ok(shapes.row(site, row));
             }
@@ -1373,16 +1397,10 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     js.push_str(if turned { ";" } else { ")} " });
     js.push_str(&view_fns);
     let mut template = runtime(simple_get, dependent, turned || sources::can_reask(plan));
-    if active::focus_placement(plan) {
-        use crate::control_emission::{FOCUSED_CURSOR, FOCUSED_PLACEMENT, ROW_PLACEMENT};
-        template.patch("let cursor=parent.firstElementChild;", FOCUSED_CURSOR)?;
-        template.after("let node=old.get(row.key);", "const fresh=!node;")?;
-        template.patch(ROW_PLACEMENT, FOCUSED_PLACEMENT)?;
-    }
-    if census.fragment.is_some() && crate::tint::enabled(plan) {
-        js.push_str(crate::bindings::MODE_SHEET);
-        crate::bindings::skip_sheet(&mut template)?;
-        template.before("node.remove();", "if(node!==modeSheet)")?;
+    let embedded = census.fragment.is_some() || census.embed.is_some();
+    active::keep_focused_row(plan, embedded, &mut template)?;
+    if census.fragment.is_some() {
+        crate::bindings::index_rows(&mut template, true, false)?;
     }
     let template = request_mount(&template, plan)?;
     let template = crate::head::simple_patch(plan, &template, census)?;
