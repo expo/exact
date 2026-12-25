@@ -596,6 +596,9 @@ grow = [
   [27, "Web apps restore focus, field choices and scroll positions on return, reveal fragment targets when no position was saved and keep windows with different queries separate."],
   [1, "A standalone Mac app moves a video with fastSeek and starts a finished one over, and a web player keeps a time that durationchange chooses."],
   [98, "Web menus follow keyboard focus across popovers and route changes, hints show shortcuts over blur without shifting the blur layer, and the publisher flags reserved alert IDs and blur radii without a matching material."],
+  [41, "A page that a host renders for each request loads the page that Back or Forward leads to after a reload, where another page of the app can open it in place."],
+  [4, "An answer of app.ts that a route guard waits for comes after the commit, so the guard is asked again."],
+  [40, "Web split panes preserve scroll positions under sheets and across tabs, release resized offsets when columns no longer fit, refresh hidden lists on reveal and keep folded controls out of the tab order."],
 ]
 
 [[piece]]
@@ -1929,6 +1932,9 @@ grow = [
   [81, "A button around an element with a gesture is pressed by a tap, and a drag, a hold or a scroll on that element does not press it."],
   [14, "A standalone Mac app moves a video with fastSeek and starts a finished one over, and a web player keeps a time that durationchange chooses."],
   [932, "An iOS app can answer module calls in Rust with dependencies from Cargo or the app."],
+  [97, "A press of the record button without microphone permission leads the person to the app and its Settings page."],
+  [43, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
+  [2, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
 ]
 
 [[piece]]
@@ -2967,6 +2973,9 @@ grow = [
   [40, "A list checks that mounted rows fill the viewport where an instant reveal will move the clip, because the clip moves before the next scroll report is answered."],
   [129, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
   [18, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
+  [3, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
+  [6, "Align style checks and painting with browser values. Reject empty SVG transform arguments and fractional z-index templates."],
+  [1, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
 ]
 
 [[piece]]
@@ -4110,6 +4119,7 @@ grow = [
   [3, "A length in `lh` is the used line height of its own element: layout measures a line of the element's font and solves these lengths again when the text size or the fonts change."],
   [63, "The text measure takes a pill as one run with its own room."],
   [9, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
+  [6, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
 ]
 
 [[piece]]
@@ -4215,6 +4225,8 @@ grow = [
   [1, "Keep a live WebView in a floating macOS reading panel. The modules team adds app-owned controls to Reading Room on 2026-12-24."],
   [1, "Open linked articles in private tabs in Reading Room. On 2026-12-24 the modules team adds a tab strip to the macOS Reading Room app."],
   [412, "An iOS app can answer module calls in Rust with dependencies from Cargo or the app."],
+  [2, "A press of the record button without microphone permission leads the person to the app and its Settings page."],
+  [194, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
 ]
 
 [[piece]]
@@ -5242,6 +5254,7 @@ grow = [
   [234, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
   [170, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
   [132, "A packaged Windows app shows its placed buttons in the window's menu bar, with the focused field's edit commands, and sends the page the keys that its shortcuts name."],
+  [242, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
 ]
 
 [[piece]]
@@ -5825,6 +5838,9 @@ grow = [
   [1, "The Mac refuses the new property until the next commit."],
   [98, "Lets a tool capture, resize and measure the window of a Mac app in development while it is hidden: element frames, scroll positions, probe numbers and a picture that waits for the current Metal frame."],
   [61, "A standalone Mac app moves a video with fastSeek and starts a finished one over, and a web player keeps a time that durationchange chooses."],
+  [86, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
+  [67, "Rows and buttons in a native Mac popover react to the pointer."],
+  [80, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
 ]
 
 [[piece]]
