@@ -20,13 +20,13 @@ are checked against cli/tables/operations.toml.
 ## functions
 at: xs.at(i) -> T?  (-1 is last)
 calendarAdd: calendarAdd(day, n, "days"|"months"|"years") -> string?  (YYYY-MM-DD)
-calendarDiff: calendarDiff(from, to, "years"|"months"|"days") -> number?  (YYYY-MM-DD)
+calendarDiff: calendarDiff(from, to, "years"|"months"|"days") -> number?
 concat: xs.concat(ys) -> T[]
 elementFromPoint: elementFromPoint(x, y) -> string?
 filter: xs.filter(x => bool) -> T[]
 flat: xs.flat() -> T[]
 first: first(xs) -> T?
-formatDate: formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow") -> string
+formatDate: formatDate(msOrDay, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short") -> string
 formatDay: formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
 formatDecimal: (cents to "12.34"; literal digits)
 formatNumber: formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string  (99.6%)
@@ -39,14 +39,17 @@ join: xs.join(sep) -> string
 length: s.length -> number  (text or list)
 map: xs.map(x => U) -> U[]
 measure: (action)
-parseNumber: (none for "12px")
+params: params(router, name) -> string[]
+parseNumber: parseNumber(text) -> number?  (none for "12px")
 performanceNow: (ms since launch)
 rangeFrame: (action)
 reset: reset(r, url) -> Router
 round: (half up)
 scrollMetrics: scrollMetrics(id) -> ScrollMetrics?
 slice: s.slice(start, end?) -> text|list
+select: select(router, tab) -> Router
 sortBy: sortBy(xs, x => key, "desc"?) -> T[]  (stable)
+split: text.split(sep) -> string[]
 t: t("key", name=value) -> string  (localized)
 toFixed: (literal digits)
 toString: x.toString() -> string
