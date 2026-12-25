@@ -454,6 +454,23 @@ component Card(@head?: view, @footer: view):
     assert_eq!(refusals(&app("", named)), [""; 0]);
     let both = "  slot\n  view:\n    column:\n      children\n";
     assert_eq!(refusals(&app(lost, both)), [""; 0]);
+    // Slots filled inside the content belong to the components in it.
+    let inner = "component Inner(@body: view):\n  view:\n    column:\n      @body\n";
+    let fill = "Inner():\n          @body:\n            text(\"lost\")\n";
+    for lost in [
+        format!("      {}", fill.replace("\n  ", "\n")),
+        format!("      column:\n        {fill}"),
+        "      list(height=100px):\n        @header:\n          text(\"lost\")\n".to_string(),
+    ] {
+        let refused = refusals(&format!("{}{inner}", app(&lost, named)));
+        assert_eq!(refused.len(), 1, "{lost}{refused:?}");
+        assert!(refused[0].starts_with("4:7 [syntax-no-slot] `Card`"));
+    }
+    // A condition is not content: the message names the line of what it shows.
+    let shown = format!("      if true:\n  {lost}");
+    let refused = refusals(&app(&shown, named));
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(refused[0].starts_with("5:9 [syntax-no-slot] `Card`"));
 }
 
 /// Nothing is indented under the components a route draws, so none of them

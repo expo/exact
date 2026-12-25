@@ -196,6 +196,18 @@ fn check_misplaced(name: &str, span: Span, empty: bool, conditional: bool, sink:
     ));
 }
 
+/// The first node under a use that belongs to no named slot. A condition is not content. A
+/// section or placeholder in it is refused on its own, with a better place for it.
+fn unnamed(children: &[Node]) -> Option<&Node> {
+    children.iter().find_map(|n| match n {
+        Node::Section { .. } | Node::Slot { .. } | Node::Empty(_) | Node::Hole(_) => None,
+        Node::When { .. } | Node::Match { .. } | Node::MatchArms { .. } | Node::Each { .. } => {
+            n.child_lists().find_map(|list| unnamed(list))
+        }
+        _ => Some(n),
+    })
+}
+
 /// The fills under one use, and the slots it must fill.
 fn check_use(
     callee: &Component,
@@ -247,13 +259,7 @@ fn check_use(
             ));
         }
     }
-    // A placeholder is judged with the fills, which name a better place for it.
-    let lost = children.iter().find(|n| {
-        !matches!(n, Node::Section { .. } | Node::Empty(_) | Node::Hole(_))
-            && !Node::walk(std::slice::from_ref(*n))
-                .any(|n| matches!(n, Node::Section { .. } | Node::Slot { .. }))
-    });
-    if let Some(lost) = lost.filter(|_| !slots.is_empty() && !draws_children) {
+    if let Some(lost) = unnamed(children).filter(|_| !slots.is_empty() && !draws_children) {
         let names = slots
             .iter()
             .map(|s| format!("`@{}:`", s.name))
