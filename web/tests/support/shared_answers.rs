@@ -136,18 +136,26 @@ fn a_gate_that_opens_takes_the_answer_of_an_equal_read() {
   url "https://diary.example/{n}"
 component App:
   state open = false
-  resource first = load(1) as shape string
+  state on = true
+  resource first = load(1) when on as shape string
   resource second = load(1) when open as shape string
   action show:
     open = true
+  action hide:
+    on = false
   view:
     column:
       text `${first} ${pending(first)}` testId="day"
       text `${second} ${pending(second)}` testId="near"
       button "Show" press=show testId="show"
+      button "Hide" press=hide testId="hide"
 "#;
-    let steps = [json!({"reply": 0, "body": "Mon"}), press("show")];
-    assert_eq!(frames(source, &steps)[2]["near"], "Mon true");
+    let answer = json!({"reply": 0, "body": "Mon"});
+    let shown = frames(source, &[answer.clone(), press("show")]);
+    assert_eq!(shown[2]["near"], "Mon true");
+    // A closed gate drops the answer, so nothing is left to take.
+    let shown = frames(source, &[answer, press("hide"), press("show")]);
+    assert_eq!(shown[3], json!({"day": " false", "near": " true"}));
 }
 
 #[test]
