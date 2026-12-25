@@ -1019,6 +1019,46 @@ component App:
   });
 }, 30000);
 
+test('a queue keeps a failure handler and the next send until a turn is accepted', async () => {
+  // The page cannot show a failure before Repair, so the reply and its recovery are both refused.
+  const source = `${saveSource}
+component App:
+  state divisor = 0
+  state handled = 0
+  mutation saved as shape bool queue
+    on failed(e):
+      handled = handled + 1
+  derive witness = 1 / (failed(saved) ? divisor : 1)
+  action submit:
+    send saved = save("first")
+    send saved = save("second")
+  action repair:
+    divisor = 1
+  view:
+    column:
+      button "Save" press=submit
+      button "Repair" press=repair
+      text \`\${handled} / \${failed(saved)} / \${witness}\` testId="status"
+`;
+  await exerciseSource(source, [['--dev']], async page => {
+    await page.route('https://save.example/**', () => {});
+    await page.goto('https://app.test/');
+    expect(await page.evaluate(async () => {
+      const {exact} = document.body;
+      const [save, repair] = document.querySelectorAll('button');
+      const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+      const seen = () => [document.querySelector('[data-testid=status]').textContent, exact.work.length];
+      save.click();
+      exact.deliver(exact.capabilities[0], {status:500, body:'', headers:[]});
+      await settled();
+      const refused = seen();
+      repair.click();
+      await settled();
+      return [refused, seen()];
+    })).toEqual([['0 / false / 1', 1], ['1 / false / 1', 2]]);
+  });
+}, 30000);
+
 test('a bound field edits the latest draft and keeps the other field', async () => {
   const source = readFileSync(new URL('../../apps/apple-fields/draft.contract', import.meta.url));
   await exerciseSource(source, [[], ['--dev']], async (page, {click, edit, show}) => {
