@@ -1318,7 +1318,18 @@ pub(crate) fn control_ancestors(p: &Plan) -> Vec<bool> {
                 if core::mem::replace(&mut ancestors[id.0 as usize], true) {
                     break;
                 }
-                at = parent(&p.node(id));
+                // A fixed direction stops inheritance before a computed ancestor.
+                let node = p.node(id);
+                let mut directions = node_bindings(p, &node)
+                    .filter(|b| b.is_style(crate::vocab::StyleId::Direction));
+                if matches!(
+                    directions.next().and_then(|b| b.direct_text(p)),
+                    Some("ltr" | "rtl")
+                ) && directions.next().is_none()
+                {
+                    break;
+                }
+                at = parent(&node);
             }
         }
     }

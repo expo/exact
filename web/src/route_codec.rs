@@ -1,7 +1,7 @@
 //! Compile the plan's typed URL codec and static redirects. Guards run after
 //! slot initialization so the same URL reader works at cold entry (LLP 1212 D4).
 
-use crate::control_emission::{choose, pick, select};
+use crate::control_emission::{choose, select};
 use crate::events::Template;
 use crate::plan::Plan;
 use crate::resource::{comma, quote};
