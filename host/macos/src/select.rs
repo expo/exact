@@ -274,6 +274,7 @@ selection_flags! {
         worker_engine: false,
         typography: true => "macosHasTypography" from selection::typography(plan)
             || exact_core_link::plan_uses_font_typography(plan),
+        middle_ellipsis: true => "macosHasMiddleEllipsis" from selection::middle_ellipsis(plan),
         text_box: true from has_style(plan, StyleId::TextBoxTrim),
         custom_fonts: true [standard_library] from exact_core_link::plan_uses_custom_fonts(plan),
         font_families: true derived(base.custom_fonts || base.archive_plan.markdown_runs
@@ -298,7 +299,7 @@ selection_flags! {
         overscroll: true [hint] derived(base.scroll && has_style(plan, StyleId::OverscrollBehaviorY)),
         virtual_lists: true derived(base.scroll && exact_core_plan::lists::uses_window(plan)),
         pinned_headers: true derived(base.scroll && selection::pinned_headers(plan)),
-        grouped_rows: true from presentation::has_grouped_rows(plan),
+        grouped_rows: true [hint] from presentation::has_grouped_rows(plan),
         viewport: true [hint],
         screen_reader: true from selection::reads_resource(plan, "exactViewport", &["screenReader"]),
         system_scheme: true derived(base.screen_reader || selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"])),
@@ -435,6 +436,7 @@ selection_flags! {
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),
         scale_keyframes: true => "macScaleKeyframes" derived(base.fades && exact_core_link::appkit_scale_keyframes(plan)),
+        scale_pairs: true => "macScalePairs" derived(base.fades && exact_core_link::appkit_scale_pairs(plan)),
         transitions: true,
         layout_transitions: true,
         hover: true [input] => "macosHasHover" from handles(plan, &[Hover]),

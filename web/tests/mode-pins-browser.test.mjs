@@ -8,7 +8,7 @@ import { windowModeTests, windowOrderTests, windowRepairTests, windowWriteBackTe
 
 let sites, directory, server;
 beforeAll(() => {
-  sites = modePublications();
+  sites = modePublications(process.env.EXACT_MODE_PINS_PREBUILT);
   ({ directory, server } = sites);
 });
 afterAll(() => sites?.close());

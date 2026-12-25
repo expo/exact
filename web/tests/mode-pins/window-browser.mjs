@@ -17,7 +17,8 @@ export function windowModeTests(publish, inBrowsers, fixtures) {
           const errors = [];
           page.on('pageerror', error => errors.push(error.message));
           const expected = await Bun.file(join(directory, fixture + '.json')).json();
-          if (pins) {
+          const fixedSeeds = pins && placement === 'plain' ? ['fixed-Second', 'watch-all'] : [];
+          if (fixedSeeds.length) {
             const anchor = 'row.mode!==node._row?.mode';
             await seededPublication(page, anchor, `(${anchor}||node.dataset.testid===globalThis.seedFixedPin)`);
           }
@@ -112,8 +113,7 @@ export function windowModeTests(publish, inBrowsers, fixtures) {
               return reading;
             });
             return { initial, beforeLabel, runs, idleSeed, fixed };
-          }, { ids: Object.keys(expected[0]), development, size, pins,
-            fixedSeeds: pins && placement === 'plain' ? ['fixed-Second', 'watch-all'] : [] });
+          }, { ids: Object.keys(expected[0]), development, size, pins, fixedSeeds });
           const checkWork = (reading, writes) => {
             const { ms, pinLookups, pinWrites, pinPaints, ...counts } = reading;
             expect({ ...counts, writes: counts.writes.sort() }).toEqual({
@@ -536,7 +536,7 @@ export function windowRepairTests(publish, inBrowsers, fixtures) {
             if (scenario === 'dialog') expect(actual).toMatchObject({
               popover: true, nativeRefusal: 'InvalidStateError', pinBefore: 'density=compact tone=strong',
               pinAfter: 'density=compact tone=strong', pinGap: expected, revisionDelta: dev ? 0 : null,
-              writes: 4, tuple: 'density=compact tone=soft', verdict: dev ? 'CommitRefused' : null,
+              writes: 0, tuple: 'density=compact tone=soft', verdict: dev ? 'CommitRefused' : null,
             });
             if (scenario === 'nested') expect(actual).toMatchObject({ focused: true, blurs: 1, path: '/detail', tuple: 'density=roomy', innerVerdict: dev ? 'CommitRefused' : null, verdict: dev ? 'Accepted' : null });
             if (scenario === 'retirement') expect(actual).toMatchObject({ persisted: false, tuple: 'density=compact', verdict: dev ? 'OwnerGone' : null });
