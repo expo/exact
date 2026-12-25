@@ -2091,6 +2091,7 @@ grow = [
   [40, "Draw system colours in an SVG on iOS. An SVG paint with a system colour, such as `-exact-secondary-grouped-background`, was refused on iOS, written out or through a Forma token."],
   [94, "A text can have room between its lines while every line keeps the height that its text style or font gives."],
   [8, "Give the two host builders room for the next change. A source file holds at most 1,500 lines. core_product.rs has 1,452 and 64 changes in two days, links_desktop.rs 1,466 and 42, and the macOS build_tests.rs 1,495 and 25."],
+  [51, "An iOS page can keep its navigation bar clear or opaque while it scrolls, and keep it minimized until the scroll reaches the top."],
 ]
 
 [[piece]]
@@ -4403,6 +4404,7 @@ grow = [
   [8, "Split the layout seam's output and tree code into modules. A source file holds at most 1,500 lines, and layout_seam.rs has 1,489 while several layout changes are being written."],
   [64, "A text can have room between its lines while every line keeps the height that its text style or font gives."],
   [12, "The engine can ask whether a pending edit changed a node's properties, so a text that changes inside a reorder list is published from its own row."],
+  [2, "An iOS page can keep its navigation bar clear or opaque while it scrolls, and keep it minimized until the scroll reaches the top."],
 ]
 
 [[piece]]
