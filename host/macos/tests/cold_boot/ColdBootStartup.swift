@@ -2,7 +2,8 @@ import AppKit
 import Foundation
 
 func macSystemTextWeight(_ font: CTFont, _ weight: UInt32) -> CTFont {
-  preconditionFailure("background launch prepared menu fonts")
+  precondition(!ExactWindow.headless, "background launch prepared menu fonts")
+  return font
 }
 
 let macAccessory = false
