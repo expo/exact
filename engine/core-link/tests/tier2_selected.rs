@@ -897,6 +897,8 @@ fn open_line_height_tracks_pixels_factors_and_inherited_values() {
         ),
         (Value::str("\t.15e1rem\n"), Set(Rem(1.5_f32.to_bits()))),
         (Value::str(" NORMAL "), Set(Auto)),
+        (Value::str(" -Exact-Gap( 4.5px ) "), Set(Length(!288))),
+        (Value::str("-exact-gap(0px)"), Set(Length(!0))),
         (Value::str(""), Clear),
         (Value::str("  "), Clear),
         (Value::str(" unset "), Clear),
@@ -909,7 +911,21 @@ fn open_line_height_tracks_pixels_factors_and_inherited_values() {
     assert_eq!(open(&overflow), None);
     assert_eq!(full(&overflow), None);
     for word in [
-        "-1px", "40.px", "NaNpx", "1e999px", "40pxpx", "4é", "-40%", "1.5", "3e37em", "3e39%",
+        "-1px",
+        "40.px",
+        "NaNpx",
+        "1e999px",
+        "40pxpx",
+        "4é",
+        "-40%",
+        "1.5",
+        "3e37em",
+        "3e39%",
+        "-exact-gap(-4px)",
+        "-exact-gap(4px",
+        "-exact-gap(1em)",
+        "gap(4px)",
+        "(4px)",
     ] {
         let value = Value::str(word);
         assert!(matches!(full(&value), Some(Invalid(_))), "{word}");
