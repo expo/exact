@@ -1906,6 +1906,7 @@ grow = [
   [60, "A reader who selects two separate pieces of text in a Markdown field can format both with one command and restore both with one Undo."],
   [7, "Show and accept a time after midnight in an overnight range on the Mac. `input type=\"time\" min=\"23:00\" max=\"02:00\"` allows 23:00 through 02:00."],
   [348, "A long press or a secondary click reaches the contextmenu action of any element on iOS and names the character under it, with the gesture arbitration, the hit test and the text measurement that this takes."],
+  [9, "A Mac app can pause its work when its window is covered, minimized or hidden."],
 ]
 
 [[piece]]
@@ -2935,6 +2936,7 @@ grow = [
   [1, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
   [9, "A long press or a secondary click reaches the contextmenu action of any element on iOS and names the character under it, with the gesture arbitration, the hit test and the text measurement that this takes."],
   [105, "A length in `lh` is the used line height of its own element: layout measures a line of the element's font and solves these lengths again when the text size or the fonts change."],
+  [16, "A Mac app can pause its work when its window is covered, minimized or hidden."],
 ]
 
 [[piece]]
@@ -5780,6 +5782,7 @@ grow = [
   [11, "A reader who selects two separate pieces of text in a Markdown field can format both with one command and restore both with one Undo."],
   [31, "Show and accept a time after midnight in an overnight range on the Mac. `input type=\"time\" min=\"23:00\" max=\"02:00\"` allows 23:00 through 02:00."],
   [10, "Give a part of three host files at or near the line limit a file of its own; the next changes to them would not fit"],
+  [54, "A Mac app can pause its work when its window is covered, minimized or hidden."],
 ]
 
 [[piece]]
