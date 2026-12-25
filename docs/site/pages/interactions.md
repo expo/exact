@@ -179,7 +179,7 @@ The Sort menu works on the web, iOS, macOS, Android and Linux. On iOS, the Sort 
 
 On the web, press Enter or Down on Sort to open the menu at the first available item. Press Up to start at the last one. If you set `autofocus` on an item, it takes focus instead. If the items load later, the menu takes focus when an item becomes available.
 
-For an iOS page menu, put the menu and its only opener under the same parent. Give the menu a unique, nonempty constant ID. Set `popovertarget` on the opener and omit `popovertargetaction` and event handlers. The opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Keep the menu flat, with one text label and a `press` action on each item.
+For an iOS page menu, put the menu and its only opener under the same parent. Give the menu a unique ID that is constant or contains fixed text. Set `popovertarget` on the opener and omit `popovertargetaction` and event handlers. The opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Keep the menu flat, with one text label and a `press` action on each item.
 
 You can repeat the items with `for`. To show a checkmark beside the current choice, set `role="menuitemradio"` and bind `aria-checked` on each item. Choose Second, then reopen the menu to see the checkmark move.
 
@@ -200,7 +200,7 @@ component App:
       text picked
 ```
 
-Each row of a list can own a menu. Put the button and its menu in one box inside the loop, and build the menu's ID from fixed text and the row. If the list reorders while a menu is open, the menu stays with its row. If the row goes away, its choices do nothing.
+Each row of a list can own a menu. Put the button and its menu in one box inside the loop, and build the menu's ID from fixed text and the row's item or index. In nested loops, use the item or index of every loop. If the list reorders while a menu is open, the menu stays with its row. If the row goes away, its choices do nothing.
 
 ```contract
 component App:

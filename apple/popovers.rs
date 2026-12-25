@@ -19,7 +19,7 @@ use exact_schema::{NodeType, PropId};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MESSAGE: &str = "UIKit needs an unambiguous popover target and a supported opener";
-pub const GUIDANCE: &str = "Open a panel with a button or showPopover. Give the panel and any named source unique constant ids outside loops and conditions. Open a menu from a navigation bar button, a button beside it or a routed link. In a loop, put the button and its menu in one box per row and build the menu id from fixed text and the row, such as `menu-${id}`.";
+pub const GUIDANCE: &str = "Open a panel with a button or showPopover. Give the panel and any named source unique constant ids outside loops and conditions. Open a menu from a navigation bar button, a button beside it or a routed link. In a loop, put the button and its menu in one box per row and build the menu id from fixed text and the row, such as `menu-${id}`. In nested loops, add the item or index of every loop to the id, such as `menu-${group}-${id}`.";
 
 pub fn last_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> Option<BindingsRow> {
     node_props(plan, node)
@@ -222,18 +222,49 @@ fn patterns_apart(a: &[IdPiece], b: &[IdPiece]) -> bool {
             if !a.ends_with(b.as_str()) && !b.ends_with(a.as_str()))
 }
 
+/// The loops around `start`, each with the number of frames from which code reads its row.
+/// Slot content reads the loops around its call. It cannot read those around the outlet.
+fn rows_around(plan: &Plan, start: Option<ArmsId>) -> Vec<(ArmsId, Option<u64>)> {
+    let (mut rows, mut seen, mut next) = (Vec::new(), BTreeSet::new(), vec![(start, Some(0))]);
+    while let Some((arm, depth)) = next.pop() {
+        let Some(arm) = arm.filter(|&arm| seen.insert(arm)) else {
+            continue;
+        };
+        let region = plan.region(plan.arm(arm).region);
+        if region.kind == RegionKind::Each {
+            rows.push((arm, depth));
+        }
+        let mut fills = plan.component_use_frames.iter();
+        if let Some(fill) = fills.find(|f| f.slot_arm == Some(arm)) {
+            let call = &plan.component_uses[fill.use_id.0 as usize];
+            next.push((call.arm, depth));
+            let outlets = plan.component_slots.iter().filter(|s| s.def == call.def);
+            next.extend(outlets.map(|s| (s.arm, None)));
+        } else {
+            next.push((region.arm, depth.map(|d| d + 1)));
+        }
+    }
+    rows
+}
+
 /// Whether code in the scope of `reader` depends on the item or index of the repeat arm `row`.
 fn reads_row(plan: &Plan, code: exact_plan::Code, reader: Option<ArmsId>, row: ArmsId) -> bool {
-    let depth = plan.frame_cut(reader, Some(row)).map(u64::from);
-    exact_plan::bytecode::instructions_of(plan.code_at(code))
-        .flatten()
-        .any(|ins| match ins.op {
-            Opcode::LoadItem | Opcode::LoadIndex => Some(ins.args[0]) == depth,
-            Opcode::LoadDerive => plan
-                .unsettled_body(ins.args[0] as u32)
-                .is_some_and(|d| reads_row(plan, d.body, d.owner, row)),
-            _ => false,
-        })
+    let (mut seen, mut bodies) = (BTreeSet::new(), vec![(code, reader)]);
+    while let Some((code, reader)) = bodies.pop() {
+        let rows = rows_around(plan, reader);
+        let depth = rows.iter().find(|r| r.0 == row).and_then(|r| r.1);
+        for ins in exact_plan::bytecode::instructions_of(plan.code_at(code)).flatten() {
+            match ins.op {
+                Opcode::LoadItem | Opcode::LoadIndex if Some(ins.args[0]) == depth => return true,
+                Opcode::LoadDerive if seen.insert(ins.args[0]) => {
+                    let derive = plan.unsettled_body(ins.args[0] as u32);
+                    bodies.extend(derive.map(|d| (d.body, d.owner)));
+                }
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 type ScopedCode<'p> = (exact_plan::CodeSlice<'p>, Option<ArmsId>);
@@ -532,9 +563,12 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             && plan.code_at(left.subject) == plan.code_at(right.subject)
     };
     let names = |id, root| {
-        let arm = plan.node(root).arm;
+        let (from_arm, arm) = (plan.node(id).arm, plan.node(root).arm);
+        // Equal guards have the same frames, so an owner in one stands for the other.
+        let from = scoped(id, Popovertarget, arm)
+            .map(|(code, owner)| (code, if owner == from_arm { arm } else { owner }));
         same_guard(id, root)
-            && scoped(id, Popovertarget, arm)
+            && from
                 .zip(scoped(root, Id, arm))
                 .is_some_and(|(from, to)| same_value(plan, from, to) == Some(true))
     };
@@ -626,6 +660,7 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             .iter()
             .take_while(|&&a| Some(a) != visit)
             .position(|a| region(a).kind == RegionKind::Each);
+        let outside = rows_around(plan, visit);
         // The engine pairs a button and a menu under one parent, so each mount needs its own.
         let boxed = node.parent.is_some()
             || arms[..row.unwrap_or(arms.len())]
@@ -633,7 +668,9 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
                 .any(|a| region(a).parent.is_some());
         (openers.next().is_none()
             && (boxed || matches!(name[..], [IdPiece::Lit(_)]))
-            && row.is_none_or(|at| reads_row(plan, id.expr, node.arm, arms[at]))
+            && rows_around(plan, node.arm).iter().all(|&(row, _)| {
+                outside.iter().any(|r| r.0 == row) || reads_row(plan, id.expr, node.arm, row)
+            })
             && children(parent).all(|id| {
                 id == root
                     || prop(id, Id).is_none_or(|b| {
