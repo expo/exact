@@ -236,9 +236,15 @@ fn keyboard_recipes_keep_typing_or_dismiss_on_submit() {
         send(&mut app, "search", EventKind::Input, Some("sea"));
         send(&mut app, "search", EventKind::Submit, None);
         assert_eq!(app.take_host_commands(), [HostCommand::Blur]);
+        let state = app.style_snapshot().unwrap();
+        assert_eq!(state.slot("asked"), Some(&Value::str("sea")));
         if example.body.contains("submit=post") {
+            send(&mut app, "message", EventKind::Input, Some("Hello"));
             send(&mut app, "message", EventKind::Submit, None);
             assert!(app.take_host_commands().is_empty());
+            let state = app.style_snapshot().unwrap();
+            assert_eq!(state.slot("sent"), Some(&Value::str("Hello")));
+            assert_eq!(state.slot("draft"), Some(&Value::str("")));
         }
     }
     assert_eq!(searches, 2);
