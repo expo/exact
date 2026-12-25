@@ -586,3 +586,97 @@ fn custom_property_literals_are_checked_in_components_and_enum_matches() {
         assert!(e.message.contains("--ink") && e.message.contains("one CSS value"), "{e}");
     }
 }
+
+#[test]
+fn scoped_vars_report_typos_cycles_and_sibling_declarations() {
+    let source = |attrs: &str, width: &str| {
+        format!(
+            "component App\n  view\n    column\n      box {attrs}\n      box width=\"{width}\"\n"
+        )
+    };
+    let declaration = r#"--slider-progress="42%""#;
+    let typo = contract::compile(&source(declaration, "var(--slider-progres)")).unwrap_err();
+    assert!(typo.message.contains("--slider-progress"), "{typo}");
+    let sibling = contract::compile(&source(declaration, "var(--slider-progress)")).unwrap_err();
+    assert!(sibling.message.contains("line 4"), "{sibling}");
+    let cycle = contract::compile(
+        "component App\n  view\n    box --a=\"var(--b)\" --b=\"var(--a)\" width=\"var(--a)\"\n",
+    )
+    .unwrap_err();
+    assert!(cycle.message.contains("cycle"), "{cycle}");
+}
+
+#[test]
+fn scoped_vars_cross_files_and_keep_the_declaration_scope() {
+    let path = app(
+        "scoped",
+        &[
+            (
+                "app.contract",
+                r##"use Grid from "./grid.contract"
+theme
+  ink = "#123456"
+component App
+  state dragging = true
+  view
+    column --image-cropper-dragging=`${dragging ? 1 : 0}px`
+      Grid()
+      box --ink="#334455" --copy="var(--ink)"
+        column --ink="#000000" background-color="var(--copy)"
+          Grid()
+      box background-color="var(--ink)"
+"##,
+            ),
+            (
+                "grid.contract",
+                r#"component Grid
+  view
+    column width="var(--image-cropper-dragging)"
+      box width="clamp(0px, min(2px, max(1px, var(--image-cropper-dragging))), 5px)"
+"#,
+            ),
+        ],
+    );
+    for host in ["ios", "macos", "linux", "windows", "android", "web"] {
+        contract::compile_path_ported_for_target(&path, host)
+            .unwrap_or_else(|e| panic!("{host} {e:?}"));
+    }
+}
+
+#[test]
+fn scoped_vars_follow_aliases_before_shadowing_and_clear_missing_rows() {
+    let source = r#"component App:
+  view:
+    column --a="18px" --alias="var(--a)":
+      box --a="5px" --missing=none width="var(--missing, var(--alias))" height="var(--missing)"
+"#;
+    let literal = source
+        .replace("var(--missing, var(--alias))", "18px")
+        .replace("var(--missing)", "unset");
+    assert_eq!(
+        contract::compile(source).unwrap().encode(),
+        contract::compile(&literal).unwrap().encode()
+    );
+    let cycle = source.replace("--alias=\"var(--a)\"", "--alias=\"var(--a, var(--alias))\"");
+    assert!(contract::compile(&cycle)
+        .unwrap_err()
+        .message
+        .contains("cycle"));
+    let number = r#"component App
+  state active = true
+  view
+    box --a=(active ? some(0.5) : none) opacity="var(--a, 0.8)"
+"#;
+    contract::compile(number).unwrap();
+}
+
+#[test]
+fn scoped_vars_require_an_element_outside_media_and_keyframes() {
+    for source in [
+        "component App:\n  view:\n    column --a=0.5:\n      @media (min-width: 700px):\n        opacity=\"var(--a)\"\n",
+        "keyframes fade\n  from opacity=\"var(--a)\"\n  to opacity=1\ncomponent App\n  view\n    box --a=0.5 animation=\"fade 1s\"\n",
+    ] {
+        let error = contract::compile(source).unwrap_err();
+        assert!(error.message.contains("@media") || error.id == "forma-unknown-token", "{error}");
+    }
+}

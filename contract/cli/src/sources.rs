@@ -352,7 +352,7 @@ impl Loader<'_, '_> {
             .iter()
             .flat_map(|u| contract_lower::params::identities(&u.file))
             .collect();
-        let (motion, vars) = contract_lower::motion::tokens_and_var_tokens(
+        let (motion, mut vars) = contract_lower::motion::tokens_and_var_tokens(
             design.as_ref().map(|d| d.text.as_str()),
             &package_designs,
             &params,
@@ -360,6 +360,9 @@ impl Loader<'_, '_> {
             self.units.first().and_then(|u| u.file.theme.as_ref()),
         );
         self.motion = motion;
+        for unit in &self.units {
+            vars.declare_elements(&unit.file);
+        }
         self.vars = Some(vars);
         let library = library::read(&self.sources, self.app_root);
         match self.scope() {

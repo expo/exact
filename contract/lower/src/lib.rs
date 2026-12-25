@@ -1074,8 +1074,14 @@ impl<'a> Lowerer<'a> {
         svg_limit: Option<keyframes::Limit>,
     ) -> Result<(), LowerError> {
         match n {
-            Node::Element { .. } => {
-                self.lower_element_node(n, parent, arm, order, scope, locals, parent_tag)
+            Node::Element { tag, attrs, .. } => {
+                let inner = self.property_scope(tag, attrs, scope, arm, locals)?;
+                let scope = inner.as_deref().unwrap_or(scope);
+                let result = self.lower_element_node(n, parent, arm, order, scope, locals, parent_tag);
+                if inner.is_some() {
+                    self.pop_properties();
+                }
+                result
             }
             Node::Use {
                 name,

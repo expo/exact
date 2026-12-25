@@ -957,6 +957,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 .collect()
         })
     };
+    let placed_vars = crate::var_tokens::placed(file);
     let page_roots = contract_types::page_roots(file, types);
     let mut keep = BTreeSet::new();
     let mut no_label_template = BTreeSet::new();
@@ -994,7 +995,9 @@ pub(crate) fn prepare_with_expanded_tier(
         let typed = (ct.props.iter())
             .all(|t| !matches!(t, contract_types::Ty::Action(_)) && t.is_complete())
             && ct.derives.iter().all(contract_types::Ty::is_complete);
-        let candidate = if page_roots.contains(c.name.as_str()) && !single_use(&c.name) {
+        let candidate = if placed_vars.contains(c.name.as_str()) {
+            Err("scoped-property")
+        } else if page_roots.contains(c.name.as_str()) && !single_use(&c.name) {
             Err("page-root")
         } else if !allow_frames && (!shareable || !stateless) {
             Err("has-state-action-or-host-decls")

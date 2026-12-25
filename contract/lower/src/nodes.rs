@@ -253,6 +253,7 @@ impl Lowerer<'_> {
             merged.extend(inherited_ws);
             std::borrow::Cow::Owned(merged)
         };
+        self.resolve_properties(tag, &mut expanded)?;
         let actions = swipe_rows::actions(tag, &mut expanded, children)?;
         let expanded = &*expanded;
         if matches!(tag.as_str(), "column" | "row" | "view" | "box") {
