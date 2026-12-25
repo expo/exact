@@ -514,12 +514,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         .and_then(|()| self.test_matches(&path, &comparison)),
                 ));
             }
-            Op::TestBurst
-            | Op::TestPointerMount(_)
-            | Op::TestDismissBrowser
-            | Op::TestSend { .. }
-            | Op::TestDeferFetch(_)
-            | Op::TestReleaseFetch { .. }
+            Op::TestBurst | Op::TestPointerMount(_) | Op::TestDismissBrowser
                 if self.require_test().is_err() =>
             {
                 return Ok(Answer::Verdict(Verdict::AppRefused));
@@ -528,21 +523,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 self.deferred.get_or_insert_default().burst = true;
                 return Ok(Answer::Verdict(Verdict::Accepted));
             }
-            Op::TestSend { slot, defer } => {
-                self.test_send(slot, defer)
-                    .map_err(|why| Refused::new(Code::Malformed, why))?;
-                return Ok(Answer::Verdict(Verdict::Accepted));
-            }
-            Op::TestDeferFetch(selector) => {
-                self.fetches
-                    .defer(selector)
-                    .map_err(|why| Refused::new(Code::Malformed, why))?;
-                return Ok(Answer::Verdict(Verdict::Accepted));
-            }
-            Op::TestReleaseFetch { selector, times } => {
-                self.release_fetch(&selector, times)
-                    .map_err(|why| Refused::new(Code::Malformed, why))?;
-                return Ok(Answer::Verdict(Verdict::Accepted));
+            Op::TestSend { .. } | Op::TestDeferFetch(_) | Op::TestReleaseFetch { .. } => {
+                return self.hold_replies(op);
             }
             Op::TestPointerMount(node) => {
                 return Ok(self
@@ -809,15 +791,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         let sinks = Some((work, &mut self.cancelled, &mut self.asked));
         self.books.take(&mut self.engine, generation, sinks);
         if self.cancelled.len() > cancelled {
-            self.streams
-                .retain(|ticket, _| self.books.outstanding.contains(ticket));
-            self.fetches.retain_live(&self.books.outstanding);
-            self.sends
-                .retain_live(&self.books.outstanding, |ticket, reply| {
-                    if self.books.is_call(&ticket) {
-                        self.saved_calls.insert(ticket, reply);
-                    }
-                });
+            self.drop_cancelled_replies();
         }
         let turns = self.engine.turns(self.turns());
         let moved = !turns.is_empty();

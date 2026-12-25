@@ -203,6 +203,32 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         })
     }
 
+    pub(super) fn drop_cancelled_replies(&mut self) {
+        let live = &self.books.outstanding;
+        self.streams.retain(|ticket, _| live.contains(ticket));
+        self.fetches.retain_live(live);
+        self.sends.retain_live(live, |ticket, reply| {
+            if self.books.is_call(&ticket) {
+                self.saved_calls.insert(ticket, reply);
+            }
+        });
+    }
+
+    /// Defer or release the replies that a test step names.
+    pub(super) fn hold_replies(&mut self, op: Op) -> Result<Answer, Refused> {
+        if self.require_test().is_err() {
+            return Ok(Answer::Verdict(Verdict::AppRefused));
+        }
+        match op {
+            Op::TestSend { slot, defer } => self.test_send(slot, defer),
+            Op::TestDeferFetch(selector) => self.fetches.defer(selector),
+            Op::TestReleaseFetch { selector, times } => self.release_fetch(&selector, times),
+            _ => unreachable!("only a deferral or a release holds replies"),
+        }
+        .map_err(|why| Refused::new(Code::Malformed, why))?;
+        Ok(Answer::Verdict(Verdict::Accepted))
+    }
+
     pub(super) fn test_send(&mut self, slot: String, defer: bool) -> Result<(), String> {
         let plan = self.engine.read_engine().plan();
         let declares = |name: &str| name.split('#').next() == Some(&slot);
@@ -219,7 +245,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     }
 
     /// A reply to a mutation whose send is also deferred waits for `release send`.
-    pub(super) fn release_fetch(
+    fn release_fetch(
         &mut self,
         selector: &api::FetchSelector,
         times: Option<u32>,
