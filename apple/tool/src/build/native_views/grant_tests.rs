@@ -186,6 +186,7 @@ component App:
 
 #[test]
 fn passkeys_name_their_domain_in_the_entitlements_and_pin_it() {
+    use exact_module_schema::local::passkeys;
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let account = root().join("modules/packages/passkeys/tests/account");
@@ -222,7 +223,7 @@ fn passkeys_name_their_domain_in_the_entitlements_and_pin_it() {
 
     let domain = |value: &str| {
         let mut manifest = manifest.clone();
-        manifest["config"]["@exact/passkeys"]["passkeys.rpId"] = value.into();
+        manifest["config"][passkeys::PACKAGE_ID][passkeys::RP_ID] = value.into();
         manifest
     };
     let moved = build(&domain("example.com")).unwrap().receipt;

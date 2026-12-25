@@ -112,7 +112,7 @@ fn the_relying_party_is_a_plain_domain() {
         "example.com.",
         "bücher.example",
         "-a.example",
-        "192.168.1.10",
+        "203.0.113.7",
         "example.com?mode=developer",
     ] {
         let refusal = read(wrong).unwrap_err();
