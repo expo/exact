@@ -561,6 +561,29 @@ fn only_a_heading_beside_a_named_family_links_its_text_style_weight() {
 }
 
 #[test]
+fn only_an_app_that_writes_or_shows_times_links_the_chosen_hours() {
+    use exact_plan::code_links::FORMAT_HOURS;
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../semantics/corpus/localized-formats/app.contract");
+    let clock = "  resource clock = exactTime()\n";
+    for (state, text, linked) in [
+        ("", r#"formatDate("2026-12-24", 0, "weekday")"#, false),
+        ("", r#"formatNumber(1, "decimal")"#, false),
+        (clock, "clock.resolvedLocale", false),
+        ("", r#"formatTime(0, 0, "short")"#, true),
+        ("", r#"formatDay(0, 0, 0, "list")"#, true),
+        (clock, "clock.formatLocale", true),
+    ] {
+        let source = format!("component App:\n{state}  view:\n    text {text}\n");
+        let plan = contract::compile_path_source(&app, &source).unwrap();
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(FORMAT_HOURS), linked, "{text}");
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(FORMAT_HOURS).count(), 1, "{text}");
+    }
+}
+
+#[test]
 fn runtime_translations_select_the_place_without_a_data_source() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for (file, localized) in [
