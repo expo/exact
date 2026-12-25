@@ -1,6 +1,7 @@
 //! Mounted automatic popovers. Each window owns one stack (LLP 1231.000 D27).
 use crate::TerminalCompanion;
 use exact_scene::{flag, Snapshot};
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Popover {
@@ -45,6 +46,18 @@ pub struct Binding {
 pub struct Menus {
     pub stack: Vec<Binding>,
     pub serial: u64,
+    /// The open `interestfor` hint. It takes no input and is not part of the stack.
+    /// Boxed, so a host without one stores a pointer.
+    pub hint: Option<Box<Binding>>,
+}
+
+/// The copy of an id in the smallest subtree around a node, such as its keyed row.
+pub struct Nearest<'a>(HashMap<(&'a str, u32), u32>);
+
+impl Nearest<'_> {
+    pub fn find(&self, scene: &Snapshot, from: u32, id: &str) -> Option<u32> {
+        ancestors(scene, from).find_map(|around| self.0.get(&(id, around)).copied())
+    }
 }
 
 fn ancestors(scene: &Snapshot, node: u32) -> impl Iterator<Item = u32> + '_ {
@@ -125,6 +138,56 @@ impl TerminalCompanion {
         candidates.next().is_none().then_some(first)
     }
 
+    /// Index the mounted elements whose id `wanted` accepts.
+    pub fn nearest(&self, scene: &Snapshot, wanted: impl Fn(&str) -> bool) -> Nearest<'_> {
+        let mut named = HashMap::new();
+        for (&node, meta) in &self.nodes {
+            let Some(id) = meta.id.as_deref().filter(|id| wanted(id)) else {
+                continue;
+            };
+            for around in ancestors(scene, node) {
+                named.entry((id, around)).or_insert(node);
+            }
+        }
+        Nearest(named)
+    }
+
+    /// Resolve the hint that `node` names, while both can be shown.
+    pub fn hint_binding(
+        &self,
+        scene: &Snapshot,
+        node: u32,
+        covered: impl Fn(u32) -> bool,
+    ) -> Option<Binding> {
+        let name = self.nodes.get(&node)?.interest.as_ref()?;
+        if covered(node) || scene.item(node)?.node.flags & flag::DISABLED != 0 {
+            return None;
+        }
+        let root = self
+            .nearest(scene, |id| id == name)
+            .find(scene, node, name)?;
+        let hint = self.nodes.get(&root)?.popover.as_ref()?;
+        Some(Binding {
+            opener: self.mounted(scene, node)?,
+            root: self.mounted(scene, root).filter(|_| !covered(root))?,
+            area: hint.area,
+            rtl: self.rtl(scene, root),
+            hide: false,
+            anchor: None,
+            name: name.clone(),
+            site: hint.site,
+            parent: None,
+            label: String::new(),
+        })
+    }
+
+    fn rtl(&self, scene: &Snapshot, node: u32) -> bool {
+        ancestors(scene, node)
+            .last()
+            .and_then(|id| self.nodes.get(&id)?.paragraph.as_ref()?.rtl)
+            .unwrap_or(false)
+    }
+
     /// Every visit reaches the menus of the window.
     pub fn window_menu(&self, to: Occurrence) -> bool {
         to.visit.is_none() && self.menu_root(to.node)
@@ -168,13 +231,6 @@ impl TerminalCompanion {
             parent,
             label: scene.name(node).unwrap_or_default(),
         })
-    }
-
-    fn rtl(&self, scene: &Snapshot, node: u32) -> bool {
-        ancestors(scene, node)
-            .last()
-            .and_then(|id| self.nodes.get(&id)?.paragraph.as_ref()?.rtl)
-            .unwrap_or(false)
     }
 
     /// The menu that `contextPopover` names on `node`, asked for at `anchor`.
@@ -239,9 +295,14 @@ pub fn turn(shown: &mut [Binding], next: &[Binding]) -> bool {
 }
 
 impl Menus {
+    /// The popovers to show, from back to front.
+    pub fn layers(&self) -> impl Iterator<Item = &Binding> {
+        self.stack.iter().chain(self.hint.as_deref())
+    }
+
     pub fn hidden(&self, scene: &Snapshot, companion: &TerminalCompanion, node: u32) -> bool {
         ancestors(scene, node)
-            .any(|n| companion.menu_root(n) && !self.stack.iter().any(|b| b.root.node == n))
+            .any(|n| companion.menu_root(n) && !self.layers().any(|b| b.root.node == n))
     }
 
     pub fn refresh(
@@ -265,6 +326,12 @@ impl Menus {
                 break;
             }
         }
+        self.hint = self.hint.take().and_then(|open| {
+            companion
+                .hint_binding(scene, open.opener.node, &covered)
+                .filter(|next| (next.opener, next.root) == (open.opener, open.root))
+                .map(Box::new)
+        });
     }
 
     pub fn dismiss(&mut self, depth: usize) {
@@ -300,6 +367,17 @@ impl Menus {
 }
 
 impl Binding {
+    fn resolve(&self, word: &str) -> u32 {
+        use exact_core_plan::paint::{physical_side, popover_side};
+        physical_side(popover_side(word).unwrap_or_default(), self.rtl)
+    }
+
+    /// The physical side of the opener, 1 to 4 for top, bottom, left and right, or 0.
+    pub fn side(&self) -> u32 {
+        let first = self.area.name().split_ascii_whitespace().next();
+        first.map_or(0, |word| self.resolve(word))
+    }
+
     /// Try the opposite side before shifting the menu inside the window.
     pub fn place(
         &self,
@@ -309,10 +387,9 @@ impl Binding {
     ) -> (i32, i32) {
         let xmax = (vw as i32 - width).max(0);
         let ymax = (vh as i32 - height).max(0);
-        use exact_core_plan::paint::{physical_side, popover_side};
-        let resolve = |word| physical_side(popover_side(word).unwrap_or_default(), self.rtl);
-        let mut words = self.area.name().split_ascii_whitespace();
-        let side = resolve(words.next().unwrap());
+        let resolve = |word| self.resolve(word);
+        let side = self.side();
+        let mut words = self.area.name().split_ascii_whitespace().skip(1);
         let cross = words.next().unwrap_or("");
         let align = |start, length, size| match cross.strip_prefix("span-").map(resolve) {
             Some(1 | 3) => start + length - size,

@@ -164,6 +164,8 @@ pub(in crate::desktop) enum Action {
     /// Ask for the context menu of a control, from this place in the window.
     #[cfg(feature = "context-menus")]
     Context(Target, [i32; 4]),
+    /// Show the hint of a button, or none.
+    Hint(Option<Target>),
     #[cfg(feature = "commands")]
     Files(Box<forms::files::Request>),
     #[cfg(feature = "commands")]

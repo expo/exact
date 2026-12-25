@@ -40,6 +40,7 @@ mod gesture;
 mod ground;
 mod heif;
 mod height;
+mod hint;
 mod layers;
 #[cfg(feature = "commands")]
 mod markdown;
@@ -359,8 +360,11 @@ impl WindowState {
                         self.receipt.clone(),
                     )?);
                 }
+                if c.meta.interest.is_some() {
+                    self.layers.watch_hint(&new.widget, target);
+                }
                 if popup {
-                    self.layers.root.add_overlay(&new.widget);
+                    self.layers.mount(&frame.layers, &new.widget, target);
                 } else if ready.is_none() {
                     if new.widget.is::<Button>() {
                         attach_button = true;
@@ -729,6 +733,7 @@ pub fn run_providers(
         if let Some(envelope) = data.envelope()? {
             let mut options = Options::collection(commands, &plan, dev);
             options.entry = entry;
+            options.hint_delays = app.hint_delays;
             options.editors = editors;
             options.reminders = receiver;
             return window(app.name.clone(), options, move |font, channels| {
@@ -756,6 +761,7 @@ pub fn run_providers(
         editors,
         entry,
         dev,
+        hint_delays: app.hint_delays,
         ..Default::default()
     };
     match api::providers::transport(&app, &plan) {
@@ -870,6 +876,8 @@ struct Options {
     #[cfg(feature = "origin")]
     collection: Option<opening::Collection>,
     dev: bool,
+    /// The app's hover and focus delays for `interestfor`, in milliseconds.
+    hint_delays: [Option<u16>; 2],
     gesture: Option<Gesture>,
     reorder: bool,
     drain_on_close: bool,
@@ -928,6 +936,7 @@ impl Options {
         Self {
             entry,
             dev,
+            hint_delays: app.hint_delays,
             #[cfg(feature = "transfers")]
             photos: app.images.photos.clone(),
             settings: settings::open(plan, || data_dir(app)),
@@ -1174,7 +1183,7 @@ async fn session(
         #[cfg(feature = "world-trial")]
         game_output,
         fixed,
-        layers: layers::Display::new(&root, &window, input.clone()),
+        layers: layers::Display::new(&root, &window, input.clone(), options.hint_delays),
         editors,
         body: scroll,
         card,
