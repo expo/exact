@@ -3193,6 +3193,7 @@ grow = [
   [3, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
   [1, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [43, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
+  [403, "An app's data crate builds with its own lock, crates, build script and state; the lock of the app and Exact's are joined and checked"],
 ]
 
 [[piece]]
@@ -4478,6 +4479,7 @@ grow = [
   [18, "Resources that ask a live stream the same question read one provider call, with typed arguments and errors on Apple hosts, and an app without such a stream leaves the sharing out."],
   [3, "The runtime names the refusal of a presentation once, so the notice can recognise it."],
   [81, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
+  [44, "The walk over an app's local crates, now shared by module providers and the data crate"],
 ]
 
 [[piece]]
