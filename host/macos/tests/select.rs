@@ -1269,3 +1269,30 @@ fn a_button_that_names_its_titles_selects_their_layout() {
         assert_eq!(product.archive_plan.sizing_titles, selected);
     }
 }
+
+#[test]
+fn a_selection_action_links_without_the_menu_host() {
+    for (menu, action, host) in [
+        ("none", false, false),
+        ("selection", true, false),
+        ("status", false, true),
+        ("app", false, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state n = 0
+  action act:
+    n = 1
+  view:
+    column:
+      input id="word" aria-label="Word"
+      button "Act" aria-controls="word" -exact-menu="{menu}" press=act
+"#
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("words"), true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("class MacSelectionOffer"), action, "{menu}");
+        assert_eq!(swift.contains("MacMenuHost()"), host, "{menu}");
+    }
+}

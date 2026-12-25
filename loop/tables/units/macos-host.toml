@@ -87,6 +87,7 @@ paths = [
     "apple/swift/ImageLoad.swift",
     "apple/swift/LinkOffer.swift",
     "apple/motion/LocalDrop.swift",
+    "apple/scene/ActionButtons.swift",
     "apple/scene/MarkdownWire.swift",
     "apple/scene/PickerValue.swift",
     "apple/scene/SearchOptions.swift",
