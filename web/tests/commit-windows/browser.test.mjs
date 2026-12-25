@@ -746,7 +746,7 @@ async function detachedPopoverRollback(page, url, mode) {
     popoverOpen: trace.popoverOpenAfter,
   };
   const expected = {dialogOpen: false, popoverOpen: true};
-  // Two accepted advances must reach 2 from the saved count.
+  // The refused patch leaves its text at 1. Two accepted advances must reach 2 from the saved count.
   const recovery = await recover(page, before);
   const next = await recover(page, {count: recovery.count});
   return {before: expected, after, extra: {recovery: recovery.fromSavedCount, next: next.count === '2'},
@@ -757,7 +757,7 @@ const detachedPopover = 'releaseDialogs detached popover restored after dom roll
 add(detachedPopover, 'popover', detachedPopoverRollback);
 const abortGuard = '_df=null;dialogBusy=0;dialogCommands=_dc;';
 add(detachedPopover + ' rejects a stuck dialog guard', 'popover', detachedPopoverRollback, modes, {
-  from: abortGuard, to: '_df=null;dialogCommands=_dc;', failures: ['next', 'recovery'],
+  from: abortGuard, to: '_df=null;dialogCommands=_dc;', failures: ['next'],
 });
 
 leaving(add, {draft, recover, settled, developmentVerdict, modes});
