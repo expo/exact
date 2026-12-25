@@ -6,19 +6,25 @@ use std::{fs, process::Command};
 
 /// The module that gives a provider the address of a file in the app's `modules/web`.
 const MODULES: &str = "exact:modules";
-/// Stands for the content-hashed directory while the provider is bundled.
-const DIRECTORY: &str = "__EXACT_APP_MODULES__";
 /// The bundler keeps this name at each call, whatever the provider calls its import.
 const MODULE_URL: &str = "__exactModuleURL";
 
 /// The address is relative to the provider's own, so both come from one build under any base path.
-fn modules_source() -> String {
+/// `mark` stands for the content-hashed directory while the provider is bundled.
+fn modules_source(mark: &str) -> String {
     format!(
-        "const {MODULE_URL} = name => new URL(\"../../../{DIRECTORY}\" + name.replace(/[%?#]/g, encodeURIComponent), import.meta.url).href;\nexport {{ {MODULE_URL} as moduleURL }};\n"
+        r#"const {MODULE_URL} = name => {{
+  const directory = new URL("../../../{mark}", import.meta.url).href;
+  const url = new URL(name.replace(/[%?#]/g, encodeURIComponent), directory).href;
+  if (!url.startsWith(directory)) throw new Error("moduleURL(" + JSON.stringify(name) + ") is outside modules/web");
+  return url;
+}};
+export {{ {MODULE_URL} as moduleURL }};
+"#
     )
 }
 
-/// Publishes `modules/web` for a provider that calls `moduleURL`, checks the names it spells out
+/// Publishes `modules/web` for a provider that imports `moduleURL`, checks the names it spells out
 /// and returns the directory of the files.
 fn link_modules(
     app: &Path,
@@ -76,6 +82,13 @@ fn link_modules(
     Ok(addressed_directory(assets, APP_FILES).1)
 }
 
+pub(super) struct Bundle {
+    pub path: String,
+    pub needs_activation: bool,
+    /// The provider can start a worker of `modules/web`.
+    pub workers: bool,
+}
+
 pub(super) fn bundle(
     plan: &Plan,
     app: &Path,
@@ -83,7 +96,7 @@ pub(super) fn bundle(
     views: &mut BTreeMap<String, (String, String)>,
     assets: &mut BTreeMap<String, Vec<u8>>,
     grants: &mut BTreeSet<String>,
-) -> Result<(String, bool), Refused> {
+) -> Result<Bundle, Refused> {
     let standard_map = pkg == local::MAPS_PROVIDER;
     let layers = standard_map && local::maps::has_layers(plan);
     let (slug, schema) = if standard_map {
@@ -104,6 +117,8 @@ pub(super) fn bundle(
     let meta = dir.path().join("graph.json");
     let output = dir.path().join("index.mjs");
     let modules = dir.path().join("modules.mjs");
+    // This directory's random name occurs in no source of the app.
+    let mark = dir.path().file_name().unwrap().to_string_lossy();
     let mut command = Command::new(tools.bundler());
     let file = if standard_map {
         // Resolve the SDK inside the app without writing a provider into its source tree.
@@ -116,7 +131,7 @@ pub(super) fn bundle(
             .adapter_sources(Target::Web)
             .ok_or("missing web provider")?[0];
         let file = format!("modules/{slug}/{entry}");
-        fs::write(&modules, modules_source()).map_err(|e| e.to_string())?;
+        fs::write(&modules, modules_source(&format!("{mark}/"))).map_err(|e| e.to_string())?;
         command
             .arg(format!("./{file}"))
             .arg(format!("--alias:{MODULES}={}", modules.display()));
@@ -154,8 +169,7 @@ pub(super) fn bundle(
         }
         let path = app.join(name).canonicalize().map_err(|e| e.to_string())?;
         if modules.canonicalize().is_ok_and(|modules| modules == path) {
-            // The bundler names each input in a comment, and this one has a new path in each build.
-            generated = Some(format!("// {name}\n"));
+            generated = Some(name);
             continue;
         }
         if !path.starts_with(&app) {
@@ -207,9 +221,23 @@ pub(super) fn bundle(
     if has("__exact") {
         return Err(format!("{file}: __exact is reserved for generated bindings").into());
     }
-    let bytes = if let Some(comment) = generated {
+    let mut workers = false;
+    let bytes = if let Some(name) = generated {
         let directory = link_modules(&app, &file, &parsed.program, assets)?;
-        bytes.replace(&comment, "").replace(DIRECTORY, &directory)
+        workers = assets.keys().any(|name| name.starts_with(APP_FILES));
+        // The bundler names an input in a comment, and in a string if a script loads it with
+        // `import()`. The helper's path is new in each build.
+        let text: String = bytes
+            .split_inclusive('\n')
+            .filter(|line| !(line.starts_with("//") && line.contains(&*mark)))
+            .collect();
+        let text = text.replace(name, MODULES);
+        let address = format!("\"../../../{mark}/\"");
+        let text = text.replace(&address, &format!("\"../../../{directory}\""));
+        if text.contains(&*mark) {
+            return Err(format!("{file}: the bundle names a temporary directory").into());
+        }
+        text
     } else {
         bytes
     };
@@ -218,13 +246,14 @@ pub(super) fn bundle(
     let digest = Sha256::digest(bytes.as_bytes());
     let name = format!("exact-pkg/local/{slug}/{digest:x}.mjs");
     assets.insert(name.clone(), bytes.into_bytes());
-    Ok((
-        name,
-        schema
+    Ok(Bundle {
+        path: name,
+        needs_activation: schema
             .operations
             .iter()
             .any(|op| op.requires_user_activation),
-    ))
+        workers,
+    })
 }
 
 // Contract has already checked the entity. Use the browser's string codec

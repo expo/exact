@@ -65,6 +65,8 @@ pub(crate) struct Modules {
     /// The standard clipboard adapter selected by a reachable, granted host command.
     clipboard: Option<String>,
     needs_activation: bool,
+    /// A `local/*` provider can start a worker of `modules/web`.
+    pub(crate) local_workers: bool,
     pub(crate) file_picker: bool,
     pub(crate) file_input: bool,
     pub(crate) account_sources: bool,
@@ -363,10 +365,10 @@ impl Modules {
 
         // A provider can address the files published above, so its own digest covers theirs.
         for (ext, pkg) in own {
-            let (path, activation) =
-                local::bundle(plan, app, pkg, &mut views, assets, &mut local_grants)?;
-            modules.needs_activation |= activation;
-            loaders.insert(ext.to_owned(), path);
+            let bundle = local::bundle(plan, app, pkg, &mut views, assets, &mut local_grants)?;
+            modules.needs_activation |= bundle.needs_activation;
+            modules.local_workers |= bundle.workers;
+            loaders.insert(ext.to_owned(), bundle.path);
         }
 
         if file_drop && !(trusted && loaders.contains_key("app")) {

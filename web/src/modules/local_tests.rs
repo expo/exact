@@ -555,6 +555,49 @@ fn a_provider_that_names_no_file_of_modules_web_is_refused() {
 }
 
 #[test]
+fn a_namespace_import_of_module_addresses_is_checked_too() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = r#"import * as files from "exact:modules";
+export const kept = Object.keys(files);
+export const model = files.moduleURL("data/missing.bin");
+export const roster = {"viewer-view": {view: class {}}};
+"#;
+    let app = viewer(tmp.path(), source, &[("modules/web/worker.mjs", "")]);
+    let result = crate::build(&crate::tests::options(&app, &tmp.path().join("out")));
+    assert_ne!(result.exit_code, 0);
+    let why = format!("{:?}", result.findings);
+    assert!(why.contains("data/missing.bin"), "{why}");
+}
+
+#[test]
+fn only_the_helper_receives_the_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = format!("{VIEWER}globalThis.note = \"__EXACT_APP_MODULES__\";\n");
+    let files = [
+        ("modules/web/worker.mjs", ""),
+        ("modules/web/data/model.bin", ""),
+    ];
+    let app = viewer(tmp.path(), &source, &files);
+    let out = tmp.path().join("out");
+    crate::tests::publish(&app, &out);
+    let (_, script) = provider(&out);
+    assert!(script.contains("\"__EXACT_APP_MODULES__\""), "{script}");
+    assert_eq!(script.matches("exact-app-modules/").count(), 1, "{script}");
+    assert!(!script.contains("modules.mjs"), "{script}");
+
+    let source = source.replace(
+        "const model",
+        "const late = () => import(\"exact:modules\");\nconst model",
+    );
+    fs::write(app.join("modules/viewer/web/index.mjs"), source).unwrap();
+    let late = tmp.path().join("late");
+    crate::tests::publish(&app, &late);
+    let (_, script) = provider(&late);
+    assert!(script.contains("init_modules"), "{script}");
+    assert!(!script.contains("modules.mjs"), "{script}");
+}
+
+#[test]
 fn a_provider_without_module_addresses_publishes_none_of_modules_web() {
     let tmp = tempfile::tempdir().unwrap();
     let source = "export const roster = {\"viewer-view\": {view: class {}}};\n";
