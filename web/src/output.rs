@@ -98,6 +98,24 @@ fn has_overlay(plan: &Plan) -> bool {
         })
 }
 
+/// Whether a page can have scroll bars of its own. A shared page may take its first element from
+/// another component, so there any scroller counts.
+fn page_scrolls(plan: &Plan) -> bool {
+    use exact_kernel_style::StyleId::{OverflowX, OverflowY};
+    let scrolls = |node: &exact_plan::NodesRow| {
+        let mut axes = [OverflowX, OverflowY].into_iter();
+        axes.any(|id| crate::plan::first_style(plan, node, id).is_some())
+    };
+    let shared = plan.component_uses.iter().any(|site| {
+        let arm = plan.component_defs[site.def.0 as usize].arm;
+        let mut roots = plan.nodes_at(None, Some(arm)).peekable();
+        crate::routes::split::visit_depth(plan, site).is_some()
+            && (roots.peek().is_none() || roots.any(|(_, node)| scrolls(&node)))
+    });
+    let mut scrollers = plan.nodes.iter().filter(scrolls);
+    scrollers.any(|node| shared || is_page(plan, &node))
+}
+
 /// Before another page comes on top, record the size of each page in the flow: a covered page
 /// keeps it, for its own lists and scrollers. A page that starts covered has its own styles' size.
 pub(crate) fn hold_pages(plan: &Plan) -> String {
@@ -114,20 +132,31 @@ pub(crate) fn hold_pages(plan: &Plan) -> String {
     } else {
         ("width", "height")
     };
+    // The computed size of a content box leaves its scroll bars out, so a page that scrolls holds
+    // its outer size.
+    let scrolls = page_scrolls(plan);
+    let (at, unit) = if scrolls {
+        ("n.getBoundingClientRect()", "px")
+    } else {
+        ("getComputedStyle(n)", "")
+    };
+    let outer = pick(scrolls && !below, "box-sizing:border-box;");
     // Elsewhere only a covered page is inert, unless the app sets `inert` itself.
     let declared = |b: exact_plan::BindingsRow| {
         b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel_style::PropId::Inert as u16
     };
-    let (inert, fixed) = if below || plan.bindings.iter().any(declared) {
-        ("", "if(at.position!=='fixed')")
-    } else {
+    let (inert, fixed) = if !below && !plan.bindings.iter().any(declared) {
         ("if(!n.inert)", "")
+    } else if scrolls {
+        ("", "if(getComputedStyle(n).position!=='fixed')")
+    } else {
+        ("", "if(at.position!=='fixed')")
     };
     let top = pick(split, ",[data-route-top]");
     format!(
         "if(r._top!==(r._top=routeTop()[0]))\
          for(const n of r.querySelectorAll('[data-route-pane]{top}')){inert}{{\
-         const at=getComputedStyle(n);{fixed}n._box=';{height}:'+at.height+';{width}:'+at.width;}}"
+         const at={at};{fixed}n._box=';{outer}{height}:'+at.height+'{unit};{width}:'+at.width+'{unit}';}}"
     )
 }
 
@@ -199,11 +228,12 @@ pub(crate) fn is_tabpanel(plan: &Plan, site: usize) -> bool {
 /// Takes a covered page out of the flow, in the size that `hold_pages` left in properties.
 /// `fixed` keeps it out of the scroll range as well. A page that the script has not measured keeps
 /// its own styles; a fallback of `revert-layer` would drop them.
-pub(crate) fn out_of_flow(covered: &str, sized: bool) -> String {
+pub(crate) fn out_of_flow(plan: &Plan, covered: &str, sized: bool) -> String {
+    let outer = pick(page_scrolls(plan), "box-sizing:border-box!important;");
     let size = pick(
         sized,
         format!(
-            "{covered}[style*=\"--exact-page\"]{{width:var(--exact-page-w)!important;\
+            "{covered}[style*=\"--exact-page\"]{{{outer}width:var(--exact-page-w)!important;\
              height:var(--exact-page-h)!important}}"
         ),
     );
@@ -238,7 +268,7 @@ pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
                 tabs,
                 format!("{inactive}{{position:fixed!important;clip-path:polygon(0 0)!important}}"),
             );
-            css.push_str(&format!("@layer{{{}{panel}}}", out_of_flow(covered, overlay)));
+            css.push_str(&format!("@layer{{{}{panel}}}", out_of_flow(plan, covered, overlay)));
         }
         css
     })
