@@ -674,6 +674,7 @@ grow = [
   [50, "The test publication asks the test runner before it calls a function of app.ts or a module operation, so a browser test can answer the call"],
   [118, "A site can declare that it opens without a connection: its build writes a service worker with a list of every published file (LLP 1172.011 E13)."],
   [17, "A local SVG or PNG on a static web image gets the size a browser gives it, from its lengths, its case-sensitive names and the eXIf orientation of a PNG."],
+  [36, "Published pages keep an app's colors, link ink and fixed embed scheme the same as in development, in light and dark mode."],
 ]
 
 [[piece]]
