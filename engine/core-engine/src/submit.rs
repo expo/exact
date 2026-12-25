@@ -370,7 +370,7 @@ where
         if check_disabled && self.view.slot_disabled(&reader, id) {
             return None;
         }
-        if self.view.slot_inert(&reader, id) {
+        if self.slot_inert(&reader, id) {
             return None;
         }
         Some(id)
@@ -590,7 +590,7 @@ where
         };
         let reader = session.reader();
         if self.view.slot_disabled(&reader, id)
-            || self.view.slot_inert(&reader, id)
+            || self.slot_inert(&reader, id)
             || reader
                 .extended(id)
                 .is_some_and(|ext| ext.interactive == Some(false))

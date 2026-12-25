@@ -30,8 +30,13 @@ import UIKit
         guard resolved[id] == nil else { continue }
         countRead()
         guard let node = scene.node(id) else { continue }
+        // The scene knows whether a separate presentation inherits from this parent.
+        var readRoot = inherited == nil
+        #if ALERTS
+          if inherited == true && dialogues.row(id) != nil { readRoot = true }
+        #endif
         let inert: Bool
-        if inherited == nil {
+        if readRoot {
           inert = readAncestors(id)
         } else if inherited == true || node.flags & SceneFlag.authoredInert != 0 {
           inert = true
