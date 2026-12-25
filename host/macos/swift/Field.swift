@@ -592,7 +592,7 @@ class SceneTextAreaView: NSTextView {
     if redo { editorUndo.redo() } else { editorUndo.undo() }
     writingValue = false
     syncPlaceholderVisibility()
-    publishEdit()
+    publishEdit(redo ? "historyRedo" : "historyUndo")
     return true
   }
 
@@ -628,7 +628,7 @@ class SceneTextAreaView: NSTextView {
     publishEdit()
   }
 
-  private func publishEdit() {
+  func publishEdit(_ kind: String? = nil, data: String? = nil) {
     formatting?.refresh()
     publishDraftChange()
   }
@@ -948,7 +948,9 @@ extension MacTextDraft {
     let previous = lastAuthoredValue
     guard host.readsField(id), !macSameUTF8(value, previous) else { return true }
     lastAuthoredValue = value
-    if host.deliverFieldText(nodeId: id, value: value) { return true }
+    if macPostEdit(self, host, value) ?? host.deliverFieldText(nodeId: id, value: value) {
+      return true
+    }
     lastAuthoredValue = previous
     return false
   }
