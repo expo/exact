@@ -438,11 +438,13 @@ struct Workspace {
     cache: BTreeMap<String, Interface>,
 }
 
-fn references<'a>(ty: &'a TypeRef, out: &mut Vec<&'a str>) {
+/// The shapes a value of `ty` needs, with the entity of each `Id` that `shapes` declares.
+fn references<'a>(ty: &'a TypeRef, shapes: &[ShapeDecl], out: &mut Vec<&'a str>) {
     match ty {
         TypeRef::Named { name } => out.push(name),
-        TypeRef::List { item, .. } => references(item, out),
-        TypeRef::Option { inner } => references(inner, out),
+        TypeRef::Id { entity } if shapes.iter().any(|s| s.name == *entity) => out.push(entity),
+        TypeRef::List { item, .. } => references(item, shapes, out),
+        TypeRef::Option { inner } => references(inner, shapes, out),
         _ => (),
     }
 }
@@ -470,7 +472,7 @@ fn import_shapes(dst: &mut Interface, src: &Interface, name: &str) -> Result<(),
             dst.origins.insert(n.to_owned(), origin.clone());
         }
         for f in &shape.fields {
-            references(&f.ty, &mut todo)
+            references(&f.ty, &src.schema.shapes, &mut todo)
         }
     }
     Ok(())
