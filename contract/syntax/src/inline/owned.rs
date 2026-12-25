@@ -130,12 +130,9 @@ pub(super) fn inline_each(
 
 impl Ctx<'_> {
     pub(super) fn request_row(&mut self, c: &Component) -> Option<&mut Row> {
-        self.row.as_deref_mut().filter(|_| {
-            self.gates.len() == 1
-                && !self.row_blocked
-                && c.mutations.is_empty()
-                && c.tasks.is_empty()
-        })
+        self.row
+            .as_deref_mut()
+            .filter(|_| self.gates.len() == 1 && !self.row_blocked && c.tasks.is_empty())
     }
 }
 
@@ -462,31 +459,19 @@ pub(super) fn lift(
 ) -> Option<Vec<Action>> {
     let name = &c.name;
     let row = ctx.request_row(c).cloned();
+    let reads = c.resources.iter().any(|r| owned.contains_key(&r.name));
     let shown = if routed
-        || (c.resources.iter().all(|r| !owned.contains_key(&r.name))
-            && ctx
-                .gates
-                .iter()
-                .all(|g| matches!(g, Gate::Shown(_) | Gate::Option)))
+        || row.is_some()
+        || (!reads && !ctx.gates.iter().any(|g| matches!(g, Gate::Local)))
     {
-        None
-    } else if row.is_some() {
         None
     } else if let Some(shown) = placement(ctx, span) {
         shown
     } else {
-        if keyed_mount(ctx) {
-            ctx.refuse(
-                "syntax-child-request-place",
-                format!(
-                    "`{name}` owns a resource or mutation that cannot follow a component `key=`. Move the request to the parent and pass its value or action as a prop."
-                ),
-                span,
-            );
-            return None;
-        }
-        let message = if let Some(m) = c.mutations.first() {
-            format!("`{name}` owns mutation `{}`, which can finish after this use unmounts. Declare it in the root and pass the action that sends it as a prop.", m.name)
+        let message = if !reads {
+            format!("`{name}` cannot own a mutation here. Declare it in the root and pass the action that sends it as a prop.")
+        } else if keyed_mount(ctx) {
+            format!("`{name}` owns a resource that cannot follow a component `key=`. Move the request to the parent and pass its value as a prop.")
         } else {
             format!("`{name}` cannot own a read here. Keep it mounted for the whole row of one nonvirtualized `for`, or declare the resource in the root and pass its value as a prop.")
         };
@@ -590,7 +575,12 @@ pub(super) fn lift(
     }
     let mut wrappers = Vec::new();
     for m in &c.mutations {
-        if routed || ctx.gates.iter().any(|g| matches!(g, Gate::Option)) {
+        if routed
+            || ctx
+                .gates
+                .iter()
+                .any(|g| matches!(g, Gate::Option | Gate::Keyed | Gate::Row))
+        {
             ctx.instance_mutations.insert(owned[&m.name].clone());
         }
         let refreshes = (m.refreshes.iter())

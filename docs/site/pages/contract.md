@@ -1072,7 +1072,9 @@ To load pages as the reader scrolls, call `loadMore` from `reachend` on a [virtu
 
 `mutation name as shape Type` holds the reply of a write (the `as shape Type` clause is required on mutations even though top-level record types use `type` instead of `shape`). An action sends it with `send name = source(args)`.
 
-A component that you use inside `for` cannot own a mutation (`syntax-child-request-place`). Declare one in the root and send it with the row's id. Each row then compares its own id with the one being sent:
+Declare the mutation in the row component to let two rows save at once. Each key has its own `pending`, failure and reply. Removing a row leaves accepted writes running and drops their replies. Adding the same key again starts a fresh row.
+
+To allow only one claim at a time across the list, declare the mutation in the root. The root can refresh the list and tell each row whether its claim is pending.
 
 ```contract
 type Dish = { id: string, name: string }

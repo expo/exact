@@ -30,7 +30,7 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
                 session
                     .state
                     .as_ref()
-                    .and_then(|s| s.mutation_context(index))
+                    .and_then(|s| s.mutation_context::<SELECT>(index))
                     .ok_or(ActionError::Core(CoreVerdict::Refused(
                         exact_core::RefusalCause::Fault(CoreFault::StaleScope),
                     )))?

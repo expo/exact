@@ -210,7 +210,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             Some(crate::WorkTarget::Mutation { index, .. })
                 if DATA && SELECT & crate::MUTATION_OWNERS != 0 =>
             {
-                state.mutation_context(index)
+                state.mutation_context::<SELECT>(index)
             }
             _ => None,
         };

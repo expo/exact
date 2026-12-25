@@ -133,7 +133,7 @@ pub struct Expanded {
     /// Each component-owned resource lifted into `root.resources` (LLP
     /// 1191 S4b), with the use that owns it.
     pub owned: Vec<OwnedRow>,
-    /// Mutations with a separate pending and failure slot per visit.
+    /// Mutations with local pending and failure slots for each instance.
     pub instance_mutations: BTreeSet<String>,
     /// Each component-owned resource and mutation, by its root name: the
     /// region arm its use sits in (or none) and the instance that declares it.

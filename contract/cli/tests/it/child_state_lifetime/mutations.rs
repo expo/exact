@@ -141,11 +141,12 @@ fn a_mutation_only_fill_gets_a_slot_per_yield() {
 }
 
 #[test]
-fn a_mutation_only_fill_in_a_row_is_refused_even_when_checking_shared_panels() {
+fn a_mutation_only_fill_has_one_observer_per_row() {
     // Eight uses allow the type checker to keep a shared panel.
     let rows = editor_panel("for n in [1, 2] key=n:\n        children", 7);
-    let err = contract::compile(&rows).err().expect("a mutation in a row");
-    assert_eq!(err.id, "syntax-child-request-place", "{err}");
+    let mut r = boot(&rows);
+    press(&mut r, "save").unwrap();
+    assert_eq!(texts(&r, "pending"), ["true", "false"]);
 }
 
 const VISITS: &str = include_str!("../../../../../web/tests/routes/visit-editor.contract");
@@ -239,4 +240,60 @@ component Editor:
     respond(&mut r, second.ticket, 200, "old");
     assert_eq!(text(&r, "status"), "fresh|false|");
     assert_eq!(r.take_requests().len(), 1);
+}
+
+const ROWS: &str = include_str!("../../../../../web/tests/routes/row-editor.contract");
+
+#[test]
+fn keyed_editors_do_not_share_saves() {
+    for source in [
+        ROWS.to_owned(),
+        ROWS.replace("Editor(id=id)", "Editor(id=id) key=id"),
+    ] {
+        let mut r = boot(&source);
+        press(&mut r, "one").unwrap();
+        assert_eq!(text(&r, "status-two"), "false|false||");
+        press(&mut r, "two").unwrap();
+        let work = r.take_requests();
+        assert_eq!(work.len(), 2);
+        respond(&mut r, work[1].ticket, 200, "B");
+        assert_eq!(text(&r, "status-one"), "true|false||");
+        respond(&mut r, work[0].ticket, 200, "A");
+        assert_eq!(text(&r, "status-one"), "false|false|A|one");
+        assert_eq!(text(&r, "status-two"), "false|false|B|two");
+        press(&mut r, "two").unwrap();
+        let old = r.take_requests()[0].ticket;
+        r.act("toggle", vec![]).unwrap();
+        r.act("toggle", vec![]).unwrap();
+        respond(&mut r, old, 500, "");
+        assert_eq!(text(&r, "status-two"), "false|false||");
+    }
+}
+
+#[test]
+fn detached_writes_still_use_the_declarations_budget() {
+    let mut r = boot(ROWS);
+    let mut tickets = Vec::new();
+    for _ in 0..64 {
+        press(&mut r, "two").unwrap();
+        tickets.push(r.take_requests()[0].ticket);
+        r.act("toggle", vec![]).unwrap();
+        r.act("toggle", vec![]).unwrap();
+    }
+    assert!(press(&mut r, "one").is_err());
+    assert!(r.take_requests().is_empty());
+    assert_eq!(text(&r, "status-one"), "false|false||");
+    respond(&mut r, tickets[0], 200, "stale");
+    press(&mut r, "one").unwrap();
+    assert_eq!(r.take_requests().len(), 1);
+}
+
+#[test]
+fn a_keyed_editor_cannot_silently_drop_a_frame_timer() {
+    let source = ROWS
+        .replace("      for id in (both ? [\"one\", \"two\"] : [\"one\"]) key=id:\n        Editor(id=id)", "      Editor(id=\"one\") key=both")
+        .replace("  state note", "  task bell mount:\n    after(100, done)\n  state note");
+    let err = contract::compile(&source).unwrap_err();
+    assert_eq!(err.id, "syntax-child-request-place", "{err}");
+    assert!(err.message.contains("bell"));
 }

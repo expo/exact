@@ -317,7 +317,7 @@ impl Staging<'_> {
             if const { SELECT & crate::MUTATION_OWNERS != 0 } {
                 let id = self.state.data.as_ref().unwrap().declaration(*index);
                 if let Some([busy, error]) = self.plan.mutation_status(id) {
-                    let owner = self.state.mutation_context(*index);
+                    let owner = self.state.mutation_context::<SELECT>(*index);
                     let Some(owner) = owner
                         .as_ref()
                         .or_else(|| observing.iter().any(|(i, _)| i == index).then_some(context))

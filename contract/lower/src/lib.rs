@@ -696,6 +696,9 @@ fn lower_body<'a>(
         let slot = l.b.slot(&m.name, ot, init);
         let id = l.b.mutation(&m.name, slot, t);
         if ex.instance_mutations.contains(&m.name) {
+            if let (Owner::Arm { tag, .. }, _) = ex.requests[&m.name] {
+                l.sharing.mutation_arms.insert(tag);
+            }
             let boolean = l.ty_id(&Ty::Bool)?;
             let failure = l.ty_id(&Ty::Option(Box::new(Ty::Record("Failure".into()))))?;
             let idle = l.b.constant(&Value::Bool(false));
