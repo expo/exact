@@ -128,7 +128,7 @@ where
         not(any(exact_host_appkit, exact_no_system_spacing))
     ))]
     pub fn set_display_scale(&mut self, scale: f32) {
-        self.host.text_scale.set(scale);
+        self.host.display_scale = scale;
     }
 
     /// Install the display scale before opening or reflow the mounted window.
