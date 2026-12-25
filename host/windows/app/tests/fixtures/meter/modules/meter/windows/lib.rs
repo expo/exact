@@ -1,5 +1,7 @@
 use super::api::windows_sys::Win32::System::Threading::GetCurrentProcessId;
-use super::api::{BeatsArgs, Context, HoldArgs, Operations, ReadArgs, Reading, Sender, TurnsArgs, UnitArgs};
+use super::api::{
+    BeatsArgs, Context, HoldArgs, Operations, ReadArgs, Reading, Sender, TurnsArgs, UnitArgs,
+};
 
 #[derive(Default)]
 pub struct Provider;
