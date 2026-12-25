@@ -478,32 +478,37 @@ impl SourceMap {
         if target == "web" {
             return self.resolve_refusals(errors);
         }
-        if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
-            let message = format!(
-                "`{target}` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. \
-                 Share text with `text=` or a picture with `files=[\"#id\"]`."
-            );
-            for &span in &sites.share_paths {
-                errors.push(refusal("share-file-target", span, message.clone()));
-            }
-        }
-        if target == "android" {
-            let mut files = BTreeSet::new();
-            for (&(id, pc), &span) in &sites.share_files {
+        if matches!(target, "ios" | "macos" | "android") {
+            let mut found = BTreeSet::new();
+            for (&(id, pc), (list, paths)) in &sites.share_files {
                 let body = full.code_at(full.action(id).body);
                 let ops: Vec<_> = exact_plan::bytecode::instructions_of(body)
                     .flatten()
                     .collect();
                 let at = ops.iter().position(|op| op.pc == pc);
                 if !at.is_some_and(|at| page::skips_command(full, &ops, at, target)) {
-                    files.insert(span);
+                    let refused = match target {
+                        "android" => std::slice::from_ref(list),
+                        _ => &paths[..],
+                    };
+                    found.extend(refused);
                 }
             }
-            for span in files {
-                let message = "`android` cannot share pictures or files yet. \
-                               Share text with `text=` or a link with `url=`, or share pictures only \
-                               where the `canSharePictures` field of `exactPage()` is true.";
-                errors.push(refusal("share-file-target", span, message.into()));
+            let message = if target == "android" {
+                "`android` cannot share pictures or files yet. \
+                 Share text with `text=` or a link with `url=`, or share pictures only \
+                 where the `canSharePictures` field of `exactPage()` is true and files only \
+                 where `canShareFiles` is."
+                    .to_owned()
+            } else {
+                format!(
+                    "`{target}` cannot share files yet. Share them only where the `canShareFiles` \
+                     field of `exactPage()` is true. It is false here, even with `fs.read`. \
+                     Share text with `text=` or a picture with `files=[\"#id\"]`."
+                )
+            };
+            for &span in found {
+                errors.push(refusal("share-file-target", span, message.clone()));
             }
         }
         let handles = sites.block_handles;
@@ -562,6 +567,13 @@ impl SourceMap {
                 "lower-keyframes",
                 span,
                 format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS or macOS."),
+            ));
+        }
+        if let Some(span) = sites.scale_axes.filter(|_| target == "android") {
+            errors.push(refusal(
+                "lower-attr-value",
+                span,
+                format!("`{target}` scales a box by one factor. Write `scale` as a number or target web, iOS or macOS."),
             ));
         }
         if let Some(span) = sites.backdrop {
@@ -632,7 +644,7 @@ impl SourceMap {
         }
         if let Some(span) = sites
             .interest
-            .filter(|_| !matches!(target, "macos" | "linux"))
+            .filter(|_| !matches!(target, "macos" | "linux" | "windows"))
         {
             errors.push(refusal(
                 "lower-attr-tag", span,
