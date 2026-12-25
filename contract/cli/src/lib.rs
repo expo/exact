@@ -43,7 +43,7 @@ mod formatting;
 pub use formatting::format_source_at;
 #[doc(hidden)]
 pub mod testing;
-pub use excerpt::{cap_diagnostics, excerpt};
+pub use excerpt::cap_diagnostics;
 mod declaration;
 /// A faced tool's signature and digest (LLP 1133.023 D8).
 pub mod faces;
