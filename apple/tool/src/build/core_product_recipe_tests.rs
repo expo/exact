@@ -290,7 +290,11 @@ fn described_controls_select_the_hint_publisher() {
 
 #[test]
 fn uikit_release_links_stacking_only_when_the_plan_needs_paint_order() {
-    for (sibling, stacking) in [("", false), ("      box height=80\n", true)] {
+    for (sibling, stacking) in [
+        ("", false),
+        ("      box height=80\n", true),
+        ("      box order=1\n", true),
+    ] {
         let plan = contract::compile(&format!(
             r#"component App:
   view:

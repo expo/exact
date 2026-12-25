@@ -505,7 +505,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         if SELECT & exact_core_plan::PAINT_ORDER != 0 {
             if let Some(stacking) = stacking {
-                let compared = stacking.publish(tables);
+                let compared = stacking.publish::<{ exact_core::style_ir::ITEM_ORDER }>(tables);
                 core.table_work().count(|c| c.entries_compared += compared);
             }
         }
