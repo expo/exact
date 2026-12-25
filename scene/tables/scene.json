@@ -4488,7 +4488,7 @@
       ],
       "rules": {
         "sequence": "Strictly increasing within the node's generation, which a reused node advances (LLP 1172.002.001 D2).",
-        "kind": "0 places the viewport at the measured end; 1 moves it by total less what the host applied for run.",
+        "kind": "0 places the viewport at the measured end, or acts as 1 if a gesture began since input_epoch and run is not 0; 1 moves it by total less what the host applied for run.",
         "total": "The signed displacement in points since run began."
       }
     },
