@@ -868,6 +868,7 @@ grow = [
   [4, "An app with sign-in is checked and built from source on iOS, and a named prebuilt host is refused with the reason."],
   [3, "`exact dev web` prints the warnings of the build (LLP 1272)."],
   [12, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
+  [57, "A Linux app's build compiles each Rust provider into a library beside the program and puts it in the Debian package."],
 ]
 
 [[piece]]
@@ -4481,6 +4482,7 @@ grow = [
   [18, "Resources that ask a live stream the same question read one provider call, with typed arguments and errors on Apple hosts, and an app without such a stream leaves the sharing out."],
   [3, "The runtime names the refusal of a presentation once, so the notice can recognise it."],
   [81, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
+  [328, "The call's text and the library interface shared by Apple's hosts, Linux and Windows."],
 ]
 
 [[piece]]
@@ -5551,6 +5553,7 @@ grow = [
   [3, "Keep a chosen language on Android, Linux and Windows. `exact check` refused `setLocale` on Android, Linux and Windows, and refused every date, time and number format on Android and Linux when a strings table formats differently from `en-US`."],
   [1, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
   [4, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
+  [145, "The program loads a Rust provider's library from its own folder and refuses one of another build."],
 ]
 
 [[piece]]
