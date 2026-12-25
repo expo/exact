@@ -11627,10 +11627,6 @@ formatting would change the parsed program; source was not written
 
 Read the full message for this ID in the compiler output for your program.
 
-### `migrate-scoped-property`
-
-Read the full message for this ID in the compiler output for your program.
-
 ### `preview-a11y-empty-label`
 
 ```text
