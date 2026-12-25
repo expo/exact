@@ -276,7 +276,22 @@ fn releases_select_image_events_and_a_router_without_native_header() {
     let events = image_events_release().1.image_events;
     assert!(events.load && events.error);
     let routed = routed_release().1;
-    assert!(routed.router && !routed.native_hints);
+    assert!(routed.router && routed.scroll && !routed.native_hints);
+}
+
+#[test]
+fn a_contained_scroller_selects_the_native_header() {
+    let config = super::MacosAppConfig::defaults_for("Log");
+    for (policy, contained) in [("", false), ("overscroll-behavior-y=\"contain\"", true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    scroll height=100 {policy}:\n      text \"Log\"\n"
+        ))
+        .unwrap();
+        let selected = super::select_for_plan(&plan, &config, true);
+        assert_eq!(selected.native_hints, contained);
+        let (_, links) = crate::links::emit_with_updates(&selected, true, false, true);
+        assert_eq!(links.contains("extent?.overscroll_y"), contained);
+    }
 }
 
 #[cfg(target_os = "macos")]
