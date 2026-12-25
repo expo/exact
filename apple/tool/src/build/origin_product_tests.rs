@@ -2,6 +2,23 @@ use super::*;
 use crate::selection::OriginCollection;
 
 #[test]
+fn only_a_collection_on_the_device_gets_the_preference_store() {
+    for (root_settings, piece, kept) in [
+        (true, "origin", true),
+        (false, "origin", false),
+        (true, "account-origin", false),
+    ] {
+        let flags = origin_product::target_flags(&CoreArchivePlan {
+            root_settings,
+            piece: piece.into(),
+            catalogue: "rust-native".into(),
+            ..Default::default()
+        });
+        assert_eq!(flags.contains(&"exact_root_settings"), kept, "{piece}");
+    }
+}
+
+#[test]
 fn appkit_origin_uses_the_installed_keyboard_hints_layout() {
     for mac_type_select in [false, true] {
         let flags = origin_product::target_flags(&CoreArchivePlan {
@@ -65,7 +82,7 @@ fn origin_archive_matches_the_swift_readers() {
             hooks.images = images;
             let (_, args) = origin_product::command(
                 out.path(),
-                catalogue::target(true),
+                (catalogue::target(true), false),
                 (catalogue, "shown"),
                 (false, selected, &hooks),
             )
@@ -779,7 +796,7 @@ fn origin_product_links_once_and_ordinary_products_keep_their_bytes() -> Result<
     let selected = crate::selection::OriginArchive::for_envelope(&envelope)?;
     let archive = origin_product::archive(
         out,
-        catalogue::target(RELEASE.simulator),
+        (catalogue::target(RELEASE.simulator), RELEASE.development),
         "rust",
         "shown",
         (false, selected, &Default::default()),
