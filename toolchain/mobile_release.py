@@ -26,6 +26,8 @@ DOMAINS = "com.apple.developer.associated-domains"
 APPLE_SIGN_IN = "com.apple.developer.applesignin"
 HEALTH = "com.apple.developer.healthkit"
 KEYCHAIN = "keychain-access-groups"
+APP_PREFIX = "$(AppIdentifierPrefix)"
+IOS_IDENTIFIER = r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"
 EXPRESSION_RECORD = "linked-expressions.json"
 
 
@@ -107,7 +109,7 @@ def manifest_identity(config, platform):
     host = config.get("host", {})
     check(isinstance(host, dict), "expected host settings in app.json")
     for target, key, pattern in (
-        ("ios", "bundleId", r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"),
+        ("ios", "bundleId", IOS_IDENTIFIER),
         ("android", "applicationId", r"[A-Za-z]\w*(?:\.[A-Za-z]\w*)+"),
     ):
         settings = host.get(target, {})
@@ -517,6 +519,26 @@ def selected_profile(profile, selector):
     return selector in (profile.get("UUID"), profile.get("Name"))
 
 
+def approve_keychain(ios, meta):
+    shared = ios.get("keychainGroups", [])
+    check(isinstance(shared, list)
+          and all(isinstance(name, str) and re.fullmatch(IOS_IDENTIFIER, name) for name in shared)
+          and len(set(shared)) == len(shared),
+          "Set host.ios.keychainGroups to distinct names like org.example.signin without a prefix.")
+    requested = [APP_PREFIX + meta["id"]]
+    requested.extend(APP_PREFIX + name for name in shared if name != meta["id"])
+    if meta["product"] == "ios":
+        check(meta.get(KEYCHAIN) == requested or (not shared and meta.get(KEYCHAIN) == []),
+              f"Missing or invalid {KEYCHAIN}. Rebuild the iOS store input with the groups "
+              "in host.ios.keychainGroups and approve it again.")
+    elif shared:
+        meta[KEYCHAIN] = requested
+
+
+def signed_groups(meta, team):
+    return [group.replace(APP_PREFIX, team + ".") for group in meta.get(KEYCHAIN, [])]
+
+
 def profile_grants(profile, meta):
     team = require("EXACT_APPLE_TEAM")
     check(team in profile["TeamIdentifier"] and "ProvisionedDevices" not in profile
@@ -534,6 +556,14 @@ def profile_grants(profile, meta):
               and all("*" in allowed or v in allowed for v in domains),
               "Enable Associated Domains for the App ID and regenerate the distribution "
               "profile to cover every domain in host.ios.associatedDomains.")
+    requested = signed_groups(meta, team)
+    if requested:
+        groups = permissions.get(KEYCHAIN)
+        check(isinstance(groups, list) and all(isinstance(g, str) and g for g in groups)
+              and (team + ".*" in groups or all(g in groups for g in requested)),
+              f"The profile does not allow every requested {KEYCHAIN} entry. Regenerate the "
+              "distribution profile with Keychain Sharing for the app's own group and every "
+              "group in host.ios.keychainGroups.")
     if meta["product"] == "ios-archive":
         # The imported app already carries its own signed entitlements.
         return None
@@ -556,12 +586,8 @@ def profile_grants(profile, meta):
         grants[HEALTH] = True
     if permissions.get("beta-reports-active"):
         grants["beta-reports-active"] = True
-    if meta[KEYCHAIN]:
-        groups = permissions.get(KEYCHAIN)
-        check(isinstance(groups, list) and (identifier in groups or team + ".*" in groups),
-              f"The profile does not allow {KEYCHAIN} for {identifier}. Regenerate the distribution "
-              "profile with the Keychain Sharing capability or remove the module that requests it.")
-        grants[KEYCHAIN] = [identifier]
+    if requested:
+        grants[KEYCHAIN] = requested
     return grants
 
 
@@ -634,9 +660,12 @@ def distribution(app, meta):
     if meta.get("associated_domains"):
         check(ent.get(DOMAINS) == meta["associated_domains"],
               f"Rebuild the archive with {DOMAINS} matching host.ios.associatedDomains.")
+    if allowed is not None or meta.get(KEYCHAIN):
+        check(ent.get(KEYCHAIN, []) == signed_groups(meta, team),
+              f"Rebuild with the approved {KEYCHAIN} entitlement.")
     if allowed is not None:
         check(ent.get(HEALTH) is allowed.get(HEALTH), f"Rebuild with the approved {HEALTH} entitlement.")
-        for key in ("aps-environment", APPLE_SIGN_IN, KEYCHAIN):
+        for key in ("aps-environment", APPLE_SIGN_IN):
             check(ent.get(key) == allowed.get(key), f"Rebuild with the approved {key} entitlement.")
         check(all(k in allowed and value == allowed[k] for k, value in ent.items()),
               "unexpected entitlement on signed application")
@@ -859,8 +888,7 @@ def approve(app, root, approval, platform, version, build):
               "product", "rehearsal", "compiler", "native", "plan"}
     if meta["product"] == "ios":
         fields.add(KEYCHAIN)
-        check(meta.get(KEYCHAIN) in ([], ["$(AppIdentifierPrefix)" + meta["id"]]),
-              f"Missing or invalid {KEYCHAIN}. Rebuild the iOS store input and approve it again.")
+        check(KEYCHAIN in meta, f"Missing {KEYCHAIN}. Rebuild the iOS store input and approve it again.")
     if platform == "android":
         world = android_world(app)
         check(world == meta.get("world"), "worker world differs from app.json")
@@ -891,7 +919,9 @@ def approve(app, root, approval, platform, version, build):
         check(re.fullmatch(r"[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", meta["native"]),
               "invalid archive UUID")
         check_apple_declarations(root / "App.xcarchive", config, meta["product"])
-        domains = config.get("host", {}).get("ios", {}).get("associatedDomains", False)
+        ios = config.get("host", {}).get("ios", {})
+        approve_keychain(ios, meta)
+        domains = ios.get("associatedDomains", False)
         if not isinstance(domains, bool):
             check(isinstance(domains, list) and all(isinstance(v, str) and v for v in domains),
                   "Set host.ios.associatedDomains to false or a list of nonempty strings.")

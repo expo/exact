@@ -1032,8 +1032,13 @@ fn run_lines(
                         }
                         _ => "",
                     };
+                    let unsent = if issued.is_empty() {
+                        faults.lock().unsent()
+                    } else {
+                        String::new()
+                    };
                     fail(format!(
-                        "expected {wanted}, released {}{body_hint}",
+                        "expected {wanted}, released {}{body_hint}{unsent}",
                         format_requests(&issued)
                     ));
                     result.request_mismatches.push((step.span().line, issued));

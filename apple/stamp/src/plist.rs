@@ -225,6 +225,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "ImageIO",
     "LinkPresentation",
     "MapKit",
+    "MediaPlayer",
     "Metal",
     "MetalKit",
     "ObjectiveC",
@@ -796,8 +797,26 @@ pub struct Entitlements {
     pub application_groups: Vec<String>,
 }
 
-pub fn associated_domains(manifest: &contract::Manifest) -> impl Iterator<Item = &str> {
-    strings(&manifest.json["host"]["ios"]["associatedDomains"])
+const APP_PREFIX: &str = "$(AppIdentifierPrefix)";
+
+fn keychain_groups(
+    manifest: &contract::Manifest,
+    identifier: &str,
+    needs_private: bool,
+) -> Vec<String> {
+    let declared = &manifest.json["host"]["ios"]["keychainGroups"];
+    if !needs_private && entries(declared).is_empty() {
+        return Vec::new();
+    }
+    let prefix = if identifier.starts_with(APP_PREFIX) {
+        APP_PREFIX
+    } else {
+        ""
+    };
+    let shared = strings(declared).map(|name| format!("{prefix}{name}"));
+    std::iter::once(identifier.to_owned())
+        .chain(shared.filter(|group| group != identifier))
+        .collect()
 }
 
 pub fn share_group(identifier: &str) -> String {
@@ -814,14 +833,15 @@ impl Entitlements {
         account_origin: bool,
     ) -> Self {
         let device = sdk == SdkTarget::Device;
-        let application_identifier = if device {
-            format!("$(AppIdentifierPrefix){identifier}")
-        } else {
-            identifier.to_owned()
-        };
-        let group = (local_modules || account_origin).then(|| application_identifier.clone());
+        let prefix = if device { APP_PREFIX } else { "" };
+        let application_identifier = format!("{prefix}{identifier}");
+        let ios = &manifest.json["host"]["ios"];
         Self {
-            keychain_access_groups: group.into_iter().collect(),
+            keychain_access_groups: keychain_groups(
+                manifest,
+                &application_identifier,
+                local_modules || account_origin,
+            ),
             application_groups: if manifest.json.get("share_target").is_some() {
                 vec![share_group(identifier)]
             } else {
@@ -833,29 +853,38 @@ impl Entitlements {
             apple_sign_in: Vec::new(),
             healthkit: false,
             aps_environment: None,
-            associated_domains: associated_domains(manifest).map(str::to_owned).collect(),
+            associated_domains: strings(&ios["associatedDomains"])
+                .map(str::to_owned)
+                .collect(),
         }
     }
 
-    /// The extension can deliver text but cannot use the app's account or push grants.
-    pub fn share_extension(&self) -> Self {
-        self.extension("share", self.application_groups.clone())
+    /// The share extension uses the app group for text delivery.
+    pub fn share_extension(&self, manifest: &contract::Manifest) -> Self {
+        self.extension(manifest, "share", self.application_groups.clone())
     }
 
-    pub fn widget_extension(&self) -> Self {
-        self.extension("widgets", Vec::new())
+    pub fn widget_extension(&self, manifest: &contract::Manifest) -> Self {
+        self.extension(manifest, "widgets", Vec::new())
     }
 
-    fn extension(&self, suffix: &str, application_groups: Vec<String>) -> Self {
+    fn extension(
+        &self,
+        manifest: &contract::Manifest,
+        suffix: &str,
+        application_groups: Vec<String>,
+    ) -> Self {
+        let application_identifier = format!("{}.{suffix}", self.application_identifier);
         Self {
-            application_identifier: format!("{}.{suffix}", self.application_identifier),
+            // The app's own ID can also be an explicitly declared group.
+            keychain_access_groups: keychain_groups(manifest, &application_identifier, false),
+            application_identifier,
             team: self.team.clone(),
             get_task_allow: self.get_task_allow,
             application_groups,
             associated_domains: Vec::new(),
             apple_sign_in: Vec::new(),
             healthkit: false,
-            keychain_access_groups: Vec::new(),
             aps_environment: None,
         }
     }

@@ -270,10 +270,19 @@ pub(crate) fn open_ibc_carrier(
 }
 
 #[cfg(not(feature = "ibex-carrier"))]
-pub(crate) fn refuse_unlinked_ibc(engine: &CoreEngine, ibc: Option<Vec<u8>>) -> Result<(), String> {
+pub(crate) fn refuse_unlinked_ibc(
+    engine: &CoreEngine,
+    ibc: Option<Vec<u8>>,
+    #[cfg(exact_rust_sources)] rust_sources: &[&str],
+) -> Result<(), String> {
     if ibc.is_some() {
         return Err("app.ibc requires exact-android built with --features ibex-carrier".into());
     }
+    #[cfg(exact_rust_sources)]
+    if !exact_core_plan::app_source_names(engine.plan()).eq(rust_sources.iter().copied()) {
+        return Err("plan and linked Rust app sources differ. Register the plan's app sources in order with register_rust_sources!".into());
+    }
+    #[cfg(not(exact_rust_sources))]
     if exact_core_plan::has_app_sources(engine.plan()) {
         return Err(
             "plan declares app sources and requires exact-android built with --features ibex-carrier"

@@ -6,11 +6,25 @@ use exact_plan::Plan;
 use exact_schema::StyleId::{FontFamily, FontSize, LineHeight, TextBoxTrim};
 
 impl crate::admit::Playback {
+    pub(super) fn now_playing(self) -> bool {
+        self.background && self.exclusive
+    }
+
     pub fn swift(self) -> String {
         // AVPlayer's automatic policy can continue an audio-only file in a video element.
         let video_policy = self.video_policy || self.background;
-        format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioReports = {}\n  static let audioTicks = {}\n}}\n",
-            self.background, !self.exclusive, video_policy, self.audio_reports, self.audio_ticks)
+        let mut out = format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioReports = {}\n  static let audioTicks = {}\n}}\n",
+            self.background, !self.exclusive, video_policy, self.audio_reports, self.audio_ticks);
+        crate::swift_sources! { out;
+            self.now_playing() => [include_str!("../../../video/NowPlaying.swift")]
+            else "import AVFoundation
+struct StoryPlayback {
+  func source(_ raw: String, _ flags: UInt32) -> String { raw }
+  func follow(_ player: AVPlayer?) {}
+}
+";
+        }
+        out
     }
 }
 
@@ -272,7 +286,7 @@ pub(super) fn select_opt_in_hosts(
         Ok(!canvas && (resident || used))
     };
     sources.swift(own.config.list_selection, "list-selection/ListSelection");
-    let material = own.is_stamp_device() || link::plan_uses_material(plan);
+    let material = dynamic_core || link::plan_uses_material(plan);
     let video = host(link::plan_uses_video(plan), "<video>")?;
     let controls = video && (resident || link::plan_uses_video_controls(plan));
     sources.swift(own.config.playback.audio, "video/Audio");
@@ -283,6 +297,8 @@ pub(super) fn select_opt_in_hosts(
     let app_accent = link::app_accent(plan);
     let button = reloadable || selection::native(plan, "Button");
     let mut hooks = swift_hooks::SwiftHooks {
+        resident,
+        canvas,
         tier2_text: own.is_tier2(),
         video,
         playback: own.config.playback,
@@ -331,7 +347,7 @@ pub(super) fn select_opt_in_hosts(
         "glass/ButtonConfiguration",
     );
     sources.swift(hooks.material, "glass/GlassHost");
-    let progressive = link::plan_uses_progressive_blur(plan);
+    let progressive = dynamic_core || link::plan_uses_progressive_blur(plan);
     hooks.progressive_blur = host(progressive, "progressive-blur")?;
     sources.swift(hooks.progressive_blur, "glass/ProgressiveBlur");
     swift_hooks::window_hooks::attach_effect_hosts(&mut hooks, plan, canvas, reloadable, sources);
@@ -757,6 +773,7 @@ pub(super) fn compile_and_link(
             ctx.sdk,
             ctx.triple,
             development,
+            ctx.shared_host || ctx.own.config.vector_clips,
             ctx.swift_cache_root,
             separate.then_some(&mut args),
         )?;
@@ -1296,7 +1313,7 @@ fn link_and_finalize(
     }
     opts.minimum_os = ctx.minimum_os.to_owned();
     ctx.own.apply_plist(&mut opts);
-    widgets::package(ctx, &mut opts)?;
+    widgets::package(ctx, &mut opts, &entitlements)?;
     // The store archive compiles its own --icon before copying the linked files.
     let archive_icon =
         !simulator && std::env::var("EXACT_DEVICE_ICON_OWNER").as_deref() == Ok("xcode");
@@ -1322,7 +1339,7 @@ fn link_and_finalize(
         ctx.executable.to_path_buf(),
         ctx.identifier.to_owned(),
         &plist,
-        (!simulator).then_some(entitlements),
+        (!simulator).then_some((entitlements, ctx.manifest)),
         exported_hooks,
     )?;
     delivery::record_links(&product, ctx.delivery_json, delivery_links)?;

@@ -1285,6 +1285,12 @@ impl Parser<'_> {
                     let TokenKind::Ident(name) = self.peek_kind() else {
                         unreachable!()
                     };
+                    if name == "--" {
+                        return self.err(
+                            "syntax-expected-attr",
+                            "A custom property needs a name after `--`. Write `--progress=1`, for example.",
+                        );
+                    }
                     let name = name.clone();
                     let aspan = self.bump();
                     self.bump();

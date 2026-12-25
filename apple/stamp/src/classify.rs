@@ -153,6 +153,18 @@ pub(crate) struct ClassifiedCompiled {
     pub map: contract::SourceMap,
 }
 
+/// A Simulator template cannot add entitlement sections after linking.
+pub fn simulator_link_fields(
+    manifest: &contract::Manifest,
+) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
+    [
+        ("associatedDomains", "associated_domains_unlinked"),
+        ("keychainGroups", "keychain_groups_unlinked"),
+    ]
+    .into_iter()
+    .filter(|(key, _)| manifest.json["host"]["ios"][key].get(0).is_some())
+}
+
 pub fn classify(req: &ClassifyRequest<'_>) -> Result<PlanClassification, StampError> {
     classify_with_manifest(req).map(|(classification, _)| classification)
 }
@@ -368,46 +380,86 @@ pub(crate) fn classify_and_compile(
             }
         }
     }
-    let domains = development
-        && req.sdk == SdkTarget::Simulator
-        && !entitlements.associated_domains.is_empty();
-    if domains {
-        push(
-            &mut reasons,
-            "associated_domains_unlinked",
-            "Use a per-app Simulator link on macOS with Xcode for host.ios.associatedDomains.",
-            Some("app.json"),
-            Some("/host/ios/associatedDomains".into()),
-        );
+    let mut needs_entitlements = false;
+    if development && req.sdk == SdkTarget::Simulator {
+        for (field, kind) in simulator_link_fields(&manifest) {
+            needs_entitlements = true;
+            push(
+                &mut reasons,
+                kind,
+                format!("Use a per-app Simulator link on macOS with Xcode for host.ios.{field}."),
+                Some("app.json"),
+                Some(format!("/host/ios/{field}")),
+            );
+        }
     }
     let custom_scheme = development
         && check_protocols(req.app_dir, &manifest, &plan)
             .map_err(|e| StampError::new("stamp.manifest-invalid", e))?;
     let links_writer = writer == Ok(true) && !(stock_copy && reasons.is_empty());
-    let needs_link = local || links_writer || domains || custom_scheme;
+    let needs_link = local || links_writer || needs_entitlements || custom_scheme;
     if let Some(host) = template {
         let full = map.unpruned().map_or(&plan, |(full, _)| full);
-        let mut unsupported = |kind: &str, feature: &str| {
-            let detail = if needs_link {
-                format!("The iOS module SDK lacks {feature} support. Build the app from source.")
-            } else {
+        let part = if needs_link { "module SDK" } else { "template" };
+        let lacks = |ready| !needs_link.then_some(host.module_readers).unwrap_or(ready);
+        let linked = |package, symbol| {
+            !needs_link && (host.engine != "core" || host.supports_surface(package, symbol))
+        };
+        if exact_core_link::plan_uses_video(full) && !linked("exact/video", "video") {
+            contract_reason(
+                &mut reasons,
+                "video_unsupported",
                 format!(
-                    "Host `{}` lacks {feature} support. Update the host pack or build from source.",
-                    host.id
-                )
-            };
+                    "The {part} lacks native video playback. Build a standalone app from source."
+                ),
+            );
+        }
+        if exact_core_link::plan_uses_native_tab_bar(full) && !linked("exact/tab-bar", "tab-bar") {
+            contract_reason(&mut reasons, "tab_bar_unsupported",
+                format!("The {part} lacks native UITabBarController support. Build a standalone app from source."));
+        }
+        let mut unsupported = |kind: &str, feature: &str| {
+            let detail = format!(
+                "The host pack's {part} lacks {feature} support. Update the pack or build from source."
+            );
             contract_reason(&mut reasons, kind, detail);
         };
-        if (needs_link || !host.gesture_bridge) && needs_gesture_readers(full) {
+        use exact_schema::{safe_area, PropId};
+        if lacks(host.scroll_policy) && uses_any_prop(full, &safe_area::SCROLL_PROPERTIES) {
+            unsupported("scroll_policy_unlinked", "UIKit scroll policy");
+        }
+        if lacks(host.view_margins)
+            && (uses_any_prop(full, &safe_area::MARGIN_PROPERTIES)
+                || uses_any_prop(full, &[PropId::RespectsSystemMinimumLayoutMargins]))
+        {
+            unsupported("view_margins_unlinked", "UIKit margins");
+        }
+        if needs_link && !host.module_readers {
+            if uses_any_prop(full, &[PropId::Href]) {
+                unsupported("href_unsupported", "link href");
+            }
+            if full
+                .handlers
+                .iter()
+                .any(|h| h.event == exact_plan::EventKind::Scrollend)
+            {
+                unsupported("scrollend_unsupported", "scrollend");
+            }
+            if let Some(fetch) = full.fetches.iter().next() {
+                let name = full.str(full.source(fetch.source).name);
+                unsupported("http_unsupported", &format!("HTTP source `{name}`"));
+            }
+        }
+        if lacks(host.gesture_bridge) && needs_gesture_readers(full) {
             unsupported("gesture_bridge_unsupported", "gesture and layout pan");
         }
-        if (needs_link || !host.has_materials()) && exact_core_link::plan_uses_material(full) {
+        if lacks(host.has_materials()) && exact_core_link::plan_uses_material(full) {
             unsupported("material_unsupported", "UIKit glass and blur");
         }
-        if (needs_link || !host.has_image_reader()) && exact_core_link::plan_uses_images(full) {
+        if lacks(host.has_image_reader()) && exact_core_link::plan_uses_images(full) {
             unsupported("images_unsupported", "image");
         }
-        if (needs_link || !host.has_font_reader())
+        if lacks(host.has_font_reader())
             && (exact_core_link::plan_uses_custom_fonts(full)
                 || !crate::plist::collect_bundled_fonts(req.app_dir, full).is_empty())
         {
@@ -740,10 +792,8 @@ fn module_link(
         || packages.values().any(|id| {
             !id.starts_with("local/") && *id != exact_core_plan::clipboard_identity::PACKAGE_ID
         })
-        || exact_core_link::admit_ios(plan, false).is_err()
+        || exact_core_link::admit_ios(plan, true).is_err()
         || exact_core_plan::native_tables::uses_audio(plan)
-        || exact_core_link::plan_uses_video(plan)
-        || exact_core_link::plan_uses_native_tab_bar(plan)
     {
         return false;
     }
@@ -761,6 +811,7 @@ fn module_link(
         "surface_not_linked"
         | "svg_vectors_unsupported"
         | "associated_domains_unlinked"
+        | "keychain_groups_unlinked"
         | "clipboard_writer_unlinked"
         | "core_engine_unsupported" => true,
         _ => false,
@@ -924,26 +975,6 @@ fn classify_plan(
             contract_reason(reasons, kind, message);
         }
     }
-    if !template.scroll_policy && uses_any_prop(plan, &exact_schema::safe_area::SCROLL_PROPERTIES) {
-        contract_reason(
-            reasons,
-            "scroll_policy_unlinked",
-            "This host lacks the UIKit scroll policy writer. Update the host pack or build from source.",
-        );
-    }
-    if !template.view_margins
-        && (uses_any_prop(plan, &exact_schema::safe_area::MARGIN_PROPERTIES)
-            || uses_any_prop(
-                plan,
-                &[exact_schema::PropId::RespectsSystemMinimumLayoutMargins],
-            ))
-    {
-        contract_reason(
-            reasons,
-            "view_margins_unlinked",
-            "This host lacks the UIKit margin writers. Update the host pack or build from source.",
-        );
-    }
     if !template.system_bars && system_bars(plan) {
         contract_reason(
             reasons,
@@ -969,7 +1000,7 @@ fn classify_plan(
         push(
             reasons,
             "app_data_source",
-            format!("plan queries custom data sources {app_sources:?}"),
+            format!("The plan queries custom data sources {app_sources:?}. Build a standalone app from source."),
             path,
             None,
         );
@@ -1003,13 +1034,6 @@ fn classify_plan(
             );
         }
     }
-    if exact_core_link::plan_uses_video(plan) && !linked("exact/video", "video") {
-        contract_reason(
-            reasons,
-            "video_unsupported",
-            link_error("native video playback"),
-        );
-    }
     if exact_core_link::plan_uses_native_views(plan)
         && !linked("exact/native-views", "native-views")
     {
@@ -1026,13 +1050,6 @@ fn classify_plan(
     }
     if exact_core_plan::needs_button_metrics(plan) {
         contract_reason(reasons, "button_metrics_required", "A literal -exact-control-size needs a per-app archive with the button metrics for this plan.");
-    }
-    if exact_core_link::plan_uses_native_tab_bar(plan) && !linked("exact/tab-bar", "tab-bar") {
-        contract_reason(
-            reasons,
-            "tab_bar_unsupported",
-            link_error("native UITabBarController projection"),
-        );
     }
     for h in &plan.hatches {
         contract_reason(
