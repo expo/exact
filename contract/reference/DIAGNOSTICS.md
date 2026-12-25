@@ -5067,6 +5067,12 @@ no .shells/keys.json, so button shortcuts are not checked against the game's `Ac
 `aria-keyshortcuts` "…" has no Control chord beside it: on Windows `Meta` is the Windows key, whose chords the shell takes before the app hears them, and a host matches a chord as written, so this shortcut never fires there; …
 ```
 
+### `analyze-shortcut-web-off`
+
+```text
+`aria-keyshortcuts` "…" does nothing in a browser until app.json turns shortcuts on; add `"web_shortcuts": {}` to app.json
+```
+
 ### `analyze-shortcut-windows-reserved`
 
 ```text
@@ -7165,8 +7171,16 @@ component App:
 
 ### `lower-hit-slop`
 
+```contract
+component App:
+  state on = false
+  view:
+    box -exact-hit-slop=12:
+      input type="checkbox" switch bind=on -exact-hit-slop=12 aria-label="Wi-Fi"
+```
+
 ```text
-`…` on `…`: the web draws a slop as a pseudo-element, which a replaced element has none of. Put it on the box or button that holds the `…`
+5:44 [lower-hit-slop] `-exact-hit-slop` on `input`: a control has no slop, and a box around it does not pass on the taps in its own. Put the `input` and its title in a `label`, which hands it a tap anywhere inside. iOS passes no tap to a `range`, and Android passes one to a checkbox or a switch only
 ```
 
 ### `lower-iframe-partition-message`

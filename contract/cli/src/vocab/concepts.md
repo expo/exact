@@ -1055,6 +1055,10 @@ Percentages outside 0–100%, negative radial lengths, other length units,
 `calc()`, colour hints, repeating radial/conic gradients, `url()`, `image-set()`
 and `cross-fade()` remain refused.
 
+On iOS and macOS, each `background-image` layer on a view can be linear or radial, with
+percentage stops. Conic and repeating layers and px stops need the web. Android takes one
+linear gradient with percentage stops.
+
 ```contract
 component Hatch
   view
