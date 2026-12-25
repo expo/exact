@@ -101,7 +101,7 @@ On the web, add `"web_shortcuts": {}` to `app.json` to activate buttons and link
 
 A `dialog` opens with `command="show-modal"` on a button, or the `showModal("id")` action, and closes with `command="close"` or the `close("id")` action. Its `close` event calls an action, and `closedby="any"` lets a click outside or Escape close it. Every host draws a dialog.
 
-An iPhone shows a dialog as a sheet, as tall as its content until the screen is full. If the content can be taller, put all of it in one `scroll height="100%"` directly inside the `dialog`. Leave out the dialog's own height so that the `scroll` can end above the keyboard.
+An iPhone shows a dialog as a sheet, as tall as its content until the screen is full. If the content can be taller, put all of it in one `scroll height="100%"` directly inside the `dialog`. To keep a title or a button in view, use `display="flex" flex-direction="column"` on the `dialog` and `flex=1 min-height=0` on the `scroll` between them. Leave out the dialog's own height so that the `scroll` can end above the keyboard.
 
 A `dialog role="alertdialog"` is the platform's alert, such as iOS's. Its `aria-label` is the question, a `text` the message, each action a `button` with a `press` that also closes it, and one Cancel button that only closes it:
 
@@ -179,9 +179,9 @@ The Sort menu works on the web, iOS, macOS, Android and Linux. On iOS, the Sort 
 
 On the web, press Enter or Down on Sort to open the menu at the first available item. Press Up to start at the last one. If you set `autofocus` on an item, it takes focus instead. If the items load later, the menu takes focus when an item becomes available.
 
-For an iOS page menu, put the menu and its only opener under the same parent. Give the menu a unique, nonempty constant ID. Set `popovertarget` on the opener and omit `popovertargetaction` and event handlers. The opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Keep the menu flat, with one text label and a `press` action on each item.
+For an iOS page menu, put the menu and its only opener under the same parent. Give the menu a unique ID that is constant or contains fixed text. Set `popovertarget` on the opener and omit `popovertargetaction` and event handlers. The opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Keep the menu flat, with one text label and a `press` action on each item.
 
-You can repeat the items with `for`. Keep the opener and menu outside the loop. To show a checkmark beside the current choice, set `role="menuitemradio"` and bind `aria-checked` on each item. Choose Second, then reopen the menu to see the checkmark move.
+You can repeat the items with `for`. To show a checkmark beside the current choice, set `role="menuitemradio"` and bind `aria-checked` on each item. Choose Second, then reopen the menu to see the checkmark move.
 
 ```contract
 component App:
@@ -200,8 +200,26 @@ component App:
       text picked
 ```
 
+Each row of a list can own a menu. Put the button and its menu in one box inside the loop, and build the menu's ID from fixed text and the row's item or index. In nested loops, use the item or index of every loop. If the list reorders while a menu is open, the menu stays with its row. If the row goes away, its choices do nothing.
+
+```contract
+component App:
+  state saved = ""
+  action save(id: string):
+    saved = id
+  view:
+    column:
+      for id in ["A", "B"] key=id:
+        row:
+          text id
+          button "More" popovertarget=`menu-${id}`
+          column id=`menu-${id}` popover="auto" role="menu":
+            button "Save" press=save(id) popovertarget=`menu-${id}` popovertargetaction="hide"
+      text saved
+```
+
 - iOS also draws a native menu in a routed navigation bar (`header` `row role="group"` inside a `navigationKey`).
-- A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS and Android draw it on elements, and iOS draws it on routed `link` elements.
+- A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS and Android draw it on elements, and iOS draws it on routed `link` elements. On macOS a Control-click opens it as a right click does.
 - Write `modal` on a route to open a [sheet](navigation.md#sheets) on the web, iOS, macOS and Android. `contract vocab modal` shows one.
 
 ### A menu on selectable text
@@ -228,7 +246,7 @@ Select 本 and right-click it. **Save sentence** saves `"first"`. On macOS, a ri
 
 If a paragraph has a `contextmenu` action and a surrounding row provides the menu, macOS runs the row's handler if it has one. Otherwise it runs the paragraph's action.
 
-Without a bound menu, macOS runs the `contextmenu` action and offers the system text menu with Look Up and Translate. To suppress that menu, call `preventDefault()` before any branch in the action. AppKit needs the decision before the action can run, even when you name a popover that might be absent.
+Without a bound menu, macOS runs the `contextmenu` action and offers the system text menu with Look Up and Translate. What the reader has selected in the paragraph stays selected, and the menu is for that text. To suppress that menu, call `preventDefault()` before any branch in the action. AppKit needs the decision before the action can run, even when you name a popover that might be absent.
 
 On iOS, a long press opens the text selection menu. Keep `user-select="text"` and put **Save sentence** on a separate button.
 
@@ -287,6 +305,8 @@ On iOS, `scroll-behavior="smooth"` on a `scroll` animates changes to
 `scrollLeft` and `scrollTop`. The initial position, `"auto"` and Reduce
 Motion apply the offset immediately. To reveal a mounted date by its id,
 call `scrollIntoView("week-2", block="nearest", inline="start", behavior="smooth")`.
+
+A browser scrolls a page that is taller than its window. On iOS, Android and macOS the page stays still, so put one that can grow in `scroll width="100%" height="100%":`. `exact check ios`, `android` or `macos` warns when a `for` can make a page taller than its window and nothing around it scrolls.
 
 A `scroll` element scrolls its content. Its `scroll` event calls an action with the horizontal and vertical offsets, and `scrollend` fires when scrolling stops. `scrollIntoView("id")` scrolls an element into view.
 
@@ -364,7 +384,7 @@ component Cards:
           button card press=open(card) height=48
 ```
 
-On iOS, tap a row or its circle to toggle selection. A two-finger drag can start selection and select several rows at once. On macOS, Command-click toggles a row and Shift-click selects a range. The keys stay in collection order. Scrolling a row offscreen keeps its key selected. Removing it from the collection drops its key.
+On iOS, tap a row or its circle to toggle selection. A two-finger drag can start selection and select several rows at once. On macOS, Command-click toggles a row and Shift-click selects a range. The keys stay in collection order. Scrolling a row offscreen keeps its key selected. Removing it from the collection drops its key. To tell the system which items are selected, [map the keys to App Entities](../../@main/modules/AUTHORING.md#tell-the-system-which-rows-are-selected).
 
 A grouped list, such as a settings screen, is a `list` with a `listStyle` of `"inset-grouped"`, `"grouped"` or `"plain"`, and a `section` for each group. `delete` on a row is its swipe to delete.
 

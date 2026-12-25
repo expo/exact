@@ -52,7 +52,8 @@ export function registerRoutedForms(build, visit) {
           await link.scrollIntoViewIfNeeded();
           const before = await offset();
           expect(before).toBeGreaterThan(0);
-          await link.click();
+          // Safari gives a clicked link no focus to return to.
+          await (engine === 'webkit' ? link.press('Enter') : link.click());
           const pane = page.getByTestId('sheet');
           expect((await pane.boundingBox()).height).toBeCloseTo(411.5, 1);
           expect(await dialog.getAttribute('aria-modal')).toBe('true');
@@ -221,6 +222,19 @@ source check() -> Auth:
       await page.goto(new URL('/settings',url).href);
       const pane = page.getByTestId('sheet');
       expect((await pane.boundingBox()).height).toBe(823);
+      expect(await page.getByRole('dialog').count()).toBe(0);
+    });
+  });
+
+  test('a sheet that a guard opens instead of the first page is a page', async () => {
+    const source = sheetSource.replace('large" Settings', `large" Settings
+    locked "/locked" Home
+      when "yes" == "no" else redirect settings`);
+    await open('sheet-guard-names',source,false,shell,async (page,url) => {
+      await page.setViewportSize({width:412,height:823});
+      await page.goto(new URL('/locked',url).href);
+      await page.waitForURL('**/settings');
+      expect((await page.getByTestId('sheet').boundingBox()).height).toBe(823);
       expect(await page.getByRole('dialog').count()).toBe(0);
     });
   });

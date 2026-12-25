@@ -585,18 +585,32 @@ pub(crate) fn node_styles(
     (css, dyn_css)
 }
 
+pub(crate) fn dialog(plan: &crate::plan::Plan, site: usize) -> bool {
+    super::props::direct(plan, site, exact_kernel_style::PropId::SemanticTag) == Some("dialog")
+}
+
 impl super::Page {
+    /// Records which rules hide a closed popover or dialog that has a display of its own.
     pub(super) fn note_popover(&mut self, plan: &crate::plan::Plan, site: usize) {
         use super::props;
         use exact_kernel_style::PropId::*;
         let node = plan.node(exact_plan::NodesId(site as u32));
         self.tooltip |= props::literal(plan, site, AccessibilityRole).as_deref() == Some("tooltip")
             && props::literal(plan, site, Popover).as_deref() == Some("manual");
-        self.dialog_popover |= props::direct(plan, site, SemanticTag) == Some("dialog");
+        let display = |written: bool| {
+            [StyleId::Display, StyleId::LineClamp]
+                .into_iter()
+                .filter_map(|id| crate::plan::first_style(plan, &node, id))
+                .any(|style| style.written || !written)
+        };
+        let dialog = dialog(plan, site);
+        self.dialog_display |= dialog && display(true);
+        if !props::has_prop(plan, site, Popover) {
+            return;
+        }
+        self.dialog_popover |= dialog;
         // Clamped text, windowed rows and preview frames can supply their own display.
-        self.popover_display |= [StyleId::Display, StyleId::LineClamp]
-            .into_iter()
-            .any(|id| crate::plan::first_style(plan, &node, id).is_some())
+        self.popover_display |= display(false)
             || crate::preview::managed(plan, &node)
             || super::nodes::plan_element(plan, &node)
                 .is_ok_and(|(tag, _)| crate::list_window::block_row(plan, site, &tag));
@@ -1069,6 +1083,11 @@ pub(crate) fn own_declaration(
         };
         css.push_str(&format!("-moz-osx-font-smoothing:{moz};"));
     }
+    // Safari reads only this name before 27.3.
+    // https://webkit.org/blog/18661/webkit-features-for-safari-27-3/
+    if id == StyleId::UserSelect {
+        css.push_str(&format!("-webkit-user-select:{text};"));
+    }
     if id == StyleId::Transition {
         if let (Some(drags), RowValue::Transitions(value)) =
             (crate::height_drag::selected(plan), style.get(id))
@@ -1253,8 +1272,9 @@ pub(crate) fn font_faces(plan: &crate::plan::Plan) -> Result<String, String> {
         let name = quoted_css(plan.str(family.name));
         for face in family.faces.iter().map(|id| plan.face(id)) {
             let authored = plan.str(face.source);
-            let path = authored.strip_prefix('/').unwrap_or(authored);
-            if !plan.facts.asset_urls.contains_key(path) {
+            if !crate::assets::local_asset(authored)
+                .is_some_and(|(name, _)| plan.facts.asset_urls.contains_key(name))
+            {
                 return Err(format!("Place the local font {authored} under assets/"));
             }
             let source = quoted_css(&crate::assets::url_for(plan, authored));
