@@ -427,8 +427,9 @@ async function heldPress(browser, module, seed) {
       await press;
       return route.abort();
     });
-    // The page reports a failed attempt once it has refused the presses held for it.
-    const failed = page.waitForEvent('console', message => message.type() === 'error');
+    // The page reports a failed attempt once it has refused the presses held for it. Only its own
+    // report has an argument; the browser reports the failed request too.
+    const failed = page.waitForEvent('console', message => message.type() === 'error' && message.args().length);
     await page.goto(`${origin}items/a`, {waitUntil: 'domcontentloaded'});
     await page.getByTestId('increment').click();
     pressed();
