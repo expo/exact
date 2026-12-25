@@ -113,19 +113,23 @@ fn misspelt_test_steps_point_to_the_test_source() {
         "test \"typo\"\n  tapp \"send\"\n",
     )
     .unwrap();
-    for verb in ["test", "verify"] {
+    let parent = dir.path().parent().unwrap();
+    let folder = dir.path().file_name().unwrap().to_str().unwrap();
+    let within = format!("{folder}/app.test.contract:2:3");
+    for (cwd, args, at) in [
+        (dir.path(), vec!["test"], "app.test.contract:2:3"),
+        (dir.path(), vec!["verify"], "app.test.contract:2:3"),
+        (parent, vec!["test", folder], &within),
+        (parent, vec!["verify", folder], &within),
+    ] {
         let out = Command::new(env!("CARGO_BIN_EXE_exact"))
-            .current_dir(dir.path())
-            .arg(verb)
+            .current_dir(cwd)
+            .args(args)
             .output()
             .unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(1), "{err}");
-        for part in [
-            "error[check.finding]",
-            "[syntax-expected-step]",
-            "app.test.contract:2:3",
-        ] {
+        for part in ["error[check.finding]", "[syntax-expected-step]", at] {
             assert!(err.contains(part), "{err}");
         }
         assert!(!err.contains("session.refused"), "{err}");
