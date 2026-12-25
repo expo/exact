@@ -3115,6 +3115,7 @@ grow = [
   [14, "An app can play, schedule and change its own short sounds on iOS and macOS."],
   [1, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
   [2, "A macOS app with a collection keeps the persisted values of its root component in the preference store that other apps use."],
+  [1, "Link the shadow checks only in products that select styles. apps/hello, whose size we promise, carried the search through component calls that decides whether a text shadow may stand on its text."],
 ]
 
 [[piece]]
