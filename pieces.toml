@@ -3009,6 +3009,7 @@ grow = [
   [35, "iOS writes dates, times and numbers in the app's language and reads the hours a person chose, and only an app that writes times links that reader."],
   [18, "A live resource that waits after failures asks at once when its server answers another request or the app or its focus returns."],
   [26, "Leave list selection out of the shared mobile engines. An iOS app whose list binds a selection builds an engine of its own, and Android has no such list."],
+  [192, "A list prepares the rows at the exact place where a reveal will put its target, counting scroll padding, margins, offsets outside the row and scrollers inside the row, because the host moves the clip before the next scroll report."],
 ]
 
 [[piece]]
@@ -4155,6 +4156,7 @@ grow = [
   [9, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
   [6, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
   [17, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
+  [3, "A list prepares the rows at the exact place where a reveal will put its target, counting scroll padding, margins, offsets outside the row and scrollers inside the row, because the host moves the clip before the next scroll report."],
 ]
 
 [[piece]]
