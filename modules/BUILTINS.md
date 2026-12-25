@@ -99,7 +99,7 @@ Every host accepts all seven fields of `exactTime()`.
 | `arrangementAvailable` | `bool` | iOS 27.1 or later | `false` |
 | `devicePosture` | `string` | Web, iOS, Android | `"continuous"` |
 | `horizontalViewportSegments`, `verticalViewportSegments` | `number` | Web, iOS, Android | 1 |
-| `segments` | list of `x`, `y`, `width` and `height` | iOS, Android | Empty. The web refuses it |
+| `segments` | list of `x`, `y`, `width` and `height` | Web, iOS, Android | Empty |
 | `devicePixelRatio` | `number?` | Web | `none` |
 | `displayMode` | `string` | Web | `"standalone"` on iOS, `"browser"` on Android, macOS, Linux and Windows |
 | `pointer` | `string` | Web | `"fine"` |
@@ -128,6 +128,41 @@ Every host accepts all seven fields of `exactTime()`.
 
 Because `onLine` is always `true` in a native app, handle a failed request
 instead of reading it.
+
+On macOS, `visibilityState` is `"hidden"` and `hasFocus` is `false` in these
+cases:
+
+- The app is hidden. This applies to all its windows.
+- The window is minimized.
+- The window has appeared on screen and is now completely covered.
+- The main window is closed, or hidden with `hideWindow()`, and the app keeps
+  running.
+
+A window that only loses focus stays `"visible"`. In a Mac app that declares
+an origin collection, `visibilityState` stays `"visible"` and `hasFocus`
+stays `true`.
+
+On Windows, `visibilityState` is `"hidden"` and `hasFocus` is `false` while the
+window is minimized, or while the app [keeps running without
+it](../docs/site/pages/platforms/windows.md#keep-running-without-a-window). A
+window that other windows cover stays `"visible"`.
+
+To pause work while nobody can see the window, read `visibilityState` in a
+task's `when`:
+
+```contract
+type Page = { visibilityState: string }
+
+component App:
+  state seconds = 0
+  resource page = exactPage() as shape Page
+  action advance:
+    seconds = seconds + 1
+  task tick when page.visibilityState == "visible":
+    every(1000, advance)
+  view:
+    text `Seconds in view: ${seconds}`
+```
 
 ## Read the app's release
 
