@@ -806,6 +806,7 @@ grow = [
   [46, "The command keeps hard-linked sources whole, names an unreadable file or unset toolchain origin as the caller's to repair, closes one device of a session, and republishes an Apple catalogue that has a wrong stamp."],
   [11, "Refuse an app icon that cannot be decoded before a native build compiles anything"],
   [357, "The editor completes Contract tags, attributes, values, design tokens and names in unsaved app files, including fields after an unfinished member access."],
+  [14, "Hostless tests read the app’s window, locale and component state, deliver clipboard events in order and locate errors in the test file."],
 ]
 
 [[piece]]
@@ -2040,6 +2041,7 @@ grow = [
   [212, "Hostless tests can start an app with declared credentials, check signed requests without exposing values and verify that sign-out clears the account secret."],
   [1, "The command keeps hard-linked sources whole, names an unreadable file or unset toolchain origin as the caller's to repair, closes one device of a session, and republishes an Apple catalogue that has a wrong stamp."],
   [17, "A hostless test fails when a TypeScript function recovers from one failed request and then throws for another reason, and a missing request is explained only by an app call that still stands failed."],
+  [140, "Hostless tests read the app’s window, locale and component state, deliver clipboard events in order and locate errors in the test file."],
 ]
 
 [[piece]]
@@ -2992,6 +2994,7 @@ grow = [
   [12, "The system controls show the picture of the last player on iOS, Android and the web, and a web player that may go on in a hidden page does."],
   [20, "Apps can show the first characters of any text without splitting a kana, a flag or a joined emoji, and apps that never ask for them hold none of the code."],
   [5, "A packaged picture on Linux and Windows is drawn in the colour its app gives it, also in dark mode and high contrast."],
+  [43, "Hostless tests read the app’s window, locale and component state, deliver clipboard events in order and locate errors in the test file."],
 ]
 
 [[piece]]
