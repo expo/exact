@@ -967,6 +967,58 @@ component App:
   });
 }, 30000);
 
+test('a split route refuses non-finite arithmetic after a reply and in a timer', async () => {
+  // `Settled` marks the end of each refused turn.
+  const source = `routes nav:
+  home "/" render=build
+  profile "/profile" render=build
+${saveSource}
+component App:
+  state total = 4
+  state count = 0
+  state average = 1
+  state started = false
+  state settled = 0
+  mutation saved as shape bool then divide
+  mutation marker as shape bool then settle
+  action divide:
+    average = total / count
+  action settle:
+    settled = settled + 1
+  action submit:
+    send saved = save("title")
+    send marker = save("title")
+  action start:
+    started = true
+  task later when started:
+    after(1, divide)
+  task after when started:
+    after(2, settle)
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      link "Profile" href="/profile"
+      if top(nav).name == "home":
+        button "Save" press=submit
+        button "Start" press=start
+        text average.toString() testId="average"
+        text \`Settled \${settled}\`
+      if top(nav).name == "profile":
+        text "${'x'.repeat(1250)}"
+`;
+  await exerciseSource(source, [[]], async (page, {click, show}) => {
+    const headers = {'Access-Control-Allow-Origin':'*', 'Access-Control-Allow-Headers':'*'};
+    await page.route('https://save.example/**', route => route.fulfill({json:true, headers}));
+    await page.goto('https://app.test/');
+    for (const [i, button] of ['Save', 'Start'].entries()) {
+      await click(button);
+      await show(`Settled ${i + 1}`);
+      expect(await page.getByTestId('average').textContent(), button).toBe('1');
+    }
+  });
+}, 30000);
+
 test('a bound field edits the latest draft and keeps the other field', async () => {
   const source = readFileSync(new URL('../../apps/apple-fields/draft.contract', import.meta.url));
   await exerciseSource(source, [[], ['--dev']], async (page, {click, edit, show}) => {
