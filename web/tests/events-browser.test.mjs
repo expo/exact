@@ -215,13 +215,18 @@ async function published(contract, check, implementation) {
     }
     writeFileSync(join(app, 'app.json'), JSON.stringify(manifest));
     writeFileSync(join(app, 'app.contract'), contract);
+    writeFileSync(join(app, 'a.pdf'), 'x');
     chromium = await suiteBrowser();
-    await Promise.all([[], ['--dev']].map(async flags => {
+    const sites = await Promise.all([[], ['--dev']].map(async flags => {
       const site = join(app, `site${flags}`);
       const build = Bun.spawn([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, ...flags],
         {stdout: 'pipe', stderr: 'pipe'});
       const output = await new Response(build.stdout).text() + await new Response(build.stderr).text();
       expect(await build.exited, output).toBe(0);
+      return site;
+    }));
+    // The pages share one clipboard, so they take turns.
+    for (const site of sites) {
       const context = await chromium.newContext({permissions: ['clipboard-read', 'clipboard-write']});
       const page = await context.newPage(), errors = [];
       page.setDefaultTimeout(5000);
@@ -231,9 +236,10 @@ async function published(contract, check, implementation) {
         return route.fulfill({path: join(site, pathname === '/' ? 'index.html' : pathname)});
       });
       await page.goto('https://app.test/');
-      await check(page);
+      await check(page, app, errors);
       expect(errors).toEqual([]);
-    }));
+      await context.close();
+    }
   } finally {
     await chromium?.close();
     rmSync(app, {recursive: true, force: true});
@@ -265,6 +271,7 @@ test('paste reaches the action before the field, and files stay out of the field
       text seen testId="seen"
 `, async page => {
     const seen = page.getByTestId('seen');
+    const saw = text => page.waitForFunction(text => document.querySelector('[data-testid=seen]').textContent === text, text);
     const paste = async (field, items) => {
       await field.focus();
       await page.evaluate(items => navigator.clipboard.write([new ClipboardItem(Object.fromEntries(
@@ -287,14 +294,15 @@ test('paste reaches the action before the field, and files stay out of the field
       await field.focus();
       await page.keyboard.press('ControlOrMeta+End');
       await paste(field, {'text/plain': 'one'});
-      expect(await seen.textContent()).toBe(`${name}|one||none|${first}`);
+      await saw(`${name}|one||none|${first}`);
       const now = first + 'one';
-      expect(await value(field)).toBe(now);
+      await page.waitForFunction(([label, now]) => document.querySelector(`[aria-label=${label}]`).value === now,
+        [name === 'plain' ? 'Plain' : 'Notes', now]);
       await paste(field, {'text/plain': 'stop'});
-      expect(await seen.textContent()).toBe(`${name}|stop||none|${now}`);
+      await saw(`${name}|stop||none|${now}`);
       expect(await value(field)).toBe(now);
       await paste(field, {'image/png': picture});
-      await seen.filter({hasText: `${name}||picked:image.png|none|${now}`}).waitFor();
+      await saw(`${name}||picked:image.png|none|${now}`);
       expect(await copied(field, ['a.pdf', 'b.png'], {'text/plain': 'a.pdf\nb.png'})).toBe(true);
       await seen.filter({hasText: 'picked:a.pdf,picked:b.png'}).waitFor();
       expect(await value(field)).toBe(now);
@@ -311,4 +319,100 @@ test('paste reaches the action before the field, and files stay out of the field
   }, `export const implementation = () => ({
     pickFiles: files => files.map(f => ({path: 'picked:' + f.name, name: f.name, type: f.type, size: f.size})),
   });`);
+}, 60000);
+
+test('a file drag enters and leaves each drop target once, and a drop leaves only the others', async () => {
+  await published(`component App:
+  state log = ""
+  state over = false
+  action enter(zone: string, e: DragEvent):
+    log = log + "+" + zone + (zone == "inner" ? "@" + e.offsetX.toString() + "," + e.offsetY.toString() + (e.types.includes("Files") ? "F" : "") + e.files.length.toString() : "")
+    over = true
+  action leave(zone: string):
+    log = log + "-" + zone
+    over = false
+  action receive(zone: string, e: DragEvent):
+    log = log + "!" + zone + e.files.join(",")
+  action clear:
+    log = ""
+  view:
+    column gap=20:
+      column testId="outer" padding=20 width=300 dragenter=enter("outer") dragleave=leave("outer"):
+        box height=30 testId="edge"
+        column testId="inner" height=200 dragenter=enter("inner") dragleave=leave("inner") drop=receive("inner"):
+          if over:
+            text "Drop it here"
+          else:
+            text "Waiting"
+          box height=60 testId="child"
+      text log testId="log"
+      button "Clear" press=clear
+`, async (page, app) => {
+    const client = await page.context().newCDPSession(page);
+    const file = join(app, 'a.pdf');
+    const drag = async (type, id, x, y, data = {items: [], files: [file]}) => {
+      const box = await page.getByTestId(id).boundingBox();
+      await client.send('Input.dispatchDragEvent',
+        {type, x: box.x + x, y: box.y + y, data: {dragOperationsMask: 1, ...data}});
+    };
+    const logged = async pattern => {
+      await page.waitForFunction(pattern => new RegExp(`^${pattern}$`).test(
+        document.querySelector('[data-testid=log]').textContent), pattern);
+      await page.getByRole('button', {name: 'Clear'}).click();
+    };
+    // The outer element has no drop of its own, so its edge takes no files.
+    await drag('dragEnter', 'edge', 5, 5);
+    await drag('dragOver', 'edge', 6, 6);
+    await logged('');
+    await drag('dragOver', 'inner', 30, 8);
+    await drag('dragOver', 'inner', 31, 8);
+    await drag('dragOver', 'child', 20, 20);
+    await drag('dragOver', 'child', 25, 25);
+    await drag('dragOver', 'inner', 12, 150);
+    await logged('\\+outer\\+inner@30,8F0');
+    await drag('dragOver', 'edge', 5, 5);
+    await logged('-inner-outer');
+    await drag('dragOver', 'child', 5, 5);
+    // The protocol's `dragCancel` sends the page no event. A browser sends this one when a
+    // person presses Escape or leaves the window.
+    await page.getByTestId('child').evaluate(node => node.dispatchEvent(new DragEvent('dragleave',
+      {bubbles: true, dataTransfer: new DataTransfer()})));
+    await logged(String.raw`\+outer\+inner@\S+F0-inner-outer`);
+    await drag('dragOver', 'edge', 5, 5);
+    await drag('dragOver', 'child', 5, 5);
+    await drag('drop', 'child', 5, 5);
+    await logged(String.raw`\+outer\+inner@\S+F0-outer!innerpicked:a\.pdf`);
+    const text = {items: [{mimeType: 'text/plain', data: 'words'}], files: []};
+    await drag('dragEnter', 'child', 5, 5, text);
+    await drag('dragOver', 'inner', 12, 150, text);
+    await logged('');
+  }, `export const implementation = () => ({
+    pickFiles: files => files.map(f => ({path: 'picked:' + f.name, name: f.name, type: f.type, size: f.size})),
+  });`);
+}, 60000);
+
+test('a drop that the app cannot take leaves its target', async () => {
+  await published(`component App:
+  state over = false
+  state taken = 0
+  action enter:
+    over = true
+  action leave:
+    over = false
+  action receive(e: DragEvent):
+    over = false
+    taken = e.files.length
+  view:
+    column testId="zone" height=100 dragenter=enter dragleave=leave drop=receive:
+      text (over ? "Drop it here" : \`Received \${taken}\`)
+`, async (page, app, errors) => {
+    const client = await page.context().newCDPSession(page);
+    const data = {items: [], files: [join(app, 'a.pdf')], dragOperationsMask: 1};
+    const {x, y} = await page.getByTestId('zone').boundingBox();
+    for (const type of ['dragEnter', 'dragOver']) await client.send('Input.dispatchDragEvent', {type, x: x + 5, y: y + 5, data});
+    expect(await page.getByTestId('zone').textContent()).toBe('Drop it here');
+    await client.send('Input.dispatchDragEvent', {type: 'drop', x: x + 5, y: y + 5, data});
+    await page.getByText('Received 0').waitFor();
+    expect(errors.splice(0)).toEqual(['Error: too many files']);
+  }, `export const implementation = () => ({pickFiles() { throw Error('too many files'); }});`);
 }, 60000);

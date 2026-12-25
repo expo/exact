@@ -750,7 +750,12 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     let host_url = import(&m.host);
     let picker = optional(m.file_input || m.file_drop || m.file_paste, || {
         let picker = select_template(include_str!("file-picker.js"), "input", m.file_input);
-        let picker = select_template(&picker, "drop", m.file_drop);
+        let drag = m.file_drop
+            && plan
+                .handlers
+                .iter()
+                .any(|h| h.event == EventKind::Dragleave);
+        let picker = select_template(&picker, "drag", drag);
         let picker = select_template(&picker, "paste", m.file_paste);
         crate::events::compact_script(&select_template(&picker, "login", m.account_sources))
     });

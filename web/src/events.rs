@@ -58,6 +58,7 @@ pub(crate) enum Disposition {
 const POINTER_ARGS: &[&str] = &["pointerPayload(e)"];
 const TEXT_POINTER_ARGS: &[&str] = &["pointerPayload(e,true)"];
 const INTERSECTION_ARGS: &[&str] = &["[e.isIntersecting,e.intersectionRatio]"];
+const DRAG_ARGS: &[&str] = &["[e.offsetX,e.offsetY,e.picked.map(f=>f.path),e.shiftKey,e.ctrlKey,e.altKey,e.metaKey,e.clientX,e.clientY,e.types,[]]"];
 const TRANSFORM_RELEASE_ARGS: &[&str] = &[
     "e.detail[0]",
     "e.detail[1]",
@@ -165,9 +166,9 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Beforeinput => Disposition::Refused("beforeinput needs its own web delivery mechanism"),
         E::Midimessage => Disposition::Refused("midimessage needs its own web delivery mechanism"),
         E::Dragstart | E::Dragend => Disposition::Refused("dragstart and dragend need a web transfer source"),
-        E::Dragenter => Disposition::Refused("dragenter needs its own web delivery mechanism"),
-        E::Dragover => Disposition::Refused("dragover needs a web drag source"),
-        E::Dragleave => Disposition::Refused("dragleave needs its own web delivery mechanism"),
+        E::Dragenter => Disposition::Lowered(Lowered { dom: "dragenter", inline: false, carried: Carried::Fixed(DRAG_ARGS), attachment: Attachment::Listener }),
+        E::Dragover => Disposition::Refused("the web does not send dragover. Use dragenter and dragleave to show where a file can be dropped"),
+        E::Dragleave => Disposition::Lowered(Lowered { dom: "dragleave", inline: false, carried: Carried::Fixed(DRAG_ARGS), attachment: Attachment::Listener }),
         E::Currententrychange => Disposition::Refused("currententrychange needs its own web delivery mechanism"),
         E::Navigatesuccess => Disposition::Refused("navigatesuccess needs its own web delivery mechanism"),
         E::Navigateerror => Disposition::Refused("navigateerror needs its own web delivery mechanism"),
@@ -237,6 +238,13 @@ pub(crate) fn on_node(
             return Err("paste needs a `textarea` or a one-line text `input`. Password, search and `multiple` inputs keep the browser's paste".into());
         }
         row.carried = Carried::Paste(exact_core_plan::paste_html_required(plan));
+    }
+    let hears = |event| plan.handlers.iter().any(|h| h.event == event);
+    if drags(&[kind]) && !hears(EventKind::Drop) {
+        return Err(format!(
+            "{} needs a `drop` action on this element, around it or inside it",
+            row.dom
+        ));
     }
     Ok(row)
 }
@@ -381,7 +389,7 @@ pub(crate) fn arguments(
             "[e.key,e.shiftKey,e.ctrlKey,e.altKey,e.metaKey,e.code,e.repeat,!!(e.isComposing||e.keyCode===229)]",
         ],
         Carried::ImageError => &["'error'"],
-        Carried::Drag => &["[e.offsetX,e.offsetY,e.picked.map(f=>f.path),e.shiftKey,e.ctrlKey,e.altKey,e.metaKey,e.clientX,e.clientY,e.types,[]]"],
+        Carried::Drag => DRAG_ARGS,
         Carried::Paste(false) => &["[e.text,e.picked.map(f=>f.path)]"],
         Carried::Paste(true) => &["[e.text,e.picked.map(f=>f.path),e.html]"],
         Carried::Scroll if window && count == 3 => &[
@@ -432,6 +440,8 @@ pub(crate) fn extended_events(
         EventKind::Selectionchange,
         EventKind::Compositionend,
         EventKind::Paste,
+        EventKind::Dragenter,
+        EventKind::Dragleave,
         EventKind::Fullscreenchange,
         EventKind::Wheel,
         EventKind::Resize,
@@ -503,6 +513,18 @@ pub(crate) fn layout_pan(plan: &Plan) -> bool {
                     && !exact_core_plan::presentation::has_gesture(plan, &node)
             }))
 }
+pub(crate) fn drags(kinds: &[EventKind]) -> bool {
+    kinds.contains(&EventKind::Dragenter) || kinds.contains(&EventKind::Dragleave)
+}
+
+/// Whether an action takes the record of a file drag or its drop.
+pub(crate) fn drag_record(plan: &Plan) -> bool {
+    plan.handlers.iter().any(|h| {
+        (h.event == EventKind::Drop || drags(&[h.event]))
+            && plan.action(h.action).params.len > h.args.len
+    })
+}
+
 pub(crate) fn keyboard(kind: EventKind) -> bool {
     matches!(
         kind,
@@ -597,6 +619,7 @@ pub(crate) fn runtime_for_plan(
             source_selection: selects_source(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             character: plan.names_character(),
+            drag_record: drag_record(plan),
             paste_html: exact_core_plan::paste_html_required(plan),
             early_media: early,
             page_events: crate::page_scroll::events(plan),
@@ -954,9 +977,24 @@ fn runtime_for(
         )));
         out.push_str("if(row.event[0]==='paste'){attachPaste(n,run);return;}");
     }
+    let drag = drags(kinds);
+    removal.push_if(
+        hooks.drag_record,
+        &compact_script(include_str!("read-drop.js")),
+    );
+    if drag {
+        removal.push_str(&compact_script(&select_template(
+            include_str!("drag.js"),
+            "record",
+            hooks.drag_record,
+        )));
+        out.push_str("if(row.event[0]==='dragenter'||row.event[0]==='dragleave'){(n._drag??={})[row.event[0]]=run;return;}");
+    }
     if kinds.contains(&EventKind::Drop) {
         // During dragover the browser exposes the types but protects the files.
-        out.push_str("if(row.event[0]==='drop'){n.addEventListener('dragover',e=>{if(e.dataTransfer?.types.includes('Files'))e.preventDefault()});n.addEventListener('drop',e=>{if(e.dataTransfer?.files.length){e.preventDefault();run(e)}});return;}");
+        out.push_str("if(row.event[0]==='drop'){");
+        out.push_if(drag, "(n._drag??={}).drop=true;");
+        out.push_str("n.addEventListener('dragover',e=>{if(e.dataTransfer?.types.includes('Files'))e.preventDefault()});n.addEventListener('drop',e=>{if(e.dataTransfer?.files.length){e.preventDefault();run(e)}});return;}");
     }
     out.push_if(
         kinds.contains(&EventKind::Intersect),

@@ -236,6 +236,41 @@ fn event_payloads_only_require_a_picker_for_a_drop_that_takes_files() {
 }
 
 #[test]
+fn event_payloads_of_a_drag_need_a_drop_action() {
+    let entry = root().join("apps/web-fixture/events/app.contract");
+    let source = |events: &str| {
+        format!(
+            r#"component App:
+  state over = false
+  action enter:
+    over = true
+  action leave:
+    over = false
+  view:
+    column {events}:
+      text `${{over}}`
+"#
+        )
+    };
+    let drag = "dragenter=enter dragleave=leave";
+    let findings = exact_static_web::check_source(&entry, &source(&format!("{drag} drop=leave")));
+    assert!(findings.is_empty(), "{findings:?}");
+    let findings = exact_static_web::check_source(&entry, &source(drag));
+    for event in ["dragenter", "dragleave"] {
+        let reason = format!("{event} needs a `drop` action");
+        assert!(
+            findings
+                .iter()
+                .any(|d| d.message.contains(&reason) && d.range.is_some()),
+            "{findings:?}"
+        );
+    }
+    // A page that only takes files carries none of the tracking.
+    let html = published_html(&source("drop=leave"));
+    assert!(html.contains("dragover") && !html.contains("dragenter"));
+}
+
+#[test]
 fn event_payloads_of_a_paste_need_a_picker_only_for_files() {
     let entry = root().join("apps/web-fixture/events/app.contract");
     let source = |field: &str, event: &str| {
