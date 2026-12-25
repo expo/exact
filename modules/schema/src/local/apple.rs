@@ -190,6 +190,19 @@ pub fn check_ios_background(
     Ok(())
 }
 
+/// Check an app-provided value before it enters the signed bundle.
+pub fn validate_plist_xml_string(key: &str, value: &str) -> Result<(), String> {
+    for c in value.chars() {
+        if !matches!(c, '\t' | '\n' | '\r' | ' '..='\u{fffd}' | '\u{10000}'..) {
+            let code = u32::from(c);
+            return Err(format!(
+                "Remove U+{code:04X} from `{key}` so Info.plist is valid XML."
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn apple_access(
     app: &Path,
     id: &str,
@@ -246,6 +259,9 @@ pub fn apple_access(
             "speech.recognize" => "NSSpeechRecognitionUsageDescription",
             "photos.library" => "NSPhotoLibraryUsageDescription",
             "media.microphone" => "NSMicrophoneUsageDescription",
+            "device.system-audio-recording" if target == Target::Macos => {
+                "NSAudioCaptureUsageDescription"
+            }
             "device.health-read" if target == Target::Ios => "NSHealthShareUsageDescription",
             "device.health-write" if target == Target::Ios => "NSHealthUpdateUsageDescription",
             "device.photos-add" if target == Target::Ios => "NSPhotoLibraryAddUsageDescription",
@@ -283,6 +299,7 @@ pub fn apple_access(
                 ),
                 missing_purpose: Some(key),
             })?;
+        validate_plist_xml_string(key, purpose)?;
         result.purposes.insert(key.into(), purpose.into());
     }
     Ok(result)

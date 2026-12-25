@@ -1072,35 +1072,37 @@ fn seeded_macos_account_selects_one_archive_and_its_own_startup() {
 
 #[test]
 fn seeded_macos_capture_entitlements_remain_independent_of_apple_sign_in() {
-    let mut packages = super::local::Packages::default();
-    for camera in [false, true] {
-        for microphone in [false, true] {
-            packages.purposes.clear();
-            let mut keys = String::new();
-            if camera {
-                packages
+    for mask in 0..16 {
+        let has = |right| mask & right != 0;
+        let [camera, mic, tap, sign_in] = [1, 2, 4, 8].map(has);
+        let mut modules = super::local::Packages::default();
+        for (used, key) in [
+            (camera, "Camera"),
+            (mic, "Microphone"),
+            (tap, "AudioCapture"),
+        ] {
+            if used {
+                modules
                     .purposes
-                    .insert("NSCameraUsageDescription".into(), "Scan".into());
-                keys.push_str("<key>com.apple.security.device.camera</key><true/>");
+                    .insert(format!("NS{key}UsageDescription"), key.into());
             }
-            if microphone {
-                packages
-                    .purposes
-                    .insert("NSMicrophoneUsageDescription".into(), "Record".into());
-                keys.push_str("<key>com.apple.security.device.audio-input</key><true/>");
-            }
-            packages.apple_sign_in = false;
-            assert_eq!(
-                crate::plist::module_entitlements(&packages),
-                format!(
-                    r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>{keys}</dict></plist>"#
-                )
-            );
-            packages.apple_sign_in = true;
-            let xml = crate::plist::module_entitlements(&packages);
-            assert!(xml.contains(&keys));
-            assert_eq!(xml.matches("com.apple.developer.applesignin").count(), 1);
         }
+        modules.apple_sign_in = sign_in;
+
+        let mut keys = String::new();
+        for (used, key) in [(camera, "camera"), (mic, "audio-input")] {
+            if used {
+                keys += &format!("<key>com.apple.security.device.{key}</key><true/>");
+            }
+        }
+        if sign_in {
+            keys +=
+                "<key>com.apple.developer.applesignin</key><array><string>Default</string></array>";
+        }
+        let plist = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>{keys}</dict></plist>"#
+        );
+        assert_eq!(crate::plist::module_entitlements(&modules), plist);
     }
 }
 

@@ -1,12 +1,16 @@
 use super::*;
+use Target::{Ios, Macos};
 
 #[test]
 fn permission_requires_an_app_declared_purpose_for_the_selected_grant() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
     let dir = root.join("modules/camera");
-    fs::create_dir_all(dir.join("ios")).unwrap();
-    fs::write(dir.join("ios/Provider.swift"), "").unwrap();
+    for host in ["ios", "macos"] {
+        let provider = dir.join(host);
+        fs::create_dir_all(&provider).unwrap();
+        fs::write(provider.join("Provider.swift"), "").unwrap();
+    }
     let entry = root.join("app.contract");
     fs::write(
         &entry,
@@ -25,78 +29,97 @@ component App:
     .unwrap();
     let mut manifest =
         serde_json::json!({"app":{"name":"Scan","id":"test.scan"},"packages":["local/camera"]});
-    for (grant, key, capture) in [
-        ("media.camera", "NSCameraUsageDescription", true),
-        ("media.microphone", "NSMicrophoneUsageDescription", true),
-        ("geolocation", "NSLocationWhenInUseUsageDescription", false),
-        ("local-auth", "NSFaceIDUsageDescription", false),
-        ("device.health-read", "NSHealthShareUsageDescription", false),
-        (
-            "device.health-write",
-            "NSHealthUpdateUsageDescription",
-            false,
-        ),
-        (
-            "device.photos-add",
-            "NSPhotoLibraryAddUsageDescription",
-            false,
-        ),
-    ] {
-        fs::write(
-            dir.join("module.contract"),
-            format!("module:\n  requires {grant}\n  present scan() -> string\n"),
-        )
-        .unwrap();
+    let write =
+        |doc: &serde_json::Value| fs::write(root.join("app.json"), doc.to_string()).unwrap();
+    let request = |grant, manifest: &mut serde_json::Value| {
+        let module = format!("module:\n  requires {grant}\n  present scan() -> string\n");
+        fs::write(dir.join("module.contract"), module).unwrap();
         manifest["grants"] = serde_json::json!([grant]);
-        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-        let plan = contract::compile_path(&entry).unwrap();
-        let errors = crate::admit::admit_ios_plan(&plan, root, false).unwrap_err();
-        let [refused] = errors.as_slice() else {
-            panic!("expected a missing purpose for {grant}, got {errors:?}");
+        write(manifest);
+        contract::compile_path(&entry).unwrap()
+    };
+    for (grant, purpose, host) in [
+        ("media.camera", "Camera", None),
+        ("media.microphone", "Microphone", None),
+        ("contacts.read", "Contacts", None),
+        ("reminders.write", "RemindersFullAccess", None),
+        ("speech.recognize", "SpeechRecognition", None),
+        ("photos.library", "PhotoLibrary", None),
+        ("geolocation", "LocationWhenInUse", Some(Ios)),
+        ("local-auth", "FaceID", Some(Ios)),
+        ("device.photos-add", "PhotoLibraryAdd", Some(Ios)),
+        ("device.health-read", "HealthShare", Some(Ios)),
+        ("device.health-write", "HealthUpdate", Some(Ios)),
+        ("device.system-audio-recording", "AudioCapture", Some(Macos)),
+    ] {
+        let key = format!("NS{purpose}UsageDescription");
+        // Leave a purpose for another grant. Keep reading and adding photos distinct.
+        let other = if grant == "photos.library" {
+            "NSPhotoLibraryAddUsageDescription"
+        } else {
+            "NSPhotoLibraryUsageDescription"
         };
-        let field = format!("apple.permissions.{key}");
-        assert_eq!(refused.key.as_deref(), Some(field.as_str()));
-        assert!(refused.message.contains(grant), "{refused:?}");
-        let hint = refused.guidance.as_deref().unwrap();
-        assert!(hint.contains("app.json") && hint.contains(&field), "{hint}");
-        manifest["apple"]["permissions"][key] = "Find an item.".into();
-        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-        let package = ios(&plan, root).unwrap();
-        assert_eq!(package.purposes.len(), 1);
-        assert_eq!(package.purposes[key], "Find an item.");
-        assert_eq!(package.needs_capture_permission(), capture);
-        let app = package.ios_entitlements(
-            &Default::default(),
-            "test.scan",
-            SdkTarget::Device,
-            false,
-            false,
-        );
-        assert_eq!(app.healthkit, grant.starts_with("device.health-"));
-        assert!(!app.share_extension(&Default::default()).healthkit);
+        manifest["apple"]["permissions"] = serde_json::json!({(other):"Use photos."});
+        let plan = request(grant, &mut manifest);
+        if host != Some(Macos) {
+            let errors = crate::admit::admit_ios_plan(&plan, root, false).unwrap_err();
+            let [absent] = errors.as_slice() else {
+                panic!("{grant} {errors:?}")
+            };
+            let field = format!("apple.permissions.{key}");
+            assert_eq!(absent.key.as_deref(), Some(field.as_str()));
+            assert!(absent.message.contains(grant), "{absent:?}");
+            let fix = absent.guidance.as_deref().unwrap();
+            assert!(fix.contains("app.json") && fix.contains(&field), "{fix}");
+        }
+        let helper = matches!(purpose, "Camera" | "Microphone");
+        for target in [Ios, Macos] {
+            let used = host.is_none_or(|h| h == target);
+            let mut read = |reason: &str| {
+                manifest["apple"]["permissions"][&key] = reason.into();
+                write(&manifest);
+                resolve(&plan, root, target)
+            };
+            match (used, read(" \n ")) {
+                (true, Err(why)) => assert!(why.contains(&key) && why.contains(grant), "{why}"),
+                (false, Ok(pkg)) => assert!(pkg.purposes.is_empty()),
+                _ => panic!("{target:?} mishandled a blank purpose for {grant}"),
+            }
+            let pkg = read("  Read the label. ").unwrap();
+            let want = used.then(|| (key.clone(), "Read the label.".into()));
+            assert_eq!(
+                pkg.purposes,
+                want.into_iter().collect(),
+                "{grant} {target:?}"
+            );
+            assert_eq!(pkg.needs_capture_permission(), helper);
+            if target == Ios {
+                let app = pkg.ios_entitlements(
+                    &Default::default(),
+                    "test.scan",
+                    SdkTarget::Device,
+                    false,
+                    false,
+                );
+                assert_eq!(app.healthkit, grant.starts_with("device.health-"));
+                assert!(!app.share_extension(&Default::default()).healthkit);
+            }
+        }
     }
-    fs::write(
-        dir.join("module.contract"),
-        "module:\n  requires auth.redirect\n  present scan() -> string\n",
-    )
-    .unwrap();
-    manifest["grants"] = serde_json::json!(["auth.redirect"]);
-    fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-    let plan = contract::compile_path(&entry).unwrap();
-    let refused = resolve(&plan, root, Target::Ios).err().unwrap();
+
+    let plan = request("auth.redirect", &mut manifest);
+    let refused = resolve(&plan, root, Ios).err().unwrap();
     assert!(refused.contains("urlSchemes"), "{refused}");
     manifest["host"] = serde_json::json!({"ios":{"urlSchemes":["appauth"]}});
-    fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-    let package = resolve(&plan, root, Target::Ios).unwrap();
+    write(&manifest);
+    let package = resolve(&plan, root, Ios).unwrap();
     assert!(package.callbacks.contains("appauth") && package.purposes.is_empty());
     manifest["protocol_handlers"] = serde_json::json!([
         {"protocol":"sample","url":"/p?source=%s"},
         {"protocol":"appauth","url":"/unexpected/%s"}
     ]);
-    fs::create_dir_all(dir.join("macos")).unwrap();
-    fs::write(dir.join("macos/Provider.swift"), "").unwrap();
-    fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-    let ios = resolve(&plan, root, Target::Ios).unwrap();
+    write(&manifest);
+    let ios = resolve(&plan, root, Ios).unwrap();
     assert_eq!(ios.url_schemes(), ["sample", "appauth"]);
     assert!(!ios.routes.contains_key("appauth"));
     let sdk = SdkTarget::Simulator;
@@ -116,12 +139,12 @@ component App:
         }),
     })
     .unwrap();
-    let fallback = resolve(&plan, root, Target::Macos).unwrap();
+    let fallback = resolve(&plan, root, Macos).unwrap();
     assert_eq!(fallback.callbacks.len(), 2);
     assert!(fallback.routes.is_empty());
     manifest["host"]["macos"] = serde_json::json!({"urlSchemes":["appauth"]});
-    fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-    let mac = resolve(&plan, root, Target::Macos).unwrap();
+    write(&manifest);
+    let mac = resolve(&plan, root, Macos).unwrap();
     assert_eq!(mac.url_schemes(), ios.url_schemes());
     assert_eq!(mac.routes, ios.routes);
 }

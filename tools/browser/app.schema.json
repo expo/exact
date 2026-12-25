@@ -2585,6 +2585,12 @@
       }
     },
     "packageUsageDescriptions": {
+      "description": "Explain why your app needs access. Use NSAudioCaptureUsageDescription when your Mac module requires device.system-audio-recording.",
+      "examples": [
+        {
+          "NSAudioCaptureUsageDescription": "Include the other callers’ voices in the meeting notes."
+        }
+      ],
       "type": "object",
       "additionalProperties": {
         "type": "string",

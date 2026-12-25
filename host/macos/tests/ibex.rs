@@ -400,8 +400,11 @@ fn presenter(release: bool) {
         root.join("app.json"),
         r#"{
       "app":{"id":"test.camera","name":"SDK"},"packages":["local/camera"],
-      "grants":["media.camera","auth.redirect"],
-      "apple":{"permissions":{"NSCameraUsageDescription":"Scan an item."}},
+      "grants":["media.camera","device.system-audio-recording","auth.redirect"],
+      "apple":{"permissions":{
+        "NSCameraUsageDescription":"Scan an item.",
+        "NSAudioCaptureUsageDescription":"Include sound from your open apps."
+      }},
       "protocol_handlers":[{"protocol":"appauth","url":"/authorize?url=%s"}]
     }"#,
     )
@@ -421,7 +424,7 @@ component App:
     .unwrap();
     fs::write(
         dir.join("module.contract"),
-        "module:\n  requires media.camera\n  requires auth.redirect\n  present scan() -> string\n",
+        "module:\n  requires media.camera\n  requires device.system-audio-recording\n  requires auth.redirect\n  present scan() -> string\n",
     )
     .unwrap();
     fs::write(dir.join("macos/Provider.swift"),r#"import Foundation
@@ -431,6 +434,7 @@ final class CameraModule: ExactModule {
   func scan(context: CallContext, args: LocalCamera_ScanArgs) async throws -> String {
     precondition(context.userActivation && context.origin == .userGesture)
     precondition(Bundle.main.object(forInfoDictionaryKey:"NSCameraUsageDescription") as? String == "Scan an item.")
+    precondition(Bundle.main.object(forInfoDictionaryKey:"NSAudioCaptureUsageDescription") as? String == "Include sound from your open apps.")
     precondition(Bundle.main.object(forInfoDictionaryKey:"NSMicrophoneUsageDescription") == nil)
     precondition(Bundle.main.object(forInfoDictionaryKey:"ExactAuthenticationSchemes") as? [String] == ["appauth"])
     let result: String = try await self.context.withSDKResult(context,facility:"scan") { reply in
