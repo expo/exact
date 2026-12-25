@@ -62,11 +62,10 @@ fn supported_layout_and_host_paint_styles_let_the_test_run() {
 
 #[test]
 fn a_style_whose_layout_is_unknown_is_named_where_it_is_written() {
-    let outcome = run(r#"order=1 grid-auto-flow="row" break-before="column""#, "");
+    let outcome = run("break-inside=\"avoid\" grid-auto-flow=\"row\"", "");
     let said = outcome.result["tests"][0].to_string();
-    assert!(!said.contains("`order`"), "{said}");
     for part in [
-        "`break-before` (app.contract:7)",
+        "`break-inside` (app.contract:7)",
         "`grid-auto-flow` (app.contract:7)",
         "exact test web",
     ] {
