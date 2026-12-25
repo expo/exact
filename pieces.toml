@@ -809,6 +809,7 @@ grow = [
   [11, "Refuse an app icon that cannot be decoded before a native build compiles anything"],
   [357, "The editor completes Contract tags, attributes, values, design tokens and names in unsaved app files, including fields after an unfinished member access."],
   [14, "Hostless tests read the app’s window, locale and component state, deliver clipboard events in order and locate errors in the test file."],
+  [5, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
 ]
 
 [[piece]]
@@ -4768,7 +4769,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1208
+ceiling = 1230
 
 [[piece]]
 path = "host/windows/app"
@@ -4779,6 +4780,7 @@ ceiling = 555
 grow = [
   [6, "A persisted state may hold a record, which is read back only under the fields it was kept with."],
   [2, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
+  [5, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
 ]
 
 [[piece]]
@@ -4961,6 +4963,7 @@ grow = [
   [370, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
   [11, "Give a part of three host files at or near the line limit a file of its own; the next changes to them would not fit"],
   [334, "A packaged Windows app shows its placed buttons in the window's menu bar, with the focused field's edit commands, and sends the page the keys that its shortcuts name."],
+  [110, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
 ]
 
 [[piece]]
@@ -5281,6 +5284,7 @@ grow = [
   [132, "A packaged Windows app shows its placed buttons in the window's menu bar, with the focused field's edit commands, and sends the page the keys that its shortcuts name."],
   [242, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
   [42, "A packaged picture on Linux and Windows is drawn in the colour its app gives it, also in dark mode and high contrast."],
+  [24, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
 ]
 
 [[piece]]
