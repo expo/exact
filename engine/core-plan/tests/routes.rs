@@ -281,11 +281,6 @@ fn picker_returns_to_the_presenting_visit() {
     }
     let plan = Plan::decode(&plan.encode()).unwrap();
     let mut session = booted(&plan, "/", exact_core_plan::ROUTES).unwrap();
-    let press = |s: &mut Session, id: &str| {
-        s.dispatch(s.target(id).unwrap(), EventKind::Press, None)
-            .unwrap();
-    };
-    let draft = |s: &Session, id: &str| s.reader().get(s.target(id).unwrap()).unwrap().text.clone();
     let title = session.target("title-0").unwrap();
     session
         .dispatch(title, EventKind::Input, Some(Value::str("Unsaved")))
@@ -326,4 +321,110 @@ fn picker_requires_a_typed_visit_receiver() {
         e.message.contains("result") && e.message.contains("string"),
         "{e}"
     );
+}
+
+fn press(session: &mut Session, id: &str) {
+    let node = session.target(id).unwrap();
+    session
+        .dispatch(node, exact_plan::EventKind::Press, None)
+        .unwrap();
+}
+
+fn draft(session: &Session, id: &str) -> String {
+    let node = session.target(id).unwrap();
+    session
+        .reader()
+        .get(node)
+        .unwrap()
+        .text
+        .try_string()
+        .unwrap()
+}
+
+#[test]
+fn a_receiver_keeps_its_final_write_when_the_value_is_unchanged() {
+    let twice = PICKER.replace(
+        "    deck = value\n",
+        "    deck = \"Other\"\n    deck = value\n",
+    );
+    let plan = contract::compile(&twice).unwrap();
+    let mut session = booted(&plan, "/", exact_core_plan::ROUTES).unwrap();
+    for (show, select) in [("show-0", "select-1"), ("show-0", "select-2")] {
+        press(&mut session, show);
+        press(&mut session, select);
+        assert_eq!(draft(&session, "draft-0"), "Draft / Travel");
+    }
+}
+
+#[test]
+fn a_canceled_or_remounted_editor_receives_nothing() {
+    let source = PICKER
+        .replace("      outlet", "      if shown:\n        outlet")
+        .replace(
+            "component App:\n",
+            "component App:\n  state shown = true\n  action toggle:\n    shown = !shown\n",
+        );
+    let plan = contract::compile(&source).unwrap();
+    let mut session = booted(&plan, "/", exact_core_plan::ROUTES).unwrap();
+    press(&mut session, "show-0");
+    press(&mut session, "cancel-1");
+    assert_eq!(draft(&session, "draft-0"), "Draft / Inbox");
+    press(&mut session, "show-0");
+    for _ in 0..2 {
+        session.action(action(&plan, "toggle"), &[]).unwrap();
+    }
+    press(&mut session, "select-2");
+    assert_eq!(top(&session), "/");
+    assert_eq!(draft(&session, "draft-0"), "Draft / Inbox");
+}
+
+#[test]
+fn a_mutation_can_open_the_picker_when_it_ends() {
+    let source = PICKER
+        .replace(
+            "  action leave:\n",
+            "  mutation saved as shape bool then show\n  action save:\n    send saved = save(title)\n  action leave:\n",
+        )
+        .replace(
+            "      button \"Leave\"",
+            "      button \"Save\" press=save testId=`save-${visitId}`\n      button \"Leave\"",
+        );
+    let plan = contract::compile(&source).unwrap();
+    let mut session = booted(&plan, "/", exact_core_plan::ROUTES).unwrap();
+    press(&mut session, "save-0");
+    let calls = session.take_calls();
+    session
+        .settle_work(calls[0].capability, Some(Value::Bool(true)))
+        .unwrap();
+    assert_eq!(top(&session), "/pick");
+    press(&mut session, "select-1");
+    assert_eq!(draft(&session, "draft-0"), "Draft / Travel");
+}
+
+#[test]
+fn a_relative_child_returns_to_each_route_of_its_editor() {
+    let source = include_str!("../../../contract/tests/fixtures/editor-steps.contract")
+        .replace(
+            "  action pick:\n    nav = push(nav, path(\"./picker\"))",
+            "  state deck = \"Inbox\"\n  action choose(value: string):\n    deck = value\n  action pick:\n    nav = push(nav, path(\"./picker\"), result=choose)",
+        )
+        .replace(
+            "      link \"Sentence\" href=path(\"./sentence\")",
+            "      text deck testId=\"deck\"",
+        );
+    let (editor, picker) = source.split_once("component Picker:").unwrap();
+    let picker = picker
+        .replace("nav = back(nav)", "nav = back(nav, result=\"Travel\")")
+        .replace("press=leave", "press=leave testId=\"done\"");
+    let source = format!("{editor}component Picker:{picker}");
+    let plan = contract::compile(&source).unwrap();
+    for at in ["/cards/7/edit", "/archive/7/edit"] {
+        let mut session = booted(&plan, at, exact_core_plan::ROUTES).unwrap();
+        press(&mut session, "pick");
+        assert_eq!(top(&session), format!("{at}/picker"));
+        press(&mut session, "done");
+        assert_eq!(draft(&session, "deck"), "Travel");
+    }
+    let wrong = source.replace("result=\"Travel\"", "result=42");
+    assert_eq!(contract::compile(&wrong).unwrap_err().id, "route-result");
 }

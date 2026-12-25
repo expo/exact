@@ -147,6 +147,8 @@ fn readers(plan: &str) -> Selection {
         let scalars = std::env::var_os("CARGO_CFG_EXACT_NO_COUNT_SCALARS").is_none();
         let dates = std::env::var_os("CARGO_CFG_EXACT_NO_DATE_STYLES").is_none();
         let general = std::env::var_os("CARGO_CFG_EXACT_TEXT_ROOT").is_none();
+        let route_results =
+            general && std::env::var_os("CARGO_CFG_EXACT_NO_ROUTE_RESULTS").is_none();
         let code = Archive {
             paged: true,
             defaults,
@@ -158,7 +160,7 @@ fn readers(plan: &str) -> Selection {
             dates,
             full_dates: dates,
             first_day: true,
-            route_results: general,
+            route_results,
             shared_derives: true,
         };
         return Selection {

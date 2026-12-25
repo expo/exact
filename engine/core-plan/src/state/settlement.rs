@@ -494,10 +494,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
                 staging.value(turn, index, value)?;
             }
-            // Stable sorting keeps the final write first within each slot.
-            writes.reverse();
-            writes.sort_by_key(|&(id, _)| id);
-            writes.dedup_by_key(|(id, _)| *id);
+            last_writes(&mut writes);
             for (id, value) in writes {
                 if self.plan.slot(id).owner.is_none() {
                     staging.stage(turn, id.0 as usize, value)?;
@@ -1243,4 +1240,12 @@ pub(super) fn region_refusal(plan: &Plan, e: Trap) -> ActionError {
         }
         e => ActionError::Trap(e),
     }
+}
+
+/// Keep the final write of each slot, in slot order.
+pub(super) fn last_writes(writes: &mut Vec<(SlotsId, Value)>) {
+    // Stable sorting keeps the final write first within each slot.
+    writes.reverse();
+    writes.sort_by_key(|&(id, _)| id);
+    writes.dedup_by_key(|(id, _)| *id);
 }

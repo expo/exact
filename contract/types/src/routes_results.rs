@@ -25,14 +25,14 @@ pub(crate) fn declare(
                 returns.push((&c.name, a.span, at));
                 continue;
             };
-            let destination = match path {
+            let screens = match path {
                 Expr::Call(f, args, _) if f == "path" => match args.first() {
-                    Some(Expr::Str(name, _)) => routes.rows.iter().find(|r| r.name == *name),
+                    Some(Expr::Str(name, _)) => screens(routes, &c.name, name),
                     _ => None,
                 },
                 _ => None,
             };
-            let Some(screen) = destination.and_then(|r| r.component.as_ref()) else {
+            let Some(screens) = screens else {
                 return err("route-result", "Push a named destination with a route component, as in `push(nav, path(\"pick\"), result=choose)`.", path.span());
             };
             let receiver = c
@@ -56,15 +56,17 @@ pub(crate) fn declare(
                 );
             };
             let ty = shapes.resolve(ty)?;
-            if receivers
-                .insert(screen, ty.clone())
-                .is_some_and(|other| other != ty)
-            {
-                return err(
-                    "route-result",
-                    format!("Use the same result type for every push of `{screen}`."),
-                    at,
-                );
+            for screen in screens {
+                if receivers
+                    .insert(screen, ty.clone())
+                    .is_some_and(|other| other != ty)
+                {
+                    return err(
+                        "route-result",
+                        format!("Use the same result type for every push of `{screen}`."),
+                        at,
+                    );
+                }
             }
         }
     }
@@ -75,4 +77,21 @@ pub(crate) fn declare(
         shapes.route_returns.insert(action, ty.clone());
     }
     Ok(())
+}
+
+/// The components a destination can open. `./child` names one child for each route of `caller`.
+fn screens<'a>(routes: &'a RoutesDecl, caller: &str, name: &str) -> Option<Vec<&'a String>> {
+    let screen = |name: &str| {
+        let row = routes.rows.iter().find(|r| r.name == name)?;
+        row.component.as_ref()
+    };
+    let Some(child) = name.strip_prefix("./") else {
+        return Some(vec![screen(name)?]);
+    };
+    routes
+        .rows
+        .iter()
+        .filter(|r| r.component.as_deref() == Some(caller))
+        .map(|r| screen(&format!("{}.{child}", r.name)))
+        .collect()
 }

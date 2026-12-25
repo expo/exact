@@ -856,11 +856,17 @@ impl PlanBuilder {
         receiver: Option<ActionsId>,
         args: ArgsRange,
     ) {
-        self.plan.route_results.push(RouteResultsRow {
-            action,
-            receiver,
-            args,
-        });
+        // Mutation continuations lower after the other actions. Dispatch searches by action.
+        let rows = &mut self.plan.route_results;
+        let at = rows.partition_point(|row| row.action.0 < action.0);
+        rows.insert(
+            at,
+            RouteResultsRow {
+                action,
+                receiver,
+                args,
+            },
+        );
     }
 
     /// An action: parameters, the slots it writes, and its body.

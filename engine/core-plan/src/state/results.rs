@@ -71,6 +71,7 @@ impl Intent {
                 scope.context = owner.clone();
                 scope.evaluate(plan, Call::new(plan, receiver.action, &args)?)?;
                 let mut turn = scope.intents()?;
+                settlement::last_writes(&mut turn.writes);
                 for (id, value) in turn.writes {
                     let slot = plan.slot(id);
                     check_value(plan, slot.ty, &value, false)
@@ -103,5 +104,53 @@ impl State {
                     .as_ref()
                     .is_some_and(|region| region.live.mounted_context(&r.address).is_some())
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{boot_selected, StyleColumn, DYNAMIC, ROUTES};
+
+    /// The receivers held after each press, from the first editor at `/`.
+    fn held(presses: &[&str]) -> Vec<usize> {
+        let source = include_str!("../../../../apple/tool/tests/navigation/visit_picker.contract")
+            .replace("      outlet", "      if shown:\n        outlet")
+            .replace(
+                "component App:\n",
+                "component App:\n  state shown = true\n  action toggle:\n    shown = !shown\n",
+            );
+        let plan = contract::compile(&source).unwrap();
+        let links = crate::Links {
+            routes: Some(ROUTES),
+            ..DYNAMIC.in_column(StyleColumn::Web)
+        };
+        let mut s: Session = boot_selected(&plan, 1, Default::default(), "/", 0., links).unwrap();
+        let toggle = plan
+            .actions
+            .iter()
+            .position(|a| plan.str(a.name) == "toggle");
+        let toggle = ActionsId(toggle.unwrap() as u32);
+        presses
+            .iter()
+            .map(|id| {
+                if *id == "toggle" {
+                    s.action(toggle, &[]).unwrap();
+                } else {
+                    let node = s.target(id).unwrap();
+                    s.dispatch(node, EventKind::Press, None).unwrap();
+                }
+                s.state.as_ref().unwrap().receivers.len()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_receiver_lasts_as_long_as_its_picker_and_editor() {
+        assert_eq!(held(&["show-0", "select-1"]), [1, 0]);
+        assert_eq!(held(&["show-0", "cancel-1"]), [1, 0]);
+        assert_eq!(held(&["show-0", "toggle", "toggle"]), [1, 0, 0]);
+        let nested = ["show-0", "edit-1", "show-2", "cancel-3", "leave-2"];
+        assert_eq!(held(&nested), [1, 1, 2, 1, 1]);
     }
 }
