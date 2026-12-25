@@ -901,6 +901,29 @@ impl<'p> Plan<'p> {
         url: &str,
         ordinals: bool,
     ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
+        self.settle(url, &[], ordinals)
+    }
+
+    /// The page as a reader of another language opens it.
+    pub(crate) fn boot_in(
+        &self,
+        url: &str,
+        locale: &exact_plan::LocalesRow,
+    ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
+        let slot = self
+            .locale
+            .map(|id| self.str(self.slots[id.0 as usize].name));
+        let locale = exact_plan::Value::str(self.str(locale.name));
+        let slots: Vec<_> = slot.map(|name| (name, locale)).into_iter().collect();
+        self.settle(url, &slots, false)
+    }
+
+    fn settle(
+        &self,
+        url: &str,
+        slots: &[(&str, exact_plan::Value)],
+        ordinals: bool,
+    ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
         let fresh = RouterCache::default();
         let cache = self.router_cache.unwrap_or(&fresh);
         let index = &self.facts.snapshot_index;
@@ -924,7 +947,7 @@ impl<'p> Plan<'p> {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         let index = index.get_or_init(|| self.new_index());
-        project_document(index, url, routes, &[], ordinals).map_err(unsupported)
+        project_document(index, url, routes, slots, ordinals).map_err(unsupported)
     }
 
     fn new_index(&self) -> Rc<PlanIndex> {
