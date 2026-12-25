@@ -402,6 +402,7 @@ pub(super) struct SwiftHooks {
     pub native_callback_acceptance: bool,
     pub ibex_carrier: bool,
     pub app_http: bool,
+    pub app_upload: bool,
     pub delivery: DeliveryHooks,
     /// The sign-in hooks of an app whose manifest signs in, for its callback (`auth.rs`).
     pub auth: Option<String>,
@@ -1135,6 +1136,8 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         }
         window_hooks::emit_owner_hooks(out, self);
         out.when(self.ibex_carrier && !self.app_http, super::APP_HTTP_STUB);
+        out.when(self.app_http && !self.app_upload, super::APP_UPLOAD_STUB);
+        out.when(self.app_upload, "func uploadFiles() -> ExactAppFiles { ExactAppFiles(home: NSHomeDirectory(), mac: nil) }\n");
         out.when(self.ibex_carrier,
             "func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) { IbexCarrierHost.attach(screen.prepareIbexCarrier() as? IbexCarrierHost, to: view) }\n\
              func closeIbexCarrierHost(_ view: SessionView) { IbexCarrierHost.detach(from: view) }\n",

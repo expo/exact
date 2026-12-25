@@ -377,7 +377,7 @@ const type = response.headers["content-type"];
 const received = new Uint8Array(response.body);
 ```
 
-Omit any fields you don't need. The method defaults to `GET`. Use string header values. A string body sends UTF-8 text. An `ArrayBuffer` sends all its bytes. A typed array or `DataView` sends only the bytes in the view. A detached buffer or a view outside the current buffer throws a `TypeError` before the request starts.
+Omit any fields you don't need. To send a file, see [Send an app file](#send-an-app-file). The method defaults to `GET`. Use string header values. A string body sends UTF-8 text. An `ArrayBuffer` sends all its bytes. A typed array or `DataView` sends only the bytes in the view. A detached buffer or a view outside the current buffer throws a `TypeError` before the request starts.
 
 The options form returns a frozen object with a numeric `status`, frozen `headers` and the whole `body` in one `ArrayBuffer`. Look up a header by lowercase name. A missing header gives `undefined`. URLSession can combine repeated fields, including `Set-Cookie`. If it reports multiple values for the same name, Exact joins them with `, `. You cannot recover individual cookie lines from this object.
 
@@ -400,6 +400,38 @@ On HTTP/2, the system may send the request again on the same connection when the
 Exact does not guarantee exactly-once execution. After a lost reply, the app cannot know whether the server acted.
 
 Check what the server applied and reconcile your app’s state before retrying. For a two-step upload, make sure you can find or abandon a session the first request may have created, even if its reply never arrives.
+
+### Send an app file
+
+On iOS and macOS, `exactBodyFrom` sends an app file, or part of one, as the body. The host reads the file while it sends it, so a video of several gigabytes needs no more memory than a small one.
+
+```ts
+import { fetch } from "exact:http";
+
+export const grants = `net.fetch https://uploads.example.com
+fs.read app:/data/videos`;
+
+export function sendPart(url: string, path: string, start: number, end: number): string {
+  const reply = fetch(url, { method: "PUT", exactBodyFrom: { path, start, end } });
+  if (reply.status !== 200) throw new Error(`The server answered ${reply.status}`);
+  return reply.headers["etag"] ?? "";
+}
+```
+
+- Pass a path to send the whole file, or `{ path, start, end }` to send part of it. `end` is exclusive. Leave out `start` to begin at 0 and `end` to stop at the end of the file.
+- A path starts with `app:/data/`, `app:/cache/` or `app:/tmp/`. `grants` needs an `fs.read` line that covers it, beside the `net.fetch` line for the URL.
+- A missing file, an ungranted path, a number that is not a whole number of bytes, or a range past the end of the file throws and sends nothing.
+- The file is opened once. Replacing it during the upload changes nothing. If the open file is cut short, the request fails.
+- `Content-Length` is the length of the part. Set `Content-Type` yourself if the server needs one.
+- A 307 or 308 redirect sends the same part again from its start. Exact does not retry. After a failure, call again with the same range.
+- Sending the file does not count toward the call's time limit. The request fails when no byte has moved for 60 seconds, and an upload runs only while the app runs.
+- A server can refuse a request, for example for an expired signature, before it has read the whole part. If it closes the connection at once, `fetch` can throw a lost connection instead of returning the server's reply.
+
+While an ordinary function sends a file, the other functions in `app.ts` wait for it. Send a large file in parts of a few megabytes, each from its own `send`. Show progress by counting the finished parts, and send only the failed part again.
+
+In an app with `dataActor`, the other functions keep running. While `await fetch(…)` sends a file, `uploadProgress()` from `exact:http` returns `{ loaded, total }` in bytes of the part. Return it from another source of the actor, and refresh that resource from an [`every` task](contract.md#timers).
+
+Android, Linux and Windows have no `exact:http` yet, and `exact test` has no app files to send. On the web, slice the `File` in a page module.
 
 The native build admits one use of a forbidden global: a single property read directly behind a `typeof` test that the same name exists, joined by `&&` or `?`. Examples are `typeof navigator !== "undefined" ? navigator.userAgent : ""` and `typeof window === "object" && window.name`. The read can itself be under `typeof`, as in `typeof navigator !== "undefined" && typeof navigator.userAgent === "string"`. ibex defines none of these globals, so the read never runs and the expression gives its other value. Every other use is checked as before, including a call, a longer chain such as `navigator.userAgent.length`, a write, the reversed test `typeof navigator === "undefined" ? "" : navigator.userAgent`, and a read inside an `if` block. So is `typeof navigator.userAgent` with no test before it: unlike `typeof navigator`, it reads `navigator`, and the native build refuses it in app code.
 
