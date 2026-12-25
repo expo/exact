@@ -25,11 +25,7 @@ fn prelude(plan: &Plan) -> String {
 }
 
 fn execute(script: &str) -> bool {
-    std::process::Command::new("bun")
-        .args(["-e", script])
-        .status()
-        .unwrap()
-        .success()
+    crate::tests::bun::run(script).status.success()
 }
 
 fn run(source: &str, seed: bool) -> bool {
@@ -255,15 +251,7 @@ if(versions.length!==1||versions[0]!==row.version||({body})!==7)throw Error('pag
 "#,
         deps.join(",")
     );
-    let result = std::process::Command::new("bun")
-        .args(["-e", &script])
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    crate::tests::run_js(&script);
 }
 
 #[test]
@@ -306,10 +294,7 @@ verify([0,1,2,3],1,'1',0);
         ("value", format!("let $d0;{}", body.replace("let $d0;", ""))),
     ] {
         let script = format!("{runtime}{code}{check}");
-        let output = std::process::Command::new("bun")
-            .args(["-e", &script])
-            .output()
-            .unwrap();
+        let output = crate::tests::bun::run(&script);
         let error = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.success(), fault.is_empty(), "{body}\n{error}");
         assert!(error.contains(fault), "{fault}: {error}");

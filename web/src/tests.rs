@@ -5,6 +5,19 @@ use std::path::Path;
 #[path = "../tests/support/bun.rs"]
 pub(crate) mod bun;
 
+#[track_caller]
+pub(crate) fn run_js(script: &str) -> Vec<u8> {
+    let output = bun::run(script);
+    assert!(
+        output.status.success(),
+        "Bun exited with {}\n{}{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output.stdout
+}
+
 pub(crate) fn options(app: &Path, out: &Path) -> Build {
     Build {
         app: app.into(),

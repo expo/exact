@@ -86,11 +86,7 @@ let overflow;
 try { $concat('🙂', 'é', 5); } catch (error) { overflow = error.message; }
 if (overflow !== 'StringTooLong') throw Error(`wrong overflow verdict: ${overflow}`);
 "#;
-    let status = std::process::Command::new("bun")
-        .args(["-e", &format!("{helper}{script}")])
-        .status()
-        .unwrap();
-    assert!(status.success());
+    crate::tests::run_js(&format!("{helper}{script}"));
 }
 
 #[test]
@@ -1200,11 +1196,7 @@ for (const s of ["峰&😀!", "'''", '&&<']) {
     if (reason !== 'StringTooLong') throw Error("expected byte limit");
 }
 "#;
-    let result = std::process::Command::new("bun")
-        .args(["-e", &format!("const $htmlLimit=12;{helper}{script}")])
-        .status()
-        .unwrap();
-    assert!(result.success());
+    crate::tests::run_js(&format!("const $htmlLimit=12;{helper}{script}"));
 }
 
 #[test]
@@ -1246,11 +1238,7 @@ for (const [input, expected] of [['-0', -0], ['0', 0], ['2e2', 200], ['bad', -1]
 }}"#,
         Helper::Number.source()
     );
-    assert!(std::process::Command::new("bun")
-        .args(["-e", &probe])
-        .status()
-        .unwrap()
-        .success());
+    crate::tests::run_js(&probe);
     for (test, yes) in [
         ("($num(a)!==null)", "$num(b)"),
         ("($num(a)!==null)", "($num(a)+1)"),
@@ -1410,11 +1398,7 @@ function sheet(p0) {{
 }}
 {script}"#
     );
-    let status = std::process::Command::new("bun")
-        .args(["-e", &probe])
-        .status()
-        .unwrap();
-    assert!(status.success());
+    crate::tests::run_js(&probe);
 }
 
 #[test]
@@ -1441,11 +1425,7 @@ if ($range(3, (v, i) => v + i).join() !== '0,2,4') throw Error('lost map');
 "#;
     for helpers in [limited.union(mapped), mapped.union(limited)] {
         let source = helpers.definitions(false, false).unwrap();
-        assert!(std::process::Command::new("bun")
-            .args(["-e", &format!("{source}{probe}")])
-            .status()
-            .unwrap()
-            .success());
+        crate::tests::run_js(&format!("{source}{probe}"));
     }
     let sheet = include_str!("../tests/workloads/sheet.contract");
     let filtered =

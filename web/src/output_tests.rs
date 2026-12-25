@@ -656,7 +656,7 @@ fn seeded_static_host_canonicalizes_like_route_admission() {
         .iter()
         .map(|raw| (raw, exact_route::canonical(raw)))
         .collect();
-    let output = crate::tests::bun::run(&format!(
+    crate::tests::run_js(&format!(
         r#"
 import {{canonical}} from './serve/route-pattern.js';
 for (const [raw, rust] of {}) {{
@@ -665,11 +665,6 @@ for (const [raw, rust] of {}) {{
 "#,
         serde_json::to_string(&pairs).unwrap()
     ));
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 /// The reviewed cases and the first generated rows of the differential check;
@@ -866,13 +861,8 @@ if ({browser}) {{
         serde_json::json!(paths.exact),
         serde_json::to_string(&cases).unwrap()
     );
-    let output = crate::tests::bun::run(&script);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    println!("{}", String::from_utf8_lossy(&output.stdout));
+    let output = crate::tests::run_js(&script);
+    println!("{}", String::from_utf8_lossy(&output));
 }
 
 #[path = "refusal_tests.rs"]
@@ -1095,12 +1085,7 @@ const out={}, serve=staticPublication(out);
 "#,
         serde_json::json!(dir.path().join("out"))
     );
-    let output = crate::tests::bun::run(&js);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&js);
 }
 
 #[test]

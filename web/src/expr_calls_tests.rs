@@ -202,12 +202,7 @@ if (s0 !== 2 || nav !== '/items/1')
   throw Error('wrong branching result: ' + JSON.stringify({{ s0, nav, log }}));
 "#
     );
-    let out = crate::tests::bun::run(&probe);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    crate::tests::run_js(&probe);
 }
 
 #[test]
@@ -354,12 +349,7 @@ for (const [b, expected] of [{bool_cases}]) {{
 }}
 "#
     );
-    let out = crate::tests::bun::run(&probe);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    crate::tests::run_js(&probe);
 }
 
 #[test]
@@ -450,12 +440,7 @@ const ok = keptBounds([true, [1], 42]);
 if (ok[0] !== true || ok[2] !== 42) throw Error('valid scalars were dropped: ' + JSON.stringify(ok));
 "#
     );
-    let out = crate::tests::bun::run(&probe);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    crate::tests::run_js(&probe);
 }
 
 #[test]
@@ -495,12 +480,7 @@ const finite = v => v;
 if (s0 !== 1048576) throw Error('expected 2^20, got ' + s0);
 "#
     );
-    let out = crate::tests::bun::run(&probe);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    crate::tests::run_js(&probe);
 }
 
 #[test]

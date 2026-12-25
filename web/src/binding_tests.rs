@@ -69,10 +69,7 @@ for(const size of [8,64])for(const phase of ['warm','cold','delayed']){{bindingC
  for(const node of nodes)node.isConnected=false;}}
 "#
         );
-        let output = std::process::Command::new("bun")
-            .args(["-e", &script])
-            .output()
-            .unwrap();
+        let output = crate::tests::bun::run(&script);
         assert_eq!(
             output.status.code(),
             Some(match seed {
@@ -140,10 +137,7 @@ for(n of [8,64]){{bindingCache.clear();regionCache.clear();covered=false;s0=0;vi
  console.log(JSON.stringify({{n,changed,repeat:visits-after,ms:performance.now()-start}}));}}
 "#
         );
-        let output = std::process::Command::new("bun")
-            .args(["-e", &script])
-            .output()
-            .unwrap();
+        let output = crate::tests::bun::run(&script);
         assert_eq!(
             output.status.success(),
             seed.is_empty(),
@@ -609,12 +603,7 @@ for (const colour of ['#ff0000', '#0000FF']) {{
 assert.throws(() => links('blue'), /Expected #RRGGBB/);
 "#
     );
-    let output = crate::tests::bun::run(&probe);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&probe);
 }
 
 #[test]

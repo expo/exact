@@ -402,12 +402,7 @@ for(const run of [()=>first.request([[Infinity]]),()=>feed.request(NaN)]){
         "{}const first={first},feed={feed};{check}",
         sources::page_helpers(false)
     );
-    let output = crate::tests::bun::run(&script);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&script);
 }
 
 #[test]
