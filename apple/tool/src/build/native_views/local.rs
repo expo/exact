@@ -485,6 +485,9 @@ enum Product {
     InstalledRegistration,
 }
 
+/// The flags of the SDK modules and of each provider that links with them. Swift copies
+/// `withCheckedContinuation` into both. The linker can pair the code of one copy with the
+/// frame size of the other, and unoptimized code needs a larger frame.
 fn development_flags(sdk: &str, cache: &Path, help: &str) -> Vec<String> {
     if sdk == "macosx" {
         let mut flags = strings(&["-Onone"]);
@@ -748,7 +751,7 @@ impl Packages {
             "the installed host supports only local providers without temporary files");
         fs::create_dir_all(ctx.out).map_err(|e| e.to_string())?;
         let mode = Composition::Installed(sdk_dir);
-        let mut flags = strings(&["-Onone"]);
+        let mut flags = development_flags(ctx.sdk_name, ctx.cache, "");
         // Swift otherwise embeds absolute provider paths in runtime diagnostics.
         if let Some(root) = self.lock.parent().and_then(Path::parent) {
             for arg in ["-file-prefix-map", "-debug-prefix-map"] {
