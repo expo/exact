@@ -1333,7 +1333,7 @@ where
     /// As [`Self::follow_window`], for a window that the app keeps while it is hidden.
     #[cfg(feature = "kept-window")]
     pub fn follow_kept(&mut self, focused: bool, kept: bool, restores: u16) -> Result<(), String> {
-        let changed = self.engine.keep_window(focused, kept, kept, restores);
+        let changed = self.engine.keep_window(focused, false, kept, restores);
         self.follow_page(changed)
     }
 
