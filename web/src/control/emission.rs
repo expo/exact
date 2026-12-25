@@ -13,6 +13,15 @@ pub(crate) fn choose<'a>(enabled: bool, yes: &'a str, no: &'a str) -> &'a str {
 mod alternatives;
 pub(crate) use alternatives::select_template;
 
+/// Selects one form of each choice in turn.
+pub(crate) fn select(template: &str, choices: &[(&str, bool)]) -> String {
+    choices
+        .iter()
+        .fold(template.into(), |text: String, &(choice, selected)| {
+            select_template(&text, choice, selected)
+        })
+}
+
 pub(crate) fn pick<T: Default>(enabled: bool, fragment: T) -> T {
     if enabled {
         fragment
@@ -169,7 +178,7 @@ row_hooks! {
     window_scroll: bool = false,
     /// Hears the document for a page that the window scrolls.
     page_events: String = String::new(),
-    after_scroll: &'static str = "",
+    after_scroll: bool = false,
     window_margin: (bool, Option<crate::events::reach::EdgeMargin>) = (false, None),
     contained_reach: bool = true,
     row_input: bool = true,
