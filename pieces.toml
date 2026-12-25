@@ -583,6 +583,7 @@ grow = [
   [285, "An app can schedule short clips and change their gain, pitch and pan during a drag."],
   [1, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
   [170, "The web publisher checks images, video posters and link previews against the files, content types and redirects a visitor receives."],
+  [792, "A large web page keeps the presses that a person makes before its script has arrived: the publisher measures each document, keeps the presses whose action needs only the state that the page shows, and says in the build which buttons wait."],
 ]
 
 [[piece]]
