@@ -988,9 +988,9 @@ pub(super) fn pointer_target(
     plan: &exact_plan::Plan,
     site: exact_core_plan::Site,
     node: u32,
+    cursor: exact_schema::Cursor,
     sides: &mut exact_scene::Sides,
 ) {
-    use exact_core_plan::BindingKey;
     use exact_plan::{EventKind, NodesId};
     if site.declaration == exact_core_plan::lists::VIEW {
         return;
@@ -1011,10 +1011,10 @@ pub(super) fn pointer_target(
             _ => {}
         }
     }
-    let cursor = exact_core_plan::node_bindings(plan, &item)
-        .filter(|b| b.is_style(exact_schema::StyleId::Cursor))
-        .find_map(|b| b.direct_text(plan))
-        .unwrap_or("");
+    let cursor = match cursor {
+        exact_schema::Cursor::Auto => "",
+        _ => cursor.name(),
+    };
     let [down, motion, up, wheel, history] = flags;
     if down | motion | up | wheel | history != 0 || !cursor.is_empty() {
         let row = exact_scene::PointerTarget::new(node, down, motion, up, wheel, 0, 0);
@@ -1250,6 +1250,8 @@ pub(crate) fn progress_valued_state(
     Ok(Some((f64::from(fraction * 1e6) + 0.5) as u32))
 }
 
+#[cfg(test)]
+mod cursor_tests;
 #[cfg(all(test, exact_native))]
 mod material_tests;
 
@@ -1288,10 +1290,7 @@ pub(super) fn display_fields(
     )?;
     // An empty bound value can match an option. Only an unbound select defaults
     // to its first enabled option.
-    #[cfg(any(
-        not(exact_core_product),
-        all(exact_select_control, not(exact_host_appkit))
-    ))]
+    #[cfg(any(not(exact_core_product), exact_select_control))]
     if kind == Kind::Select && fields.text.is_none() {
         fields.text = row.properties.owned(StringProperty::Value)?;
     }
@@ -1313,8 +1312,10 @@ pub(super) fn display_fields(
             }
         }
     }
+    // The label row of an option carries its value, which an accessible name cannot replace.
+    // A product without selects has no option to find under a name.
     if kind == Kind::Text
-        && fields.label.is_none()
+        && (fields.label.is_none() || cfg!(any(not(exact_core_product), exact_select_control)))
         && row
             .properties
             .string(StringProperty::SemanticTag)
