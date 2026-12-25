@@ -415,6 +415,10 @@ pub trait Scope {
     ) -> Result<Option<Value>, Trap> {
         Ok(None)
     }
+    /// Whether [`Scope::component_prop`] can answer derives in a plan without components.
+    fn indexes_derives(&self) -> bool {
+        false
+    }
     fn routes(&self) -> Option<&routes::Routes> {
         None
     }
@@ -930,10 +934,13 @@ pub mod op {
         pc: usize,
     ) -> Result<Value, Trap> {
         if let Some(row) = f.plan.unsettled_body(derive) {
-            if let Some(prop_val) = f.scope.component_prop(f.plan, derive, pc, f.depth)? {
-                #[cfg(exact_shared_derives)]
-                f.fuel.record(shared::Input::Prop(derive));
-                return Ok(prop_val);
+            // Only a component has props. A scope with an index can answer other derives.
+            if !f.plan.component_defs.is_empty() || f.scope.indexes_derives() {
+                if let Some(prop_val) = f.scope.component_prop(f.plan, derive, pc, f.depth)? {
+                    #[cfg(exact_shared_derives)]
+                    f.fuel.record(shared::Input::Prop(derive));
+                    return Ok(prop_val);
+                }
             }
             let region = row.owner.map(|id| f.plan.arm(id).region.0);
             let cut = f

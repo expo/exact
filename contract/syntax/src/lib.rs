@@ -325,6 +325,16 @@ pub const HOST_COMMANDS: &[&str] = &[
     "sendMIDI",
 ];
 
+/// `name`, `name2`, `name3`, … without the names that are `taken`.
+pub fn free_names<'a>(
+    name: &'a str,
+    taken: impl Fn(&str) -> bool + 'a,
+) -> impl Iterator<Item = String> + 'a {
+    std::iter::once(name.to_owned())
+        .chain((2..).map(move |i| format!("{name}{i}")))
+        .filter(move |name| !taken(name))
+}
+
 /// A written type as the author writes it: `Item[]`, `option<number>`.
 impl std::fmt::Display for TypeExpr {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
