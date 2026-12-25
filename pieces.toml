@@ -5699,6 +5699,7 @@ grow = [
   [203, "A macOS app names the character under a click from the drawn line, and a menu on a paragraph has to keep what the reader selected."],
   [132, "Tooltips over painted links and the geometry of a shortened line, with a window test."],
   [63, "Keep the text of a macOS field that is disabled during an edit. AppKit edits single-line fields in one shared editor."],
+  [10, "A Control-click is the right click of a Mac without a second button, and the window has to see it before a control takes it as a press."],
 ]
 
 [[piece]]
