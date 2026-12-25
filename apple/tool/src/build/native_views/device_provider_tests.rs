@@ -443,6 +443,8 @@ fn run_provider(fixture: &str, provider: &str) {
     let mut compile = std::process::Command::new("xcrun");
     compile
         .args(["swiftc", "-swift-version", "6", "-parse-as-library"])
+        // Apple's frameworks call back on queues of their own. Trap as an installed app does.
+        .arg("-enable-actor-data-race-checks")
         .arg(main)
         .arg("-o")
         .arg(&program);

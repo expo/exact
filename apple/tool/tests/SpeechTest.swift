@@ -64,7 +64,10 @@ struct Words {
   let supportsOnDeviceRecognition = true
   nonisolated static func requestAuthorization(
     _ reply: @escaping (SFSpeechRecognizerAuthorizationStatus) -> Void
-  ) { reply(.authorized) }
+  ) {
+    nonisolated(unsafe) let reply = reply
+    DispatchQueue.global().async { reply(.authorized) }
+  }
   func recognitionTask(
     with request: SFSpeechAudioBufferRecognitionRequest,
     _ send: @escaping (Words?, Error?) -> Void
@@ -95,6 +98,7 @@ struct Words {
       let stop = Task { try await module.stopListening(context: context, args: .init()) }
       await wait { !AVAudioEngine.running }
       precondition(take.request.ended, "The recognizer still waits for audio")
+      precondition(!take.cancelled, "The last words cannot arrive")
       return stop
     }
     func expect(_ text: String, _ stop: Task<String, Error>) async throws {
@@ -109,6 +113,7 @@ struct Words {
     let again = Task { try await module.stopListening(context: context, args: .init()) }
     let early = try? await start()
     precondition(early == nil, "A take started before the last one ended")
+    precondition(!take.cancelled)
     take.send(Words(formattedString: "東京駅", isFinal: true), nil)
     try await expect("東京駅", words)
     try await expect("東京駅", again)
@@ -128,18 +133,19 @@ struct Words {
     // An error before Stop fails the call.
     take = try await start()
     take.send(Words(formattedString: "途中"), error)
-    await wait { take.cancelled }
-    words = await stop(take)
-    let lost = try? await words.value
-    precondition(lost == nil)
+    let failed = try? await module.stopListening(context: context, args: .init())
+    precondition(failed == nil && take.cancelled)
 
     for discard in [true, false] {
       take = try await start()
       take.send(Words(formattedString: "途中"), nil)
       words = await stop(take)
+      let other = Task { try await module.stopListening(context: context, args: .init()) }
       if discard { module.destroy() } else { words.cancel() }
       await wait { take.cancelled }
-      _ = try await words.value
+      let kept = try? await words.value
+      let old = try? await other.value
+      precondition(kept == nil && old == nil)
     }
 
     limit = .milliseconds(1)
