@@ -247,9 +247,7 @@ fn authored_focus_follows_autofocus_and_element_commands() {
 
 #[test]
 fn authored_autofocus_on_a_new_route_survives_blur() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let outcome = run_fixture(
         r#"routes nav
   home "/"
   find "/find"
@@ -278,10 +276,6 @@ component App
             button "Open" press=open testId="open"
             button "Direct" press=direct testId="direct"
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"test "blur before navigation"
   tap "open"
   clock settle
@@ -302,17 +296,13 @@ test "navigation alone"
   expect focused "find"
   expect state history == "FI"
 "#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+    );
     assert_eq!(outcome.text, "3 tests, 0 failed", "{:?}", outcome.findings);
 }
 
 #[test]
 fn authored_autofocus_respects_the_current_editor_and_explicit_focus() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let outcome = run_fixture(
         r#"component App
   state shown = false
   state history = ""
@@ -339,10 +329,6 @@ fn authored_autofocus_respects_the_current_editor_and_explicit_focus() {
       button "Choose" press=choose testId="choose"
       button "Dismiss" press=dismiss testId="dismiss"
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"test "a retained field does not retry after dismissal"
   expect focused "first"
   tap "toggle"
@@ -359,8 +345,6 @@ test "a named editor takes priority and its handler can move focus"
   expect focused "first"
   expect state history == "AaCA"
 "#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+    );
     assert_eq!(outcome.text, "2 tests, 0 failed", "{:?}", outcome.findings);
 }
