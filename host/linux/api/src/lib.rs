@@ -657,7 +657,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 || area.is_some_and(|b| {
                     !root
                         || exact_core_plan::literal_value(p, &b)
-                            != Some(exact_plan::Value::str("right span-bottom"))
+                            .and_then(|v| exact_schema::PositionArea::from_name(v.as_str()?.trim()))
+                            .is_none()
                 })
                 || (target
                     && (!button
