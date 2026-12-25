@@ -372,7 +372,6 @@ pub(crate) fn encode_glyph_lines(
         let mut shift = 0.;
         let marker = ellipsis.filter(|_| line_idx == last_line_index);
         let content_left = marker.and_then(|el| el.content_left);
-        let prepend = rtl && content_left.is_some();
         if let (Some(el), Some(left)) = (marker, content_left) {
             // Keep the glyph at the start edge even when it and the marker need clipping.
             let start = if rtl { origin_x + used } else { origin_x };
@@ -382,15 +381,13 @@ pub(crate) fn encode_glyph_lines(
                     // Unlike the advances, the positions include letter spacing.
                     used = start - visible[0].position.x.raw() as f32 / 64.0;
                 } else {
-                    let edge = visible.split_off_last();
-                    used = (used - edge.unwrap().glyph.advance).max(0.);
+                    used = (used - visible.split_off_last().unwrap().glyph.advance).max(0.);
                 }
             }
             let width = used + el.advance;
             let x = if rtl { start - width } else { start };
-            let room = el.width - width;
-            let room = if rtl { room } else { room.max(0.) };
-            origin_x = x.clamp(left + room.min(0.), left + room);
+            let end = left + (el.width - width).max(if rtl { f32::MIN } else { 0. });
+            origin_x = x.clamp(end.min(left), end);
             shift = origin_x - x;
         }
         let mut exgl_runs = Vec::with_capacity(usize::from(!visible.is_empty()));
@@ -450,7 +447,7 @@ pub(crate) fn encode_glyph_lines(
                     g.x += shift;
                 }
             }
-            let el_x = if prepend {
+            let el_x = if rtl {
                 origin_x
             } else {
                 exgl_runs
@@ -467,14 +464,14 @@ pub(crate) fn encode_glyph_lines(
                 source_start: el_src,
                 source_end: el_src,
             };
-            let edge = if prepend {
+            let edge = if rtl {
                 exgl_runs.first_mut()
             } else {
                 exgl_runs.last_mut()
             };
             if let Some(run) = edge.filter(|r| r.face_index == el.face) {
                 run.glyphs
-                    .insert(if prepend { 0 } else { run.glyphs.len() }, glyph);
+                    .insert(if rtl { 0 } else { run.glyphs.len() }, glyph);
             } else {
                 let run = ExglRun {
                     face_index: el.face,
@@ -483,7 +480,7 @@ pub(crate) fn encode_glyph_lines(
                     decorations: default_decorations,
                     glyphs: vec![glyph],
                 };
-                exgl_runs.insert(if prepend { 0 } else { exgl_runs.len() }, run);
+                exgl_runs.insert(if rtl { 0 } else { exgl_runs.len() }, run);
             }
         }
         lines.push(ExglLine {
