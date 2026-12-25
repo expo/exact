@@ -355,6 +355,22 @@ Return `true` to present it, then call `finish` once with the chosen leaf or
 `nil` on dismissal. Keep the menu intact and return an original item. Two
 items with the same title can have different values.
 
+### Highlighting text on macOS
+
+A loaded `ExactModule` can highlight part of a label behind its letters, for
+example for search results that span several labels. The user’s selection and
+Copy stay as they are. This works for a selectable `text` that the host shapes
+itself, such as one with `text-wrap="balance"`. In an app with such a module,
+the views of these labels conform to `ExactTextMark`. Look for them under
+`context.displayView`.
+
+Call `markText(_:)` on the main actor with an `NSRange`. Its offsets count
+UTF-16 units in the visible text, which you can read from the view’s
+`accessibilityValue()`. An `aria-label` does not change them. An empty range
+removes the mark. The host ignores a range outside the text. It also removes
+the mark when the text changes or the row leaves the screen and its view is
+reused, so mark the new text again.
+
 ## Package views
 
 In the separate package runtime, native view implementations conform to `ExactNativeView` from the ABI-stable

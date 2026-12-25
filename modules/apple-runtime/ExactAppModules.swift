@@ -8,7 +8,8 @@ import QuartzCore
   /// A module can highlight selectable text without changing the user's selection or Copy.
   @MainActor
   public protocol ExactTextMark: AnyObject {
-    /// Use UTF-16 offsets. An empty range removes the mark. Invalid ranges leave it unchanged.
+    /// Count UTF-16 offsets in the visible text, which the view reports as its accessibility value.
+    /// An empty range removes the mark. Invalid ranges leave it unchanged.
     func markText(_ range: NSRange)
   }
 
