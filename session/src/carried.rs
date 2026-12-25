@@ -220,8 +220,7 @@ impl<C> Carried<C> {
         self.work.change_and_send();
         let asked = Asked { key, source, args };
         if !post(self.running.as_mut().expect("started"), issued, asked) {
-            self.inbox.cancel(key);
-            self.withheld = self.remove(key).map(|(capability, _)| capability);
+            self.withheld = self.cancel(key);
         }
         vec![]
     }
@@ -254,6 +253,12 @@ impl<C> Carried<C> {
                 self.ended(why)
             }
         }
+    }
+
+    /// Forget a call and any queued answer to it.
+    pub fn cancel(&mut self, key: u64) -> Option<C> {
+        self.inbox.cancel(key);
+        self.remove(key).map(|(capability, _)| capability)
     }
 
     fn remove(&mut self, key: u64) -> Option<(C, String)> {
@@ -537,8 +542,7 @@ impl CarrierChannel {
 
     /// Forget a cancelled ticket and discard any queued answer for it.
     pub fn cancel(&mut self, ticket: Ticket) {
-        self.carried.inbox.cancel(ticket);
-        self.carried.remove(ticket);
+        self.carried.cancel(ticket);
     }
 
     /// Whether a call is waiting for the carrier to answer it.
@@ -811,6 +815,9 @@ pub(crate) fn ask<E: crate::Carries + crate::Resolved + crate::Provenance>(
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if let Some(faults) = faults {
             moved |= crate::scripts::run(state, carried, faults);
+        }
+        if let Some(faults) = faults {
+            state.record_met(faults);
         }
         let asked = state.take_asked();
         if asked.is_empty() && !moved {

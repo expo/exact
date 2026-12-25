@@ -103,9 +103,12 @@ fn reported(
     }
     let outcome = crate::cli::test_with_builder(&request(&dir.0, "app.test.contract"), HTTP);
     let rows = failures(&outcome);
-    assert!(!rows.is_empty(), "{:?}", outcome.findings);
+    let reports = outcome.result["tests"].as_array().unwrap();
+    // A test that did not run has no failures either.
+    let ran = reports.iter().all(|row| row.get("unknown").is_none());
+    assert!(ran && !rows.is_empty(), "{:?}", outcome.findings);
     rows.into_iter()
-        .zip(outcome.result["tests"].as_array().unwrap())
+        .zip(reports)
         .map(|((name, failed), row)| (name, row["injected"].as_array().unwrap().len(), failed))
         .collect()
 }
@@ -358,6 +361,13 @@ test "held nothing":
   answer fetch "https://api.example.test/" with 200 "one"
   defer fetch "https://api.example.test/" method POST
   tap "text"
+test "held only a cancelled request":
+  answer fetch "https://api.example.test/item" with 200 "one"
+  defer fetch "https://api.example.test/item/1"
+  burst:
+    tap "two"
+    tap "text"
+  expect state reply == "one"
 test "too few":
   answer fetch "https://api.example.test/" with 200 "one"
   defer fetch "https://api.example.test/"
@@ -365,9 +375,10 @@ test "too few":
   tap "text"
   release fetch "https://api.example.test/" times 2
 "#);
-    assert_eq!(rows.len(), 10, "{rows:?}");
+    assert_eq!(rows.len(), 11, "{rows:?}");
     let refusals = [
         ("held nothing", "held no reply"),
+        ("held only a cancelled request", "held no reply"),
         ("too few", "found 1 pending"),
     ];
     for (name, _, failed) in &rows {
@@ -384,22 +395,51 @@ test "too few":
 }
 
 #[test]
-fn a_deferral_holds_the_reply_to_a_request_made_at_launch() {
-    let app = APP.replacen(
-        "  view:",
-        "  task boot when true:\n    start(\"two\")\n  view:",
-        1,
-    );
-    let tests = r#"test "launch":
+fn a_deferral_takes_a_reply_that_before_data_held() {
+    let rows = run(r#"test "a response":
   before data
   answer fetch "https://api.example.test/item/1" with 200 "a"
   answer fetch "https://api.example.test/item/2" with 200 "b"
+  expect state reply == none
   defer fetch "https://api.example.test/item/1"
+  tap "two"
   expect fetch "https://api.example.test/" times == 1
-  clock data
   expect state reply == none
   release fetch "https://api.example.test/item/1"
   expect state reply == "ab"
+test "a failure":
+  before data
+  fail fetch "https://api.example.test/item/1" times 1
+  expect tree missing "failed"
+  defer fetch "https://api.example.test/item/1"
+  tap "two"
+  expect tree missing "failed"
+  release fetch "https://api.example.test/item/1"
+  expect tree has "failed"
+  expect no failures
+"#);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for row in &rows {
+        assert!(row.2.is_empty(), "{row:?}");
+    }
+}
+
+/// `before data` holds the first reply until the last step waits. The second send leaves
+/// during that wait.
+#[test]
+fn a_deferral_counts_the_reply_that_the_last_step_holds() {
+    let app = APP
+        .replacen(
+            "  action land:",
+            "  mutation next as shape string\n  action land:",
+            1,
+        )
+        .replacen("landed + 1", "landed + 1\n    send next = load(\"two\")", 1);
+    let tests = r#"test "last":
+  before data
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer fetch "https://api.example.test/item/1"
+  tap "text"
 "#;
     let rows = reported(&app, SCRIPT, "net.fetch https://api.example.test", tests);
     assert!(rows.len() == 1 && rows[0].2.is_empty(), "{rows:?}");

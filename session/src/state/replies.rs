@@ -33,7 +33,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> crate::scripts::Door for 
                 return Some(Reply::Failed { kind, message });
             }
         };
-        if let Some(held) = self.holding(&reply, true) {
+        if let Some(held) = &mut self.deferred {
             held.replies.push(Pending::Request(work, reply, id));
             return None;
         }
@@ -117,9 +117,13 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.test_work = Some(std::mem::take(&mut self.work));
     }
 
+    /// Tell the test which deferrals have held a reply.
+    pub fn record_met(&mut self, faults: &Faults) {
+        faults.lock().held_replies(self.held_replies.take_met());
+    }
+
     /// Observe each release once, independently of when its reply lands.
     pub fn serve_fetches(&mut self, faults: &Faults) -> bool {
-        faults.lock().held_replies(self.held_replies.take_met());
         let mut served = false;
         for mut work in std::mem::take(self.test_work.as_mut().expect("test session")) {
             let mut table = faults.lock();
@@ -400,8 +404,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         Err(why) => table.error(why),
                     }
                 }
-                Pending::Carrier(..) | Pending::Fixture(..) => {}
-                Pending::Request(work, reply, id) => {
+                Pending::Request(work, reply, id) if self.test_live(work.capability.ticket) => {
                     if let Err(reply) = self.held_replies.hold(&work, reply, Some(id)) {
                         self.released.push_back(Ready {
                             capability: work.capability,
@@ -410,6 +413,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         });
                     }
                 }
+                Pending::Carrier(..) | Pending::Fixture(..) | Pending::Request(..) => {}
             }
         }
         if held.collected {

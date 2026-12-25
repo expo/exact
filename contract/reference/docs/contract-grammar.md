@@ -508,7 +508,7 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 | --- | --- | --- |
 | `size WIDTHxHEIGHT` | The opening viewport, in positive whole points. | `size 390x844` |
 | `at "<path>"`, `open "<path>"` | The URL the app opens at, starting with `/`, with its query and fragment. | `at "/item/7#moves"` |
-| `before data` | The first step runs before the app's first replies land, including those from `answer fetch`, `answer source`, `answer call` and `fail call`. | `before data` |
+| `before data` | The first step runs before the app's first replies land. `exact test` holds those from `answer fetch`, `answer source`, `answer call` and `fail call`. `exact test web` holds those from `answer fetch` and calls to `app.ts`. Neither holds a failure that `fail fetch` gives a Contract source. | `before data` |
 | `stored secret "<name>" "<value>"` | Seed an in-memory `auth.secret` or `secret.keep` name before the opening path. | `stored secret "auth.token" "abc"` |
 | `stored NAME JSON` | The stored value of a root state declared with `persist`. | `stored draft "Soup"` |
 | `epoch "<date>"`, `epoch MS`, `epoch now` | Sets the date at clock zero to an ISO date (optionally with a time and offset), whole Unix milliseconds or the current time. Use an instant on or after 1970-01-01 UTC. | `epoch "2026-09-21T12:00:00Z"` |

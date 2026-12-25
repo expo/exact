@@ -212,6 +212,12 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
     if let Some(scripts) = scripts {
         let parked = scripts.parked.as_ref().map(|(_, id, _)| *id);
         state.wait_for_scripts(scripts.unanswered().collect(), |id| parked == Some(id));
+        let cancelled = std::mem::take(&mut scripts.cancelled);
+        if let Some(carried) = carried {
+            for key in cancelled {
+                carried.cancel(key);
+            }
+        }
     }
     moved
 }
@@ -222,6 +228,8 @@ pub(crate) struct Scripts {
     /// `script`, whose thread would wait for it.
     parked: Option<(Call, u64, SyncSender<Reply>)>,
     queue: VecDeque<(Call, String, Vec<u8>)>,
+    /// The keys of calls that ended without an answer.
+    cancelled: Vec<u64>,
     requests: u64,
     script: Script,
     hear: ModuleNotice,
@@ -232,6 +240,7 @@ impl Scripts {
         Self {
             parked: None,
             queue: VecDeque::new(),
+            cancelled: Vec::new(),
             requests: 0,
             script,
             hear,
@@ -244,18 +253,25 @@ impl Scripts {
 
     /// Run calls in order until one waits for a reply that the test holds.
     fn advance(&mut self, door: &mut dyn Door, faults: &Faults) {
-        if let Some((_, _, reply)) = self.parked.take_if(|(call, ..)| !door.live(call.ticket())) {
+        if let Some((call, _, reply)) = self.parked.take_if(|(call, ..)| !door.live(call.ticket()))
+        {
             drop(reply);
             self.script.abandon();
+            self.cancelled.push(call.key);
         }
+        self.queue.retain(|(call, ..)| {
+            let live = door.live(call.ticket());
+            if !live {
+                self.cancelled.push(call.key);
+            }
+            live
+        });
         while self.parked.is_none() {
             let Some((call, source, args)) = self.queue.pop_front() else {
                 break;
             };
-            if door.live(call.ticket()) {
-                self.script.call(&call.issued, source, args);
-                self.follow(call, door, faults);
-            }
+            self.script.call(&call.issued, source, args);
+            self.follow(call, door, faults);
         }
     }
 

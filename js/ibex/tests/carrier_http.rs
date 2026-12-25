@@ -2,7 +2,9 @@
 //! sending only while an action's `send` runs its declared operation.
 use exact_engine_api::{reply_authority::ReplyEpoch, Call, CapabilityInfo, Recovery, Reply};
 use exact_js_api::EngineConfig;
-use exact_js_ibex::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
+use exact_js_ibex::capsec_carriers::{
+    CarrierError, HttpCalls, HttpRequest, HttpResponse, HttpTransport,
+};
 use exact_js_ibex::IbexAppCarrier;
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
@@ -427,7 +429,6 @@ fn the_request_must_fit_before_the_first_hop() {
 
 #[test]
 fn retirement_during_preparation_never_resumes_the_task() {
-    use exact_js_ibex::capsec_carriers::HttpCalls;
     use std::sync::mpsc::channel;
 
     for close in [false, true] {
@@ -464,9 +465,66 @@ fn retirement_during_preparation_never_resumes_the_task() {
     }
 }
 
+/// Starts each hop as a host's sender does, and never answers it.
+struct Unanswered {
+    calls: std::sync::Weak<HttpCalls<()>>,
+    sent: std::sync::mpsc::Sender<()>,
+}
+
+impl HttpTransport for Unanswered {
+    fn resolve_ips(&self, _: &str) -> Result<Vec<IpAddr>, String> {
+        Ok(vec![Ipv4Addr::new(93, 184, 216, 34).into()])
+    }
+
+    fn send_hop(
+        &self,
+        _: &HttpRequest,
+        _: IpAddr,
+        reserve: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+    ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
+        let (task, events) = std::sync::mpsc::sync_channel(1);
+        let hop = HttpCalls::start(&self.calls, || task, |_| self.sent.send(()).unwrap())
+            .map_err(CarrierError::Transport)?;
+        hop.response(events, reserve)
+    }
+}
+
+/// The time limit does not count the wait, so a reset or a closed session has to end it.
+#[test]
+fn a_reset_ends_a_function_that_waits_in_fetch() {
+    use std::sync::mpsc::channel;
+
+    for close in [false, true] {
+        let owner = Arc::new(HttpCalls::default());
+        owner.issue(1, ());
+        let calls = Arc::downgrade(&owner);
+        let (sent, waits) = channel();
+        let (ended, end) = channel();
+        std::thread::spawn(move || {
+            HttpCalls::enter(&calls, 1);
+            let (carrier, _) = carrier(&["net.fetch https://api.example.test"]);
+            let transport = Arc::new(Unanswered { calls, sent });
+            let mut carrier = carrier.with_http_transport(transport).unwrap();
+            let url = Value::str("https://api.example.test/items");
+            let reply = call(&mut carrier, "uploaded", "upload", vec![url]);
+            ended.send(reply).unwrap();
+        });
+        let bound = Duration::from_secs(20);
+        waits.recv_timeout(bound).expect("the request leaves");
+        assert!(end.try_recv().is_err());
+        if close {
+            drop(owner);
+        } else {
+            owner.retain(|_| false);
+        }
+        let reply = end.recv_timeout(bound).expect("the function ends");
+        assert!(reply.starts_with("refused:"), "{reply}");
+    }
+}
+
 #[test]
 fn a_stream_owns_the_task_and_reports_a_lost_reply_after_partial_data() {
-    use exact_js_ibex::capsec_carriers::{HttpCalls, HttpEvent};
+    use exact_js_ibex::capsec_carriers::HttpEvent;
     use std::io::Read;
 
     let owner = Arc::new(HttpCalls::default());

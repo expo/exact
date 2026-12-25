@@ -871,7 +871,7 @@ impl CapSecResolver {
 /// A script's time limit stops a loop that never ends. Waiting for a server does not count.
 fn exclude_wait(vm: &mut Vm, began: std::time::Instant) {
     if let Some(deadline) = vm.deadline() {
-        vm.set_deadline(Some(deadline + began.elapsed()));
+        vm.set_deadline(deadline.checked_add(began.elapsed()));
     }
 }
 
