@@ -53,3 +53,18 @@ fn a_file_with_a_second_hard_link_is_refused_and_stays_linked() {
     assert_eq!(refused.findings[0].id, "fix.io-failed");
     assert!(refused.findings[0].message.contains("2 hard links"));
 }
+
+#[test]
+fn a_file_that_cannot_be_read_is_a_wrong_argument() {
+    let dir = tempfile::tempdir().unwrap();
+    for (args, path) in [
+        (&["none.contract"][..], "none.contract"),
+        (&[], "app.contract"),
+        (&["none.contract", "--check"], "none.contract"),
+    ] {
+        let out = fmt(dir.path(), args);
+        assert_eq!(out.exit_code, 2, "{out:?}");
+        assert_eq!(out.findings[0].id, "cli.argument-malformed");
+        assert!(out.findings[0].message.contains(path), "{out:?}");
+    }
+}

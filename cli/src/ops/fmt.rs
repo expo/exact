@@ -10,8 +10,16 @@ pub fn run(request: &Request) -> Outcome {
     let src = match std::fs::read_to_string(&path) {
         Ok(s) => s,
         Err(e) => {
-            let message = format!("cannot read `{target}`: {e}");
-            return Outcome::refused(vec![Diagnostic::new(ids::CLI_INTERNAL, message)]);
+            let why = super::fix::io_detail(&e);
+            let (line, at) = super::target_at(request);
+            return Outcome::refused(vec![Diagnostic::new(
+                ids::CLI_ARGUMENT_MALFORMED,
+                format!("cannot read `{target}`: {why}"),
+            )
+            .range(line.token(at))
+            .lost("No file was changed.")
+            .expected("a Contract source file")
+            .fix(super::help::step("fmt", "See what `fmt` reads"))]);
         }
     };
     let canonical = request.flag("canonical");
