@@ -714,7 +714,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     if let link = inlineHits.link(in: self, at: point) { return link }
     if acceptsWheel { return super.hitTest(point) }
     guard MacParagraph.reader(self)?.isSelectable == true else {
-      return appContextTextHit(self, point) ? self : nil
+      return appContextTextHit(self, point) ? self : padHit(point)
     }
     let hit = super.hitTest(point)
     return hit === self ? nil : hit
