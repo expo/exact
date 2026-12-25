@@ -652,6 +652,7 @@ grow = [
   [108, "A virtualized list on the web opens at its last row and keeps a reader there while rows arrive, as on the other hosts; the code is only in pages that ask for it."],
   [4, "Keep content-sized popovers in the window and refuse scrollers they leave unbounded. An automatic popover with an intrinsic maximum width or height, or a dialog with an intrinsic maximum height, could be larger than the window on the native hosts."],
   [130, "Give a local module the address of a file in modules/web. The publisher puts the files of `modules/web` in a directory named by their contents, so the web provider of a `local/*` package could not start a worker that the app keeps there."],
+  [86, "A sideways scroll, such as a chart whose newest week comes last, opens at its trailing edge before the first frame; the code is only in pages that ask for it."],
 ]
 
 [[piece]]
@@ -3207,6 +3208,7 @@ grow = [
   [8, "A macOS Origin app names the file input that it cannot serve."],
   [5, "A reader can select and copy a text on Android. The canvas draws its texts itself, so the word under the finger, the handles, the highlight and the menu need their own code. Only an app with a selectable text carries it."],
   [23, "A header button on iOS and macOS can take the system's Close, Cancel or Done, in the language of the app."],
+  [35, "A sideways scroll opens at its trailing edge on the native hosts and in authored tests."],
 ]
 
 [[piece]]
@@ -6208,6 +6210,7 @@ grow = [
   [11, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
   [180, "Mac apps open files: a button with the system panel on its own window, copies that the app can read, cancel, and a message if a file cannot be copied."],
   [10, "A header button on iOS and macOS can take the system's Close, Cancel or Done, in the language of the app."],
+  [1, "An app whose only native need is a scroll that opens at its end links the scroll position code."],
 ]
 
 [[piece]]
