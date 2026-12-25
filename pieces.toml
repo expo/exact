@@ -993,6 +993,7 @@ grow = [
   [13, "The stamp records which apps bind atom faces, so that others keep their product."],
   [7, "The iOS share extension posts a share with a kept secret and shows the answer of the server."],
   [8, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
+  [7, "An app can play, schedule and change its own short sounds on iOS and macOS."],
 ]
 
 [[piece]]
@@ -2008,6 +2009,7 @@ grow = [
   [11, "A macOS module can export the original file of a picture on screen, in its own format and size."],
   [3, "A Swift module that starts its own Live Activity needs one key of the app's Info.plist, written only for an app that approves it."],
   [253, "A person can format Markdown and move a whole block in the native editors of iOS and macOS, with an app's own keys, a menu or VoiceOver."],
+  [756, "An app can play, schedule and change its own short sounds on iOS and macOS."],
 ]
 
 [[piece]]
@@ -3090,6 +3092,7 @@ grow = [
   [57, "Hostless tests can send a native view's own typed events, now or after its mount has gone, through the check that a device applies."],
   [31, "A Mac app can let Tab reach every control without the system setting."],
   [9, "A person can format Markdown and move a whole block in the native editors of iOS and macOS, with an app's own keys, a menu or VoiceOver."],
+  [14, "An app can play, schedule and change its own short sounds on iOS and macOS."],
 ]
 
 [[piece]]
@@ -6011,6 +6014,7 @@ grow = [
   [61, "A macOS module can export the original file of a picture on screen, in its own format and size."],
   [89, "A Mac app can let Tab reach every control without the system setting."],
   [111, "A person can format Markdown and move a whole block in the native editors of iOS and macOS, with an app's own keys, a menu or VoiceOver."],
+  [32, "An app can play, schedule and change its own short sounds on iOS and macOS."],
 ]
 
 [[piece]]
