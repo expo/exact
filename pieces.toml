@@ -659,6 +659,7 @@ grow = [
   [60, "A web check and a development build no longer encode fonts at Brotli's slowest setting."],
   [16, "Give the style files of the web and the compiler room. A source file holds at most 1,500 lines."],
   [83, "An app shows a file size or a length of time in the reader's language with the same characters on every host, and only an app that uses one of them has its code and units."],
+  [25, "Finish fixed lists and keep typed text when split web pages hand over. A web release with a request route gives each page a small first script and shares a second one that starts at the first navigation."],
 ]
 
 [[piece]]
