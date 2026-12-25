@@ -120,7 +120,8 @@ fn a_selection_builds_a_small_link_tool_unless_a_kit_ships_it() {
     let run = |kit: &str| {
         let probe = format!(
             "link_dir=dir link_cfg=cfg stage=s link_extra_flags= export_kit={kit}
-host_tool() {{ echo \"$CARGO_INCREMENTAL ${{CARGO_PROFILE_HOST_DEV_OPT_LEVEL-profile}}\"; }}
+compile_tools() {{ echo \"$CARGO_INCREMENTAL ${{CARGO_PROFILE_HOST_DEV_OPT_LEVEL-profile}}\"; }}
+host_tool() {{ :; }}
 {build}"
         );
         let out = std::process::Command::new("/bin/sh")
