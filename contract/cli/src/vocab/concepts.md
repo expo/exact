@@ -1101,7 +1101,8 @@ component App
       text picked testId="picked"
 ```
 
-- The menu's title is the popover column's `aria-label` (iOS: `UIMenu(title:)`).
+- The menu's title is the popover column's `aria-label` (iOS: `UIMenu(title:)`). A submenu's
+  title is the name of the button that opens it.
 - A checkmark: `role="menuitemradio" aria-checked=(sortKey == "name")` on the row (a toggle:
   `role="menuitemcheckbox"`).
 - A row's second `text`, under the first (a block `button`, or `flex-direction="column"`), is
