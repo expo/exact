@@ -1989,6 +1989,8 @@ grow = [
   [3, "Give one quiet part of six busy files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [26, "Keep the rows a mobile reader sees in place when an edit arrives after the reader has moved, including at the start, at a followed end and during a list's first drag."],
   [1, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
+  [18, "Run every app.ts source that dataActor names in one retained realm, so that a read sees what a write stored, and report a failed call under its own source name (LLP 1192 D1)."],
+  [7, "On iOS, two fingers that tap two buttons with a gesture inside press both of them."],
 ]
 
 [[piece]]
@@ -3060,6 +3062,7 @@ grow = [
   [26, "Keep the rows a mobile reader sees in place when an edit arrives after the reader has moved, including at the start, at a followed end and during a list's first drag."],
   [14, "A nested list or scroll view on macOS can keep a wheel gesture at its end."],
   [93, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
+  [3, "Android fields report a change next to every edit, an alert holds its button until the app has taken the text, and a field without a font size follows the text size of the phone."],
 ]
 
 [[piece]]
@@ -4482,6 +4485,7 @@ grow = [
   [5, "Give a part of three Android files near the line limit a file of its own; the next changes to them would not fit"],
   [62, "A switch and a checkbox show their state on Android, turn on a tap on them, beside them or on their label, and say the state to a screen reader."],
   [20, "Let an app use an Android iframe as a browser tab: navigate, traverse history and stop loading by command, and receive the page's address, title, history state, pressed links and load errors."],
+  [30, "Android fields report a change next to every edit, an alert holds its button until the app has taken the text, and a field without a font size follows the text size of the phone."],
 ]
 
 [[piece]]
@@ -5037,6 +5041,7 @@ grow = [
   [110, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
   [177, "A page of a Windows app can show a picture that the app's own native module saved."],
   [65, "A packaged Windows app shows HEIC and AVIF photos with the codecs installed in Windows."],
+  [3, "Give one quiet part of three host files near the 1,500-line limit a file of its own; the next changes would not fit"],
 ]
 
 [[piece]]
@@ -5453,6 +5458,7 @@ grow = [
   [1, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
   [1, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
   [36, "A page of a Windows app can show a picture that the app's own native module saved."],
+  [5, "Give one quiet part of three host files near the 1,500-line limit a file of its own; the next changes would not fit"],
 ]
 
 [[piece]]
