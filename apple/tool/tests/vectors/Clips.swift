@@ -48,6 +48,9 @@ for seed in 0..<Int(CommandLine.arguments[1])! {
   let data = try Data(contentsOf: URL(fileURLWithPath: String(seed)))
   let (record, end) = try VectorRecord.decode(data)
   precondition(end == data.count && (try? VectorRecord.decodeRuntime(data)) == nil)
+  for flags in [8, 16, 32, 64, 128] as [UInt8] {
+    precondition((try? VectorRecord.decodeRuntime(Data([flags, 0, 0, 0, 0, 0]))) == nil)
+  }
   let drawing = Layers(record)
   let bound = record.nodes.firstIndex {
     if case .row(0) = $0.shape?.fill { return true }

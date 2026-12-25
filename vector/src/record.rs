@@ -590,13 +590,10 @@ fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'st
         v.is_finite().then_some(v).ok_or("non-finite float")
     };
     let flags = u8r(&mut at)?;
-    if flags & 8 != 0 {
-        return Err("static clips require the UIKit catalogue");
-    }
-    let align = match u8r(&mut at)? {
-        0 => Align::None,
-        b @ 1..=9 => Align::Fit((b - 1) % 3, (b - 1) / 3),
-        _ => return Err("unknown alignment"),
+    let align = match (flags, u8r(&mut at)?) {
+        (0..=7, 0) => Align::None,
+        (0..=7, b @ 1..=9) => Align::Fit((b - 1) % 3, (b - 1) / 3),
+        _ => return Err("unknown flags or alignment"),
     };
     let (count, row_count) = (usize::from(u16r(&mut at)?), usize::from(u16r(&mut at)?));
     if count > RUNTIME_MAX_NODES {

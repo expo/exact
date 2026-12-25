@@ -135,10 +135,9 @@ extension VectorRecord {
 
   /// Decode an untrusted runtime `VectorScene` record enforcing LLP 1210.000 D6.2 ceilings.
   public static func decodeRuntime(_ data: Data) throws -> VectorRecord {
-    guard data.count <= runtimeMaxWireBytes else { throw VectorRecordError.budgetExceeded }
-    #if VECTOR_CLIPS
-      guard (data.first ?? 0) & 8 == 0 else { throw VectorRecordError.budgetExceeded }
-    #endif
+    guard data.count <= runtimeMaxWireBytes, (data.first ?? 0) < 8 else {
+      throw VectorRecordError.budgetExceeded
+    }
     let (record, end) = try decode(data, range: 0..<data.count)
     guard record.boundShapes.isEmpty, end == data.count, record.nodes.count <= runtimeMaxNodes
     else {

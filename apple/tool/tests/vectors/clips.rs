@@ -50,6 +50,38 @@ fn a_press_changes_only_the_clipped_fill() {
     compare_layers(initial, changed);
 }
 
+#[test]
+#[cfg(target_os = "macos")]
+fn only_clipped_apps_link_the_swift_clip_reader() {
+    use exact_apple_tool::build::{self, Options};
+    let dir = tempfile::tempdir().unwrap();
+    let plain = "component App:\n  view:\n    svg width=24 height=24:\n      circle r=4\n";
+    for (app, source, clips) in [
+        ("vector-clips", DRAWING, true),
+        ("vector-plain", plain, false),
+    ] {
+        let path = dir.path().join("app.contract");
+        std::fs::write(&path, source).unwrap();
+        let options = Options {
+            simulator: false,
+            development: false,
+            reference: false,
+        };
+        build::compile_app_from(options, app, &path).unwrap();
+        let archive = build::product_directory("compile-only")
+            .join(format!("device-{app}-release/libExactVectors.a"));
+        let nm = std::process::Command::new("xcrun")
+            .args(["nm", "-u"])
+            .arg(archive)
+            .output()
+            .unwrap();
+        assert!(nm.status.success());
+        // `CGPath.union` as CoreGraphics exports it: only the clip reader joins outlines.
+        let joins = String::from_utf8_lossy(&nm.stdout).contains("CGPathRefa12CoreGraphicsE5union");
+        assert_eq!(joins, clips, "{app}");
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn compare_layers(initial: u32, changed: u32) {
     use std::{fs, process::Command};

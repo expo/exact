@@ -320,7 +320,7 @@ pub(crate) fn lower_catalogue_inner<'a, const META: bool>(
             if is_svg_parent(p) {
                 children.push((p.0, node.order, i as u32));
             }
-        } else if let Some(arm) = node.arm.filter(|_| catalogue == Catalogue::Uikit) {
+        } else if let Some(arm) = node.arm.filter(|_| matches!(catalogue, Catalogue::Appkit | Catalogue::Uikit)) {
             let r = plan.region(plan.arm(arm).region);
             if r.kind == RegionKind::Each && r.parent.is_some_and(|p| plan.node(p).node_type == NodeType::Svg as u8) {
                 svg_loops.entry(arm).or_default().push(node);
