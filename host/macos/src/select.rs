@@ -2,8 +2,8 @@
 
 use crate::MacosAppConfig;
 use exact_apple_tool::selection::appkit::{
-    node_has, plan_uses_form_controls, plan_uses_menu_placement, plan_uses_segments,
-    plan_uses_window_links, uses_shared_editor, worker_font_weights,
+    node_has, plan_uses_form_controls, plan_uses_menu_placement, plan_uses_window_links,
+    uses_shared_editor, worker_font_weights,
 };
 use exact_apple_tool::{
     build::{scene_catalogue, CapturedInputs, CoreArchivePlan},
@@ -11,6 +11,7 @@ use exact_apple_tool::{
 };
 use exact_core_plan::{presentation, AdmissionHost, BindingKey};
 use exact_plan::{EventKind, Plan};
+use exact_scene::Role;
 use exact_schema::PropId::{AccessibilityChecked, AccessibilityPressed, AccessibilitySelected};
 use exact_schema::{NodeType, PropId, StyleId};
 
@@ -271,6 +272,7 @@ selection_flags! {
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
         button_metrics: false,
+        reveal_results: true [input] from !plan.reveal_actions().is_empty(),
         sheet_return: false,
         modal_blur: false,
         share_html: true from exact_core_plan::share_html_required(plan),
@@ -286,6 +288,7 @@ selection_flags! {
         middle_ellipsis: true => "macosHasMiddleEllipsis" from selection::middle_ellipsis(plan),
         line_room: true from selection::line_room(plan),
         text_box: true from has_style(plan, StyleId::TextBoxTrim),
+        text_labels: true from node_has(plan, NodeType::Text, PropId::AccessibilityLabel),
         custom_fonts: true [standard_library] from exact_core_link::plan_uses_custom_fonts(plan),
         font_families: true derived(base.custom_fonts || base.archive_plan.markdown_runs
             || has_style(plan, StyleId::FontFamily)),
@@ -307,7 +310,9 @@ selection_flags! {
         scroll_positions: true from selection::native_property(plan, &[PropId::ScrollLeft, PropId::ScrollTop])
             || exact_core_plan::lists::has_scroll_from_end(plan),
         scroll_geometry: true [hint] from selection::geometry_scroll(plan),
-        scroll: true => "macosHasScroll" from selection::native(plan, "Scroll"),
+        // A reveal that names an action is answered even where nothing scrolls.
+        scroll: true => "macosHasScroll" from selection::native(plan, "Scroll")
+            || !plan.reveal_actions().is_empty(),
         overscroll: true [hint] derived(base.scroll && has_style(plan, StyleId::OverscrollBehaviorY)),
         virtual_lists: true derived(base.scroll && exact_core_plan::lists::uses_window(plan)),
         pinned_headers: true derived(base.scroll && selection::pinned_headers(plan)),
@@ -354,8 +359,8 @@ selection_flags! {
         day_picker: true from selection::native(plan, "Date"),
         time_picker: true from selection::native(plan, "Time"),
         date_time_picker: true from selection::native(plan, "DateTimeLocal"),
-        tab_strips: true from plan_uses_segments(plan, "tablist", "tab", AccessibilitySelected),
-        radio_strips: true from plan_uses_segments(plan, "radiogroup", "radio", AccessibilityChecked),
+        tab_strips: true from selection::segments(plan, Role::Tablist, Role::Tab, AccessibilitySelected),
+        radio_strips: true from selection::segments(plan, Role::Radiogroup, Role::Radio, AccessibilityChecked),
         choice_states: true from selection::native_property(plan, &[
             AccessibilityChecked, AccessibilityPressed, AccessibilitySelected,
         ]),
