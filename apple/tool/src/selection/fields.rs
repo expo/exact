@@ -27,6 +27,10 @@ impl DatePickers {
             date_time: !canvas && (all || native(plan, "DateTimeLocal")),
         }
     }
+    /// The picker of a date with a time extends the time picker.
+    pub fn wall_time(self) -> bool {
+        self.time || self.date_time
+    }
     pub fn any(self) -> bool {
         self.day || self.time || self.date_time
     }

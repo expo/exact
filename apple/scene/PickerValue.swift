@@ -156,7 +156,9 @@ struct PickerValue: Equatable {
     let offset = kind == .day ? zone.secondsFromGMT(for: value) : 0
     let wall = value.addingTimeInterval(Double(offset))
     let text = formatter(for: kind).string(from: wall)
-    guard text.utf8.count == length(kind) else { return nil }
+    guard text.utf8.count == length(kind), utc.component(.era, from: wall) == 1 else {
+      return nil
+    }
     if text.dropFirst(2).hasPrefix("00-02-29"), utc.component(.year, from: wall) % 400 != 0 {
       return nil
     }

@@ -297,20 +297,37 @@ mod ui;
 #[test]
 #[ignore = "taps the pickers of a release app on an iOS Simulator"]
 fn read_only_pickers_keep_their_values() {
+    tap_release_app(
+        "readonly-pickers",
+        include_str!("readonly_pickers.contract"),
+        "testReadonly",
+        include_str!("ReadonlyPickers.swift"),
+    );
+}
+
+#[test]
+#[ignore = "taps the picker of a release app on an iOS Simulator"]
+fn a_reminder_past_midnight_stays_in_its_limits() {
+    tap_release_app(
+        "reminder-picker",
+        "component App:\n  state reminder = \"\"\n  view:\n    column padding=80 gap=20:\n      input type=\"datetime-local\" min=\"2027-01-08T23:30\" max=\"2027-01-09T01:00\" bind=reminder aria-label=\"Reminder\"\n      text `Reminder at ${reminder}`\n",
+        "testReminder",
+        include_str!("ReminderPicker.swift"),
+    );
+}
+
+fn tap_release_app(name: &str, contract: &str, test: &str, swift: &str) {
     use exact_apple_tool::simulator::{simctl, Simulator};
     let dir = tempfile::tempdir().unwrap();
-    let id = "org.exact.readonly-pickers";
+    let id = format!("org.exact.{name}");
     let config = serde_json::json!({ "app": { "id": id, "name": "Pickers" } });
     fs::write(dir.path().join("app.json"), config.to_string()).unwrap();
     let source = dir.path().join("app.contract");
-    fs::write(&source, include_str!("readonly_pickers.contract")).unwrap();
-    let product = build::build_simulator_app("readonly-pickers", &source).unwrap();
+    fs::write(&source, contract).unwrap();
+    let product = build::build_simulator_app(name, &source).unwrap();
     let sim = Simulator::create().unwrap();
     simctl(&["install", &sim.id, product.bundle.to_str().unwrap()]).unwrap();
-    let source = include_str!("ReadonlyPickers.swift").replace("BUNDLE", id);
-    let runs = ["testReadonly", "testReminder"].map(|test| ui::run_xctest(&sim, test, &source));
-    simctl(&["uninstall", &sim.id, id]).unwrap();
-    for run in runs {
-        run.unwrap();
-    }
+    let run = ui::run_xctest(&sim, test, &swift.replace("BUNDLE", &id));
+    simctl(&["uninstall", &sim.id, &id]).unwrap();
+    run.unwrap();
 }

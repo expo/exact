@@ -111,6 +111,10 @@ let historical = ExactSceneFormControl(flags: 24, min: -171664, max: -171664)
 let clamped = PickerValue(.day, text: "1499-12-31", bounds: historical)
 precondition(PickerValue.display(clamped.chosen, .day) == "1500-01-01")
 precondition(!PickerValue(.day, text: "1500-02-29", bounds: nil).valid)
+// The year before 1 is written 0001 as well.
+let start = PickerValue(.dateTime, text: "0001-01-01T00:00", bounds: nil)
+precondition(start.valid)
+precondition(PickerValue.display(start.chosen.addingTimeInterval(-60), .dateTime) == nil)
 precondition(PickerValue(.day, text: "1200-02-29", bounds: nil).valid)
 
 let first = PickerValue(.day, text: "0001-01-01", bounds: nil)
