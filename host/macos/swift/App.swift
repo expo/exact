@@ -150,13 +150,12 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 
   @MainActor static func main() {
     MacLaunchParts.registerDefaults()
-    if !ExactWindow.headless && !macAccessory {
-      DispatchQueue.global(qos: .userInitiated).async { prepareMacMenuFonts() }
-    }
+    let regular = !ExactWindow.headless && !macAccessory
+    if regular { DispatchQueue.global(qos: .userInitiated).async { prepareMacMenuFonts() } }
     let app = NSApplication.shared
     let delegate = ExactMacAppDelegate()
     app.delegate = delegate
-    app.setActivationPolicy(ExactWindow.headless || macAccessory ? .accessory : .regular)
+    app.setActivationPolicy(regular ? .regular : .accessory)
     withExtendedLifetime(delegate) {
       if ExactWindow.headless {
         // Offscreen sessions use timers and the main queue. AppKit's event

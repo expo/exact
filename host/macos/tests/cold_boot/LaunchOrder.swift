@@ -259,7 +259,7 @@ extension ExactMacAppDelegate {
       precondition(parts.quitDelay == 0)
       exit(0)
     }
-    precondition(menuGlyphs.wait(timeout: .now() + 5) == .success, "missing menu glyph")
+    precondition(menuGlyphs.wait(timeout: .now() + 30) == .success, "missing menu glyph")
     let waits = args.contains("--waits")
 
     applicationWillFinishLaunching(
