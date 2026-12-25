@@ -350,12 +350,9 @@ than the beta still needs that reason answered.
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.
 
-- **Web layout transitions** (LLP 1172.012 E4). The owner waiver of
+- **Web exits and layout transitions** (LLP 1172.012 E4). The owner waiver of
   2026-12-23 releases finite web exits, including keyed rows, routed pages
-  and embedded views. The panel waiver pending owner ratification still
-  covers `-exact-layout-transition` on ordinary web elements. Layout changes
-  take effect immediately. The element remains a containing block for
-  absolutely positioned descendants. The waiver closes when playback lands.
+  and embedded views, and `-exact-layout-transition` on ordinary web elements.
 
 - **Web dialog backdrop colors** (LLP 1207 D8, LLP 1172.011 E6). The panel
   granted this waiver on 2026-12-19, pending owner ratification. A dialog

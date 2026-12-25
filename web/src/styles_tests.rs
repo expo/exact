@@ -103,6 +103,16 @@ fn values(id: StyleId, printer: Printer) -> Vec<(String, String)> {
             ])
         }
         Filter => return quoted(&["none", "blur(2px)", "contrast(1.5) saturate(0.5)"]),
+        Scale => {
+            return pairs(&[
+                ("0", "0"),
+                ("1", "1"),
+                ("2.5", "2.5"),
+                ("700", "700"),
+                ("\"1 0.5\"", "1 0.5"),
+                ("\"50% 2\"", "50% 2"),
+            ])
+        }
         Rotate => return quoted(&["none", "0deg", "45deg", "x 30deg", "1 2 3 20deg"]),
         BackdropFilter => return quoted(&["none", "blur(4px)", "saturate(1.5) blur(2px)"]),
         BackgroundImage | MaskImage => return pairs(&[
