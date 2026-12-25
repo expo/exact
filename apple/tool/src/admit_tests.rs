@@ -1234,6 +1234,101 @@ fn page_button_opens_the_menu_beside_it() {
 }
 
 #[test]
+fn each_row_can_open_its_own_menu() {
+    let source = r#"component App:
+  state saved = ""
+  action save(id: string):
+    saved = id
+  view:
+    column:
+      for id, n in ["A", "B"] key=id:
+        row:
+          text id id=`title-${id}`
+          button "More" popovertarget=`menu-${id}`
+          column id=`menu-${id}` popover="auto" role="menu":
+            button "Save" press=save(id) popovertarget=`menu-${id}` popovertargetaction="hide"
+      text saved
+"#;
+    let menu = &source[source.find("          button \"More\"").unwrap()
+        ..source.find("      text saved").unwrap()];
+    let indented: String = menu.lines().map(|line| format!("  {line}\n")).collect();
+    let nested = |list: &str, target: &str| {
+        source.replace(
+            "            button \"Save\" press=save(id) popovertarget=`menu-${id}`",
+            &format!("            for {list} in [\"X\", \"Y\"] key=x:\n              button \"Save\" press=save(x) popovertarget={target}"),
+        )
+    };
+    let numbered = |s: String| s.replace("`menu-${id}`", "`menu-${n}`");
+    let admitted = |source: &str| {
+        let (dir, plan) = compile_ios_plan(source);
+        admit_ios_plan(&plan, dir.path(), false).is_ok()
+    };
+    let card = |id: &str, target: &str| {
+        format!(
+            r#"component App:
+  state saved = ""
+  action save(id: string):
+    saved = id
+  view:
+    column:
+      for id in ["A", "B"] key=id:
+        Card(id={id}, save=save)
+      text saved
+component Card:
+  props:
+    id: string
+    save: action(string)
+  view:
+    row:
+      button "More" popovertarget=id
+      column id=id popover="auto" role="menu":
+        for x in ["X", "Y"] key=x:
+          button x press=save(x) popovertarget={target} popovertargetaction="hide"
+"#
+        )
+    };
+    for valid in [
+        source.to_owned(),
+        numbered(source.to_owned()),
+        source.replace(menu, &format!("          if saved != id:\n{indented}")),
+        nested("x", "`menu-${id}`"),
+        numbered(nested("x", "`menu-${n}`")),
+        source
+            .replace("title-${id}", "${id}-title")
+            .replace("menu-${id}", "${id}-menu"),
+        source
+            .replace("`menu-${id}`", "`menu-${saved}`")
+            .replace("for id, n in [\"A\", \"B\"] key=id:", "if saved == \"\":")
+            .replace("text id id=`title-${id}`", "text \"A\"")
+            .replace("save(id)", "save(\"A\")"),
+        card("`menu-${id}`", "id"),
+    ] {
+        assert!(admitted(&valid), "{valid}");
+    }
+    for invalid in [
+        // The rows would share one id, an empty id or one parent.
+        source.replace("`menu-${id}`", "\"menu\""),
+        source.replace("`menu-${id}`", "`menu-${saved}`"),
+        source.replace("`menu-${id}`", "id"),
+        source
+            .replace("        row:\n", "")
+            .replace("\n          ", "\n        "),
+        // Another element could take the id.
+        source.replace("title-", "menu-"),
+        source.replacen(menu, &format!("{menu}{menu}"), 1),
+        // The action names a menu of another row.
+        nested("x", "`menu-${x}`"),
+        numbered(nested("x, n", "`menu-${n}`")),
+        card("`menu-${id}`", "`menu-${x}`"),
+        // The forwarded id is the same in every row.
+        card("`menu-${saved}`", "id"),
+    ] {
+        assert_ne!(invalid, source);
+        assert!(!admitted(&invalid), "{invalid}");
+    }
+}
+
+#[test]
 fn uikit_admits_popover_panels_alongside_disjoint_dynamic_template_ids_and_refuses_collisions() {
     // Disjoint template ids (tab panels, per-visit dialogs) cannot shadow constant popover or source ids
     let disjoint = r#"component App:

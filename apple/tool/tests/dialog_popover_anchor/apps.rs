@@ -107,3 +107,80 @@ final class Observe: XCTestCase {{
     );
     super::ui::run_xctest(&device, "testPositionArea", &test)
 }
+
+#[test]
+#[ignore = "drives a linked release app on the iOS simulator"]
+fn a_release_app_keeps_an_open_row_menu_with_its_row() -> Result<()> {
+    // The delay leaves time to open a menu and read the old order before the rows change.
+    let source = r#"component App:
+  state rows = ["A", "B"]
+  state next = ""
+  state saved = "none"
+  action save(id: string):
+    saved = `${id} from ${rows.join("")}`
+  action arm(change: string):
+    next = change
+  action change:
+    rows = next == "BA" ? ["B", "A"] : ["A"]
+  task pending when next != "" key=next:
+    after(8000, change)
+  view:
+    column width="100%" height="100%" align-items="center" justify-content="center" gap=12:
+      for id in rows key=id:
+        row gap=12:
+          text id testId=`row-${id}`
+          button "More" popovertarget=`menu-${id}` testId=`more-${id}`
+          column id=`menu-${id}` popover="auto" role="menu":
+            button "Save" press=save(id) popovertarget=`menu-${id}` popovertargetaction="hide"
+      button "Move" press=arm("BA")
+      button "Remove" press=arm("A")
+      text `rows ${rows.join("")}` testId="rows"
+      text `saved ${saved}` testId="saved"
+"#;
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = dir.path().join("row-menu.contract");
+    fs::write(&path, source).map_err(|e| e.to_string())?;
+    let options = build::Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let app = build::build_app_core_from(options, "row-menu", &path)?;
+    let device = Simulator::named_for_automation(&format!("row-menu-{}", std::process::id()))?;
+    device.install(&app)?;
+    let test = format!(
+        r#"import XCTest
+final class Observe: XCTestCase {{
+  @MainActor func testRowMenu() {{
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "{}")
+    app.launch()
+    let save = app.buttons["Save"]
+    func reads(_ id: String, _ text: String) {{
+      let label = app.staticTexts[id]
+      let match = NSPredicate {{ _, _ in label.exists && label.label == text }}
+      wait(for: [expectation(for: match, evaluatedWith: nil)], timeout: 20)
+    }}
+    func open(_ change: String) {{
+      XCTAssertTrue(app.buttons[change].waitForExistence(timeout: 10))
+      app.buttons[change].tap()
+      app.buttons["more-B"].tap()
+      XCTAssertTrue(save.waitForExistence(timeout: 10))
+      reads("rows", "rows AB")
+    }}
+    open("Move")
+    reads("rows", "rows BA")
+    save.tap()
+    reads("saved", "saved B from BA")
+    app.terminate()
+    app.launch()
+    open("Remove")
+    reads("rows", "rows A")
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    reads("saved", "saved none")
+  }}
+}}"#,
+        app.identifier
+    );
+    super::ui::run_xctest(&device, "testRowMenu", &test)
+}

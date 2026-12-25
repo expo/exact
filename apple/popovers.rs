@@ -19,7 +19,7 @@ use exact_schema::{NodeType, PropId};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MESSAGE: &str = "UIKit needs an unambiguous popover target and a supported opener";
-pub const GUIDANCE: &str = "Open a panel with a button or showPopover. Give the panel and any named source unique constant ids outside loops and conditions. Open a menu from a navigation bar button, a button beside it or a routed link.";
+pub const GUIDANCE: &str = "Open a panel with a button or showPopover. Give the panel and any named source unique constant ids outside loops and conditions. Open a menu from a navigation bar button, a button beside it or a routed link. In a loop, put the button and its menu in one box per row and build the menu id from fixed text and the row, such as `menu-${id}`.";
 
 pub fn last_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> Option<BindingsRow> {
     node_props(plan, node)
@@ -104,7 +104,8 @@ fn id_pattern_with_budget(
     use exact_plan::bytecode::instructions_of;
     use Opcode as Op;
     let (mut stack, mut locals): (Vec<Vec<IdPiece>>, Vec<Vec<IdPiece>>) = (Vec::new(), Vec::new());
-    let mut code = instructions_of(plan.code_at(binding.expr));
+    let (body, _) = plan.read_code_at(binding.expr);
+    let mut code = instructions_of(body);
     let charge = |rem_bytes: &mut usize, rem_pieces: &mut usize, bytes: usize, pieces: usize| {
         *rem_bytes = rem_bytes.checked_sub(bytes)?;
         *rem_pieces = rem_pieces.checked_sub(pieces)?;
@@ -210,6 +211,54 @@ fn pattern_may_match(pieces: &[IdPiece], mut word: &str) -> bool {
             true
         }),
     })
+}
+
+/// Whether the fixed text at either end keeps two patterns from naming the same id.
+fn patterns_apart(a: &[IdPiece], b: &[IdPiece]) -> bool {
+    type Test = fn(&str, &str) -> bool;
+    let differ = |a: Option<&IdPiece>, b: Option<&IdPiece>, within: Test| match (a, b) {
+        (Some(IdPiece::Lit(a)), Some(IdPiece::Lit(b))) => !within(a, b) && !within(b, a),
+        _ => false,
+    };
+    differ(a.first(), b.first(), |a, b| a.starts_with(b))
+        || differ(a.last(), b.last(), |a, b| a.ends_with(b))
+}
+
+/// Whether code in the scope of `reader` depends on the item or index of the repeat arm `row`.
+fn reads_row(plan: &Plan, code: exact_plan::Code, reader: Option<ArmsId>, row: ArmsId) -> bool {
+    let depth = plan.frame_cut(reader, Some(row)).map(u64::from);
+    exact_plan::bytecode::instructions_of(plan.code_at(code))
+        .flatten()
+        .any(|ins| match ins.op {
+            Opcode::LoadItem | Opcode::LoadIndex => Some(ins.args[0]) == depth,
+            Opcode::LoadDerive => plan
+                .unsettled_body(ins.args[0] as u32)
+                .is_some_and(|d| reads_row(plan, d.body, d.owner, row)),
+            _ => false,
+        })
+}
+
+type ScopedCode<'p> = (exact_plan::CodeSlice<'p>, Option<ArmsId>);
+
+/// Compare two expressions of nested scopes. The outer one counts its frames from fewer repeats.
+fn same_value(plan: &Plan, (a, a_arm): ScopedCode, (b, b_arm): ScopedCode) -> Option<bool> {
+    use exact_plan::bytecode::instructions_of;
+    let (inner, outer, distance) = match plan.frame_cut(a_arm, b_arm) {
+        Some(distance) => (a, b, distance),
+        None => (b, a, plan.frame_cut(b_arm, a_arm)?),
+    };
+    return_if!(inner.len() != outer.len() => Some(false));
+    for (inner, outer) in instructions_of(inner).zip(instructions_of(outer)) {
+        let mut inner = inner.ok()?;
+        if matches!(
+            inner.op,
+            Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound
+        ) {
+            inner.args[0] = inner.args[0].checked_sub(distance.into())?;
+        }
+        return_if!(inner != outer.ok()? => Some(false));
+    }
+    Some(true)
 }
 
 fn exactly_one<T>(mut iter: impl Iterator<Item = T>) -> Option<T> {
@@ -457,28 +506,17 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             && word(id, AccessibilityRole).as_deref() == Some("menu")
     };
     let expr = |id, key| prop(id, key).map(|p| plan.read_code_at(p.expr).0);
-    // A forwarded binding can retain the outer expression. A reference
-    // written inside a repeat reads the same item through extra scopes.
-    // In either case, check the evaluated target again at publication.
-    let points_to = |id, prop, root| -> Option<bool> {
+    // A forwarded prop counts frames from its owner. Publication checks the evaluated target again.
+    let scoped = |id, key, arm| {
+        let (code, owner) = plan.read_code_at(prop(id, key)?.expr);
+        Some((code, owner.unwrap_or(arm)))
+    };
+    let points_to = |id, key, root| -> Option<bool> {
         let (_, invoker) = node_scope(plan, id)?;
         let (_, owner) = node_scope(plan, root)?;
         return_if!(!invoker.ends_with(&owner) => Some(false));
-        let distance = (invoker.len() - owner.len()) as u64;
-        let from = expr(id, prop)?;
-        let to = expr(root, Id)?;
-        return_if!(from == to => Some(true));
-        return_if!(from.len() != to.len() => Some(false));
-        use exact_plan::bytecode::instructions_of;
-        for (a, b) in instructions_of(from).zip(instructions_of(to)) {
-            let mut a = a.ok()?;
-            let b = b.ok()?;
-            if a.op == exact_plan::Opcode::LoadItem {
-                a.args[0] = a.args[0].checked_sub(distance)?;
-            }
-            return_if!(a != b => Some(false));
-        }
-        Some(true)
+        let from = scoped(id, key, plan.node(id).arm)?;
+        same_value(plan, from, scoped(root, Id, plan.node(root).arm)?)
     };
     // A menu and its header buttons may have separate "if" sites reading
     // the same guard. They must mount on the same branch of the same visit.
@@ -495,7 +533,13 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             && a.0 - left.arms.start == b.0 - right.arms.start
             && plan.code_at(left.subject) == plan.code_at(right.subject)
     };
-    let names = |id, root| same_guard(id, root) && expr(id, Popovertarget) == expr(root, Id);
+    let names = |id, root| {
+        let arm = plan.node(root).arm;
+        same_guard(id, root)
+            && scoped(id, Popovertarget, arm)
+                .zip(scoped(root, Id, arm))
+                .is_some_and(|(from, to)| same_value(plan, from, to) == Some(true))
+    };
     let separator = |id| {
         let node = plan.node(id);
         node.node_type == NodeType::View as u8
@@ -570,20 +614,39 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
         let parent = node
             .parent
             .or_else(|| mounts.ancestors(&node).first().copied())?;
-        let name = word(root, Id)?;
+        let id = prop(root, Id)?;
+        let constant = word(root, Id);
+        let name = constant
+            .clone()
+            .map_or_else(|| open_id_pattern(plan, &id), |s| vec![IdPiece::Lit(s)]);
+        // An empty id names nothing, so a computed one needs fixed text.
+        return_if!(!name.iter().any(|piece| matches!(piece, IdPiece::Lit(_))) => None);
         let mut openers = children(parent).filter(|&id| opener(id, root));
         let opener = openers.next()?;
-        // A repeat may mount several actions, but only one menu per visit.
+        // A repeat may mount several actions, but only one menu per visit or row.
         let visit = route_of(root).and_then(|id| plan.node(id).arm);
-        let repeated = node_scope(plan, root)?
-            .1
-            .into_iter()
-            .take_while(|&a| Some(a) != visit)
-            .any(|a| plan.region(plan.arm(a).region).kind == exact_plan::RegionKind::Each);
+        let arms = node_scope(plan, root)?.1;
+        let region = |&a: &ArmsId| plan.region(plan.arm(a).region);
+        let row = arms
+            .iter()
+            .take_while(|&&a| Some(a) != visit)
+            .position(|a| region(a).kind == RegionKind::Each);
+        // The engine pairs a button and a menu under one parent, so each mount needs its own.
+        let boxed = node.parent.is_some()
+            || arms[..row.unwrap_or(arms.len())]
+                .iter()
+                .any(|a| region(a).parent.is_some());
         (openers.next().is_none()
-            && !repeated
+            && match constant {
+                Some(_) => row.is_none(),
+                None => boxed && row.is_none_or(|at| reads_row(plan, id.expr, node.arm, arms[at])),
+            }
             && children(parent).all(|id| {
-                id == root || prop(id, Id).is_none_or(|b| all_closed_words(plan, &b, |s| s != name))
+                id == root
+                    || prop(id, Id).is_none_or(|b| {
+                        all_closed_words(plan, &b, |s| !pattern_may_match(&name, s))
+                            || patterns_apart(&name, &open_id_pattern(plan, &b))
+                    })
             })
             && has_items(root)
             && children(root).all(|id| choice(id, root)))
