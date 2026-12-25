@@ -1,6 +1,6 @@
 import {expect, test} from 'bun:test';
 import {join} from 'node:path';
-import {doubled, heading, prose, publishedPages, requested, rows, sections, tabbed} from './support/published-pages.mjs';
+import {doubled, heading, press, prose, publishedPages, requested, rows, sections, tabbed} from './support/published-pages.mjs';
 
 const {newPage, publish, published, holdScripts} = publishedPages();
 
@@ -1440,4 +1440,29 @@ component App:
       await heading(page, name);
     }
     await page.waitForFunction(() => document.querySelector('[data-testid=third]').scrollTop === 400);
+  });
+
+// The request that the document starts shares its URL reader with the page.
+published('windows with different queries stay apart on a page that starts its request early', 'query-windows', `routes nav:
+  home "/"
+  item "/item" ?rev: string = "" identity window=reuse
+  notfound render=build
+source read(id: string) -> string:
+  url "https://127.0.0.1:9/items/{id}"
+component App:
+  resource item = read("a") as shape string else empty()
+  action show(rev: string):
+    openWindow(path("item", rev=rev))
+  view:
+    main navigationKey=\`\${top(nav).id}\`:
+      button "One" press=show("one")
+      button "Two" press=show("two")
+      text \`\${pending(item)}\`
+`, '/',
+  async page => {
+    for (const rev of ['One', 'Two']) {
+      const opened = page.context().waitForEvent('page');
+      await press(page, rev);
+      await (await opened).waitForURL(url => url.searchParams.get('rev') === rev.toLowerCase());
+    }
   });
