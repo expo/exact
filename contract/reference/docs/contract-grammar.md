@@ -555,6 +555,7 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 | `fail fetch "<prefix>" [times N]`, `fail fetch "<prefix>" as KIND times N` | Fails the next `N` matching requests, or all of them until `pass fetch`. With `times`, a line that no request matches fails the test. `N` must be positive. The kind is `timeout`, `refused`, `status` or `decode`. Without one, the connection is lost. | `fail fetch "https://api.example.com/" as timeout times 1` |
 | `fail call "<name>" as KIND times N` | Fails the next `N` calls, where `N` is a positive whole number. If the app makes none, the test fails. The kind is `unknown-source`, `bad-arguments` or `unavailable`. | `fail call "loadMeals" as unavailable times 1` |
 | `fail call "<name>" as error "<code>" times N` | Fails the next `N` calls with an application `code` of 1 to 64 printable ASCII characters without spaces, leaving `reason` empty. | `fail call "loadMeals" as error "menu_closed" times 1` |
+| `fail secret "<name>" as unavailable` | Fails the next `exact:secrets` operation on a name that `secret.keep` declares, with `SecretUnavailable`, and keeps the stored value. If the app makes none, the test fails. | `fail secret "totp.entries" as unavailable` |
 
 ### Input, time and device steps
 

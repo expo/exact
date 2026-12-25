@@ -56,6 +56,82 @@ export async function load(): Promise<string> {
     );
 }
 
+/// The TypeScript build keeps the `secret.keep` lines for a hostless test, and the store
+/// starts empty for each test (LLP 1172.009.000 D6).
+#[cfg(unix)]
+#[test]
+fn typescript_keeps_a_secret_in_a_hostless_test() {
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| fs::write(tmp.path().join(path), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.kept","name":"Kept"}}"#,
+    );
+    write(
+        "app.contract",
+        r#"component App:
+  mutation reply as shape string
+  action start(kind: string):
+    send reply = keep(kind)
+  view:
+    column:
+      button("Add", press=start("add"), testId="add")
+      button("Other", press=start("other"), testId="other")
+"#,
+    );
+    write(
+        "app.ts",
+        r#"import { read, write } from "exact:secrets"
+export const grants = "secret.keep totp.entries"
+export async function keep(kind: string): Promise<string> {
+  if (kind === "other") {
+    try {
+      await read(["ses", "sion"].join(""))
+      return "read"
+    } catch (error) {
+      return (error as { code?: string }).code ?? "caught"
+    }
+  }
+  const list = JSON.parse((await read("totp.entries")) ?? "[]") as number[]
+  list.push(list.length)
+  await write("totp.entries", JSON.stringify(list))
+  return String(list.length)
+}
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "kept":
+  stored secret "totp.entries" "[0]"
+  tap "add"
+  clock data
+  expect state reply == "2"
+  tap "other"
+  clock data
+  expect state reply == "CAP_DENIED"
+  expect no failures
+test "empty again":
+  tap "add"
+  clock data
+  expect state reply == "1"
+"#,
+    );
+    let result = exact_cli::run(&["test".into()], tmp.path());
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        assert!(result.findings[0].message.contains("EXACT_TS_TOOLS_DIR"));
+        return;
+    }
+    let tests = &result.result["tests"];
+    for index in 0..2 {
+        assert_eq!(
+            tests[index]["failures"],
+            serde_json::json!([]),
+            "{tests} {:?}",
+            result.findings
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn hostless_answers_resume_typescript_at_each_local_call() {
@@ -685,12 +761,23 @@ component App:
             .unwrap_or_else(|| panic!("no receipt: {:?}", verdict.findings));
         claims.iter().find(|c| c["fact"] == fact).unwrap().clone()
     };
-    let calls = claim("properties", "native-calls");
-    assert_eq!(calls["verdict"], "unknown", "{calls}");
-    assert!(
-        calls["obligation"].as_str().unwrap().contains("runs read"),
-        "{calls}"
-    );
+    // Nothing in an app can answer for native code, so neither claim keeps the walk from passing.
+    for (fact, named) in [
+        ("native-calls", "read"),
+        ("protocol-coverage", "local/meter"),
+    ] {
+        let open = claim("properties", fact);
+        assert_eq!(open["verdict"], "not-proven", "{open}");
+        assert!(open["reason"].as_str().unwrap().contains(named), "{open}");
+        assert!(
+            open["detail"].as_str().unwrap().contains("`answer call`"),
+            "{open}"
+        );
+    }
+    assert_eq!(verdict.result["coverage"], "complete");
+    let counts = "verified (hostless): 7 held, 0 false, 0 unknown, 2 not proven";
+    assert_eq!(verdict.result["verdict"], counts);
+    assert!(verdict.findings.is_empty(), "{:?}", verdict.findings);
     for fact in ["no-runtime-error", "termination", "urls", "controls"] {
         let checked = claim("claims", fact);
         assert_eq!(checked["verdict"], "held", "{checked}");

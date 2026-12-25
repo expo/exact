@@ -667,7 +667,7 @@ component Item(id: number):
 }
 
 #[test]
-fn cancel_local_requires_the_linux_session_owner() {
+fn cancel_local_requires_a_host_that_removes_reminders() {
     let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
     let source = r#"use cancelLocal as dismiss from "@exact/notifications"
 component App:
@@ -677,8 +677,10 @@ component App:
     button "Clear" press=clear
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
-    contract::check_plan_target(&plan, "linux", Some(&map), path).unwrap();
-    for host in ["ios", "macos", "android", "web"] {
+    for host in ["android", "linux"] {
+        contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
+    }
+    for host in ["ios", "macos", "web"] {
         let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
         assert!(errors[0].message.contains("cancelLocal"), "{errors:?}");
     }

@@ -2,7 +2,7 @@
 use crate::replay::Reached;
 use crate::walk::{Input, Walk};
 use crate::{Options, Seed};
-use exact_session_verify_api::{Claim, Counterexample, Evidence, Fact, Validation};
+use exact_session_verify_api::{Claim, Counterexample, Evidence, Fact, Validation, Walked};
 use std::path::Path;
 
 /// A declared route: its name, the URL that opens it from launch, and its number in the
@@ -274,9 +274,15 @@ fn reachability(walk: &Walk, routes: &[Route], refute: &Refute) -> Claim {
     let landed = walk.states.iter().find(|s| s.path == [Input::Open(first.url.clone())]);
     let Some(state) = landed else {
         let refused = walk.refused.iter().find(|(u, _)| *u == first.url);
-        let why = refused.map_or("it reached no state".into(), |(_, why)| why.clone());
-        let obligation =
-            format!("a counterexample that replays (opening `{}` is refused: {why})", first.url);
+        let why = refused.map_or("it reached no state", |(_, why)| why);
+        let (url, Walked { cut, budget, .. }) = (&first.url, &walk.walked);
+        let obligation = if refused.is_none() && *cut > 0 {
+            format!(
+                "a higher `--states` limit: this walk reached its limit of {budget} before `{url}`"
+            )
+        } else {
+            format!("a counterexample that replays (opening `{url}` is refused: {why})")
+        };
         return Claim::unknown(Fact::Reachability, obligation, detail);
     };
     // The route is read from the state's scene: one the walk cannot read names none.
