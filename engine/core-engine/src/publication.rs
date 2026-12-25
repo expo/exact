@@ -1242,7 +1242,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                     #[cfg(not(exact_inline_atoms))]
                     let pieces = exact_markdown::pieces(&text);
                     #[cfg(exact_inline_atoms)]
-                    let (pieces, pills) = self.atoms.read(&self.plan, &row.properties, &text, transform);
+                    let (pieces, pills) =
+                        self.atoms
+                            .read(&self.plan, &row.properties, &text, transform);
                     #[cfg(exact_inline_atoms)]
                     if let Some(name) = pills.spoken.clone().filter(|_| !labelled) {
                         insert(sides, exact_scene::Label::new(node), name);
