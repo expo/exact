@@ -716,19 +716,20 @@ impl Lowerer<'_> {
                         a.span,
                     );
                 }
+                let command_key = contract_analyze::shortcut_modifier(self.cx.shortcut_platform);
                 let mut computed_keys = None;
                 let rewritten = match values::prop_syntax(&a.name, prop) {
                     _ if prop == PropId::AccessibilityKeyShortcuts => {
                         let mut value = a.value.clone();
                         result_arms(&mut value, &mut |v| {
                             if !matches!(v, Expr::Str(..) | Expr::None(_)) {
-                                computed_keys = self.cx.shortcut_modifier;
+                                computed_keys = command_key;
                             }
-                            crate::menus::shortcut(v, self.cx.shortcut_modifier)
+                            crate::menus::shortcut(v, command_key)
                         })?;
                         Some(value)
                     }
-                    _ if prop == PropId::MenuKeys => match (&a.value, self.cx.shortcut_modifier) {
+                    _ if prop == PropId::MenuKeys => match (&a.value, command_key) {
                         (Expr::Str(text, span), Some(key)) if text.contains("Mod+") => {
                             Some(Expr::Str(text.replace("Mod+", &format!("{key}+")), *span))
                         }
