@@ -657,10 +657,10 @@ The scene accepts the field through its own header cover. Keep that exception lo
 
 The window's subtitle is the first plain text after the heading of the
 page in front (LLP 1172.007 E7), with white space collapsed. Choose the
-page as the Settings title does. An app without an outlet has one page, whose
-entry does not name its node. Take the first header row then. Read the
-text on every applied revision of an app that may have one. The native engine takes the header out of
-the page even when the app links no toolbar, so the subtitle does not
+page as the Settings title does. The entry of a page without an outlet does
+not name its node. Take the first shown page that has a header then. Read the
+text on every applied revision of an app that may have one. The native
+engine takes the header out of the page even when the app links no toolbar, so the subtitle does not
 depend on the navigation chrome. The minimal engine keeps the header in
 the page, and the subtitle must not select the native one. A page without a subtitle clears it, and a change
 on a covered page appears when that page returns. A sheet shows the

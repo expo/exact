@@ -6,6 +6,8 @@ component App:
   state due = 12
   action review:
     due = due - 1
+  action peek:
+    showPopover("tips", source="skip")
   action open:
     nav = push(nav, "/note")
   action close:
@@ -17,13 +19,20 @@ component App:
           h1 "Draft"
           text "Not sent"
           button "Send" press=review
-      column navigationKey=`${top(nav).id}` position="absolute" inset=0:
+      column navigationKey="home" position="absolute" inset=0:
         header:
           h1 "Travel"
           text `${due} left`
           button "Review" press=review
-          button "Skip" disabled=true
+          button "Skip" id="skip" disabled=true
+          button "Tips" popovertarget="tips"
+          button "Keys" popovertarget="keys"
         text `${due} due` title="Cards left today"
+        column id="tips" popover="auto" width=200 height=90 testId="tips":
+          text "Read the words aloud"
+        column id="keys" popover="manual" width=200 height=90 testId="keys":
+          text "Space turns the card"
+        button "Tips at Skip" press=peek testId="peek"
         button "Note" press=open testId="note"
         link "Note in a window" href="/note" target="_blank"
         for e in stack(nav) key=e.id:

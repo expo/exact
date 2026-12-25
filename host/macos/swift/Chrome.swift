@@ -186,7 +186,9 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     guard
       let tag = (sender as? NSToolbarItem)?.tag ?? (sender as? NSControl)?.tag
         ?? (sender as? NSMenuItem)?.tag,
-      let host, !host.routeSheets.transitioning, macInputWindow(host)?.toolbar === toolbar,
+      // An open popover leaves the title bar of the window under it usable.
+      let host, !host.routeSheets.transitioning, macModalDialog(host) == nil,
+      (host.routeSheets.front ?? host.window)?.toolbar === toolbar,
       toolbar.items.contains(where: {
         $0.isEnabled
           && ($0 === sender || $0.view === sender || $0.menuFormRepresentation === sender)
