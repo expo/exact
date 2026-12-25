@@ -85,11 +85,12 @@ impl LinearFill {
     }
 }
 
-/// Whether a value of this `background-image` needs [`LAYERS`].
+/// Whether a value of this `background-image` needs [`LAYERS`]. Admission and linking take a
+/// slot's authored values even where the host can supply another, so this does too.
 pub fn paints_layers(p: &Plan, b: &BindingsRow, parse: StyleLink) -> bool {
     let mut layered = false;
-    let _ = crate::binding_closed_values_with::<{ crate::GUARD_CALLS }>(p, b, true, |value| {
-        if let Some(Declaration::Gradient(Some(fill))) = parse(p, b, &value) {
+    let _ = crate::code::binding_values::<{ crate::GUARD_CALLS }>(p, b, None, true, false, |v| {
+        if let Some(Declaration::Gradient(Some(fill))) = parse(p, b, &v) {
             layered |= fill.layered();
         }
         Some(())

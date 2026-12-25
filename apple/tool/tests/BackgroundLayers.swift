@@ -166,6 +166,14 @@ func differs(
   }
   if owner.sublayers?.first !== bottom { failures.append("layer") }
   if bottom.type != .axial || bottom.sublayers?.isEmpty == false { failures.append("leftover") }
+  // A count past the row's end paints the three it holds, and an added layer is left alone.
+  row.above_count = 9
+  snapshot.row = row
+  NativeGradient.configure(view, snapshot, 1)
+  NativeGradient.current(view)!.paint(owner, dark: true)
+  if bottom.sublayers?.count != 3 { failures.append("count") }
+  bottom.addSublayer(CAGradientLayer())
+  NativeGradient.current(view)!.paint(owner, dark: true)
   return failures
 }
 

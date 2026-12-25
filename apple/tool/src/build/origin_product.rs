@@ -241,6 +241,9 @@ pub(super) fn command(
     if hooks.press_detail {
         directory.as_mut_os_string().push("-press-detail");
     }
+    if hooks.background_layers {
+        directory.as_mut_os_string().push("-background-layers");
+    }
     if hooks.context_events {
         directory.as_mut_os_string().push("-context");
     }
@@ -271,6 +274,7 @@ pub(super) fn command(
     }
     flags.extend(cfgs([
         (hooks.press_detail, "exact_press_detail"),
+        (hooks.background_layers, "exact_background_layers"),
         (hooks.context_events, "exact_context_events"),
         (selected.localized, "exact_localized"),
         (!selected.system_spacing, super::NO_SYSTEM_SPACING),

@@ -5,7 +5,8 @@ import QuartzCore
   _ bottom: CAGradientLayer, _ row: ExactSceneLinearGradient, dark: Bool
 ) {
   bottom.type = row.radial & 1 == 0 ? .axial : .radial
-  let count = Int(row.above_count)
+  let room = MemoryLayout.size(ofValue: row.above) / MemoryLayout<ExactSceneGradientLayer>.stride
+  let count = min(Int(row.above_count), room)
   while let layers = bottom.sublayers, layers.count > count {
     layers[count].removeFromSuperlayer()
   }
@@ -34,7 +35,8 @@ private func eachLayer(
 ) {
   withUnsafeBytes(of: row.above) { bytes in
     let above = bytes.bindMemory(to: ExactSceneGradientLayer.self)
-    for case (let index, let layer as CAGradientLayer) in (bottom.sublayers ?? []).enumerated() {
+    for case (let index, let layer as CAGradientLayer) in (bottom.sublayers ?? []).enumerated()
+    where index < above.count {
       body(index, layer, above[index])
     }
   }

@@ -164,3 +164,52 @@ fn apple_hosts_paint_radial_gradients_and_layers() {
         }
     }
 }
+
+#[test]
+fn layers_in_state_the_host_can_supply_are_linked_and_refused_like_any_other() {
+    let app = |image: &str, persist: &str| {
+        contract::compile(&format!(
+            "component App:\n  state bg = \"linear-gradient(red, blue)\"{persist}\n  mutation saved as shape string\n  action go:\n    bg = \"{image}\"\n    send saved = save()\n  view:\n    column:\n      button \"Next\" press=go\n      view width=8 height=8 background-image=bg\n"
+        ))
+        .unwrap()
+    };
+    let links = exact_core_link::dynamic_images(StyleColumn::Web);
+    for (image, layered) in [
+        ("linear-gradient(blue, red)", false),
+        ("radial-gradient(circle, red, blue)", true),
+    ] {
+        let persisted = app(image, " persist");
+        assert!(persisted.slots[0].persist);
+        let mut late = app(image, "");
+        late.slots[0].late = true;
+        let mut mutated = app(image, "");
+        let result = mutated.mutations[0].slot;
+        mutated.slots[0].ty = mutated.slot(result).ty;
+        mutated.mutations[0].slot = exact_plan::SlotsId(0);
+        for (state, plan) in [
+            ("plain", app(image, "")),
+            ("persist", persisted),
+            ("late", late),
+            ("mutation", mutated),
+        ] {
+            for emit in [exact_core_link::emit_uikit, exact_core_link::emit_appkit] {
+                let code = emit(&plan, false, false, true, false).unwrap();
+                assert_eq!(code.contains("LinearFill::radial("), layered, "{state}");
+            }
+            assert_eq!(
+                exact_core_link::plan_uses_background_layers(&plan),
+                layered,
+                "{state}"
+            );
+            let android = links
+                .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
+                .unwrap();
+            assert_eq!(
+                android.missing.contains_key("value.style.background_image"),
+                layered,
+                "{state}: {:?}",
+                android.missing
+            );
+        }
+    }
+}

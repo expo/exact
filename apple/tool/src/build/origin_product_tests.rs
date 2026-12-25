@@ -35,12 +35,18 @@ fn origin_archives_have_distinct_directories_under_a_shared_target() {
 
 #[cfg(unix)]
 #[test]
-fn origin_archive_matches_the_swift_press_reader() {
+fn origin_archive_matches_the_swift_readers() {
     let out = tempfile::tempdir().unwrap();
-    for (press_detail, context_events) in [(false, false), (true, false), (false, true)] {
+    for (press_detail, context_events, background_layers) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
         let mut hooks = swift_hooks::SwiftHooks {
             press_detail,
             context_events,
+            background_layers,
             ..Default::default()
         };
         let mut swift = String::new();
@@ -85,6 +91,8 @@ fn origin_archive_matches_the_swift_press_reader() {
             ("-press-detail", press_detail),
             ("exact_context_events", context_events),
             ("-context", context_events),
+            ("exact_background_layers", background_layers),
+            ("-background-layers", background_layers),
             ("exact_native", native),
             ("exact_typography", native),
         ] {

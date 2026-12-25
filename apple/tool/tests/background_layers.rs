@@ -33,6 +33,11 @@ fn layers_match_css_colours_and_clip_through_a_resize() {
             "100x60 corner, 160x60 corner",
         ),
         ("layers.count > count", "layers.count > 1", "leftover"),
+        (
+            "min(Int(row.above_count), room)",
+            "Int(row.above_count)",
+            "count",
+        ),
     ];
     std::thread::scope(|scope| {
         for (i, (from, to, failures)) in cases.into_iter().enumerate() {
