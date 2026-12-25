@@ -37,7 +37,20 @@ impl PaintRows {
     }
 
     #[cfg(not(exact_core_product))]
-    pub(crate) fn invalid_filter(&self, index: u32) -> bool {
+    pub(crate) fn invalid_mounted_filter(&self, plan: &Plan, declaration: u32, index: u32) -> bool {
+        // Closed choices have their own indices, independent of the preview strings.
+        if !self.invalid_filter(index) {
+            return false;
+        }
+        self.ensure(plan, declaration);
+        self.cache
+            .borrow()
+            .dynamic_bindings
+            .contains_key(&(declaration, crate::vocab::StyleId::Filter as u16))
+    }
+
+    #[cfg(not(exact_core_product))]
+    fn invalid_filter(&self, index: u32) -> bool {
         matches!(
             self.filters.get().and_then(|f| f.ops.get(index)),
             Some(Op::InvalidFilter)

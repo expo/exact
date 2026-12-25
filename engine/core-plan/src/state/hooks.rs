@@ -655,7 +655,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             .get(slot)
                             .and_then(|row| row.properties.style_choice(b.id))
                             .is_some_and(|i| {
-                                next_paint.is_some_and(|paint| paint.invalid_filter(i))
+                                next_paint.is_some_and(|paint| {
+                                    paint.invalid_mounted_filter(p, node_id.0, i)
+                                })
                             })
                     {
                         return Err("The mounted filter no longer resolves. Restore its colour or change the filter.".into());
