@@ -579,6 +579,7 @@ grow = [
   [2, "After a link that a route guard refuses, the page writes the address of the page that shows."],
   [11, "Build no virtual rail for a short list in the source. A virtualized list with a `max-height`, or with a height the page has to measure, built the rail and its script even when its rows are written out in the source and all fit in the first HTML."],
   [107, "Calendars use standalone month and weekday names in the selected language, and apps that omit the new styles leave their reader out of native archives."],
+  [7, "A page that a route guard opens loads its document where the script of the open page has no view for it."],
 ]
 
 [[piece]]
