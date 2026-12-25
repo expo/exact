@@ -320,8 +320,8 @@ pub(crate) struct ClampedEllipsis {
     advance: f32,
     x_offset: f32,
     y_offset: f32,
-    // The content edge, present when either horizontal inset is nonzero.
-    inset_left: Option<f32>,
+    // The left content edge. A left-to-right line without insets has none and keeps its position.
+    content_left: Option<f32>,
     width: f32,
 }
 
@@ -371,22 +371,26 @@ pub(crate) fn encode_glyph_lines(
         let mut visible = line.glyphs.as_slice();
         let mut shift = 0.;
         let marker = ellipsis.filter(|_| line_idx == last_line_index);
-        let inset = marker.and_then(|el| el.inset_left);
-        let prepend = rtl && inset.is_some();
-        if let (Some(el), Some(left)) = (marker, inset) {
-            // Keep the first glyph even when it and the marker need clipping.
+        let content_left = marker.and_then(|el| el.content_left);
+        let prepend = rtl && content_left.is_some();
+        if let (Some(el), Some(left)) = (marker, content_left) {
+            // Keep the glyph at the start edge even when it and the marker need clipping.
             let start = if rtl { origin_x + used } else { origin_x };
             while visible.len() > 1 && used + el.advance > el.width {
-                let edge = if rtl {
-                    visible.split_off_first()
+                if rtl {
+                    visible = &visible[1..];
+                    // Unlike the advances, the positions include letter spacing.
+                    used = start - visible[0].position.x.raw() as f32 / 64.0;
                 } else {
-                    visible.split_off_last()
-                };
-                used = (used - edge.unwrap().glyph.advance).max(0.);
+                    let edge = visible.split_off_last();
+                    used = (used - edge.unwrap().glyph.advance).max(0.);
+                }
             }
             let width = used + el.advance;
             let x = if rtl { start - width } else { start };
-            origin_x = x.clamp(left, left + (el.width - width).max(0.));
+            let room = el.width - width;
+            let room = if rtl { room } else { room.max(0.) };
+            origin_x = x.clamp(left + room.min(0.), left + room);
             shift = origin_x - x;
         }
         let mut exgl_runs = Vec::with_capacity(usize::from(!visible.is_empty()));
@@ -428,8 +432,8 @@ pub(crate) fn encode_glyph_lines(
             i = end;
         }
         if let Some(el) = marker {
-            if inset.is_none() && el.width > 0. && used + el.advance > el.width {
-                // Without insets the marker inherits the last trimmed run's style.
+            if content_left.is_none() && el.width > 0. && used + el.advance > el.width {
+                // Here the marker inherits the last trimmed run's style.
                 'trim: while let Some(run) = exgl_runs.last_mut() {
                     while let Some(glyph) = run.glyphs.pop() {
                         used = (used - glyph.advance).max(0.);
@@ -861,7 +865,7 @@ impl CoreLayoutDriver {
                     advance: g.advance,
                     x_offset: g.x_offset,
                     y_offset: g.y_offset,
-                    inset_left: (insets > 0).then_some(left as f32 / 64.),
+                    content_left: (rtl || insets > 0).then_some(left as f32 / 64.),
                     width,
                 })
             });
