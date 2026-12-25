@@ -5972,8 +5972,8 @@ an arrow function is only the argument of `xs.map(…)` or `xs.filter(…)`
 
 ```text
 `atomFaces` needs `atoms` on the same field. Name the declared kinds in `atoms`.
-`ios` draws inline atoms in a `text` with `atomFaces`. Add `atomFaces` to a text, or remove `atoms` to show a field's source.
 `…` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web.
+`…` draws inline atoms only with `atomFaces`. Add it, with `[]` for no faces, or remove `atoms` to show the source.
 `…` needs a plain `textarea` or a `text` or `textarea` with `markup="markdown"`
 ```
 

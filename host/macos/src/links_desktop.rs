@@ -186,8 +186,17 @@ struct MacExportCommand {
     emit_video_and_world_links(selected, swift);
     emit_form_control_links(selected, swift);
     emit_box_shadow_links(selected, swift);
+    swift_sources!(swift; selected.archive_plan.inline_atoms => [
+        include_str!("../../../apple/fonts/AtomPill.swift"),
+        include_str!("../swift/AtomText.swift"),
+        optional(selected.text_selection && selected.native_hints, include_str!("../swift/AtomReader.swift"))
+    ]);
     swift_sources!(swift; selected.inline_paragraphs || selected.origin => [
         include_str!("../swift/InlineRuns.swift"),
+        optional(
+            !selected.archive_plan.inline_atoms,
+            "typealias MacAtoms = Void\ntypealias MacJoinedText = String\n",
+        ),
         if selected.archive_plan.markdown_runs {
             concat!(include_str!("../../../apple/scene/MarkdownWire.swift"), include_str!("../swift/MarkdownRuns.swift"))
         } else {

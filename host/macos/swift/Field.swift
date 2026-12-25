@@ -413,7 +413,7 @@ class SceneTextAreaView: NSTextView {
       if !newValue, confirmMarkedText(self) {
         // The page hears of no composition that a disabled field ends.
         _ = composition.take()
-        formatting?.refresh()
+        restyle()
       }
     }
     didSet { if isEditable, !oldValue { resumeDraft() } }
@@ -620,7 +620,7 @@ class SceneTextAreaView: NSTextView {
     restoreSelection(prev)
     writingValue = false
     syncPlaceholderVisibility()
-    formatting?.refresh()
+    restyle()
   }
 
   override func didChangeText() {
@@ -631,8 +631,12 @@ class SceneTextAreaView: NSTextView {
   }
 
   func publishEdit(_ kind: String? = nil, data: String? = nil) {
-    formatting?.refresh()
+    restyle()
     publishDraftChange()
+  }
+
+  private func restyle() {
+    if let formatting { formatting.refresh() } else { markAtoms(self) }
   }
 
   override func becomeFirstResponder() -> Bool {
@@ -647,11 +651,14 @@ class SceneTextAreaView: NSTextView {
   override func resignFirstResponder() -> Bool {
     let composing = confirmMarkedText(self)
     guard super.resignFirstResponder() else { return false }
-    formatting?.refresh()
+    restyle()
     finishDraft(changeOnly || composing ? editSource : nil)
     return true
   }
 }
+
+/// AtomTextArea.swift marks the atoms of a plain field.
+@inline(__always) private func markAtoms<T>(_: T) {}
 
 @MainActor protocol SceneAreaFormatting: NSTextViewDelegate {
   func refresh()
