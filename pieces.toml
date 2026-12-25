@@ -2119,6 +2119,7 @@ grow = [
   [57, "The iOS development host refuses a page that its engine cannot run before it starts, names the line, and shows the reason when a session still fails."],
   [7, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
   [17, "Publish Apple archives when Cargo's registry is a link."],
+  [34, "An app with a link menu on iOS runs the context menu action of the closest element inside the link."],
 ]
 
 [[piece]]
@@ -5696,6 +5697,7 @@ grow = [
   [8, "Let every input reach a dialog that is open over an inert page. A modal dialog stays usable when its page is inert, but some checks asked the published scene, which does not say which dialog is open where dialogs are not native."],
   [3, "Live reads on Linux and Windows ask no server to hold them, because a held request would keep one of four workers (LLP 1016.004 D8)."],
   [22, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
+  [1, "An app with a link menu on iOS runs the context menu action of the closest element inside the link."],
 ]
 
 [[piece]]
