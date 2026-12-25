@@ -231,3 +231,70 @@ fn each_suggested_attribute_checks_on_a_host() {
     eprintln!("{count} offers");
     assert!(failures.is_empty(), "{failures:?}");
 }
+
+#[test]
+fn each_suggested_token_checks_in_its_property() {
+    use contract_lower::{tags, var_tokens::Tokens, vocab};
+    use contract_syntax::{Attr, Expr, Span};
+    let design = "forma palette
+theme
+  tone.brand = #123456
+  size.step = 4px
+  level.one = 1
+  time.fast = 200ms
+";
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().canonicalize().unwrap();
+    let app = cwd.join("app.contract");
+    std::fs::write(
+        cwd.join("app.json"),
+        r#"{"name":"Probe","app":{"name":"Probe","id":"com.example.probe"}}"#,
+    )
+    .unwrap();
+    std::fs::write(cwd.join("app.forma"), design).unwrap();
+    let tokens = Tokens::of(Some(design), &[], None);
+    let span = Span::default();
+    let mut offers = Vec::new();
+    for (name, _) in vocab::attrs().into_iter().filter(|(n, _)| tags::style(n)) {
+        let attr = Attr {
+            name: name.into(),
+            span,
+            written: true,
+            value: Expr::Str(String::new(), span),
+        };
+        for token in tokens.for_attribute(&attr) {
+            offers.push(format!("{name}=\"{token}\""));
+        }
+    }
+    for kept in [
+        "color=\"tone.brand\"",
+        "padding=\"size.step\"",
+        "opacity=\"level.one\"",
+        "transition=\"time.fast\"",
+    ] {
+        assert!(offers.iter().any(|o| o == kept), "{kept}");
+    }
+    let request = request(&cwd);
+    let mut server = Server::default();
+    let mut check = |offers: &[String]| {
+        let mut src = String::from("component App:\n  view:\n    column:\n");
+        for offer in offers {
+            src.push_str(&format!("      text \"T\" {offer}\n"));
+        }
+        server.compiler.set_contract_overlay(&app, src);
+        // Some properties belong to another element, whatever their value.
+        server
+            .findings(&request, &app, &["web"])
+            .0
+            .into_iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| d.message)
+            .filter(|m| !m.starts_with("[lower-attr-tag]"))
+            .filter(|m| !m.starts_with("[lower-material-placement]"))
+            .collect::<Vec<_>>()
+    };
+    assert!(!check(&["display=\"size.step\"".into()]).is_empty());
+    // One check reports a limited number of findings.
+    let refused: Vec<_> = offers.chunks(15).flat_map(check).collect();
+    assert!(refused.is_empty(), "{refused:#?}");
+}

@@ -6,20 +6,60 @@ use contract_lower::{
 };
 use contract_syntax::{
     lex_raw::{scan_raw, RawKind},
-    Attr, Expr, Node, Span,
+    Attr, Expr, File, Node, Span,
 };
 use std::ops::Range;
 
+/// The text from each enclosing line to the cursor's line, innermost first.
+/// A line that closes an argument list belongs to the line that opened it.
 fn parents(text: &str, mut indent: usize) -> impl Iterator<Item = &str> {
-    text.lines().rev().filter_map(move |line| {
+    let mut start = text.len();
+    text.split_inclusive('\n').rev().filter_map(move |line| {
+        start -= line.len();
         let head = line.trim_start();
         let col = line.len() - head.len();
-        if col >= indent || head.is_empty() || head.starts_with("//") {
+        if col >= indent || head.is_empty() || head.starts_with("//") || head.starts_with(')') {
             return None;
         }
         indent = col;
-        Some(head.trim_end())
+        Some(&text[start + col..])
     })
+}
+
+fn head(s: &str) -> &str {
+    s.split(|c: char| c.is_whitespace() || matches!(c, ':' | '('))
+        .next()
+        .unwrap_or("")
+}
+
+/// The element that holds a line. Control flow and `with style` add no element.
+fn container<'a>(parents: impl Iterator<Item = &'a str>) -> &'a str {
+    let mut heads = parents.map(head).peekable();
+    while let Some(tag) = heads.next() {
+        match tag {
+            "if" | "elif" | "else" | "for" | "empty" | "match" | "case" | "with" => {}
+            "view" if heads.peek() == Some(&"with") => {}
+            _ => return tag,
+        }
+    }
+    ""
+}
+
+/// Whether `text` leaves an argument list open.
+fn open(text: &str) -> bool {
+    let depth = |n, t: contract_syntax::lex_raw::RawToken| match t.text(text) {
+        "(" => n + 1,
+        ")" => n - 1,
+        _ => n,
+    };
+    scan_raw(text).into_iter().fold(0, depth) > 0
+}
+
+/// The declarations that parse, also beside a syntax error.
+fn parse(draft: &str) -> Option<File> {
+    contract_syntax::parse_source_partial_raw(draft, 0)
+        .or_else(|partial| partial.file.map(|file| *file).ok_or(()))
+        .ok()
 }
 
 impl Server {
@@ -91,18 +131,15 @@ impl Server {
             }
         };
         let left = &row[..start - usize::from(quoted)];
-        let mut ancestors = parents(&text[..offset], row.len() - row.trim_start().len());
-        let parent = ancestors.next().unwrap_or("");
-        let mut blocks = std::iter::once(parent).chain(ancestors);
+        let ancestors = || parents(&text[..offset], row.len() - row.trim_start().len());
+        let mut blocks = ancestors();
         let block = blocks
-            .find(|s| matches!(*s, "view:" | "view") || s.starts_with("style "))
+            .find(|s| matches!(head(s), "view" | "style"))
             .unwrap_or("");
         let view = block.starts_with("view");
         let style = block.starts_with("style ");
-        fn head(s: &str) -> &str {
-            s.split([' ', ':', '(', '\t']).next().unwrap_or("")
-        }
-        let tag = head(row.trim_start());
+        let argument = ancestors().next().filter(|parent| open(parent));
+        let tag = head(argument.unwrap_or(row.trim_start()));
         let root = self.root(file);
         let value = left.trim_end().strip_suffix('=').and_then(|s| {
             let s = s.trim_end();
@@ -140,12 +177,11 @@ impl Server {
         if quoted {
             return Some(Value::Array(items));
         }
-        let parent_tag = head(parent);
         let attributes = view
             && !literal
             && (left.ends_with(['(', ',']) || left.ends_with(char::is_whitespace))
-            && (!left.trim().is_empty() && tags::tag(tag).is_some()
-                || parent.ends_with('(') && tags::tag(parent_tag).is_some());
+            && (argument.is_some() || !left.trim().is_empty())
+            && tags::tag(tag).is_some();
         if style && !literal && left.ends_with(char::is_whitespace) {
             for (name, _) in vocab::attrs() {
                 if tags::style(name) {
@@ -165,7 +201,8 @@ impl Server {
                     add(name, 10, false);
                 }
             }
-        } else if view && left.trim().is_empty() {
+        } else if view && argument.is_none() && left.trim().is_empty() {
+            let parent_tag = container(ancestors());
             for (name, _) in vocab::tags() {
                 if vocab::child(parent_tag, name) {
                     add(name, 7, false);
@@ -213,7 +250,7 @@ impl Server {
     ) -> Vec<String> {
         let mut draft = self.docs[file].text.to_string();
         draft.replace_range(site, "?");
-        let Ok(parsed) = contract_syntax::parse_source_partial_raw(&draft, 0) else {
+        let Some(parsed) = parse(&draft) else {
             return Vec::new();
         };
         let mut names: Vec<_> = parsed
@@ -244,10 +281,10 @@ impl Server {
     }
 
     // Replacing the receiver too keeps a dangling dot from hiding the lexical scope.
-    fn expression(
+    fn expression<'a>(
         &mut self,
-        file: &Path,
-        root: &Path,
+        file: &'a Path,
+        mut root: &'a Path,
         draft: String,
         line: u32,
         col: usize,
@@ -255,20 +292,27 @@ impl Server {
     ) -> Option<Vec<String>> {
         let draft: Arc<str> = draft.into();
         self.overlay(file, draft.clone());
-        let entry = if root == file {
-            draft
-        } else {
-            self.text(root)?
+        let hole = loop {
+            let entry = if root == file {
+                draft.clone()
+            } else {
+                self.text(root)?
+            };
+            let report = self.compiler.check_path_source(root, &entry);
+            let hole = report.diagnostics.into_iter().find_map(|d| {
+                let e = d.error;
+                (e.span.line == line
+                    && e.span.col as usize == col + 1
+                    && e.file.as_deref().unwrap_or(root) == file)
+                    .then_some(d.hole)
+                    .flatten()
+            });
+            if hole.is_some() || root == file {
+                break hole?;
+            }
+            // The app does not use this file, so read it as its own entry.
+            root = file;
         };
-        let report = self.compiler.check_path_source(root, &entry);
-        let hole = report.diagnostics.into_iter().find_map(|d| {
-            let e = d.error;
-            (e.span.line == line
-                && e.span.col as usize == col + 1
-                && e.file.as_deref().unwrap_or(root) == file)
-                .then_some(d.hole)
-                .flatten()
-        })?;
         let Some(path) = path else {
             return Some(hole.candidates);
         };
@@ -306,7 +350,7 @@ impl Server {
 // Let the parser identify the element, including continued argument lists and
 // attributes after the cursor. An assignment inside a nested call has no such site.
 fn element_attributes(draft: &str, line: u32, col: usize) -> Option<Vec<&'static str>> {
-    let parsed = contract_syntax::parse_source_partial_raw(draft, 0).ok()?;
+    let parsed = parse(draft)?;
     for node in parsed.components.iter().flat_map(|c| Node::walk(&c.view)) {
         let Node::Element { tag, attrs, .. } = node else {
             continue;

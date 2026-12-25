@@ -25,7 +25,7 @@ pub(crate) use scoped::{placed, Properties};
 
 use crate::{tags, LowerError};
 use contract_syntax::{Attr, DesignSource, Expr, File, Node, Span, TemplatePart, ThemeDecl};
-use contract_types::Checked;
+use contract_types::{Checked, Ty};
 use exact_forma as forma;
 
 /// The tokens an app declares, as a `var()` may name them.
@@ -128,9 +128,37 @@ impl Tokens {
         )
     }
 
-    /// Design names that a row can read, using the same kinds as the unknown-token diagnostic.
+    /// Names of the kinds that `attr` takes, by its own check of a literal of each kind.
     pub fn for_attribute(&self, attr: &Attr) -> Vec<&str> {
-        self.matching(&kinds(attr))
+        use exact_kernel_style::style::theme::{admits, Kind as K};
+        let rows = tags::rows(attr);
+        let span = attr.span;
+        let mut kinds = kinds(attr);
+        kinds.retain(|kind| {
+            let (row, value, ty) = match kind {
+                forma::Kind::Color => (K::Color, Expr::Str("#000000".into(), span), Ty::String),
+                forma::Kind::Length => (K::Length, Expr::Str("1px".into(), span), Ty::String),
+                forma::Kind::Number => (K::Number, Expr::Number(1.0, span), Ty::Number),
+                _ => return true,
+            };
+            let literal = Attr {
+                value,
+                ..attr.clone()
+            };
+            let (cx, scope, shapes) = Default::default();
+            rows.iter().all(|r| admits(row, *r))
+                && crate::values::check_style_value(&cx, &literal, &rows, &ty, &[], &scope, &shapes)
+                    .is_ok()
+        });
+        // These two read lengths and no token.
+        let literal_only = matches!(
+            attr.name.as_str(),
+            "-exact-additional-safe-area" | "-exact-safe-area-padding"
+        );
+        if literal_only || kinds.is_empty() {
+            return Vec::new();
+        }
+        self.matching(&kinds)
     }
 
     fn matching(&self, kinds: &[forma::Kind]) -> Vec<&str> {
