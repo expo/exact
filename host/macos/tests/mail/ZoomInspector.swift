@@ -210,6 +210,9 @@ extension ExactMacAppDelegate {
     func checkFit(_ cover: Bool, zoom: CGFloat, offset: CGFloat) {
       var diagnostics = ""
       let pixel = 1 / (window.backingScaleFactor * zoom) + 1e-6
+      // Zooming moves the list by a display pixel. The insets can also end between two pixels
+      // of a 1x display.
+      let drift = window.backingScaleFactor == 1 ? 2 * pixel : pixel
       func matches(_ page: NSView, _ owner: AppRoutePane, _ probe: String) -> Bool {
         let edge = cover ? owner.bounds : owner.safeAreaRect
         let rect = page.frame
@@ -235,8 +238,8 @@ extension ExactMacAppDelegate {
           return fit == cover && host.pageZoom.factor == zoom && raw == expected
             && panel.window === window && detail.window === window && port === view("items")
             && matches(panel, pane, "panel-units") && matches(detail, body, "body-units")
-            && abs(clipView.scrollPosition.y - offset) <= pixel
-            && abs(top + offset - pane.safeAreaRect.minY) <= pixel
+            && abs(clipView.scrollPosition.y - offset) <= drift
+            && abs(top + offset - pane.safeAreaRect.minY) <= drift
             && !host.routeSheets.probePending
         }, "\(diagnostics) \(unitReading)")
       precondition(host.frame == frame && !window.styleMask.contains(.fullSizeContentView))
