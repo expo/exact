@@ -2136,6 +2136,7 @@ grow = [
   [2, "The recipe of a macOS core records whether its plan sets font smoothing."],
   [34, "An app with a link menu on iOS runs the context menu action of the closest element inside the link."],
   [71, "A page grows out of the element that opened it and shrinks back into it with UIKit's own zoom; apps without navigationSource link none of it."],
+  [23, "Keep iOS pages moving with the keyboard in apps that read no viewport. On iOS a page shrinks to the top of the software keyboard, and a field at its bottom moves inside the keyboard's animation."],
 ]
 
 [[piece]]
