@@ -1292,6 +1292,14 @@ The middle line shows “Today” because `formatDay` compares `shown` with itse
 | `formatTime(ms, offset, style)` | The time of day. Styles: `"short"` and `"2-digit"`. |
 | `formatNumber(n, style, ...)` | `formatNumber(n, "decimal", 1)`, `formatNumber(n, "percent")`, `formatNumber(n, "compact")` or `formatNumber(n, "currency", "USD")`. Decimal and percent take an optional literal digit count from 0 to 100. In en-US, `formatNumber(249 / 250, "percent", 1)` gives `99.6%`. |
 
+If the app has a strings table that formats differently from en-US, such as `de` or `en-GB`, the host decides which of these functions you can call:
+
+- **macOS and Windows** format dates, times, day labels and numbers for the selected [strings table](#translated-text).
+- **The web** follows the selected table only for the `formatDate` styles `"month"`, `"month-short"`, `"weekday"`, `"weekday-short"` and `"weekday-narrow"`. It refuses the other `formatDate` styles, `formatDay`, `formatTime` and `formatNumber`.
+- **iOS, Android and Linux** refuse `formatDate`, `formatDay`, `formatTime` and `formatNumber` in every style.
+
+To show month or weekday names on iOS, Android or Linux, remove those calls, put the names in the strings tables and read them with `t`. Each key must be a literal, as in `month == 12 ? t("december") : t("november")`.
+
 ### Translated text
 
 The host's locale at launch selects a table of strings for `t`. A web page follows the browser language as it changes unless the user has chosen a language in the app.
