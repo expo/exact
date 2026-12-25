@@ -579,6 +579,7 @@ fn build_at(
                 || image_events.any()
                 || own.config.playback.audio_reports
                 || own.config.playback.video_reports
+                || own.config.playback.picture
                 || input_controls,
         );
         let markdown = swift_hooks::markdown_source(&plan, textarea, reloadable);
@@ -830,7 +831,7 @@ fn build_at(
                     companion,
                     accessible: hooks.accessibility,
                     navigation,
-                    back_history: hooks.back_history,
+                    back_history: hooks.back_history || own.config.playback.picture,
                     live_routes: hooks.live_routes(),
                     dialog_owner,
                     core_in_app: navigation && own.is_core(),
