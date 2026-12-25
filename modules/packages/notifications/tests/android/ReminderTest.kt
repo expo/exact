@@ -21,6 +21,8 @@ internal interface OwnerGate {
 
 private const val ID = "local/@exact/notifications"
 
+private val waits = IllegalStateException("The call waits")
+
 private class Session(val android: Activity = Activity()) {
     val calls = GeneratedLocalCalls()
     val manager = android.notifications
@@ -29,21 +31,29 @@ private class Session(val android: Activity = Activity()) {
     /** What the person answers, or null where no press allows the dialog. */
     var answer: Boolean? = null
 
+    val leases = mutableListOf<ExactModuleContext>()
+
+    /** Holds the dialog open until the test resumes it. */
+    var dialog: ((Continuation<Unit>) -> Unit)? = null
+
     fun send(
         id: String, title: String = "Police", body: String? = null, tapUrl: String? = null, ask: Boolean? = null,
-        channel: String? = null,
+        channel: String? = null, group: String? = null, summary: Boolean? = null,
     ): Result<ByteArray> {
-        val context = ExactModuleContext(androidContext = android)
+        val context = ExactModuleContext(androidContext = android).also(leases::add)
         context.permission = { name ->
             asked.add(name)
+            dialog?.let { suspendCoroutine(it) }
             manager.enabled = checkNotNull(answer) { "Cannot present without a foreground activation" }
             manager.enabled
         }
         val arguments = Answer().apply {
             list(listOf(Unit), 1) {
-                record(6) {
+                record(8) {
                     option(body, ::text)
                     option(channel, ::text)
+                    option(group, ::text)
+                    option(summary, ::boolean)
                     text(id)
                     option(ask, ::boolean)
                     option(tapUrl, ::text)
@@ -51,12 +61,21 @@ private class Session(val android: Activity = Activity()) {
                 }
             }
         }.finish()
+        return call(context, "scheduleLocal", arguments)
+    }
+
+    fun remove(id: String): Result<ByteArray> {
+        val arguments = Answer().apply { list(listOf(Unit), 1) { record(1) { text(id) } } }.finish()
+        return call(ExactModuleContext(androidContext = android), "cancelLocal", arguments)
+    }
+
+    private fun call(context: ExactModuleContext, operation: String, arguments: ByteArray): Result<ByteArray> {
         val invoke = suspend {
-            calls.invoke(context, ID, "scheduleLocal", arguments) { _, _, _, _ -> error("view") }
+            calls.invoke(context, ID, operation, arguments) { _, _, _, _ -> error("view") }
         }
         var result: Result<ByteArray>? = null
         invoke.startCoroutine(Continuation(EmptyCoroutineContext) { result = it })
-        return checkNotNull(result) { "no answer" }
+        return result ?: Result.failure(waits)
     }
 
     fun post(id: String): Notification = manager.shown.getValue("exact.reminder.$id")
@@ -94,6 +113,18 @@ fun main() {
     open.post("b").opens(null)
     check(open.send(" ").isFailure && open.send("c", tapUrl = "https://example.org").isFailure)
 
+    val trip = Session()
+    trip.send("fern", group = "trip").getOrThrow()
+    trip.send("trip", tapUrl = "/", group = "trip", summary = true).getOrThrow()
+    trip.post("fern").run { check(group == "trip" && !isSummary && alerts == Notification.GROUP_ALERT_ALL) }
+    trip.post("trip").run { check(group == "trip" && isSummary) }
+    check(trip.post("trip").alerts == Notification.GROUP_ALERT_CHILDREN) { "a summary sounds beside its reminder" }
+    check(trip.post("fern").group != null && open.post("a").group == null)
+    check(trip.send("lone", summary = true).isFailure && trip.send("blank", group = " ").isFailure) { "a summary of no group" }
+    trip.remove("fern").getOrThrow()
+    trip.remove("unknown").getOrThrow()
+    check(trip.manager.shown.keys.single() == "exact.reminder.trip") { "left ${trip.manager.shown.keys}" }
+
     fun off(answer: Boolean?) = Session().also {
         it.manager.enabled = false
         it.answer = answer
@@ -118,15 +149,57 @@ fun main() {
 
     val own = Session()
     val provider = ReminderProvider(listOf(ReminderChannel("default", "Notes", 2)))
-    suspend { provider.scheduleLocal(ExactModuleContext(androidContext = own.android), "a", "Read", null, null, null, null) }
+    suspend { provider.scheduleLocal(ExactModuleContext(androidContext = own.android), "a", "Read", null, null, null, null, null, null) }
         .startCoroutine(Continuation(EmptyCoroutineContext) { it.getOrThrow() })
     val notes = own.manager.channels.getValue("default")
     check(notes.name == "Notes" && notes.importance == 2 && notes.sound == null) { "the app's own default channel lost" }
+
+    // One press posts a group. Each call waits for the one dialog, and the newest call for an id counts.
+    for (answer in listOf(true, false)) {
+        val press = off(answer)
+        var held: Continuation<Unit>? = null
+        press.dialog = { held = it }
+        val sent = listOf(
+            press.send("fern", ask = true, group = "trip"),
+            press.send("moss", ask = true, group = "trip"),
+            press.send("trip", group = "trip", summary = true),
+            press.send("gone", ask = true),
+            press.send("fern", title = "Oak", group = "trip"),
+        )
+        press.remove("gone").getOrThrow()
+        check(sent.all { it.exceptionOrNull() === waits } && press.manager.shown.isEmpty()) { "posted before the answer" }
+        checkNotNull(held).resume(Unit)
+        val shown = press.manager.shown.keys.map { it.removePrefix("exact.reminder.") }.toSet()
+        check(press.asked.size == 1 && shown == if (answer) setOf("fern", "moss", "trip") else emptySet<String>()) { "shows $shown" }
+        check(!answer || press.post("fern").title == "Oak") { "an older call replaced a newer one" }
+    }
+
+    // A press asks for itself when the call before it gets no answer: no press started that one, or it retired.
+    for (retires in listOf(true, false)) {
+        val press = off(null)
+        var held: Continuation<Unit>? = null
+        press.dialog = { held = it }
+        press.send("timer", ask = true)
+        press.send("press", ask = true, group = "trip")
+        press.send("trip", group = "trip", summary = true)
+        if (retires) press.leases[0].close() else checkNotNull(held).resume(Unit)
+        check(press.asked.size == 2) { "a press waits for a request that is over" }
+        press.answer = true
+        checkNotNull(held).resume(Unit)
+        val shown = press.manager.shown.keys.map { it.removePrefix("exact.reminder.") }.toSet()
+        check(shown == setOf("press", "trip")) { "shows $shown" }
+    }
 
     // Android 12 has no permission to ask for.
     Build.VERSION.SDK_INT = 32
     val earlier = off(true)
     check(earlier.send("a", ask = true).isFailure && earlier.asked.isEmpty())
+
+    // A later run of the app removes what an earlier one posted. It needs no permission for that.
+    val later = off(null)
+    later.manager.shown["exact.reminder.old"] = open.post("a")
+    later.remove("old").getOrThrow()
+    check(later.manager.shown.isEmpty() && later.asked.isEmpty())
 
     fun leave(finishing: Boolean) = Session().run {
         send("stays", tapUrl = "/").getOrThrow()
@@ -138,6 +211,18 @@ fun main() {
         check(send("late").isFailure) { "a reminder outlived its session" }
         manager.shown.keys.map { it.removePrefix("exact.reminder.") }
     }
+    fun Session.close() = manager.shown.keys.also {
+        android.isFinishing = true
+        (calls as AutoCloseable).close()
+    }
+    val kept = Session()
+    kept.send("fern", tapUrl = "/", group = "trip").getOrThrow()
+    kept.send("trip", group = "trip", summary = true).getOrThrow()
+    check(kept.close().size == 2) { "a summary took a reminder that has a destination" }
+    val bare = Session()
+    bare.send("fern", group = "trip").getOrThrow()
+    bare.send("trip", group = "trip", summary = true).getOrThrow()
+    check(bare.close().isEmpty())
     check(leave(true) == listOf("stays", "directed")) { leave(true) }
     check(leave(false) == listOf("stays", "goes", "directed")) { leave(false) }
 }

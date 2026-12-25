@@ -33,7 +33,7 @@ On **iOS, Android, macOS and Linux**, Contract can call
   [`@exact/passkeys`](#exactpasskeys). On iOS, the app must also omit
   Canvas drawers and `worlds`.
 - Standalone macOS and Android apps without collections can call
-  `scheduleLocal`.
+  `scheduleLocal`. Those Android apps can also call `cancelLocal`.
 - On Linux, ordinary apps and device-local collections can call
   `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
@@ -109,7 +109,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
 | iOS | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate` and `translationStatus` |
-| Android | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `startAudioRecording`, `stopAudioRecording` and `scheduleLocal` |
+| Android | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal` and `cancelLocal` |
 | macOS | `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `translate` and `translationStatus` |
 
 An operation that needs a press runs only from a Contract action. Importing
@@ -732,7 +732,7 @@ component App:
 ### `@exact/notifications`
 
 The web supports local reminders and Web Push. Standalone macOS and Android
-apps without collections support `scheduleLocal`. Linux also supports device-local
+apps without collections support `scheduleLocal`, and Android `cancelLocal`. Linux also supports device-local
 collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.package`,
 `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity
 calls such as `startActivity`. Linux reminder windows also exclude command
@@ -744,8 +744,8 @@ registration with Apple Push Notification service (APNs).
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `tapUrl: string` (Android and Linux) and `channelId: string` (Android) | none | `notifications.deliver` |
-| `cancelLocal` | `id: string` (Linux) | none | `notifications.deliver` |
+| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `tapUrl: string` (Android and Linux), and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
+| `cancelLocal` | `id: string` (Android and Linux) | none | `notifications.deliver` |
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
 
@@ -773,8 +773,8 @@ The notification belongs to the current session. On Android and in apps
 installed on Linux, reminders with a destination stay on screen after the
 session ends.
 
-On Android, explain `android.permission.POST_NOTIFICATIONS` under
-`permissions` in `app.json`. Android 13 and later show the
+For `scheduleLocal` on Android, explain `android.permission.POST_NOTIFICATIONS`
+under `permissions` in `app.json`. Android 13 and later show the
 [system request](https://developer.android.com/develop/ui/compose/notifications/notification-permission)
 after a press that passes `requestPermission=true`. Earlier versions allow
 notifications from installation. The call fails while notifications are
@@ -813,8 +813,49 @@ Pass `tapUrl=path("note", note.id)` to open a declared route when the
 person taps the reminder. The path reaches the running app as an external
 navigation, or starts the app there. If the installed version no longer has
 the route, the app starts at its start page. Without `tapUrl`, a tap only
-opens the app. Android 16 shows two or more reminders of an app as one
-bundle, and a tap on the closed bundle also opens only the app.
+opens the app.
+
+Android 16 shows two or more reminders of an app as one bundle, and a tap on
+the closed bundle also opens only the app. To open a route from the closed
+bundle, give its reminders one `group` and post a summary for them:
+
+```contract
+use scheduleLocal, cancelLocal from "@exact/notifications"
+routes nav:
+  home "/" Home:
+    trip "/trip" Trip
+component App:
+  view:
+    main width="100%" height="100%":
+      outlet
+component Home:
+  action specimen(id: string, title: string, count: number):
+    scheduleLocal(id=id, title=title, group="field-trip", requestPermission=true)
+    scheduleLocal(id="trip", title="Field trip", body=`Specimens: ${count}`, tapUrl=path("trip"), group="field-trip", groupSummary=true)
+  action finish:
+    cancelLocal(id="trip")
+  view:
+    column:
+      button "Add a fern" press=specimen("fern", "Fern", 1)
+      button "End the trip" press=finish
+component Trip:
+  view:
+    text "Field trip"
+```
+
+The summary is a reminder with its own id, text and `tapUrl`. Post it again
+when the group changes. It makes no sound beside a new reminder. The closed
+bundle lists the titles of its reminders, and the summary's own text shows
+when no other reminder is left. Removing or tapping the summary removes
+[its whole group](https://developer.android.com/develop/ui/views/notifications/group).
+Removing the last other reminder leaves the summary, so call `cancelLocal`
+for both. Calls made while the permission request is open wait for its answer,
+so pass `requestPermission=true` in the first call of a press.
+
+Other hosts ignore `group` and `groupSummary`, so a summary is one more
+reminder there. In an app that also ships for iOS, macOS or the web, post it
+under `if page.platform == "android":`. A Linux app that calls `scheduleLocal`
+cannot call `exactPage`, so leave the summary out there.
 
 On Linux, the [XDG notification portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Notification.html)
 takes the title and optional body. The desktop controls whether to
@@ -839,10 +880,11 @@ keeps up to 128 of the newest targets across exits. If an upgrade removed the
 destination, the app launches at its start page. On exit, the app withdraws
 reminders without a destination and all reminders from uninstalled builds.
 
-To dismiss a Linux reminder, import `cancelLocal` from the same package
-and call `cancelLocal(id="review")`. It uses the same grant and withdraws
-only the current session's post. An unknown or already withdrawn id has
-no effect. The app can reuse the id to post again.
+To dismiss a reminder on Android or Linux, import `cancelLocal` from the
+same package and call `cancelLocal(id="review")`. It uses the same grant. On
+Android it also removes a reminder that an earlier run of the app posted. On
+Linux it withdraws only the current session's post. An unknown or already
+withdrawn id has no effect. The app can reuse the id to post again.
 
 In `exact test`, put `prefer permission.notifications granted` or
 `prefer permission.notifications denied` before the step that calls
