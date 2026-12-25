@@ -40,6 +40,7 @@ mod components;
 mod components_admit;
 mod components_census;
 pub use components_census::{ComponentCensus, FramingCensus, FramingStage};
+mod components_drawings;
 mod components_frames;
 mod components_svg_tint;
 pub use collection::check_collection_port;

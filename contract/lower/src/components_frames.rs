@@ -188,6 +188,7 @@ pub(crate) fn framed_candidate<'a>(
         return Err("disallowed-view-root");
     };
     let in_svg = root_tag == "svg";
+    let icon = crate::components_drawings::drawings(c).is_some();
     let mut saw_framed_feature = !c.states.is_empty()
         || !c.actions.is_empty()
         || !action_props.is_empty()
@@ -195,7 +196,7 @@ pub(crate) fn framed_candidate<'a>(
 
     for n in Node::walk(&c.view) {
         match n {
-            Node::When { .. } | Node::Match { .. } | Node::Each { .. } if in_svg => {
+            Node::When { .. } | Node::Match { .. } | Node::Each { .. } if in_svg && !icon => {
                 return Err("conditional-svg");
             }
             Node::Element {

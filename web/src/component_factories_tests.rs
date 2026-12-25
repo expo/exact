@@ -929,3 +929,37 @@ require('node:assert/strict').equal(walk(root)[0], 'z71 z72 z82 pa pc ha1 ha0 hc
 "#,
     );
 }
+
+#[test]
+fn a_shared_icon_draws_the_arm_of_its_call() {
+    let calls: String = (0..20)
+        .map(|i| {
+            format!(
+                "      Icon(name=\"{}\", size={i})\n",
+                ["home", "cart"][i % 2]
+            )
+        })
+        .collect();
+    let source = format!(
+        r#"component App:
+  state on = "home"
+  action flip:
+    on = on == "home" ? "cart" : on == "cart" ? "gone" : "home"
+  view:
+    column:
+      button "Flip" press=flip
+      Icon(name=on, size=30)
+{calls}
+component Icon(name: string, size: number):
+  view:
+    svg width=size height=size viewBox="0 0 24 24" fill="none" stroke="currentColor":
+      if name == "home":
+        path d="M3 10.5 12 3l9 7.5V20z"
+      elif name == "cart":
+        circle cx=11 cy=11 r=7
+        path d="M6 7h12l-1 13H7z"
+"#
+    );
+    let flip = "buttons(root)[0].onclick(ev()); show();\n";
+    runs_alike("Icon", &source, 21, &flip.repeat(3));
+}

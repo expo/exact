@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "compiled_components/bare_actions.rs"]
 mod bare_actions;
+#[path = "compiled_components/icons.rs"]
+mod icons;
 #[path = "compiled_components/page_components.rs"]
 mod page_components;
 #[path = "compiled_components/repeated_children.rs"]

@@ -435,7 +435,7 @@ fn lower_expanded<'a>(
             tier.compiles_frames(),
             census,
             apart,
-            &options.in_canvas,
+            &options,
             #[cfg(test)]
             &mut crate::components::AdmissionWork::default(),
         )

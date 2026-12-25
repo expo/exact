@@ -870,7 +870,7 @@ pub(crate) fn prepare(
         false,
         None,
         &mut BTreeSet::new(),
-        &BTreeSet::new(),
+        &Default::default(),
         work,
     )
 }
@@ -913,7 +913,7 @@ pub(crate) fn prepare_with_expanded_tier(
     allow_frames: bool,
     mut census: Option<&mut crate::FramingCensus>,
     apart: &mut BTreeSet<String>,
-    in_canvas: &BTreeSet<String>,
+    options: &crate::LowerOptions,
     #[cfg(test)] work: &mut AdmissionWork,
 ) -> Option<Prepared> {
     // Without the checks that `keep_keyed_calls` leaves out, a shared body can lose a style or
@@ -1237,8 +1237,12 @@ pub(crate) fn prepare_with_expanded_tier(
     // Selective per-use-site retention (`LLP 1243.002` D4):
     // Retain every `(name, ContextKey)` variant with `>= min_uses` (capped at 2 variants per
     // component) while selectively inlining singleton, tainted, or unproved-tint sites.
+    let icons: BTreeMap<&str, _> = (file.components.iter())
+        .filter(|c| keep.contains(&c.name))
+        .filter_map(|c| Some((c.name.as_str(), crate::components_drawings::drawings(c)?)))
+        .collect();
     // The look of a button that stays in a call cannot be compared.
-    let boxed = |name: &str| in_canvas.contains(name) || !expanded.unexpanded.is_empty();
+    let boxed = |name: &str| options.in_canvas.contains(name) || !expanded.unexpanded.is_empty();
     let mut allowed_sites: Option<SiteContexts> = None;
     loop {
         if keep.is_empty() {
@@ -1360,6 +1364,7 @@ pub(crate) fn prepare_with_expanded_tier(
                     .or_insert(merged);
             }
             let mut kept_any = false;
+            let mut dropped = crate::components_census::site_drop_reason(all, had_valid_ctx, true);
             for (ctx, spans) in groups {
                 let clean: Vec<Span> = spans
                     .into_iter()
@@ -1367,6 +1372,15 @@ pub(crate) fn prepare_with_expanded_tier(
                     .collect();
                 if clean.len() < min_uses {
                     continue;
+                }
+                if let Some(drawings) = icons.get(name.as_str()) {
+                    let bodies = called.iter().skip(1).filter(|c| keep.contains(&c.name));
+                    let nodes =
+                        Node::walk(&ex.root.view).chain(bodies.flat_map(|c| Node::walk(&c.view)));
+                    if !drawings.repay(name, &clean, nodes, options.web_target) {
+                        dropped = "conditional-svg";
+                        continue;
+                    }
                 }
                 kept_any = true;
                 defs.insert((name.clone(), ctx), ());
@@ -1377,10 +1391,7 @@ pub(crate) fn prepare_with_expanded_tier(
             if kept_any {
                 next_keep.insert(name.clone());
             } else if let Some(cs) = census.as_deref_mut() {
-                cs.drop_candidate(
-                    name,
-                    crate::components_census::site_drop_reason(all, had_valid_ctx, true),
-                );
+                cs.drop_candidate(name, dropped);
             }
         }
         if allow_frames {
