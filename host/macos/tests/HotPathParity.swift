@@ -161,6 +161,7 @@ struct ExactSceneSlop {
 struct ExactSceneEffect {
   var opacity: Float = 1
   var interactive: UInt32 = 1
+  var disabled_styled: UInt32 = 0
 }
 
 struct ExactSceneSite {
@@ -747,7 +748,7 @@ func isClosedAppDialog(_ h: SessionView, _ id: UInt32, _ s: Snapshot) -> Bool {
 }
 func snapshotEffectRow(_ s: Snapshot, _ id: UInt32) -> ExactSceneEffect? { nil }
 func configureMacGlyphTextView(
-  _ v: NSView, _ id: UInt32, _ s: Snapshot, _ h: SessionView, _ i: String?
+  _ v: NSView, _ id: UInt32, _ s: Snapshot, _ h: SessionView, _ i: String?, _ pointerNone: Bool
 ) -> Bool { false }
 func configureMacImageView(
   _ v: NSView, _ id: UInt32, _ n: ExactSceneNode, _ s: Snapshot, _ h: SessionView, _ i: String?
