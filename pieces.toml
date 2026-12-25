@@ -558,6 +558,7 @@ grow = [
   [39, "Remote surface pages preserve compiled styles on ordinary and recycled elements and release initial styles when a live condition ends."],
   [31, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
   [241, "Web apps can animate departing rows and views on inert copies that follow their scroll area while replacements take input immediately."],
+  [106, "A page of a split app has to name each view its first draw needs, and that takes the visits it starts with, the loops that draw them and the panes that keep their content away."],
 ]
 
 [[piece]]
