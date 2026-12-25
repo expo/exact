@@ -638,6 +638,7 @@ extension SessionView {
       applyAppColourScopes(
         self, snapshot, revision, whole: whole, changed: touched, removed: removed)
       syncAppCaretRevision(self, revision, focusTopologyChanged || reordered)
+      if !whole { syncAppSmoothing(self, snapshot, revision, mounted: newlyMountedIds) }
     }
     syncMacTabs(self, snapshot, placementIds)
     syncMacWorkspace(self, snapshot, whole, touched, removed, revision)
@@ -1057,7 +1058,8 @@ extension SessionView {
         ellipsis: macTextEllipsis(clampInfo.overflow),
         keepsEnd: macosHasMiddleEllipsis && macTextKeepsEnd(clampInfo.overflow),
         whitespace: clampInfo.whitespace,
-        paint: snapshot.row(id, .paint), runs: runs, insets: macFieldInsets(snapshot, id))
+        paint: snapshot.row(id, .paint), runs: runs, insets: macFieldInsets(snapshot, id),
+        smoothing: MacSmoothing(snapshot, id))
       guard let linkText else {
         textView.syncMacIdentifier(identifier ?? "")
         MacParagraph.configure(self, textView, snapshot, id, !inert && !disabled, pointerNone)
