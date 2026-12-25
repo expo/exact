@@ -744,6 +744,9 @@ where
             }
         }
         let (text, input_type) = if paste {
+            // The clipboard handler can have replaced the value read before it ran.
+            let row = self.session.as_ref().unwrap().reader().get(id);
+            let props = row.as_ref().map_or(props, |row| &row.properties);
             let Ok(current) = props.owned(StringProperty::Value) else {
                 return Verdict::CommitRefused;
             };

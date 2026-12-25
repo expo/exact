@@ -479,6 +479,11 @@ fn authored_paste_appends_plain_text_and_identifies_the_edit() {
   state seen = ""
   action pasted(e: ClipboardEvent):
     seen = `${draft}|${e.text}|${e.files.length}|${e.html ?? "plain"}`
+  state code = "old"
+  action clear(_e: ClipboardEvent):
+    code = "-"
+  action enter(text: string):
+    code = text
   state source = ""
   state inserted = ""
   state caret = 0
@@ -493,6 +498,7 @@ fn authored_paste_appends_plain_text_and_identifies_the_edit() {
     column:
       input value=query input=edit aria-label="Search" testId="search"
       textarea value=draft paste=pasted input=compose aria-label="Draft" testId="draft"
+      input value=code paste=clear input=enter aria-label="Code" testId="code"
 
 test "paste into a field after typing":
   type "search" "a"
@@ -505,6 +511,9 @@ test "paste a URL":
   expect state source == "insertFromPaste"
   expect state inserted == "https://example.com"
   expect state caret == 22
+test "edit after the paste handler":
+  type "code" paste "123"
+  expect state code == "-123"
 test "type the same URL":
   type "draft" "https://example.com"
   expect state draft == "https://example.com"
@@ -514,7 +523,7 @@ test "type the same URL":
     )
     .unwrap();
     let out = exact_test(&dir.0, "app.contract");
-    assert_eq!(out.text, "3 tests, 0 failed", "{:?}", out.findings);
+    assert_eq!(out.text, "4 tests, 0 failed", "{:?}", out.findings);
     assert_eq!(
         out.result["tests"][0]["inputs"],
         serde_json::json!(["open /", r#"type search "a""#, r#"type search paste "b""#])
