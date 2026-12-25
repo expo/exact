@@ -771,7 +771,6 @@ fn open(
     let share_mode = *live
         && share
         && hoist != Hoist::None
-        && !excluded.is_empty()
         && crate::mode::retained(plan)
         && crate::mode::folded(plan, site).is_none();
     let label = live
