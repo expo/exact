@@ -595,7 +595,7 @@ const MEANS: &[(&[&str], &str)] = &[
     ),
     (
         &["switch", "Toggle"],
-        "a switch is `input type=\"checkbox\" switch checked=… change=…`, a setting on or off; an item checked off is a plain checkbox (`contract vocab input`, `contract vocab checklist`)",
+        "a switch is `input type=\"checkbox\" switch checked=… change=…`, a setting on or off; an item checked off is a checkbox (`contract vocab input`, `contract vocab checklist`)",
     ),
     (
         &["range", "slider", "Slider", "UISlider"],

@@ -212,7 +212,7 @@ component App
   control's, never its label's (`✓ Dinner`).
 - `state tip = 18 persist` keeps the choice across launches.
 
-A checklist every native host accepts:
+A checklist every host accepts:
 
 ```contract
 component App
