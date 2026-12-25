@@ -759,13 +759,12 @@ fn style_entries<const EMIT: bool>(
         let id = StyleId::from_bit(u32::from(b.id))?;
         let operand = style_operand(id);
         let literal = exact_core_plan::literal_value(p, &b);
-        if matches!(id, StyleId::LineHeight | StyleId::LetterSpacing) {
-            if let Some(Declaration::Set(StyleValue::Rem(_))) =
-                literal.as_ref().and_then(|v| parse_fn(p, &b, v))
-            {
-                body = true;
-                record(index, "body", None)?;
-            }
+        // A mounted box takes a new text size only through the body reader.
+        if let Some(Declaration::Set(StyleValue::Rem(_))) =
+            literal.as_ref().and_then(|v| parse_fn(p, &b, v))
+        {
+            body = true;
+            record(index, "body", None)?;
         }
         let mut link_math = |source: style::math::Source, insets: &mut bool| {
             if operand.is_some_and(|prop| prop.font_math()) {
