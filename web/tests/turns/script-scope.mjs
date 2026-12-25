@@ -27,10 +27,14 @@ function scope(parent, variable = false) {
 }
 
 function typedGuard(test, when) {
+  // Both sides hold after a true `&&`, and neither after a false `||`.
+  if (test.type === 'LogicalExpression' && test.operator === (when ? '&&' : '||'))
+    return typedGuard(test.left, when) ?? typedGuard(test.right, when);
   if (test.type !== 'BinaryExpression' || test.left.operator !== 'typeof' ||
-      test.left.argument.type !== 'Identifier') return;
-  if ((test.operator === '===' && (when ? test.right.value === 'function' : test.right.value === 'undefined')) ||
-      (test.operator === '!==' && when && test.right.value === 'undefined')) return test.left.argument.name;
+      test.left.argument.type !== 'Identifier' || typeof test.right.value !== 'string') return;
+  const absent = test.right.value === 'undefined';
+  if ((test.operator === '===' && absent !== when) ||
+      (test.operator === '!==' && when && absent)) return test.left.argument.name;
 }
 
 function cacheTag(test, tag) {
