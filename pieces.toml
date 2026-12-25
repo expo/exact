@@ -1964,6 +1964,7 @@ grow = [
   [251, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
   [200, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
   [1, "Apps on iOS, macOS, Android and the web can follow the network and tell a reconnect from no change, so an offline edit can be checked again when a path returns."],
+  [8, "A dialog with its own background starts where the page does instead of under the status bar."],
 ]
 
 [[piece]]
