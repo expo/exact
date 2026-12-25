@@ -614,7 +614,7 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
     // W1 seed 3e: reverting ModalChain.dispose() to retire(keeping: []) MUST fail
     // dispose_modal_chain by leaving zombie modals after ModalChain deallocates.
     let modal_dispose_seed_src = modal_src.replacen(
-        "  func dispose() {\n    dismissEpoch &+= 1\n    dismissalOwners.removeAll()\n    let active = Array(navigation.values) + retiring + displaced.map(\\.nav)\n    (navigation, outlets, order, reportedBounds) = ([:], [:], [], [:])\n    (retiring, displaced) = ([], [])\n    heldSheetLayout = nil\n    (boundsUpdatePending, pendingAnimated, needsEntryReconcile) = (false, false, false)\n    dismissDetached(active)\n  }",
+        "  func dispose() {\n    dismissEpoch &+= 1\n    dismissalOwners.removeAll()\n    let active = Array(navigation.values) + retiring + displaced.map(\\.nav)\n    (navigation, outlets, order, reportedBounds) = ([:], [:], [], [:])\n    (retiring, displaced) = ([], [])\n    (boundsUpdatePending, pendingAnimated, needsEntryReconcile) = (false, false, false)\n    dismissDetached(active)\n  }",
         "  func dispose() { retire(keeping: []) }",
         1,
     );

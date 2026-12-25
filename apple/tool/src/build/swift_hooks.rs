@@ -720,13 +720,10 @@ struct HistoryPop {
             self.gestures, "detachGestureBridge(_ id: UInt32)" => "if let view = views[id] { ExactGestureBridge.detach(view) }";
             self.gestures, "detachAllGestureBridges()" => "views.values.forEach { ExactGestureBridge.detach($0) }; GestureSessionHost.closeHost(self)";
         }
-        if super::motion::presents_transforms(self) {
-            out.push_str(TRANSFORM_FRAME_VIEW_HOOK);
-            out.push_str("  @inline(__always) func frameLayer(_ l: CALayer, _ f: CGRect) { if CATransform3DIsIdentity(l.transform) { if l.frame != f { l.frame = f } } else { (l.bounds.size, l.position) = (f.size, CGPoint(x: f.midX, y: f.midY)) } }\n");
-        } else {
-            out.push_str("  @inline(__always) func frameView(_ v: UIView, _ f: CGRect) { if v.frame != f { v.frame = f } }\n");
-            out.push_str("  @inline(__always) func frameLayer(_ l: CALayer, _ f: CGRect) { if l.frame != f { l.frame = f } }\n");
-        }
+        let transforms = super::motion::presents_transforms(self);
+        let plain = "  @inline(__always) func frameView(_ v: UIView, _ f: CGRect) { if v.frame != f { v.frame = f } }\n";
+        out.push_str(swift(transforms, TRANSFORM_FRAME_VIEW_HOOK, plain));
+        out.push_str(&frame_layer_hook(self.viewport, transforms));
         self.emit_feature_hooks(out);
         self.emit_acceptance_hooks(out);
         out.push_str("}\n");
@@ -1324,6 +1321,21 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.field, "resetRecycledInput(_ id: UInt32, _ view: UIView)";
         }
     }
+}
+
+pub fn frame_layer_hook(viewport: bool, transform: bool) -> String {
+    let j = swift(
+        viewport,
+        "joinLayout(self, l, [\"position\", \"bounds\"]) ",
+        "do ",
+    );
+    let f = format!("if l.frame != f {{ {j}{{ l.frame = f }} }}");
+    let body = if transform {
+        format!("if CATransform3DIsIdentity(l.transform) {{ {f} }} else {{ let c = CGPoint(x: f.midX, y: f.midY); if l.bounds.size != f.size || l.position != c {{ {j}{{ (l.bounds.size, l.position) = (f.size, c) }} }} }}")
+    } else {
+        f
+    };
+    format!("  @inline(__always) func frameLayer(_ l: CALayer, _ f: CGRect) {{ {body} }}\n")
 }
 
 #[cfg(test)]
