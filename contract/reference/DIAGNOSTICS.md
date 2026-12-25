@@ -7537,7 +7537,7 @@ component App:
 ### `lower-menu-placement`
 
 ```text
-`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone or `status` alone
+`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone, or `status` or `selection` alone
 ```
 
 ### `lower-menu-remove`
