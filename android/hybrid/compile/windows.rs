@@ -212,6 +212,7 @@ impl Features {
             (self.images, "images", "AppFiles"),
             (self.images, "images", "AppImages"),
             (self.images, "images", "ImageDiskCache"),
+            (self.images, "images", "ImageShrink"),
             (self.images, "images", "ImageStore"),
             (self.image_data, "images", "ImageData"),
             (self.images && self.image_sizes, "images", "ImageSizes"),

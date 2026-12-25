@@ -618,7 +618,9 @@ class ImageStore(
             } else {
                 return null
             }
-            decodeImage(src) { decoder, info, _ ->
+            var width = 0
+            var height = 0
+            val image = decodeImage(src) { decoder, info, _ ->
                 if (IMAGE_DATA && dataHeader != null) require(dataHeader == "data:${info.mimeType};base64,")
                 // Software allocator keeps GestureController software-canvas rendering safe (LLP 1240.003 D3).
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -630,13 +632,17 @@ class ImageStore(
                     val sy = bucketH.toFloat() / nh.toFloat()
                     val scale = minOf(1f, maxOf(sx, sy))
                     if (scale < 1f) {
-                        val tw = ceil(nw * scale).toInt().coerceAtLeast(1)
-                        val th = ceil(nh * scale).toInt().coerceAtLeast(1)
-                        decoder.setTargetSize(tw, th)
+                        width = ceil(nw * scale).toInt().coerceAtLeast(1)
+                        height = ceil(nh * scale).toInt().coerceAtLeast(1)
+                        // Four workers together hold at most one cache of pixels that they still have to average.
+                        decoder.shrinkTo(info, width, height, maxRamBytes / 16)
                     }
                 }
             }
-        } catch (_: Throwable) {
+            if (width == 0) image else image.with(image.bitmap.shrunk(width, height))
+        } catch (_: Exception) {
+            null
+        } catch (_: OutOfMemoryError) {
             null
         }
     }

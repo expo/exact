@@ -827,6 +827,7 @@ object PlainStubParityTest {
     image_kt.retain(|p| !p.ends_with("ExactWallClockStub.kt"));
     image_kt.push(java.join("clock/ExactWallClock.kt"));
     image_kt.push(java.join("images/ImageSizes.kt"));
+    image_kt.push(java.join("images/ImageShrink.kt"));
     image_kt.push(java.join("images/ImageStore.kt"));
     image_kt.push(java.join("images/stubs/ImageDataStub.kt"));
     image_kt.push(java.join("images/ImageDiskCache.kt"));

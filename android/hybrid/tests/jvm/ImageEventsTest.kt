@@ -589,6 +589,29 @@ internal object ImageEventsTest {
             drain()
             expect("${scene.revision}/1/1/$IMAGE_ERROR")
 
+            // A thumbnail keeps a line that is one pixel wide in the file.
+            val lined = BufferedImage(600, 600, BufferedImage.TYPE_INT_RGB)
+            for (i in 0 until 600 * 600) lined.setRGB(i % 600, i / 600, if (i % 600 == 301) 0 else 0xffffff)
+            ImageIO.write(lined, "png", File(assets, "lined.png"))
+            show(1 to "assets/lined.png", width = 96f, fit = FIT_COVER)
+            drain()
+            expect("${scene.revision}/1/1/$IMAGE_LOAD")
+            val cover = checkNotNull(store.getOrFetch("assets/lined.png", 96, 32, FIT_COVER))
+            check(cover.width == 96 && cover.height == 96) { "${cover.width} by ${cover.height}" }
+            val ink = (0 until 96).sumOf { 255 - (cover.getPixel(it, 48) and 255) }
+            check(ink in 30..50) { "a black line covers 0.16 of a pixel, or 41 of 255: got $ink" }
+
+            // Too little memory is a failed image. A method missing from the framework is not.
+            show(1 to "assets/too-large.png")
+            drain()
+            expect("${scene.revision}/1/1/$IMAGE_ERROR")
+            val crashes = LinkedBlockingQueue<Throwable>()
+            val handler = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { _, crash -> crashes.add(crash) }
+            show(1 to "assets/missing-method.png")
+            check(crashes.poll(5, TimeUnit.SECONDS) is NoSuchMethodError) { "a missing method became a failed image" }
+            Thread.setDefaultUncaughtExceptionHandler(handler)
+
             show(good)
             store.shutdown()
             batch()
