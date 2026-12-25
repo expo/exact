@@ -4876,6 +4876,7 @@ grow = [
   [164, "Desktop apps can keep Windows caption buttons visible and clickable through resizes and colour changes and show smooth circular photos without a placeholder halo."],
   [80, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
   [370, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
+  [11, "Give a part of three host files at or near the line limit a file of its own; the next changes to them would not fit"],
 ]
 
 [[piece]]
@@ -5771,6 +5772,7 @@ grow = [
   [54, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
   [11, "A reader who selects two separate pieces of text in a Markdown field can format both with one command and restore both with one Undo."],
   [31, "Show and accept a time after midnight in an overnight range on the Mac. `input type=\"time\" min=\"23:00\" max=\"02:00\"` allows 23:00 through 02:00."],
+  [10, "Give a part of three host files at or near the line limit a file of its own; the next changes to them would not fit"],
 ]
 
 [[piece]]
