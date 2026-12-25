@@ -1073,6 +1073,52 @@ fn typed_failure_words_parse_and_print_by_name() {
 }
 
 #[test]
+fn call_error_codes_round_trip_and_match_the_engine_bounds() {
+    let parse = |code: &str| {
+        let line = format!("fail call \"pay\" as error {code:?} times 2");
+        let result = contract::tests(&format!("test \"fault\"\n  {line}\n"));
+        if let Ok(tests) = &result {
+            assert_eq!(tests[0].steps[0].failure_line().unwrap(), line);
+            let json: serde_json::Value =
+                serde_json::from_str(&contract::tests_json(tests)).unwrap();
+            let step = &json[0]["steps"][0];
+            assert_eq!(step["kind"], "error");
+            assert_eq!(step["code"], code);
+            assert_eq!(step["times"], 2);
+        }
+        result
+    };
+    for code in [
+        "",
+        "!",
+        "\"\\~",
+        "a\tb",
+        "a\nb",
+        "é",
+        &"x".repeat(64),
+        &"x".repeat(65),
+    ] {
+        assert_eq!(
+            parse(code).is_ok(),
+            exact_engine_api::valid_call_failure_code(code).is_some(),
+            "{code:?}"
+        );
+    }
+    let why = parse("clipboard busy").unwrap_err().to_string();
+    assert!(
+        why.contains("clipboard_busy") && why.contains("space"),
+        "{why}"
+    );
+    let why = contract::tests("test \"fault\"\n  fail call \"pay\" as error times 1\n")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        why.contains("code") && why.contains("unknown-source, bad-arguments, unavailable"),
+        "{why}"
+    );
+}
+
+#[test]
 fn failure_kind_refusals_list_the_words_of_the_requested_family() {
     for (family, allowed) in [
         ("fetch", "timeout, refused, status, decode"),

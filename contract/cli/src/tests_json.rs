@@ -389,7 +389,13 @@ fn step_json(step: &Step, s: &mut String) {
             s.push_str("{\"op\":\"fail-call\",\"source\":");
             q(source, s);
             s.push_str(",\"kind\":");
-            q(kind.word(), s);
+            match kind {
+                contract_syntax::CallFailure::Kind(kind) => q(kind.word(), s),
+                contract_syntax::CallFailure::Error(code) => {
+                    s.push_str("\"error\",\"code\":");
+                    q(code, s);
+                }
+            }
             s.push_str(&format!(",\"times\":{times}"));
         }
         Step::DeferSend { slot, .. } | Step::ReleaseSend { slot, .. } => {
