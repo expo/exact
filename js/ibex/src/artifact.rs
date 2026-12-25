@@ -24,6 +24,7 @@ pub(super) struct VerifiedModule<'a> {
     pub(super) ibc: &'a [u8],
     pub(super) grants: StatelessGrants,
     pub(super) fetch: Vec<String>,
+    pub(super) secrets: Vec<String>,
 }
 
 pub(super) fn verified_module(bytes: &[u8]) -> Result<VerifiedModule<'_>, RuntimeFault> {
@@ -37,7 +38,7 @@ pub(super) fn verified_module(bytes: &[u8]) -> Result<VerifiedModule<'_>, Runtim
     };
     let view = verify_module_header(bytes).map_err(|e| invalid(e.to_string()))?;
     let end = ibc_end(&view).ok_or_else(|| invalid("unbounded last section".into()))?;
-    let Some((grants, fetch)) = bytes.get(end..).and_then(StatelessGrants::decode) else {
+    let Some(trailer) = bytes.get(end..).and_then(StatelessGrants::decode) else {
         return Err(invalid(format!(
             "{} bytes after the last section, which ends at {end}",
             bytes.len().saturating_sub(end)
@@ -45,8 +46,9 @@ pub(super) fn verified_module(bytes: &[u8]) -> Result<VerifiedModule<'_>, Runtim
     };
     Ok(VerifiedModule {
         ibc: &bytes[..end],
-        grants,
-        fetch,
+        grants: trailer.grants,
+        fetch: trailer.fetch,
+        secrets: trailer.secrets,
     })
 }
 

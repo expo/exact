@@ -666,6 +666,8 @@ grow = [
   [202, "Send paste, dragenter, dragleave and beforeinput to web actions, so that a page can attach a pasted screenshot, mark where a file can be dropped, and answer the browser's own Undo."],
   [41, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
   [7, "A web app that uses passkeys carries the adapter, and an open request does not hold up other module calls. An app without the package keeps its bytes."],
+  [62, "Restore the focus on a split release page after a reload and Back. A page of a split site can leave its history entry before its router has loaded."],
+  [39, "Type exact:modules for an editor and name it in a refused import. An editor marks `import { moduleURL } from \"exact:modules\"` in the `web/index.ts` of a local module as an unknown module."],
 ]
 
 [[piece]]
@@ -891,6 +893,7 @@ grow = [
   [250, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
   [3, "say how to open an app that `exact dev --once` built, and stop on a mistake in its own Swift (LLP 1272)."],
   [43, "`exact dev` prints the target check's error, with the line and the repair, for a page that its host cannot run."],
+  [7, "Run exact:secrets in hostless tests and refuse disclosed values. An app.ts that imports exact:secrets can now run in exact test and exact verify."],
 ]
 
 [[piece]]
@@ -2114,6 +2117,7 @@ grow = [
   [114, "Add app actions to the selection menus of iOS and macOS. A button with -exact-menu=\"selection\" joins the menu that the system shows for selected text in the plain input or textarea directly before it."],
   [57, "The iOS development host refuses a page that its engine cannot run before it starts, names the line, and shows the reason when a session still fails."],
   [7, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
+  [17, "Publish Apple archives when Cargo's registry is a link."],
 ]
 
 [[piece]]
@@ -2222,6 +2226,7 @@ grow = [
   [34, "`exact verify` scrolls to a control before it calls it unreachable (LLP 1196 D5b)."],
   [56, "Let a hostless test hold back the reply to an app call. `defer call \"<name>\"` keeps replies to an app source or package operation pending, and `release call \"<name>\" [times N]` delivers them in the order they became ready."],
   [14, "`exact verify` names a limit of its analysis that no edit of the app removes as not proven, apart from what the author can settle (LLP 1194 D2.1)."],
+  [89, "Run exact:secrets in hostless tests and refuse disclosed values. An app.ts that imports exact:secrets can now run in exact test and exact verify."],
 ]
 
 [[piece]]
@@ -3408,6 +3413,7 @@ grow = [
   [87, "Select the admitted app build on an Ibex dependency and share the native bytecode request (LLP 1208 D4)."],
   [40, "Admit ordinary TypeScript names, guards and escapes in app.ts. Six forms of app.ts were judged differently from the program that runs."],
   [1, "A native module's build folder has a short name, so that a Windows release links in an app folder with a longer path."],
+  [37, "Run exact:secrets in hostless tests and refuse disclosed values. An app.ts that imports exact:secrets can now run in exact test and exact verify."],
 ]
 
 [[piece]]
@@ -4831,6 +4837,7 @@ grow = [
   [5, "Link Android's Hello as one fixed text. Apple's Hello and the Android view host leave out what an app of one literal text cannot use."],
   [47, "An Android app can play, schedule and change its own short sounds."],
   [62, "The build of an Android app joins the styleables that its libraries share and keeps the views that only a layout names."],
+  [12, "Accept what more Android libraries declare. Google sign-in through Credential Manager, Play review and integrity, and Sentry could not enter an app, because the build refused entries in their manifests, shrinker rules and archives."],
 ]
 
 [[piece]]

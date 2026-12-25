@@ -219,6 +219,7 @@ impl IbexActorRuntime {
         engine.counters.reset();
         engine.host_state.borrow_mut().reset_for_turn();
         let verified = crate::verified_module(&module.module().bytes)?;
+        crate::refuse_unkept_secrets(&verified, false)?;
         let grants = engine.apply_grant_limit(verified.grants);
         let local = carrier.map(Host::open).transpose()?;
         engine.turn_host = local.as_ref().map(|_| turn_host::HostBinding::default());
