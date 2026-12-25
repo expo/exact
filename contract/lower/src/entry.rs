@@ -1,7 +1,7 @@
 use crate::cx::{LowerCapture, LowerCx, LowerOptions};
 use crate::{
     bundled, check_collection_port, lower_with_sites, origin::Origin, termination, theme, warnings,
-    CaptureSites, LowerError, Profile, Sites, MAX_REFUSALS,
+    CaptureSites, LowerError, Profile, Sites,
 };
 use contract_analyze::Analysis;
 use contract_types::Checked;
@@ -96,8 +96,7 @@ fn check_no_typed_holes(file: &contract_syntax::File) -> Result<(), Vec<LowerErr
 }
 
 /// Lower, reporting every independent refusal: each element and each of its
-/// attributes is lowered whatever its siblings' fate (at most
-/// [`MAX_REFUSALS`]). `capture` selects the source sites to return;
+/// attributes is lowered whatever its siblings' fate. `capture` selects the source sites to return;
 /// `profile` is the surface the plan is for. `warned` collects diagnostics using
 /// the same control appearance decisions as the plan.
 pub fn lower_all(
@@ -691,11 +690,7 @@ fn finish_lower_result(
         Err(errors) => Err(errors),
     }
     .map_err(|errors| {
-        crate::error::merge_refusals(
-            asset_errors,
-            errors.into_iter().chain(unnamed).collect(),
-            MAX_REFUSALS,
-        )
+        crate::error::merge_refusals(asset_errors, errors.into_iter().chain(unnamed).collect())
     });
     result.map_err(|errors| theme::shown_errors(cx, errors))
 }

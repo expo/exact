@@ -71,6 +71,7 @@ pub(crate) struct Modules {
     pub(crate) file_input: bool,
     pub(crate) account_sources: bool,
     file_drop: bool,
+    file_paste: bool,
     /// Native view tag -> `(extension, view_name)` for both package views and app-owned `modules/web/`.
     pub(crate) views: BTreeMap<String, (String, String)>,
 }
@@ -115,7 +116,10 @@ impl Modules {
                 .any(|n| n.node_type == NodeType::NativeView as u8)
             && app_web_entry(app).is_none()
             && !app_sources(manifest)
-            && !plan.handlers.iter().any(|h| h.event == EventKind::Drop)
+            && !plan
+                .handlers
+                .iter()
+                .any(|h| matches!(h.event, EventKind::Drop | EventKind::Paste))
         {
             return Ok(());
         }
@@ -283,11 +287,12 @@ impl Modules {
         let file_drop = plan
             .view_handlers()
             .any(|h| h.event == EventKind::Drop && plan.action(h.action).params.len > h.args.len);
+        let file_paste = plan.view_handlers().any(|h| plan.reads_paste_files(&h));
         let mut inputs = plan
             .view_nodes()
             .filter(|(site, node)| is_file_input(plan, *site, node))
             .peekable();
-        let file_picker = file_drop || trusted && inputs.peek().is_some();
+        let file_picker = file_drop || file_paste || trusted && inputs.peek().is_some();
         let file_input = trusted
             && inputs.any(|(_, node)| {
                 plan.events(&node)
@@ -368,6 +373,12 @@ impl Modules {
                     .into(),
             );
         }
+        if file_paste && !(trusted && loaders.contains_key("app")) {
+            return Err(
+                "a paste action reading `files` needs an app-sources web module with pickFiles"
+                    .into(),
+            );
+        }
         if loaders.is_empty() {
             return Ok(modules);
         }
@@ -427,6 +438,7 @@ impl Modules {
             file_picker: file_picker && loaders.contains_key("app"),
             file_input,
             file_drop,
+            file_paste,
             loaders,
             configs,
             grants,
@@ -654,6 +666,13 @@ pub(crate) fn is_file_input(plan: &Plan, site: usize, node: &NodesRow) -> bool {
         && props::literal(plan, site, PropId::Type).as_deref() == Some("file")
 }
 
+/// Whether a drop that reaches no action must send `dragleave` to its target.
+fn marks_drop(plan: &Plan) -> bool {
+    plan.handlers
+        .iter()
+        .any(|h| h.event == EventKind::Dragleave)
+}
+
 pub(crate) fn handler(
     plan: &Plan,
     h: &exact_plan::HandlersRow,
@@ -664,7 +683,16 @@ pub(crate) fn handler(
     if plan.action(h.action).params.len > h.args.len {
         match event.carried {
             Carried::Files => return Ok(format!("fileChange({handler})")),
-            Carried::Drag => return Ok(format!("fileChange({handler},readDrop)")),
+            Carried::Drag => {
+                return Ok(if marks_drop(plan) {
+                    format!("fileDrop({handler})")
+                } else {
+                    format!("fileChange({handler},readDrop)")
+                })
+            }
+            Carried::Paste(_) if plan.reads_paste_files(h) => {
+                return Ok(format!("filePaste({handler})"))
+            }
             _ => {}
         }
     }
@@ -733,9 +761,10 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     );
     let grants = quote(&m.grants);
     let host_url = import(&m.host);
-    let picker = optional(m.file_input || m.file_drop, || {
+    let picker = optional(m.file_input || m.file_drop || m.file_paste, || {
         let picker = select_template(include_str!("file-picker.js"), "input", m.file_input);
-        let picker = select_template(&picker, "drop", m.file_drop);
+        let picker = select_template(&picker, "drag", m.file_drop && marks_drop(plan));
+        let picker = select_template(&picker, "paste", m.file_paste);
         crate::events::compact_script(&select_template(&picker, "login", m.account_sources))
     });
     let login = pick(m.account_sources, ",login:accountSource");
