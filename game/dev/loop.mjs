@@ -12,9 +12,10 @@ import { parseDevArgs, Refusal } from './line.mjs';
 import { assetName, pageHeaders } from './place.mjs';
 import { captureSnapshot, copyGenerationArtifacts, engineHead, ignoredPreview, previewJSON } from './snapshot.mjs';
 
-function watchGame(game, snapshotDir, edit) {
+function watchGame(game, snapshotDir, edit, pageFiles = []) {
   return fsWatch(game.dir, { recursive: true }, (_, filename) => {
-    if (!filename || !ignoredPreview(String(filename).replace(/\\/g, '/'), game.dir, snapshotDir)) edit();
+    const name = filename && String(filename).replace(/\\/g, '/');
+    if (!name || pageFiles.includes(name) || !ignoredPreview(name, game.dir, snapshotDir)) edit();
   });
 }
 export { parseDevArgs };
@@ -1047,7 +1048,7 @@ async function runDev(game, opts, seams, env, cacheRoot, buildRoot, signal) {
   let watcher;
   try {
     if (opts.once || signal.aborted) return await buildLoop.trigger();
-    if (!opts.stdin) watcher = watchGame(game, shared.snapshotDir, buildLoop.trigger);
+    if (!opts.stdin) watcher = watchGame(game, shared.snapshotDir, buildLoop.trigger, [page.htmlFile, ...page.files ?? []]);
     output.log(`game dev: serving ${webServer.url}`);
     const first = buildLoop.trigger();
     if (opts.stdin) {

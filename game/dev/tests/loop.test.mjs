@@ -1280,6 +1280,39 @@ for await (const chunk of Bun.stdin.stream()) {
     }
   }, 15_000);
 
+  test('web dev publishes an edit to a declared page file in an output directory', async () => {
+    const game = makeFakeGame();
+    mkdirSync(join(game.dir, 'dist'));
+    const file = join(game.dir, 'dist/app.js');
+    writeFileSync(file, 'first');
+    writeFileSync(join(game.dir, 'page.mjs'), "export default { files: ['./dist/app.js'] };");
+    const stopped = Promise.withResolvers();
+    const timeout = setTimeout(() => stopped.reject(new Error('missed the page edit')), 10_000);
+    let url;
+    const served = [];
+    try {
+      await dev(game, ['--port', '0'], {
+        env: { EXACT_GAME_DEV_CACHE: makeTemp('exact-page-watch-') },
+        stopped: stopped.promise,
+        compileWasm: async ({ snapshotDir }) => ({ ok: true, artifactPath: join(snapshotDir, 'src/lib.rs') }),
+        generateSchema: async () => ({ ok: true, schemaSource: 'export {};' }),
+        output: {
+          error: message => stopped.reject(new Error(message)),
+          async log(line) {
+            url ??= line.match(/serving (.+)/)?.[1];
+            if (!line.includes(' ready ')) return;
+            served.push(await (await fetch(url + '/dist/app.js')).text());
+            if (served.at(-1) === 'second') stopped.resolve();
+            else writeFileSync(file, 'second');
+          },
+        },
+      });
+      expect(served).toEqual(['first', 'second']);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }, 15_000);
+
   test('createLoopController serializes close() and restart() against in-flight reload without TypeError or leaked instances', async () => {
     const game = makeFakeGame();
     const cacheRoot = makeTemp('exact-loop-race-');
