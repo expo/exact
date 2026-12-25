@@ -59,6 +59,7 @@ pub(crate) struct Selection {
     pub(crate) locale: bool,
     pub(crate) root_font: bool,
     haptic: bool,
+    sounds: bool,
     pub window: bool,
     pub(crate) open_window: bool,
     /// True only when a synchronous user-input handler reaches a command requiring
@@ -299,6 +300,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.blur |= name == "blur";
                     seen.root_font |= name == "setRootFontSize";
                     seen.haptic |= name == "haptic";
+                    seen.sounds |= exact_plan::SOUND_COMMANDS.contains(&name);
                     seen.event_commands |= matches!(name, "preventDefault" | "stopPropagation");
                 }
             }
@@ -648,6 +650,12 @@ pub(crate) fn lower(
         ("setRootFontSize", [value]) => {
             return Ok(format!("browserCommands.push([setRootFontSize,{value}]);"));
         }
+        (name, args) if exact_plan::SOUND_COMMANDS.contains(&name) => {
+            if plan.sounds.is_empty() {
+                return Err("Declare a WAV file with `sound \"assets/kick.wav\"` before using sound commands.".into());
+            }
+            return Ok(format!("browserCommands.push([soundCommand,['{name}',{}]]);", args.join(",")));
+        }
         ("haptic", [kind]) => return Ok(format!("browserCommands.push([hapticCue,{kind}]);")),
         ("blur", []) => return Ok("browserCommands.push([blurActive]);".into()),
         ("blur", [id]) => return Ok(format!("browserCommands.push([blurActive,{id}]);")),
@@ -731,6 +739,7 @@ impl Selection {
             || self.root_font
             || self.locale
             || self.haptic
+            || self.sounds
             || self.close_dialog
             || self.dialog && self.defer_dialog
     }
@@ -947,6 +956,24 @@ pub(crate) fn wire(
         script.push_str(include_str!("route-keys.js"));
     }
     script.push_if(selection.root_font, include_str!("root-font.js"));
+    if selection.sounds {
+        let files: Vec<_> = plan
+            .sounds
+            .iter()
+            .map(|sound| {
+                let path = plan.str(sound.src);
+                (
+                    path,
+                    (
+                        crate::assets::url_for(plan, path),
+                        sound.frames as f64 / sound.rate as f64,
+                    ),
+                )
+            })
+            .collect();
+        let files = serde_json::to_string(&files).unwrap();
+        script.push_str(&include_str!("sounds.js").replace("SOUND_FILES", &files));
+    }
     if selection.haptic {
         let kinds = serde_json::to_string(&exact_plan::HAPTIC_KINDS).unwrap();
         script.push_str(&format!("const hapticKinds={kinds};"));

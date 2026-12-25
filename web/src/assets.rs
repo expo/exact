@@ -1044,6 +1044,9 @@ pub(crate) fn collect(
     for (name, _) in sources.iter().map(String::as_str).filter_map(local_asset) {
         add(&mut result, name)?;
     }
+    for sound in &plan.sounds {
+        add(&mut result, plan.str(sound.src))?;
+    }
     for name in &fonts {
         add(&mut result, name)?;
     }
