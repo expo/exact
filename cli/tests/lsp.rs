@@ -44,6 +44,8 @@ impl Editor {
         }));
         assert_eq!(caps["capabilities"]["textDocumentSync"], 1);
         assert!(caps["capabilities"]["completionProvider"].is_object());
+        assert_eq!(caps["capabilities"]["hoverProvider"], true);
+        assert!(caps["capabilities"]["signatureHelpProvider"].is_object());
         editor
     }
 
@@ -93,11 +95,15 @@ impl Editor {
 
     /// Send `marked` without its `|` and ask for completion there.
     fn complete(&mut self, uri: &str, version: i32, utf8: bool, marked: &str) -> Value {
+        self.at("completion", uri, version, utf8, marked)
+    }
+
+    fn at(&mut self, method: &str, uri: &str, version: i32, utf8: bool, marked: &str) -> Value {
         let (before, after) = marked.split_once('|').unwrap();
         self.edit(uri, version, &format!("{before}{after}"));
         let row = before.rsplit('\n').next().unwrap();
         self.send(
-            json!({"method":"textDocument/completion","id":"query","params":{
+            json!({"method":format!("textDocument/{method}"),"id":"query","params":{
                 "textDocument":{"uri":uri},
                 "position":{"line":before.matches('\n').count(),"character":units(row, utf8)}
             }}),
@@ -750,5 +756,202 @@ fn completions_reach_wrapped_nested_broken_and_unused_sources() {
     assert_eq!(names, ["title"]);
     let fields = labels(&editor.complete(&row, 2, false, &format!("{part}user.|")));
     assert_eq!(fields, ["name", "age"]);
+    editor.quit();
+}
+
+#[test]
+fn hover_and_definition_read_the_same_unsaved_declaration() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = uri(&dir.path().join("app.contract"));
+    let lib = uri(&dir.path().join("row.contract"));
+    let mut editor = Editor::start(json!({}), json!([]));
+    editor.edit(&lib, 1, "type Item = { name: string }\nstyle Card:\n  padding=8\ncomponent Row(item: Item):\n  view:\n    text item.name\n");
+    let source = "use Row, Card, Item from \"./row.contract\"\ncomponent App:\n  state entry = Item(name=\"ok\")\n  view:\n    column:\n      text entry.name class=Card\n      Row(item=entry)\n";
+    let mut version = 0;
+    for (name, expected, target, line, col) in [
+        ("Row", "component Row(item: Item)", &lib, 3, 10),
+        ("item", "prop item: Item", &lib, 3, 14),
+        ("entry", "state entry: Item", &app, 2, 8),
+        ("Item", "type Item", &lib, 0, 5),
+        ("Card", "style Card", &lib, 1, 6),
+    ] {
+        let mut marked = source.to_string();
+        marked.insert(source.rfind(name).unwrap() + 1, '|');
+        version += 1;
+        let hover = editor.at("hover", &app, version, false, &marked);
+        let text = hover["contents"]["value"].as_str().unwrap();
+        assert!(text.contains(expected), "{text}");
+        if name == "Item" {
+            assert!(text.contains("name: string"), "{text}");
+        }
+        version += 1;
+        let dest = editor.at("definition", &app, version, false, &marked);
+        assert_eq!(dest["uri"], *target, "{name}");
+        assert_eq!(dest["range"]["start"], json!({"line":line,"character":col}));
+    }
+    let changed = source.replace("item=entry", "item=ent|ryNew.");
+    assert!(editor
+        .at("hover", &app, version + 1, false, &changed)
+        .is_null());
+    editor.quit();
+}
+
+#[test]
+fn vocabulary_hover_and_design_token_locations_follow_the_live_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = uri(&dir.path().join("app.contract"));
+    let design = dir.path().join("app.forma");
+    std::fs::write(&design, "forma palette\ntheme\n  tone.brand = #123456\n").unwrap();
+    let mut editor = Editor::start(json!({}), json!([]));
+    let view = "component App:\n  view:\n    ";
+    let style = "style Card:\n  color=\"tone.br|and\"";
+    for (i, (marked, expected)) in [
+        (format!("{view}bu|tton \"Save\""), "An unstyled button"),
+        (
+            format!("{view}button \"🪴\" dis|abled=true"),
+            "disabled: bool",
+        ),
+        ("style Card:\n  dis|play=\"flex\"".into(), "flex"),
+        (style.into(), "tone.brand: color"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let hover = editor.at("hover", &app, i as i32 + 1, false, &marked);
+        assert!(
+            hover["contents"]["value"]
+                .as_str()
+                .unwrap()
+                .contains(expected),
+            "{hover}"
+        );
+    }
+    let var = style.replace("tone.br|and", "var(--tone.br|and)");
+    let dest = editor.at("definition", &app, 5, false, &var);
+    assert_eq!(dest["uri"], uri(&design));
+    assert_eq!(
+        dest["range"],
+        json!({"start":{"line":2,"character":2},"end":{"line":2,"character":12}})
+    );
+    assert!(editor
+        .at("hover", &app, 6, false, &format!("{view}text \"bu|tton\""))
+        .is_null());
+    editor.quit();
+}
+
+#[test]
+fn signature_help_tracks_nested_and_named_arguments_before_the_call_parses() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = uri(&dir.path().join("app.contract"));
+    let mut editor = Editor::start(json!({}), json!([]));
+    let lib = uri(&dir.path().join("row.contract"));
+    editor.edit(
+        &lib,
+        1,
+        "component Row(title: string, count: number):\n  view:\n    text title\n",
+    );
+    let view = "use Row as Tile from \"./row.contract\"\nfn label(s: string, n: number) -> string = s\ncomponent App:\n  view:\n    ";
+    let incomplete = format!(
+        "{view}Local(count=|\ncomponent Local(count: number):\n  view:\n    text \"Count\"\n"
+    );
+    let help = editor.at("signatureHelp", &app, 1, false, &incomplete);
+    assert_eq!(
+        help["signatures"][0]["label"], "Local(count: number)",
+        "{help}"
+    );
+    editor.edit(
+        &app,
+        2,
+        &format!("{view}Tile(title=label(\"x\", 2), count=1)\n"),
+    );
+    for (i, (line, param, index)) in [
+        ("text label(\"a,b\", |", "n: number", 1),
+        ("text label(formatNumber(1, |", "decimal", 1),
+        ("Tile(\n      count=|", "count: number", 1),
+        ("Tile(count=round(4), title=|)", "title: string", 0),
+        ("Tile(count=round(4), |", "title: string", 0),
+        ("text `Total ${formatNumber(42, |", "decimal", 1),
+        ("text \"abc\".slice(0, |", "number", 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let help = editor.at(
+            "signatureHelp",
+            &app,
+            i as i32 + 3,
+            false,
+            &format!("{view}{line}"),
+        );
+        assert_eq!(help["activeParameter"], index, "{help}");
+        let sig = &help["signatures"][0];
+        let label = sig["parameters"][index]["label"].as_str().unwrap();
+        assert!(
+            label.contains(param) && sig["label"].as_str().unwrap().contains(label),
+            "{sig}"
+        );
+    }
+    assert!(editor
+        .at(
+            "signatureHelp",
+            &app,
+            10,
+            false,
+            &format!("{view}text label(\"a,b\", 2)|")
+        )
+        .is_null());
+    editor.quit();
+}
+
+#[test]
+fn test_steps_complete_names_from_the_unsaved_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = uri(&dir.path().join("app.contract"));
+    let tests = uri(&dir.path().join("app.test.contract"));
+    let mut editor = Editor::start(json!({}), json!([]));
+    editor.edit(
+        &app,
+        1,
+        "component App:\n  state draft = \"Hi\"\n  view:\n    text draft testId=\"draft-name\"\n",
+    );
+    for (i, (step, name)) in [
+        ("tap \"dra|", "draft-name"),
+        ("expect tree has dra|", "draft-name"),
+        ("expect state dra|", "draft"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let items = editor.complete(
+            &tests,
+            i as i32 + 1,
+            false,
+            &format!("test \"draft\":\n  {step}"),
+        );
+        assert_eq!(labels(&items), [name]);
+    }
+    editor.quit();
+}
+
+#[test]
+fn attribute_completion_ignores_an_unfinished_sibling() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = uri(&dir.path().join("app.contract"));
+    let mut editor = Editor::start(json!({}), json!([]));
+    let view = "component App:\n  view:\n    column:\n      text user.\n      ";
+    let items = editor.complete(
+        &app,
+        1,
+        false,
+        &format!("{view}button \"Save\" pr| disabled=true"),
+    );
+    assert_eq!(labels(&items), ["press"]);
+    let items = editor.complete(
+        &app,
+        2,
+        false,
+        &format!("{view}button \"Save\" disa| disabled=true"),
+    );
+    assert!(labels(&items).is_empty());
     editor.quit();
 }

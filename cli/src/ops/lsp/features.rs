@@ -1,4 +1,5 @@
 mod completion;
+mod help;
 use super::*;
 use contract_syntax::{lex_raw, Span};
 use serde::Deserialize;
@@ -19,6 +20,7 @@ struct Symbol {
     end_col: u32,
     to: Option<usize>,
     owner: Option<String>,
+    component: Option<String>,
     #[serde(rename = "type")]
     ty: Option<String>,
 }
@@ -85,7 +87,8 @@ impl Server {
                 .collect();
             return Some(Value::Array(actions));
         }
-        // Only navigation may use the last parsed revision. Edits always target live text.
+        let hover = method == "textDocument/hover";
+        // Only read-only requests may use the last parsed revision. Edits always target live text.
         let rename = method == "textDocument/rename";
         let format = method == "textDocument/formatting";
         let source = |d: &Buffer| {
@@ -97,6 +100,12 @@ impl Server {
         };
         self.compiler
             .set_contract_overlays(self.docs.iter().map(|(path, d)| (path, source(d))));
+        if method == "textDocument/signatureHelp" {
+            let live = doc.text.clone();
+            let result = self.signature(file, &p["position"]);
+            self.compiler.set_contract_overlay(file, live);
+            return result;
+        }
         if format {
             let new = self.compiler.format_source(file, &doc.text).ok()?;
             return Some(json!([{"range":self.range(&doc.text,0,doc.text.len()),"newText":new}]));
@@ -105,7 +114,12 @@ impl Server {
         let app = self.root(file);
         let mut root = app.as_path();
         let symbols = loop {
-            let graph = match self.compiler.symbols_json(root, None) {
+            let graph = if hover {
+                self.compiler.editor_symbols_json(root, None)
+            } else {
+                self.compiler.symbols_json(root, None)
+            };
+            let graph = match graph {
                 Ok(json) => json,
                 Err(partial) if !rename => partial.json,
                 Err(_) => return None,
@@ -147,6 +161,18 @@ impl Server {
             if s.file != file || Some(s.line as u64) != at.0.and_then(|n| n.checked_add(1)) {
                 return false;
             }
+            if !Arc::ptr_eq(&doc.parsed, &doc.text) && !rename {
+                let Some((a, b)) = s.offsets(&doc.parsed) else {
+                    return false;
+                };
+                let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-');
+                if doc.text.get(a..b) != doc.parsed.get(a..b)
+                    || doc.text[..a].ends_with(word)
+                    || doc.text[b..].starts_with(word)
+                {
+                    return false;
+                }
+            }
             location(s).is_some_and(|loc| {
                 position(&loc["range"]["start"]) <= at && at < position(&loc["range"]["end"])
             })
@@ -155,8 +181,15 @@ impl Server {
             .definitions
             .iter()
             .position(hit)
-            .or_else(|| symbols.references.iter().find(|s| hit(s))?.to)?;
+            .or_else(|| symbols.references.iter().find(|s| hit(s))?.to);
+        if index.is_none() && (hover || method == "textDocument/definition") {
+            return self.vocabulary(file, &p["position"], hover);
+        }
+        let index = index?;
         let def = symbols.definitions.get(index)?;
+        if hover {
+            return self.describe(def);
+        }
         if method == "textDocument/definition" {
             return location(def);
         }

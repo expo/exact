@@ -153,6 +153,7 @@ fn each_suggested_attribute_checks_on_a_host() {
             "column-count" | "column-rule-width" | "datetime" | "maxlength" | "rows" => "1",
             "box-shadow"
             | "text-shadow"
+            | "text-fit"
             | "filter"
             | "backdrop-filter"
             | "mask-image"
