@@ -80,7 +80,23 @@ async function disclosure(e, send) {
   await after(tap('#shut summary'), {open: [true, false], turns: '15', draft, focus: ''});
   await after(tap('#to-never'), {open: [true, false], turns: '25', draft, focus: ''});
 }
-test('state opens and closes a disclosure, one action for each activation', () => page('disclosure', disclosure));
+test('state opens and closes a disclosure, one action for each activation', async () => {
+  for (const name of ['disclosure', 'disclosure-large', 'disclosure-routed']) await page(name, disclosure);
+});
+async function smallDisclosure(e, send) {
+  const see = () => e(`[document.querySelector('details').open, document.querySelector('input').checked]`);
+  for (const [selector, state] of [
+    ['#label > *', [true, false]], ['#agree > *', [true, true]], ['#agree input', [true, false]], ['#label > *', [false, false]],
+  ]) {
+    await pointer(e, send, selector);
+    expect(await see()).toEqual(state);
+  }
+}
+test('a page without turns opens its disclosure, and a control in the summary keeps its press', () => page('disclosure-small', smallDisclosure));
+test('a disclosure that takes the press of a control in its summary is refused', async () => {
+  for (const [from, to] of [['button,label,', 'button,'], ['e => e.stopPropagation(), {once', '() => {}, {once']])
+    await expect(page('disclosure-small', smallDisclosure, s => once(s, from, to))).rejects.toThrow(/toEqual/);
+});
 test('a disclosure that the browser toggles, opens in silence, keeps open or draws on two lines is refused', async () => {
   const seeds = ['event.preventDefault();', 'summary.click();', 'target.open = open();',
     '[data-exact-layout=s]{display:inline}', 'display:-webkit-inline-box!important;'];

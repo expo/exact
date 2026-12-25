@@ -107,7 +107,7 @@ component App:
       textarea bind=draft aria-label="Note"
 ```
 
-A click, Space or Enter on the summary runs `toggle` once. So does the browser when it opens the section for a search in the page or a link to a fragment inside it. The section opens and closes with the state, so an action that leaves `expanded` alone keeps it as it is. A change of `expanded` in another action runs no `toggle`. The content stays in the page while it is closed and keeps its text. Without `open` and `toggle`, the browser keeps the state and the section needs no script.
+A click, Space or Enter on the summary runs `toggle` once. A button, link or field in the summary keeps its own press. When the browser opens the section itself, for a search in the page or a link to a fragment inside it, it runs `toggle` once too. The section opens and closes with the state, so an action that leaves `expanded` alone keeps it as it is. A change of `expanded` in another action runs no `toggle`. The content stays in the page while it is closed and keeps its text. Without `open` and `toggle`, the browser keeps the state and the section needs no script.
 
 A `text` in the summary stands beside the browser's marker. With `line-clamp=1` it ends in an ellipsis. `display="flex"` on the summary removes the marker.
 

@@ -81,7 +81,6 @@ pub(crate) struct Page {
     /// The page holds a script that needs nothing from the app (`run_fixed`).
     pub(crate) fixed_script: bool,
     pub(crate) press_haptic: bool,
-    pub(crate) disclosure: bool,
     pub(crate) file_symbol: bool,
     pub(crate) command_key: bool,
     pub(crate) window_baked: bool,
@@ -494,7 +493,8 @@ pub(crate) fn project_plan<'p>(
         if popover() && here() {
             page.note_popover(plan, site);
         }
-        page.disclosure |= crate::disclosure::held(plan, site) && here();
+        // Without a script the browser alone opens it.
+        page.boot.disclosure |= active && crate::disclosure::held(plan, site) && here();
     }
     crate::tooltip::publish(plan, &mut page);
     let motion = &plan.facts.motion;
@@ -504,9 +504,11 @@ pub(crate) fn project_plan<'p>(
     if page.press_haptic && context.census.embed.is_none() {
         crate::press_haptic::publish(&mut page, plan.session_fieldset(context.census));
     }
-    if page.disclosure && context.census.embed.is_none() {
+    if page.boot.disclosure && context.census.embed.is_none() {
         let root = crate::embed_build::script_root(context.census.fragment.as_deref());
-        page.run_once(&crate::disclosure::install(&root));
+        // The session adopts the page's boxes by their places, so it may not find a script there.
+        let leave = pick(!page.adopts, "document.currentScript.remove();");
+        page.run_once(&(crate::disclosure::install(&root) + leave));
     }
     page.command_key = plan.facts.command_key.get();
     if page.command_key && context.census.embed.is_none() {

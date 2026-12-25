@@ -33,6 +33,16 @@ pub(crate) fn held(plan: &Plan, site: usize) -> bool {
         && summary(plan, NodesId(site as u32))
 }
 
+/// Whether a template of the page's scripts holds one.
+pub(crate) fn selected(plan: &Plan) -> bool {
+    plan.view_nodes().any(|(site, node)| {
+        held(plan, site) && crate::regions::included(plan, node.parent, node.arm)
+    })
+}
+
+/// What a page that sleeps until the first press adds to its list of buttons.
+pub(crate) const PRESSED: &str = ",summary[data-exact-open]";
+
 pub(crate) fn install(arguments: &str) -> String {
     format!(
         "({})({arguments});",

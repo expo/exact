@@ -339,7 +339,7 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
         ));
     }
 
-    if page.disclosure {
+    if page.boot.disclosure {
         adapter.push(';');
         adapter.push_str(&crate::disclosure::install("r,routeEmbedAc.signal"));
     }

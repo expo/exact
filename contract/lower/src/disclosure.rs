@@ -13,8 +13,13 @@ fn refuse<T>(message: String, span: Span) -> Result<T, LowerError> {
     err("lower-details", message, span)
 }
 
-fn is_summary(n: &Node) -> bool {
-    matches!(n, Node::Element { tag, .. } if tag == "summary")
+/// Whether the node is a summary, or a condition or loop that holds one.
+fn holds_summary(node: &Node) -> bool {
+    match node {
+        Node::Element { tag, .. } => tag == "summary",
+        Node::Use { .. } => false,
+        _ => node.children().any(holds_summary),
+    }
 }
 
 fn attr(name: &str, value: Expr, span: Span) -> Attr {
@@ -66,7 +71,7 @@ impl Lowerer<'_> {
         }
         let Some((Node::Element { attrs: label, .. }, content)) = children
             .split_first()
-            .filter(|(first, _)| is_summary(first))
+            .filter(|(first, _)| holds_summary(first))
         else {
             return refuse(
                 format!(
@@ -75,7 +80,7 @@ impl Lowerer<'_> {
                 children.first().map_or(span, Node::span),
             );
         };
-        if let Some(second) = content.iter().find(|n| is_summary(n)) {
+        if let Some(second) = content.iter().find(|n| holds_summary(n)) {
             return refuse("A `details` has one `summary`.".into(), second.span());
         }
         if let Some(a) = label.iter().find(|a| a.name == "press") {

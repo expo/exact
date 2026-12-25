@@ -69,6 +69,11 @@ fn a_disclosure_that_state_cannot_follow_is_refused() {
             "lower-details A `details` has one `summary`",
         ),
         (
+            field.into(),
+            format!("{field}        if expanded:\n          summary \"Two\"\n"),
+            "lower-details A `details` has one `summary`",
+        ),
+        (
             "      button".into(),
             "      summary \"Alone\"\n      button".into(),
             "lower-details Put `summary` directly inside a `details`",
