@@ -578,13 +578,11 @@ fn prepare_inner(
     }
     let grouped_pointer = if options.fragment.is_none() {
         let grouped = grouped::pointer_checks(&compiled);
-        let templates = manifest["web_image_templates"].as_object();
-        census.pointer = viewport_pointer::lower(
-            &mut compiled,
-            templates.is_some_and(|names| !names.is_empty()),
-        );
+        let templates =
+            (manifest["web_image_templates"].as_object()).is_some_and(|names| !names.is_empty());
+        census.pointer = viewport_pointer::lower(&mut compiled, templates);
         if !options.development && census.embed.is_none() {
-            census.pointer.lower_media_styles(&mut compiled);
+            census.pointer.lower_media_styles(&mut compiled, templates);
         }
         grouped
     } else {

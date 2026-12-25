@@ -179,7 +179,9 @@ component App:
       else:
         button (on ? "Yes" : "Toggle") press=toggle
 `);
-    expect(app.read('index.html')).not.toContain('<script');
+    // The page without a session has only the script that reloads it on Back.
+    expect(app.read('index.html')).not.toContain("'online'");
+    expect(app.read('routes/2.html')).toContain("'online'");
     expect(app.result.static_route_reasons?.['index.html']).toBeUndefined();
     await visitMark(visit, app, undefined, {
       html:app.read('routes/2.html'), path:'/page0/42',

@@ -244,17 +244,19 @@ component App:
 #[test]
 fn a_template_reaches_modules_pointer_tints_and_leaves_posters_alone() {
     const BADGE: &str = r#"      image "assets/poster.svg" alt="Badge" width=8 height=8"#;
-    let source = format!(
-        r##"type Device = {{pointer: string}}
+    let source = |test: &str| {
+        format!(
+            r##"type Device = {{pointer: string, width: number}}
 component App:
   resource device = exactViewport() as shape Device
   view:
     column:
-{BADGE} -exact-tint-color=(device.pointer == "coarse" ? "#ff0000" : "#0000ff")
+{BADGE} -exact-tint-color=({test} ? "#ff0000" : "#0000ff")
       video src="https://example.com/film.mp4" poster="assets/poster.svg" aria-label="Film"
 "##
-    );
-    let (dir, mut options) = crate::regressions_tests::fixture(&source);
+        )
+    };
+    let (dir, mut options) = crate::regressions_tests::fixture(&source("device.width >= 600"));
     fs::create_dir_all(options.app.join("assets")).unwrap();
     let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>"#;
     let hashed = |name: &str, bytes: &str| {
@@ -276,10 +278,14 @@ component App:
         page
     };
     options.development = false;
-    let result = crate::build(&options);
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let page = published(&options.out, "index.html");
-    assert!(page.contains(&poster) && options.out.join(&poster).is_file());
+    for test in ["device.width >= 600", "device.pointer == \"coarse\""] {
+        fs::write(options.app.join("app.contract"), source(test)).unwrap();
+        options.out = dir.path().join(format!("tint-{}", test.len()));
+        let result = crate::build(&options);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let page = published(&options.out, "index.html");
+        assert!(page.contains(&poster) && options.out.join(&poster).is_file());
+    }
 
     let image =
         format!("component App:\n  view:\n    column:\n{BADGE} -exact-tint-color=\"red\"\n");
@@ -439,6 +445,7 @@ component Badge(source: string):
         r#"image (on ? "stamp" : "symbol:sf/chevron." + (ready ? "backward" : "forward"))"#.into(),
         r#"image "assets/plain" alt="Badge""#.into(),
         r#"image (on ? "assets/plain" : "stamp") alt="Badge""#.into(),
+        r#"image (on ? "stamp" : "/photo.png") alt="Badge""#.into(),
     ] {
         write(&image);
         for fragment in [None, Some("App".to_owned())] {
@@ -447,8 +454,10 @@ component Badge(source: string):
             built += 1;
             let result = crate::build(&options);
             assert_eq!(result.exit_code, 0, "{image}: {:?}", result.findings);
+            let page = fs::read_to_string(options.out.join("index.html")).unwrap();
+            // The browser can ask for a template again when it comes back online.
+            assert!(page.contains("retryMasks"), "{image}: {page}");
             if image.contains("chevron") {
-                let page = fs::read_to_string(options.out.join("index.html")).unwrap();
                 for way in ["backward", "forward"] {
                     let row = format!(r#""symbol:sf/chevron.{way}":["#);
                     assert!(page.contains(&row), "{page}");
