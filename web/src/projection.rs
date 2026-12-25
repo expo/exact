@@ -30,6 +30,10 @@ mod nodes_tests;
 mod painted_reads;
 #[path = "props.rs"]
 pub(crate) mod props;
+#[path = "state_paint.rs"]
+mod state_paint;
+#[path = "style_insets.rs"]
+mod style_insets;
 #[path = "styles.rs"]
 pub(crate) mod styles;
 #[cfg(test)]
@@ -508,6 +512,7 @@ pub(crate) fn project_plan<'p>(
     let motion = &plan.facts.motion;
     let exits = motion.publish_closing(&mut page, plan, context.census);
     crate::page_scroll::publish(plan, &mut page);
+    crate::scroll_start::publish(plan, &mut page, context.census);
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {
         crate::press_haptic::publish(&mut page, plan.session_fieldset(context.census));
@@ -693,7 +698,12 @@ fn open(
         .then(|| crate::list_window::pitch(plan, site))
         .flatten()
         .filter(|w| *live || w.complete(runner.collection(node.id)));
-    if cold_mount && window.is_none() && !(*split && split::pane(plan, site.0 as usize)) {
+    // A scalar script never patches the list, so an empty one is published whole.
+    let empty = census.split_regions
+        && runner
+            .collection(node.id)
+            .is_some_and(|list| list.count == 0);
+    if cold_mount && window.is_none() && !empty && !(*split && split::pane(plan, site.0 as usize)) {
         if census.split_regions {
             page.region_site(site, &suffix);
         }
@@ -1159,6 +1169,10 @@ fn open(
                         region_link = Some(href);
                     }
                 }
+                PropId::ScrollStart => attrs.push_if(
+                    crate::scroll_start::opens_at_end(plan, site.0 as usize, &plan.node(site)),
+                    &props::html_attribute(crate::scroll_start::ATTRIBUTE, ""),
+                ),
                 PropId::Target if tag == "a" && namespace == nodes::HTML => {
                     let raw = value.as_str().unwrap_or("");
                     let win_mode = props::exact_link_window(raw);

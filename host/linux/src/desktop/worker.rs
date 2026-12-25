@@ -32,6 +32,8 @@ pub(super) struct Control {
     #[cfg(feature = "commands")]
     pub picker: Option<std::sync::Arc<exact_core_engine::forms::Picker>>,
     #[cfg(feature = "commands")]
+    pub files: Option<exact_core_engine::forms::FileInput>,
+    #[cfg(feature = "commands")]
     pub form: Option<Box<exact_core_engine::forms::FormState>>,
     #[cfg(feature = "commands")]
     pub choices: Option<std::sync::Arc<exact_core_engine::forms::Choices>>,
@@ -58,6 +60,8 @@ pub(super) struct Control {
     pub title: String,
     pub runs: Vec<text::Run>,
     pub name: String,
+    /// The text of the elements in `aria-describedby`.
+    pub description: String,
     pub meta: exact_core_engine::TerminalNodeMeta,
     pub menu: Option<Box<layers::Command>>,
     #[cfg(all(feature = "commands", feature = "origin"))]
@@ -797,6 +801,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     continue;
                 }
                 Action::Scroll(t, _) | Action::Hover(t, _) if live(*t) => {}
+                #[cfg(feature = "context-menus")]
+                Action::Context(t, _) if live(*t) => {}
+                Action::Hint(opener) if opener.is_none_or(live) => {}
                 Action::Height(t, _) if MOTION && live(*t) => {}
                 Action::Gesture(t, frame, kind)
                     if MOTION

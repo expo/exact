@@ -111,6 +111,7 @@ mod route_scroll;
 pub(crate) mod route_window;
 pub(crate) mod routes;
 pub mod sanitize;
+mod scroll_start;
 pub mod sdui;
 mod shapes;
 pub(crate) mod snapshot;
@@ -225,6 +226,7 @@ fn prepare_inner(
     options: &Build,
     census: &mut census::Census,
     router_cache: &mut plan::RouterCache,
+    faces: &mut assets::Faces,
     recording: Option<&build_record::Recording<'_>>,
     cold_entries: ColdEntries,
     drawing_transport: drawing::Transport,
@@ -487,13 +489,14 @@ fn prepare_inner(
         &manifest["web_image_templates"],
         census.asset_cache.as_deref(),
         !census.edit_only,
+        faces,
         resolve,
     )
     .map_err(input_error(
         "Check the web settings in app.json and the referenced files under assets/",
     ))?;
     if standalone && collected.reads > 0 {
-        let icons = admitted.check_icons(app, "web");
+        let icons = admitted.check_files(app, "web");
         icons.map_err(input_error("Export the icon again as a PNG"))?;
     }
     #[cfg(test)]
