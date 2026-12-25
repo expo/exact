@@ -274,6 +274,11 @@ pub(crate) fn keeps_part(plan: &Plan) -> bool {
 /// after slot and `resources` declarations in `mutation.rs` so `routeURL` stays pure and
 /// free of TDZ (`LLP 1212` D1/D4, `LLP 1212.001` D1/D2/D3).
 pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String> {
+    let new = guards_new(plan, reached);
+    assert_eq!(new, old::emit_guards(plan, reached));
+    new
+}
+fn guards_new(plan: &Plan, reached: &[u32]) -> Result<String, String> {
     if plan.route_guards.is_empty() {
         return Ok(String::new());
     }
@@ -364,6 +369,13 @@ pub(crate) fn opening(plan: &Plan) -> String {
 }
 
 fn emit(spec: &CodecSpec, opening: bool) -> String {
+    let new = emit_new(spec, opening);
+    assert_eq!(new, old::emit(spec, opening));
+    new
+}
+#[path = "route_codec_old.rs"]
+mod old;
+pub(super) fn emit_new(spec: &CodecSpec, opening: bool) -> String {
     let param_names = spec.param_names();
     let query_names = spec.all_query_names();
     let has_path_params = !param_names.is_empty();
