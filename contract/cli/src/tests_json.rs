@@ -407,6 +407,36 @@ fn step_json(step: &Step, s: &mut String) {
             s.push_str(&format!(r#"{{"op":"{op}","slot":"#));
             q(slot, s);
         }
+        Step::Emit {
+            target,
+            event,
+            payload,
+            held,
+            refused,
+            ..
+        } => {
+            let op = if held.is_some() { "defer-emit" } else { "emit" };
+            s.push_str(&format!(r#"{{"op":"{op}","target":"#));
+            q(target, s);
+            s.push_str(",\"event\":");
+            q(event, s);
+            for (key, text) in [("payload", payload), ("as", held)] {
+                if let Some(text) = text {
+                    s.push_str(&format!(",\"{key}\":"));
+                    q(text, s);
+                }
+            }
+            if *refused {
+                s.push_str(",\"expectRefusal\":true");
+            }
+        }
+        Step::ReleaseEmit { name, refused, .. } => {
+            s.push_str("{\"op\":\"release-emit\",\"as\":");
+            q(name, s);
+            if *refused {
+                s.push_str(",\"expectRefusal\":true");
+            }
+        }
         Step::DeferFetch { prefix, method, .. } => {
             s.push_str("{\"op\":\"defer-fetch\",\"prefix\":");
             fetch_filter(prefix, method, s);
