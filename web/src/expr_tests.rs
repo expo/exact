@@ -21,7 +21,10 @@ pub(crate) mod days;
 mod helper_tests;
 #[path = "expr_math_tests.rs"]
 mod math;
+mod scalar_tests;
 use helper_tests::{helper_rows, unused};
+
+const SCALARS: &str = include_str!("../../apps/web-fixture/expr/scalars.contract");
 
 #[test]
 fn an_unclosed_condition_cannot_release_a_refresh() {
@@ -641,8 +644,7 @@ impl StyledPlatform for Mono {
 
 /// What the hostless engine presents for each id, once the rows are delivered.
 pub(crate) fn engine(source: &str, ids: &[String]) -> BTreeMap<String, String> {
-    let mut engine = open(source);
-    read_texts(&mut engine, ids)
+    engine_texts(&mut open_engine(source), ids)
 }
 
 /// Whether the engine starts `source`: a derive that is not finite stops it.
@@ -670,7 +672,7 @@ fn start(source: &str) -> Result<exact_core_engine::CoreEngine, String> {
     Ok(engine)
 }
 
-fn open(source: &str) -> exact_core_engine::CoreEngine {
+fn open_engine(source: &str) -> exact_core_engine::CoreEngine {
     let mut engine = start(source).unwrap();
     let body = serde_json::to_vec(&rows()).unwrap();
     for work in engine.take_work() {
@@ -687,10 +689,7 @@ fn open(source: &str) -> exact_core_engine::CoreEngine {
     engine
 }
 
-fn read_texts(
-    engine: &mut exact_core_engine::CoreEngine,
-    ids: &[String],
-) -> BTreeMap<String, String> {
+fn engine_texts(engine: &mut impl Engine, ids: &[String]) -> BTreeMap<String, String> {
     let mut texts = BTreeMap::new();
     for id in ids {
         let text = match engine.sync(Question::Find {
@@ -809,6 +808,7 @@ fn every_lowered_row_presents_what_the_runner_presents() {
     let mut instructions = reached(contract::compile_path(&texts).unwrap());
     let mut add = |fixture: &str| instructions.extend(reached(contract::compile(fixture).unwrap()));
     add(&source);
+    add(SCALARS);
     add(&days::calendar().0);
     add(days::CALENDAR_ADD);
     add(&days::source());
@@ -966,6 +966,7 @@ fn expr_cases_for_the_browser() {
     let out = json!({
         "html": html, "script": script_hash(&html), "rows": serde_json::to_string(&rows()).unwrap(),
         "ids": ids, "engine": engine(&source, &ids), "seeds": seeds,
+        "scalars": scalar_tests::cases(),
         "math": math::cases(),
         "colors": math::colors(),
         "fns": crate::expr::shared_fn_tests::browser_cases(),

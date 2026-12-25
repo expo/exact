@@ -552,3 +552,69 @@ fn seeded_gesture_key_is_distinct_from_an_ordinary_data_value() {
     let page = crate::prepare(&request).unwrap();
     assert!(!page.files.keys().any(|file| file.starts_with("motion.")));
 }
+
+#[test]
+fn a_dialog_or_popover_plays_its_exit_in_place_without_a_warning() {
+    let head = "keyframes fade:\n  to opacity=0\ncomponent App:\n  state plays = true\n  action still:\n    plays = false\n  view:\n    column scale=2:\n      button \"Still\" press=still\n";
+    let exits = format!(r#"{EXIT}=(plays ? "fade 100ms, fade 200ms 50ms" : "none")"#);
+    let place = "      if plays:\n        column:\n          ";
+    for (element, rule) in [
+        (
+            r#"dialog id="panel" aria-label="Panel""#,
+            "[data-exact-closing=play]::backdrop{animation:exact-dim 0.25s both!important}",
+        ),
+        (
+            r#"box id="tip" popover="auto""#,
+            "[data-exact-closing=play]:not(:popover-open){",
+        ),
+    ] {
+        let source = format!("{head}{place}{element} {exits}:\n            text \"Shown\"\n");
+        let (_dir, request) = fixture(&source);
+        let checked = crate::check_source(&request.app.join("app.contract"), &source);
+        assert!(checked.is_empty(), "{checked:?}");
+        let [(static_page, _), ..] = motion_pages(&source);
+        for part in [rule, "@keyframes fade{", "data-exact-exit", "beforetoggle"] {
+            let popover_only = part == "beforetoggle" && element.starts_with("dialog");
+            assert_eq!(
+                static_page.contains(part),
+                !popover_only,
+                "{element}: {part}"
+            );
+        }
+        // The same element without the exit pays for none of it.
+        let (plain, _) = &motion_pages(&source.replace(&exits, ""))[0];
+        assert!(
+            !plain.contains("exact-exit") && !plain.contains("exact-closing"),
+            "{plain}"
+        );
+    }
+}
+
+#[test]
+fn only_the_route_that_shows_a_dialog_pays_for_its_exit() {
+    let source = format!(
+        r#"routes nav:
+  home "/" render=build
+  about "/about" render=build
+keyframes fade:
+  to opacity=0
+component App:
+  view:
+    column:
+      if top(nav).name == "about":
+        dialog id="panel" aria-label="Panel" {EXIT}="fade 200ms":
+          text "Shown"
+      else:
+        text "Home"
+"#
+    );
+    let (_dir, mut request) = fixture(&source);
+    request.development = false;
+    let page = crate::prepare(&request).unwrap();
+    for (file, pays) in [("index.html", false), ("about/index.html", true)] {
+        let html = std::str::from_utf8(&page.files[file]).unwrap();
+        for part in ["<script", "@keyframes fade", "data-exact-exit"] {
+            assert_eq!(html.contains(part), pays, "{file}: {part}");
+        }
+    }
+}
