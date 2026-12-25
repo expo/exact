@@ -319,6 +319,7 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
     let tabs = selected.segmented_controls();
     swift_sources!(swift; tabs => [include_str!("../swift/TabStrip.swift"), &format!(r#"let macSelectedMask: UInt32 = {}
 let macCheckedMask: UInt32 = {}
+let macCustomSegmentsMask: UInt32 = {}
 func macTabContainer(_ snapshot: Snapshot, _ id: UInt32) -> Bool {{
   macTabContainer(snapshot.role(id))
 }}
@@ -328,6 +329,7 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
 "#,
         exact_scene::state::SELECTED,
         exact_scene::state::CHECKED,
+        exact_scene::state::CUSTOMSEGMENTS,
         selected.tab_strips,
         selected.radio_strips,
     )] else r#"@inline(__always) func macTabContainer(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
@@ -498,6 +500,15 @@ struct MacSectionHeaders {
     swift_sources!(swift; selected.scroll && selected.reveal => [include_str!("../swift/Reveal.swift")]
         else "struct MacReveal { @inline(__always) func apply(_ host: SessionView, _ id: UInt32, _ kind: UInt32) {} }
 ");
+    let results = selected.scroll && selected.reveal && selected.archive_plan.reveal_results;
+    swift_sources!(swift; results => [
+        include_str!("../../../apple/scene/RevealResults.swift"),
+        include_str!("../swift/RevealFollowing.swift")
+    ]
+        else r#"@inline(__always) func measuresReveal(_: SessionView) -> Bool { false }
+@inline(__always) func measureReveal(_: SessionView, _: UInt32, _: CGPoint) -> Bool { false }
+@inline(__always) func followMacReveal(_: SessionView, _: UInt32, _: UInt32, _: (id: UInt32, row: Bool)?, _: () -> Void) -> Bool { false }
+"#);
     hooks! { swift, selected.scroll;
         @MainActor "macScrollIsLive(_ view: NSView) -> Bool" =>
             ["{ (view as? SceneScrollView)?.isLiveScrolling == true }"], "false";
@@ -1268,6 +1279,28 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
         );
     }
 
+    if selected.text_labels {
+        swift.push_str(
+            "func macName(_ stored: @autoclosure () -> String?) -> String? { stored() }\n",
+        );
+    }
+    hooks! { swift, selected.text_labels;
+        // VoiceOver reads a static text by its value, as SwiftUI names it too. A selection and a
+        // module's mark count in the visible text, which stays the value there.
+        "nameMacText(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32)" => [r#"{
+  let label: ExactSceneLabel? = snapshot.row(id, .label)
+  var name = label == nil ? nil : snapshot.name(id)
+  if name?.isEmpty == true { name = nil }
+  // Setting the value of an editor would replace its text.
+  guard !(view is NSTextView) else {
+    let shown = view.accessibilityValue() as? String
+    return view.setAccessibilityLabel(name == shown ? nil : name)
+  }
+  view.setAccessibilityLabel(name)
+  let text: ExactSceneText? = snapshot.row(id, .text)
+  view.setAccessibilityValue((text?.selectable ?? 0) != 0 ? nil : name)
+}"#];
+    }
     hooks! { swift, selected.caret_color;
         @MainActor "syncAppCaret(_ host: SessionView, field: UInt32? = nil)" => [r#"{
   guard let snapshot = host.snapshot, let id = field ?? host.activeFocusedMacNodeId(),
