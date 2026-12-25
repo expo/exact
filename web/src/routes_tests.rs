@@ -344,6 +344,7 @@ component App
       for visit in stack(nav) key=visit.id
         column navigationKey=`${visit.id}`
           h1 "Page"
+          button "Open" press=open
 "#;
     // A document marks no page that takes no room.
     let page = "column navigationKey=`${visit.id}`";
