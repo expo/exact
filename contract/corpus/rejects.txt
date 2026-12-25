@@ -4976,3 +4976,10 @@ component Wrap(on: bool):
       else:
         children
         children
+---
+== lower-hit-slop
+component App:
+  state on = false
+  view:
+    box -exact-hit-slop=12:
+      input type="checkbox" switch bind=on -exact-hit-slop=12 aria-label="Wi-Fi"
