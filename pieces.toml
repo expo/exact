@@ -896,6 +896,7 @@ grow = [
   [7, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
   [26, "An iOS app that only copies text is stamped onto the prebuilt host, for a device and for the simulator, without a native build of its own."],
   [38, "Apps and their share and widget extensions can use declared iOS Keychain groups while keeping each bundle’s own group first for default writes."],
+  [5, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
 ]
 
 [[piece]]
@@ -1846,6 +1847,7 @@ grow = [
   [43, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
   [33, "Apps and their share and widget extensions can use declared iOS Keychain groups while keeping each bundle’s own group first for default writes."],
   [134, "Keep visible list rows under the reader’s finger as edits, height measurements and viewport changes arrive during a drag on iOS and Android."],
+  [59, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
 ]
 
 [[piece]]
@@ -2852,6 +2854,7 @@ grow = [
   [398, "A child can filter or sort a list once per evaluation pass while each reader keeps its subscriptions and execution limits."],
   [125, "Keep visible list rows under the reader’s finger as edits, height measurements and viewport changes arrive during a drag on iOS and Android."],
   [141, "A page that another page covers leaves the flow in the layout driver and keeps the box and the styles it had, so that Back shows it as it was."],
+  [33, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
 ]
 
 [[piece]]
@@ -3192,6 +3195,7 @@ grow = [
   [80, "LLP 1210.000 S3a shared decode_runtime returning validated Record"],
   [80, "Bake shape row targets and enforce whole-path parsing and runtime limits (LLP 1177.019 and 1210.000 D6.2)."],
   [16, "Admit bound shapes only for UIKit and keep Android and AppKit catalogues readable (LLP 1177.019)."],
+  [235, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
 ]
 
 [[piece]]
@@ -5186,6 +5190,7 @@ grow = [
   [6, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
   [1, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
   [21, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
+  [1, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
 ]
 
 [[piece]]
@@ -5660,6 +5665,7 @@ grow = [
   [9, "Give a bordered box circular corners where two continuous ones do not fit on an edge (LLP 1252 D3)."],
   [28, "Shows the buttons, links and search field of a page's header in the title bar of a Mac app that has no navigate handler or bar property, draws svg icons in the menu bar, and links the code that restores window frames only for an app that can open a window by its name."],
   [16, "A page that moves into a new split pane shows the pane's measured width in its first frame."],
+  [1, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
 ]
 
 [[piece]]
