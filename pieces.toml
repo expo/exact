@@ -4454,6 +4454,9 @@ check = "cargo test -p exact-session-verify --test s4_protocol_validate_scene"
 seeded = "cargo test -p exact-session-verify --test s4_protocol_validate_scene d5a_"
 interface = "contract/validate/src/lib.rs"
 ceiling = 900
+grow = [
+  [2, "`exact verify` accepts a call of a local module's operation that answers nothing."],
+]
 
 [[piece]]
 path = "android"
