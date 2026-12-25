@@ -528,7 +528,6 @@ fn bar_menu_checks_retained_spacers_and_slot_fills() {
 }
 
 #[test]
-<<<<<<< HEAD
 fn a_titled_section_keeps_the_rules_of_its_menu() {
     let page = r#"component App:
   state picked = ""
@@ -584,7 +583,10 @@ fn a_titled_section_keeps_the_rules_of_its_menu() {
                 .any(|r| r.key.as_deref() == Some("host.ios.unpresented-popover")),
             "{to}: {errors:?}"
         );
-=======
+    }
+}
+
+#[test]
 fn each_row_can_open_its_own_menu() {
     let source = r#"component App:
   state saved = ""
@@ -838,6 +840,5 @@ component Card:
         (two, "`menu-${g}-${id}`", outlet_loop, false),
     ] {
         assert_eq!(app(loops, id, outlet), legal, "{loops} {id} {outlet}");
->>>>>>> origin/main
     }
 }

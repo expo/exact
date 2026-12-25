@@ -698,6 +698,7 @@ component App:
         h.apply(&Op::Press("flip"));
         h.apply(&Op::Present);
     }
+}
 
 #[test]
 fn an_open_row_menu_follows_its_row() {
