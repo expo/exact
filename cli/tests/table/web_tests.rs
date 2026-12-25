@@ -747,6 +747,7 @@ test "no redirect":
     // The server answers `/` with the redirect, before any page of the app.
     let served = br#"routes nav:
   home "/home"
+  login "/login"
   redirect "/" -> home
   notfound render=build
 component App:
