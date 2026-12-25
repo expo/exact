@@ -2967,6 +2967,7 @@ grow = [
   [40, "A list checks that mounted rows fill the viewport where an instant reveal will move the clip, because the clip moves before the next scroll report is answered."],
   [129, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
   [18, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
+  [6, "Align style checks and painting with browser values. Reject empty SVG transform arguments and fractional z-index templates."],
 ]
 
 [[piece]]
