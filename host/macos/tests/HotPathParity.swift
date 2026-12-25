@@ -68,6 +68,7 @@ struct ExactSceneTransform {
   var node: UInt32
   var transitions: UInt32 = 0
   var scale: Float = 1
+  var scale_y: Float = 1
   var axis_z: Float = 1
   var angle: Float = 0
   var tx: Float = 0
