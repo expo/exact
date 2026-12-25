@@ -466,7 +466,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             None
         };
         let linked = self
-            .links
+            .admitted
+            .links()
             .styles
             .is_some_and(|style| style.insets.is_some());
         if !viewport_changed && insets.is_none() && recorded.is_none() {
@@ -717,7 +718,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.drain();
         }
         let linked_env = self
-            .links
+            .admitted
+            .links()
             .styles
             .is_some_and(|style| style.insets.is_some());
         let mut published = false;

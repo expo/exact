@@ -96,7 +96,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     fn construct_terminal_sibling(&self, plan: Plan, id: u64) -> Result<Self, String> {
         Self::build_shell(
-            Admitted::new(plan, self.links)?,
+            Admitted::new(plan, *self.admitted.links())?,
             id,
             |_| self.window.sibling(),
             self.host.sibling(),

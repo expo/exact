@@ -329,7 +329,7 @@ $to.Dispose(); $copy.Dispose()
 | Fields | Text, search, email, telephone, URL, number and password fields, any number of them | `textarea`, and date, time, file and color inputs |
 | Controls | Buttons, checkboxes, switches, sliders, `select` and progress bars | Radio buttons |
 | Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons and static SVG | Animated vectors |
-| Documents | [`iframe`](#show-an-html-document) with an HTML file of the app or a `data:text/html` source, and [messages](#exchange-messages-with-a-document) between its scripts and the app | Web pages, `reload` and `navigate` |
+| Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | `navigate`, `traverseHistory`, `stopLoading` and the events of a browser tab |
 | Motion | | Animations, transitions, `box-shadow`, `text-shadow` and `filter` |
 | Dialogs | `dialog`, alerts, `showModal(id)` and `close(id)` | Popovers, except the menu of an [icon](#put-an-icon-in-the-notification-area) |
 | Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, `focus`, `blur`, `scrollIntoView`, `close()` and `hideWindow()` | `scrollIntoView` with a row number, `openWindow` and other host commands |
@@ -405,7 +405,38 @@ The document has no page above it, so `parent` is its own window, and it hears w
 - `close` runs once, when the document calls `window.close()` or its process ends. No message follows it.
 - A new `src` ends the messages of the old document. The posts of the same action go to the new one.
 
+`reload("board")` opens the document again, as it was at first. `load` runs again too.
+
 The scripts can use nothing outside the document: no network, no other file, no saved data, no `alert`, no new window and no permission such as the camera. Put scripts and pictures into the HTML file itself.
+
+### Show a web page
+
+An `iframe` can show a page of the web.
+
+```contract
+component App:
+  state loaded = false
+  action ready:
+    loaded = true
+  action again:
+    loaded = false
+    reload("status")
+  view:
+    column gap=12:
+      iframe "https://status.example.com/" id="status" sandbox="allow-scripts" load=ready width=600 height=400 aria-label="Service status"
+      button "Reload" press=again
+      if !loaded:
+        text "Loading"
+```
+
+- The address starts with `https://`. The app names it, or each one that it can choose from. An address that the app gets from elsewhere, such as from a server, shows as unavailable.
+- `sandbox="allow-scripts"` runs the scripts of the page and `sandbox=""` keeps them off. A web page exchanges no messages with the app.
+- Give the `iframe` a `width` and a `height`. The page scrolls inside it.
+- A person can follow links to other pages in the same place. `load` runs for each page that has loaded. A new window, a download, an `alert`, another program and a permission such as the camera are refused. So is a server's question for a password or a certificate that the browser itself would ask.
+- If a page fails, the browser's own error page says why and `load` does not run. `reload(id)` loads the page again that is there now. With `ignoreCache=true` it also asks the server again for what the browser has kept.
+- Cookies and other data of the pages stay in the app's folder on this computer, so the app needs an `app.id` in `app.json`.
+
+If the process of a page or a document ends, the place of the `iframe` says that it stopped working. `reload(id)` or a new `src` starts it again.
 
 ## Data
 
