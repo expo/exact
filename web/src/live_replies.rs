@@ -28,7 +28,7 @@ pub(crate) struct Replies {
     pub sites: BTreeSet<usize>,
     reader_inputs: HashSet<Code>,
     // Baking an earlier app resource can change the request index of a stream.
-    streams: BTreeMap<StrId, contract::ResolvedStream>,
+    pub(crate) streams: BTreeMap<StrId, contract::ResolvedStream>,
 }
 fn callbacks(stream: &contract::ResolvedStream) -> [Option<ActionsId>; 3] {
     [Some(stream.on_event), stream.on_open, stream.on_end]
@@ -260,7 +260,11 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
     let replies = &plan.facts.replies;
     if !callbacks.is_empty() {
         js.push_str(callbacks);
-        js.push_str(include_str!("event_stream.js"));
+        js.push_str(&crate::routes::select_template(
+            include_str!("event_stream.js"),
+            "current",
+            crate::resource::sources::streams_current(plan),
+        ));
     }
     if replies.editor || !replies.sites.is_empty() {
         let preview = replies
