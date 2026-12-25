@@ -197,7 +197,7 @@ enum BuildAction<'a> {
     },
     /// Report the Swift that a build would compile, and stop there.
     #[cfg(test)]
-    ListSwift(core_product::Own, &'a mut prebuilt_reader_tests::Linked),
+    ListSwift(&'a BuildAction<'a>, &'a mut prebuilt_reader_tests::Linked),
     LinkImageFieldProbe,
     LinkScrollOnlyAutomationSeed,
     RecordSwift {
@@ -541,6 +541,7 @@ fn build_at(
         let selection_actions = hooks.field && enabled(selection::selection_actions);
         sources.swift(selection_actions, "scene/ActionButtons");
         sources.swift(selection_actions, "selection/SelectionActions");
+        hooks.smart_typing = hooks.field && enabled(selection::smart_typing);
         own.config.composition = hooks.field
             && captured_inputs::add_composition_sources(&mut sources, &plan, reloadable);
         flags.field_policy = own.config.field_length || enabled(selection::field_policy);

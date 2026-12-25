@@ -332,9 +332,9 @@ fn a_call_reads_its_part_once_and_names_a_wrong_value() {
     assert!(files.sent().is_empty());
 }
 
-/// The call's time limit stops code that never ends. A file on a slow network is not that.
+/// The call's time limit stops code that never ends. A body on a slow network is not that.
 #[test]
-fn sending_a_file_does_not_use_up_the_calls_time() {
+fn a_slow_upload_does_not_use_up_the_calls_time() {
     let mut files = Files::new("deadline");
     files.takes = Duration::from_millis(600);
     let files = Arc::new(files);
@@ -343,13 +343,9 @@ fn sending_a_file_does_not_use_up_the_calls_time() {
         ..Default::default()
     };
     let mut app = app(&files, config);
-    assert_eq!(
-        call(&mut app, "sent", "send", vec![Value::str("path")]),
-        "200"
-    );
-    let bytes = issued("sent", "send", vec![Value::str("bytes")]);
-    let reply = app.answer(&bytes, bytes.capability.kind());
-    assert!(matches!(reply, Reply::Called(Err(_))), "{reply:?}");
+    let mut send = |name: &str| call(&mut app, "sent", "send", vec![Value::str(name)]);
+    assert_eq!(send("path"), "200");
+    assert_eq!(send("bytes"), "200");
 }
 
 #[test]
