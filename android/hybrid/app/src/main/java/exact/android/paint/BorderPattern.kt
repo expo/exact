@@ -52,7 +52,7 @@ internal fun drawBorderPatterns(
 ): Boolean {
     fun patterned(side: Int) = stroke.pattern(side) == DOTTED || stroke.pattern(side) == DASHED
     val sides = (0..3).filter { widths[it] > 0f }
-    if (sides.none { patterned(it) && inks[it] ushr 24 != 0 }) return false
+    if (w <= 0f || h <= 0f || sides.none { patterned(it) && inks[it] ushr 24 != 0 }) return false
     val inner = radii ?: FloatArray(8)
     insetRadii(inner, w, h, 0f, 0f, 0f, 0f)
     val outer = inner.copyOf()
@@ -64,10 +64,11 @@ internal fun drawBorderPatterns(
     // At a corner a dash grows to the width of the other side.
     fun reach(side: Int) = maxOf(widths[side], widths[(side + 1) and 3], widths[(side + 3) and 3])
     // Whether the line of [side] may run on over [other], a side in the same ink. Two clips that meet leave
-    // a gap between them, so a line is cut only where it would add ink.
+    // a gap between them. The web cuts only where patterns differ, which a dash over the corner hides.
     fun covers(side: Int, other: Int) = when {
         !patterned(other) -> true
-        !curved(side) -> stroke.pattern(side) == DOTTED || stroke.pattern(other) == DASHED
+        !curved(side) -> stroke.pattern(other) == stroke.pattern(side) ||
+            stroke.pattern(side) == DOTTED && !curved(other) && widths[side] <= widths[other]
         else -> curved(other) && stroke.pattern(other) == stroke.pattern(side) &&
             widths[other] == widths[side] && reach(other) >= reach(side)
     }

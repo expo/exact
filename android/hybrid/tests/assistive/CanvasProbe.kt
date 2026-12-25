@@ -712,6 +712,9 @@ private fun checkBorderPatterns(context: Context, scene: SceneState, box: SceneN
     drawSides(dotted, dashed, dashed, dashed)
     check(ink(7.4f, 0.5f) == Color.TRANSPARENT && ink(0.5f, 7.4f) == Color.RED) { "The corner of dots and dashes" }
     check(listOf(2f, 3f, 5f).all { ink(it, it) == Color.RED }) { "A line across a dot" }
+    // Dots wider than the dashes beside them would show in a gap.
+    drawSides(dotted, dashed, dashed, dashed, width = 4f, topWidth = 16f)
+    check(ink(1f, 10f) == Color.TRANSPARENT && ink(8f, 10f) == Color.RED) { "Wide dots over a gap" }
     tint(0x80FF0000.toInt())
     drawSides(dashed, dashed, dashed, dashed)
     check(listOf(2f, 4f, 6f).all { ink(it, it) == ink(12f, 4f) }) { "Translucent dashes add up at a corner" }
@@ -728,6 +731,19 @@ private fun checkBorderPatterns(context: Context, scene: SceneState, box: SceneN
     box.radiusTR = 24f
     drawSides(dashed, dashed, dashed, dashed)
     check(listOf(2f, 4f, 6f).all { ink(it, 64 - it) == Color.RED }) { "A line between a curved and a straight side" }
+    // Straight dots add nothing to the gaps of a curved side.
+    fun corner() = (1..3).flatMap { x ->
+        (x + 1..7).flatMap { listOf(ink(x.toFloat(), 64f - it), ink(64f - x, 64f - it)) }
+    }.map { it == Color.RED }
+    for (radius in 9..24 step 3) {
+        box.radiusTL = radius.toFloat()
+        box.borderColorBottom = Color.BLUE
+        drawSides(dashed, dashed, dotted, dashed)
+        val cut = corner()
+        box.borderColorBottom = Color.RED
+        drawSides(dashed, dashed, dotted, dashed)
+        check(corner() == cut) { "Dots over a curved side: ${corner()}, expected: $cut" }
+    }
 
     // The dashes follow a rounded outline without ink outside its ring.
     box.radiusTL = 24f
@@ -1021,6 +1037,11 @@ private fun checkBoxClips(context: Context) {
     root.bgColor = 0
     root.borderLeft = 0f
     root.radiusTL = 0f
+    drawShadows(root, layer(Color.RED, blur = 16f, inset = true))
+    val fall = listOf(0, 4, 12, 32).map { Color.alpha(pixels.getPixel((it * density).toInt(), (32 * density).toInt())) }
+    check(fall[0] in 100..140 && fall[1] in 20 until fall[0] && fall[2] < fall[1] && fall[3] == 0) {
+        "An inset blur falls from half its ink at the edge to none: $fall"
+    }
 
     scene.removeShadow(root)
     checkBorderPatterns(context, scene, root, density) {
