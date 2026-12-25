@@ -59,7 +59,7 @@ component App:
       button "Reset" press=reset
 ```
 
-You can also write `top=(open ? some("3px") : none)`. A quoted `"none"` is a CSS keyword, as in `display="none"`. Each host's limits on computed values still apply.
+You can also write `top=(open ? some("3px") : none)`. Use one kind of present value, either numbers or strings. A quoted `"none"` is a CSS keyword, as in `display="none"`. Each host's limits on computed values still apply.
 
 ### Size a component where it is used
 

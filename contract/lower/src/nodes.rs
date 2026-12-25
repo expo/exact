@@ -113,7 +113,9 @@ impl Lowerer<'_> {
             None => (&[][..], attrs),
         };
         let (prepared, optional) =
-            crate::media_rows::declarations(attrs, scope, &self.types.shapes);
+            crate::media_rows::declarations(attrs, scope, &self.types.shapes, &|f| {
+                self.fns.get(f).map(|(_, body)| *body)
+            })?;
         let attrs = prepared.as_ref().unwrap_or(attrs);
         let styles = |name: &str| self.styles.get(name).map(Vec::as_slice);
         let primary = tag == "scroll" && self.nav_place.primary_scroll(attrs);

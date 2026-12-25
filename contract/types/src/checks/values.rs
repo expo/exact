@@ -66,15 +66,6 @@ pub fn style_value(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
         name, value, body, ..
     } = e
     {
-        if name.starts_with(contract_syntax::media::STYLE_UNDER) {
-            // The lower declaration is a style, so its arms may mix sizes
-            // and keywords. An unconditional override never reads it.
-            let ty = style_value(body, scope, shapes)?;
-            if matches!(ty, Ty::Option(_)) || matches!(**body, Expr::None(_)) {
-                style_value(value, scope, shapes)?;
-            }
-            return Ok(ty);
-        }
         let t = infer(value, scope, shapes)?;
         let mut inner = scope.clone();
         inner.push(vec![(name.clone(), Ref::Local(0), t)]);

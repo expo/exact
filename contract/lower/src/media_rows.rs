@@ -2,52 +2,63 @@
 //! the class or the element's own default in effect.
 
 use crate::anatomy::rows_of;
+use crate::LowerError;
 use contract_syntax::media::{over, unset};
 use contract_syntax::state::state_of;
 use contract_syntax::{Attr, Expr};
 use exact_kernel_style::StyleId;
 
-/// Keep the style list's row only when the element's own value can be absent.
-pub(crate) fn declarations(
-    attrs: &[Attr],
+/// The element's rows with each optional value as the choice of its payload or `none`, and the
+/// names of the optional ones. Only those keep an earlier row of the same name, a style list's.
+pub(crate) fn declarations<'e>(
+    attrs: &'e [Attr],
     scope: &contract_types::Scope,
     shapes: &contract_types::Shapes,
-) -> (Option<Vec<Attr>>, Vec<String>) {
+    body: &dyn Fn(&str) -> Option<&'e Expr>,
+) -> Result<(Option<Vec<Attr>>, Vec<String>), LowerError> {
     use contract_types::Ty;
     let mut prepared = None;
     let mut optional = Vec::new();
     for (i, attr) in attrs.iter().enumerate() {
-        let (expr, under) = match &attr.value {
-            Expr::Str(..) | Expr::Number(..) | Expr::Bool(..) => continue,
-            Expr::Let {
-                name, value, body, ..
-            } if name.starts_with(contract_syntax::media::STYLE_UNDER) => {
-                (body.as_ref(), Some(value.as_ref()))
-            }
-            value => (value, None),
+        let literal = matches!(
+            attr.value,
+            Expr::Str(..) | Expr::Number(..) | Expr::Bool(..)
+        );
+        if literal || !crate::tags::style(&attr.name) || overridden(attrs, i) {
+            continue;
+        }
+        let Ok(Ty::Option(inner)) = contract_types::infer(&attr.value, scope, shapes) else {
+            continue;
         };
-        let ty = crate::tags::style(&attr.name)
-            .then(|| contract_types::infer(expr, scope, shapes).ok())
-            .flatten();
-        let absent = matches!(ty, Some(Ty::Option(inner))
-            if matches!(*inner, Ty::Number | Ty::String | Ty::Enum(_) | Ty::Unknown));
-        if absent {
-            optional.push(attr.name.clone());
+        if !matches!(*inner, Ty::Number | Ty::String | Ty::Enum(_) | Ty::Unknown) {
+            continue;
         }
-        if absent || under.is_some() {
-            let value = &mut prepared.get_or_insert_with(|| attrs.to_vec())[i].value;
-            *value = if absent {
-                let present = payload(expr.clone());
-                match under {
-                    Some(base) => crate::states::over(present, base),
-                    None => present,
-                }
-            } else {
-                expr.clone()
-            };
+        let target = crate::tags::attr(&attr.name);
+        let syntax = target.map(|target| crate::values::style_syntax(&target));
+        if syntax == Some(crate::values::StyleSyntax::Sides) {
+            crate::shorthands::computed_list(&attr.name, &attr.value, body)?;
         }
+        if *inner == Ty::Number && rows_of(attr).contains(&StyleId::BoxShadow) {
+            return Err(crate::values::shadow_text(attr, attr.span));
+        }
+        optional.push(attr.name.clone());
+        prepared.get_or_insert_with(|| attrs.to_vec())[i].value = payload(attr.value.clone());
     }
-    (prepared, optional)
+    let dropped = |i: usize| {
+        let name = &attrs[i].name;
+        overridden(attrs, i) && crate::tags::style(name) && !optional.contains(name)
+    };
+    if (0..attrs.len()).any(&dropped) {
+        let mut at = 0..;
+        let rows = prepared.get_or_insert_with(|| attrs.to_vec());
+        rows.retain(|_| !dropped(at.next().unwrap()));
+    }
+    Ok((prepared, optional))
+}
+
+/// Whether a later row has the name of row `i`.
+fn overridden(rows: &[Attr], i: usize) -> bool {
+    rows[i + 1..].iter().any(|a| a.name == rows[i].name)
 }
 
 /// Expose literal results to the usual row checks and the web's finite
@@ -58,6 +69,14 @@ fn payload(value: Expr) -> Expr {
         Expr::None(_) => value,
         Expr::Some(inner, _) if !inner.in_optional_chain() => *inner,
         Expr::Typed(inner, ..) => payload(*inner),
+        Expr::Let {
+            name, value, body, ..
+        } => Expr::Let {
+            name,
+            value,
+            body: Box::new(payload(*body)),
+            span,
+        },
         Expr::Ternary(c, yes, no, _) => {
             Expr::Ternary(c, Box::new(payload(*yes)), Box::new(payload(*no)), span)
         }
@@ -103,13 +122,14 @@ pub(crate) fn fill(
         push(&mut rows, row, &unwritten, false);
     }
     let mut start = rows.len();
-    for row in own {
-        // The filled row holds the class's value, so the class's own row goes.
-        let under = rows[..start].iter().position(|a| a.name == row.name);
-        push(&mut rows, row, &unwritten, optional.contains(&row.name));
+    for (i, row) in own.iter().enumerate() {
+        // The filled row holds the earlier row's value, so the earlier row goes.
+        let under = rows.iter().position(|a| a.name == row.name);
+        let optional = optional.contains(&row.name) && !overridden(own, i);
+        push(&mut rows, row, &unwritten, optional);
         if let Some(under) = under {
             rows.remove(under);
-            start -= 1;
+            start -= usize::from(under < start);
         }
     }
     let own = rows.split_off(start);
@@ -123,7 +143,13 @@ fn push(rows: &mut Vec<Attr>, row: &Attr, unwritten: &[(StyleId, Expr)], optiona
     }
     let ids = rows_of(row);
     let same = rows.iter().any(|a| a.name == row.name);
-    let split = !same && ids.len() > 1 && state_of(&row.name).is_none();
+    let longhand = |a: &Attr| {
+        a.name != row.name
+            && state_of(&a.name).is_none()
+            && rows_of(a).iter().any(|id| ids.contains(id))
+    };
+    let split =
+        ids.len() > 1 && state_of(&row.name).is_none() && (!same || rows.iter().any(longhand));
     let parts = split
         .then(|| crate::class::longhands(row, optional))
         .flatten();

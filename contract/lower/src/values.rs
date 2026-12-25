@@ -468,6 +468,14 @@ fn possible_z_index(parts: &[TemplatePart]) -> bool {
         .all(|b| keyword.any(|c| b.eq_ignore_ascii_case(&c)))
 }
 
+pub(crate) fn shadow_text(a: &Attr, span: Span) -> LowerError {
+    LowerError {
+        id: "lower-attr-type",
+        message: format!("`{}` takes a string, as CSS writes a shadow", a.name),
+        span,
+    }
+}
+
 fn style_value(
     cx: &crate::cx::LowerCx,
     a: &Attr,
@@ -741,11 +749,7 @@ fn style_value(
             && (numeric_literal(value).is_some()
                 || (std::ptr::eq(value, &a.value) && matches!(ty, Ty::Number)))
         {
-            return err(
-                "lower-attr-type",
-                format!("`{}` takes a string, as CSS writes a shadow", a.name),
-                span,
-            );
+            return Err(shadow_text(a, span));
         }
         // The compiler checks every row's grammar (LLP 1053.000 §2).
         let literal = match value {
