@@ -105,11 +105,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         table.secret_headers.insert(ticket, labels);
                         &signed
                     }
-                    Err(message) => {
+                    Err(unsigned) => {
+                        if unsigned.absent {
+                            table.unsigned.insert(ticket);
+                        }
                         if self.test_live(ticket) {
                             let reply = Reply::Failed {
                                 kind: exact_engine_api::FailureKind::Refused,
-                                message,
+                                message: unsigned.why,
                             };
                             if let Err(why) = self.test_delivery(ticket, reply, false) {
                                 table.error(why);
@@ -283,8 +286,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         };
         for pending in held.replies {
             match pending {
-                Pending::Carrier(cap, reply) => {
+                Pending::Carrier(cap, reply) if self.books.is_call(&cap.ticket) => {
                     self.called(cap.generation, cap.ticket, reply);
+                }
+                // A request the case could not sign has a refusal and no fixture.
+                Pending::Carrier(cap, reply) if self.test_live(cap.ticket) => {
+                    if let Err(why) = self.inject(cap, reply) {
+                        faults.lock().error(why);
+                    }
                 }
                 Pending::Fixture(cap, reply) if self.test_live(cap.ticket) => {
                     let mut table = faults.lock();
@@ -293,7 +302,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         Err(why) => table.error(why),
                     }
                 }
-                Pending::Fixture(..) => {}
+                Pending::Carrier(..) | Pending::Fixture(..) => {}
             }
         }
         if held.collected {

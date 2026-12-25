@@ -495,7 +495,10 @@ test "fresh":
         "{undeclared}"
     );
     let cases = contract::tests(&suite).unwrap();
-    assert!(!format!("{cases:?}{}", contract::tests_json(&cases)).contains("fixture-canary"));
+    let json = contract::tests_json(&cases);
+    assert!(!format!("{cases:?}{json}").contains("fixture-canary"));
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json[0]["steps"][0]["name"], "auth.access_token");
 }
 
 #[test]
@@ -509,18 +512,24 @@ fn seeded_secret_grants_fill_headers_without_an_account() {
     write(
         "app.contract",
         r#"type Item = { title: string }
-source load() -> Item:
+source load(id: number) -> Item:
   url "https://fixture.example/item"
   header "Authorization" "Bearer {secret:app.session}"
 component App:
-  resource item = load() as shape Item else empty(title="Sign in")
+  state id = 0
+  resource item = load(id) as shape Item else empty(title="Loading")
+  action next:
+    id = id + 1
   view:
-    text item.title testId="status"
+    column:
+      text (failed(item) ? "Sign in" : item.title) testId="status"
+      button "Next" press=next testId="next"
 "#,
     );
     write(
         "app.test.contract",
-        r#"test "signed":
+        r#"open "/"
+test "signed":
   stored secret "app.session" "fixture-canary"
   answer fetch "https://fixture.example/" with 200 {"title":"Soup"}
   expect request GET "https://fixture.example/item"
@@ -528,6 +537,13 @@ component App:
 test "absent":
   expect no requests
   expect text "status" == "Sign in"
+  expect no failures
+test "absent in a burst":
+  burst
+    tap "next"
+    tap "next"
+  expect text "status" == "Sign in"
+  expect no failures
 test "invalid header":
   stored secret "app.session" "fixture-canary\n"
   expect no requests
@@ -535,6 +551,6 @@ test "invalid header":
 "#,
     );
     let out = exact_test(&dir.0, "app.test.contract");
-    assert_eq!(out.text, "3 tests, 0 failed", "{:?}", out.findings);
+    assert_eq!(out.text, "4 tests, 0 failed", "{:?}", out.findings);
     assert!(!out.result.to_string().contains("fixture-canary"));
 }

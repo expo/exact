@@ -114,6 +114,14 @@ impl Step {
         }
     }
 
+    /// Why `host` cannot run a secret step. It never quotes the value.
+    pub fn secret_refusal(&self, host: &str) -> Option<String> {
+        let (word, _) = self.secret_step()?;
+        Some(format!(
+            "{host} tests do not support `{word}`. Run this case with `exact test` without a host."
+        ))
+    }
+
     /// Separate the launch lines from later steps, including faults changed mid-test.
     pub fn split_launch(steps: &[Step]) -> (&[Step], &[Step]) {
         let leading = steps.iter().take_while(|s| crate::is_launch(s)).count();

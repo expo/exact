@@ -981,7 +981,6 @@ fn test_steps(
     target: &str,
     host: Option<&str>,
 ) -> (bool, Vec<(contract_syntax::Span, String)>) {
-    use exact_session::test_driver::{check_test_secrets, secret_refusal};
     if !text.contains("stored") && !(host.is_some() && text.contains("burst")) {
         return (false, vec![]);
     }
@@ -1004,12 +1003,12 @@ fn test_steps(
         return (false, vec![]);
     }
     let errors = match host {
-        None => check_test_secrets(root, steps).err().into_iter().collect(),
+        None => contract::check_test_secrets(root, steps),
         Some(host) => steps
             .filter_map(|s| {
                 let why = match s {
                     contract_syntax::Step::Burst { .. } => exact_session_api::burst_refusal(host),
-                    _ => secret_refusal(s, host)?,
+                    _ => s.secret_refusal(host)?,
                 };
                 Some((s.span(), why))
             })

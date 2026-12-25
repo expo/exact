@@ -1383,9 +1383,10 @@ impl Parser<'_> {
 
 /// The words of a test's launch lines, which a test file may also write at
 /// its top level for every test in it.
-pub(super) const LAUNCH: [&str; 12] = [
+pub(super) const LAUNCH: [&str; 13] = [
     "size",
     "at",
+    "open",
     "stored",
     "epoch",
     "time-zone",

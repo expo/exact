@@ -287,6 +287,8 @@ pub(crate) struct Table {
     signed_in: Option<Reply>,
     pub secrets: crate::test_driver::secrets::Secrets,
     pub secret_headers: BTreeMap<Ticket, String>,
+    /// Requests this launch refused because the case's store lacks their secret.
+    pub unsigned: BTreeSet<Ticket>,
     modules: Vec<String>,
     calls: HashMap<String, Armed>,
     /// Requests TypeScript made since the session last took them, in order.
@@ -449,12 +451,10 @@ impl Table {
         self.modules = module_calls(plan).collect();
         self.accounts = offline_account(plan)?;
         self.secret_headers.clear();
-        if self.secrets.signed_in()? {
-            if let Some(row) = plan
-                .sources
-                .iter()
-                .find(|row| plan.str(row.name) == "exactAccount")
-            {
+        self.unsigned.clear();
+        let mut sources = plan.sources.iter();
+        if let Some(row) = sources.find(|row| plan.str(row.name) == "exactAccount") {
+            if self.secrets.signed_in()? {
                 let shape = Shape::from_plan(plan, row.ty)?;
                 let json = r#"{"state":"signed-in","subject":"fixture","error":""}"#;
                 let answer = exact_js_value::from_json_text(json, &shape)?;

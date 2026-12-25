@@ -237,6 +237,9 @@ Use the name in `app.json`’s `auth.secret` or one declared with
 An explicit `answer call` takes precedence. By default `exactSignIn`
 returns cancelled and `exactSignOut` removes the account secret.
 
+Without the secret, the app sends nothing and its `failed` view appears.
+`expect no failures` accepts this refusal.
+
 The request stays local. A mismatch shows `Authorization <secret auth.access_token>`
 and omits the value. Run `exact check app.test.contract` to check the
 names. Use `exact test` without a browser or device for both secret steps.

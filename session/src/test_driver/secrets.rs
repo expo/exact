@@ -1,26 +1,34 @@
 //! Kept credentials for one hostless test (LLP 1172.009 E5, E12).
-use contract_syntax::{Span, Step};
+use contract::SecretNames;
 use exact_secrets::{MemoryBackend, TypedBackend};
-use std::path::Path;
+use std::{cell::OnceCell, path::PathBuf};
 
 #[derive(Default)]
 pub(crate) struct Secrets {
+    root: PathBuf,
+    /// Read when a step or a request first needs a secret.
+    names: OnceCell<Result<SecretNames, String>>,
     store: MemoryBackend,
-    account: Option<String>,
-    kept: Vec<String>,
+}
+
+/// Why a request was not signed.
+pub(crate) struct Unsigned {
+    /// The app declares the secret and this case's store lacks it.
+    pub absent: bool,
+    pub why: String,
 }
 
 impl Secrets {
-    fn declared(root: &Path) -> Result<Self, String> {
-        Ok(Self {
-            account: contract::Manifest::read(root)?.auth()?.map(|a| a.secret),
-            kept: contract::kept_secret_names(root),
+    pub fn new(root: PathBuf) -> Self {
+        Self {
+            root,
             ..Self::default()
-        })
+        }
     }
 
-    fn allows(&self, name: &str) -> bool {
-        self.account.as_deref() == Some(name) || self.kept.iter().any(|key| key == name)
+    fn names(&self) -> Result<&SecretNames, String> {
+        let read = || SecretNames::read(&self.root);
+        self.names.get_or_init(read).as_ref().map_err(Clone::clone)
     }
 
     pub fn seed(&self, name: &str, value: &str) -> Result<(), String> {
@@ -37,13 +45,12 @@ impl Secrets {
     }
 
     pub fn signed_in(&self) -> Result<bool, String> {
-        self.account
-            .as_ref()
-            .map_or(Ok(false), |name| self.present(name))
+        let account = self.names()?.account.as_ref();
+        account.map_or(Ok(false), |name| self.present(name))
     }
 
     pub fn sign_out(&self) -> Result<(), String> {
-        if let Some(name) = &self.account {
+        if let Some(name) = &self.names()?.account {
             self.store
                 .write_typed(name, None)
                 .map_err(|e| e.to_string())?;
@@ -51,64 +58,36 @@ impl Secrets {
         Ok(())
     }
 
-    pub fn fill(&self, headers: &mut [(String, String)], seal: &str) -> Result<String, String> {
-        let mut labels = String::new();
+    pub fn fill(&self, headers: &mut [(String, String)], seal: &str) -> Result<String, Unsigned> {
+        let failed = |absent| move |why| Unsigned { absent, why };
+        let names = self.names().map_err(failed(false))?;
+        let (mut labels, mut absent) = (String::new(), false);
         for field in headers.iter_mut().filter(|(_, v)| v.contains('\u{1}')) {
             let mut filled = exact_auth_door::fill(
                 vec![field.clone()],
                 seal,
-                |key| self.allows(key),
+                |key| names.allows(key),
                 |key| {
                     labels.push_str(&format!(" {} <secret {key}>", field.0));
-                    self.store.read_typed(key).map_err(Into::into)
+                    let value = self.store.read_typed(key)?;
+                    absent = value.is_none();
+                    Ok(value)
                 },
-            )?;
+            )
+            .map_err(failed(absent))?;
             *field = filled.pop().unwrap();
         }
         Ok(labels)
     }
 }
 
-/// Check the same declarations for a selected test file and a live case.
-pub fn check_test_secrets<'a>(
-    root: &Path,
-    steps: impl Iterator<Item = &'a Step>,
-) -> Result<(), (Span, String)> {
-    checked(root, steps).map(drop)
-}
-
-pub(crate) fn checked<'a>(
-    root: &Path,
-    steps: impl Iterator<Item = &'a Step>,
-) -> Result<Secrets, (Span, String)> {
-    let mut steps = steps
-        .filter_map(|step| Some((step.span(), step.secret_step()?)))
-        .peekable();
-    let Some(&(span, _)) = steps.peek() else {
-        return Ok(Secrets::default());
-    };
-    let secrets = Secrets::declared(root).map_err(|why| (span, why))?;
-    for (span, (word, name)) in steps {
-        if !secrets.allows(name) {
-            let why = format!("`{word}` needs a declared name. Declare `secret.keep {name}` or use the name in app.json auth.secret.");
-            return Err((span, why));
-        }
-    }
-    Ok(secrets)
-}
-
-/// Report a host restriction without quoting the line containing the value.
-pub fn secret_refusal(step: &Step, host: &str) -> Option<String> {
-    let (word, _) = step.secret_step()?;
-    Some(format!(
-        "{host} tests do not support `{word}`. Run this case with `exact test` without a host."
-    ))
-}
-
 #[test]
 fn the_responder_gets_the_credential_and_the_report_gets_only_the_name() {
     let secrets = Secrets {
-        kept: vec!["app.session".into()],
+        names: OnceCell::from(Ok(SecretNames {
+            account: None,
+            kept: vec!["app.session".into()],
+        })),
         ..Secrets::default()
     };
     secrets.seed("app.session", "abc").unwrap();
@@ -116,7 +95,7 @@ fn the_responder_gets_the_credential_and_the_report_gets_only_the_name() {
         "Authorization".into(),
         "Bearer \u{1}sealapp.session\u{1}".into(),
     )];
-    let report = secrets.fill(&mut headers, "seal").unwrap();
+    let report = secrets.fill(&mut headers, "seal").ok().unwrap();
     assert_eq!(headers[0].1, "Bearer abc");
     assert_eq!(report, " Authorization <secret app.session>");
 }

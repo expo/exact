@@ -650,10 +650,9 @@ fn stored_secrets_check_names_and_require_the_hostless_driver() {
     let (checked, _) = run("exact check app.test.contract", files);
     assert_eq!(checked.result["ok"], true, "{checked:?}");
     let (unknown, _) = run("exact check app.test.contract", &files[..1]);
-    assert!(unknown
-        .findings
-        .iter()
-        .any(|f| f.message.contains("secret.keep app.session")));
+    let undeclared = unknown.findings.iter();
+    let undeclared = undeclared.filter(|f| f.message.contains("secret.keep app.session"));
+    assert_eq!(undeclared.count(), 2, "{unknown:?}");
     for host in ["ios", "android", "web"] {
         let (out, _) = run(&format!("exact check {host} app.test.contract"), files);
         for word in ["stored secret", "expect stored secret"] {

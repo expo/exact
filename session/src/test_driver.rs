@@ -25,7 +25,6 @@ mod drag;
 mod input;
 mod request;
 pub(crate) mod secrets;
-pub use secrets::{check_test_secrets, secret_refusal};
 mod unarranged;
 
 /// The source records kept by the hostless test session.
@@ -164,8 +163,12 @@ impl<'a> TestApp<'a> {
         }
         let faults = Faults::watching(test);
         let root = entry(self.path);
-        faults.lock().secrets =
-            secrets::checked(root.parent().unwrap_or(self.path), test.steps.iter())?;
+        let root = root.parent().unwrap_or(self.path);
+        let undeclared = contract::check_test_secrets(root, test.steps.iter());
+        if let Some(first) = undeclared.into_iter().next() {
+            return Err(first);
+        }
+        faults.lock().secrets = secrets::Secrets::new(root.into());
         run_case(self, test, mode, &faults, read).map_err(|why| (faults.lock().active_step, why))
     }
 
@@ -270,7 +273,7 @@ pub fn host_requirement(test: &TestDecl) -> Option<String> {
 pub(crate) fn host_requirement_at(test: &TestDecl) -> Option<(Span, String)> {
     if !test.hosts.is_empty() {
         for step in &test.steps {
-            if let Some(why) = secret_refusal(step, &test.hosts.join(", ")) {
+            if let Some(why) = step.secret_refusal(&test.hosts.join(", ")) {
                 return Some((step.span(), why));
             }
         }

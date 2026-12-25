@@ -79,7 +79,7 @@ pub(super) fn run(
             } => Action::Screenshot(target, *rect, name, *within),
             _ => {
                 let span = step.span();
-                if let Some(why) = crate::test_driver::secret_refusal(step, "web") {
+                if let Some(why) = step.secret_refusal("web") {
                     return Err((span, why));
                 }
                 let line = source
