@@ -893,6 +893,7 @@ grow = [
   [19, "A Mac app's icon file is drawn from a PNG of any size."],
   [7, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
   [26, "An iOS app that only copies text is stamped onto the prebuilt host, for a device and for the simulator, without a native build of its own."],
+  [38, "Apps and their share and widget extensions can use declared iOS Keychain groups while keeping each bundle’s own group first for default writes."],
 ]
 
 [[piece]]
@@ -1841,6 +1842,7 @@ grow = [
   [34, "A simulator build of an iOS app with navigation works with an SDK before 27.1, and a hatch that needs a newer SDK says so by name."],
   [31, "Answer an iOS press with the turn that carries its event. `exact press ios <link>` could answer \"Dropped\" although the link had pushed its page."],
   [43, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
+  [33, "Apps and their share and widget extensions can use declared iOS Keychain groups while keeping each bundle’s own group first for default writes."],
 ]
 
 [[piece]]
