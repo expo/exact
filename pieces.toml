@@ -1985,6 +1985,7 @@ grow = [
   [51, "An iPhone page can put its search field between its bottom toolbar actions, with the page's existing search controller."],
   [3, "Give one quiet part of six busy files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [26, "Keep the rows a mobile reader sees in place when an edit arrives after the reader has moved, including at the start, at a followed end and during a list's first drag."],
+  [3, "A Swift module that starts its own Live Activity needs one key of the app's Info.plist, written only for an app that approves it."],
 ]
 
 [[piece]]
