@@ -9,6 +9,7 @@ paths = [
     "android/hybrid/src/core_engine.rs",
     "android/hybrid/src/delta.rs",
     "android/hybrid/src/delta/motion.rs",
+    "android/hybrid/src/delta/whole.rs",
     "android/hybrid/src/dialogs.rs",
     "android/hybrid/src/entries_delta.rs",
     "android/hybrid/src/flight.rs",

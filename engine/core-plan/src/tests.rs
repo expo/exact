@@ -712,6 +712,7 @@ component App:
         }
         if host == AdmissionHost::UIKit {
             assert!(expected.insert("prop.decorations".into()));
+            assert!(expected.insert("prop.atomFaces".into()));
         }
         if host != AdmissionHost::AppKit {
             assert!(expected.remove("stdlib.rangeFrame"));
