@@ -599,6 +599,13 @@ grow = [
   [41, "A page that a host renders for each request loads the page that Back or Forward leads to after a reload, where another page of the app can open it in place."],
   [4, "An answer of app.ts that a route guard waits for comes after the commit, so the guard is asked again."],
   [40, "Web split panes preserve scroll positions under sheets and across tabs, release resized offsets when columns no longer fit, refresh hidden lists on reveal and keep folded controls out of the tab order."],
+  [2, "The small script of a page draws again when the fragment of the address changes, if the page shows it."],
+  [112, "Allow a fixed web viewport fit for a shared root. A root can change its viewport fit at runtime on native hosts."],
+  [80, "The system controls show the picture of the last player on iOS, Android and the web, and a web player that may go on in a hidden page does."],
+  [9, "Apps can show the first characters of any text without splitting a kana, a flag or a joined emoji, and apps that never ask for them hold none of the code."],
+  [13, "Name the file that keeps a build from replacing its output, and accept the output once it is gone"],
+  [4, "Refuse a damaged icon before a site is published"],
+  [5, "Give the build command when the server has no record of the site"],
 ]
 
 [[piece]]
@@ -798,6 +805,7 @@ grow = [
   [17, "Hostless tests can start an app with declared credentials, check signed requests without exposing values and verify that sign-out clears the account secret."],
   [46, "The command keeps hard-linked sources whole, names an unreadable file or unset toolchain origin as the caller's to repair, closes one device of a session, and republishes an Apple catalogue that has a wrong stamp."],
   [11, "Refuse an app icon that cannot be decoded before a native build compiles anything"],
+  [357, "The editor completes Contract tags, attributes, values, design tokens and names in unsaved app files, including fields after an unfinished member access."],
 ]
 
 [[piece]]
@@ -951,6 +959,7 @@ grow = [
   [45, "An iOS app opens on the background colour and in the appearance that its app.json names."],
   [12, "A shared iOS host names the way to move a video with fastSeek instead of accepting an app whose command does nothing."],
   [13, "The stamp records which apps bind atom faces, so that others keep their product."],
+  [7, "The iOS share extension posts a share with a kept secret and shows the answer of the server."],
 ]
 
 [[piece]]
@@ -1935,6 +1944,9 @@ grow = [
   [97, "A press of the record button without microphone permission leads the person to the app and its Settings page."],
   [43, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
   [2, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
+  [88, "The system controls show the picture of the last player on iOS, Android and the web, and a web player that may go on in a hidden page does."],
+  [315, "The iOS share extension posts a share with a kept secret and shows the answer of the server."],
+  [3, "Say which macOS host a first build compiles"],
 ]
 
 [[piece]]
@@ -2976,7 +2988,9 @@ grow = [
   [3, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
   [6, "Align style checks and painting with browser values. Reject empty SVG transform arguments and fractional z-index templates."],
   [1, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
-  [12, "A packaged picture on Linux and Windows is drawn in the colour its app gives it, also in dark mode and high contrast."],
+  [15, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
+  [12, "The system controls show the picture of the last player on iOS, Android and the web, and a web player that may go on in a hidden page does."],
+  [20, "Apps can show the first characters of any text without splitting a kana, a flag or a joined emoji, and apps that never ask for them hold none of the code."],
 ]
 
 [[piece]]
@@ -4121,6 +4135,7 @@ grow = [
   [63, "The text measure takes a pill as one run with its own room."],
   [9, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
   [6, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
+  [17, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
 ]
 
 [[piece]]
@@ -5256,7 +5271,6 @@ grow = [
   [170, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
   [132, "A packaged Windows app shows its placed buttons in the window's menu bar, with the focused field's edit commands, and sends the page the keys that its shortcuts name."],
   [242, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
-  [42, "A packaged picture on Linux and Windows is drawn in the colour its app gives it, also in dark mode and high contrast."],
 ]
 
 [[piece]]
@@ -5347,6 +5361,7 @@ grow = [
   [1, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
   [21, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
   [1, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
+  [1, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
 ]
 
 [[piece]]
@@ -5843,6 +5858,7 @@ grow = [
   [86, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
   [67, "Rows and buttons in a native Mac popover react to the pointer."],
   [80, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
+  [40, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
 ]
 
 [[piece]]
