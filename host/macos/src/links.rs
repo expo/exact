@@ -129,6 +129,8 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     swift_sources!(header; settings => ["void exact_mac_prepare_probe_settings(void);\n"]);
     swift_sources!(swift; settings => [include_str!("../swift/ProbeSettings.swift")]
         else "@inline(__always) func macProbeSettingsError(_ view: SessionView) -> String? { nil }\n");
+    swift_sources!(swift; selected.line_room => [include_str!("../../../apple/fonts/LineRoom.swift")];
+        selected.line_room && selected.worker_engine => [include_str!("../../../apple/worker/LineRoom.swift")]);
     if selected.worlds {
         header.push_str("#include \"exact_world.h\"\n");
         swift_sources!(header; selected.archive_plan.development => ["#include \"exact_world_snapshot.h\"\n"]);
@@ -235,6 +237,10 @@ struct MacPasteHTML: Sendable {
 }
 "#] else "@inline(__always) func macFieldSettled(_ host: SessionView, _ node: ExactSceneNode) -> Bool { true }\n");
     }
+    swift_sources!(swift; selected.selection_actions => [
+        include_str!("../../../apple/scene/ActionButtons.swift"),
+        include_str!("../swift/SelectionActions.swift")
+    ]);
     crate::links_desktop::emit_selection(selected, &mut swift);
     swift_sources!(swift; selected.growing_textarea => [include_str!("../swift/GrowingEditor.swift")]);
     emit_field_and_tier2_links(selected, &mut swift);
@@ -378,7 +384,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                 companion: false,
                 accessible: false,
                 navigation: !selected.worker_engine && (selected.router || selected.multi_window),
-                back_history: false,
+                back_history: selected.video_picture,
                 live_routes: false,
                 dialog_owner: selected.dialog_sheets && !selected.worker_engine,
                 core_in_app: !selected.worker_engine && selected.multi_window,

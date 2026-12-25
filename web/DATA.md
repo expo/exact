@@ -105,6 +105,8 @@ To receive each choice, bind `change=receive` to an `input type="file"` and decl
 
 For a file drop, bind `drop=receive` to the target and declare `action receive(e: DragEvent)`. The browser passes the dropped files to `pickFiles` as an array of `File` objects. Return one picked record per file in order. The action receives each record’s `path` in `e.files`. If the action takes no event, it needs no picker. Text drops keep their browser behavior.
 
+For pasted files and pictures, bind `paste=pasted` to a `textarea` or a text `input` and declare `action pasted(e: ClipboardEvent)`. The files go to `pickFiles` as dropped files do, and their paths arrive in `e.files`. An action that reads only `e.text` or `e.html` needs no picker.
+
 To preview a picked file, return `URL.createObjectURL(file)` as its `path` and bind that value to an `image`, `video` or `audio` source. For streaming playback, the module can return `URL.createObjectURL(mediaSource)` for a `video` or `audio` element. Call `URL.revokeObjectURL(url)` when the app no longer needs the URL. Links and literal sources in Contract refuse `blob:` URLs.
 
 Set `fn.pure = true` on a source method only if it computes its result from its arguments and has no side effects. Once the app module loads, the host can run an ordinary marked read before commit and discard its result on rollback. Paged reads and mutations still start after commit. For all three calls the host rejects streams and promises from marked methods before decoding the reply. Unmarked methods may return promises.

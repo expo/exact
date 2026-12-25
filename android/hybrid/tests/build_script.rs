@@ -595,7 +595,7 @@ stage="$root/with space"
 nv_stage="$root/modules"
 mkdir -p target/android android/hybrid "$stage" "$nv_stage" jdk/bin jdk/lib
 export JAVA_HOME="$root/jdk" PATH="$root/jdk/bin:$PATH"
-touch jdk/bin/java jdk/bin/javac jdk/lib/modules android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh
+touch jdk/bin/java jdk/bin/javac jdk/lib/modules android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh android/hybrid/sounds.sh
 chmod +x jdk/bin/java jdk/bin/javac
 world_game=""
 kotlin_compiler_cp="$root/compiler.jar"
@@ -629,7 +629,7 @@ printf old > "$nv_stage/exact-native-api.jar"
 host_product classes load
 test "$(cat "$stage/app-classes.jar")" = host
 test "$(cat "$nv_stage/exact-native-api.jar")" = api
-for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh; do
+for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh android/hybrid/sounds.sh; do
     printf changed > "$file"
     miss "$file"
     : > "$file"
@@ -982,6 +982,8 @@ printf '%s' "$rustflags""#
         "--has-select",
         "--has-toggles",
         "--has-slider",
+        "--has-text-selection",
+        "--has-resize",
         "",
     ]
     .map(build);
@@ -993,6 +995,8 @@ printf '%s' "$rustflags""#
             "--cfg exact_select_control ",
             "--cfg exact_android_toggles --cfg exact_control_label ",
             "--cfg exact_android_slider --cfg exact_slider_text ",
+            "--cfg exact_android_selection ",
+            "--cfg exact_geometry_observers ",
             ""
         ]
     );
@@ -1042,6 +1046,44 @@ test "$(cat "$stage/lib/arm64-v8a/libexact_android.so")" = stripped
     );
     assert!(std::process::Command::new("/bin/sh")
         .args(["-c", &probe])
+        .status()
+        .unwrap()
+        .success());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_build_takes_the_newest_ndk_and_the_keep_rules_of_the_libraries() {
+    let script = include_str!("../build.sh");
+    let line = script.find("\nndk=$(").expect("NDK selection");
+    let ndk = script[line + 1..].lines().next().unwrap();
+    let start = script.find("        for rules in ").expect("keep rules");
+    let last = "\n        done\n";
+    let end = start + script[start..].find(last).unwrap() + last.len();
+    let rules = &script[start..end];
+    let tmp = tempfile::tempdir().unwrap();
+    let probe = format!(
+        r#"set -eu
+sdk="$PWD/Android sdk"
+mkdir -p "$sdk/ndk/27.1.12297006" "$sdk/ndk/28.2.13676358" "$sdk/ndk/9.0.1" "$sdk/ndk/unpacked"
+{ndk}
+test "$ndk" = "$sdk/ndk/28.2.13676358"
+
+nv_stage="$PWD/native views"
+mkdir -p "$nv_stage/src"
+set -- --release
+{rules}
+test "$*" = --release
+touch "$nv_stage/src/activities.pro" "$nv_stage/src/layouts.pro"
+{rules}
+test $# = 5
+test "$3" = "$nv_stage/src/activities.pro"
+test "$4 $5" = "--pg-conf $nv_stage/src/layouts.pro"
+"#
+    );
+    assert!(std::process::Command::new("/bin/sh")
+        .args(["-c", &probe])
+        .current_dir(tmp.path())
         .status()
         .unwrap()
         .success());

@@ -645,6 +645,9 @@ pub(crate) fn script(
             }
         }
     }
+    if routed && !adoption.is_empty() && !variable_address {
+        adoption = crate::viewport_list::adopt_own_site(adoption, development)?;
+    }
     let mut runtime = crate::control_emission::parts(&runtime, &[("adoption", &adoption)])?;
     let cooperative = fast_adopt && platform && data_module;
     census.cooperative_boot |= cooperative;
@@ -986,12 +989,15 @@ pub(crate) fn script(
     row_hooks.fieldset = plan.session_fieldset(census);
     row_hooks.source_selection = events::selects_source(plan);
     row_hooks.root_capture = events::root_capture(plan);
+    row_hooks.bound_dialog = contract::binds_dialog(plan);
     row_hooks.modal_keys = events::modal_keys(authored.unwrap_or(plan));
     row_hooks.press_keys = crate::press_keys::selected(cap_plan);
     row_hooks.focus_path = plan.shared_focus_path();
     row_hooks.client_shell = plan.facts.route_options.client_shell;
     row_hooks.menu_pointer = plan.view_handlers().any(|h| events::menu_record(plan, &h));
     row_hooks.character = plan.names_character();
+    row_hooks.drag_record = events::drag_record(plan);
+    row_hooks.paste_html = exact_core_plan::paste_html_required(plan);
     row_hooks.route_blur = route_blur;
     row_hooks.early_media = page.cold.sent();
     // A lone input handler normally uses the control writer, which skips files.
@@ -1129,7 +1135,7 @@ pub(crate) fn script(
                 crate::projection::nodes::scoped_ids(plan),
             ),
         )?;
-        crate::list_window::recycle_styles(&mut windows, plan, census)?;
+        crate::list_window::wire_recycling(&mut windows, plan, census, page.boot.rows)?;
         js.push_str(&windows);
     } else if kinds.contains(&E::Intersect) {
         js.push_str(include_str!("list-window-intersection.js"));

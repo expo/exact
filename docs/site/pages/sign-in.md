@@ -151,7 +151,7 @@ component Note(id: string):
       text id role="heading" aria-level=1
 ```
 
-The screens keep their state under the cover. `inert` works on the web, iOS, macOS and Android, and Linux refuses it.
+The screens keep their state under the cover. `inert` works on every host.
 
 If the screens should not exist until someone signs in, make the sign-in a route and give the others [a guard](contract-grammar.md#routes), `when signedIn else redirect login`. A refused screen draws nothing and makes no request, so it needs no `inert`.
 
@@ -310,7 +310,14 @@ component Books:
               text b.title
 ```
 
-With the `Account`, `AuthOutcome` and `Profile` types and the `me()` source from the sections above, and the `app.json` from [Configure sign-in](#configure-sign-in), `exact check ios app.contract` accepts this app.
+With the `Account`, `AuthOutcome` and `Profile` types and the `me()` source from the sections above, and the `app.json` from [Configure sign-in](#configure-sign-in), `exact check ios app.contract` accepts this app. To run it, use a Mac with Xcode and [Exact from a clone](start.md#install-exact). This links the app without a host pack:
+
+```sh
+exact build ios --sdk simulator
+xcrun simctl install booted .exact/build/ios/simulator/Books.app
+```
+
+For a phone, run `exact build ios --sdk device --unsigned` and sign the bundle. `exact dev ios` cannot open an app with a collection yet.
 
 - The collection opens only while an account is signed in. Signed out, it is closed and writes are refused.
 - Signing out, or signing in as another account, closes the collection. The records stay on the device, in a folder for each account, and open again when that account signs in.

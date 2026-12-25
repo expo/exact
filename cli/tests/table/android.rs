@@ -358,7 +358,7 @@ fn route_detents_are_clean_on_every_host() {
 }
 
 #[test]
-fn check_and_build_locate_unplayed_transitions_and_patterned_borders() {
+fn check_and_build_locate_unplayed_transitions() {
     let source = r##"component App:
   state on = false
   action flip:
@@ -368,12 +368,8 @@ fn check_and_build_locate_unplayed_transitions_and_patterned_borders() {
       button "Flip" press=flip
       view gesture="pan" translate=(on ? "240px 0px" : "0px 0px") transition="translate 3000ms linear"
       view gesture="pan" opacity=(on ? 0.1 : 1) transition="opacity 3000ms linear"
-      view border-width=3 border-style="dashed" border-color="#ffffff"
       view scale=1.25 transition="scale 150ms ease"
       view gesture="pan" transition="scale 150ms ease, opacity 1s linear"
-      view border-top-style=(on ? "dotted" : "solid") border-top-color="#ffffff"
-      view border="1px solid #ffffff"
-      view border-left="1px dashed #ffffff"
       view gesture="pan" rotate=(on ? "180deg" : "0deg") transition="rotate 200ms ease"
       view transform-origin="top left" scale=(on ? 1.2 : 1) transition="translate 300ms"
       view transform-origin="left top" scale=1.25 transition="scale 200ms, translate 300ms"
@@ -399,27 +395,21 @@ fn check_and_build_locate_unplayed_transitions_and_patterned_borders() {
         };
         check(
             "host.android.transition.translate",
-            &[8, 17, 18],
+            &[8, 13, 14],
             "transition",
             "translate",
         );
         check(
             "host.android.transition.opacity",
-            &[9, 12],
+            &[9, 11],
             "transition",
             "opacity",
         );
         check(
             "host.android.transition.rotate",
-            &[16],
+            &[12],
             "transition",
             "rotate",
-        );
-        check(
-            "host.android.border-pattern",
-            &[10, 13, 15],
-            "border-style",
-            "solid",
         );
     }
     let (ios, _) = run("exact check ios", &files);
@@ -439,6 +429,8 @@ fn immediate_changes_and_played_timings_pass() {
       text "Turn" rotate=(on ? "180deg" : "0deg") transition="rotate 200ms ease"
       text "Spin" rotate=(on ? "360deg" : "0deg") scale=(on ? 1.2 : 1) transition="scale 1s, rotate -exact-spring()"
       view transition="none" border-style=(on ? "solid" : "none") border-color="#ffffff"
+      view border-width=3 border-style="dashed" border-color="#ffffff"
+      view border-top-style=(on ? "dotted" : "solid") border-top-color="#ffffff"
 "##;
     let (out, _) = run("exact check android", &[("app.contract", source)]);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
@@ -481,6 +473,9 @@ fn android_and_preview_admit_open_url_without_a_reply() {
         "{:?}",
         world.findings
     );
+    // The build looks the package up before it compiles anything.
+    let missing = "\"game\" was not found in app Cargo.toml";
+    assert!(world.findings.iter().any(|f| f.message.contains(missing)));
 }
 
 #[test]
@@ -720,7 +715,7 @@ fn android_checks_system_colours_in_caret_color_and_reads_open_values() {
 }
 
 #[test]
-fn native_checks_explain_how_to_omit_picture_in_picture() {
+fn native_checks_explain_how_to_float_a_video_or_omit_it() {
     let source = r#"component App:
   state status = "Inline"
   action start:
@@ -740,7 +735,17 @@ fn native_checks_explain_how_to_omit_picture_in_picture() {
       button "Stop" press=stop
       text status
 "#;
-    for host in ["ios", "android", "macos", "linux"] {
+    let floats = br#"{"app":{"id":"org.example.film","name":"Film"},"host":{"ios":{"backgroundModes":["audio"]}}}"#;
+    let app: (&str, &[u8]) = ("app.contract", source.as_bytes());
+    let (out, _) = run("exact check ios", &[app, ("app.json", floats)]);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let (out, _) = run("exact check ios", &[app]);
+    assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
+    let error = finding(&out, "host.ios.backgroundModes").unwrap();
+    assert!(error.message.contains(r#""backgroundModes": ["audio"]"#));
+    let (out, _) = run("exact check macos", &[app]);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    for host in ["android", "linux"] {
         let check = |src: &str| {
             run(
                 &format!("exact check {host}"),
@@ -939,6 +944,33 @@ fn android_check_warns_about_each_keyboard_event_it_does_not_send() {
     let expected = expected.map(|(line, event)| (line, event.to_owned()));
     assert_eq!(warned("exact check android"), expected);
     assert!(warned("exact check macos").is_empty());
+}
+
+#[test]
+fn android_check_names_a_keyboard_event_once_with_its_places() {
+    let source = r#"component App:
+  state code = ""
+  action type(v: string):
+    code = v
+  action named(k: string):
+    code = k
+  view:
+    column keyup=named:
+      Field(name="One", value=code, type=type, named=named)
+      Field(name="Two", value=code, type=type, named=named)
+      input value=code input=type keydown=named aria-label="Place"
+component Field(name: string, value: string, type: action(string), named: action(string)):
+  view:
+    input value=value input=type keydown=named aria-label=name
+"#;
+    let out = run_app("exact check android", source);
+    let lines = |f: &exact_diag::Diagnostic| -> Vec<usize> {
+        let places = f.range.iter().chain(f.related.iter().map(|loc| &loc.range));
+        places.map(|range| range.line).collect()
+    };
+    let found: Vec<_> = out.findings.iter().map(lines).collect();
+    // A component used twice is written in one place.
+    assert_eq!(found, [vec![8], vec![11, 14]], "{:?}", out.findings);
 }
 
 #[test]

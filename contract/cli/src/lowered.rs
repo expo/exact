@@ -357,21 +357,75 @@ pub(crate) fn compile_loaded_lowered(
     )
 }
 
+/// The attribute's value if it is a literal string.
+fn word<'a>(attrs: &'a [contract_syntax::Attr], name: &str) -> Option<&'a str> {
+    match &attrs.iter().rev().find(|a| a.name == name)?.value {
+        contract_syntax::Expr::Str(s, _) => Some(s),
+        _ => None,
+    }
+}
+
+/// A host pairs a selection action with the editor before it, because the scene carries no authored
+/// ids (LLP 1253.001 D1).
+fn selection_actions(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
+    use contract_syntax::{Expr, Node};
+    let edits_plain_text = |tag: &str, attrs: &[contract_syntax::Attr]| {
+        let kind = attrs.iter().rev().find(|a| a.name == "type");
+        contract_syntax::edits_text(contract_syntax::payload_control(tag, attrs))
+            && kind.is_none_or(|a| {
+                matches!(&a.value, Expr::Str(s, _)
+                    if !["search", "password"].iter().any(|k| s.eq_ignore_ascii_case(k)))
+            })
+            && (attrs.iter().rev().find(|a| a.name == "multiple"))
+                .is_none_or(|a| matches!(a.value, Expr::Bool(false, _)))
+    };
+    for component in &file.components {
+        let root = component.view.as_slice();
+        for siblings in std::iter::once(root).chain(Node::walk(root).flat_map(Node::child_lists)) {
+            let mut editor = None;
+            for node in siblings {
+                let Node::Element { tag, attrs, .. } = node else {
+                    editor = None;
+                    continue;
+                };
+                if tag != "button" || word(attrs, "-exact-menu") != Some("selection") {
+                    editor = word(attrs, "id").filter(|_| edits_plain_text(tag, attrs));
+                    continue;
+                }
+                let fix = if !matches!(host, None | Some("ios" | "macos")) {
+                    "requires iOS or macOS. Omit it and keep the button beside the field."
+                } else if editor.is_none() || word(attrs, "aria-controls") != editor {
+                    "needs the plain `input` or `textarea` that it acts on directly before it. Give that field a literal id and set the button's aria-controls to it."
+                } else {
+                    continue;
+                };
+                return Err(contract_lower::LowerError {
+                    id: "lower-menu-placement",
+                    message: format!(r#"`-exact-menu="selection"` {fix}"#),
+                    span: attrs
+                        .iter()
+                        .rev()
+                        .find(|a| a.name == "-exact-menu")
+                        .map_or(node.span(), |a| a.span),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A host without a native sidebar refuses the literal placement. A value that follows
 /// `page.platform` can name it for another host.
 fn sidebar_tabs(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
-    use contract_syntax::{Expr, Node};
-    let word = |attr: &contract_syntax::Attr, word: &str| matches!(&attr.value, Expr::Str(s, _) if s == word);
+    use contract_syntax::Node;
     for node in (file.components.iter()).flat_map(|c| Node::walk(&c.view)) {
         let Node::Element { attrs, .. } = node else {
             continue;
         };
-        let Some(request) = (attrs.iter().rev())
-            .find(|a| a.name == "toolbarPlacement" && word(a, "sidebar-adaptable"))
-        else {
+        if word(attrs, "toolbarPlacement") != Some("sidebar-adaptable") {
             continue;
-        };
-        let fix = if !attrs.iter().any(|a| a.name == "role" && word(a, "tablist")) {
+        }
+        let fix = if word(attrs, "role") != Some("tablist") {
             r#"needs the root `row role="tablist"`"#
         } else if !matches!(host, None | Some("ios" | "macos")) {
             r#"requires iOS or macOS. Write toolbarPlacement=(page.platform == "ios" ? "sidebar-adaptable" : ""). Here the tablist stays a row; show ordinary links to the tabs beside the page in a wide window."#
@@ -381,20 +435,16 @@ fn sidebar_tabs(file: &File, host: Option<&str>) -> Result<(), contract_lower::L
         return Err(contract_lower::LowerError {
             id: "lower-attr-value",
             message: format!(r#"toolbarPlacement="sidebar-adaptable" {fix}"#),
-            span: request.span,
+            span: (attrs.iter().rev())
+                .find(|a| a.name == "toolbarPlacement")
+                .map_or(node.span(), |a| a.span),
         });
     }
     Ok(())
 }
 
 fn search_controls(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
-    use contract_syntax::{Attr, Expr, Node};
-    fn word<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
-        match &attrs.iter().rev().find(|a| a.name == name)?.value {
-            Expr::Str(s, _) => Some(s),
-            _ => None,
-        }
-    }
+    use contract_syntax::{Expr, Node};
     fn may_be_search(value: &Expr) -> bool {
         match value {
             Expr::Str(s, _) => s == "search",
@@ -489,6 +539,7 @@ fn compile_loaded_once(
     refused: &mut sources::Refused,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
     search_controls(&file, host)
+        .and_then(|()| selection_actions(&file, host))
         .and_then(|()| sidebar_tabs(&file, host))
         .map_err(|e| vec![sources.resolve(e.into())])?;
     if let Some(host) = host.filter(|h| *h != "web") {
@@ -664,6 +715,7 @@ fn compile_loaded_once(
         .collect();
     picker::check_manifest(&file, manifest)
         .and(orientationlock::check_manifest(&file, manifest))
+        .and(reminders::check_manifest(&file, manifest))
         .map_err(|all| {
             all.into_iter()
                 .map(|e| sources.resolve(e))
@@ -1298,6 +1350,7 @@ fn compile_file_as_shared<'a>(
         observe_icon_paths: cx.observed_paths.is_some() || cache_key.is_some(),
         capture_framing_census: false,
         record_reads: cache_key.is_some(),
+        in_canvas: Default::default(),
     };
     let mut captured = contract_lower::LowerCapture::default();
     let result = match analysis {

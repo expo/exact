@@ -252,7 +252,7 @@ impl Host {
         let drains = commands.field_drain
             || commands.share
             || commands.open_url
-            || commands.seek
+            || commands.player
             || owner.element_scroll
             || scheme;
 
@@ -324,6 +324,7 @@ impl Host {
         hooks.tap_positions = plan.uses_tap_positions();
         hooks.field_length = selection::field_length(plan);
         hooks.middle_ellipsis = selection::middle_ellipsis(plan);
+        hooks.line_room = selection::line_room(plan);
         let carrier = CapturedInputs::CLOCK_SHOWN;
         hooks.captured_shown = carrier.shown;
         hooks.captured_clock = hooks.clock;
@@ -355,6 +356,7 @@ impl Host {
         let files = &mut bindings.required_sources;
         files.swift(hooks.button, "glass/ButtonConfiguration");
         files.swift(hooks.alerts, "swift/AlertUpdate");
+        files.swift(hooks.line_room, "fonts/LineRoom");
         if let Some(pan) = hooks.layout_pan {
             pan.companions(files);
         }
@@ -383,7 +385,7 @@ impl Host {
         let commands = Commands {
             field_drain: hooks.field,
             // The declared drain links even before the plan has a command.
-            seek: self.command_drain,
+            player: self.command_drain,
             ..commands
         };
         sharing::emit(Some(carrier), commands, files, header, swift);

@@ -69,6 +69,92 @@ fn selected_entities_outlive_their_rows() {
 }
 
 #[test]
+#[ignore = "builds and launches a collection app with a native view"]
+fn a_collection_app_reads_its_version_and_the_events_of_a_native_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    let module = app.join("modules/dial");
+    fs::create_dir_all(module.join("apple")).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"test.exact.dial","name":"Dial","version":"2.4","buildNumber":"17"},"packages":["local/dial"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  view dial-box:\n    event turned(degrees: number)\n",
+    )
+    .unwrap();
+    fs::write(
+        module.join("apple/Dial.swift"),
+        r#"import AppKit
+import ExactAppModules
+
+final class DialModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    [Dial.tag: Dial.factory { _, events in Dial(events: events) }]
+  }
+}
+
+final class Dial: LocalDial_DialBox {
+  private let box = NSView()
+  override var view: ExactNativeView { box }
+  override init(events: ExactNativeEvents) {
+    super.init(events: events)
+    DispatchQueue.main.async { [weak self] in try? self?.emitTurned(90) }
+  }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"use dial-box from "local/dial"
+type Note = { id: string }
+type Build = { version: string, buildNumber: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  resource release = exactDelivery() as shape Build
+  state degrees = 0
+  action turn(value: number):
+    degrees = value
+  view:
+    column:
+      text `Version ${release.version} (${release.buildNumber})`
+      dial-box turned=turn width=40 height=40
+      if degrees > 0:
+        text `Turned ${degrees}` testId="turned"
+      list virtualized=true height=240 estimated-item-height=48:
+        for note in notes:
+          row height=48:
+            text note.id
+"#,
+    )
+    .unwrap();
+    let host = build_app(
+        &app,
+        &MacosBuildOptions {
+            out_dir: Some(dir.path().join("out")),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let report = dir.path().join("probe.json");
+    let mut cmd = Command::new(&host.executable);
+    cmd.args(["--exact-background", "--exact-exit-after-probe"])
+        .args(["--exact-script", "wait-for:turned:10000", "--exact-probe"])
+        .arg(&report)
+        .arg("--exact-origin-dir")
+        .arg(dir.path().join("data"));
+    assert!(run_probe_command(&host.executable, &mut cmd).success());
+    let probe = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+    let texts = probe_texts(&probe);
+    assert!(texts.contains(&"Turned 90"), "{probe}");
+    assert!(texts.contains(&"Version 2.4 (17)"), "{texts:?}");
+}
+
+#[test]
 #[ignore = "counts the observations of a Swift provider in an AppKit window"]
 fn readers_of_one_stream_share_an_observation() {
     let ws = workspace_root();
