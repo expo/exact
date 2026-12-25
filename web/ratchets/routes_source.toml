@@ -94,4 +94,4 @@
 # A link to a page whose view is left out loads its document (+1 line).
 # The address check names the function that reads what a scroller holds (+1 line).
 # Changes land side by side, so the limit keeps room for about thirty lines.
-lines = 6581
+lines = 6610
