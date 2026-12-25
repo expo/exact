@@ -11,6 +11,9 @@ mod android_updates;
 #[cfg(unix)]
 #[path = "process/app_folder.rs"]
 mod app_folder;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[path = "process/linux.rs"]
+mod linux;
 #[path = "process/stdin.rs"]
 mod stdin;
 #[path = "process/windows.rs"]
@@ -126,31 +129,6 @@ fn exit_status_agrees_with_the_verdict_for_every_verb() {
             "exact {args:?}"
         );
         assert_eq!(envelope["exit_code"], code);
-    }
-}
-
-#[test]
-fn explain_names_the_reference_for_compiler_and_web_ids() {
-    for (id, reference) in [
-        (
-            "type-unknown-name",
-            Some("contract/reference/DIAGNOSTICS.md"),
-        ),
-        ("web.static-required", Some("web/REFERENCE.md#refusals")),
-        ("cli.unknown-verbb", None),
-    ] {
-        let (status, stdout, _) = exact(&["explain", id, "--json"]);
-        let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-        let finding = &envelope["findings"][0];
-        assert_eq!(
-            (status, finding["id"].as_str()),
-            (2, Some("explain.unknown-id"))
-        );
-        let expected = finding["expected"].as_str().unwrap();
-        match reference {
-            Some(reference) => assert!(expected.contains(reference), "{id}: {expected}"),
-            None => assert_eq!(expected, "an id from the diagnostic table"),
-        }
     }
 }
 

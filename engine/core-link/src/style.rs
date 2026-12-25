@@ -359,22 +359,11 @@ fn set(
         }?;
         return Some(Declaration::Set(StyleValue::GridPlacement(pair)));
     }
-    if matches!(id, K::Width | K::Height) {
-        if let Some(word) = value.as_str().map(str::trim) {
-            let intrinsic = ["min-content", "max-content", "fit-content"];
-            if let Some(index) = intrinsic
-                .iter()
-                .position(|name| word.eq_ignore_ascii_case(name))
-            {
-                return Some(Declaration::Set(StyleValue::Keyword(index as u16)));
-            }
-        }
-    }
-    if id == K::GridTemplateColumns {
+    if exact_core_plan::grid_binding(binding) {
         let word = value.as_str()?;
         let offset = super::grid_template_id::<true>(plan, binding, word)?;
         super::grid::tracks(word)?;
-        return Some(Declaration::Set(StyleValue::GridColumns(offset)));
+        return Some(Declaration::Set(StyleValue::GridTracks(offset)));
     }
     if id == K::SymbolPalette {
         let mut patch = StyleProps::default();

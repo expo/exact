@@ -86,6 +86,7 @@ const HOST_TOOL: bool = !cfg!(any(
     all(exact_host_appkit, exact_core_product)
 ));
 pub(crate) const URL_ROWS: bool = HOST_TOOL || crate::ANDROID_URL_BRIDGE;
+pub(crate) const SHARE_ROWS: bool = HOST_TOOL || crate::host_facts::NATIVE_SHARE;
 pub(crate) const WHEEL_ROWS: bool = cfg!(any(not(exact_core_product), exact_native));
 pub(crate) const FIELD_PAINT: bool = HOST_TOOL || cfg!(exact_field_decorations);
 pub(crate) const VIDEO_POLICY: bool = HOST_TOOL || cfg!(exact_video_policy);
@@ -186,6 +187,16 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         "style.press_haptic" if host != crate::AdmissionHost::UIKit => Some(Metadata),
         _ => lookup(key),
     }
+}
+
+/// A style that moves no box in a session with no presenter, which measures every font alike.
+/// A style that would move one stays refused, because an authored test can measure it.
+pub(crate) fn moves_no_box(key: &str) -> bool {
+    key == "value.style.outline_style"
+        || key
+            .strip_prefix("style.")
+            .and_then(crate::vocab::StyleId::from_name)
+            .is_some_and(|id| !id.affects_layout() || id.name().starts_with("font_"))
 }
 
 pub(crate) fn binding(kind: exact_plan::BindingKind, id: u16) -> Option<Lower> {

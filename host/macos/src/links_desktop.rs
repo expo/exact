@@ -47,6 +47,13 @@ pub(crate) fn emit_route_owners(selected: &SelectedPlan, header: &mut String, sw
     swift_sources!(swift; selected.native_chain => [include_str!("../swift/SheetChain.swift")]
         else include_str!("../swift/PlainSheet.swift"));
     swift.push_str(include_str!("../swift/RouteOwners.swift"));
+    swift_sources!(swift; selected.field => [r#"extension AppRoutePane {
+  override func mouseDown(with event: NSEvent) {
+    endMacFieldEdit(event)
+    super.mouseDown(with: event)
+  }
+}
+"#]);
     if !selected.route_sheets {
         return;
     }
@@ -198,8 +205,14 @@ extension SceneLinkTextView {
         },
         if selected.archive_plan.mac_paragraph_menus {
             include_str!("../swift/ParagraphMenu.swift")
+        } else if selected.hover {
+            r#"@MainActor class MacParagraphBase: NSTextView {
+  private(set) var node: UInt32 = 0
+  func bindOwner(_ host: SessionView, _ id: UInt32) { node = id }
+}
+"#
         } else {
-            "typealias MacParagraphBase = NSTextView\nextension MacParagraph { @inline(__always) func bindMenu(_ host: SessionView, _ id: UInt32) {} }\n"
+            "typealias MacParagraphBase = NSTextView\nextension MacParagraph { @inline(__always) func bindOwner(_ host: SessionView, _ id: UInt32) {} }\n"
         },
         include_str!("../swift/SelectableParagraph.swift")
     ] else r#"
@@ -625,11 +638,25 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
             "(host.menuHostStorage as? MacMenuHost)?.requestMenu(for: id, at: point, event) ?? false", "false";
     }
     hooks! { swift, selected.collects_menu_rows();
+        "macSubmenu(_ snapshot: Snapshot, _ id: UInt32) -> UInt32?" => [r#"{
+  guard let inv: ExactSceneInvocation = snapshot.row(id, .invocation),
+    inv.command == 4 || inv.command == 6, snapshot.role(inv.target) == .menu
+  else { return nil }
+  return inv.target
+}"#], "nil";
         r#"collectAppContextMenuItems(
-  _ snapshot: Snapshot, _ menuId: UInt32
+  _ snapshot: Snapshot, _ menuId: UInt32, submenus: Bool = false
 ) -> [(title: String, nodeId: UInt32, enabled: Bool, destructive: Bool, checked: Bool)]"# => [r#"{
   var items: [(title: String, nodeId: UInt32, enabled: Bool, destructive: Bool, checked: Bool)] = []
-  for sub in snapshot.subtree([menuId]) where sub != menuId {
+  let nodes = snapshot.subtree([menuId])
+  // A submenu can be authored inside the menu that opens it.
+  var nested = submenus ? Set(nodes.compactMap { macSubmenu(snapshot, $0) }) : []
+  for sub in nodes where sub != menuId {
+    let parent = UInt32(exactly: snapshot.parent(sub))
+    if nested.contains(sub) || parent.map({ $0 != menuId && nested.contains($0) }) == true {
+      nested.insert(sub)
+      continue
+    }
     guard let sn = snapshot.node(sub) else { continue }
     let role = snapshot.role(sub)
     let part: ExactSceneDialogPart? = snapshot.row(sub, .dialogpart)
@@ -1110,6 +1137,22 @@ extension ExactWindow {
         include_str!("../swift/Reorder.swift"),
         "typealias AppPointerInput = GestureSessionHost\n"
     ] else "typealias AppPointerInput = MacPointerInput\n");
+    swift_sources!(swift; selected.hover => [
+        include_str!("../swift/Hover.swift"),
+        "@MainActor func macHoverControlNode(_ view: NSView) -> UInt32? {\n",
+        optional(selected.video, "  if let video = view as? SceneVideoView { return video.nodeId }\n"),
+        optional(selected.text_selection && selected.native_hints,
+            "  if let text = view as? MacParagraph { return text.node }\n"),
+        "  return macFieldNodeId(view) ?? macFormControlNodeId(view)\n}\n"
+    ]
+        else r#"struct MacHoverPath {}
+extension SessionView {
+  @inline(__always) func updateHover(_ hit: NSView?) {}
+  @inline(__always) func leaveHover(where leaves: (UInt32) -> Bool) {}
+}
+"#);
+    swift_sources!(swift; selected.hover || selected.pointer => [include_str!("../swift/LeafPad.swift")]
+        else "@inline(__always) func syncMacLeafPad(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32, _ node: ExactSceneNode) {}\n");
     swift_sources!(swift; selected.pointer => [
         &include_str!("../swift/Pointer.swift").replace("/* $final */", optional(!reorder, "final"))
     ]
@@ -1129,8 +1172,8 @@ struct MacPointerInput {
 @inline(__always) func applyMacPointerTarget(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) {}
 "#);
     swift.push_str("extension ExactWindow {\n  override func sendEvent(_ event: NSEvent) {\n");
-    let routing = replay_keys || selected.editor_keys || selected.pointer || selected.shortcuts;
-    swift_sources!(swift; routing => [
+    let keys = replay_keys || selected.editor_keys || selected.shortcuts;
+    swift_sources!(swift; keys || selected.pointer || selected.hover => [
         "    if let host = sessionView, let session = host.session {\n",
         optional(selected.opening_keys, "      if host.openingKeys.hold(event, host) { return }\n"),
         optional(selected.shortcuts, r#"      // Window delivery bypasses the menu bar. Queue a matched command by identity
@@ -1142,7 +1185,7 @@ struct MacPointerInput {
       }
 "#),
         r#"      if host.shortcutInput.hold(event, session) { return }
-      if host.pointerInput.route(host, event) { return }
+      if host.routePointer(event, from: self) { return }
       if routeAppEditorKey(host, self, event) { return }
     }
 "#

@@ -107,7 +107,7 @@ pub fn appkit_window_name(target: &str) -> bool {
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-pub fn plan_uses_alert_default(plan: &Plan) -> bool {
+pub fn plan_uses_return_default(plan: &Plan) -> bool {
     plan.bindings.iter().any(|binding| {
         binding.is_prop(PropId::ReturnPresses)
             && literal_string(plan, binding.expr) == Some("default")
@@ -126,12 +126,19 @@ pub fn new_window_target(target: &str) -> bool {
 
 /// Whether an AppKit link can open a window.
 pub fn plan_uses_window_links(plan: &Plan) -> bool {
-    window_links(plan, true)
+    window_links(plan, true, |target| {
+        new_window_target(target) || appkit_window_name(target)
+    })
+}
+
+/// Whether an AppKit link can open a window by its name.
+pub fn plan_uses_named_windows(plan: &Plan) -> bool {
+    window_links(plan, true, appkit_window_name)
 }
 
 /// Android sends a press, so Core resolves the window target before root navigation.
 pub fn plan_uses_android_window_links(plan: &Plan) -> bool {
-    window_links(plan, false)
+    window_links(plan, false, new_window_target)
 }
 
 /// Whether a tap on a UIKit link can request a scene. Contract admits `navigate` only on
@@ -139,12 +146,12 @@ pub fn plan_uses_android_window_links(plan: &Plan) -> bool {
 /// also in a shared component, whose declaration has no parent chain back to the root.
 pub fn plan_uses_scene_links(plan: &Plan) -> bool {
     !view_root(plan).is_some_and(|root| crate::handles(plan, &root, EventKind::Navigate))
-        && window_links(plan, false)
+        && window_links(plan, false, new_window_target)
 }
 
 // Only internal links open app windows. A computed href or target can
 // start opening windows after launch, so only rule out known literals here.
-fn window_links(plan: &Plan, appkit: bool) -> bool {
+fn window_links(plan: &Plan, appkit: bool, opens: impl Fn(&str) -> bool) -> bool {
     plan.nodes.iter().any(|node| {
         let mut internal = false;
         let mut target = None;
@@ -154,9 +161,7 @@ fn window_links(plan: &Plan, appkit: bool) -> bool {
                 internal = literal_string(plan, binding.expr)
                     .is_none_or(|url| url.starts_with('/') && !url.starts_with("//"));
             } else if binding.is_prop(PropId::Target) {
-                target = Some(literal_string(plan, binding.expr).is_none_or(|value| {
-                    new_window_target(value) || appkit && appkit_window_name(value)
-                }));
+                target = Some(literal_string(plan, binding.expr).is_none_or(&opens));
             } else if appkit && binding.is_prop(PropId::AccessibilityKeyShortcuts) {
                 settings = literal_string(plan, binding.expr).is_none_or(appkit_settings_shortcut);
             }
@@ -531,6 +536,7 @@ macro_rules! native_readers {
             pub(crate) sheet_headers: Option<crate::tags::PrepareHeaders>,
             pub(crate) style_snapshot: bool,
             pub(crate) preview: bool,
+            pub(crate) unpainted: bool,
             /// The presenter measures and draws vertical paragraphs.
             pub vertical_text: bool,
             pub selectable_paragraphs: bool,
@@ -558,6 +564,7 @@ macro_rules! native_readers {
                     sheet_headers: None,
                     style_snapshot: false,
                     preview: false,
+                    unpainted: false,
                     vertical_text: false,
                     selectable_paragraphs: false,
                     selection_groups: false,
@@ -633,6 +640,12 @@ impl NativeTables {
     pub const PREVIEW: Self = Self {
         preview: true,
         ..Self::DYNAMIC
+    };
+
+    /// A session that a test or a walk drives also accepts styles that only a presenter reads.
+    pub const UNPAINTED: Self = Self {
+        unpainted: true,
+        ..Self::PREVIEW
     };
 
     pub const fn with_sheet_headers(mut self) -> Self {
@@ -1124,10 +1137,17 @@ pub(crate) fn player_event(event: EventKind) -> bool {
     PLAYER_EVENTS.iter().any(|row| row.0 == event)
 }
 
-/// Only a per-app UIKit archive can carry the foreground player.
+/// Whether the player reports nothing and takes no position. Android has only such a player.
+pub(crate) fn plain_audio(plan: &Plan, node: &NodesRow) -> bool {
+    node.handlers.is_empty()
+        && !node_bindings(plan, node).any(|b| b.is_prop(crate::vocab::PropId::CurrentTime))
+}
+
+/// Only an app that is built for this plan can carry the foreground player.
 pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
     use crate::vocab::PropId::*;
-    cfg!(any(exact_audio, not(target_os = "ios")))
+    let portable = cfg!(not(any(target_os = "ios", target_os = "android")));
+    (portable || cfg!(exact_audio))
         && node
             .handlers
             .iter()
@@ -1295,19 +1315,24 @@ pub fn workspace_table(
     })
 }
 
-/// Two specified values among width, height and ratio determine the image box.
+/// An intrinsic bound can need the image ratio even with two definite dimensions.
 #[inline]
 pub fn uses_image_sizes(plan: &Plan) -> bool {
     use crate::Declaration::Set;
-    use exact_core::style_ir::{image_needs_measurement, specifies_image_size};
-    use exact_schema::StyleId::{AspectRatio, Height, Width};
+    use exact_core::style_ir::{image_needs_measurement, specifies_image_size, StyleValue};
+    use exact_schema::StyleId::*;
+    let bounds = [MinWidth, MaxWidth, MinHeight, MaxHeight];
     plan.nodes.iter().any(|node| {
+        let last = |key| {
+            node_bindings(plan, &node)
+                .filter(|b| b.is_style(key))
+                .last()
+        };
         let specified = |key| {
             if key == Height {
                 return crate::style_selection::definite_image_height(plan, node);
             }
-            let bindings = node_bindings(plan, &node).filter(|b| b.is_style(key));
-            bindings.last().is_some_and(|b| {
+            last(key).is_some_and(|b| {
                 // A numeric ratio can be zero.
                 key == Width && !crate::may_return_unit(plan, &b, "")
                     || crate::lists::every_value(plan, &b, |v| {
@@ -1316,7 +1341,15 @@ pub fn uses_image_sizes(plan: &Plan) -> bool {
                     })
             })
         };
+        let intrinsic_bound = |b: BindingsRow| {
+            crate::may_return_unit(plan, &b, "-content")
+                && !crate::lists::every_value(plan, &b, |v| {
+                    let parsed = crate::parse_scalar_open(plan, &b, v);
+                    !matches!(parsed, Some(Set(StyleValue::Keyword(_))))
+                })
+        };
         node.node_type == NodeType::Image as u8
-            && image_needs_measurement([Width, Height, AspectRatio].map(specified))
+            && (image_needs_measurement([Width, Height, AspectRatio].map(specified))
+                || bounds.into_iter().filter_map(last).any(intrinsic_bound))
     })
 }

@@ -109,9 +109,9 @@ fn host_app(name: &str, host: &str) -> Copy {
 }
 
 #[test]
-fn verify_reports_an_unsupported_outline_as_incomplete() {
-    let app = host_app("web-outline", "web");
-    let source = "component App:\n  view:\n    text \"Notes\" outline-style=\"solid\"\n";
+fn verify_reports_a_style_with_unknown_layout_as_incomplete() {
+    let app = host_app("web-order", "web");
+    let source = "component App:\n  view:\n    text \"Notes\" order=1\n";
     std::fs::write(app.0.join("app.contract"), source).unwrap();
     assert_eq!(run_any(&app.0, &["check"])["exit_code"], 0);
     let receipt = run(&app.0, &["verify"]);
@@ -120,7 +120,7 @@ fn verify_reports_an_unsupported_outline_as_incomplete() {
     assert!(receipt["findings"][0]["actual"]
         .as_str()
         .unwrap()
-        .contains("value.style.outline_style"));
+        .contains("`order` (app.contract:3)"));
     assert_eq!(receipt["next"][0]["argv"], serde_json::json!(["exact", "check", "--strict"]));
     assert!(receipt["result"].get("claims").is_none());
 }
@@ -821,6 +821,8 @@ fn termination_names_each_input_even_when_the_runtime_meter_trips() {
         assert!(detail.contains(phrase), "{detail}");
     }
     termination_warnings(fact(&over_receipt, "termination")).unwrap();
+    let actual = over_receipt["findings"].as_array().unwrap().last().unwrap()["actual"].as_str();
+    assert!(actual.unwrap().contains("(1 more)"), "{actual:?}");
 }
 
 #[test]
@@ -847,13 +849,11 @@ fn termination_points_to_timer_and_sequence_declarations() {
     assert_eq!(claim["verdict"], "unknown", "{claim}");
     let obligation = claim["obligation"].as_str().unwrap();
     for (at, body) in
-        [("app.contract:6:3:", "timer `poll`"), ("app.contract:8:3:", "sequence `tune`")]
+        [("app.contract:6:3", "timer `poll`"), ("app.contract:8:3", "sequence `tune`")]
     {
         assert!(
             obligation.lines().any(|line| {
-                line.starts_with(at)
-                    && line.contains(body)
-                    && line.contains("Carried state `items`")
+                line.contains(&format!("{at} {body}")) && line.contains("Carried state `items`")
             }),
             "{obligation}"
         );

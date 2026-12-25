@@ -222,6 +222,7 @@ selection_flags! {
         clipboard_writer: false from exact_core_plan::clipboard_writer_required(plan),
         bar_menus: false,
         leading_titles: false,
+        header_default: true [hint] from selection::header_default(plan),
         shortcut_rows: false,
         button_hints: false,
         invokers: true,
@@ -369,6 +370,7 @@ selection_flags! {
         multi_window: true [standard_library] => "macosHasMultiWindow" from exact_core_link::plan_uses_open_window(plan)
             || !plan.route_windows.is_empty()
             || plan_uses_window_links(plan),
+        named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
         host_commands: true [hint, standard_library] derived(base.reveal || base.share || base.open_url
             || base.archive_plan.mac_text_export || exact_core_link::plan_uses_host_commands(plan)),
         share: true from exact_core_plan::any_command(plan, |name, _| name == "share"),
@@ -405,7 +407,7 @@ selection_flags! {
         scale_keyframes: true => "macScaleKeyframes" derived(base.fades && exact_core_link::appkit_scale_keyframes(plan)),
         transitions: true,
         layout_transitions: true,
-        hover: true [input] from handles(plan, &[Hover]),
+        hover: true [input] => "macosHasHover" from handles(plan, &[Hover]),
         pointer: true [input],
         wheel: true from handles(plan, &[Wheel]),
         history_swipe: true from handles(plan, &[Historyswipe]),
@@ -605,8 +607,14 @@ pub(crate) fn select_with_modules(
         || s.image_events.any()
         || selection::shared_native_hints(plan)
         || node_has(plan, NodeType::TextInput, PropId::Type);
-    // The minimal engine leaves the header in the page.
+    // The minimal engine leaves the header in the page. The other one takes it out, so its
+    // controls need the toolbar.
     s.header_subtitle &= s.native_hints;
+    if s.native_hints && !s.nav_chrome {
+        let controls = selection::headers::controls(plan);
+        s.nav_chrome = controls.action || controls.search;
+        s.header_search = s.field && controls.search;
+    }
 
     s.captured =
         CapturedInputs::for_plan(plan, s.clock || s.dialog_commands, s.scroll, false, shown);

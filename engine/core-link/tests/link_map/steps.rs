@@ -72,11 +72,17 @@ fn a_step_is_held_exactly_when_a_body_of_the_plan_uses_it() {
     assert_eq!(
         functions.map(|step| step.name).collect::<Vec<_>>(),
         [
+            "atan2",
             "calendar_diff",
+            "cbrt",
+            "exp",
             "format_date",
             "format_decimal",
+            "log",
+            "pow",
             "round",
             "sin",
+            "sqrt",
             "to_fixed",
             "to_string",
             "to_upper_case",
