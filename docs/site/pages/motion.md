@@ -39,7 +39,8 @@ component Card:
 | `color`, `box-shadow` | Yes | Refused | Refused | Not yet | Refused |
 | `steps()` or `linear()` easing | Yes | Refused | Refused | Not yet | Refused |
 
-- macOS animates `scale` only when the box keeps its size.
+- `scale` takes one factor for both axes, or one for each: `scale="1 0.5"` halves the height. A template computes them, as in ``scale=`${progress} 1` ``. The web, iOS and macOS take two factors. Use one number for Android, on a box with a `gesture` and in an `:active` block.
+- macOS animates `scale` only when the box keeps its size, and hides the box at once when a factor becomes 0. `exact check macos` refuses a literal pair with opposite signs, such as `scale="-1 1"`, because AppKit cannot mirror a view.
 - macOS turns a box about its center. `exact check macos` refuses a list that names `rotate` with `scale` or `translate`, or gives `rotate` a spring (`value.style.transition`). Put the other motion on a box around the one that turns. A box that changes size through `-exact-layout-transition` during its turn can leave its center until both end.
 - Android plays `opacity`, `rotate`, `scale` and `translate` transitions. A property such as `color` or an easing such as `steps()` prevents the whole list from playing. A box with a `gesture`, or a photo moved by `transformDragFor`, moves on the gesture's spring instead.
 - Android moves native text fields with a sliding or scaling panel. You can keep typing during the transition.
@@ -74,7 +75,7 @@ component Save:
       text "Saving" animation=(saving ? "breathe 1.6s ease-in-out infinite" : "none")
 ```
 
-- In a keyframe, `scale="0.4 0.55"` scales width to 40% and height to 55% on the web, iOS and macOS. One number scales both axes. A `rotate` in the same animation turns the scaled box, as in CSS. Use one number for every other target and outside keyframes.
+- In a keyframe, `scale="0.4 0.55"` scales width to 40% and height to 55% on the web, iOS and macOS. One number scales both axes. A `rotate` in the same animation turns the scaled box, as in CSS. Use one number for every other target.
 - A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on every host.
 - Android accepts keyframes and exit animations in checks and builds. It shows the resting styles without playing those effects. `exact check android` warns at each `animation` and `-exact-exit-animation`, except with `--strict`. To animate a change of `opacity`, `rotate`, `scale` or `translate` there, use `transition`. macOS shows the resting style for press feedback (`:active` or `-exact-press-opacity`).
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate`, `scale` and planar `rotate` tracks. Scale keyframes on macOS use the layer center. A view with a static scale of zero stays hidden. On macOS, do not run a `scale` transition or a layout transition on a view while its `scale` keyframes play: both move the layer, and the view can leave its center. A `rotate` transition there hides the `translate`, `scale` and `rotate` keyframes that already play on the same view until the turn ends. Linux refuses an app that declares any `keyframes`.

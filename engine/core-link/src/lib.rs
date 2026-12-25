@@ -119,6 +119,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         first_day: exact_origin_state::time::reads_first_day(plan),
         locale_choice: plan.chooses_locale(),
         route_results: plan.has_route_results(),
+        shared_answers: plan.shares_answers(),
         send_keys: plan.has_send_keys(),
         shared_derives: exact_core_eval::shares(plan),
     }
@@ -322,6 +323,9 @@ fn link_product<const EMIT: bool>(
     }
     if module_development || has("table.route_results") {
         out.push_str(exact_plan::code_links::ROUTE_RESULTS);
+    }
+    if module_development || p.shares_answers() {
+        out.push_str(exact_plan::code_links::SHARED_ANSWERS);
     }
     if module_development || has("table.send_keys") {
         out.push_str(exact_plan::code_links::SEND_KEYS);
@@ -879,7 +883,7 @@ fn style_entries<const EMIT: bool>(
                         (F::ForegroundBlur, V::Points(bits)) => format!("foreground_blur({bits})"),
                         (F::PositionArea, V::Fit(n)) => format!("popover_side({n})"),
                         (F::PressHaptic, V::Fit(n)) => format!("press_haptic({n})"),
-                        (F::Scale, V::Points(n)) => format!("scale({n})"),
+                        (F::Scale, V::Pair(p)) => format!("scale({p:?})"),
                         (F::Rotate, V::None) => "clear_rotation()".into(),
                         (F::Rotate, V::Rotation(axis, degrees)) => {
                             format!("rotation({axis:?}, {degrees})")
