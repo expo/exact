@@ -698,6 +698,10 @@ fn prepare_inner(
     .map_err(input_error(
         "Check the web settings in app.json and the referenced files under assets/",
     ))?;
+    if standalone && collected.reads > 0 {
+        let icons = admitted.check_icons(app, "web");
+        icons.map_err(input_error("Export the icon again as a PNG"))?;
+    }
     #[cfg(test)]
     {
         census.asset_work = (collected.reads, collected.hashed);

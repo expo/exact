@@ -1851,6 +1851,7 @@ dependencies = [
  "exact-engine-carrier",
  "exact-engine-origin",
  "exact-engine-slice",
+ "exact-grants",
  "exact-image-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
