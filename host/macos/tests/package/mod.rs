@@ -3,6 +3,17 @@ use super::*;
 mod modules;
 use modules::check_app_modules;
 
+fn bin(name: &str) -> Command {
+    Command::new(Path::new("/usr/bin").join(name))
+}
+
+// Keep failures as results so a bad signature cannot leave an image mounted.
+fn checked(cmd: &mut Command) -> Result<Vec<u8>, String> {
+    let out = cmd.output().map_err(|e| format!("{cmd:?}: {e}"))?;
+    exact_apple_tool::reject_if!(!out.status.success() => "{cmd:?}: {out:?}");
+    Ok(out.stdout)
+}
+
 pub(super) enum WindowMode {
     Offscreen,
     Visible,
@@ -19,12 +30,7 @@ pub(super) fn window_plist(
     let plist = contents.join("Info.plist");
     fs::copy(shipped.join("Info.plist"), &plist).unwrap();
     let stamp = |args: [&str; 4]| {
-        assert!(Command::new("/usr/bin/plutil")
-            .args(args)
-            .arg(&plist)
-            .status()
-            .unwrap()
-            .success());
+        checked(bin("plutil").args(args).arg(&plist)).unwrap();
     };
     let suite = format!(
         "test.{name}.{}",
@@ -71,40 +77,8 @@ fn seeded_bundle_damage_preserves_a_verified_image() {
     check_damaged_bundle(true);
 }
 
-fn check_image_install(dmg: &Path) {
-    let dir = tempfile::tempdir().unwrap();
-    let volume = dir.path().join("volume");
-    let app = volume.join("Sample.app");
-    let copy = dir.path().join("Sample.app");
-    let verify = |path: &Path| {
-        Command::new("/usr/bin/codesign")
-            .args(["--verify", "--deep", "--strict"])
-            .arg(path)
-            .status()
-    };
-    fs::create_dir(&volume).unwrap();
-    assert!(Command::new("/usr/bin/hdiutil")
-        .args(["attach", "-readonly", "-nobrowse", "-mountpoint"])
-        .arg(&volume)
-        .arg(dmg)
-        .status()
-        .unwrap()
-        .success());
-    // Detach before asserting so a broken signature cannot leave a mounted volume.
-    let link = fs::read_link(volume.join("Applications"));
-    let mounted = verify(&app);
-    let copied = Command::new("/usr/bin/ditto").arg(&app).arg(&copy).status();
-    assert!(Command::new("/usr/bin/hdiutil")
-        .arg("detach")
-        .arg(&volume)
-        .status()
-        .unwrap()
-        .success());
-    assert_eq!(link.unwrap(), Path::new("/Applications"));
-    assert!(copied.unwrap().success());
-    let installed = verify(&copy).unwrap();
-    assert!(mounted.unwrap().success() && installed.success());
-}
+// A zero-width joiner selects a different spelling. HFS+ only stores one file.
+const LABELS: [&str; 2] = ["क्ष", "क्\u{200d}ष"];
 
 fn check_damaged_bundle(build_image: bool) {
     use exact_macos::{package::package_dmg, MacosProduct};
@@ -125,12 +99,23 @@ fn check_damaged_bundle(build_image: bool) {
         <key>CFBundlePackageType</key><string>APPL</string></dict></plist>"#,
     )
     .unwrap();
-    assert!(Command::new("/usr/bin/codesign")
-        .args(["--force", "--sign", "-"])
-        .arg(&bundle)
-        .status()
-        .unwrap()
-        .success());
+    if build_image {
+        use std::io::Write;
+        let labels = bundle.join("Contents/Resources");
+        fs::create_dir(&labels).unwrap();
+        for s in LABELS {
+            fs::File::create_new(labels.join(s))
+                .expect("run the image test on an APFS volume that can store both labels")
+                .write_all(s.as_bytes())
+                .unwrap();
+        }
+    }
+    checked(
+        bin("codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(&bundle),
+    )
+    .unwrap();
     let product = MacosProduct {
         bundle,
         executable,
@@ -161,7 +146,12 @@ fn check_damaged_bundle(build_image: bool) {
         let package = package_dmg(&product, dir.path(), None).unwrap();
         assert_eq!(package.dmg, dmg);
         assert_eq!(fs::metadata(&dmg).unwrap().len(), package.dmg_bytes);
-        check_image_install(&dmg);
+        helpers::check_image_install(&dmg, |copy| {
+            let labels = copy.join("Contents/Resources");
+            for s in LABELS {
+                assert_eq!(fs::read_to_string(labels.join(s)).unwrap(), s);
+            }
+        });
     } else {
         fs::write(&dmg, b"previous release").unwrap();
     }

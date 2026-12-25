@@ -301,10 +301,11 @@ pub(super) fn stage_image(
         .map_err(|e| format!("create Applications link: {e}"))?;
     let image = tmp.path().join(format!("{stem}.dmg"));
     let dmg = out_dir.join(format!("{stem}.dmg"));
-    // makehybrid adds FinderInfo to signed files, which breaks strict verification.
+    // makehybrid adds FinderInfo to signed files. An HFS+ image silently
+    // merges names that differ by a zero-width joiner. Our Macs all support APFS.
     let run = |cmd: &mut Command| run_disk_image(cmd, tmp.path(), Duration::from_secs(120));
     let mut create = Command::new("/usr/bin/hdiutil");
-    create.args(["create", "-fs", "HFS+", "-format", "UDZO"]);
+    create.args(["create", "-fs", "APFS", "-format", "UDZO"]);
     create.args(["-volname", stem, "-srcfolder"]);
     run(create.arg(&stage).arg(&image))?;
     run(Command::new("/usr/bin/hdiutil").arg("verify").arg(&image))?;
