@@ -319,6 +319,7 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
     let tabs = selected.segmented_controls();
     swift_sources!(swift; tabs => [include_str!("../swift/TabStrip.swift"), &format!(r#"let macSelectedMask: UInt32 = {}
 let macCheckedMask: UInt32 = {}
+let macCustomSegmentsMask: UInt32 = {}
 func macTabContainer(_ snapshot: Snapshot, _ id: UInt32) -> Bool {{
   macTabContainer(snapshot.role(id))
 }}
@@ -328,6 +329,7 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
 "#,
         exact_scene::state::SELECTED,
         exact_scene::state::CHECKED,
+        exact_scene::state::CUSTOMSEGMENTS,
         selected.tab_strips,
         selected.radio_strips,
     )] else r#"@inline(__always) func macTabContainer(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
