@@ -202,7 +202,7 @@ selection_flags! {
         mac_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
         mac_paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
             && exact_core_plan::paste_html_required(plan)),
-        field_length: true,
+        field_length: true from selection::field_length(plan),
         popover_side: true from selection::mac_popover_side(plan),
         text_popover: true from selection::text_popover(plan),
         background_layers: true from exact_core_link::plan_uses_background_layers(plan),
