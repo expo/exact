@@ -2,10 +2,11 @@
 
 use std::process::ExitCode;
 
-/// Runs `program`, all that a compiler program does, with a stack of 8 MiB.
+/// Runs `program`, all that a compiler program does. Windows gets a thread of 8 MiB; elsewhere the
+/// program runs on the caller's thread.
 ///
-/// @ref LLP 1035.005 D2 — Windows reserves 1 MiB for the main thread, on which a debug build
-/// cannot compile the supported 256-site depth. Elsewhere the main thread has 8 MiB already.
+/// @ref LLP 1035.005 D2 — Windows reserves 1 MiB for a main thread, on which a debug build cannot
+/// compile the supported 256-site depth.
 pub fn with_compiler_stack(program: fn() -> ExitCode) -> ExitCode {
     if cfg!(not(windows)) {
         return program();
