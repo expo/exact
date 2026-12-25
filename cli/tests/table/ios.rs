@@ -603,7 +603,8 @@ export const grants = "net.fetch https://api.example.test";"#;
     ] {
         let (out, _) = run(cmd, files);
         assert_eq!(out.exit_code, 0, "{cmd}: {:?}", out.findings);
-        let skipped = cmd == "exact check ios" && exact_js_ts_build::Tools::resolve().is_err();
+        let skipped =
+            cmd.starts_with("exact check") && exact_js_ts_build::Tools::resolve().is_err();
         assert_eq!(
             finding(&out, "contract-ts-tools-missing").is_some(),
             skipped
@@ -885,7 +886,7 @@ pub(super) const ACCOUNT: Files = &[
 ];
 
 #[test]
-fn passkeys_answer_on_apple_hosts() {
+fn passkeys_answer_on_apple_hosts_and_the_web() {
     fn says(op: &str, files: Files, correction: &str) {
         let (out, _) = run(op, files);
         assert!(
@@ -894,15 +895,25 @@ fn passkeys_answer_on_apple_hosts() {
             out.findings
         );
     }
-    for op in ["exact check ios", "exact check macos", "exact test"] {
-        let (out, _) = run(op, ACCOUNT);
+    let whole = String::from_utf8_lossy(ACCOUNT[0].1);
+    let without = whole.replace(r#"{"passkeys.rpId": "example.org"}"#, "{}");
+    assert_ne!(whole, without);
+    let page = [("app.json", without.as_bytes()), ACCOUNT[1]];
+    for (op, files) in [
+        ("exact check ios", ACCOUNT),
+        ("exact check macos", ACCOUNT),
+        ("exact check web", ACCOUNT),
+        // A page belongs to its own domain.
+        ("exact check web", &page),
+        ("exact test", ACCOUNT),
+    ] {
+        let (out, _) = run(op, files);
         assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
     }
-    for host in ["android", "web", "linux", "windows"] {
+    for host in ["android", "linux", "windows"] {
         let op = format!("exact check {host}");
         says(&op, ACCOUNT, "Offer another way to sign in");
     }
-    let whole = String::from_utf8_lossy(ACCOUNT[0].1);
     for (from, to, correction) in [
         (r#"["passkeys"]"#, "[]", "[manifest-grant-missing]"),
         ("example.org", "", "[manifest-config-missing]"),

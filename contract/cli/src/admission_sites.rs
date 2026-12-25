@@ -12,6 +12,18 @@ use exact_plan_analysis::page;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+/// Each message of `uses` once, with every place that it is about.
+pub fn by_message(uses: Vec<(AdmissionSite, String)>) -> Vec<(BTreeSet<AdmissionSite>, String)> {
+    let mut messages: Vec<(BTreeSet<_>, String)> = Vec::new();
+    for (site, message) in uses {
+        match messages.iter_mut().find(|(_, known)| *known == message) {
+            Some((sites, _)) => _ = sites.insert(site),
+            None => messages.push(([site].into(), message)),
+        }
+    }
+    messages
+}
+
 /// What `target` accepts and does nothing with, and rows its window cannot reach.
 pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
     use exact_core_plan::BindingKey as _;
@@ -251,7 +263,6 @@ pub(crate) fn check_saved_host_support(
 ) -> Result<(), Vec<CompileError>> {
     let mut errors = image_refusals(plan, target, None);
     errors.extend(writing_mode_refusals(plan, target, None));
-    errors.extend(send_key_refusal(plan, target, None));
     errors.extend(middle_ellipsis_refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
     errors.extend(value_refusals(plan, target, None));
@@ -287,16 +298,6 @@ fn route_result_refusal(
         id: "route-result-target",
         message: format!("`{target}` cannot deliver `result=` on push or back. Open a visit-local `dialog` and pass the action directly."),
         span: sites.and_then(|s| s.actions.get(row.action.0 as usize)).map_or(Span::default(), |a| a.span),
-    }.into())
-}
-
-fn send_key_refusal(plan: &Plan, target: &str, span: Option<Span>) -> Option<CompileError> {
-    let row = plan.send_keys.first()?;
-    let name = contract_syntax::inline::calls::shown(plan.str(plan.mutation(row.mutation).name));
-    Some(contract_lower::LowerError {
-        id: "send-key-target",
-        message: format!("`{target}` cannot track parallel sends to `{name}` by `key=`. Use distinct mutations for fixed IDs or an app-owned write store for a dynamic list."),
-        span: span.unwrap_or_default(),
     }.into())
 }
 
@@ -367,7 +368,6 @@ impl SourceMap {
         errors.extend(crate::module_targets::reminder_refusal(full, target));
         errors.extend(writing_mode_refusals(full, target, Some(map)));
         errors.extend(route_result_refusal(full, target, Some(sites)));
-        errors.extend(send_key_refusal(full, target, sites.send_key));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
         errors.extend(value_refusals(full, target, Some(map)));
         let refusal = |id, span, message| {

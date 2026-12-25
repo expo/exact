@@ -525,6 +525,14 @@ impl Drop for ImageOwner {
     }
 }
 
+#[test]
+fn a_session_tells_why_its_engine_did_not_start() {
+    let refused = || Err("cannot run `value.style.filter`".into());
+    let owner = ImageOwner(exact_apple_images::resident_image_session(SESSION, refused).unwrap());
+    let error = unsafe { &mut *owner.0.cast::<Session>() }.engine().err();
+    assert_eq!(error.as_deref(), Some("cannot run `value.style.filter`"));
+}
+
 fn replacement_order<const SKIP_DRAIN: bool>(edits: usize) -> Result<(), String> {
     use exact_apple_images::{revision::*, snapshot::*, *};
     use sha2::{Digest, Sha256};

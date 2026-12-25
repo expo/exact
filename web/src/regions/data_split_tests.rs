@@ -904,7 +904,14 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
                 .strip_prefix("export default function(r,regionLibrary){")
                 .and_then(|rest| rest.strip_suffix('}'))
                 .unwrap();
-            let mut route = statements(route_body);
+            // Only a runtime that loads as a module can start after a traversal.
+            let mut route_body = unhandled(route_body);
+            let (before, after) = crate::routes::requests::EARLY_TRAVERSAL;
+            for added in [before, after] {
+                assert_eq!(route_body.matches(added).count(), 1, "{app} {file}");
+                route_body = route_body.replacen(added, "", 1);
+            }
+            let mut route = statements(&route_body);
             assert!(
                 route[0].contains("regionLibrary({"),
                 "{app} {file}: {}",

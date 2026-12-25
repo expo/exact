@@ -13,6 +13,7 @@ use exact_apple_tool::{
     interactive::{self, HumanSimulator, Selection},
 };
 use exact_diag::{ids, Diagnostic};
+use exact_macos::build::{self, BuildError};
 use exact_op::{Outcome, Request, Verdict};
 use serde_json::{json, Value};
 use std::{
@@ -82,7 +83,7 @@ pub fn run(request: &Request) -> Outcome {
     if host == Some("ios") {
         match ios.choose(sim_arg, pick, can_tty.then_some(&mut None)) {
             Ok(chosen) => ios_host = chosen,
-            Err(err) => return Outcome::refused(vec![launch_refusal(&app, err)]),
+            Err(err) => return Outcome::refused(ios_refusals(&app, err)),
         }
     }
 
@@ -135,12 +136,16 @@ pub fn run(request: &Request) -> Outcome {
         open_browser(&s.url());
     }
     let launch = match host {
-        Some("ios") => ios.stamp_and_launch(ios_host),
-        Some("macos") => macos.launch(&mut inputs).map_err(Into::into),
+        Some("ios") => ios
+            .stamp_and_launch(ios_host)
+            .map_err(|err| ios_refusals(&app, err)),
+        Some("macos") => macos
+            .launch(&mut inputs)
+            .map_err(|err| macos_refusals(&app, err)),
         _ => Ok(()),
     };
-    if let Err(err) = launch {
-        return Outcome::refused(vec![launch_refusal(&app, err)]);
+    if let Err(refusals) = launch {
+        return Outcome::refused(refusals);
     }
 
     if interactive {
@@ -176,7 +181,7 @@ pub fn run(request: &Request) -> Outcome {
                     b'm' => {
                         inputs.watch_typescript();
                         if let Err(err) = macos.launch(&mut inputs) {
-                            eprintln!("exact dev (macOS): {err}");
+                            report_macos_error(&app, err);
                         }
                     }
                     key @ (b'i' | b'I') => {
@@ -216,7 +221,7 @@ pub fn run(request: &Request) -> Outcome {
                     report_ios_error(&app, err);
                 }
                 if let Err(err) = macos.reload(inputs) {
-                    eprintln!("exact dev (macOS): {err}");
+                    report_macos_error(&app, err);
                 }
                 scan = Instant::now();
             });
@@ -299,7 +304,7 @@ fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
         let mut runner = IosRunner::new(app.to_owned());
         let host = match runner.preflight(io::stderr()) {
             Ok(host) => host,
-            Err(error) => return Outcome::refused(vec![launch_refusal(app, error)]),
+            Err(error) => return Outcome::refused(ios_refusals(app, error)),
         };
         let choice = resolve_simulator(app, sim_arg, false, None)
             .and_then(|sim| sim.ok_or_else(|| "no iOS Simulator selected".into()));
@@ -314,10 +319,11 @@ fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
     }
     if host == Some("macos") {
         let cache = dev_cache(app, "dev-macos");
-        if let Err(err) = exact_macos::build::build_or_stamp_dev_host(app, &cache) {
-            return Outcome::refused(vec![refused(err, None)]);
+        if let Err(err) = build::build_dev_generation_observing(app, &cache, None, None) {
+            return Outcome::refused(macos_refusals(app, err));
         }
-        let text = "exact dev --once: macOS dev host build passed\n";
+        let text =
+            "exact dev --once: macOS dev host build passed. To open the app, leave out --once.\n";
         return dev_result(host, None, 1, None, false, text.into());
     }
 
@@ -350,13 +356,13 @@ fn stamp_ios_once(
         .map_err(Into::into)
         .and_then(|out| stamp(out.path()));
     if let Err(error) = build {
-        return Outcome::refused(vec![launch_refusal(app, error)]);
+        return Outcome::refused(ios_refusals(app, error));
     }
     if remember {
         let _ = interactive::write_remembered(app, &sim.udid);
     }
     let target = simulator_label(sim);
-    let text = format!("exact dev --once: iOS build passed for {target}\n");
+    let text = format!("exact dev --once: iOS build passed for {target}. To install and open the app, leave out --once.\n");
     dev_result(Some("ios"), None, 1, Some(sim), false, text)
 }
 
@@ -587,21 +593,21 @@ impl MacosRunner {
         }
     }
 
-    fn launch(&mut self, inputs: &mut InputWatch) -> Result<(), String> {
+    fn launch(&mut self, inputs: &mut InputWatch) -> Result<(), BuildError> {
         self.active = true;
         self.reload(inputs)
     }
 
     /// Non-destructive staged reload (`LLP 1258.002` D2, `P13`): stamp, sign, and launch the
     /// next generation bundle BEFORE terminating the running app or deleting the prior bundle.
-    fn reload(&mut self, inputs: &mut InputWatch) -> Result<(), String> {
+    fn reload(&mut self, inputs: &mut InputWatch) -> Result<(), BuildError> {
         if !self.active {
             return Ok(());
         }
         eprintln!("exact dev (macOS): stamping and launching native AppKit host...");
         let next_gen = self.generation + 1;
         let mut paths = Vec::new();
-        let product = exact_macos::build::build_dev_generation_observing(
+        let product = build::build_dev_generation_observing(
             &self.app,
             &self.cache_dir,
             Some(next_gen),
@@ -617,7 +623,7 @@ impl MacosRunner {
             Ok(c) => c,
             Err(e) => {
                 Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
-                return Err(format!("launch {}: {e}", product.executable.display()));
+                return Err(format!("launch {}: {e}", product.executable.display()).into());
             }
         };
         let pid = child.id();
@@ -679,10 +685,50 @@ impl Drop for MacosRunner {
 }
 
 fn report_ios_error(app: &Path, error: exact_apple_tool::Failure) {
-    if matches!(error, exact_apple_tool::Failure::ResidentSwift { .. }) {
-        eprint!("{}", exact_diag::render(&launch_refusal(app, error)));
+    use exact_apple_tool::Failure::{DevelopmentHost, ResidentSwift};
+    if matches!(error, DevelopmentHost(_) | ResidentSwift { .. }) {
+        for refusal in ios_refusals(app, error) {
+            eprint!("{}", exact_diag::render(&refusal));
+        }
     } else {
         eprintln!("exact dev (iOS): {error}");
+    }
+}
+
+/// For a construct that the host cannot run, print the findings of `exact check ios`. They name
+/// the line and the repair.
+fn ios_refusals(app: &Path, error: exact_apple_tool::Failure) -> Vec<Diagnostic> {
+    let exact_apple_tool::Failure::DevelopmentHost(named) = error else {
+        return vec![launch_refusal(app, error)];
+    };
+    let argv = ["check", "ios"].map(String::from);
+    let mut found = crate::parse::parse(&crate::grammar(), &argv, app)
+        .map(|(op, request)| (op.handler)(&request).findings)
+        .unwrap_or_default();
+    found.retain(|finding| finding.severity == exact_diag::Severity::Error);
+    if found.is_empty() {
+        found = named;
+    }
+    found
+}
+
+fn report_macos_error(app: &Path, error: BuildError) {
+    if matches!(error, BuildError::Source(_) | BuildError::Presentation(_)) {
+        for refusal in macos_refusals(app, error) {
+            eprint!("{}", exact_diag::render(&refusal));
+        }
+    } else {
+        eprintln!("exact dev (macOS): {error}");
+    }
+}
+
+fn macos_refusals(app: &Path, error: BuildError) -> Vec<Diagnostic> {
+    match error {
+        BuildError::Source(findings) => findings,
+        BuildError::Presentation(failure) => {
+            super::release::macos_build_refusal(app, *failure).findings
+        }
+        error => vec![refused(error.to_string(), None)],
     }
 }
 
@@ -740,7 +786,7 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
             for reason in reasons {
                 if reason["kind"]
                     .as_str()
-                    .is_some_and(|kind| kind.ends_with("_unsupported"))
+                    .is_some_and(|k| k.ends_with("_unsupported") || k == "native_source_file")
                 {
                     if let Some(detail) = reason["detail"].as_str() {
                         guidance.push(' ');

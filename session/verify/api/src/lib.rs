@@ -241,6 +241,7 @@ pub enum Outcome {
     Held { evidence: Evidence },
     False { evidence: Evidence, counterexample: Replayed },
     Unknown { obligation: String },
+    NotProven { reason: String },
 }
 
 /// One fact's claim.
@@ -272,6 +273,11 @@ impl Claim {
 
     pub fn unknown(fact: Fact, obligation: String, detail: String) -> Claim {
         Claim { fact, outcome: Outcome::Unknown { obligation }, detail, assumes: vec![] }
+    }
+
+    /// The analysis cannot decide the fact, and no edit of the app can change that.
+    pub fn not_proven(fact: Fact, reason: String, detail: String) -> Claim {
+        Claim { fact, outcome: Outcome::NotProven { reason }, detail, assumes: vec![] }
     }
 
     pub fn fact(&self) -> Fact {
@@ -309,6 +315,7 @@ impl<F> Claim<F> {
             Outcome::Held { .. } => "held",
             Outcome::False { .. } => "false",
             Outcome::Unknown { .. } => "unknown",
+            Outcome::NotProven { .. } => "not-proven",
         }
     }
 }
@@ -377,7 +384,8 @@ pub enum ExecutionOutcome {
 }
 
 /// Orthogonal coverage outcome over all declared in-scope claims (LLP 1194 D2.1).
-/// Complete means every in-scope obligation has V13 evidence (held or falsified).
+/// Complete means every in-scope obligation has V13 evidence (held or falsified), or is one
+/// that no edit of the app can settle, which the receipt names as not proven.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CoverageOutcome {
@@ -452,8 +460,12 @@ impl Receipt {
             (ExecutionOutcome::Failed, CoverageOutcome::Incomplete) => "not verified, incomplete",
         };
         let scope_name = scope.as_str();
-        let verdict =
+        let mut verdict =
             format!("{word} ({scope_name}): {held} held, {falsified} false, {unknown} unknown");
+        let not_proven = count("not-proven");
+        if not_proven > 0 {
+            verdict += &format!(", {not_proven} not proven");
+        }
         Ok(Receipt {
             app,
             scope,
@@ -580,7 +592,7 @@ impl Receipt {
         self.coverage
     }
 
-    /// Exit 0 only when zero defects occurred and every in-scope claim held (LLP 1194 D2.1).
+    /// Exit 0 only when zero defects occurred and no in-scope claim is unknown (LLP 1194 D2.1).
     pub fn exit_ok(&self) -> bool {
         self.execution == ExecutionOutcome::ZeroDefects
             && self.coverage == CoverageOutcome::Complete
@@ -673,6 +685,7 @@ impl<F: Display> Display for Claim<F> {
                 c.checkpoint,
             )?,
             Outcome::Unknown { obligation } => write!(f, "{name}: {verdict}; needs {obligation}")?,
+            Outcome::NotProven { reason } => write!(f, "{name}: not proven; {reason}")?,
         }
         write!(f, "; {}", self.detail)?;
         if !self.assumes.is_empty() {
