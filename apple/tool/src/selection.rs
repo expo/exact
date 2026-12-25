@@ -880,6 +880,11 @@ pub fn accessibility(plan: &Plan) -> bool {
         || exact_core_plan::presentation::has_swipe_groups(plan)
 }
 
+/// Whether an element says that the content it opens is shown.
+pub(crate) fn disclosures(plan: &Plan) -> bool {
+    native_property(plan, &[PropId::AccessibilityExpanded])
+}
+
 pub fn landmarks(plan: &Plan) -> bool {
     accessibility_rows(plan, Some("LANDMARKS"))
 }
