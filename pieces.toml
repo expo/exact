@@ -676,7 +676,6 @@ grow = [
   [17, "A local SVG or PNG on a static web image gets the size a browser gives it, from its lengths, its case-sensitive names and the eXIf orientation of a PNG."],
   [36, "Published pages keep an app's colors, link ink and fixed embed scheme the same as in development, in light and dark mode."],
   [1, "A web build takes navigationSource and opens the page without a zoom."],
-  [5, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
 ]
 
 [[piece]]
@@ -2137,7 +2136,7 @@ grow = [
   [2, "The recipe of a macOS core records whether its plan sets font smoothing."],
   [34, "An app with a link menu on iOS runs the context menu action of the closest element inside the link."],
   [71, "A page grows out of the element that opened it and shrinks back into it with UIKit's own zoom; apps without navigationSource link none of it."],
-  [247, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
+  [23, "Keep iOS pages moving with the keyboard in apps that read no viewport. On iOS a page shrinks to the top of the software keyboard, and a field at its bottom moves inside the keyboard's animation."],
 ]
 
 [[piece]]
@@ -3312,7 +3311,6 @@ grow = [
   [30, "The engine carries the font smoothing of the nearest element in the colour scope row, only for macOS apps that set it."],
   [77, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
   [72, "The engine names, for a page with navigationSource, the element of the page beneath that it grows out of, and runs a link's own press before the link is followed."],
-  [365, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
 ]
 
 [[piece]]
@@ -4491,7 +4489,6 @@ grow = [
   [12, "The engine can ask whether a pending edit changed a node's properties, so a text that changes inside a reorder list is published from its own row."],
   [2, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [2, "An iOS page can keep its navigation bar clear or opaque while it scrolls, and keep it minimized until the scroll reaches the top."],
-  [4, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
 ]
 
 [[piece]]
@@ -4650,7 +4647,6 @@ interface = "contract/validate/src/lib.rs"
 ceiling = 900
 grow = [
   [2, "`exact verify` accepts a call of a local module's operation that answers nothing."],
-  [5, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
 ]
 
 [[piece]]
@@ -5187,7 +5183,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1308
+ceiling = 1369
 
 [[piece]]
 path = "host/windows/app"
@@ -5201,6 +5197,7 @@ grow = [
   [5, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
   [3, "A page of a Windows app can show a picture that the app's own native module saved."],
   [27, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
+  [2, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
 ]
 
 [[piece]]
@@ -5394,6 +5391,7 @@ grow = [
   [122, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [134, "Tab enters and leaves the document of an iframe in a packaged Windows app, and the app's shortcuts work while a document has the keyboard."],
   [92, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
+  [448, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
 ]
 
 [[piece]]
@@ -5743,6 +5741,7 @@ grow = [
   [789, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
   [1, "An app with a link menu on iOS runs the context menu action of the closest element inside the link."],
   [1, "Linux opens a page with navigationSource without a zoom instead of refusing the app."],
+  [9, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
 ]
 
 [[piece]]
@@ -5850,6 +5849,7 @@ grow = [
   [38, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
   [80, "Let shared components take the actions of a Linux game and a live GTK page. The compiler shares a component that takes an action, such as a control with `press=choose(name)` that a page calls three times."],
   [1, "Linux opens a page with navigationSource without a zoom instead of refusing the app."],
+  [5, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
 ]
 
 [[piece]]
@@ -6413,7 +6413,6 @@ grow = [
   [8, "A box with a border and a clip on macOS keeps its border visible: its children move into a view that carries the clip, through reuse, scaling, pinned headers and clicks."],
   [14, "The macOS builder selects the file sender, its header and the app folder only for bytecode that carries an `fs.read` grant."],
   [136, "A macOS app can draw text and fields without the thicker strokes of font smoothing. Only an app that sets the property links the code."],
-  [80, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
 ]
 
 [[piece]]
