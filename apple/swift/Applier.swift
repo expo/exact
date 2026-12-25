@@ -1222,3 +1222,4 @@ private func resolveFontFamilyHook(_: some UIView, _: UInt32, _ f: UIFont) -> UI
 }
 
 private func moveIntersections(_: some UIView, _: UInt32?) {}
+func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}
