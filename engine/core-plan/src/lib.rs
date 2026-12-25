@@ -116,6 +116,8 @@ const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_e
 pub const ANDROID_URL_BRIDGE: bool = cfg!(exact_android_open_url);
 /// Whether the host tells the hours that a person chose.
 pub const FORMAT_HOURS: bool = cfg!(exact_format_hours);
+/// Whether the host tells the first day of the week that a person chose.
+pub const FIRST_DAY: bool = cfg!(exact_first_day);
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, delivery_check_key,
@@ -137,7 +139,7 @@ pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, enclosing_row,
     file_inputs, handles, mount_parents, needs_clips, needs_date_picker, needs_slider_text,
     needs_switch, needs_toggle, node_bindings, permanent_title, range_input, range_inputs,
-    sizing_titles, BindingKey, Site,
+    shrinks_one_line, sizing_titles, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
