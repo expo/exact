@@ -465,9 +465,8 @@ pub fn build(request: &Request) -> Outcome {
     let built = |p: &PathBuf| matches!(p.extension(), Some(e) if e == "apk" || e == "app");
     let files = std::fs::read_dir(out).into_iter().flatten().flatten();
     if let Some(old) = files.map(|f| f.path()).find(|p| refused && built(p)) {
-        let message = format!("{} is from an earlier build.", old.display());
-        let note = Diagnostic::new(ids::CHECK_WARNING, message);
-        outcome.findings.push(note);
+        let note = format!("{} is from an earlier build.", old.display());
+        outcome.findings.push(Diagnostic::new(ids::CHECK_WARNING, note));
     }
     outcome
 }
