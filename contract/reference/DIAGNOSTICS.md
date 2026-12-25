@@ -7173,7 +7173,7 @@ component App:
 ```
 
 ```text
-5:44 [lower-hit-slop] `-exact-hit-slop` on `input`: a control has no slop, and a box around it does not pass on the taps in its own. Put the `input` and its title in a `label`, which hands it a tap anywhere inside. Android passes the tap to a checkbox or a switch only
+5:44 [lower-hit-slop] `-exact-hit-slop` on `input`: a control has no slop, and a box around it does not pass on the taps in its own. Put the `input` and its title in a `label`, which hands it a tap anywhere inside. iOS passes no tap to a `range`, and Android passes one to a checkbox or a switch only
 ```
 
 ### `lower-iframe-partition-message`

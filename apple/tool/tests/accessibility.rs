@@ -6,6 +6,8 @@ mod duplicate;
 mod hourly;
 #[path = "accessibility/status.rs"]
 mod status;
+#[path = "accessibility/switch_touch.rs"]
+mod switch_touch;
 use exact_apple_tool::{
     build::{self, Options},
     root, run,
