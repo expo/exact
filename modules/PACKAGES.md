@@ -302,7 +302,7 @@ them, so `555-0100` has no country code.
 | Host | What the person can choose |
 |---|---|
 | iOS | One or several contacts, each with all its addresses and numbers |
-| Android 17 or later | One or several contacts, each with all its addresses and numbers |
+| Android 17 or later | One contact, or up to 50, each with its addresses and numbers. If you request only `tel` or only `email`, the person can leave some out |
 | Android 10 to 16 | One contact, even with `multiple`: one number if you request `tel`, otherwise one address if you request `email` |
 | Web | One or several contacts, in [browsers with the API](https://developer.mozilla.org/en-US/docs/Web/API/Contact_Picker_API#browser_compatibility), such as Chrome on Android |
 

@@ -22,6 +22,7 @@ internal interface OwnerGate {
 
 private const val ID = "local/@exact/contacts"
 private const val FIELDS = "android.provider.extra.PICK_CONTACTS_REQUESTED_DATA_FIELDS"
+private const val SYSTEM = "android.intent.extra.USE_SYSTEM_CONTACTS_PICKER"
 private val DATA = listOf("lookup", "display_name", "mimetype", "data1")
 
 private data class Person(val name: List<String>, val email: List<String>, val tel: List<String>)
@@ -85,6 +86,7 @@ fun main() {
     check(session.closed)
     with(checkNotNull(several.asked)) {
         same(action, "android.provider.action.PICK_CONTACTS")
+        same(extras[SYSTEM], true)
         same(extras[Intent.EXTRA_ALLOW_MULTIPLE], true)
         same(extras[FIELDS], arrayListOf("phone", "email"))
     }
@@ -96,7 +98,7 @@ fun main() {
 
     val closed = Pick(listOf("name"))
     same(closed.people(), emptyList<Person>())
-    same(checkNotNull(closed.asked).extras, mapOf(Intent.EXTRA_ALLOW_MULTIPLE to false, FIELDS to arrayListOf("name")))
+    same(checkNotNull(closed.asked).extras, mapOf(SYSTEM to true, Intent.EXTRA_ALLOW_MULTIPLE to false, FIELDS to arrayListOf("name")))
     check(runCatching { Pick(emptyList()).people() }.isFailure) { "a pick without a property opened" }
 
     Build.VERSION.SDK_INT = 36

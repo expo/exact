@@ -15,6 +15,7 @@ import kotlin.coroutines.suspendCoroutine
 
 // ContactsPickerSessionContract, from API 37.
 private const val PICK_CONTACTS = "android.provider.action.PICK_CONTACTS"
+private const val SYSTEM_PICKER = "android.intent.extra.USE_SYSTEM_CONTACTS_PICKER"
 private const val DATA_FIELDS = "android.provider.extra.PICK_CONTACTS_REQUESTED_DATA_FIELDS"
 
 private val kinds = mapOf(
@@ -39,6 +40,8 @@ private fun request(properties: List<String>, multiple: Boolean): Intent {
         // The picker offers only contacts with one of these fields, and it always tells the name.
         val fields = properties.filter { it != "name" }.ifEmpty { properties }.map(kinds::getValue)
         return Intent(PICK_CONTACTS)
+            // Without this, an app that targets API 36 gets a list of apps instead of the picker.
+            .putExtra(SYSTEM_PICKER, true)
             .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
             .putStringArrayListExtra(DATA_FIELDS, ArrayList(fields.distinct()))
     }

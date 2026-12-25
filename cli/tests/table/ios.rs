@@ -844,6 +844,10 @@ fn contacts_answer_on_supported_hosts_without_a_permission() {
         )
         .0
     };
+    let refuses = |out: &exact_op::Envelope| {
+        let mut findings = out.findings.iter();
+        findings.any(|f| format!("{f:?}").contains("needs no permission"))
+    };
     let reads = r#""permissions": {"android.permission.READ_CONTACTS": "Invites friends."}"#;
     for asked in [
         r#""grants": ["contacts.pick"]"#,
@@ -852,12 +856,11 @@ fn contacts_answer_on_supported_hosts_without_a_permission() {
         reads,
     ] {
         let out = with(&format!(r#"["@exact/contacts"], {asked}"#));
-        let refusal = finding(&out, "needs no permission");
-        assert!(refusal.is_some(), "{asked}: {:?}", out.findings);
+        assert!(refuses(&out), "{asked}: {:?}", out.findings);
     }
     // The app's own module can read the address book.
     let out = with(&format!(r#"["@exact/contacts", "local/book"], {reads}"#));
-    assert!(finding(&out, "needs no permission").is_none());
+    assert!(!refuses(&out), "{:?}", out.findings);
 }
 
 #[test]
