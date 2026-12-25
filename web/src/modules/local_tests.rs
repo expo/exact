@@ -260,6 +260,34 @@ fn local_view_ignores_unrelated_dependencies_in_parent_and_app_package_json() {
     crate::tests::publish(&probe, &root.join("out-workspace-hoisted-js"));
 }
 
+#[test]
+fn the_standard_map_needs_no_folder_in_the_app() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    let file = |path: &str, text: &str| {
+        let path = app.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    file(
+        "app.json",
+        r#"{"app":{"id":"example.map","name":"Map"},"packages":["@exact/maps"],"config":{"@exact/maps":{"styleUrl":"/style.json"}}}"#,
+    );
+    file("app.contract", "use Map, MapCenter from \"@exact/maps\"\ncomponent App:\n  view:\n    Map center=MapCenter(latitude=1, longitude=2) zoom=3 height=200\n");
+    file(
+        "node_modules/maplibre-gl/package.json",
+        r#"{"name":"maplibre-gl","main":"index.js"}"#,
+    );
+    file(
+        "node_modules/maplibre-gl/index.js",
+        "export const stub = 7413; export default { stub };\n",
+    );
+    file("node_modules/maplibre-gl/dist/maplibre-gl.css", "");
+    let out = tmp.path().join("out");
+    crate::tests::publish(&app, &out);
+    assert!(out.join("exact-pkg/local/maps").is_dir());
+}
+
 #[cfg(unix)]
 #[test]
 fn a_linked_module_publishes_its_own_files_alone() {
