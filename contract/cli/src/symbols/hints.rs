@@ -16,22 +16,27 @@ pub(crate) fn authored_action_hints<E: Into<CompileError>>(
     // Only the handler establishes that a supplied value needs an action.
     // Its binding can precede the handler in the diagnostic list.
     for error in &mut errors {
-        if error.id == "type-unknown-name" {
+        if matches!(
+            error.id.as_str(),
+            "type-unknown-name" | "type-unknown-function"
+        ) {
             if let Some(candidate) = supplied.get(&error.span) {
-                suggest(error, candidate);
+                suggest(error, candidate.as_deref());
             }
         }
     }
     errors
 }
 
-fn suggest(error: &mut CompileError, candidate: &str) {
+fn suggest(error: &mut CompileError, candidate: Option<&str>) {
     if let Some(at) = error.message.find("; did you mean `") {
         error.message.truncate(at);
     }
-    error
-        .message
-        .push_str(&format!("; did you mean `{candidate}`?"));
+    if let Some(candidate) = candidate {
+        error
+            .message
+            .push_str(&format!("; did you mean `{candidate}`?"));
+    }
 }
 
 // Expansion lifts child declarations into the root. Only the original tree
@@ -40,7 +45,7 @@ fn suggest(error: &mut CompileError, candidate: &str) {
 fn action_hint(
     file: &File,
     mut error: CompileError,
-    supplied_hints: &mut BTreeMap<Span, String>,
+    supplied_hints: &mut BTreeMap<Span, Option<String>>,
 ) -> CompileError {
     if file.components.is_empty() {
         return error;
@@ -68,12 +73,10 @@ fn action_hint(
     struct HintContext<'a> {
         refused: &'a str,
         call: bool,
-        provider: bool,
     }
     let context = HintContext {
         refused: &refused,
         call: error.id == "type-unknown-function",
-        provider: false,
     };
     fn action_type(file: &File, ty: &Option<TypeExpr>) -> bool {
         matches!(ty, Some(TypeExpr::Action(..)))
@@ -220,7 +223,7 @@ fn action_hint(
         context: HintContext<'_>,
     ) -> Option<(String, Option<String>)> {
         let b = c.provider_bindings().find(|b| b.expr.span() == span)?;
-        (context.provider && expression_name(&b.expr) == Some(context.refused)).then(|| {
+        (expression_name(&b.expr) == Some(context.refused)).then(|| {
             (
                 context.refused.to_owned(),
                 suggestion(file, c, context.refused, &[], false, context.call).map(str::to_owned),
@@ -352,14 +355,7 @@ fn action_hint(
         if let Some((_name, candidate)) = found {
             // A similarly spelled global function cannot repair an action-valued
             // position. Replace only the old hint, retaining the refusal and span.
-            if let Some(at) = error.message.find("; did you mean `") {
-                error.message.truncate(at);
-            }
-            if let Some(candidate) = candidate {
-                error
-                    .message
-                    .push_str(&format!("; did you mean `{candidate}`?"));
-            }
+            suggest(&mut error, candidate.as_deref());
             return error;
         }
     }
@@ -381,9 +377,16 @@ fn action_hint(
                 }
             });
             if !sites.is_empty() {
-                if let Some(at) = error.message.find("; did you mean `") {
-                    error.message.truncate(at);
+                // A bare handler can expand to a call with the binding's own span.
+                if let Some((_, candidate)) = file
+                    .components
+                    .iter()
+                    .find_map(|c| provided(file, c, error.span, context))
+                {
+                    supplied_hints.insert(error.span, candidate);
+                    return error;
                 }
+                suggest(&mut error, None);
             }
             let mut resolved = Vec::new();
             for instance in sites {
@@ -397,23 +400,21 @@ fn action_hint(
                     .iter()
                     .find(|c| c.name == expanded.instances[owner as usize].component)
                     .unwrap();
-                let context = HintContext {
-                    provider: true,
-                    ..context
-                };
                 let Some((_, Some(candidate))) = provided(file, c, span, context)
                     .or_else(|| view(file, c, &c.view, span, &mut Vec::new(), context))
                 else {
+                    // A standard function cannot repair a supplied action.
+                    supplied_hints.entry(span).or_default();
                     return error;
                 };
                 resolved.push((span, candidate));
             }
             if let Some((_, candidate)) = resolved.first() {
                 if resolved.iter().all(|(_, name)| name == candidate) {
-                    suggest(&mut error, candidate);
+                    suggest(&mut error, Some(candidate));
                     let mut related = error.related.into_vec();
                     for (span, name) in resolved {
-                        supplied_hints.insert(span, name);
+                        supplied_hints.insert(span, Some(name));
                         if !related.iter().any(|r| r.span == span) {
                             related.push(RelatedLocation {
                                 span,
