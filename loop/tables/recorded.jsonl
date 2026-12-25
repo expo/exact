@@ -1662,3 +1662,4 @@
 {"command":"cargo test -p exact-module-registry --test betapkg_s3_qualification swift6_","seconds":2.5,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-module-registry --lib swift6_","seconds":1.9,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-windows-app --features script,modules --test saved seeded_notes_keeps_an_edit_of_its_sample_rows","seconds":0.4,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-apple-tool --test simulator -- --ignored --test-threads=1 share::a_share","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
