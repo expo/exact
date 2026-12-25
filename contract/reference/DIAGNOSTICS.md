@@ -1565,7 +1565,7 @@ component Group:
 ### `syntax-source-line`
 
 ```text
-Keep only one `refusal` default on an `api`.
+Keep only one `…` default on an `api`.
 Move `live` from the `api` to each source whose answer must stay up to date.
 a `source`'s line is a key and its words in quotes (`url "https://…"`, `header "Accept" "text/csv"`), found …
 expected a quoted path after `…`
@@ -9506,7 +9506,9 @@ standard module `…` is not available in this tree; remove its import and uses 
 
 ### `contract-use-unreadable`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+cannot read `…`: there is no exact3 checkout at …, the path recorded when this program was built; restore it or build the program again
+```
 
 ### `contract-use-unresolved`
 

@@ -54,7 +54,7 @@ pub(crate) struct Inputs<'a> {
 fn product_workspace(product: Product) -> Result<PathBuf> {
     // A standalone reference build uses the source location only to protect it from writes.
     if cfg!(windows) && matches!(product, Product::Reference) {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let root = contract::root::checkout();
         return resolve(&root, "resolve the reference build location");
     }
     crate::workspace()
@@ -372,6 +372,9 @@ pub(crate) fn staged_hello_command(
     }
     if plan.has_http_context() {
         code.push_str(exact_plan::code_links::REREAD_SUFFIX);
+    }
+    if plan.has_timeouts() {
+        code.push_str(exact_plan::code_links::TIMEOUT_SUFFIX);
     }
     command.env("EXACT_ORIGIN_CODE", code);
     Ok(command)
