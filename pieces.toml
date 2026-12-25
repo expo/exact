@@ -561,6 +561,7 @@ grow = [
   [241, "Web apps can animate departing rows and views on inert copies that follow their scroll area while replacements take input immediately."],
   [106, "A page of a split app has to name each view its first draw needs, and that takes the visits it starts with, the loops that draw them and the panes that keep their content away."],
   [45, "Web guards are asked at the end of a turn, and a guarded document stays transparent until its guard is asked."],
+  [52, "A drag surface has to keep its touch-action when a view update rewrites its style, and to take the click that a mouse sends after a drag."],
 ]
 
 [[piece]]
