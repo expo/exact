@@ -388,6 +388,9 @@ struct DialogsMain {
       host.dialogues.controllers[1] === alert,
       "open alert controller must stay intact on disabled toggle")
     check(alert.actions[1].isEnabled == true, "Save action.isEnabled must update to true in place")
+    check(
+      host.dialogues.replacing.isEmpty && host.dialogues.waiting.isEmpty,
+      "an enabled action must not show the alert again")
 
     s.header.revision += 2
     host.dialogues.refresh(replaced: [])
@@ -413,13 +416,14 @@ struct DialogsMain {
       host.refusals.isEmpty, "re-disabling action on open alert MUST NOT refuse: \(host.refusals)")
     check(alert.actions[1].isEnabled == false, "Save action.isEnabled must update back to false")
 
-    // 3. Structural change (renaming action title) on open alert MUST still refuse.
+    // 3. UIKit cannot rename an action, so the host shows the alert again. A presentation goes first,
+    // and without an app UIKit never ends this one. `alerts.rs` checks the new alert in an app.
     s.names[4] = "Commit"
     host.dialogues.refresh(replaced: [])
     check(
-      host.refusals.last?.contains("open alert action list changed") == true,
-      "structural action title change on open alert MUST still refuse; got \(host.refusals)"
-    )
+      host.refusals.isEmpty && host.dialogues.waiting == [1]
+        && host.dialogues.controllers[1] === alert,
+      "a renamed action must wait for the presentation: \(host.refusals)")
 
     host.dialogues.close(1, timing: .afterPostedTurn)
     s.header.revision += 3

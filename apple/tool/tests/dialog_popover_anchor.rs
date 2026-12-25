@@ -809,13 +809,15 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
         seed_targets.push((*name, src_path, bin_path, *expected));
     }
 
+    let update_path = repo_root().join("apple/controls/AlertUpdate.swift");
     std::thread::scope(|scope| {
-        let ctrl = scope.spawn(|| compile_swift(&[&anim_path, &dialogs_path, &harness_path], &bin));
+        let compile = |dialogs: &Path, bin: &Path| {
+            compile_swift(&[&anim_path, dialogs, &update_path, &harness_path], bin)
+        };
+        let ctrl = scope.spawn(|| compile(&dialogs_path, &bin));
         let built: Vec<_> = seed_targets
             .iter()
-            .map(|(_, src_path, bin_path, _)| {
-                scope.spawn(|| compile_swift(&[&anim_path, src_path, &harness_path], bin_path))
-            })
+            .map(|(_, src_path, bin_path, _)| scope.spawn(|| compile(src_path, bin_path)))
             .collect();
         ctrl.join().unwrap();
         for handle in built {
@@ -1356,6 +1358,8 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
         ]);
         if pad {
             args.push(dialogs_path.display().to_string());
+            let update = repo_root().join("apple/controls/AlertUpdate.swift");
+            args.push(update.display().to_string());
         }
         exact_apple_tool::run_swift(&args, tmp.path())?;
         exact_apple_tool::run(
