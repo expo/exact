@@ -454,6 +454,8 @@ struct MacSectionHeaders {
 }
 @inline(__always) func applyMacSectionHeaders(_ host: SessionView, _ snapshot: Snapshot, _ ids: [UInt32], changed: Set<UInt32>?) {}
 "#);
+    swift_sources!(swift; selected.item_order || selected.origin => [include_str!("../swift/ItemOrder.swift")]
+        else "@inline(__always) func macReadingOrder(_: SessionView?, _ sorted: [NSAccessibilityElementProtocol]?) -> [NSAccessibilityElementProtocol]? { sorted }\n");
     swift_sources!(swift; selected.scroll && selected.reveal => [include_str!("../swift/Reveal.swift")]
         else "struct MacReveal { @inline(__always) func apply(_ host: SessionView, _ id: UInt32, _ kind: UInt32) {} }
 ");
@@ -637,6 +639,7 @@ fn emit_router_and_href_links(selected: &SelectedPlan, header: &mut String, swif
             swift.push_str("  default: return nil\n  }\n}\n");
         }
         swift.push_str(include_str!("../swift/RouteSheets.swift"));
+        swift.push_str(&window_order(selected, "MacRouteSheet", "host"));
         let drops = selected.field || selected.local_drops;
         swift_sources!(swift; drops => [include_str!("../swift/SheetDrops.swift")]);
         swift_sources!(swift; !(selected.nav_chrome && selected.native_hints) => ["@inline(__always) func syncRouteToolbars(_ host: SessionView, _ snapshot: Snapshot) {}\n"]);
@@ -934,6 +937,7 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
         r#"handleAppDialogPress(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ mouseValue: String = "") -> Bool"# =>
             "(host.dialogHostStorage as? MacDialogHost)?.handleInvokerOrPart(id, snapshot, mouseValue) ?? false", "false";
     }
+    let custom_sheet = selected.focus_events || selected.item_order;
     swift_sources!(swift; selected.dialogs && selected.native_hints => [
         if selected.archive_plan.popover_side {
             include_str!("../swift/PopoverSide.swift")
@@ -975,9 +979,8 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
 }
 "#
         },
-        optional(selected.focus_events, r#"private final class MacDialogSheet: NSWindow {
-  weak var host: SessionView?
-
+        optional(custom_sheet, "private final class MacDialogSheet: NSWindow { weak var host: SessionView? }\n"),
+        optional(selected.focus_events, r#"extension MacDialogSheet {
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
     guard super.makeFirstResponder(responder) else { return false }
     host?.responderChanged(in: self)
@@ -986,15 +989,17 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
 }
 "#),
         "func macDialogWindow(_ host: SessionView, _ frame: NSRect, _ background: Bool) -> NSWindow {\n  let sheet = ",
-        if selected.focus_events { "MacDialogSheet" } else { "NSWindow" },
+        if custom_sheet { "MacDialogSheet" } else { "NSWindow" },
         "(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: background)\n",
-        optional(selected.focus_events, "  sheet.host = host\n"),
+        optional(custom_sheet, "  sheet.host = host\n"),
         "  return sheet\n}\n",
         if selected.material {
             include_str!("../swift/GlassPanel.swift")
         } else {
             "@inline(__always) func macGlassPanel(_ dialogs: MacDialogHost, _ id: UInt32, _ snapshot: Snapshot, _ frame: NSRect) -> NSPanel? { nil }\n"
         },
+        &window_order(selected, "MacDialogSheet", "host"),
+        optional(selected.material, &window_order(selected, "MacGlassPanel", "dialogs?.host")),
         optional(selected.material && selected.focus_events, r#"extension MacGlassPanel {
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
     guard super.makeFirstResponder(responder) else { return false }
@@ -1047,6 +1052,16 @@ func snapshotDialogSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacDialogSpec? {
 @inline(__always) func applyAppDialogCommands<T>(_ host: SessionView, _ commands: [T]) {}
 @inline(__always) func queryAppNativeDecisionAllowed(_ session: UnsafeMutableRawPointer, _ reqId: UInt64, _ nodeId: UInt32) -> Bool { true }
 "#);
+}
+
+/// AppKit sorts what a window shows outside a scroll view when a client asks the window.
+fn window_order(selected: &SelectedPlan, class: &str, host: &str) -> String {
+    if !selected.item_order {
+        return String::new();
+    }
+    format!(
+        "extension {class} {{\n  override func accessibilityChildrenInNavigationOrder() -> [NSAccessibilityElementProtocol]? {{\n    macReadingOrder({host}, super.accessibilityChildrenInNavigationOrder())\n  }}\n}}\n"
+    )
 }
 
 fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut String) {
