@@ -1988,6 +1988,7 @@ grow = [
   [26, "Keep the rows a mobile reader sees in place when an edit arrives after the reader has moved, including at the start, at a followed end and during a list's first drag."],
   [1, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
   [18, "Run every app.ts source that dataActor names in one retained realm, so that a read sees what a write stored, and report a failed call under its own source name (LLP 1192 D1)."],
+  [108, "Cards and headers keep the glows and layered gradients of their CSS on iOS and macOS."],
 ]
 
 [[piece]]
@@ -3059,6 +3060,7 @@ grow = [
   [26, "Keep the rows a mobile reader sees in place when an edit arrives after the reader has moved, including at the start, at a followed end and during a list's first drag."],
   [14, "A nested list or scroll view on macOS can keep a wheel gesture at its end."],
   [93, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
+  [152, "Cards and headers keep the glows and layered gradients of their CSS on iOS and macOS."],
 ]
 
 [[piece]]
@@ -5962,6 +5964,7 @@ grow = [
   [28, "A row in a Mac scroll view stays in place while its parent slides, also when the parent is still on its way from an earlier change."],
   [65, "A Mac app can take the options of a pop-up from a list, a condition or a match. An open menu keeps its rows until it closes, and the choice is sent by its value only while that value is still available."],
   [19, "A nested list or scroll view on macOS can keep a wheel gesture at its end."],
+  [5, "Cards and headers keep the glows and layered gradients of their CSS on iOS and macOS."],
 ]
 
 [[piece]]
