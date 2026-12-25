@@ -363,7 +363,7 @@ impl VisitSpans for crate::MidiStep {
 record_variants! {
     Stmt {
         Let { name, expr, span }, Assign { target, expr, span }, Command { name, args, span },
-        Send { target, source, args, span }, Refresh { target, span },
+        Send { target, source, args, key, span }, Refresh { target, span },
         More { target, span }, Retry { target, span },
         If { cond, then, otherwise, span }, Match { subject, some, none, span },
         MatchArms { subject, outcome, arms, span },
