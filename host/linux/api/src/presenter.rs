@@ -456,7 +456,7 @@ impl App {
 
 #[test]
 fn changing_select_options_suggest_fixed_choices() {
-    let missing = [("select.options".to_owned(), 1)].into();
+    let missing = &[("select.options".to_owned(), 1)].into();
     let error = unsupported(&Plan::default(), missing);
     assert!(
         error.contains("select.options") && error.contains("Use fixed options"),
