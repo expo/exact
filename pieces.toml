@@ -1919,6 +1919,7 @@ grow = [
   [125, "Scripts can wait for an app's verification verdict, collect it after an interrupt and stop obsolete walks."],
   [374, "A live iOS session can measure an app’s display intervals against refresh targets and isolate dragging and deceleration during an XCTest scroll."],
   [7, "A hostless test answers a standard package that app.ts imports."],
+  [250, "A hostless test answers the HTTP requests that an app's TypeScript makes from the test's own fixtures, and the verifier withholds those replies as it does for a Contract source."],
 ]
 
 [[piece]]
