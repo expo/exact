@@ -652,7 +652,7 @@ class Products(ActivityRepack, ArchiveIcons, AndroidDebugMetadata, unittest.Test
         (app / "Shop").write_bytes(b"code")
         watch = Path("Watch/Shop.app/Info.plist")
         (app / watch).parent.mkdir(parents=True)
-        (app / watch).write_bytes(plistlib.dumps(dict(CFBundleIdentifier="built.watchkitapp", UIDeviceFamily=[4])))
+        (app / watch).write_bytes(plistlib.dumps(dict(CFBundleIdentifier="built", UIDeviceFamily=[4])))
         plan, request = app / "hello.plan", app.with_name("entitlements.plist")
         record = app.with_name("linked-expressions.json")
         key = "keychain-access-groups"
@@ -680,9 +680,8 @@ class Products(ActivityRepack, ArchiveIcons, AndroidDebugMetadata, unittest.Test
         meta, work, copied = prepare("linked")
         self.assertEqual((meta["plan"], meta[key]), (release.digest(b"linked plan"), groups))
         self.assertEqual(plistlib.loads((copied / watch).read_bytes()), dict(
-            CFBundleIdentifier="dev.exact.shop.watchkitapp", WKCompanionAppBundleIdentifier="dev.exact.shop",
-            CFBundleName="Shop", CFBundleDisplayName="Shop", CFBundleShortVersionString="1",
-            CFBundleVersion="2", UIDeviceFamily=[4]))
+            CFBundleIdentifier="dev.exact.shop.watchkitapp", WKCompanionAppBundleIdentifier="dev.exact.shop", UIDeviceFamily=[4],
+            CFBundleName="Shop", CFBundleDisplayName="Shop", CFBundleShortVersionString="1", CFBundleVersion="2"))
         self.assertEqual((work / record.name).read_bytes(), b"linked bodies")
         self.assertFalse((copied / record.name).exists())
         self.assertEqual(prepare("domains", domains)[0][key], [])
