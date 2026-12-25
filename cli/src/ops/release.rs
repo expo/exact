@@ -458,15 +458,13 @@ fn profile_refusal(raw: &str, refusal: Refusal) -> Outcome {
 /// `exact build [host] [--release] [--plan] [--unsigned] ...`: classifies or builds a target artifact.
 pub fn build(request: &Request) -> Outcome {
     let mut outcome = build_admitted(request);
-    if request.flag("plan") || Verdict::of(&outcome.findings, false) == Verdict::Pass {
-        return outcome;
-    }
     // A refused build leaves the earlier app, which is then easily tested by mistake.
+    let refused = Verdict::of(&outcome.findings, false) != Verdict::Pass && !request.flag("plan");
     let default = format!(".exact/build/{}", request.host.unwrap_or("web"));
     let out = request.cwd.join(request.string("out").unwrap_or(&default));
     let built = |p: &PathBuf| matches!(p.extension(), Some(e) if e == "apk" || e == "app");
-    let mut files = std::fs::read_dir(out).into_iter().flatten().flatten();
-    if let Some(old) = files.find_map(|f| Some(f.path()).filter(built)) {
+    let files = std::fs::read_dir(out).into_iter().flatten().flatten();
+    if let Some(old) = files.map(|f| f.path()).find(|p| refused && built(p)) {
         let message = format!("{} is from an earlier build.", old.display());
         let note = Diagnostic::new(ids::CHECK_WARNING, message);
         outcome.findings.push(note);
