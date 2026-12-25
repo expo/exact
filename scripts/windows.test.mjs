@@ -852,6 +852,18 @@ test('public web inventory and owned reads agree on native Windows paths', async
   } finally { closeFilesystemReader(); rmSync(root,{recursive:true,force:true}); }
 });
 
+test('a launcher takes the pinned Bun installed beside the one that started it', () => {
+  const home=mkdtempSync(resolve(tmpdir(),'exact pinned bun ')), {BUN:_, ...env}=process.env;
+  const installed=resolve(home,`.bun-${process.versions.bun}/bin`,process.platform==='win32'?'bun.exe':'bun');
+  try {
+    mkdirSync(dirname(installed),{recursive:true}); cpSync(process.execPath,installed);
+    writeFileSync(resolve(home,'launch.mjs'),`import {ensureBun} from ${JSON.stringify(resolve(import.meta.dir,'bun.mjs'))};\nensureBun(process.versions.bun);\nconsole.log(process.execPath);\n`);
+    const launched=spawnSync(process.execPath,[resolve(home,'launch.mjs')],{encoding:'utf8',env:{...env,HOME:home,USERPROFILE:home}});
+    expect(launched.status,launched.stderr).toBe(0);
+    expect(realpathSync(launched.stdout.trim())).toBe(realpathSync(installed));
+  } finally { rmSync(home,{recursive:true,force:true}); }
+});
+
 test('setup selects supported pinned Binaryen archives on Windows and Unix', () => {
   expect(binaryenArchive('version_132','win32','x64')).toBe('binaryen-version_132-x86_64-windows.tar.gz');
   expect(binaryenArchive('version_132','darwin','arm64')).toBe('binaryen-version_132-arm64-macos.tar.gz');
