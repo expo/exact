@@ -326,6 +326,14 @@ pub(super) fn layout_pan(plan: &exact_plan::Plan) -> Option<LayoutPan> {
     })
 }
 
+/// Whether a pressable box can be disabled. `NativeAppearance.swift` fades it.
+pub(super) fn fades_disabled(plan: &exact_plan::Plan) -> bool {
+    plan.nodes.iter().any(|n| {
+        n.node_type == exact_schema::NodeType::Pressable as u8
+            && selection::has_prop(plan, &n, PropId::Disabled)
+    })
+}
+
 /// Optional Swift host hooks emitted into generated `Links.swift`.
 ///
 /// Unselected features and acceptance suites compile to `@inline(__always)` empty
@@ -431,6 +439,7 @@ pub(super) struct SwiftHooks {
     pub chrome_badges: bool,
     pub chrome_readouts: bool,
     pub chrome_prominence: bool,
+    pub header_default: bool,
     pub viewport: bool,
     pub fold_env: bool,
     pub keyboard_geometry: bool,
@@ -580,7 +589,8 @@ impl SwiftHooks {
             || self.alerts
             || selection::accessibility(plan);
         self.test_identifiers = reloadable || selection::test_identifiers(plan);
-        self.visual_effects = shared || selection::visual_effects(plan);
+        let appearance = shared || fades_disabled(plan);
+        self.visual_effects = appearance || selection::visual_effects(plan);
         self.snap = shared || selection::snap(plan);
         self.document_head = shared || selection::native(plan, "Head");
         self.colour_scopes = shared || selection::colour_scopes(plan);
@@ -588,7 +598,7 @@ impl SwiftHooks {
         self.keyboard_geometry = shared || selection::keyboard_geometry(plan);
         self.field_keys = shared || selection::window_keys(plan);
         self.hover = shared || selection::listens(plan, exact_plan::EventKind::Hover);
-        self.group_opacity = shared || selection::group_opacity(plan);
+        self.group_opacity = appearance || selection::group_opacity(plan);
         self.spring_links = shared || selection::spring_links(plan);
         self.drag_links = shared || selection::drag_links(plan);
         self.local_drops = shared || selection::local_drops(plan);
@@ -1129,6 +1139,8 @@ struct HistoryPop {
         out.when(self.vectors, "@MainActor @inline(__always) func isVectorViewHook(_ view: SessionView, _ child: UIView) -> Bool { child is SceneVectorView }\n");
         self.emit_media_hooks(out);
         swift_sources! { out;
+            self.header_default => [include_str!("../../../confirmation/BarConfirmation.swift")]
+                else "@MainActor @inline(__always) func applyBarConfirmation(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) -> Bool { false }\n";
             self.chrome_prominence => [include_str!("../../../swift/ChromeProminence.swift")]
                 else "@MainActor @inline(__always) func applyBarProminence(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) {}\n";
             self.button && self.button_face => ["func sceneButtonFace(_ s: Snapshot, _ id: UInt32) -> ButtonFaceOverride? {\n\
