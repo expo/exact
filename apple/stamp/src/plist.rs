@@ -380,6 +380,7 @@ pub struct PlistOptions {
     pub status_bar_hidden: bool,
     pub orientations: Vec<String>,
     pub user_interface_style: Option<String>,
+    pub launch_colour: bool,
     pub app_accent: Option<[u32; 2]>,
     pub category: Option<String>,
     pub query_schemes: Vec<String>,
@@ -640,7 +641,14 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
     for fam in &opts.device_family {
         let _ = write!(w.0, "<integer>{fam}</integer>");
     }
-    w.0.push_str("</array>\n<key>UILaunchScreen</key><dict/>");
+    w.0.push_str("</array>\n<key>UILaunchScreen</key>");
+    if opts.launch_colour {
+        w.0.push_str("<dict>");
+        w.str_entry("UIColorName", crate::icons::LAUNCH_COLOUR);
+        w.0.push_str("</dict>");
+    } else {
+        w.0.push_str("<dict/>");
+    }
     if opts.status_bar_hidden {
         w.bool_entry("UIStatusBarHidden", true);
         w.bool_entry("UIViewControllerBasedStatusBarAppearance", false);

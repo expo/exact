@@ -888,6 +888,7 @@ grow = [
   [19, "A Mac app's icon file is drawn from a PNG of any size."],
   [7, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
   [26, "An iOS app that only copies text is stamped onto the prebuilt host, for a device and for the simulator, without a native build of its own."],
+  [45, "iOS apps open on the launch screen colour that app.json names for each colour scheme."],
 ]
 
 [[piece]]
@@ -1832,6 +1833,7 @@ grow = [
   [341, "An app that owns its UIKit session can generate matching C and Swift bindings and link the presenters and input handlers its plan uses."],
   [27, "Continues a dialog's solid surface through its iOS sheet."],
   [1, "An iOS app that scrolls and has no list or scroll handler builds, and a check finds the next call that some app does not link."],
+  [18, "iOS apps open on the launch screen colour that app.json names for each colour scheme."],
 ]
 
 [[piece]]
