@@ -116,7 +116,7 @@ fn check_target(
         }
     }
     if let Some((id, node)) = wrong {
-        let (tag, _) = crate::projection::nodes::plan_element(plan, &node)?;
+        let (tag, _) = crate::projection::nodes::plan_element(plan, &node).map_err(|_| repair)?;
         return Err(format!("The id `{id}` belongs to `{tag}`. {repair}"));
     }
     if computed {
@@ -627,6 +627,21 @@ mod tests {
             let (_, findings) = built(command, video);
             assert!(
                 findings.contains("button") && findings.contains("run"),
+                "{findings}"
+            );
+        }
+        let input = r#"input type="file" id="upload" aria-label="Upload""#;
+        for (command, repair) in [
+            (r#"fastSeek("upload", 60)"#, "fastSeek needs a player"),
+            (
+                r#"requestPictureInPicture("upload")"#,
+                "requestPictureInPicture needs a URL video",
+            ),
+        ] {
+            let (_, findings) = built(command, input);
+            assert!(
+                findings.contains(repair)
+                    && findings.contains(crate::projection::nodes::FILE_INPUT),
                 "{findings}"
             );
         }
