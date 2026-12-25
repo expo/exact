@@ -547,6 +547,7 @@ grow = [
   [19, "A page whose routes have their own files has to find and load the route of the history entry it goes to before it can show it."],
   [14, "A request-rendered page that reads the fragment of its address starts with the full script, since the small one cannot follow it. The small script and its link loader hand on the fragment that a page opened with."],
   [182, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
+  [189, "After a sign-out every window of a web app asks the server again before a route guard decides, and drops the answers from before it."],
 ]
 
 [[piece]]
@@ -1830,6 +1831,7 @@ grow = [
   [91, "Shows the buttons, links and search field of a page's header in the title bar of a Mac app that has no navigate handler or bar property, draws svg icons in the menu bar, and links the code that restores window frames only for an app that can open a window by its name."],
   [341, "An app that owns its UIKit session can generate matching C and Swift bindings and link the presenters and input handlers its plan uses."],
   [27, "Continues a dialog's solid surface through its iOS sheet."],
+  [1, "An iOS app that scrolls and has no list or scroll handler builds, and a check finds the next call that some app does not link."],
 ]
 
 [[piece]]
@@ -2828,6 +2830,7 @@ grow = [
   [14, "A field's caret still reaches the app when a newer scene shows the same text."],
   [10, "A button or context menu on a page opens a menu that sits beside the navigation stack on Linux and Windows."],
   [20, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
+  [6, "Let the shipping iOS app read a request's limit. The Apple session asks the engine for the `timeout` of a request's source, so that the host waits as long as the source allows."],
 ]
 
 [[piece]]
