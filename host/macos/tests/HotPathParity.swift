@@ -410,10 +410,6 @@ let macosHasVisualEffects = false
 let macosHasSnap = false
 let macCoreOffMain = false
 func macEditsSettled(_ host: SessionView, includingModules: Bool = true) -> Bool { true }
-let macKeyboardNavigation = false
-extension NSWindow {
-  func moveFocus(from view: NSView, backward: Bool, _ host: SessionView?) {}
-}
 let macHasTabRanks = false
 let macGroupedLineInset: CGFloat = 10
 let macValuedMask: UInt32 = 1

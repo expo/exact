@@ -133,10 +133,6 @@ protocol MacAccessibilityLeaf: AnyObject {
 
 typealias MacInterestControl = SceneBoxView
 
-let macKeyboardNavigation = false
-extension NSWindow {
-  func moveFocus(from view: NSView, backward: Bool, _ host: SessionView?) {}
-}
 let macHasTabRanks = false
 let macosHasTypography = false
 let macosHasInlinePills = false
