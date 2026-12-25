@@ -52,7 +52,11 @@ In `app.json`, grant the origin and name the resource that receives messages.
 `send` writes one JSON object with the parameter names as keys. The mutation
 returns `true` when the browser accepts the message. An acknowledgement from
 the service arrives separately on the stream. Use `queue` for several sends
-in order. A send without an open connection fails with `InvalidStateError`.
+in order. Each send belongs to the connection open during its action.
+If there is no open connection, or it closes before the send leaves the
+queue, the send fails with `InvalidStateError`. This includes a send in the
+same action as `refresh last` or closing the resource gate. To send on the
+new connection, use `on_open`.
 More than 1 MiB waiting in the browser fails the send with `QuotaExceededError`.
 
 Each message renews the idle deadline. Silence for 60 seconds, a binary
@@ -74,5 +78,6 @@ A declared stream has a fixed URL. Never bake a ticket into it. Request a
 fresh ticket over authenticated HTTPS for each connection, consume it once
 on the server and redact it from logs.
 
-Use `wss:` in a release. A development build also accepts `ws:` on loopback
-with a matching grant. These declarations require a standalone web entry.
+`exact check web` and release builds require `wss:`. To test a loopback
+server over `ws:`, use `exact --static-web build . --dev --out dist` with
+a matching grant. These declarations require a standalone web entry.

@@ -252,7 +252,8 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                     }
                     let destination = if socket && !serving {
                         // Both transports use the same authority syntax and default ports.
-                        origin(&url.replacen("ws", "http", 1)).map(|o| o.replacen("http", "ws", 1))
+                        let http = url.to_ascii_lowercase().replacen("ws", "http", 1);
+                        origin(&http).map(|o| o.replacen("http", "ws", 1))
                     } else {
                         grant(&url, serving)
                     };

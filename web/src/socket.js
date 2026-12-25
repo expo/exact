@@ -32,7 +32,7 @@ function readSocket(entry,spec,signal,current,publish,arm){
   });
 }
 /*send{*/
-// Capture at the action, before a queued send can outlive its connection.
+// Bind before gates run. A queued send must never follow a refresh.
 function bindSocket(head){
   const index=socketTargets[head.source];
   if(index===undefined)return;

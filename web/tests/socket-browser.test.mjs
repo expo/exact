@@ -15,14 +15,23 @@ async function until(predicate,description){
   throw Error('No '+description);
 }
 
+const protocol='graphql-transport-ws';
+const protocolHeader=`  header "Sec-WebSocket-Protocol" "${protocol}"\n`;
 const socketApp = (origin, header='') => `type Book = { price: number }
 source book() -> Book:
   url "${origin}/ws"
 ${header}source subscribe(method: string, params: string[]) -> bool:
   socket book
   body json
+source barrier() -> bool:
+  origin serving
+  url "/barrier"
+  method "POST"
 component App:
+  state rejected = ""
   mutation joined as shape bool queue
+    on failed(e):
+      rejected = e.message
   state following = true
   state count = 0
   state opens = 0
@@ -33,6 +42,9 @@ component App:
     send joined = subscribe("SUBSCRIBE", ["depth.200ms.SOL_USDC", "trade.SOL_USDC"])
   action ask:
     send joined = subscribe("ASK", [])
+  action hold:
+    send joined = barrier()
+    send joined = subscribe("STALE", [])
   action batch:
     send joined = subscribe("ONE", [])
     send joined = subscribe("TWO", [])
@@ -44,6 +56,8 @@ component App:
   action reconnect:
     refresh last
   action toggle:
+    if following:
+      send joined = subscribe("LEAVE", [])
     following = !following
   view:
     column:
@@ -51,9 +65,11 @@ component App:
       text (match last { case some(value) => value.price, case none => 0 }) testId="price"
       text opens testId="opens"
       text ends testId="ends"
+      text rejected testId="rejected"
       text (match failure(last) { case some(f) => f.message, case none => "ok" }) testId="error"
       text (match failure(joined) { case some(f) => f.message, case none => match joined { case some(value) => value ? "sent" : "false", case none => "ready" } }) testId="result"
       button "Ask" press=ask
+      button "Hold" press=hold
       button "Batch" press=batch
       button "Reconnect" press=reconnect
       button "Follow" press=toggle
@@ -74,7 +90,7 @@ test('WebSocket admission checks the origin, request headers and owner',()=>{
     return Bun.spawnSync([cli,'check',target,'--json'],{cwd:root});
   };
   try{
-    const good=check(socketApp(origin,'  header "Sec-WebSocket-Protocol" "graphql-transport-ws"\n'));
+    const good=check(socketApp('WSS://stream.example.com:443',protocolHeader));
     expect(good.exitCode,good.stdout.toString()).toBe(0);
     for(const [source,grants,why] of [
       [socketApp(origin),[],'net.websocket '+origin],
@@ -99,14 +115,22 @@ test('WebSocket admission checks the origin, request headers and owner',()=>{
 test('WebSocket turns, idle deadline and retirement',async()=>{
   const root=mkdtempSync(join(tmpdir(),'exact-socket-'));
   const out=join(root,'site'),sockets=[],closes=[];
-  const messages=[];
+  const messages=[],protocols=[];
   const handshake=Promise.withResolvers();
+  const barrier=Promise.withResolvers();
   let browser,serve;
   const server=Bun.serve({hostname:'127.0.0.1',port:0,
     async fetch(req,srv){
+      if(new URL(req.url).pathname==='/barrier'){
+        await barrier.promise;
+        return Response.json(true);
+      }
       if(req.headers.get('upgrade')==='websocket'){
+        const offered=req.headers.get('Sec-WebSocket-Protocol');
+        protocols.push(offered);
         await handshake.promise;
-        if(srv.upgrade(req))return;
+        const options=offered?{headers:{'Sec-WebSocket-Protocol':offered}}:{};
+        if(srv.upgrade(req,options))return;
       }
       const {found}=await serve('/');
       return new Response(found.body,{headers:{'Content-Type':'text/html','Content-Security-Policy':found.policy}});
@@ -126,7 +150,7 @@ test('WebSocket turns, idle deadline and retirement',async()=>{
   });
   try{
     const origin='ws://127.0.0.1:'+server.port;
-    socketFiles(root,origin,socketApp(origin));
+    socketFiles(root,origin,socketApp(origin.replace('ws:', 'wS:'),protocolHeader));
     const build=Bun.spawnSync([cli,'--static-web','build',root,'--dev','--out',out,'--json']);
     expect(build.exitCode,build.stdout.toString()).toBe(0);
     writeFileSync(out+'.json',build.stdout);
@@ -151,6 +175,7 @@ test('WebSocket turns, idle deadline and retirement',async()=>{
     await show('result','sent');
     await show('count',2);
     await show('price',11);
+    expect(protocols).toEqual([protocol]);
     expect(messages).toEqual([{method:'SUBSCRIBE',params:['depth.200ms.SOL_USDC','trade.SOL_USDC']}]);
     await click('Batch');
     await until(()=>messages.length===4,'queued sends');
@@ -163,9 +188,16 @@ test('WebSocket turns, idle deadline and retirement',async()=>{
     await show('price',10);
     await page.clock.fastForward(40000);
     await show('count',3);
+    await show('rejected','QuotaExceededError');
+    const held=page.waitForRequest('**/barrier');
+    await click('Hold');
+    await held;
     await click('Reconnect');
     await show('opens',2);
+    barrier.resolve();
     await show('count',5);
+    expect(messages.slice(4).map(m=>m.method)).toEqual(['SUBSCRIBE']);
+    expect(await page.getByTestId('rejected').textContent()).toBe('InvalidStateError');
     await until(()=>closes.length===1,'refresh close');
     expect(closes).toEqual([[0,1000]]);
     await page.evaluate(()=>window.sockets[0].dispatchEvent(new MessageEvent('message',{data:'{"price":99}'})));
@@ -190,6 +222,7 @@ test('WebSocket turns, idle deadline and retirement',async()=>{
     await show('count',13);
     await click('Follow');
     await until(()=>closes.length===6,'gate close');
+    await show('result','InvalidStateError');
     await click('Follow');
     await show('opens',7);
     await show('count',15);
@@ -202,7 +235,9 @@ test('WebSocket turns, idle deadline and retirement',async()=>{
     await until(()=>closes.length===8,'page close');
     expect(closes.slice(-3)).toEqual([[5,1000],[6,1000],[7,1000]]);
     expect(messages.map(m=>m.method)).not.toContain('ASK');
+    expect(messages.map(m=>m.method)).not.toContain('LEAVE');
   }finally{
+    barrier.resolve();
     await browser?.close();
     server.stop(true);
     rmSync(root,{recursive:true,force:true});

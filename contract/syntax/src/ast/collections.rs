@@ -110,7 +110,8 @@ impl super::SourceDecl {
         self.lines.iter().any(|line| {
             line.key == "url"
                 && matches!(line.words.as_slice(), [SourceWord::Quoted(url)]
-                if url.starts_with("ws://") || url.starts_with("wss://"))
+                if url.split_once("://").is_some_and(|(scheme, _)|
+                    scheme.eq_ignore_ascii_case("ws") || scheme.eq_ignore_ascii_case("wss")))
         })
     }
 }
