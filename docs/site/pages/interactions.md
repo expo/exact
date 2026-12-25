@@ -118,7 +118,7 @@ component Keys:
 
 - The web and macOS send `keydown` and `keyup`.
 - iOS sends hardware keyboard presses to the focused editor or a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing. iOS does not send `keyup`.
-- Android accepts `keydown`, `keyup` and `keycapture`, but does not send them yet. `exact check android` warns at each one.
+- Android accepts `keydown`, `keyup` and `keycapture`, but does not send them yet. `exact check android` warns once for each of these events and lists every place that uses it.
 - `exact check linux` accepts all three too, but an ordinary window sends none of them. An app with a `canvas` drawer sends `keydown` from the focused field, for a key pressed without Control, Alt or Meta, and `preventDefault()` does not keep the key from the field. Use `submit` for Enter in a field and `aria-keyshortcuts` for a shortcut.
 - Windows does not send them, and `exact check windows` refuses all three. Use `submit` for Enter in a field.
 
@@ -712,13 +712,31 @@ component App:
 
 [Drag, drop and reorder](contract-grammar.md#drag-drop-and-reorder) describes the paths in `e.files` and the selections that macOS refuses. On iOS and Linux, use a [file input](controls.md#which-control-each-host-draws) to receive files.
 
-On the web, bind `drop` without `dropAccept`, `dragover` or `dragleave`, and supply a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources).
+On the web, bind `drop` without `dropAccept` or `dragover`. If the `drop` action reads its event, supply a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). To show where the files can be dropped, bind `dragenter` and `dragleave`:
+
+```contract
+component App:
+  state over = false
+  state got = 0
+  action enter:
+    over = true
+  action leave:
+    over = false
+  action receive:
+    over = false
+    got = got + 1
+  view:
+    column padding=24 dragenter=enter dragleave=leave drop=receive:
+      text (over ? "Drop it here" : `Received ${got}`)
+```
+
+Only a drag that holds files sends them. Moving over the element’s own children does not. When one of two nested targets takes the drop, it receives `drop` and the other receives `dragleave`.
 
 To reorder rows in a virtualized list, use a stable string key for each row. Give each row a grip with `reorderFor` naming the list, `touch-action="none"` and an accessible name. In the list’s `reorderdrop` action, move the first key before the second key, or to the end if the second key is `none`.
 
 The web, iOS, Android, Linux and macOS support reordering within a list. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
 
-On iOS and the web, a `grouped` or `inset-grouped` settings list can reorder one section. Give that section a loop over distinct strings. Use the string itself as the key. Other sections can have fixed text rows. Each section can start with a text header.
+On iOS and the web, a `grouped` or `inset-grouped` settings list can reorder one section. Give that section a loop over distinct strings, with the string itself as the key, or over records, with a distinct string field such as `item.id` as the key. Other sections can have fixed text rows. Each section can start with a text header.
 
 ```contract
 list id="choices" height=360 listStyle="inset-grouped" reorderdrop=drop:

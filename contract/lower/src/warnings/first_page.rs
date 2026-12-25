@@ -92,7 +92,21 @@ pub(super) fn exprs(root: &Component, visit: &mut dyn FnMut(&Expr)) {
     root.bindings().for_each(|b| visit(&b.expr));
     for r in &root.resources {
         r.args.iter().chain(&r.gate).for_each(&mut *visit);
-        r.each.iter().for_each(|each| visit(&each.list));
+        if let Some(each) = &r.each {
+            std::iter::once(&each.list)
+                .chain(&each.key)
+                .for_each(&mut *visit);
+        }
+        r.pages.iter().for_each(|pages| visit(&pages.next));
+    }
+    for s in &root.sequences {
+        s.gate.iter().chain(&s.key).for_each(&mut *visit);
+        visit(&s.tracks);
+        s.options.iter().for_each(|(_, e, _)| visit(e));
+    }
+    for t in &root.tools {
+        let answers = t.returns.iter().chain(&t.fails).chain(&t.available);
+        answers.for_each(&mut *visit);
     }
     for t in &root.tasks {
         t.gate.iter().chain(&t.key).for_each(&mut *visit);
