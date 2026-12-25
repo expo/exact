@@ -1356,7 +1356,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `press` | A control or a hidden mark | | `MouseEvent` | All five. Web, iOS and macOS supply the [local point and click count](motion.md#locate-a-press). Android also supplies the count. On iOS and Android, use an ordinary button. Native actions such as alert buttons have neither. |
+| `press` | A control or a hidden mark | | `MouseEvent` | Web, iOS, Android, macOS, Linux and Windows supply the [local point and click count](motion.md#locate-a-press). On iOS and Android, use an ordinary button. Native actions such as alert buttons have neither. |
 | `input`, `change` | A text field, `textarea` or `select` | `value: string` | `InputEvent` | All five |
 | `input`, `change` | A range `input` | `value: number` | `InputEvent` | Web, iOS, macOS, Linux |
 | `change`, `input` | A checkbox or switch | `checked: bool` | `InputEvent` | All five for a switch (`input type="checkbox" switch`). iOS refuses a plain checkbox. |
@@ -1705,7 +1705,7 @@ and returns immediately.
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `load(id)` | Loads a `video` or `audio` again. | None yet |
-| `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web. iOS on an `audio`. |
+| `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web, standalone iOS. |
 | `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
 | `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. For an `image`, the grammar accepts `presentation="window"` or `"panel"`. The other options require `presentation=`. | Web on a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
 | `playSound(src[, at=, gain=, group=, playbackRate=, pan=])`, `playSounds(hits)` | Plays one or more declared sounds. | None yet |

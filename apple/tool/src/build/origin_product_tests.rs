@@ -50,6 +50,7 @@ fn origin_archive_matches_the_swift_press_reader() {
             list_selection: false,
             code: Default::default(),
             localized: false,
+            system_spacing: false,
         };
         let native = press_detail || context_events;
         let catalogue = if native { "rust-native" } else { "rust" };
