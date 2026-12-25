@@ -626,6 +626,45 @@ fn a_nested_option_is_named_as_its_file_names_it() {
 }
 
 #[test]
+fn a_type_and_an_enum_cannot_share_a_name() {
+    let (shape, strings, tagged) = (
+        "type Maybe = { a: number }\n",
+        "enum Maybe = \"a\" | \"b\"\n",
+        "enum Maybe = Yes | No\n",
+    );
+    let app = "component App:\n  view:\n    text \"a\"\n";
+    for (first, second) in [
+        (shape, strings),
+        (strings, shape),
+        (shape, tagged),
+        (tagged, shape),
+        (strings, tagged),
+        (tagged, strings),
+    ] {
+        let e = refused(&format!("{first}{second}{app}"));
+        assert_eq!(
+            (e.id.as_str(), e.span.line),
+            ("type-duplicate-enum", 2),
+            "{e}"
+        );
+    }
+    let e = refused(&format!("{strings}{strings}{app}"));
+    assert_eq!(
+        (e.id.as_str(), e.span.line),
+        ("syntax-duplicate-declaration", 2),
+        "{e}"
+    );
+    let files = crate::diagnostics::App::new("one-name");
+    files.write("lib.contract", shape);
+    for own in [strings, tagged] {
+        let source = format!("use Maybe from \"./lib.contract\"\n{own}{app}");
+        let path = files.write("app.contract", &source);
+        let e = contract::compile_path(&path).unwrap_err();
+        assert_eq!(e.id, "contract-use-shadows", "{e}");
+    }
+}
+
+#[test]
 fn an_operator_is_named_as_it_is_written() {
     for (value, message) in [
         ("`${-s}`", "cannot apply `-` to `string`"),

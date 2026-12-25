@@ -246,6 +246,10 @@ impl Parser<'_> {
 
     /// Parse a string enum such as `enum Sort = *"featured" | "price-asc"`.
     pub(super) fn parse_enum_vocab(&mut self, name: String, span: Span) -> R<()> {
+        let declared = self.names.vnext().and_then(|v| v.enum_vocabs.get(&name));
+        if let Some(first) = declared {
+            return duplicate("enum", &name, span, first.span);
+        }
         let mut values = Vec::new();
         let mut default = None;
         self.enum_members(|p| {

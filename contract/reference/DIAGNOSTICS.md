@@ -2485,8 +2485,16 @@ component A:
 
 ### `type-duplicate-enum`
 
+```contract
+type Maybe = { value: number }
+enum Maybe = "yes" | "no"
+component A:
+  view:
+    text "a"
+```
+
 ```text
-`…` is already declared as a shape or enum
+2:1 [type-duplicate-enum] `Maybe` is declared twice, first at 1:1: types and enums share one set of names; rename one
 ```
 
 ### `type-duplicate-fn`

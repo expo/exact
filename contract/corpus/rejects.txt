@@ -2752,6 +2752,13 @@ component A:
   view:
     text "a"
 ---
+== type-duplicate-enum
+type Maybe = { value: number }
+enum Maybe = "yes" | "no"
+component A:
+  view:
+    text "a"
+---
 == type-collection-shape
 collection notes: Note key id origin:
   order (id)
