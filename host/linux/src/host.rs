@@ -1051,7 +1051,24 @@ where
                     )
                 }
                 LongPress => (Event::Longpress, &[]),
-                PanRelease { vx, vy } => (Event::Panrelease, &[Number(vx), Number(vy)]),
+                PanRelease {
+                    vx,
+                    vy,
+                    dx,
+                    dy,
+                    clause,
+                } => (
+                    Event::Panrelease,
+                    &[
+                        Number(vx),
+                        Number(vy),
+                        exact_plan::Value::record(vec![
+                            Number(dx),
+                            Number(dy),
+                            Number(clause.into()),
+                        ]),
+                    ],
+                ),
                 HeightRelease { height, velocity } => {
                     (Event::Heightrelease, &[Number(height), Number(velocity)])
                 }

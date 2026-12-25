@@ -541,7 +541,7 @@ fn seeded_compound_recognizer_commits_doubletap_longpress_and_sequence_pan() {
     assert!(
         matches!(
             rel[0].kind,
-            GestureCommitKind::PanRelease { vx, vy }
+            GestureCommitKind::PanRelease { vx, vy, dx: 40.0, dy: 30.0, clause: 1 }
                 if (vx - 1000.0).abs() < 1.0 && (vy - 750.0).abs() < 1.0
         ),
         "{:?}",
@@ -706,6 +706,125 @@ fn photo_paging_only_commits_a_one_finger_pan() {
                     assert!(releases.is_empty(), "{pan} {touch:?} {releases:?}");
                 }
             }
+        }
+    }
+}
+
+/// Drives one-finger travel from (100, 100), one move every 40 ms, then a pause and a lift.
+/// `split` reports each move as that many samples. Returns the pan releases' `(dx, dy, clause)`.
+fn photo_pans(
+    feel: exact_motion::gesture::PlatformFeel,
+    [x, y]: [&str; 2],
+    path: &[[f64; 2]],
+    split: u32,
+) -> Vec<(f64, f64, u32)> {
+    let mut engine = Engine::new();
+    seed_all(&mut engine, 1, None);
+    let mut rt = GestureRuntime::new();
+    rt.set_platform_feel(feel);
+    rt.register_dsl(
+        1,
+        &format!(
+            "{x}; {y}; photo-transform(); pinch(min-delta=0); simultaneous(0,2);
+             simultaneous(1,2); simultaneous(2,3); exclusive(3,0); exclusive(3,1)"
+        ),
+    )
+    .unwrap();
+    let mut time = 1.;
+    let mut sample = |phase, [dx, dy]: [f64; 2], after: f64| {
+        time += after;
+        PointerSample::new(1, phase, 100. + dx, 100. + dy, time)
+    };
+    rt.step_down(sample(PointerPhase::Down, [0.; 2], 0.), &[1], &mut engine)
+        .unwrap();
+    let mut from = [0.; 2];
+    for &to in path {
+        for i in 1..=split {
+            let t = f64::from(i) / f64::from(split);
+            let at = [0, 1].map(|a| from[a] + (to[a] - from[a]) * t);
+            let moved = sample(PointerPhase::Move, at, 0.04 / f64::from(split));
+            rt.step(moved, &mut engine).unwrap();
+        }
+        from = to;
+    }
+    rt.step(sample(PointerPhase::Move, from, 0.24), &mut engine)
+        .unwrap();
+    let lifted = commits(
+        &rt.step(sample(PointerPhase::Up, from, 0.01), &mut engine)
+            .unwrap(),
+    );
+    assert!(matches!(
+        lifted.last().unwrap().kind,
+        GestureCommitKind::TransformRelease { .. }
+    ));
+    let pans = lifted.iter().filter_map(|c| match c.kind {
+        GestureCommitKind::PanRelease {
+            vx,
+            vy,
+            dx,
+            dy,
+            clause,
+        } => {
+            assert_eq!(c.format_payload(), format!("{vx},{vy},{dx},{dy},{clause}"));
+            Some((dx, dy, clause))
+        }
+        _ => None,
+    });
+    pans.collect()
+}
+
+#[test]
+fn seeded_pan_release_carries_its_clause_and_travel() {
+    use exact_motion::gesture::PlatformFeel;
+    let cone = [
+        "pan(x,slop=12,pointers=1..2)",
+        "pan(y,slop=30,pointers=1..2)",
+    ];
+    let band = [
+        "pan(x,slop=12,cross-slop=30,pointers=1..2)",
+        "pan(y,slop=30,cross-slop=12,pointers=1..2)",
+    ];
+    let rest = [[40., 120.], [40., 190.]];
+    let side = [[0., 10.], [44., 10.], rest[0], rest[1]];
+    let down = [[0., 10.], [0., 44.], rest[0], rest[1]];
+    // Travel passes 12 across the vertical axis before 30 along it.
+    let slanted = [[0., 10.], [13., 20.], [40., 120.], [40., 245.]];
+    for feel in [
+        PlatformFeel::ios(),
+        PlatformFeel::android(),
+        PlatformFeel::web(),
+    ] {
+        for pans in [cone, band] {
+            // A later change of course keeps the pan that began.
+            assert_eq!(photo_pans(feel, pans, &side, 1), [(-4., 180., 0)]);
+            assert_eq!(photo_pans(feel, pans, &down, 1), [(40., 146., 1)]);
+        }
+        assert_eq!(photo_pans(feel, cone, &slanted, 1), [(0., 125., 1)]);
+        assert_eq!(photo_pans(feel, band, &slanted, 1), [(27., 225., 0)]);
+        assert!(photo_pans(feel, ["pan(x,slop=12)", band[1]], &slanted, 1).is_empty());
+    }
+}
+
+/// One move can pass both limits. The one that its line passes first decides, as it does when
+/// the host reports the same travel in small steps.
+#[test]
+fn seeded_cross_slop_does_not_depend_on_the_sampling_rate() {
+    let feel = exact_motion::gesture::PlatformFeel::web();
+    let pans = [
+        "pan(x,slop=12,cross-slop=30)",
+        "pan(y,slop=30,cross-slop=12)",
+    ];
+    for (to, clause) in [
+        ([14., 45.], 1),
+        ([-14., -45.], 1),
+        ([25., 50.], 0),
+        ([-25., 50.], 0),
+        ([60., 3.], 0),
+    ] {
+        for split in [1, 3, 200] {
+            let released = photo_pans(feel, pans, &[to], split);
+            let clauses: Vec<_> = released.iter().map(|r| r.2).collect();
+            assert_eq!(clauses, [clause], "{to:?} in {split}");
         }
     }
 }

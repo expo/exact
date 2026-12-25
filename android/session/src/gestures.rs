@@ -368,6 +368,7 @@ mod tests {
                     min_pointers: 1,
                     max_pointers: 1,
                     lock_angle_rad: std::f64::consts::FRAC_PI_4,
+                    cross_slop: None,
                     edge_yield: EdgeYield::BothEdges {
                         leading_inset: 24.0,
                         trailing_inset: 24.0,

@@ -138,6 +138,8 @@ pub(super) fn parse_core_gesture_commit(
         }
         _ => {
             let count = match kind {
+                // A gesture program adds the pan's travel and clause to a layout pan's velocity.
+                PanRelease if value.matches(',').count() == 4 => 5,
                 DoubleTap | Pan | PanRelease | DetentRelease | HeightRelease => 2,
                 TransformGeometry => 4,
                 TransformRelease => 6,
@@ -160,10 +162,14 @@ pub(super) fn parse_core_gesture_commit(
                 nums[0] -= edge[0];
                 nums[1] -= edge[1];
             }
-            let values = nums.into_iter().map(Value::Number).collect();
+            let mut values: Vec<_> = nums.into_iter().map(Value::Number).collect();
             if kind == DoubleTap {
                 vec![Value::record(values)]
             } else {
+                if kind == PanRelease && count == 5 {
+                    let travel = values.split_off(2);
+                    values.push(Value::record(travel));
+                }
                 values
             }
         }

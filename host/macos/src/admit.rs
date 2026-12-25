@@ -139,6 +139,16 @@ pub(super) fn plan_refusals(
                 "Use press with MouseEvent.detail to detect a double click on macOS.",
             );
         }
+        let pan = (node.handlers.iter())
+            .map(|id| plan.handler(id))
+            .find(|h| h.event == exact_plan::EventKind::Panrelease);
+        if plan.takes_record(pan.iter(), 2, |_| true) {
+            refuse(
+                "handlers.event.panrelease".into(),
+                "AppKit cannot deliver a PanEvent to panrelease.".into(),
+                "Use pan and panrelease without gesture on macOS, and add up the pan distances.",
+            );
+        }
         if is_origin && exact_core_plan::native_tables::is_audio(plan, &node) {
             refuse(
                 "node.Audio".into(),

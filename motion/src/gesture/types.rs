@@ -447,6 +447,9 @@ pub enum GestureSpec {
         max_pointers: u8,
         /// Cone half-angle (radians) for axis-locked directional recognition (default `PI/4`).
         lock_angle_rad: f64,
+        /// Replaces the cone with a band. The pan begins after `min_distance` along its axis
+        /// and fails if it first travels this far across it (logical px).
+        cross_slop: Option<f64>,
         /// System back-navigation edge-yield policy.
         edge_yield: EdgeYield,
     },
@@ -495,6 +498,7 @@ impl GestureSpec {
             min_pointers: 1,
             max_pointers: 1,
             lock_angle_rad: FRAC_PI_4,
+            cross_slop: None,
             edge_yield: if axes == PanAxes::Horizontal {
                 EdgeYield::default()
             } else {
@@ -553,14 +557,19 @@ impl GestureSpec {
                 non_neg(max_slop, "long_press max_slop must be finite >= 0")?;
             }
             Self::Pan {
+                axes,
                 min_distance,
                 min_pointers,
                 max_pointers,
                 lock_angle_rad,
+                cross_slop,
                 edge_yield,
-                ..
             } => {
                 non_neg(min_distance, "pan min_distance must be finite >= 0")?;
+                if let Some(cross) = cross_slop {
+                    pos(cross, "pan cross-slop must be finite > 0")?;
+                    check(axes != PanAxes::Any, "pan cross-slop needs the axis x or y")?;
+                }
                 check(
                     min_pointers != 0
                         && max_pointers >= min_pointers

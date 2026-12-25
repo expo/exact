@@ -2,11 +2,13 @@ component Hold:
   state holds = 0
   state drops = 0
   state speed = 0
+  state moved = ""
   action lift:
     holds = holds + 1
-  action place(vx: number, vy: number):
+  action place(vx: number, vy: number, e: PanEvent):
     drops = drops + 1
     speed = vx - vy
+    moved = `${e.dx}, ${e.dy} by clause ${e.clause}`
   action reset:
     holds = 0
     drops = 0
@@ -18,3 +20,4 @@ component Hold:
         text "Parcel" font-size=18
         text `Holds: ${holds}, drops: ${drops}` testId="status"
       text `Speed: ${speed}` testId="speed"
+      text moved testId="moved"

@@ -1055,11 +1055,18 @@ fn seeded_hold_and_drag_preserves_event_order_and_rejects_a_second_owner() {
     host.gesture(node, generation, LongPress).unwrap();
     host.frame().unwrap();
     assert_eq!(host.text("status").unwrap(), "Holds: 1, drops: 0");
-    host.gesture(node, generation, PanRelease { vx: 22., vy: -6. })
-        .unwrap();
+    let release = PanRelease {
+        vx: 22.,
+        vy: -6.,
+        dx: 80.,
+        dy: 12.5,
+        clause: 1,
+    };
+    host.gesture(node, generation, release).unwrap();
     host.frame().unwrap();
     assert_eq!(host.text("status").unwrap(), "Holds: 1, drops: 1");
     assert_eq!(host.text("speed").unwrap(), "Speed: 28");
+    assert_eq!(host.text("moved").unwrap(), "80, 12.5 by clause 1");
 }
 
 #[test]

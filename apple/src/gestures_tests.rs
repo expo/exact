@@ -460,7 +460,13 @@ fn seeded_apple_reorder_c_abi_drag_commit_and_a11y() {
 fn numeric_releases_match_the_wire_format_and_never_emit_a_partial_tuple() {
     use GestureCommitKind::*;
     for kind in [
-        PanRelease { vx: -0.5, vy: 2. },
+        PanRelease {
+            vx: -0.5,
+            vy: 2.,
+            dx: 40.,
+            dy: -146.25,
+            clause: 1,
+        },
         HeightRelease {
             height: 64.,
             velocity: -7.,
@@ -480,6 +486,9 @@ fn numeric_releases_match_the_wire_format_and_never_emit_a_partial_tuple() {
         PanRelease {
             vx: f64::MAX,
             vy: 0.,
+            dx: 0.,
+            dy: 0.,
+            clause: 0,
         },
     ] {
         let expected = kind.format_payload();
