@@ -91,6 +91,7 @@ where
         (calls, http): (C, H),
         size: (u32, u32),
     ) -> Self {
+        let clicks = engine.plan().reads_mouse_record().then(Box::default);
         Self {
             #[cfg(feature = "status-item")]
             statuses: exact_core_plan::native_tables::plan_uses_menu_placement(
@@ -185,6 +186,7 @@ where
             slop: TOUCH_SLOP,
             pressed: None,
             click_canceled: false,
+            clicks,
             #[cfg(feature = "slider")]
             slider: None,
             #[cfg(feature = "places")]
