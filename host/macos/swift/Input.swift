@@ -205,11 +205,12 @@ extension SessionView {
       if let id = (hit as? SceneBoxView)?.nodeId ?? macFieldNodeId(hit)
         ?? macFormControlNodeId(hit) ?? appContextText(self, hit)
       {
-        return triggerContextMenu(for: id, at: convert(point, from: nil), event)
+        if triggerContextMenu(for: id, at: convert(point, from: nil), event) { return true }
+        break
       }
       view = hit.superview
     }
-    return false
+    return showAppLinkMenu(self, event)
   }
 
   @discardableResult
