@@ -2,11 +2,49 @@
 
 use crate::{CompileError, RelatedLocation};
 use contract_syntax::{scope::STATUS_CALLS, Component, Expr, File, Node, Span, TypeExpr};
+use std::collections::BTreeMap;
+
+pub(crate) fn authored_action_hints<E: Into<CompileError>>(
+    file: &File,
+    all: Vec<E>,
+) -> Vec<CompileError> {
+    let mut supplied = BTreeMap::new();
+    let mut errors = all
+        .into_iter()
+        .map(|error| action_hint(file, error.into(), &mut supplied))
+        .collect::<Vec<_>>();
+    // Only the handler establishes that a supplied value needs an action.
+    // Its binding can precede the handler in the diagnostic list.
+    for error in &mut errors {
+        if error.id == "type-unknown-name" {
+            if let Some(candidate) = supplied.get(&error.span) {
+                suggest(error, candidate);
+            }
+        }
+    }
+    errors
+}
+
+fn suggest(error: &mut CompileError, candidate: &str) {
+    if let Some(at) = error.message.find("; did you mean `") {
+        error.message.truncate(at);
+    }
+    error
+        .message
+        .push_str(&format!("; did you mean `{candidate}`?"));
+}
 
 // Expansion lifts child declarations into the root. Only the original tree
 // can say which action spellings the author can use at a failing handler.
 // Walk it on refusal only; successful compilation does no diagnostic work.
-pub(crate) fn authored_action_hint(file: &File, mut error: CompileError) -> CompileError {
+fn action_hint(
+    file: &File,
+    mut error: CompileError,
+    supplied_hints: &mut BTreeMap<Span, String>,
+) -> CompileError {
+    if file.components.is_empty() {
+        return error;
+    }
     // An ambiguous call (LLP 1089 D1): the declaration it collides with.
     if error.id == contract_syntax::inline::calls::Ambiguous::ID {
         let found = contract_syntax::inline::calls::ambiguous(file);
@@ -372,14 +410,10 @@ pub(crate) fn authored_action_hint(file: &File, mut error: CompileError) -> Comp
             }
             if let Some((_, candidate)) = resolved.first() {
                 if resolved.iter().all(|(_, name)| name == candidate) {
-                    if let Some(at) = error.message.find("; did you mean `") {
-                        error.message.truncate(at);
-                    }
-                    error
-                        .message
-                        .push_str(&format!("; did you mean `{candidate}`?"));
+                    suggest(&mut error, candidate);
                     let mut related = error.related.into_vec();
-                    for (span, _) in resolved {
+                    for (span, name) in resolved {
+                        supplied_hints.insert(span, name);
                         if !related.iter().any(|r| r.span == span) {
                             related.push(RelatedLocation {
                                 span,
