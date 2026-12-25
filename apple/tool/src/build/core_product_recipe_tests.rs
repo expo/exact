@@ -1127,3 +1127,25 @@ fn list_selection_links_only_for_bound_uikit_lists() {
         assert_eq!(resident.is_err(), bound);
     }
 }
+
+#[test]
+fn only_a_text_with_a_popover_links_its_layout() {
+    for (tip, linked) in [
+        ("text \"More\"", false),
+        ("text \"More\" id=\"tip\" popover=\"auto\"", true),
+        (
+            "column id=\"tip\" popover=\"auto\":\n        text \"More\"",
+            false,
+        ),
+    ] {
+        let source = format!("component App:\n  view:\n    column:\n      {tip}\n");
+        let plan = contract::compile(&source).unwrap();
+        let mut own = Selected::of(&BuildAction::Link);
+        own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        let has = args.iter().any(|a| a.contains("exact_text_popover"));
+        assert_eq!(has, linked, "{source}");
+    }
+}

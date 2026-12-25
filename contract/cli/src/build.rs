@@ -453,12 +453,7 @@ fn build(session: &mut contract::CompileSession, options: &Options) -> ExitCode 
         Err(mut errors) => {
             let leading: Vec<_> = errors.drain(..words).collect();
             errors.extend(refused);
-            if !errors
-                .iter()
-                .any(|e| contract_syntax::migrate::is_retired(&e.id))
-            {
-                errors = contract::cap_diagnostics(errors);
-            }
+            errors = contract::cap_diagnostics(errors);
             if json {
                 let mut all = leading;
                 all.extend(errors);

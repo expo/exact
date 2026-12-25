@@ -119,6 +119,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         first_day: exact_origin_state::time::reads_first_day(plan),
         locale_choice: plan.chooses_locale(),
         route_results: plan.has_route_results(),
+        send_keys: plan.has_send_keys(),
         shared_derives: exact_core_eval::shares(plan),
     }
 }
@@ -321,6 +322,9 @@ fn link_product<const EMIT: bool>(
     }
     if module_development || has("table.route_results") {
         out.push_str(exact_plan::code_links::ROUTE_RESULTS);
+    }
+    if module_development || has("table.send_keys") {
+        out.push_str(exact_plan::code_links::SEND_KEYS);
     }
     if module_development || has("table.date_styles") {
         out.push_str(exact_plan::code_links::DATE_STYLES);
@@ -637,7 +641,14 @@ fn link_product<const EMIT: bool>(
         plan_uses_host_commands(p)
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
             || (android || apple) && (plan_uses_element_scroll(p) || leaves_app)
-            || apple && has("command.fastSeek")
+            || apple
+                && [
+                    "command.fastSeek",
+                    "command.requestPictureInPicture",
+                    "command.exitPictureInPicture",
+                ]
+                .into_iter()
+                .any(has)
             || host == AdmissionHost::AppKit && has("command.saveFile.text"),
     );
     select(plan::ROOT_FONT, plan::sets_root_font(used));

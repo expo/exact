@@ -76,7 +76,7 @@ fn probe_dial(module: &str, swift: &str, source: &str, scripts: &[&str]) -> Vec<
     fs::create_dir_all(dial.join("apple")).unwrap();
     fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"test.exact.dial","name":"Dial"},"packages":["local/dial"]}"#,
+        r#"{"app":{"id":"test.exact.dial","name":"Dial","version":"2.4","buildNumber":"17"},"packages":["local/dial"]}"#,
     )
     .unwrap();
     fs::write(dial.join("module.contract"), module).unwrap();
@@ -106,7 +106,7 @@ fn probe_dial(module: &str, swift: &str, source: &str, scripts: &[&str]) -> Vec<
 
 #[test]
 #[ignore = "builds and launches a collection app with a native view"]
-fn a_collection_app_receives_the_events_of_a_native_view() {
+fn a_collection_app_reads_its_version_and_the_events_of_a_native_view() {
     let probe = probe_dial(
         "module:\n  view dial-box:\n    event turned(degrees: number)\n",
         r#"import AppKit
@@ -129,14 +129,17 @@ final class Dial: LocalDial_DialBox {
 "#,
         r#"use dial-box from "local/dial"
 type Note = { id: string }
+type Build = { version: string, buildNumber: string }
 collection notes: Note key id origin:
   order (id)
 component App:
+  resource release = exactDelivery() as shape Build
   state degrees = 0
   action turn(value: number):
     degrees = value
   view:
     column:
+      text `Version ${release.version} (${release.buildNumber})`
       dial-box turned=turn width=40 height=40
       if degrees > 0:
         text `Turned ${degrees}` testId="turned"
@@ -147,7 +150,9 @@ component App:
 "#,
         &["wait-for:turned:10000"],
     );
-    assert!(probe_texts(&probe[0]).contains(&"Turned 90"), "{probe:?}");
+    let texts = probe_texts(&probe[0]);
+    assert!(texts.contains(&"Turned 90"), "{probe:?}");
+    assert!(texts.contains(&"Version 2.4 (17)"), "{texts:?}");
 }
 
 #[test]
