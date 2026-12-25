@@ -4951,3 +4951,10 @@ component Entry:
 component App:
   view:
     input type="file" accept=".zip, zip file" aria-label="Import dictionary"
+---
+== lower-hit-slop
+component App:
+  state on = false
+  view:
+    box -exact-hit-slop=12:
+      input type="checkbox" switch bind=on -exact-hit-slop=12 aria-label="Wi-Fi"
