@@ -286,3 +286,25 @@ fn a_state_starts_from_a_let_around_its_call() {
         assert_eq!(node.props.str(PropId::Text), Some("1001"), "{uses} calls");
     }
 }
+
+/// The page and the component each stay within the limit of 256 nested elements. The body that
+/// the type pass would show at a call does not.
+#[test]
+fn a_call_too_deep_to_expand_stays_a_call() {
+    let nest = |count: usize, inner: &str| {
+        let views = (0..count).map(|i| " ".repeat(4 + 2 * i) + "view:\n");
+        let pad = " ".repeat(4 + 2 * count);
+        let inner = inner.lines().map(|line| format!("{pad}{line}\n"));
+        views.chain(inner).collect::<String>()
+    };
+    for (slot, call, inner) in [
+        ("", "Card()\n", "text \"a\""),
+        ("  slot\n", "Card():\n  text \"in\"\n", "children"),
+    ] {
+        let page = nest(150, &call.repeat(8));
+        let body = nest(110, inner);
+        let src = format!("component App:\n  view:\n{page}component Card:\n{slot}  view:\n{body}");
+        let plan = contract::compile(&src).unwrap();
+        assert_eq!(plan.component_uses.len(), 8);
+    }
+}
