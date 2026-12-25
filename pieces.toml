@@ -672,6 +672,7 @@ grow = [
   [4, "Say in the console why an event of an app's own view was dropped (LLP 1172.008.003)."],
   [50, "The test publication asks the test runner before it calls a function of app.ts or a module operation, so a browser test can answer the call"],
   [118, "A site can declare that it opens without a connection: its build writes a service worker with a list of every published file (LLP 1172.011 E13)."],
+  [23, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
 ]
 
 [[piece]]
@@ -2126,6 +2127,7 @@ grow = [
   [14, "An app on macOS can send texts to a local document in an `iframe` and start it again. Only an app with these commands links the code."],
   [3, "An app whose inspector has no split beside it builds, and links no column."],
   [74, "Follow Increase Contrast in the background of a box on iOS. A box with a background in a system colour, such as `-exact-secondary-grouped-background`, painted the light and dark pair of normal contrast also under Increase Contrast."],
+  [11, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
 ]
 
 [[piece]]
@@ -3295,6 +3297,7 @@ grow = [
   [29, "An app on macOS can send texts to a local document in an `iframe` and start it again. Only an app with these commands links the code."],
   [1, "A dialog or popover is placed again when the box around it is removed and its place is no longer told from that box."],
   [38, "Follow Increase Contrast in the background of a box on iOS. A box with a background in a system colour, such as `-exact-secondary-grouped-background`, painted the light and dark pair of normal contrast also under Increase Contrast."],
+  [66, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
 ]
 
 [[piece]]
@@ -6382,6 +6385,7 @@ grow = [
   [22, "A popover finds the title bar button that opens it, and an app with one page shows its subtitle."],
   [30, "An app on macOS can send texts to a local document in an `iframe` and start it again. Only an app with these commands links the code."],
   [8, "A box with a border and a clip on macOS keeps its border visible: its children move into a view that carries the clip, through reuse, scaling, pinned headers and clicks."],
+  [23, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
 ]
 
 [[piece]]
