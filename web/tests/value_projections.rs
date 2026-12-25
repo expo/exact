@@ -76,6 +76,7 @@ fn a_shrinking_text_keeps_the_overflow_for_a_browser_without_text_fit() {
         "text-fit:shrink 62.5%",
         "text-overflow:ellipsis",
         "text-fit:none",
+        "shrink 90%",
     ] {
         assert!(html.contains(style), "{style}: {html}");
     }
