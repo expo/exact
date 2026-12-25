@@ -567,6 +567,10 @@ epoch at session zero, offset and zone together on the session owner. Keep
 the elapsed clock and pending deadlines intact (LLP 1172.005 E13). A window
 that only reads the zone needs the notifications without a timer.
 
+A visible window asks the system to defer a timer by at most 500 ms. Keep a
+shorter tolerance from the engine. A covered window can use the full tolerance.
+When visibility changes, update the timer even if its deadline stays the same.
+
 #### Selectable paragraphs
 
 For shaped glyphs, a double click selects the word under the pointer and a triple click selects the paragraph. AppKit's `doubleClick(at:)` finds the word, so a shaped label and a read-only paragraph select the same one. Use the hit cluster even when the pointer is on its far half. Drag by the same unit in either direction and scroll at the clip edge. Shift-click extends from the fixed end of the current label's selection. A press in another label in the session takes that anchor.
@@ -1182,6 +1186,13 @@ momentum can use that choice. A new drag chooses again in the current
 hierarchy even if the view missed its start and the previous drag had
 no momentum.
 
+For a vertical gesture on a scroll view or list, CSS
+[`overscroll-behavior-y`](https://www.w3.org/TR/css-overscroll-1/#overscroll-behavior-properties)
+defaults to `auto`. Both `contain` and `none` keep the gesture in the
+inner view at either edge. If it has no vertical travel, keep it still
+through momentum. Otherwise `contain` keeps AppKit's vertical elasticity
+and `none` disables it. Horizontal gestures still chain.
+
 A strip can move between lists while scrolling. Keep a weak reference to
 its original enclosing view and check its window and incarnation before
 forwarding. A recycled list must never inherit the gesture. A mouse wheel
@@ -1303,9 +1314,11 @@ A primary mouse press captures the nearest enabled listener under the pointer. A
 Use the paragraph’s line positions for inline links. Each visible fragment
 belongs to its link control even when that control has no frame of its own.
 The viewport hit test chooses the same control for cursor updates and presses.
-Use the union of a link’s fragments for its accessibility frame and the
-origin of its press coordinates. Keep paragraph children in document
-order because their frames can be empty.
+A link with a visible fragment participates in the same Tab order as a
+standalone link. Draw the focus ring around each fragment so it skips
+unrelated words on wrapped lines. Use their union for scroll reveal,
+the accessibility frame and the origin of press coordinates. Keep paragraph
+children in document order because their frames can be empty.
 The paragraph also registers the `title` of a link with an `href` as a tooltip
 over each of its fragments, and reads the title when AppKit asks for it. In a shortened line,
 measure the line as it is drawn, so no fragment lies behind the ellipsis.
@@ -1324,8 +1337,9 @@ when a state change leaves its frame unchanged. A return to `auto` drops
 the cursor override and keeps any pointer handlers.
 The two pointer windows check the pointing hand on a box with a bound cursor,
 a standalone link and both lines of a wrapped link. They check adjacent
-text, activation by mouse and accessibility, and the link’s frame,
-tooltip and reading order before and after a text edit.
+text, Tab in both directions, activation by mouse, Return and accessibility,
+the Tab order as a link emerges from behind an ellipsis, and the link’s
+frame, tooltip and reading order before and after a text edit.
 
 Deliver the latest motion at the next display callback, or on the next main queue turn for a hidden window. Flush any remaining motion before release. Losing key status ends a live drag once. Removal or reuse of the view invalidates capture. Deliver release to a live capture even if a toolbar has covered the point. A button press also requires that the button still owns the hit inside its hit bounds and that the pointer moved at most four points from the start. Apply the same hit check to a drag at its original mouse-down point and to spring loading at the current point (LLP 1263.003 D1 and D2).
 

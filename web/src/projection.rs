@@ -384,7 +384,15 @@ pub(crate) fn project_plan<'p>(
             None => ColdOutlet::Absent,
         };
         let collect_links = context.census.split_regions;
-        emit(node, index, &mut page, &mut context, collect_links, true);
+        emit(
+            node,
+            index,
+            &mut page,
+            &mut context,
+            collect_links,
+            true,
+            None,
+        );
     }
     if crate::control::admission::outside(plan) {
         page.cold.leave();
@@ -575,6 +583,7 @@ fn open(
     context: &mut Context<'_>,
     mut collect_links: bool,
     mut interactive: bool,
+    position: Option<(crate::list_window::Widget, usize, usize)>,
 ) -> Result<Option<OpenElement>, Box<Diagnostic>> {
     let runner = context.runner;
     let Context {
@@ -1226,6 +1235,25 @@ fn open(
         window.is_some() && node.props.str(PropId::AccessibilityRole).is_none(),
         " role=\"list\"",
     );
+    use crate::list_window::Widget;
+    let mut default_aria = |id: PropId, value: usize| {
+        if !props::has_prop(plan, site.0 as usize, id) {
+            attrs.push_str(&format!(r#" {}="{value}""#, id.widget_aria().unwrap().name));
+        }
+    };
+    if window.is_some_and(|w| w.widget == Some(Widget::Grid)) {
+        if let Some(collection) = runner.collection(node.id) {
+            default_aria(PropId::AccessibilityRowCount, collection.count);
+        }
+    }
+    match position {
+        Some((Widget::Set, position, total)) => {
+            default_aria(PropId::AccessibilityPosInSet, position);
+            default_aria(PropId::AccessibilitySetSize, total);
+        }
+        Some((Widget::Grid, position, _)) => default_aria(PropId::AccessibilityRowIndex, position),
+        None => (),
+    }
     let in_dialog = tag == "dialog";
     let hero_visible = interactive && !in_dialog;
     if let Some(role) = part.wrapper {

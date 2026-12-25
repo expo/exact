@@ -425,7 +425,9 @@ class ExactCanvasView(
             val across = activeScrollAxis == SCROLL_AXIS_X
             val newX = end?.first ?: if (across || landing != null) (scroller.currX / density).coerceIn(0f, node.maxScrollX) else node.scrollX
             val newY = end?.second ?: if (!across || landing != null) {
-                (scroller.currY / density).coerceIn(0f, scene.scrollLimit(node, false))
+                // A reveal animates toward an offset in the new document.
+                val start = if (landing != null) 0f else scene.scrollStart(node, false)
+                (scroller.currY / density).coerceIn(start, scene.scrollLimit(node, false))
             } else node.scrollY
             val moved = newX != node.scrollX || newY != node.scrollY
             if (moved) {
@@ -1083,14 +1085,15 @@ class ExactCanvasView(
                         val delta = if (across) canvasScrollDelta(x, lastX, downX, touchSlop, starting)
                             else canvasScrollDelta(y, lastY, downY, touchSlop, starting)
                         val prev = if (across) node.scrollX else node.scrollY
+                        val start = scene.scrollStart(node, across)
                         val limit = scene.scrollLimit(node, across)
-                        val next = (prev - delta / density).coerceIn(0f, limit)
+                        val next = (prev - delta / density).coerceIn(start, limit)
                         if (next != prev) {
                             moveAlong(node, across, next)
                             reportVelocity(abs(delta) * 60f)
                         } else {
                             val edge = when {
-                                delta > 0 && prev <= 0 -> if (across) edges.left else edges.top
+                                delta > 0 && prev <= start -> if (across) edges.left else edges.top
                                 delta < 0 && prev >= limit -> if (across) edges.right else edges.bottom
                                 else -> null
                             }
