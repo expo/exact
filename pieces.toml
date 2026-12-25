@@ -3142,6 +3142,7 @@ grow = [
   [10, "Read an inherited design colour again at a mode or scheme boundary. A design's colour can have another value in a dark subtree or below a mode pin."],
   [30, "The engine reads the ordered file list of a drop with the checks of the file picker, only in apps with a file target."],
   [12, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
+  [2, "Android draws and moves a range input itself: its touch, keys, screen reader and refused values need code that only an app with a range carries."],
 ]
 
 [[piece]]
@@ -4583,6 +4584,7 @@ grow = [
   [3, "An app with a document head builds for Android as it does for the other hosts."],
   [8, "Android turns a box over the time that its transition gives, with the easings of the other transitions."],
   [3, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
+  [36, "Android draws and moves a range input itself: its touch, keys, screen reader and refused values need code that only an app with a range carries."],
 ]
 
 [[piece]]
