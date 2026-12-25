@@ -7,7 +7,7 @@ const TOOL: u32 = 1 << 6;
 const SPACE: u32 = 1 << 7;
 const READOUT: u32 = 1 << 5;
 const SELECTED: u32 = 1 << 9;
-const SEGMENT: u32 = 1 << 13;
+const SEGMENT: u32 = 1 << 15;
 
 impl Navigation {
     pub(super) fn find_back_control(&self, route: u32, back_name: &str, sides: &Sides) -> u32 {
@@ -136,14 +136,16 @@ impl Navigation {
                 .then(|| (item(SPACE), String::new()));
         }
         let (title, symbol, label) = self.chrome_item_spec(id, sides);
-        if !readout && title.is_empty() && symbol.is_empty() && label.is_empty() {
+        let role = node.props.button_role;
+        if !readout && role == 0 && title.is_empty() && symbol.is_empty() && label.is_empty() {
             return None;
         }
         let disabled = node.props.disabled
             || (!readout
                 && facts & (fact::PRESS | fact::OPENS) == 0
                 && !sides.hrefs.contains_key(&u64::from(id)));
-        let mut row = item((u32::from(disabled) << 1) | if readout { READOUT } else { 0 });
+        let mut row =
+            item((u32::from(disabled) << 1) | if readout { READOUT } else { 0 } | (role << 13));
         if node.props.search_control {
             let pressed = sides
                 .roles

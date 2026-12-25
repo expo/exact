@@ -1,6 +1,6 @@
 import AppKit
 
-let macSegmentFlag: UInt32 = 1 << 13
+let macSegmentFlag: UInt32 = 1 << 15
 
 /// The tab list of a page's header, in the middle of the toolbar.
 final class MacTitleSegments: MacSegments {

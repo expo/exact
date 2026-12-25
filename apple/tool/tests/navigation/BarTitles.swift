@@ -403,7 +403,7 @@ extension ChromeBarItemsMain {
       snap.kids[60] = rows.map(\.id)
       for (i, row) in rows.enumerated() {
         snap.chromeItems[row.id] = ExactSceneChromeItem(
-          node: row.id, route: 20, header: 21, ordinal: UInt32(i), flags: 1 << 13 | row.flags,
+          node: row.id, route: 20, header: 21, ordinal: UInt32(i), flags: 1 << 15 | row.flags,
           results: 60)
         snap.store.texts[UInt64(SceneTable.chromeitem.rawValue) << 32 | UInt64(row.id)] = row.spec
       }
