@@ -45,18 +45,20 @@ pub fn check_session(entry: &Path, session: &mut contract::CompileSession) -> Ve
     census.check_only = true;
     let mut findings = match crate::prepare_checked(&options, &mut census, Some(&compiled)) {
         Err(errors) => errors,
-        Ok(prepared) => {
-            return prepared
-                .warnings
-                .into_iter()
-                .filter(|w| {
-                    w.id == crate::app_data::types::SKIPPED.name
-                        || w.id == crate::diagnostic::SHARE_TARGET.name
-                        || w.id == crate::diagnostic::MOTION_IGNORED.name
-                })
-                .collect()
-        }
+        Ok(prepared) => prepared
+            .warnings
+            .into_iter()
+            .filter(|w| {
+                w.id == crate::app_data::types::SKIPPED.name
+                    || w.id == crate::diagnostic::SHARE_TARGET.name
+                    || w.id == crate::diagnostic::MOTION_IGNORED.name
+                    || w.id == crate::diagnostic::REPEATED_SHEET.name
+            })
+            .collect(),
     };
+    if findings.is_empty() {
+        return findings;
+    }
 
     // Published provenance includes the app directory. The check API returns
     // paths within the app, including sources supplied by an editor overlay.
