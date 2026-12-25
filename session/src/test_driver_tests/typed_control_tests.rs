@@ -359,19 +359,26 @@ const RECORDED: &str = r#"component App:
     city = value
   action chosen(value: string):
     city = value + "!"
+  action send(value: number):
+    send stored = store(`${value}`)
+  mutation stored as shape string
   view:
     column:
+      input type="range" input=preview change=send aria-label="Sent" testId="sent"
       input type="range" value=level input=preview change=save aria-label="Volume" testId="volume"
       select value=city input=choose change=chosen aria-label="City" testId="city":
         option "sf"
         option "ny"
       input type="date" min="2026-01-01" input=choose change=chosen aria-label="Day" testId="day"
+      input type="time" min="09:00" input=choose change=chosen aria-label="Hour" testId="hour"
 "#;
 
 /// Run `steps` on `RECORDED`, then read the session.
 fn recorded(steps: &str, read: impl FnMut(&mut dyn FnMut(Op) -> Answer)) {
     let dir = Dir::fresh().unwrap();
     std::fs::write(dir.0.join("app.contract"), RECORDED).unwrap();
+    let store = "export function store(value: string): string { return value }";
+    std::fs::write(dir.0.join("app.ts"), store).unwrap();
     let mode = CompileMode::Authored;
     let tests = parse(&dir.0, &format!("test \"edits\":\n{steps}"), mode).unwrap();
     let mut read = read;
@@ -406,6 +413,10 @@ fn a_typed_control_records_both_actions_in_order() {
             r#"type "day" "2026-12-07""#,
             "  handler choose at app.contract:8:3 then chosen at app.contract:10:3\n",
         ),
+        (
+            r#"type "hour" "09:30""#,
+            "  handler choose at app.contract:8:3 then chosen at app.contract:10:3\n",
+        ),
     ] {
         recorded(&format!("  {step}\n"), |ask| {
             let turn = last_turn(ask);
@@ -435,20 +446,36 @@ fn why_lists_each_turn_of_a_typed_control_once() {
 }
 
 #[test]
+fn why_names_both_actions_of_the_edit_that_issued_a_request() {
+    recorded("  type \"sent\" \"70\"\n", |ask| {
+        let Answer::Why(Ok(why)) = ask(Op::Why("1".into())) else {
+            panic!("missing answer")
+        };
+        let why = why.to_string();
+        let handler = "  handler preview at app.contract:4:3 then send at app.contract:12:3;";
+        assert!(why.contains(handler), "{why}");
+    });
+}
+
+#[test]
 fn a_typed_control_records_that_a_refused_value_ran_no_action() {
     for (id, reason) in [
         ("volume", "a range takes a finite number"),
         ("city", "a `select` takes the value of an enabled `option`"),
-        ("day", ""),
+        (
+            "day",
+            "a date takes `YYYY-MM-DD` within its `min` and `max`, or nothing",
+        ),
+        (
+            "hour",
+            "a time takes `HH:MM` within its `min` and `max`, or nothing",
+        ),
     ] {
         recorded(&format!("  type \"{id}\" \"zz\" expect refusal\n"), |ask| {
             let turn = last_turn(ask);
             assert!(turn.contains("  handler absent\n"), "{turn}");
-            assert!(
-                turn.contains(&format!("  edit refused: {reason}")),
-                "{turn}"
-            );
-            assert!(turn.contains("; no action ran\n"), "{turn}");
+            let refused = format!("  edit refused: {reason}; no action ran\n");
+            assert!(turn.contains(&refused), "{turn}");
         });
     }
 }

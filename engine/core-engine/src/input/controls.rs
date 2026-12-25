@@ -608,8 +608,17 @@ where
                 return Verdict::Dropped;
             }
             #[cfg(exact_engine_development)]
-            if let Some(detail) = detail.filter(|d| d.handler.is_some()) {
-                detail.skip_action();
+            {
+                let reason = crate::refusal::Reason::Named(match kind {
+                    Kind::Date => {
+                        "a date takes `YYYY-MM-DD` within its `min` and `max`, or nothing"
+                    }
+                    _ => "a time takes `HH:MM` within its `min` and `max`, or nothing",
+                });
+                self.log.refused.push((self.recorded(), reason));
+                if let Some(detail) = detail.filter(|d| d.handler.is_some()) {
+                    detail.skip_action();
+                }
             }
             return Verdict::CommitRefused;
         }
