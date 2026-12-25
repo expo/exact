@@ -12,8 +12,8 @@ pub(crate) const PICKER_VALUE: &str = include_str!("../../../apple/scene/PickerV
 pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
     swift.push_str("@MainActor struct MacEditorData {\n  let textExport = MacTextExport()\n");
     swift_sources!(swift; selected.tier2 => ["  weak var glyphAnchor: MacGlyphTextView?\n"]);
-    swift_sources!(swift; selected.editor_keys => ["  weak var delivered: NSEvent?\n"]
-        else "  var delivered: NSEvent? { nil }\n");
+    swift_sources!(swift; selected.editor_keys || selected.keyboard_navigation => ["  weak var delivered: NSEvent?\n"]
+        else "  var delivered: NSEvent? { get { nil } set {} }\n");
     swift_sources!(swift; selected.field_selection || selected.document_selection => [
         "  let selections = MacSelections()\n}\n",
         include_str!("../swift/SelectionEvents.swift"),
@@ -100,7 +100,6 @@ pub(crate) fn emit_workspace_links(selected: &SelectedPlan, swift: &mut String) 
         @MainActor "syncWorkspacePanes(_ host: SessionView, _ snapshot: Snapshot, _ whole: Bool, _ changed: Set<UInt32>, _ removed: [UInt32], _ revision: Revision)" =>
             "(host.workspaceStorage as? MacWorkspace)?.sync(snapshot, whole: whole, changed: changed, removed: removed, revision: revision)";
 
-        @MainActor "installMacDocumentCommands()" => ["{ ExactTextDocument.installCommands() }"];
         @MainActor "installMacWorkspace(_ window: ExactWindow, _ host: SessionView)" =>
             [r#"{
   let name = (window.delegate as? MacWindowRegistry)?.windowName(host.sessionId) ?? ""
@@ -186,8 +185,17 @@ struct MacExportCommand {
     emit_video_and_world_links(selected, swift);
     emit_form_control_links(selected, swift);
     emit_box_shadow_links(selected, swift);
+    swift_sources!(swift; selected.archive_plan.inline_atoms => [
+        include_str!("../../../apple/fonts/AtomPill.swift"),
+        include_str!("../swift/AtomText.swift"),
+        optional(selected.text_selection && selected.native_hints, include_str!("../swift/AtomReader.swift"))
+    ]);
     swift_sources!(swift; selected.inline_paragraphs || selected.origin => [
         include_str!("../swift/InlineRuns.swift"),
+        optional(
+            !selected.archive_plan.inline_atoms,
+            "typealias MacAtoms = Void\ntypealias MacJoinedText = String\n",
+        ),
         if selected.archive_plan.markdown_runs {
             concat!(include_str!("../../../apple/scene/MarkdownWire.swift"), include_str!("../swift/MarkdownRuns.swift"))
         } else {
@@ -1211,12 +1219,12 @@ extension ExactWindow {
         else r#"struct AppShortcutInput {
   var hasPendingKey: Bool { false }
   @inline(__always) func waitingForFocus(_ session: UnsafeMutableRawPointer) -> Bool { false }
-  @inline(__always) func postFocus(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ kind: UInt32) -> Bool {
-    postAppNativeEvent(session, target, kind, "", snapshot)
+  @inline(__always) func postFocus(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ kind: UInt32, _ related: String) -> Bool {
+    postAppNativeEvent(session, target, kind, related, snapshot)
   }
   @inline(__always) func cancel() {}
   @inline(__always) func hold(_ event: NSEvent, _ host: SessionView) -> Bool { false }
-  @inline(__always) func holdEditorAction(_ host: SessionView, _ event: NSEvent, _ editor: NSTextView, _ target: ExactSceneTarget) -> Bool {
+  @inline(__always) func holdDefaultAction(_ host: SessionView, _ event: NSEvent, _ responder: NSResponder, _ target: ExactSceneTarget) -> Bool {
     queryAppNativeDecisionAllowed(host.session!, 0, target.node) == false
   }
   @inline(__always) func postKey(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ event: NSEvent, composing: Bool = false) -> Bool {
@@ -1363,7 +1371,7 @@ struct MacPointerInput {
   let navigation = (plain && event.keyCode == 48)
     || (unmodified && (arrow || [115, 119, 116, 121].contains(event.keyCode)))
   let held = navigation && !composing && !listKey
-    && host.shortcutInput.holdEditorAction(host, event, editor, target)
+    && host.shortcutInput.holdDefaultAction(host, event, editor, target)
   host.take()
   // A search handler owns Escape. Native cancellation can revert the draft before
   // the worker returns its blur. The input method still owns marked text.

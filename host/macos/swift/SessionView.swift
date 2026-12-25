@@ -691,10 +691,15 @@ final class SessionView: SessionViewBase {
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
     let wire: UInt32 = focused ? 4 : 5
+    var related = ""
+    if !focused, let next = activeFocusedMacNodeId(), next != nodeId, let row = snapshot.node(next)
+    {
+      related = "\(next) \(row.generation)"
+    }
     let posted =
       macFocusEvents && macOrderedKeys
-      ? shortcutInput.postFocus(session, target, snapshot, wire)
-      : postAppNativeEvent(session, target, wire, "", snapshot)
+      ? shortcutInput.postFocus(session, target, snapshot, wire, related)
+      : postAppNativeEvent(session, target, wire, related, snapshot)
     if posted {
       take()
     }
