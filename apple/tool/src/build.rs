@@ -81,6 +81,7 @@ mod captured_inputs;
 pub use captured_inputs::{emit_installers, CapturedInputs, LinkSelection};
 #[cfg_attr(not(unix), path = "build/catalogue_remote.rs")]
 mod catalogue;
+mod core_archive;
 mod core_product;
 pub mod mac_store;
 pub use core_product::{
@@ -155,6 +156,7 @@ pub use swift_link::compile_macos_release;
 pub mod resident;
 pub mod seed_patches;
 pub mod sounds;
+mod system_colours;
 mod vectors;
 pub mod wakelock;
 
@@ -276,7 +278,7 @@ fn build_at(
     )?;
     // Account apps dispatch through the door. Their view is never a Session pointer.
     // A shared host links both before it has seen an app's code.
-    let live = resident.is_some_and(|(_, _, recipe)| recipe.live);
+    let live = own.module_host || resident.is_some_and(|(_, _, recipe)| recipe.live);
     let ibex_carrier = live || origin.is_none() && app_bytecode.is_some();
     let app_http = live || ibex_carrier && app_http(app_bytecode.as_deref());
     own.config.app_http = app_http;
@@ -428,6 +430,7 @@ fn build_at(
         own.config.file_picker = hooks.file_picker;
         own.config.file_cancel = hooks.file_cancel;
         own.config.slider_text = hooks.slider_text;
+        own.config.slider_neutral = hooks.slider_neutral;
         own.config.bound_path = plan
             .nodes
             .iter()
@@ -473,6 +476,8 @@ fn build_at(
         own.config.leading_titles =
             flags.nav_chrome && (reloadable || selection::leading_titles(&plan));
         sources.swift(own.config.leading_titles, "swift/LeadingTitle");
+        let clear_bars = flags.nav_chrome && (reloadable || selection::clear_bars(&plan));
+        sources.swift(clear_bars, "scroll-edge/ClearBar");
         sources.swift(hooks.tabs_acceptance, "tool/tests/navigation/Tabs");
         if hooks.navigation_acceptance {
             sources.group(

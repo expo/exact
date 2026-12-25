@@ -636,7 +636,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-expected-string`
@@ -5980,6 +5980,7 @@ component A:
 ### `lower-appearance`
 
 ```text
+`appearance="-exact-stepper"` is for an `input type="range"`, whose value is always a number from `min` to `max`
 `appearance="textfield"` is for a text field (an `input`, a `textarea`): it drops a number input's stepper and changes nothing else. Write `"auto"` or `"none"` here
 `…`: a native field draws its own background, border and corners; to draw your own, write `appearance="none"`
 a `button`'s `appearance` is a literal: `"auto"` (the platform's own button) or `"none"` (the bare box). To switch between them, write `if` with two buttons
@@ -9384,6 +9385,7 @@ no implementation of `…` declares words for `…` on `…`; the platforms with
 ### `contract-module-declared`
 
 ```text
+Declare the channel `…` in `host.android.notificationChannels` of app.json, or pass the id of a declared channel.
 `…`'s `…` declares `…` twice, differently: an … means one thing in the app, so write it the same way each time: first …, here …
 a notification declares at most four actions
 notification action names must be nonempty, contain neither `,` nor `=`, and be unique within their list
@@ -9461,7 +9463,7 @@ On …, `writeText` from `@exact/clipboard` runs only as a Contract statement. R
 On …, `…` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action.
 Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
-Remove tapUrl from scheduleLocal on …. Only Linux opens reminder paths.
+Remove tapUrl from scheduleLocal on …. Only Android and Linux open reminder paths.
 Remove … for `…` or choose a supported target. …
 Use openBrowser from … on … in a standalone app without ….
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
@@ -11639,6 +11641,7 @@ a snapshot has no timer or `every`; return dated entries from the refresh functi
 ### `terminal-refused`
 
 ```text
+`…` cannot fit a corner to the box around it. Write the radius of that box less the distance between the two edges, such as `border-radius=16` in a card with `border-radius=24 padding=8`.
 `…` cannot shorten the middle of a line. Give the part that has to stay, such as a file name, a `text` of its own, or write `text-overflow="ellipsis"`.
 `…` on `…`: a terminal entry cannot draw `…`…
 ```

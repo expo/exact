@@ -885,9 +885,9 @@ impl Pass<'_> {
             ToString if self.kind(first) == Some(exact_plan::TypeKind::Number) => {
                 Value::measured(self.graph.number(PRINTED_SCALAR), Form::Text, input)
             }
-            ToString | FormatTime | FormatDate | FormatDateRange | FormatNumber | FormatDecimal
-            | FormatDay | FormatShortcut | ToFixed | T | EncodeURIComponent
-            | EncodeRouteSegment | EscapeHtml => self.unknown_call(Form::Text, args, input),
+            ToString | FormatTime | FormatDate | FormatDateRange | FormatDuration
+            | FormatNumber | FormatDecimal | FormatDay | FormatShortcut | ToFixed | T
+            | EncodeURIComponent | EncodeRouteSegment | EscapeHtml => self.unknown_call(Form::Text, args, input),
             Frame | Measure | RangeFrame | QuerySelectorAll | ElementsFromPoint
             | ElementFromPoint | ScrollMetrics => self.opaque(Input::Geometry),
             SharedFiles => self.opaque(Input::SharedFiles),

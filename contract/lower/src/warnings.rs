@@ -390,7 +390,8 @@ fn first_headers<'a>(children: &'a [Node], out: &mut Vec<&'a Node>) {
 /// A computed `navigationBar`, `navigationPresentation`, `id` or `display`
 /// is given the benefit of the doubt.
 fn drawn_back(route: &[Attr], children: &[Node], name: &str, out: &mut Vec<LowerError>) {
-    if has(route, "navigationBar") && literal(route, "navigationBar") != Some("auto") {
+    if has(route, "navigationBar") && matches!(literal(route, "navigationBar"), None | Some("none"))
+    {
         return;
     }
     if has(route, "navigationPresentation") && literal(route, "navigationPresentation") != Some("")

@@ -2,7 +2,7 @@
 use crate::control_emission::{choose, optional, select};
 use crate::events::{reach::EdgeMargin, Template};
 use crate::plan::{descendants, first_prop, first_style, literal_string, scalar_literal, Plan};
-use exact_core_engine::SsrCollection;
+use exact_core_engine::{DevStyleSnapshot, SsrCollection};
 use exact_kernel_style::{Dimension, NodeType, PropId, RowValue, StyleId, StyleProps, StyleValue};
 use exact_plan::{BindingKind, EventKind, NodesId, NodesRow, Opcode, RegionKind, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,6 +37,8 @@ pub(crate) struct Window {
     hold: u8,
     pub fragments: bool,
     patch_items: bool,
+    /// A command can scroll smoothly to a row across rows of unknown height.
+    glides: bool,
     fragment_children: bool,
     pub edge_margin: bool,
     margin: Option<EdgeMargin>,
@@ -425,6 +427,9 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         port,
         document,
         measured: fixed.is_none(),
+        glides: fixed.is_none()
+            && (crate::commands::selected(plan).smooth_seek
+                || crate::commands::selected(plan).seek && scrolls_smoothly(plan)),
         padded,
         keep,
         estimate,
@@ -496,6 +501,23 @@ pub(crate) fn fixed_role(plan: &Plan, id: NodesId) -> Option<String> {
 
 pub(crate) fn pitch(plan: &Plan, id: NodesId) -> Option<Window> {
     windows(plan).get(&(id.0 as usize)).copied()
+}
+
+/// Whether the HTML of a virtualized list lacks rows that only a script can add. `live` markup
+/// leaves the rows of a list without a window to the script.
+pub(crate) fn unfinished(plan: &Plan, runner: &DevStyleSnapshot, view: u32, live: bool) -> bool {
+    let site = runner.view_site(view).unwrap();
+    let list = runner.collection(view);
+    match pitch(plan, site) {
+        Some(window) => !window.complete(list),
+        None => list.is_some_and(|list| {
+            let blank = live
+                && list.count > 0
+                && !visit_list(plan, site)
+                && !crate::routes::split::pane(plan, site.0 as usize);
+            blank || list.rows.len() < list.count
+        }),
+    }
 }
 
 /// Inline row roots need an explicit block display in their slots.
@@ -583,6 +605,23 @@ fn contains(plan: &Plan, node: &NodesRow, stop_at_list: bool) -> bool {
 
 pub(crate) fn widgets(plan: &Plan) -> bool {
     windows(plan).values().any(|w| w.widget.is_some())
+}
+
+/// `scroll-behavior` can make a scroll without a `behavior` smooth.
+fn scrolls_smoothly(plan: &Plan) -> bool {
+    plan.view_bindings().any(|b| {
+        b.kind == BindingKind::Style
+            && b.id == StyleId::ScrollBehavior as u16
+            && literal_string(plan, b.expr) != Some("auto")
+    })
+}
+
+pub(crate) fn glides(plan: &Plan) -> bool {
+    windows(plan).values().any(|w| w.glides)
+}
+
+pub(crate) fn padded(plan: &Plan) -> bool {
+    windows(plan).values().any(|w| w.padded)
 }
 
 pub(crate) fn holds_end(plan: &Plan) -> bool {
@@ -743,6 +782,7 @@ window_flags! {
     pub(crate) fragments => window.fragments,
     pub(crate) patch_items => window.patch_items,
     literal_items => !window.patch_items,
+    glides => window.glides,
     fragment_children => window.fragment_children,
     images => window.images,
     no_images => !window.images,
@@ -963,6 +1003,7 @@ pub(crate) fn runtime(
             ("sections", selection.sections),
             ("section-roles", selection.project_sections),
             ("work", development),
+            ("glides", selection.glides),
             ("padded", selection.padded),
             ("artwork", adoption.artwork),
             ("cold", adoption.cold),

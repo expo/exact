@@ -314,9 +314,9 @@ fn uikit_release_links_stacking_only_when_the_plan_needs_paint_order() {
 }
 
 #[test]
-fn slider_text_links_only_for_described_sliders_or_reload() {
+fn slider_text_and_neutral_values_link_only_where_used_or_on_reload() {
     let dir = tempfile::tempdir().unwrap();
-    for description in ["", r#"aria-valuetext="Half""#] {
+    for description in ["", r#"aria-valuetext="Half""#, "-exact-neutral-value=50"] {
         let app = contract::compile(&format!(
             r#"component App:
   view:
@@ -338,17 +338,24 @@ fn slider_text_links_only_for_described_sliders_or_reload() {
                 &own,
             )
             .unwrap();
-            let expected = reload || !description.is_empty();
             let mut swift = String::new();
             hooks.emit(&mut swift);
-            assert!(swift.contains(&format!("linksSliderText() -> Bool {{ {expected} }}")));
             own.config.slider_text = hooks.slider_text;
+            own.config.slider_neutral = hooks.slider_neutral;
             let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
             let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
-            assert_eq!(
-                args.iter().any(|a| a.contains("exact_slider_text")),
-                expected
-            );
+            for (name, cfg, written) in [
+                ("Text", "exact_slider_text", "aria-valuetext"),
+                ("Neutral", "exact_slider_neutral", "-exact-neutral-value"),
+            ] {
+                let expected = reload || description.starts_with(written);
+                assert!(swift.contains(&format!("linksSlider{name}() -> Bool {{ {expected} }}")));
+                assert_eq!(
+                    args.iter().any(|a| a.contains(cfg)),
+                    expected,
+                    "{description}"
+                );
+            }
         }
     }
 }
@@ -752,7 +759,7 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
     for (action, expected) in [
         (
             BuildAction::ModuleHost(Path::new("kit")),
-            "exact-apple-session/gestures,exact-apple-session/app-modules,clipboard-writer",
+            "exact-apple-session/gestures,exact-apple-session/app-modules,exact-apple-session/ibex-carrier,clipboard-writer",
         ),
         (
             BuildAction::LinkOwn(Own::DynamicCore),
@@ -761,6 +768,7 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
     ] {
         let mut host = Selected::of(&action);
         host.config.sheet_return = host.module_host;
+        host.config.app_http = host.module_host;
         for piece in ["session", "inputs"] {
             let args = ios_dynamic_recipe(
                 "out",
@@ -771,6 +779,11 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
             assert_eq!(
                 args.iter().any(|arg| arg.contains("exact_sheet_return")),
                 host.config.sheet_return,
+                "{piece}"
+            );
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_app_http")),
+                host.config.app_http,
                 "{piece}"
             );
             let features: Vec<_> = args
