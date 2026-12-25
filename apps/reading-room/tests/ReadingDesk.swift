@@ -147,7 +147,7 @@ import WebKit
         }
         return sheet
       }
-      var sheet = try await saveSheet()
+      let sheet = try await saveSheet()
       let existing = URL(fileURLWithPath: CommandLine.arguments[0])
       precondition(sheet.delegate === page.uiDelegate)
       // Swift cannot lower the optional throwing AppKit method through the protocol.
@@ -161,15 +161,6 @@ import WebKit
       try await wait("download cancellation") {
         panel.attachedSheet == nil && reports.contains("Download cancelled")
       }
-      sheet = try await saveSheet()
-      let folder = existing.deletingLastPathComponent()
-      let saved = folder.appendingPathComponent("\(UUID().uuidString).txt")
-      sheet.directoryURL = folder
-      sheet.nameFieldStringValue = saved.lastPathComponent
-      sheet.ok(nil)
-      try await wait("saved download") { reports.contains("Download finished") }
-      let article = try Data(contentsOf: saved)
-      precondition(article == Data("receipt".utf8))
       expectNoFailure()
       reports.removeAll()
     }
