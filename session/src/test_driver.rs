@@ -25,6 +25,7 @@ use fetch::take_requests;
 mod calls;
 mod clock;
 mod drag;
+mod emit;
 mod fetch;
 mod input;
 pub(crate) mod launch;
@@ -205,6 +206,13 @@ pub fn parse(app: &Path, source: &str, mode: CompileMode) -> Result<Vec<TestDecl
     Ok(tests)
 }
 
+pub(super) fn test_plan(compiled: &contract::PortCompiled) -> &Plan {
+    match compiled {
+        contract::PortCompiled::Ordinary(plan, _) => plan,
+        contract::PortCompiled::Collection(app) => app.plan.plan(),
+    }
+}
+
 pub fn syntax_finding(
     file: &Path,
     text: &str,
@@ -230,31 +238,42 @@ pub fn check_calls(
     mode: CompileMode,
     plan: Option<&Plan>,
 ) -> Result<(), String> {
-    let sources = std::cell::LazyCell::new(|| {
-        let names = |plan| {
-            let mut names = exact_core_plan::app_sources(plan);
-            names.extend(crate::test_faults::module_calls(plan));
-            Ok::<_, String>(names)
-        };
-        if let Some(plan) = plan {
-            return names(plan);
-        }
+    let compiled = std::cell::LazyCell::new(|| {
         let capture = match mode {
             CompileMode::Verification => contract_lower::CaptureSites::Verification,
             _ => contract_lower::CaptureSites::Mapped,
         };
-        let compiled =
-            contract::PortCompiled::captured(&entry(app), capture).map_err(|e| e.to_string())?;
-        let plan = match &compiled {
-            contract::PortCompiled::Ordinary(plan, _) => plan,
-            contract::PortCompiled::Collection(app) => app.plan.plan(),
-        };
-        names(plan)
+        contract::PortCompiled::captured(&entry(app), capture).map_err(|e| e.to_string())
+    });
+    let plan = || -> Result<&Plan, String> {
+        match plan {
+            Some(plan) => Ok(plan),
+            None => compiled.as_ref().map(test_plan).map_err(Clone::clone),
+        }
+    };
+    let sources = std::cell::LazyCell::new(|| {
+        let plan = plan()?;
+        let mut names = exact_core_plan::app_sources(plan);
+        names.extend(crate::test_faults::module_calls(plan));
+        Ok::<_, String>(names)
     });
     for step in tests.iter().flat_map(|test| &test.steps) {
-        let (Step::FailCall { source, span, .. } | Step::AnswerCall { source, span, .. }) = step
-        else {
+        if let Step::Emit {
+            target,
+            event,
+            payload,
+            span,
+            ..
+        } = step
+        {
+            emit::admit(plan()?, target, event, payload.as_deref())
+                .map_err(|why| format!("{span}: {why}"))?;
             continue;
+        }
+        let (statement, source, span) = match step {
+            Step::FailCall { source, span, .. } => ("fail call", source, span),
+            Step::AnswerCall { source, span, .. } => ("answer call", source, span),
+            _ => continue,
         };
         let declared = sources.as_ref().map_err(Clone::clone)?;
         if !declared.contains(source) {
@@ -263,8 +282,7 @@ pub fn check_calls(
                 names => names.join(", "),
             };
             return Err(format!(
-                "{span}: {} names undeclared app source {source:?}; declared app sources: {allowed}",
-                if matches!(step, Step::FailCall { .. }) { "fail call" } else { "answer call" }
+                "{span}: {statement} names undeclared app source {source:?}; declared app sources: {allowed}"
             ));
         }
     }
@@ -299,15 +317,12 @@ pub fn host_requirement(test: &TestDecl) -> Option<String> {
 
 pub(crate) fn host_requirement_at(test: &TestDecl) -> Option<(Span, String)> {
     if !test.hosts.is_empty() {
-        for step in &test.steps {
-            if let Some(why) = step.secret_refusal(&test.hosts.join(", ")) {
-                return Some((step.span(), why));
-            }
-        }
-        return Some((
-            test.span,
-            format!("requires a host from {}", test.hosts.join(", ")),
-        ));
+        let hosts = test.hosts.join(", ");
+        return test
+            .steps
+            .iter()
+            .find_map(|step| Some((step.span(), step.host_refusal(&hosts)?)))
+            .or_else(|| Some((test.span, format!("requires a host from {hosts}"))));
     }
     test.steps.iter().find_map(|step| {
         let input = match step {
@@ -634,6 +649,7 @@ fn run_lines(
     let has_request_assertions = checks_requests(steps);
     let known_ids = std::cell::LazyCell::new(|| authored_test_ids(app));
     let mut watch = unarranged::Unarranged::default();
+    let mut held_events = emit::Held::default();
     for step in steps {
         {
             let mut table = faults.lock();
@@ -669,6 +685,7 @@ fn run_lines(
                 *client = restart(progress.now_ms)?;
                 faults.lock().failed_call = None;
                 watch.reload(faults.lock().hits.len());
+                held_events.reload();
                 launch(client, viewport, edges, fold, &environment)?;
             }
             Step::Prefer { name, value, .. } if name == "safe-area" => {
@@ -801,6 +818,15 @@ fn run_lines(
                     _ => return Err(format!("the Contract test's {kind} was refused")),
                 };
                 if let Some(why) = refusal {
+                    fail(why);
+                    break;
+                }
+            }
+            Step::Emit { .. } | Step::ReleaseEmit { .. } => {
+                if has_request_assertions {
+                    take_requests(client, Some(faults))?;
+                }
+                if let Some(why) = held_events.run(client, step, &known_ids)? {
                     fail(why);
                     break;
                 }

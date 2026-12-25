@@ -69,6 +69,8 @@ pub(crate) struct Census {
     pub(crate) cold_documents: BTreeMap<String, crate::control::ColdControls>,
     /// The documents being projected all keep a log, and whether it has the edits of a choice.
     pub(crate) shared_log: Option<bool>,
+    /// The documents being projected exceed a connection's first flight (`control::large_presses`).
+    pub(crate) large: bool,
     /// The documents being projected keep their scripts, although others share modules.
     pub(crate) own_scripts: bool,
     pub(crate) route_targets: crate::regions::RouteTargets,
@@ -284,6 +286,7 @@ impl Census {
             app_id,
             mounted_refs,
             settings,
+            large,
             web_auth,
             webpage_origin,
             scheme_cookie,

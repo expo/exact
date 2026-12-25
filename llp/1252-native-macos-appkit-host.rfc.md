@@ -567,6 +567,10 @@ epoch at session zero, offset and zone together on the session owner. Keep
 the elapsed clock and pending deadlines intact (LLP 1172.005 E13). A window
 that only reads the zone needs the notifications without a timer.
 
+A visible window asks the system to defer a timer by at most 500 ms. Keep a
+shorter tolerance from the engine. A covered window can use the full tolerance.
+When visibility changes, update the timer even if its deadline stays the same.
+
 #### Selectable paragraphs
 
 For shaped glyphs, a double click selects the word under the pointer and a triple click selects the paragraph. AppKit's `doubleClick(at:)` finds the word, so a shaped label and a read-only paragraph select the same one. Use the hit cluster even when the pointer is on its far half. Drag by the same unit in either direction and scroll at the clip edge. Shift-click extends from the fixed end of the current label's selection. A press in another label in the session takes that anchor.
@@ -1182,6 +1186,13 @@ momentum can use that choice. A new drag chooses again in the current
 hierarchy even if the view missed its start and the previous drag had
 no momentum.
 
+For a vertical gesture on a scroll view or list, CSS
+[`overscroll-behavior-y`](https://www.w3.org/TR/css-overscroll-1/#overscroll-behavior-properties)
+defaults to `auto`. Both `contain` and `none` keep the gesture in the
+inner view at either edge. If it has no vertical travel, keep it still
+through momentum. Otherwise `contain` keeps AppKit's vertical elasticity
+and `none` disables it. Horizontal gestures still chain.
+
 A strip can move between lists while scrolling. Keep a weak reference to
 its original enclosing view and check its window and incarnation before
 forwarding. A recycled list must never inherit the gesture. A mouse wheel
@@ -1303,9 +1314,11 @@ A primary mouse press captures the nearest enabled listener under the pointer. A
 Use the paragraph’s line positions for inline links. Each visible fragment
 belongs to its link control even when that control has no frame of its own.
 The viewport hit test chooses the same control for cursor updates and presses.
-Use the union of a link’s fragments for its accessibility frame and the
-origin of its press coordinates. Keep paragraph children in document
-order because their frames can be empty.
+A link with a visible fragment participates in the same Tab order as a
+standalone link. Draw the focus ring around each fragment so it skips
+unrelated words on wrapped lines. Use their union for scroll reveal,
+the accessibility frame and the origin of press coordinates. Keep paragraph
+children in document order because their frames can be empty.
 The paragraph also registers the `title` of a link with an `href` as a tooltip
 over each of its fragments, and reads the title when AppKit asks for it. In a shortened line,
 measure the line as it is drawn, so no fragment lies behind the ellipsis.
@@ -1324,8 +1337,9 @@ when a state change leaves its frame unchanged. A return to `auto` drops
 the cursor override and keeps any pointer handlers.
 The two pointer windows check the pointing hand on a box with a bound cursor,
 a standalone link and both lines of a wrapped link. They check adjacent
-text, activation by mouse and accessibility, and the link’s frame,
-tooltip and reading order before and after a text edit.
+text, Tab in both directions, activation by mouse, Return and accessibility,
+the Tab order as a link emerges from behind an ellipsis, and the link’s
+frame, tooltip and reading order before and after a text edit.
 
 Deliver the latest motion at the next display callback, or on the next main queue turn for a hidden window. Flush any remaining motion before release. Losing key status ends a live drag once. Removal or reuse of the view invalidates capture. Deliver release to a live capture even if a toolbar has covered the point. A button press also requires that the button still owns the hit inside its hit bounds and that the pointer moved at most four points from the start. Apply the same hit check to a drag at its original mouse-down point and to spring loading at the current point (LLP 1263.003 D1 and D2).
 
@@ -1824,6 +1838,8 @@ The navigation inset test checks toolbar changes, fixed frames, all four edges, 
 #### External links
 
 The builder takes the built-in `href` schemes from Contract (LLP 1191 D2.4). AppKit hands admitted URLs to `NSWorkspace` so the system chooses the handler. Internal links stay in the session.
+
+A middle click on a web link opens its URL through the same system handler. A drag offers a web or mail URL as both a URL and plain text unless the control already handles a pan gesture. A completed drag consumes the press. If the app supplies no context menu for the hit, offer Copy Link for a web URL or Copy Email Address for a mail link. Omit the subject and other headers when copying an address. Link these interactions only when a plan can supply an external destination.
 
 For an accessibility URL query, read the destination from the displayed
 snapshot and apply the same scheme check as a press. Only a mounted,
@@ -2996,6 +3012,16 @@ even when another request for that path is pending. Skip the decoded
 cache and discard the bitmap on row reuse. The AppKit image test
 replaces a 40 by 20 image with a 30 by 10 image before the first
 result arrives and checks both sizes.
+
+For an explicit export, a module can ask a displayed image for its
+original bytes (LLP 1172.008.003 D5). Reopen an app file with the same
+path checks and byte limit. Check the descriptor's device, inode, size,
+change time and modification time before and after both reads. Decode a
+data URL again with the same size and media type checks. Keep no extra
+copy of the encoded bytes. Reuse clears the export even if it keeps the
+bitmap. The AppKit image test checks a JPEG thumbnail, a tinted data
+URL, a replacement at the same path and an edit that leaves the size
+unchanged.
 
 Bundled images and system symbols need no network session or disk cache.
 For a remote image, the window's serial disk queue resolves the cache
