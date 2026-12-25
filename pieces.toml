@@ -617,6 +617,7 @@ grow = [
   [52, "Publish a constant condition that owns a child's state like its arm. A page with `if true` around a component that owns state did not build: the state counted as local to a region that can change."],
   [425, "Sites can publish metadata, styles, analytics, structured data and imports on every web page while the server checks script hashes and route module integrity."],
   [56, "Web pages can restore each repeated scroll box on Back and preserve scrolling before activation even when equal rows share a key."],
+  [3, "Give one quiet part of six busy files near the 1,500-line limit a file of its own; the next changes would not fit"],
 ]
 
 [[piece]]
@@ -1981,6 +1982,7 @@ grow = [
   [21, "The title and buttons of a page's header show in the iOS bar of an app that uses no other bar feature."],
   [6, "A host library that opens its own plain sessions can report scrolling to them on macOS and iOS."],
   [51, "An iPhone page can put its search field between its bottom toolbar actions, with the page's existing search controller."],
+  [3, "Give one quiet part of six busy files near the 1,500-line limit a file of its own; the next changes would not fit"],
 ]
 
 [[piece]]
@@ -2078,6 +2080,7 @@ grow = [
   [182, "A hostless test can hold back the reply to an HTTP request and deliver it after a newer one, to show that a late read does not overwrite a save."],
   [19, "Exact open ios accepts styles that only iOS draws, such as scroll-snap-stop."],
   [4, "Give one quiet part of three engine and compiler files near the 1,500-line limit a file of its own; the next changes would not fit"],
+  [3, "Give one quiet part of six busy files near the 1,500-line limit a file of its own; the next changes would not fit"],
 ]
 
 [[piece]]
