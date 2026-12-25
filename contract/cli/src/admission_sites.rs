@@ -452,11 +452,12 @@ impl SourceMap {
                 ),
             ));
         }
-        if let Some(span) = sites.scale_pair {
+        let plays_axes = matches!(target, "ios" | "macos");
+        if let Some(span) = sites.scale_pair.filter(|_| !plays_axes) {
             errors.push(refusal(
                 "lower-keyframes",
                 span,
-                format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web."),
+                format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS or macOS."),
             ));
         }
         if let Some(span) = sites.backdrop {

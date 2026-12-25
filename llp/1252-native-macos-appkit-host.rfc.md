@@ -1067,9 +1067,16 @@ shrink about the displayed centre. If that scale is zero, the exit stays
 hidden. The exit takes the sign of the static scale. If the entry shows the
 opposite sign, the exit ends at the negated stop.
 
-The exit can start away from the displayed centre when a rotation track is
-running, paused or held on the entry. The in-process presentation layer
-composes the additive matrices in a different order from the window server.
+Where a stop has a factor for each axis, scale before the rotation tracks.
+Turn the placed angle back, scale about the centre and restore the angle, so
+that each factor follows the box's own axis. An exit cannot open an axis that
+shows a factor of zero.
+
+The in-process presentation layer composes the additive matrices in a
+different order from the window server. An exit can start away from the
+displayed centre when a rotation track is running, paused or held on the
+entry. If the entry scales each axis, sample its tracks instead and place the
+exit at the pose in the window.
 
 A change of the static scale resolves rotation and scale tracks again at
 their current time. When only the scale magnitude changes, an opacity
@@ -1095,6 +1102,9 @@ grows from quarter to half scale over 100 ms while it rises for 200 ms.
 The centre follows the rise to within half a pixel. A box caught 8
 points into a slide keeps its centre while its exit shrinks it. A box
 placed at half scale and 30 degrees keeps its centre while it turns.
+Halfway to `0.4 0.55` a 300 by 80 box measures 210 by 62, before a placed or
+animated turn. A pill caught while it unfolds and turns starts its exit
+within one pixel of where it was drawn.
 
 On entry and exit, only the last animation on each channel plays.
 Removing it restores the earlier track at its current time. Keep infinite animations attached
