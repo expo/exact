@@ -2035,6 +2035,7 @@ grow = [
   [16, "A person can grab a Markdown block by its handle on macOS and drag it to another place, as on the web."],
   [42, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
   [39, "A list keeps the rows a person is reading in place when a picture above them loads, on iOS, Android and macOS."],
+  [13, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
 ]
 
 [[piece]]
@@ -3130,6 +3131,7 @@ grow = [
   [1, "Link the shadow checks only in products that select styles. apps/hello, whose size we promise, carried the search through component calls that decides whether a text shadow may stand on its text."],
   [2, "Keep the Linux host at its size beside fitted text. The cell for the size of a fitted text made every Linux host built with all features eight bytes larger than its limit allows."],
   [69, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
+  [8, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
 ]
 
 [[piece]]
@@ -4569,6 +4571,7 @@ grow = [
   [7, "An action in a dialog can scroll the page beneath it to an element."],
   [3, "An app with a document head builds for Android as it does for the other hosts."],
   [8, "Android turns a box over the time that its transition gives, with the easings of the other transitions."],
+  [3, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
 ]
 
 [[piece]]
@@ -5455,6 +5458,7 @@ grow = [
   [26, "Linux apps with translations, a clock or a countdown open windows with selects, checkboxes, menus and page facts, and a refused combination names what to leave out."],
   [48, "Linux apps keep recent reminder destinations across exits and discard expired tickets without displacing actions in portable windows."],
   [1, "Linux and Windows apps can shrink a line of text to fit its box."],
+  [6, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
 ]
 
 [[piece]]
@@ -6074,6 +6078,7 @@ grow = [
   [155, "A list on macOS keeps the rows a person is reading in place when new rows arrive during a scroll of any length."],
   [312, "A person can grab a Markdown block by its handle on macOS and drag it to another place, as on the web."],
   [28, "A list keeps the rows a person is reading in place when a picture above them loads, on iOS, Android and macOS."],
+  [34, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
 ]
 
 [[piece]]
