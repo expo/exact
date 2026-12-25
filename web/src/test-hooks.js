@@ -6,6 +6,57 @@ function $testCall(name, args, run) {
   const values = {/*values*/};
   const has = name => Object.hasOwn(values, name);
   const persisted = typeof PERSIST_SLOTS === 'undefined' ? [] : PERSIST_SLOTS;
+  // The sends of each source that a mutation names, and the failures and refused turns that no
+  // check has read. Only a committed turn sends.
+  const sent = {/*sent*/}, fetches = [/*fetches*/], failed = new Map();
+  let failures = [], refusals = [], sending = [], landing = 0;
+  const text = value => JSON.stringify(value, (_, v) =>
+    v === undefined ? null : typeof v === 'number' && !Number.isFinite(v) ? String(v) : v) ?? 'null';
+  const read = name => has(name) ? structuredClone(values[name]()) : undefined;
+  function fail(send, rows, names) {
+    rows.forEach((row, i) => {
+      for (const kind of ['failure', 'failureMore']) {
+        const key = [send, i, kind].join(), why = row[kind] ?? null;
+        if (why && failed.get(key) !== why)
+          failures.push({ticket: landing, target: names[i] ?? names[row.base ?? row.family], send, message: why[1] || 'failed'});
+        failed.set(key, why);
+      }
+    });
+  }
+  const run = turn;
+  turn = (...body) => {
+    sending = [];
+    const result = run(...body);
+    if (result === 'CommitRefused') refusals.push(String(turn.error?.message ?? turn.error));
+    else for (const [source, args] of sending) {
+      const row = sent[fetches[source] ?? source];
+      if (row) row.splice(0, 2, row[0] + 1, args.map(text));
+    }
+    if (typeof resources !== 'undefined') fail(false, resources, hostTargets[0]);
+    if (typeof mutations !== 'undefined') fail(true, mutations, hostTargets[1]);
+    return result;
+  };
+  if (typeof prepareSend === 'function') {
+    const start = prepareSend;
+    prepareSend = (index, source, args) => {
+      start(index, source, args);
+      sending.push([source, args]);
+    };
+  } else if (typeof send === 'function') {
+    const start = send;
+    send = (index, source, args) => {
+      start(index, source, args);
+      sending.push([source, args]);
+    };
+  }
+  // A page without requests has no `deliver`, and its `complete` is a constant.
+  if (typeof deliver === 'function') {
+    const take = complete;
+    complete = (capability, reply) => {
+      landing = capability.ticket;
+      try { return take(capability, reply); } finally { landing = 0; }
+    };
+  }
   globalThis.__exactTest = {
     has,
     // Stage the language and the browser facts for the opening turn, whose guards and
@@ -21,7 +72,11 @@ function $testCall(name, args, run) {
         if (typeof platformFirst === 'function') platformFirst();
       } finally { this.staging = false; }
     },
-    read: name => has(name) ? structuredClone(values[name]()) : undefined,
+    read,
+    // The JSON of each named value, and the count and last arguments of the sends to a source.
+    committed: (names, source) => [names.map(name => has(name) ? text(read(name)) : null), sent[source] ?? null],
+    refused: () => refusals.at(-1),
+    failures: () => [failures.splice(0), refusals.splice(0).map(why => 'a turn was refused: ' + why)],
     persistKeys: Object.fromEntries(persisted.map(([i, key]) => [hostSlots[i], key])),
     // The rows after the declared resources are individual members of keyed resources.
     pending: () => hostTargets[0].filter((_, i) => resources[i].pending || resources[i].pendingMore).length,

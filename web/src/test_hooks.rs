@@ -44,5 +44,22 @@ pub(crate) fn runtime(plan: &Plan, reached: &[u32], root_only: bool) -> Result<S
     for (i, r) in plan.resources.iter().enumerate() {
         expose(r.name, r.ty, format!("resources[{i}]?.value"))?;
     }
-    Ok(include_str!("test-hooks.js").replace("/*values*/", &values.join(",")))
+    let mut sent = Vec::new();
+    for op in exact_plan::bytecode::instructions(&plan.code_bytes()).flatten() {
+        if op.op != exact_plan::Opcode::Send {
+            continue;
+        }
+        let name = plan.str(exact_plan::StrId(op.args[1] as u32));
+        if !plan.facts.modules.uses_module_request(plan, name) {
+            sent.push(format!("[{}]:[0,[]]", quote(name)));
+        }
+    }
+    sent.sort();
+    sent.dedup();
+    let source = |f: &exact_plan::FetchesRow| plan.str(plan.sources[f.source.0 as usize].name);
+    let fetches: Vec<_> = plan.fetches.iter().map(|f| quote(source(f))).collect();
+    Ok(include_str!("test-hooks.js")
+        .replace("/*values*/", &values.join(","))
+        .replace("/*sent*/", &sent.join(","))
+        .replace("/*fetches*/", &fetches.join(",")))
 }

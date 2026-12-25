@@ -31,6 +31,9 @@ impl Browser for Web {
             .map_err(|why| Problem::Failed(format!("{at} {why}")))?;
         Ok((key, window, text))
     }
+    fn plan(&self) -> Option<&exact_plan::Plan> {
+        self.settings.as_ref().map(|settings| &*settings.plan)
+    }
     fn configure(&mut self, launch: &serde_json::Value) -> Result<(), Unset> {
         if self.pipe_failed || !matches!(self.child.try_wait(), Ok(None)) {
             self.restart_test()?;
@@ -78,9 +81,6 @@ impl Browser for Web {
         let answer = serde_json::json!({"answer_request":{"ticket":ticket,"reply":reply}});
         Ok(self.ask(&answer)?["answered"] == true)
     }
-}
-
-impl Web {
     fn ask(&mut self, record: &serde_json::Value) -> Result<serde_json::Value, String> {
         let reply = self.transact(format!("{record}\n").as_bytes())?;
         match reply["error"].as_str() {
@@ -88,7 +88,9 @@ impl Web {
             None => Ok(reply),
         }
     }
+}
 
+impl Web {
     pub fn launch_test(app: &Path, dir: &Path, cancel: Arc<AtomicBool>) -> Result<Self, String> {
         if cancel.load(Ordering::Relaxed) {
             return Err("Test interrupted".into());

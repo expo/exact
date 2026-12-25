@@ -11,6 +11,7 @@ const authored=mode==='test';
 const profile='profile-'+process.pid;
 let browser,cdp,exited,server,context,page,documentId,stopping=false,closing=false,booted=false,replacement;
 let at={applied:0,presented:0},generation=1;
+let launched,launchScript;
 let awaitingEdit,selectedFrame,launchRevision=initialRevision;
 let parkedDecisions=new Map(),restoring=Promise.resolve(),recoveryDocument;
 const session=randomBytes(6).readUIntBE(0,6),emit=value=>process.stdout.write(JSON.stringify(value)+'\n');
@@ -65,6 +66,7 @@ function holdRequests(){
       const {origin}=location,url=row.url.startsWith(origin+'/')?row.url.slice(origin.length):row.url;
       return {live:!signal?.aborted,stream,work:{ticket,target,method,url,body,headers,forced:!!forced}};
     },
+    waiting:()=>next<rows.length,
     // Empty if the app cancelled the request.
     url(ticket){
       const {signal,href}=rows.find(r=>r.work?.ticket===ticket);
@@ -130,12 +132,68 @@ async function fresh(){
 function initialize({epoch=0,zone='UTC',stored,hold,accounts=[]},origin){
   if(location.origin!==origin||self!==top)return;
   exactRequests.accounts=accounts;
-  const deadlines=new Map();
-  self.exactClock={
-    timeZone:zone,
-    now:()=>0,
-    set(task,delay){deadlines.set(task,delay);return task;},
-    clear(task){deadlines.delete(task);},
+  const {setTimeout:later,clearTimeout:cancel}=self,tasks=new Map(),calls=new Map();
+  // The browser's own timers count up from 1.
+  let time=0,serial=2**40,held=hold?[]:null;
+  function set(task,delay){tasks.set(++serial,{task,at:time+Math.max(0,delay)});return serial;}
+  self.exactClock={timeZone:zone,now:()=>time,set,clear(id){tasks.delete(id);}};
+  // Work that waits for time waits for the test. Work without a delay follows its turn.
+  self.setTimeout=(task,delay,...args)=>delay>0?set(()=>task(...args),delay):later(task,delay,...args);
+  self.clearTimeout=id=>{if(!tasks.delete(id))cancel(id);};
+  function next(){
+    let first;
+    for(const [id,task] of tasks)if(!first||task.at<first.at)first={id,...task};
+    return first;
+  }
+  function run(name,call){
+    const reply=call();
+    if(reply instanceof Promise){
+      const end=()=>calls.delete(reply);
+      calls.set(reply,name);
+      reply.then(end,end);
+    }
+    return reply;
+  }
+  self.__exactSourceCall=(name,args,call)=>held?new Promise((resolve,reject)=>held.push(()=>{
+    try{resolve(run(name,call));}catch(error){reject(error);}
+  })):run(name,call);
+  self.exactCase={
+    // Wait for the app calls that can finish without another reply.
+    async calls(){
+      const start=performance.now();
+      while(calls.size&&!exactRequests.waiting()){
+        if(performance.now()-start>10000)throw Error('`'+[...calls.values()][0]+'` did not finish in 10 seconds');
+        await new Promise(requestAnimationFrame);
+      }
+    },
+    release(){
+      const ready=held??[];
+      held=null;
+      for(const start of ready)start();
+      return this.read();
+    },
+    read:()=>({now:time,next:next()?.at??null,fired:0,done:true}),
+    // Run the timers up to a time, and pause where the test has a reply to give.
+    async advance({until,fired}){
+      const report=more=>({...this.read(),fired,...more});
+      for(;;){
+        const due=next();
+        if(!due||due.at>until){
+          time=until;
+          return report();
+        }
+        if(fired===4096)return report({refused:'The clock step exceeded the limit of 4096 timer fires. Split the advance into smaller `clock +N` steps.'});
+        fired++;
+        time=Math.max(time,due.at);
+        tasks.delete(due.id);
+        const before=__exactTest.refused();
+        try{due.task();}catch(error){return report({refused:error.message});}
+        await new Promise(resolve=>later(resolve));
+        const refused=__exactTest.refused();
+        if(refused!==before)return report({refused});
+        if(calls.size||exactRequests.waiting())return report({done:false});
+      }
+    },
   };
   const now=()=>epoch+exactClock.now();
   self.Date=new Proxy(Date,{
@@ -143,7 +201,6 @@ function initialize({epoch=0,zone='UTC',stored,hold,accounts=[]},origin){
     construct:(target,args,ctor)=>Reflect.construct(target,args.length?args:[now()],ctor),
     get:(target,key)=>key==='now'?now:target[key],
   });
-  if(hold)self.__exactSourceCall=()=>new Promise(()=>{});
   for(const [key,windowOnly,text] of stored){
     (windowOnly?sessionStorage:localStorage).setItem(key,text);
   }
@@ -171,9 +228,28 @@ async function configure(launch){
   const userAgent=await evaluate('navigator.userAgent');
   await call('Emulation.setUserAgentOverride',{userAgent,acceptLanguage:locale});
   if(media.length)await call('Emulation.setEmulatedMedia',{features:media});
+  await install(launch);
+}
+async function install(launch){
   const origin='http://127.0.0.1:'+server.address().port;
   const source=`(${initialize})(${JSON.stringify(launch)},${JSON.stringify(origin)})`;
-  await call('Page.addScriptToEvaluateOnNewDocument',{source});
+  launched=launch;
+  ({identifier:launchScript}=await call('Page.addScriptToEvaluateOnNewDocument',{source}));
+}
+// The next document starts at clock zero, at the date and with the storage this one reached.
+async function reload(hold){
+  const {now}=await evaluate('exactCase.read()');
+  await call('Page.removeScriptToEvaluateOnNewDocument',{identifier:launchScript});
+  await install({...launched,epoch:(launched.epoch??0)+now,stored:[],hold});
+  // A person who reloads confirms that they leave the page.
+  const leave=({sessionId,method})=>{
+    if(sessionId===page&&method==='Page.javascriptDialogOpening')call('Page.handleJavaScriptDialog',{accept:true}).catch(()=>{});
+  };
+  cdp.listeners.push(leave);
+  try{await call('Page.navigate',{url:'about:blank'});}
+  finally{cdp.listeners.splice(cdp.listeners.indexOf(leave),1);}
+  generation++;
+  booted=false;documentId=undefined;
 }
 
 async function stop(){
@@ -323,9 +399,49 @@ async function checkPasswords(clip){
   }
 }
 
+// Runs in the page. `Err` says why the target has no such reading.
+function readCheck(host,question,textGeometry){
+  const [kind,value]=typeof question==='string'?[question]:Object.entries(question)[0];
+  if(kind==='failures')return {found:__exactTest.failures()};
+  if(kind==='committed')return {found:__exactTest.committed(value.names,value.source)};
+  const missing=id=>({found:{Err:'no node has test ID '+JSON.stringify(id)}});
+  if(kind==='layout'){
+    const found=[];
+    for(const [id,measure] of value){
+      const node=host.node(id);
+      if(!node)return missing(id);
+      if(!node.getClientRects().length)return {found:{Err:JSON.stringify(id)+' has no layout box'}};
+      const box=node.getBoundingClientRect();
+      if(measure==='centerX')found.push(box.x+box.width/2);
+      else if(measure==='centerY')found.push(box.y+box.height/2);
+      else if(measure==='baseline'){
+        const {reason,nodes}=textGeometry(node,[node],host.frame().at),text=nodes?.[0]?.text;
+        if(reason||text?.reason)return {unavailable:'the text baseline of '+JSON.stringify(id)+': '+(reason??text.reason)};
+        if(!text?.lines?.length)return {found:{Err:JSON.stringify(id)+' has no reported text baseline'}};
+        found.push(text.lines[0].baseline);
+      }else found.push(box[measure]);
+    }
+    return {found:{Ok:found}};
+  }
+  const node=host.node(value);
+  if(kind==='disabled')return {found:node?node.matches(':disabled')||node.ariaDisabled==='true':null};
+  if(!node)return missing(value);
+  return {found:{Ok:kind==='name'||node===document.activeElement}};
+}
+async function check(question){
+  const {found,unavailable}=await observe('check',question);
+  if(question.name===undefined||found.Err)return {found,unavailable};
+  const {result}=await call('Runtime.evaluate',{expression:`${surface}.node(${JSON.stringify(question.name)})`});
+  try{
+    const {nodes:[{ignored,name}]}=await call('Accessibility.getPartialAXTree',{objectId:result.objectId,fetchRelatives:false});
+    return {found:!ignored&&name?.value?{Ok:name.value}:
+      {Err:'no accessible control has test ID '+JSON.stringify(question.name)}};
+  }finally{await call('Runtime.releaseObject',{objectId:result.objectId});}
+}
+
 // Take the reading synchronously with the revision that qualifies it. Wait
 // for presentation, never for a particular assertion value.
-async function presented(documentId,op,value){
+async function presented(documentId,op,value,check,textGeometry){
   const host=document.body.sessionHost;
   // Even a synchronous export needs its module graph on first use.
   if(host.waitForAppModule)await host.waitForAppModule();
@@ -337,10 +453,13 @@ async function presented(documentId,op,value){
     const {at,url}=host.frame();
     if(!at.presented||before!==at.presented||at.applied!==at.presented)continue;
     if(op==='open'||op==='back'){
-      if(url!==value||location.pathname+location.search+location.hash!==value)
+      // A route's guard or redirect may choose another address for an open.
+      if(op==='back'&&url!==value||location.pathname+location.search+location.hash!==url)
         throw Error('Expected '+op+' to present '+value+', got '+url+' at '+location.href);
+      return {at,url};
     }
     if(op==='has')return {at,has:!!host.node(value)};
+    if(op==='check')return {at,...check(host,value,textGeometry)};
     if(op==='screenshot'){
       const node=host.node(value.test_id);
       if(!node)return {at,missing:true};
@@ -392,7 +511,7 @@ async function presented(documentId,op,value){
   throw Error('The browser did not present a stable revision for '+op);
 }
 async function observe(op,value){
-  const found=await evaluate(`(${presented})(${JSON.stringify(documentId)},${JSON.stringify(op)},${JSON.stringify(value)})`);
+  const found=await evaluate(`(${presented})(${JSON.stringify(documentId)},${JSON.stringify(op)},${JSON.stringify(value)}${op==='check'?`,${readCheck},${textGeometry}`:''})`);
   at=found.at;
   if(found.clip)await checkPasswords(found.clip);
   if(found.secure)throw Error('Cannot compare secure text for '+value+' ('+found.secure+')');
@@ -523,6 +642,7 @@ async function nextRequest({rest}){
   const read=()=>evaluate('exactRequests.next()');
   let found=await read();
   if(!found&&rest){
+    await evaluate('exactCase.calls()');
     await observe('requests');
     found=await read();
   }
@@ -658,10 +778,12 @@ async function decideEdit(id,accepted){
   if(settled==='reload')throw Error('The document could not restore the offered edit');
   throw Error('The document did not apply the edit decision');
 }
+// Without a destination, any page of the app is the arrival.
 async function settleTraversal(destination){
+  const there=destination?`location.href===${JSON.stringify(destination)}`:'true';
   for(let n=0;n<500;n++){
     try{
-      if(await evaluate(`location.href===${JSON.stringify(destination)}&&!!document.body?.sessionHost`)){
+      if(await evaluate(`${there}&&!!document.body?.sessionHost`)){
         await restoring;
         const found=await evaluate('self.exactSessionDocument');
         for(const [id,{offer,accepted}] of parkedDecisions){
@@ -795,16 +917,18 @@ async function act(record,receipt){
     if(!booted){
       const destination=`http://127.0.0.1:${server.address().port}/`;
       await call('Page.navigate',{url:destination});
-      documentId=await settleTraversal(destination);
+      documentId=await settleTraversal(authored?undefined:destination);
       if(authored)await evaluate(`(async()=>{
         if(!self.exactTestReady)throw Error('The launch settings were not installed');
         self.exactSessionCold=false;
         await self.__exactTest.prepare(self.exactTestReady);
       })()`);
+      // Back stays in this launch.
+      if(authored)await call('Page.resetNavigationHistory');
       booted=true;
     }
     const opened=await evaluate(`${surface}.open(${JSON.stringify(value)})`);
-    if(authored&&opened.Ok!==undefined)await observe(op,opened.Ok);
+    if(authored&&opened.Ok!==undefined)opened.Ok=(await observe(op,opened.Ok)).url;
     return {opened};
   }
   if(!booted){
@@ -1048,6 +1172,17 @@ try{
       }
       if(authored&&record.next_request){
         emit({request:booted?await nextRequest(record.next_request):null});
+        continue;
+      }
+      if(authored&&record.check){emit(await check(record.check));continue;}
+      if(authored&&record.clock){
+        const {clock}=record;
+        emit(await evaluate(typeof clock==='string'?`exactCase.${clock}()`:`exactCase.advance(${JSON.stringify(clock)})`));
+        continue;
+      }
+      if(authored&&record.reload){
+        await reload(record.reload.hold);
+        emit({reloaded:true});
         continue;
       }
       if(authored&&record.answer_request){

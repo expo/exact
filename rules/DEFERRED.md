@@ -176,8 +176,9 @@ than the beta still needs that reason answered.
   interactive sessions only.
 
 - **Authored web tests** (LLP 1172.025.000 §1.1). The owner waiver of
-  2026-12-23 covers browser tests with launch settings, stored values and
-  replies to HTTP requests on one development publication per file.
+  2026-12-23 covers browser tests with launch settings, stored values, replies
+  to HTTP requests, the clock, reloads and checks of the app's state
+  on one development publication per file.
 
 - **Declared HTTP refusal codes** (LLP 1172.000 E16). The panel granted
   this beta waiver and renewed it on 2026-12-20, pending owner ratification.
