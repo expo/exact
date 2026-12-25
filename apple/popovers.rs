@@ -741,7 +741,8 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
         };
         return_if!(ids().any(|other| {
             other != root
-                && (has(other, Popover) || word(other, Id).is_some())
+                && (has(other, Popover)
+                    || prop(other, Id).is_some_and(|b| all_closed_words(plan, &b, |_| true)))
                 && !inactive_site(plan, other)
                 && may_have_id(other, &name)
                 && !elsewhere(other)

@@ -392,9 +392,18 @@ fn rows_and_a_button_share_a_menu_in_their_page_or_around_all_pages() {
   button "Inbox" press=move popovertarget="rows" popovertargetaction="hide" testId="inbox"
 "#;
     let at = |pad: &str| -> String { menu.lines().map(|s| format!("{pad}{s}\n")).collect() };
-    for (page, around) in [
-        (at("          "), String::new()),
-        (String::new(), at("      ")),
+    // A button with a background is no native button.
+    let faced = |s: String| {
+        s.replace(
+            "testId=\"inbox\"",
+            "testId=\"inbox\" background-color=\"red\"",
+        )
+    };
+    let face = " background-color=\"red\"";
+    for (page, around, face) in [
+        (at("          "), String::new(), ""),
+        (String::new(), at("      "), ""),
+        (faced(at("          ")), String::new(), face),
     ] {
         let app = format!(
             r#"routes nav:
@@ -414,7 +423,7 @@ component App:
           for id in ["A", "B"] key=id:
             link href="/detail" contextmenu=aim(id) contextPopover="rows" testId=id:
               text id
-          button "Move all" popovertarget="rows" testId="open"
+          button "Move" popovertarget="rows" testId="open"{face}
 {page}{around}"#
         );
         check(

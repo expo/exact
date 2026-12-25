@@ -174,6 +174,19 @@ fn rows_and_a_button_share_a_menu_that_is_mounted_with_them() {
             SHARED.replace("text last", "text last id=\"rows\""),
             false,
         ),
+        (
+            "a text that sometimes has the name",
+            SHARED.replace(
+                "text last",
+                "text last id=(last == \"\" ? \"rows\" : \"last\")",
+            ),
+            false,
+        ),
+        (
+            "a text with a name from data",
+            SHARED.replace("text item", "text item id=`${item}`"),
+            true,
+        ),
         ("a menu in an entry beside the rows", beside, false),
         (
             "a name that nothing has",

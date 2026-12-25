@@ -330,7 +330,7 @@ where
         let has_press = session.handler(id, EventKind::Press).is_some();
         if !matches!(
             self.view.sites.site(session.core(), id),
-            Some((Kind::Button, _))
+            Some((Kind::Button | Kind::Pressable, _))
         ) || self.view.slot_inert(&reader, root.id)
         {
             return (!has_press).then_some(Verdict::CommitRefused);

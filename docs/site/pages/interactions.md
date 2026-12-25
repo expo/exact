@@ -256,7 +256,7 @@ component App:
           for id in ["A", "B"] key=id:
             link href="/detail" contextmenu=aim(id) contextPopover="move":
               text id
-          button "Move all" popovertarget="move"
+          button "Move" popovertarget="move"
           column id="move" popover="auto" role="menu":
             button "Inbox" press=move("Inbox") popovertarget="move" popovertargetaction="hide"
             button "Later" press=move("Later") popovertarget="move" popovertargetaction="hide"
