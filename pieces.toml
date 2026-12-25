@@ -6343,6 +6343,7 @@ grow = [
   [1, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
   [102, "Add app actions to the selection menus of iOS and macOS. A button with -exact-menu=\"selection\" joins the menu that the system shows for selected text in the plain input or textarea directly before it."],
   [17, "`exact dev macos` names the line of a page that the development host cannot run, and keeps the running window."],
+  [22, "A popover finds the title bar button that opens it, and an app with one page shows its subtitle."],
 ]
 
 [[piece]]
