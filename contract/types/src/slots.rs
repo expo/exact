@@ -247,6 +247,26 @@ fn check_use(
             ));
         }
     }
+    // A placeholder is judged with the fills, which name a better place for it.
+    let lost = children.iter().find(|n| {
+        !matches!(n, Node::Section { .. } | Node::Empty(_) | Node::Hole(_))
+            && !Node::walk(std::slice::from_ref(*n))
+                .any(|n| matches!(n, Node::Section { .. } | Node::Slot { .. }))
+    });
+    if let Some(lost) = lost.filter(|_| !slots.is_empty() && !draws_children) {
+        let names = slots
+            .iter()
+            .map(|s| format!("`@{}:`", s.name))
+            .collect::<Vec<_>>();
+        sink.push(TypeError::new(
+            "syntax-no-slot",
+            format!(
+                "`{component}` does not draw `children`, so this is never shown. Indent it under {}",
+                names.join(" or ")
+            ),
+            lost.span(),
+        ));
+    }
     // A bare placeholder joins the unnamed children, even under a condition.
     for child in children {
         if let Node::Slot {
