@@ -1274,6 +1274,8 @@ The target is a stripped release device executable in the 1.5–2.0 MB planning 
 
 The recipe forces unwind tables for all Rust code, because a crash reporter walks the stack by them. `panic = "abort"` leaves them out on Apple targets; only the prebuilt library, compiled for unwinding, brought them back. The tables describe a function at its calls (`-Zuse-sync-unwind`), as those of the engine and the app already did. From a panic inside the library and from a bad memory access inside a Rust function, both the tables and the frame pointers lead to the Swift caller (`a_crash_report_names_the_callers_and_the_lines_of_std`). The prebuilt library also describes the entry and the exit of its own functions, 265 of them in `apps/apple-list`; a sample taken at such an instruction can now miss one caller.
 
+The sizes below are those of the default device build. By the store recipe the compiled library takes `apps/apple-list` from 5,498,832 to 5,317,136 B and `apps/notes` from 4,650,800 to 4,469,112 B.
+
 | Standard library | `apps/apple-list`, B | `apps/notes`, B | Hello, B | Slowest path in rounds 1 and 2 | Paths over 2 % |
 |---|---:|---:|---:|---:|---:|
 | Prebuilt | 7,579,776 | 6,846,568 | 781,032 | | |

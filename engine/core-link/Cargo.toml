@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [features]
+frame-moves = ["desktop", "exact-core-plan/frame-moves"]
 desktop = ["exact-core-plan/kept-window", "exact-core-plan/scroll-spacing", "exact-core-plan/text-export", "exact-core-plan/web-links"]
 
 [dependencies]

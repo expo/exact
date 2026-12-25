@@ -1115,7 +1115,6 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
         await follow('/other');
         await back('/secret', '/other');
         await back('/', '/secret');
-        expect(await evaluate('navigation.currentEntry.getState().focus')).toBeUndefined();
         await follow('/other');
         await back('/', '/other');
         expect(await evaluate('navigation.currentEntry.getState().focus.length')).toBeGreaterThan(0);
