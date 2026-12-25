@@ -1893,6 +1893,7 @@ grow = [
   [6, "Give a part of four files near the line limit a file of its own; the next changes to them would not fit"],
   [81, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [2, "Keep a live WebView in a floating macOS reading panel. The modules team adds app-owned controls to Reading Room on 2026-12-24."],
+  [47, "A reader who selects two separate pieces of text in a Markdown field can format both with one command and restore both with one Undo."],
 ]
 
 [[piece]]
@@ -5748,6 +5749,7 @@ grow = [
   [10, "A Control-click is the right click of a Mac without a second button, and the window has to see it before a control takes it as a press."],
   [111, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
   [1, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [11, "A reader who selects two separate pieces of text in a Markdown field can format both with one command and restore both with one Undo."],
 ]
 
 [[piece]]
