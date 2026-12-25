@@ -484,7 +484,7 @@ struct ImageLoadMain {
     check(photo.mountPriority == .visible, "jump reused repeated bounds after publication")
     scroll.contentOffset.y = 2000
     scroll.addSubview(photo)
-    host.resetRecycledImage(3, photo)
+    host.resetRecycledImage(3, photo, next: 3)
     startNearbyImagesHook(host, scroll, -distance)
     host.imageFace(3)
     check(photo.mountPriority == .visible && !photo.recycledImage, "recycled image used its old row")
@@ -495,6 +495,64 @@ struct ImageLoadMain {
     check(host.imageLoader.landing == nil, "jump survived refresh")
     check(host.imageLoader.flights.count == 1, "rank change added a flight")
     host.imageLoader.flights[url] = nil
+  }
+
+  /// UIKit draws a symbol again when its image or size changes, so a view that shows the same
+  /// symbol for another item keeps both.
+  static func checkRecycledSymbol() {
+    let host = SessionView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    let window = UIWindow(frame: host.bounds)
+    window.addSubview(host)
+    window.isHidden = false
+    defer { window.isHidden = true }
+    let snap = host.snapshot!
+    let view = SceneImageView()
+    var last: UInt32 = 20
+    func rebind(_ source: String, kind: UInt32 = 2, font: UIFont? = nil) {
+      let next = last + 1
+      snap.nodes[next] = ExactSceneNode(node: next, generation: 1)
+      snap.names[next] = "Delete"
+      snap.fonts[next] = font
+      snap.setSource(next, kind: kind, source: source)
+      view.imageBlur = (4, { _, _, _ in nil })
+      host.resetRecycledImage(last, view, next: next)
+      // The host's common reset clears the leaving item's name.
+      (view.accessibilityLabel, view.isAccessibilityElement) = (nil, false)
+      last = next
+      host.views = [last: view]
+      check(view.imageBlur == nil, "the leaving item's blur stayed")
+      // An entering item's corners and blur are applied before its picture.
+      let corners = CALayer()
+      corners.cornerRadius = 5
+      view.clipCorners(from: corners)
+      host.imageFace(last)
+      check(view.layer.cornerRadius == 5, "\(source) lost the entering item's corners")
+      if view.superview == nil { host.addSubview(view) }
+      view.frame = CGRect(x: 10, y: 10, width: 20, height: 20)
+      view.layoutIfNeeded()
+      check(
+        view.accessibilityLabel == "Delete" && view.isAccessibilityElement,
+        "a rebound \(source) lost its name")
+      if kind == 2 {
+        check(host.pendingImageSizes[last]?.1 == source, "a rebound \(source) reported no size")
+      }
+    }
+    rebind("star")
+    let drawn = view.layer.contents.map { $0 as AnyObject }
+    check(drawn != nil, "the symbol was not drawn")
+    rebind("star")
+    check(view.layer.contents.map { $0 as AnyObject } === drawn, "the same symbol was drawn again")
+    let star = view.image
+    rebind("heart")
+    check(view.image != nil && view.image != star, "the leaving item's symbol stayed")
+    let regular = view.image?.size ?? .zero
+    rebind("heart", font: .systemFont(ofSize: 40))
+    check((view.image?.size.height ?? 0) > regular.height, "the leaving item's font stayed")
+    view.displayedImage = UIGraphicsImageRenderer(size: CGSize(width: 9, height: 9)).image { _ in }
+    rebind("heart", font: .systemFont(ofSize: 40))
+    check(view.image?.isSymbolImage == true, "a vector for the leaving item's size stayed")
+    rebind("picture.png", kind: 1)
+    check(view.image == nil, "a symbol showed in place of an unloaded picture")
   }
 
   static func main() {
@@ -707,7 +765,7 @@ struct ImageLoadMain {
     check(!host.eventLog.contains { $0.0 == 4 }, "replaced view load must be dropped")
 
     // 4d. Recycled view reset: resetting node 1 allows the same source to fire again.
-    host.resetRecycledImage(1, v1)
+    host.resetRecycledImage(1, v1, next: 1)
     host.imageFace(1)
     pump()
     check(host.eventLog.count == 5, "recycled image reset must allow load to fire again")
@@ -778,6 +836,38 @@ struct ImageLoadMain {
     let result = host.eventLog.filter { $0.0 == 15 }
     check(result.count == 1 && result.first?.3 == .imageerror, "missing asset must deliver an error")
     check(host.sizeReports.count == sizeCount, "failed asset published a size")
+
+    let cached = URL(string: "https://cards.example/\(UUID())")!
+    let sample = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData {
+      $0.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+    }
+    let response = HTTPURLResponse(url: cached, statusCode: 200, httpVersion: nil,
+      headerFields: ["Cache-Control": "max-age=300"])
+    host.imageLoader.diskCache.store(cached, response: response, data: sample)
+    host.views[18] = SceneImageView()
+    snap.nodes[18] = ExactSceneNode(node: 18, generation: 1)
+    for (url, event) in [
+      (cached, SceneNativeEvent.load), (cached, .imageerror),
+      (cached.appendingPathComponent("miss"), .imageerror),
+    ] {
+      if url == cached && event == .imageerror {
+        host.imageLoader.diskCache.remove(cached)
+        check(host.imageLoader.diskCache.lookup(cached) == nil, "disk eviction failed")
+        snap.nodes[18]!.frame.size = CGSize(width: 80, height: 80)
+      }
+      snap.setSource(18, kind: 3, source: url.absoluteString)
+      let before = host.eventLog.count
+      host.imageFace(18)
+      let limit = Date().addingTimeInterval(5)
+      while host.eventLog.count == before && Date() < limit {
+        _ = RunLoop.main.run(mode: .default, before: limit)
+      }
+      check(
+        host.eventLog.count == before + 1 && host.eventLog.last?.0 == 18
+          && host.eventLog.last?.3 == event, "wrong cache-only event after resize or source change")
+      check(((host.views[18] as? SceneImageView)?.image != nil) == (event == .load),
+        "cache-only miss kept a thumbnail")
+    }
 
     // A queued failure cannot follow the slot to a replacement view.
     host.views[16] = SceneImageView()
@@ -983,6 +1073,7 @@ struct ImageLoadMain {
       check(hero.image == nil && hero.imageEdges == 0 && hero.subviews.isEmpty, "recycled edge")
     }
     checkImageJump()
+    checkRecycledSymbol()
     checkAbandonedDownloads()
     print("IMAGE_LOAD_RUNTIME_PASSED")
     exit(0)
@@ -1007,11 +1098,20 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
 
     let tmp = tempfile::tempdir().unwrap();
     let stubs_path = tmp.path().join("Stubs.swift");
-    let unused = exact_apple_tool::build::image_data_swift(false);
+    let unused = exact_apple_tool::build::image_loader_swift(false, false);
     let raster = include_str!("../../row-raster/RowRasterImages.swift");
+    // Keep the scroll callback reachable when the product only uses ordinary images.
+    let scroll = r#"
+@_cdecl("scrollBundledImage")
+func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
+  let loader = Unmanaged<ImageLoader>.fromOpaque(raw).takeUnretainedValue()
+  let asset = Unmanaged<NSString>.fromOpaque(key).takeUnretainedValue()
+  loader.updateRemotePriorityForRaster(asset, UUID(), to: .visible)
+}
+"#;
     fs::write(
         &stubs_path,
-        format!("{COMMON_STUBS_SWIFT}\n{unused}\n{raster}"),
+        format!("{COMMON_STUBS_SWIFT}\n{unused}\n{raster}\n{scroll}"),
     )
     .unwrap();
 
@@ -1065,6 +1165,8 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
         String::from_utf8_lossy(&nm_all.stdout)
     );
     for forbidden in [
+        "updateAssetPriority",
+        "loadCachedRemote",
         "ImageLoadHost",
         "notifyImageLoadedHook",
         "notifyImageFailedHook",
@@ -1077,6 +1179,12 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
         );
     }
 
+    let enabled = exact_apple_tool::build::image_loader_swift(false, true);
+    fs::write(
+        &stubs_path,
+        format!("{COMMON_STUBS_SWIFT}\n{enabled}\n{raster}"),
+    )
+    .unwrap();
     let runtime_view = tmp.path().join("ImageView.swift");
     let view = fs::read_to_string(&image_view).unwrap();
     let hooks = include_str!("../../swift/ImageLookahead.swift")
@@ -1127,6 +1235,7 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
                 app_files.to_str().unwrap(),
                 image_pixels.to_str().unwrap(),
                 root.join("apple/swift/Share.swift").to_str().unwrap(),
+                root.join("apple/excerpt/Plain.swift").to_str().unwrap(),
                 root.join("apple/swift/ShareRequest.swift")
                     .to_str()
                     .unwrap(),
@@ -1197,6 +1306,15 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
         "image_load_seeded_wrong_result",
     );
 
+    let redrawn = image_host_src.replacen("      return view.keepRecycledSymbol()\n", "", 1);
+    assert_ne!(redrawn, image_host_src);
+    let bin_redrawn = compile(
+        tmp.path(),
+        &redrawn,
+        &image_load_src,
+        "image_load_seeded_redrawn",
+    );
+
     let sim = Simulator::fresh_named("image-load").expect("owned simulator");
 
     let run = |path: &Path| {
@@ -1235,6 +1353,14 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
     let stderr = String::from_utf8_lossy(&wrong.stderr);
     assert!(
         stderr.contains("missing symbol must deliver one error"),
+        "{stderr}"
+    );
+
+    let redrawn = run(&bin_redrawn);
+    assert!(!redrawn.status.success());
+    let stderr = String::from_utf8_lossy(&redrawn.stderr);
+    assert!(
+        stderr.contains("the same symbol was drawn again"),
         "{stderr}"
     );
 

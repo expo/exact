@@ -116,11 +116,17 @@ pub(crate) fn child_placed_ok(
     inner_w: U,
     left: U,
 ) -> bool {
+    f.out_of_flow.is_empty()
+        && f.provisional.is_none()
+        && f.exclusions_out.is_none()
+        && child_fits(&ChildSummary::new(f, cs), m, x, inner_w, left)
+}
+
+/// `child_placed_ok` for a child that the fast path has answered.
+#[inline]
+pub(crate) fn child_fits(f: &ChildSummary, m: LayoutSides, x: U, inner_w: U, left: U) -> bool {
     if f.self_collapsing
-        || !f.out_of_flow.is_empty()
-        || f.provisional.is_some()
         || f.proof == HeightProof::Unproved
-        || f.exclusions_out.is_some()
         || m.top < Z
         || m.bottom < Z
         // A descendant's negative margin moves the box, or ends the content inside it.
@@ -129,7 +135,7 @@ pub(crate) fn child_placed_ok(
     {
         return false;
     }
-    let r = f.overflow_for_parent(cs);
+    let r = f.overflow;
     r.y >= Z
         && i64::from(r.y.raw()) + i64::from(r.height.raw()) <= i64::from(f.size.height.raw())
         && i64::from(x.raw()) + i64::from(r.x.raw()) >= i64::from(left.raw())
@@ -205,6 +211,19 @@ fn has_edge_baselines(
     })
 }
 
+/// A placed child's offset without its relative inset, where that reads no percentage.
+fn y_in_flow(placed: &PlacedChild, style: &BoxStyle, calc: &CalcTable) -> Option<U> {
+    if style.position != Position::Relative || style.inset == [LengthValue::Auto; 4] {
+        return Some(placed.offset.y);
+    }
+    let [top, _, bottom, _] = style.inset;
+    if top.reads_basis(calc) || bottom.reads_basis(calc) {
+        return None;
+    }
+    let shift = relative_offset(style.inset, [None; 2], Writing::default(), calc).ok()?;
+    Some(placed.offset.y - shift.y)
+}
+
 pub(crate) fn compute_baselines(
     arena: &FragmentArena,
     tree: &dyn LayoutTree,
@@ -227,7 +246,7 @@ pub(crate) fn compute_baselines(
     for i in 0..front_end {
         let p = list.get(i)?;
         if let Some(first) = arena.with(p.fragment, |f| f.baselines.first) {
-            bl.first = Some(p.offset.y + first);
+            bl.first = Some(y_in_flow(p, tree.style(children[i]), tree.calc_table())? + first);
             break;
         }
     }
@@ -244,7 +263,7 @@ pub(crate) fn compute_baselines(
         let disp = tree.style(children[i]).display;
         if let Some(last) = arena.with(p.fragment, |f| super::alignment_baseline(disp, f.baselines))
         {
-            bl.last = Some(p.offset.y + last);
+            bl.last = Some(y_in_flow(p, tree.style(children[i]), tree.calc_table())? + last);
             break;
         }
     }

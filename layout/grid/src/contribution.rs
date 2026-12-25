@@ -92,9 +92,12 @@ impl GridFrame {
         }
         let calc = ctx.tree.calc_table();
         let content_reads_block = ctx.tree.hints(item.node).intrinsic_depends_on_block != 0;
+        let grid = ctx.tree.style(ctx.node);
+        let sized_rows =
+            !grid.grid.rows.is_empty() || !grid.grid_container.auto_tracks[1].is_empty();
         if self.axes[1].is_none()
             && (parent.writing.mode.is_vertical() != child.writing.mode.is_vertical()
-                || content_reads_block && block_reads_percentage(child, calc)
+                || content_reads_block && (block_reads_percentage(child, calc) || sized_rows)
                 || row_dependent_ratio(child, calc)?.is_some())
         {
             // An orthogonal, ratio or percentage contribution needs the row maxima.
@@ -149,12 +152,21 @@ impl GridFrame {
         }
     }
 
+    /// Whether an item's rows have one size whatever is in them.
+    fn has_fixed_rows(&self, item: Item) -> bool {
+        self.axes[1].as_ref().is_some_and(|rows| {
+            let mut rows = rows.tracks[self.range(item, 1)].iter();
+            rows.all(|t| t.min == t.max && matches!(t.max, tracks::Breadth::Fixed(_)))
+        })
+    }
+
     pub(super) fn measure_column(
         &mut self,
         ctx: &StepContext<'_>,
         index: usize,
     ) -> Result<FrameStep, UnitDiagnostic> {
         let item = self.item(index);
+        let max_content_only = self.reads_max_content_alone(ctx, item);
         let parent = self.geometry.as_ref().unwrap();
         let child = ctx.tree.style(item.node);
         let calc = ctx.tree.calc_table();
@@ -168,7 +180,7 @@ impl GridFrame {
             row_dependent || child.part == Some(BoxPart::TableCell) && has_inline_sizes(child);
         // A replaced item's ratio can come from its host. Measure the
         // leaf again once the rows supply the missing block constraint.
-        let reads_height = child.part != Some(BoxPart::TableCell) || child.has_cell_height(calc);
+        let reads_height = child.part != Some(BoxPart::TableCell);
         let waits_for_rows = reads_height
             && !self.stacks_items()
             && (child.leaf_sizing.is_replaced() || holds_row_dependent(ctx, item));
@@ -178,7 +190,10 @@ impl GridFrame {
                     .filter(|_| reads_height && !row_dependent),
                 None,
             )
-        } else if self.lanes.is_some() || matches!(self.phase, Phase::ReviewInline) {
+        } else if self.lanes.is_some()
+            || matches!(self.phase, Phase::ReviewInline)
+            || self.known_area_height(item).is_some()
+        {
             let rows = self.axes[1].as_ref().unwrap();
             let area = self.item_geometry(ctx, item, Some(0))?;
             let fixed = area.space.fixed[1].map(|(v, _)| v);
@@ -205,10 +220,25 @@ impl GridFrame {
             definite_block,
             ignore_preferred_inline_size: content_only,
             ignore_inline_bounds: content_only,
+            max_content_only,
             ..Default::default()
         });
         self.pending = Some(Pending::Contribution(index, ContributionProbe::Column));
         Ok(Self::child_question(ctx, item.node, kind))
+    }
+
+    /// Whether the item's column reads only the item's max-content width, and neither a baseline
+    /// nor its min-content width decides that.
+    fn reads_max_content_alone(&self, ctx: &StepContext<'_>, item: Item) -> bool {
+        let (style, child) = (ctx.tree.style(ctx.node), ctx.tree.style(item.node));
+        let columns = self.axes[0].as_ref().unwrap();
+        columns.grows_from_length(&self.sizing_range(item, 0))
+            && child.reads_max_content_alone()
+            && child.writing.mode.is_vertical() == style.writing.mode.is_vertical()
+            && !matches!(
+                item_alignment(style, child, 0).0,
+                AlignSelf::Baseline | AlignSelf::LastBaseline
+            )
     }
 
     #[inline(never)]
@@ -223,16 +253,25 @@ impl GridFrame {
         let item = self.item(index);
         let parent = self.geometry.as_ref().unwrap();
         let style = ctx.tree.style(item.node);
+        let caption = style.part == Some(BoxPart::TableCaption);
         let inline_basis = if axis == 0 {
             None
         } else {
-            Some(self.axes[0].as_ref().unwrap().area(self.range(item, 0)).1)
+            let width = self.axes[0].as_ref().unwrap().area(self.range(item, 0)).1;
+            Some(if caption {
+                width + parent.edges[0]
+            } else {
+                width
+            })
         };
         let margin = logical_edges(
             parent.writing,
             resolve_signed_edges(&style.margin, inline_basis, ctx.tree.calc_table())?,
         )[axis];
-        let margins = margin[0] + margin[1];
+        let mut margins = margin[0] + margin[1];
+        if caption {
+            margins = margins - self.caption_extra(item, axis);
+        }
         let calc = ctx.tree.calc_table();
         let orthogonal = parent.writing.mode.is_vertical() != style.writing.mode.is_vertical();
         let axis_edges = box_edges(style, inline_basis, calc)?;
@@ -256,6 +295,9 @@ impl GridFrame {
                     }
                     let size = style.transfer_border_size(ratio, axis_edges, 1, inline);
                     (MinMaxSizes::fixed(size), None, Some(inline))
+                } else if axis == 0 && self.reads_max_content_alone(ctx, item) {
+                    // The minimum was not asked for: 0 or exact, it says nothing.
+                    (MinMaxSizes::fixed(sizes.max_content), None, None)
                 } else {
                     (sizes, None, None)
                 }
@@ -467,6 +509,8 @@ impl GridFrame {
                             && orthogonal_fit_reads_edges(style, calc)
                     })
                     .map_or(ColumnInput::Remeasure, |v| ColumnInput::Orthogonal(v, None))
+            } else if column_ratio.is_none() && self.has_fixed_rows(item) {
+                ColumnInput::Content(content)
             } else if reads_row || replaced && style.uses_stretch(1) {
                 self.column_review.get_or_insert(ColumnReview::ReplacedOnly);
                 ColumnInput::Remeasure
@@ -515,14 +559,17 @@ impl GridFrame {
         reads_row: bool,
         stretches: bool,
     ) {
-        let mut repeats = true;
+        let (mut repeats, mut assumed) = (true, false);
         if reads_row {
             let span = self.range(item, 1);
             let uses_content = self.column_uses_content(item);
             let rows = self.axes[1].as_mut().unwrap();
+            // Browsers size columns first as if rows had their fixed maximum (CSS Grid 2
+            // §12.1), so rows of that size tell them nothing new.
+            assumed = rows.fixed_maximum(&span) == Some(rows.area(span.clone()).1);
             if uses_content {
                 // The column used the row even if its contribution stayed the same.
-                rows.used_by_columns |= stretches;
+                rows.used_by_columns |= stretches && !assumed;
             } else if rows.intrinsic_or_flexible(&span) {
                 // An explicit minimum that helped size the row it now depends on
                 // changes only if another item repeats the columns.
@@ -533,7 +580,7 @@ impl GridFrame {
         if contribution != stored.initial {
             stored.revised = Some((self.intrinsic_min.is_some(), contribution));
             self.repeat_columns |= repeats;
-            self.axes[1].as_mut().unwrap().used_by_columns |= repeats;
+            self.axes[1].as_mut().unwrap().used_by_columns |= repeats && !assumed;
         }
     }
 }

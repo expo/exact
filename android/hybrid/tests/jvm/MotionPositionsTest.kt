@@ -6,8 +6,6 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.view.View
-import com.sun.management.ThreadMXBean
-import java.lang.management.ManagementFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -359,16 +357,14 @@ internal fun testPackedPositionsAndSimpleLeaf() {
     wrong[0] = wrong[0].copy(l = wrong[0].l + 1f)
     requireHybridTrue(wrong != cGen.ops) { "recording comparison must detect coordinate/shape divergence" }
 
-    // 6. Publication ordering (LLP 1247.000 D2): images (including empty image list), video,
-    //    gestures, dialogs, fields, commands, splash exit, and canvas update all complete
-    //    BEFORE acknowledgement, and a dialog.show() failure throws before acknowledgement.
+    // LLP 1247.000 D2. Publish the entire scene before acknowledging it, including empty image lists.
     fun runPublishOrder(
         isPosOnly: Boolean,
         hasNativeViews: Boolean,
         throwInDialog: Boolean = false,
     ): List<String> {
         val log = ArrayList<String>()
-        ExactActivity.publishAppliedScene(
+        publishAppliedScene(
             isPosOnly = isPosOnly,
             hasNativeViews = hasNativeViews,
             hasFields = true,
@@ -391,7 +387,7 @@ internal fun testPackedPositionsAndSimpleLeaf() {
         return log
     }
     requireHybridEquals(
-        listOf("placement", "scroll", "images", "video", "gestures", "dialogs", "fields", "commands", "splash", "canvas", "ack"),
+        listOf("placement", "scroll", "images", "gestures", "video", "dialogs", "fields", "commands", "splash", "canvas", "ack"),
         runPublishOrder(isPosOnly = false, hasNativeViews = false),
         "ordinary plain-app publication order (ack after images, video, dialogs, fields, commands, canvas)",
     )
@@ -407,7 +403,7 @@ internal fun testPackedPositionsAndSimpleLeaf() {
     )
     val failedLog = ArrayList<String>()
     requireThrows("dialog.show() failure prevents acknowledgement") {
-        ExactActivity.publishAppliedScene(
+        publishAppliedScene(
             isPosOnly = false,
             hasNativeViews = false,
             hasFields = true,
@@ -488,8 +484,6 @@ internal fun testPackedPositionsAndSimpleLeaf() {
 
     // 8. Zero JVM heap allocation for warm ByteArray POSN applyDelta and ExactTransforms.applyTail,
     //    using non-cached integer node IDs (> 127) so any HashMap/Integer boxing would allocate.
-    val heap = ManagementFactory.getPlatformMXBean(ThreadMXBean::class.java)
-    check(heap.isThreadAllocatedMemoryEnabled)
     val highScene = SceneState()
     val highIds = IntArray(80) { 1000 + it }
     val highInit = ByteBuffer.allocate(256 + highIds.size * 64).order(ByteOrder.LITTLE_ENDIAN)
@@ -519,15 +513,9 @@ internal fun testPackedPositionsAndSimpleLeaf() {
         for (b in 0 until 8) frame[b] = (highRev shr (8 * b)).toByte()
         highScene.applyDelta(frame)
     }
-    repeat(200) { i -> applyNext(i) }
-    fun measurePosnAlloc(): Long {
-        val before = heap.currentThreadAllocatedBytes
-        repeat(200) { i -> applyNext(i) }
-        return heap.currentThreadAllocatedBytes - before
-    }
     // Allow at most the 48-byte HeapByteBuffer wrapper per call if escape analysis does not scalar-replace it;
     // with 79 non-cached IDs (> 127), any boxed HashMap lookup would allocate >= 200 * 79 * 16 = 252,800 B.
-    val allocPosn = minOf(measurePosnAlloc(), measurePosnAlloc(), measurePosnAlloc())
+    val allocPosn = warmBytes(200) { i -> applyNext(i) }
     requireHybridTrue(allocPosn <= 200L * 64L) {
         "200 warm POSN ByteArray applyDelta calls over IDs 1001..1079 must allocate 0 per-node bytes (got $allocPosn B)"
     }
@@ -541,22 +529,11 @@ internal fun testPackedPositionsAndSimpleLeaf() {
     }
     val tfBufA = buildTfBuf(0f)
     val tfBufB = buildTfBuf(3f)
-    repeat(200) { i ->
+    requireNoAllocation("EXTF translation applyTail over IDs 1001..1016") { i ->
         val b = if ((i and 1) == 0) tfBufA else tfBufB
         b.position(0)
         highScene.transforms.applyTail(b, highScene)
     }
-    fun measureTfAlloc(): Long {
-        val before = heap.currentThreadAllocatedBytes
-        repeat(200) { i ->
-            val b = if ((i and 1) == 0) tfBufA else tfBufB
-            b.position(0)
-            highScene.transforms.applyTail(b, highScene)
-        }
-        return heap.currentThreadAllocatedBytes - before
-    }
-    val allocTf = minOf(measureTfAlloc(), measureTfAlloc(), measureTfAlloc())
-    requireHybridEquals(0L, allocTf, "200 warm EXTF translation applyTail calls over IDs 1001..1016 must allocate 0 bytes")
 
     // 9. Percentage translation and rotation EXTF updates invalidate accessibility geometry
     //    (axTopologyChanged = true) without relying on native-view tracking or MOTN rows.

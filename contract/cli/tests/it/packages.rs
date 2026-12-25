@@ -796,7 +796,7 @@ component App
 fn exact_content_draws_a_ring_and_state_as_a_second_colour() {
     use crate::exact_runner::Offer;
     use exact_kernel_style::style::roles::role;
-    use exact_kernel_style::{ColorValue, NodeType, PropId};
+    use exact_kernel_style::{ColorValue, NodeType, PropId, TextOverflow};
     let dir = Dir::new("content-state");
     let root = dir.write(
         "app.contract",
@@ -823,6 +823,12 @@ component App
         DoneMark(caption="Mon", done=true)
         DoneMark(caption="Tue", done=false)
         DoneMark(caption="", done=true)
+      column testId="narrow-card" width=120
+        SummaryCard(label="Habits", value="100,749 ml", detail="today", progress=none, symbol=none)
+      column testId="narrow-mark" width=40
+        DoneMark(caption="Wednesday", done=true)
+      column testId="centred-mark" width=40 align-items="center"
+        DoneMark(caption="Wednesday", done=true)
 "#,
     );
     let plan = contract::bake(contract::compile_path(&root).unwrap(), NoData).unwrap();
@@ -877,13 +883,20 @@ component App
         "held to 1"
     );
     assert_eq!(right.props.str(PropId::AccessibilityValueNow), Some("0"));
-    // A value wider than the ring's inside keeps its text inside the ring.
-    let ring = &rings("long")[0];
-    let value = under(k, ring.id)
-        .into_iter()
-        .find(|n| n.props.str(PropId::Text) == Some("100,749 ml"))
-        .unwrap();
-    assert_eq!(value.props.str(PropId::Text), Some("100,749 ml"));
+    // A text wider than its part stays inside it and ends in an ellipsis.
+    for (part, text, inside) in [
+        ("long", "100,749 ml", 128.0),
+        ("narrow-card", "100,749 ml", 80.0),
+        ("narrow-mark", "Wednesday", 40.0),
+        ("centred-mark", "Wednesday", 40.0),
+    ] {
+        let shown = under(k, at(k, part))
+            .into_iter()
+            .find(|n| n.props.str(PropId::Text) == Some(text))
+            .unwrap();
+        assert_eq!(shown.frame.width, inside, "{part}");
+        assert_eq!(shown.style.text_overflow, TextOverflow::Ellipsis, "{part}");
+    }
     // The ring's colour is the svg's: the accent, green at the goal, the tint.
     let ink = |t: &str| {
         under(k, at(k, t))
@@ -1152,6 +1165,9 @@ theme
         "app.contract",
         r##"use Badge from "exact:content"
 component App
+  state branded = true
+  action toggle
+    branded = !branded
   view
     column testId="root" width=400 height=400
       column testId="col" width=300
@@ -1163,13 +1179,15 @@ component App
         Badge(label="Indigo", tint=some("-exact-system-indigo"))
         Badge(label="Closed", tint=some("-exact-system-red"), ink=none)
       row testId="pairs"
-        Badge(label="Requested", tint=some("low.fill"), ink=some("low.ink"))
-        Badge(label="Open", tint=some("-exact-system-green"), ink=some("#123456"))
+        Badge(label="Requested", tint=some("low.fill"), ink=(branded ? some("low.ink") : none))
+        Badge(label="Open", tint=some("-exact-system-green"), ink=(branded ? some("#123456") : none))
         Badge(label="Due", tint=some("AccentColor"), ink=some("#123456"))
         Badge(label="Idle", tint=none, ink=some("#123456"))
+      button "Toggle" testId="toggle" press=toggle
 "##,
     );
     let plan = contract::bake(contract::compile_path(&root).unwrap(), NoData).unwrap();
+    exact_core_link::emit_uikit(&plan, false, false, true, true).unwrap();
     let mut r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
@@ -1276,6 +1294,26 @@ component App
     for (_, label) in &pairs[1..] {
         assert_eq!(label.style.text_color, ColorValue::Fixed(Color(0x123456ff)));
     }
+
+    let toggle = k.node_by_key(k.find_by_test_id("toggle")[0]).unwrap().id;
+    r.dispatch(toggle, crate::exact_runner::Event::Press)
+        .unwrap();
+    let pairs = capsules(r.kernel(), "pairs");
+    assert_eq!(pairs[0].0.color_scheme_dark(), None);
+    assert_eq!(pairs[0].1.color_scheme_dark(), Some(true));
+    assert_eq!(pairs[0].1.style.text_color, named("-exact-label"));
+    assert_eq!(pairs[1].0.color_scheme_dark(), Some(false));
+    assert_eq!(pairs[1].1.style.text_color, named("-exact-label"));
+    r.dispatch(toggle, crate::exact_runner::Event::Press)
+        .unwrap();
+    let pairs = capsules(r.kernel(), "pairs");
+    assert_eq!(pairs[0].1.color_scheme_dark(), None);
+    assert_eq!(pairs[0].1.style.text_color, brand_ink);
+    assert_eq!(pairs[1].0.color_scheme_dark(), None);
+    assert_eq!(
+        pairs[1].1.style.text_color,
+        ColorValue::Fixed(Color(0x123456ff))
+    );
 
     let mut preferences = r.viewport().preferences;
     preferences.contrast = crate::exact_runner::Contrast::Custom;

@@ -16,7 +16,8 @@ impl<
         const PAGINATED: bool,
         const F: usize,
         const W: usize,
-    > Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W>
+        const OWNERS: usize,
+    > Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W, OWNERS>
 {
     fn producer<'a>(
         &self,
@@ -47,13 +48,9 @@ impl<
                 return None;
             }
             let derives = self.derive_cells.get_or_init(|| {
-                (0..)
-                    .map_while(roots)
-                    .enumerate()
-                    .filter_map(|(binding, root)| {
-                        root.derive.map(|(cell, index)| (cell, (index, binding)))
-                    })
-                    .collect()
+                exact_core::small_map((0..).map_while(roots).enumerate().filter_map(
+                    |(binding, root)| root.derive.map(|(cell, index)| (cell, (index, binding))),
+                ))
             });
             let &(index, binding) = derives.get(&cell)?;
             return Some((binding, Row::Derive(index)));
@@ -70,8 +67,9 @@ pub(super) fn order<
     const PAGINATED: bool,
     const F: usize,
     const W: usize,
+    const OWNERS: usize,
 >(
-    data: &Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W>,
+    data: &Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W, OWNERS>,
     plan: &Plan,
     edits: &mut [(usize, Box<Edit>)],
     roots: &dyn Fn(usize) -> Option<RootReads<'a>>,
@@ -94,7 +92,7 @@ pub(super) fn order<
         .filter(|(_, edit)| appends(&edit.live))
         .map(|(i, _)| (data.resources[*i].binding, Row::Resource(*i)))
         .collect();
-    let candidates: BTreeMap<_, _> = edits.iter().map(|(i, e)| (*i, &e.live)).collect();
+    let candidates = exact_core::small_map(edits.iter().map(|(i, e)| (*i, &e.live)));
     let mut bindings = BTreeMap::new();
     while let Some((binding, row)) = needed.pop() {
         if bindings.insert(binding, row).is_none() {

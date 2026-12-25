@@ -235,6 +235,9 @@ impl Collecting {
         /// (`LLP 1251.000`).
         #[cfg(not(target_os = "android"))]
         pub fn set_row_pairs(&mut self, config: Option<RowPairConfig>);
+        /// The display's pixels to a point, before the first open.
+        #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
+        pub fn set_display_scale(&mut self, scale: f32);
         /// Whether the underlying engine has an open session.
         pub fn is_open(&self) -> bool;
         /// Current committed elapsed session clock in milliseconds.
@@ -507,11 +510,29 @@ impl Collecting {
 
     /// Publish one desktop wall sample without changing the elapsed clock or launch seed.
     pub fn refresh_wall_clock(&mut self, sample: &time::WallSample) -> Verdict {
+        self.refresh_wall_and_locale(sample, None)
+    }
+
+    /// Publish the sampled language and regional format in the same turn as the clock.
+    pub fn refresh_wall_and_locale(
+        &mut self,
+        sample: &time::WallSample,
+        locales: Option<(String, String, Vec<String>)>,
+    ) -> Verdict {
         self.turn(|engine| {
             engine.update_host_facts(|facts| {
                 facts.epoch_at_zero = sample.time.epoch_at_zero;
                 facts.utc_offset = sample.time.utc_offset;
                 facts.time_zone.clone_from(&sample.zone);
+                if let Some((language, format, languages)) = locales {
+                    #[cfg(any(not(exact_core_product), exact_localized))]
+                    {
+                        facts.preferred_languages = languages;
+                    }
+                    facts.resolved_locale.clone_from(&language);
+                    facts.locale = language;
+                    facts.format_locale = format;
+                }
             })
         })
     }
@@ -927,6 +948,11 @@ impl Collecting {
                     facts.epoch_at_zero = wall.epoch_at_zero;
                     facts.utc_offset = wall.utc_offset;
                     if let Some(p) = place {
+                        #[cfg(any(not(exact_core_product), exact_localized))]
+                        {
+                            facts.preferred_languages = p.preferred_languages;
+                        }
+                        facts.resolved_locale.clone_from(&p.locale);
                         facts.locale = p.locale;
                         facts.format_locale = p.format_locale;
                         facts.time_zone = p.time_zone;

@@ -66,6 +66,8 @@ pub(crate) struct PublicationWork {
     pub(crate) route_handler_visits: std::cell::Cell<usize>,
     pub(crate) route_binding_visits: std::cell::Cell<usize>,
     pub(crate) url_subject_visits: std::cell::Cell<usize>,
+    pub(crate) viewport_analyses: std::cell::Cell<usize>,
+    pub(crate) input_verdicts: std::cell::Cell<usize>,
     pub(crate) arm_emissions: std::cell::Cell<usize>,
     pub(crate) row_label_scans: std::cell::Cell<usize>,
     pub(crate) timer_guard_reads: std::cell::RefCell<std::collections::BTreeMap<String, usize>>,
@@ -130,18 +132,6 @@ fn files(path: &Path, out: &mut Vec<PathBuf>) {
         }
     }
 }
-fn copy(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let path = entry.unwrap().path();
-        let dest = to.join(path.file_name().unwrap());
-        if path.is_dir() {
-            copy(&path, &dest);
-        } else {
-            std::fs::copy(path, dest).unwrap();
-        }
-    }
-}
 
 #[path = "../tests/support/collections.rs"]
 pub(crate) mod collections;
@@ -162,7 +152,7 @@ fn every_admitted_plan_accounts_for_every_item() {
     for path in &paths {
         let temp = tempfile::tempdir().unwrap();
         let app = temp.path().join("app");
-        copy(path.parent().unwrap(), &app);
+        crate::tests::copy_fixture(path.parent().unwrap(), &app);
         std::fs::copy(path, app.join("app.contract")).unwrap();
         if !app.join("app.json").exists() {
             std::fs::write(

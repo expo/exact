@@ -151,6 +151,31 @@ where
         view.frame_epoch = view.last.as_ref().map(|_| epoch);
     }
 
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub(super) fn mouse_record(
+        view: &PublicationState<SELECT>,
+        session: &Session<DATA, SELECT>,
+        node: u32,
+        release: exact_engine_api::MouseRelease,
+    ) -> Value {
+        let scene = view.scene.snapshot();
+        let [x, y] = release.client.map(f64::from);
+        let offset = if let Some([u, v]) = release.border {
+            let [left, top] = scene.padding_edge(node);
+            [f64::from(u) - left, f64::from(v) - top]
+        } else {
+            let reader = session.reader();
+            scene
+                .press_offset(node, [x, y], |port| {
+                    view.numbers
+                        .resolve(&reader, port)
+                        .map_or([0.; 2], |slot| Self::travel(session, &view.numbers, slot))
+                })
+                .unwrap_or_default()
+        };
+        exact_core_plan::mouse_record(release.modifiers, x, y, release.detail.into(), offset)
+    }
+
     /// How far a scroller's content has travelled across and down.
     pub(crate) fn travel(
         session: &Session<DATA, SELECT>,
@@ -261,12 +286,16 @@ where
         journal_lines: Vec<String>,
         fallback_facts: impl FnOnce() -> Vec<(exact_plan::SlotsId, Value)>,
     ) -> Verdict {
+        #[cfg(any(exact_native, exact_engine_development))]
+        self.start_password_turn();
         let Some(session) = self.session.as_mut() else {
             return Verdict::Ended;
         };
         let index = self.log.next_index();
         match session.write_slots(writes, journal_lines) {
             Ok(changed) => {
+                #[cfg(any(exact_native, exact_engine_development))]
+                self.sample_passwords();
                 let windows = self.project_changes(&changed, false);
                 let session = self.session.as_ref().expect("committed session");
                 let recorded: Vec<Write> = changed

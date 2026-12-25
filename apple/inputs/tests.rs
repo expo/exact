@@ -1250,7 +1250,7 @@ fn scroll_observation_uses_active_dialog_generation() {
     assert_eq!(turns.last().unwrap().verdict, Verdict::Accepted);
     unsafe { exact_session_free(raw) };
 
-    // 2. Plain exact_session_scrolled with dialog commands selected on Session
+    // A standalone iOS build has the plain entry only with the `plain-scroll` feature.
     #[cfg(all(
         not(exact_apple_canvas),
         any(not(target_os = "ios"), feature = "plain-scroll")

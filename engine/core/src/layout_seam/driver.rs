@@ -237,7 +237,6 @@ impl OwnerBlock {
 pub enum LayoutRefusalKey {
     GridTrackLimit,
     WritingMode,
-    PositionedBlockAlignment,
     UnlinkedFlex,
     UnlinkedGrid,
     UnlinkedInline,
@@ -284,10 +283,6 @@ impl LayoutRefusalKey {
     const KEYS: &'static [(Self, &'static str)] = &[
         (Self::GridTrackLimit, "layout.grid-track-limit"),
         (Self::WritingMode, "layout.writing-mode"),
-        (
-            Self::PositionedBlockAlignment,
-            "layout.positioned-block-alignment",
-        ),
         (Self::UnlinkedFlex, "layout.solver.flex"),
         (Self::UnlinkedGrid, "layout.solver.grid"),
         (Self::UnlinkedInline, "layout.solver.inline"),
@@ -601,6 +596,11 @@ pub trait LayoutDriver: core::any::Any {
     /// Cover (`covered == true`, solver `display: none`) or uncover a box in layout without
     /// changing its authored `ComputedStyle`.
     fn set_covered(&mut self, _id: SlotId, _covered: bool) -> Result<(), CoreFault> {
+        Ok(())
+    }
+    /// Take a page that another covers out of the flow, in the box the last layout gave it, or
+    /// put it back. Its authored `ComputedStyle` stays.
+    fn set_aside(&mut self, _page: SlotId, _aside: bool) -> Result<(), CoreFault> {
         Ok(())
     }
     /// Opt-in native button caption sizing policy (`LLP 1258.003` D1). Off by default so

@@ -43,6 +43,7 @@ fn chrome_nominates_lone_native_root_scroll_and_refuses_drop_seed() -> Result<()
         r.join("apple/native-views/NativeViewHost.swift"),
         chrome_path.clone(),
         r.join("apple/tool/tests/navigation/NativeRootScrollProbe.swift"),
+        r.join("apple/tool/tests/navigation/BarStandIns.swift"),
     ];
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let bin = tmp.path().join("native_root_scroll");
@@ -190,10 +191,19 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
         r.join("apple/swift/ModalPresent.swift"),
         r.join("apple/tool/tests/navigation/PrePushAndInsetProbe.swift"),
         r.join("apple/tool/tests/navigation/BackTransition.swift"),
-        r.join("apple/swift/SplitHost.swift"),
+        r.join("apple/panes/SplitHost.swift"),
         animation,
+        r.join("apple/swift/HistoryPop.swift"),
+        r.join("apple/tool/tests/navigation/BarStandIns.swift"),
     ];
-    let defines = ["NAV_CHROME", "BACK_GUARDS", "NATIVE_HINTS", "VIEWPORT"];
+    let defines = [
+        "NAV_CHROME",
+        "BACK_GUARDS",
+        "NATIVE_HINTS",
+        "VIEWPORT",
+        "RESIDENT",
+        "DEVELOPMENT",
+    ];
     let bin = tmp.path().join("pre_push_probe");
     let refs: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
     compile_sim_swift(&sdk, &refs, &defines, &bin)?;
@@ -201,7 +211,7 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
     let seeds = [
         (
             "late-pushed-title",
-            "if row?.large == 1, !bar.prefersLargeTitles { bar.prefersLargeTitles = true }",
+            "if row?.title_mode == 1, !bar.prefersLargeTitles { bar.prefersLargeTitles = true }",
             "",
             "pushed title was configured after the transition began",
         ),
@@ -344,6 +354,12 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
             "swipe posted Back before completion",
         ),
         (
+            "omit-history",
+            "historyPops[id] = stack.flatMap { HistoryPop(self, $0, page, change, animated) }",
+            "historyPops[id] = nil",
+            "history delivered the wrong traversal for selected",
+        ),
+        (
             "repeat-back",
             "guard !posted, let (outlet, entries)",
             "guard let (outlet, entries)",
@@ -375,8 +391,8 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
         ),
         (
             "drop-second-swipe",
-            "let hidden = barHidden(previous, depth: entries.count - 1)",
-            "let hidden = barHidden(previous, depth: entries.count - 1)\n    guard nav.isNavigationBarHidden != hidden else { return }",
+            "let hidden = barHidden(entries[index], depth: index + 1)",
+            "let hidden = barHidden(entries[index], depth: index + 1)\n    guard nav.isNavigationBarHidden != hidden else { return }",
             "a second cancelled Back lost its bar",
         ),
         (

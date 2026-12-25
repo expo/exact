@@ -395,6 +395,40 @@ fn a_number_fills_the_count_and_none_the_fill_mode() {
 }
 
 #[test]
+fn only_visible_array_declarations_shadow_the_scalar_count() {
+    let dir = Dir::new("array-scope");
+    for declaration in [
+        "type Array = { n: number }",
+        "enum Array = \"one\" | \"two\"",
+        "enum Array = One | Two(value: number)",
+        "fn Array() -> string = \"one\"",
+        "data Array: string = \"one\"",
+    ] {
+        let body = "component App:\n  state draft = \"𠮷\"\n  view:\n    text Array.from(draft).length.toString()\n";
+        assert_eq!(
+            contract::compile(&format!("{declaration}\n{body}"))
+                .unwrap_err()
+                .id,
+            "type-argument"
+        );
+        dir.write(
+            "ui.contract",
+            &format!("{declaration}\ncomponent Card:\n  view:\n    text \"Card\"\n"),
+        );
+        let compile = |imports| {
+            let root = dir.write(
+                "app.contract",
+                &format!("use {imports} from \"./ui.contract\"\n{body}"),
+            );
+            contract::compile_path(&root)
+        };
+        compile("Card").unwrap();
+        compile("Card, Array as Other").unwrap();
+        assert_eq!(compile("Card, Array").unwrap_err().id, "syntax-method-call");
+    }
+}
+
+#[test]
 fn a_root_shape_named_like_a_roster_function_does_not_capture_a_librarys_call() {
     let dir = Dir::new("root-roster-shape");
     dir.write(
@@ -448,6 +482,41 @@ fn computed_easings_times_tabs_and_infinities_are_read_as_motion_reads_them() {
     // A count in any case; `inf`, which Rust reads as a number and CSS does
     // not, is no count, and `motion` refuses `inf slide` as two names.
     assert!(text.contains("\"INFINITE slide__ui\""), "{text}");
+}
+
+#[test]
+fn keyframes_are_renamed_after_any_white_space_in_an_animation() {
+    let dir = Dir::new("rename-white-space");
+    // Each Contract literal and its decoded value in the plan.
+    let cases = [
+        (r"spin\t2s", "spin__ui\t2s"),
+        (r"3s\nspin", "3s\nspin__ui"),
+        (r"3s\u{d}\nspin", "3s\r\nspin__ui"),
+        (r"spin\u{c}2s", "spin__ui\u{c}2s"),
+        (r"spin 1s,\tfade\t2s", "spin__ui 1s,\tfade__ui\t2s"),
+        (r"1s\t'spin'", "1s\t'spin__ui'"),
+        (r"steps(2,\tend)\u{d}spin 1s", "steps(2,\tend)\rspin__ui 1s"),
+    ];
+    let views: String = cases
+        .iter()
+        .map(|(value, _)| format!("      view animation=\"{value}\"\n"))
+        .collect();
+    dir.write(
+        "ui.contract",
+        &format!("keyframes spin\n  to opacity=0\nkeyframes fade\n  to opacity=0\ncomponent Card\n  view\n    column\n{views}"),
+    );
+    let root = dir.write(
+        "app.contract",
+        "use Card from \"./ui.contract\"\nkeyframes spin\n  to opacity=1\nkeyframes fade\n  to opacity=1\ncomponent App\n  view\n    Card()\n",
+    );
+    let plan = contract::compile_path(&root).unwrap();
+    for (value, renamed) in cases {
+        assert!(
+            plan.strings.iter().any(|s| s == renamed),
+            "{value} should become {renamed:?} in {:?}",
+            plan.strings
+        );
+    }
 }
 
 #[test]
@@ -1224,6 +1293,25 @@ fn a_fn_t_stays_a_fn_beside_any_import() {
 }
 
 #[test]
+fn field_defaults_leave_a_handler_named_like_an_imported_shape() {
+    let dir = Dir::new("alias-handler");
+    dir.write("shape.contract", "type Item = { n: number = 7 }\n");
+    let root = dir.write(
+        "app.contract",
+        r#"use Item as Pick from "./shape.contract"
+component App:
+  state n = 0
+  action Pick:
+    n = n + 1
+  view:
+    button press=Pick() testId="pick":
+      text n.toString() testId="result"
+"#,
+    );
+    contract::compile_path(&root).unwrap();
+}
+
+#[test]
 fn an_aliased_shape_spelled_path_is_still_its_constructor() {
     let dir = Dir::new("alias-path");
     dir.write("ui.contract", "type path = {\n  n: number,\n}\n");
@@ -1315,4 +1403,62 @@ fn resource_gate_respects_file_scope_aliases_and_isolation() {
     );
     let e = contract::compile_path(&root).unwrap_err();
     assert_eq!(e.id, "contract-use-missing", "{e}");
+}
+
+#[test]
+fn standalone_labels_extend_only_the_plans_that_use_them() {
+    use exact_plan::{table_id, Plan, PlanError};
+    let dir = Dir::new("weekday-data");
+    dir.write("strings/en.json", r#"{"hello":"Hello"}"#);
+    dir.write("strings/ja.json", r#"{"hello":"こんにちは"}"#);
+    let compile = |style| {
+        let root = dir.write(
+            "app.contract",
+            &format!(
+                r#"component App:
+  view:
+    text formatDate("2026-09-03", 0, "{style}")
+"#
+            ),
+        );
+        contract::compile_path(&root).unwrap()
+    };
+    let medium = compile("medium");
+    let base = medium.format_data("ja").unwrap().0;
+    assert_eq!(base.split('\u{1e}').count(), 38);
+    assert_eq!(compile("weekday").format_data("ja").unwrap().0, base);
+    const PRIOR: u128 = table_id::ALL_MASK & !(1 << table_id::DATE_STYLES);
+    assert_eq!(
+        Plan::decode_admitted::<PRIOR>(&medium.encode()).unwrap(),
+        medium
+    );
+    for (field, style, values) in [
+        (0, "weekday-narrow", "日 月 火 水 木 金 土"),
+        (
+            1,
+            "month",
+            "1月 2月 3月 4月 5月 6月 7月 8月 9月 10月 11月 12月",
+        ),
+        (
+            2,
+            "month-short",
+            "1月 2月 3月 4月 5月 6月 7月 8月 9月 10月 11月 12月",
+        ),
+        (3, "weekday-short", "日 月 火 水 木 金 土"),
+    ] {
+        let plan = compile(style);
+        let suffix = "\u{1e}".repeat(field + 1) + &values.replace(' ', "\u{1f}");
+        assert_eq!(plan.format_data("ja").unwrap().0, format!("{base}{suffix}"));
+        let bytes = plan.encode();
+        assert_eq!(Plan::decode(&bytes).unwrap(), plan);
+        if field > 0 {
+            assert!(matches!(
+                Plan::decode_admitted::<PRIOR>(&bytes),
+                Err(PlanError::UnadmittedTable {
+                    id: table_id::DATE_STYLES,
+                    ..
+                })
+            ));
+        }
+    }
 }

@@ -41,21 +41,24 @@ pub fn check_session(entry: &Path, session: &mut contract::CompileSession) -> Ve
         development: false,
         fragment: None,
     };
-    let mut findings =
-        match crate::prepare_checked(&options, &mut Default::default(), Some(&compiled)) {
-            Err(errors) => errors,
-            Ok(prepared) => {
-                return prepared
-                    .warnings
-                    .into_iter()
-                    .filter(|w| {
-                        w.id == crate::app_data::types::SKIPPED.name
-                            || w.id == crate::diagnostic::SHARE_TARGET.name
-                            || w.id == crate::diagnostic::MOTION_IGNORED.name
-                    })
-                    .collect()
-            }
-        };
+    let mut census = crate::census::Census::default();
+    census.check_only = true;
+    let mut findings = match crate::prepare_checked(&options, &mut census, Some(&compiled)) {
+        Err(errors) => errors,
+        Ok(prepared) => prepared
+            .warnings
+            .into_iter()
+            .filter(|w| {
+                w.id == crate::app_data::types::SKIPPED.name
+                    || w.id == crate::diagnostic::SHARE_TARGET.name
+                    || w.id == crate::diagnostic::MOTION_IGNORED.name
+                    || w.id == crate::diagnostic::REPEATED_SHEET.name
+            })
+            .collect(),
+    };
+    if findings.is_empty() {
+        return findings;
+    }
 
     // Published provenance includes the app directory. The check API returns
     // paths within the app, including sources supplied by an editor overlay.
@@ -260,6 +263,25 @@ pub(crate) fn images(
     }
 }
 
+fn can_paint_progressive_blur(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    use exact_kernel_style::PropId;
+    let Some(material) = crate::plan::first_prop(plan, node, PropId::BackgroundMaterial) else {
+        return false;
+    };
+    if let Some(value) = crate::bindings::fixed_value(plan, material.expr) {
+        return value.as_str() == Some("progressive-blur");
+    }
+    let mut scope = crate::expr::Scope::at_arm(plan, node.arm);
+    scope.validate_only = true;
+    let mut blur = false;
+    // Leave an unbounded material to the material writer's own diagnostic.
+    let values = crate::expr::finite(plan, material.expr, &scope, &mut |value| {
+        blur |= value.as_str() == Some("progressive-blur");
+        Ok(String::new())
+    });
+    values.is_err() || blur
+}
+
 fn authored_nodes(
     plan: &Plan,
     manifest: &serde_json::Value,
@@ -267,11 +289,40 @@ fn authored_nodes(
     app: &Path,
     census: &mut crate::census::Census,
 ) {
+    use crate::plan::{first_prop, scalar_literal};
     use crate::projection::props;
+    use exact_kernel_style::{NodeType, PropId};
     let mut unnamed = std::collections::BTreeSet::new();
     for (site, node) in plan.view_nodes() {
         if node.node_type == exact_kernel_style::NodeType::Image as u8 {
             census.image_sites.push(site);
+        }
+        if node.node_type == NodeType::TextInput as u8 {
+            if let Err(why) = props::password_type(plan, site) {
+                let mut diagnostic = refusal(
+                    crate::diagnostic::INPUT,
+                    why,
+                    r#"Use a constant type or choose between "text" and "password""#,
+                );
+                diagnostic.range = first_prop(plan, &node, PropId::Type)
+                    .and_then(|b| provenance::binding(map, site, &b, app).map(|(_, range)| range))
+                    .or_else(|| provenance::range(map, site, app).ok());
+                census.record_refusal(format!("node:{site}"), diagnostic);
+            }
+        }
+        if node.node_type == NodeType::List as u8
+            && first_prop(plan, &node, PropId::Virtualized)
+                .and_then(|b| scalar_literal(plan, b.expr))
+                == Some(exact_plan::Value::Bool(true))
+            && crate::css_sheet::fixed_ancestors(plan).contains(&exact_plan::NodesId(site as u32))
+        {
+            let mut diagnostic = refusal(
+                crate::diagnostic::INPUT,
+                "A virtualized row moves with its window. Put the fixed box outside the `list`.",
+                "Move the box beside the virtualized list",
+            );
+            diagnostic.range = provenance::range(map, site, app).ok();
+            census.record_refusal(format!("node:{site}"), diagnostic);
         }
         if props::dialog(plan, &node)
             && !props::dialog_named(plan, site)
@@ -288,7 +339,38 @@ fn authored_nodes(
                 ),
             );
         }
-        for binding in crate::plan::bindings(plan, &node).filter(props::hatch) {
+        for index in node.bindings.iter() {
+            let binding = plan.binding(index);
+            if crate::grouped::is_prop(&binding, PropId::Id)
+                && props::idref::reserved_alert_id(plan, site, binding.expr)
+            {
+                census.record_refusal(
+                    format!("binding:{}", index.0),
+                    refusal(
+                        STATIC,
+                        format!(
+                            "An id beginning with `{}` is reserved for alert titles and messages",
+                            props::idref::ALERT_PREFIX
+                        ),
+                        "Choose a different prefix for the id and its references",
+                    ),
+                );
+            }
+            if crate::grouped::is_prop(&binding, PropId::ProgressiveBlurRadius)
+                && !can_paint_progressive_blur(plan, &node)
+            {
+                census.record_refusal(
+                    format!("binding:{}", index.0),
+                    refusal(
+                        STATIC,
+                        r#"progressiveBlurRadius needs backgroundMaterial="progressive-blur" on the same box"#,
+                        "Set the material or remove progressiveBlurRadius",
+                    ),
+                );
+            }
+            if !props::hatch(&binding) {
+                continue;
+            }
             let word = crate::plan::literal_string(plan, binding.expr);
             let (message, fix) = match word {
                 Some(word) if plan.handles_hatch(word, "web") => {
@@ -326,10 +408,11 @@ pub(crate) fn admit(
     map: &contract::SourceMap,
     app: &Path,
     snapshot: bool,
-    style_candidate: bool,
+    turn_candidate: bool,
     census: &mut crate::census::Census,
 ) -> Result<(), Box<Diagnostic>> {
     authored_nodes(plan, manifest, map, app, census);
+    crate::head::admit(plan, map, app, census);
     crate::projection::styles::control_paint(plan, census)
         .map_err(|(site, why)| reject(&why, Some(Source::Node(site)), map, app))?;
     if let Err((name, why)) =
@@ -340,7 +423,7 @@ pub(crate) fn admit(
         return Err(diagnostic.into());
     }
     let live = crate::resource::live(plan, snapshot);
-    if !live && (snapshot || !style_candidate) {
+    if !live && (snapshot || !turn_candidate) {
         admit_static(plan, map, app, census)?;
     }
     let unsupported_surface = plan.view_nodes().find_map(|(id, n)| {
@@ -350,6 +433,14 @@ pub(crate) fn admit(
         .then_some(id)
     });
     let standalone = !snapshot && census.fragment.is_none() && census.embed.is_none();
+    if !standalone && crate::commands::selected(plan).locale {
+        return Err(refusal(
+            STATIC,
+            "setLocale needs a live standalone document",
+            "Remove setLocale or publish a standalone page without snapshots",
+        )
+        .into());
+    }
     let mut missing_resource = None;
     let mut delivery = None;
     if live {
@@ -437,9 +528,14 @@ pub(crate) fn admit(
     }
 }
 
-/// A clock tick, login or language change can update a route without navigation.
+/// These features can update a route without navigation.
 pub(crate) fn live(plan: &Plan) -> bool {
-    clock::enabled(plan) || auth::declared(plan) || crate::texts::enabled(plan)
+    clock::enabled(plan)
+        || crate::live_reads::enabled(plan)
+        || !plan.conditional_mutations().is_empty()
+        || auth::declared(plan)
+        || crate::texts::enabled(plan)
+        || crate::commands::selected(plan).locale
 }
 
 pub(crate) fn account_sources(
@@ -506,12 +602,15 @@ pub(crate) fn admit_static(
 ) -> Result<(), Box<Diagnostic>> {
     let routed = plan.router.map(|_| plan.unselected());
     for (site, node) in plan.view_nodes() {
+        if plan.facts.route_arms.is_some() && !crate::regions::emitted_node(plan, &node) {
+            continue;
+        }
         if let Some(probe) = &routed {
             crate::bindings::styles::static_route_lengths(probe, &node, census);
         }
         let active = !node.handlers.is_empty()
             || crate::plan::bindings(plan, &node).any(|b| {
-                !crate::projection::props::fixed_markup(plan, &b)
+                !crate::projection::props::fixed_markup(plan, &node, &b)
                     && crate::active::reads_state(plan, b.expr)
             });
         if active && plan.repeated(node.arm) && !crate::bindings::dead_length_site(plan, &node) {

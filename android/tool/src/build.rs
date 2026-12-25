@@ -54,7 +54,7 @@ pub(crate) struct Inputs<'a> {
 fn product_workspace(product: Product) -> Result<PathBuf> {
     // A standalone reference build uses the source location only to protect it from writes.
     if cfg!(windows) && matches!(product, Product::Reference) {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let root = contract::root::checkout();
         return resolve(&root, "resolve the reference build location");
     }
     crate::workspace()
@@ -358,7 +358,14 @@ pub(crate) fn staged_hello_command(
     let bytes = io(fs::read(plan), "read the compiled Hello plan")?;
     let cache = link_cache(cargo())?;
     let cached = link_input(&cache, "hello-plan", &bytes, 0o444)?;
-    hello_link_command(cargo, workspace, &cache, clang, &cached)
+    let plan = exact_plan::Plan::decode(&bytes)
+        .map_err(|e| format!("decode the staged Android plan: {e}"))?;
+    let mut command = hello_link_command(cargo, workspace, &cache, clang, &cached)?;
+    // Hello uses paged code and generates its registry inside the Cargo build.
+    let mut code = exact_core_link::archive_code(&plan);
+    code.paged = true;
+    command.env("EXACT_ORIGIN_CODE", code.to_string());
+    Ok(command)
 }
 
 pub(crate) fn link_cache(mut cargo: Command) -> Result<PathBuf> {

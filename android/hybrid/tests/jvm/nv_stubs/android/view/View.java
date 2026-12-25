@@ -49,6 +49,7 @@ public class View {
     }
 
     private final Context context;
+    private Object tag;
     private ViewParent parent;
     private ViewGroup.LayoutParams layoutParams;
     private int width;
@@ -80,9 +81,13 @@ public class View {
 
     public View(Context context) { this.context = context; }
 
+    public Object getTag() { return tag; }
+    public void setTag(Object value) { tag = value; }
     public Context getContext() { return context; }
     public android.content.res.Resources getResources() { return context != null ? context.getResources() : null; }
     public ViewParent getParent() { return parent; }
+    public WindowInsetsController getWindowInsetsController() { return null; }
+    public android.graphics.drawable.Drawable getBackground() { return null; }
     void setParentInternal(ViewParent p) { this.parent = p; }
     public ViewGroup.LayoutParams getLayoutParams() { return layoutParams; }
     public void setLayoutParams(ViewGroup.LayoutParams lp) {
@@ -98,6 +103,9 @@ public class View {
         left = x;
         top = y;
     }
+    public float getX() { return left; }
+    public float getY() { return top; }
+    public long getDrawingTime() { return 0; }
     public int getLeft() { return left; }
     public int getTop() { return top; }
     public Matrix getMatrix() { return matrix; }
@@ -154,18 +162,28 @@ public class View {
     }
     public Runnable frameForTest;
     public void setWillNotDraw(boolean value) {}
-    public void setPivotX(float value) {}
-    public void setPivotY(float value) {}
+    private float pivotX, pivotY;
+    public void setPivotX(float value) { pivotX = value; }
+    public void setPivotY(float value) { pivotY = value; }
+    public float getPivotX() { return pivotX; }
+    public float getPivotY() { return pivotY; }
+    public void setTranslationX(float value) {}
+    public void setTranslationY(float value) {}
+    public void setLayerType(int type, android.graphics.Paint paint) {}
     public void layout(int l, int t, int r, int b) {
         setPositionForTest(l, t);
         setSizeForTest(r - l, b - t);
     }
     public void setFocusableInTouchMode(boolean value) {}
+    private boolean focusHighlight = true;
+    public void setDefaultFocusHighlightEnabled(boolean value) { focusHighlight = value; }
+    public boolean getDefaultFocusHighlightEnabled() { return focusHighlight; }
     public void postInvalidateOnAnimation() { invalidate(); }
     public boolean hardwareForTest = true;
     public boolean isHardwareAccelerated() { return hardwareForTest; }
     public void postOnAnimation(Runnable task) { frameForTest = task; }
     public void invalidate() { invalidateCount++; }
+    public void requestLayout() {}
     public void clearFocus() { clearFocusCount++; }
     public boolean post(Runnable r) {
         if (r != null) r.run();
@@ -181,6 +199,7 @@ public class View {
     public boolean isShown() { return visibility == VISIBLE; }
     public int getWindowVisibility() { return windowVisibility; }
     public void sendAccessibilityEvent(int eventType) {}
+    public void sendAccessibilityEventUnchecked(AccessibilityEvent event) {}
     public void announceForAccessibility(CharSequence text) {}
     public void draw(Canvas canvas) { onDraw(canvas); }
     protected void onDraw(Canvas canvas) {}

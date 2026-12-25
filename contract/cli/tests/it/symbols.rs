@@ -178,9 +178,12 @@ component Row:
     onPick: action
   inject:
     accent: string
+  slot:
+    tone = accent
   view:
     button press=onPick(item) background-color=accent:
       text label(item)
+      children
 "##;
 
 #[test]
@@ -205,6 +208,7 @@ fn exact_ranges_cover_declarations_sources_locals_fields_and_ids() {
         ("task", "ticker"),
         ("provide", "accent"),
         ("inject", "accent"),
+        ("slot", "tone"),
         ("id", "entry"),
         ("testId", "entry-test"),
     ] {
@@ -369,9 +373,10 @@ component App
 }
 
 #[test]
-fn a_viewport_the_compiler_adds_has_no_symbols() {
-    let f = Fixture::new("added-viewport");
+fn compiler_generated_names_have_no_symbols() {
+    let f = Fixture::new("generated-names");
     for source in [
+        "component App:\n  state id = 1\n  view:\n    column:\n      Card() key=id\ncomponent Card:\n  view:\n    text \"a\"\n",
         "component App:\n  view:\n    text(\"a\", opacity=1):\n      @media (min-width: 500px):\n        opacity=0.5\n",
         "style A:\n  opacity=0.2\n  when env.reducedMotion:\n    opacity=0.6\ncomponent App:\n  view:\n    text(\"a\", class=A)\n",
     ] {
