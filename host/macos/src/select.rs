@@ -234,6 +234,7 @@ selection_flags! {
         file_picker: false,
         file_cancel: false,
         slider_text: false,
+        vector_clips: false,
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
         sizing_titles: true from exact_core_plan::sizing_titles(plan),

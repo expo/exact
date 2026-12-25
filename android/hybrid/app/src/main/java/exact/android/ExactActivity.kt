@@ -25,7 +25,10 @@ open class ExactActivity : AudioActivity() {
     private val presentations = presentationHandler(Looper.getMainLooper())
 
     private val splashExit = SplashExit(presentations::postDelayed, presentations::removeCallbacks) {
-        if (!activityDestroyed) window.setBackgroundDrawable(null)
+        if (!activityDestroyed) {
+            window.setBackgroundDrawable(null)
+            canvasView.becomeGround()
+        }
         releaseShown()
     }
 

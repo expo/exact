@@ -551,7 +551,7 @@ impl PresentedApp {
             None => write("plan.bin", &self.plan_bytes)?,
         }
         if exact_apple_stamp::vectors::needed(&self.plan) {
-            let bytes = exact_apple_stamp::vectors::bake(&self.plan)
+            let bytes = exact_apple_stamp::vectors::bake_appkit(&self.plan)
                 .map_err(|e| format!("bake vectors.bin: {e}"))?;
             write("vectors.bin", &bytes)?;
         }
