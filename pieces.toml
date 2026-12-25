@@ -2067,6 +2067,7 @@ grow = [
   [4, "A paragraph drawn by glyphs is told apart from other views where a clip is chosen, so that it can use its layer's bounds instead of a mask that draws offscreen on every frame."],
   [6, "An iOS or macOS app logs the persisted value that is over the size limit (LLP 1272)."],
   [12, "An app with sign-in and an account collection links the account archive from its own folder, and is refused when it also sends state to a watch app."],
+  [6, "A routed picker returns its selection to the editor visit that opened it: the receiver, its lifetime across both visits and the staged writes"],
 ]
 
 [[piece]]
@@ -3186,6 +3187,7 @@ grow = [
   [29, "Record both actions of an edit, and edits that ran none. An edit of a range, select, checkbox, switch, radio, date or time input can run `input` and then `change`. `exact record` named only the first."],
   [31, "A Mac app can hide a column of its workspace table and bring it back at the width that a person gave it, and a Mac app with a collection shows the sort arrow and receives the events of its native views."],
   [21, "Ask live reads again only after a write to a server, one ask at a time, and keep their waits after failures (LLP 1016.004 D3)."],
+  [193, "A routed picker returns its selection to the editor visit that opened it: the receiver, its lifetime across both visits and the staged writes"],
 ]
 
 [[piece]]
