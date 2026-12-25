@@ -292,8 +292,11 @@ pub(crate) fn bundle_module(
     let light_css_json = serde_json::to_string(&light_sheet).unwrap_or_else(|_| "\"\"".into());
     let app_hash_json = serde_json::to_string(&app_hash).unwrap_or_else(|_| "\"app\"".into());
 
-    let raw_body = unwrap_script(&page.activation);
-    let mut sanitized_body = sanitize_embed_body(raw_body, &page.shape_data, embed.history)?;
+    let mut raw_body = std::borrow::Cow::Borrowed(unwrap_script(&page.activation));
+    if page.retry_masks() {
+        raw_body.to_mut().push_str(include_str!("retry-masks.js"));
+    }
+    let mut sanitized_body = sanitize_embed_body(&raw_body, &page.shape_data, embed.history)?;
     let (cancel, retire) = if plan.reads_split() {
         // A refused initial URL returns before the platform subscription exists.
         sanitized_body
