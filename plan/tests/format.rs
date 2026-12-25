@@ -1238,12 +1238,12 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
 }
 
 /// The roster appends `formatShortcut` with its hidden platform argument, then `firstGraphemes`,
-/// `formatDateRange` and `scrollMetrics`.
+/// `formatDateRange`, `scrollMetrics` and `timestampAt`.
 /// All Format 7 readers and writers share this core digest (LLP 1248 D4).
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x44d224db29d90a30,
+        FORMAT_DIGEST, 0xc7f5039e18afdd32,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }
