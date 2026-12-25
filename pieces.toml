@@ -1929,6 +1929,7 @@ grow = [
   [81, "A button around an element with a gesture is pressed by a tap, and a drag, a hold or a scroll on that element does not press it."],
   [14, "A standalone Mac app moves a video with fastSeek and starts a finished one over, and a web player keeps a time that durationchange chooses."],
   [932, "An iOS app can answer module calls in Rust with dependencies from Cargo or the app."],
+  [97, "A press of the record button without microphone permission leads the person to the app and its Settings page."],
 ]
 
 [[piece]]
@@ -4215,6 +4216,7 @@ grow = [
   [1, "Keep a live WebView in a floating macOS reading panel. The modules team adds app-owned controls to Reading Room on 2026-12-24."],
   [1, "Open linked articles in private tabs in Reading Room. On 2026-12-24 the modules team adds a tab strip to the macOS Reading Room app."],
   [412, "An iOS app can answer module calls in Rust with dependencies from Cargo or the app."],
+  [2, "A press of the record button without microphone permission leads the person to the app and its Settings page."],
 ]
 
 [[piece]]
