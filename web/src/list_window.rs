@@ -767,6 +767,7 @@ pub(crate) fn runtime(
     (record_scroll, keep_heights): (bool, bool),
     route_links: bool,
     selection: Selection,
+    after_scroll: &str,
     adoption: Adoption,
     retained: bool,
     intersection: bool,
@@ -1017,7 +1018,10 @@ pub(crate) fn runtime(
                 &if scroll.is_empty() && scroll_report.is_empty() {
                     "onScroll".to_owned()
                 } else {
-                    format!("event=>{{{scroll}{scroll_report}onScroll(event);}}")
+                    let order = optional(selection.scroll && !after_scroll.is_empty(), || {
+                        format!("if(state.scrollPending){after_scroll};")
+                    });
+                    format!("event=>{{{scroll}{scroll_report}onScroll(event);{order}}}")
                 },
             ),
             ("report-scroll", pick(selection.scroll, "if(state.scrollPending){state.scrollPending=false;state.reportScroll?.(windowScrollEvent(state));}")),
