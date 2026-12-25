@@ -1171,7 +1171,13 @@ impl<'a> NodeContext<'a> {
                 })
                 .map(crate::active::events::event_field)
                 .unwrap_or_default();
-            let fields = range_rows::fields(census, scope, id, level, &attrs);
+            let mut fields = range_rows::fields(census, scope, id, level, &attrs);
+            fields.push_str(&plan.facts.motion.exit_row(
+                plan,
+                scope,
+                id,
+                &mut census.view_functions,
+            )?);
             let pane = form_attrs.filter(|attrs| !attrs.is_empty());
             let form_inert = optional(pane.is_some(), || std::mem::take(&mut inert));
             let split_row = split_key.as_ref().map_or("", |_| ",split:splitActive");
