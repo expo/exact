@@ -3173,6 +3173,7 @@ grow = [
   [55, "An app can ask for a date with a time in one control on iOS and macOS, and Core holds the choice to one interval across midnight."],
   [40, "A button title stays on one line at the accessibility text sizes, where UIKit keeps more room beside it."],
   [29, "Record both actions of an edit, and edits that ran none. An edit of a range, select, checkbox, switch, radio, date or time input can run `input` and then `change`. `exact record` named only the first."],
+  [31, "A Mac app can hide a column of its workspace table and bring it back at the width that a person gave it, and a Mac app with a collection shows the sort arrow and receives the events of its native views."],
 ]
 
 [[piece]]
@@ -6155,6 +6156,7 @@ grow = [
   [23, "A Mac app draws its first window sooner: one background task reads the glyph metadata of the three system font weights before the menu bar and the window ask for it on several threads."],
   [18, "The Mac's controls start a presenting call, and a window test drives them."],
   [34, "An app can ask for a date with a time in one control on iOS and macOS, and Core holds the choice to one interval across midnight."],
+  [45, "A Mac app can hide a column of its workspace table and bring it back at the width that a person gave it, and a Mac app with a collection shows the sort arrow and receives the events of its native views."],
 ]
 
 [[piece]]
