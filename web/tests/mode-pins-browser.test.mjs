@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { inBrowsers, modePublications } from './mode-pins/publications.mjs';
 import { modeInkTests } from './mode-pins/ink.mjs';
+import { largePageTests } from './mode-pins/large-page.mjs';
 import { windowModeTests, windowOrderTests, windowRepairTests, windowWriteBackTests } from './mode-pins/window-browser.mjs';
 
 let sites, directory, server;
@@ -1276,3 +1277,4 @@ windowModeTests(publish, inBrowsers, () => ({ directory, server }));
 windowRepairTests(publish, inBrowsers, () => ({ directory, server }));
 windowOrderTests(publish, inBrowsers, () => ({ directory, server }));
 windowWriteBackTests(publish, inBrowsers, () => ({ directory, server }));
+largePageTests(publish, inBrowsers, () => ({ directory, server }));

@@ -880,6 +880,35 @@ mod responsive {
     }
 
     #[test]
+    fn a_page_whose_mode_can_change_compares_its_first_rows() {
+        let design = "forma pins\naxes\n  density = compact | roomy\ntheme\n  \
+            space = 4px\n    when density=roomy: 8px\n";
+        let rows: String = (0..100).map(|i| format!("      text \"{i}\"\n")).collect();
+        let pin = r#"-exact-mode=(on ? "density=roomy" : "density=compact")"#;
+        for (press, pin) in [(r#"setMode("density", "roomy")"#, ""), ("on = !on", pin)] {
+            let source = format!(
+                r#"component App:
+  state on = false
+  state count = 0
+  action flip:
+    {press}
+  action add:
+    count = count + 1
+  view:
+    column {pin}:
+      button "Flip" press=flip
+      button "Add" press=add
+      text `${{on}} ${{count}}`
+      column gap="space":
+        text "Inside"
+{rows}"#
+            );
+            let html = release(&source, Some(design));
+            assert!(!html.contains("coldPatch=true"), "{press} {pin}");
+        }
+    }
+
+    #[test]
     fn authored_media_blocks_drop_the_resize_subscription() {
         let source = r#"
 style Card:
