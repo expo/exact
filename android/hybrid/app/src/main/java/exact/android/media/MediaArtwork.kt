@@ -19,7 +19,7 @@ private const val LIMIT = 16 * 1024 * 1024
 /** Loads the picture that the system's controls show for a player. */
 internal class MediaArtwork {
     private val main = Handler(Looper.getMainLooper())
-    private var address = ""
+    @Volatile private var address = ""
     private var picture: Bitmap? = null
 
     /** The picture of this address, or null until `loaded` runs. */
@@ -47,14 +47,14 @@ internal class MediaArtwork {
     }
 
     /** Decodes no more pixels than Android keeps, which are 320 dp on each side. */
-    private fun load(context: Context, address: String): Bitmap? {
-        val source = if (address.startsWith("app:/")) {
-            val file = AppFiles.forApp(context.filesDir, context.cacheDir).path(address) ?: return null
+    private fun load(context: Context, wanted: String): Bitmap? {
+        val source = if (wanted.startsWith("app:/")) {
+            val file = AppFiles.forApp(context.filesDir, context.cacheDir).path(wanted) ?: return null
             ImageDecoder.createSource(file.toFile())
-        } else if (address.contains("://")) {
-            ImageDecoder.createSource(ByteBuffer.wrap(fetch(address) ?: return null))
+        } else if (wanted.contains("://")) {
+            ImageDecoder.createSource(ByteBuffer.wrap(fetch(wanted) ?: return null))
         } else {
-            ImageDecoder.createSource(context.assets, normalizeBundledAssetPath(address, TYPES) ?: return null)
+            ImageDecoder.createSource(context.assets, normalizeBundledAssetPath(wanted, TYPES) ?: return null)
         }
         val side = 320f * context.resources.displayMetrics.density
         return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
@@ -65,15 +65,16 @@ internal class MediaArtwork {
         }
     }
 
-    private fun fetch(address: String): ByteArray? {
-        val connection = URL(address).openConnection() as? HttpURLConnection ?: return null
+    /** Gives up on a file over the limit, and on a picture that nobody wants any more. */
+    private fun fetch(wanted: String): ByteArray? {
+        val connection = URL(wanted).openConnection() as? HttpURLConnection ?: return null
         connection.connectTimeout = 15_000
         connection.readTimeout = 15_000
         try {
             val bytes = ByteArrayOutputStream()
             val part = ByteArray(16 * 1024)
             connection.inputStream.use { input ->
-                while (bytes.size() <= LIMIT) {
+                while (bytes.size() <= LIMIT && wanted == address) {
                     val count = input.read(part)
                     if (count < 0) return bytes.toByteArray()
                     bytes.write(part, 0, count)

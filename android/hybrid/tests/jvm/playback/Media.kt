@@ -41,7 +41,6 @@ class MediaMetadata(private val fields: Map<String, Any?>) {
         const val METADATA_KEY_ALBUM = "album"
         const val METADATA_KEY_DURATION = "duration"
         const val METADATA_KEY_ALBUM_ART = "art"
-        const val METADATA_KEY_ALBUM_ART_URI = "address"
     }
     fun getString(key: String) = fields[key] as String?
     fun getBitmap(key: String) = fields[key] as Bitmap?

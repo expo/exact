@@ -20,6 +20,9 @@ import android.os.Looper
 
 internal const val BACKGROUND_PLAYBACK = true
 
+/** Names the picture in the session's metadata, so that the service sees a change. */
+private const val SHOWN_PICTURE = "exact.picture"
+
 /** One transport for the videos and sounds of a scene. Callbacks from a retired session cannot control a new player. */
 internal open class StoryHost {
     private var owner: MediaPlayer? = null
@@ -119,7 +122,7 @@ internal open class StoryHost {
             .putString(MediaMetadata.METADATA_KEY_ARTIST, labels.getOrNull(2))
             .putString(MediaMetadata.METADATA_KEY_ALBUM, labels.getOrNull(3))
             .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, picture)
-            .putString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI, cover.takeIf { picture != null })
+            .putString(SHOWN_PICTURE, cover.takeIf { picture != null })
             .putLong(MediaMetadata.METADATA_KEY_DURATION, player.duration.toLong()).build())
         val state = if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
         media.setPlaybackState(PlaybackState.Builder()
@@ -203,7 +206,7 @@ class PlaybackService : Service() {
         val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
         val artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
         // Android drops notifications that follow each other closely, as a volume slider would send them.
-        val cover = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
+        val cover = metadata?.getString(SHOWN_PICTURE)
         val next = listOf(title, artist, playing, cover)
         if (!starting && next == shown) return
         shown = next

@@ -5,9 +5,15 @@ import android.graphics.ImageDecoder
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Handler
+import com.sun.net.httpserver.HttpServer
 import exact.android.VideoPlaybackTest.Clip
+import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import kotlin.math.roundToInt
 
 /** Leaves the screen with sounds that share the system controls with each other and with a video. */
@@ -78,6 +84,7 @@ internal object AudioPlaybackTest {
         withoutFocus()
         withoutService()
         picture()
+        remotePicture()
         println("AudioPlaybackTest passed")
     }
 
@@ -152,6 +159,51 @@ internal object AudioPlaybackTest {
         val shown = service.notification
         check(shown.picture == null && shown.title == "Chapter one") { "a broken picture: ${shown.title}, ${shown.picture?.width}" }
         room.onDestroy()
+    }
+
+    private fun remotePicture() {
+        val limit = 16L * 1024 * 1024
+        val artwork = MediaArtwork()
+        val room = Room()
+        var loaded = 0
+        for (path in listOf("cover", "large", "old")) {
+            val begun = CountDownLatch(1)
+            val go = CountDownLatch(1)
+            val sent = CompletableFuture<Long>()
+            val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+            server.createContext("/") { exchange ->
+                val part = ByteArray(64 * 1024)
+                var count = 0L
+                try {
+                    exchange.sendResponseHeaders(200, 0)
+                    exchange.responseBody.write(part)
+                    begun.countDown()
+                    go.await()
+                    while (path != "cover" && count < 4 * limit) {
+                        exchange.responseBody.write(part)
+                        count += part.size
+                    }
+                    exchange.close()
+                } catch (_: IOException) {}
+                sent.complete(count)
+            }
+            server.start()
+            check(artwork.at(room, "http://127.0.0.1:${server.address.port}/$path") { loaded++ } == null)
+            begun.await()
+            if (path == "old") artwork.clear()
+            val loaders = Thread.getAllStackTraces().keys.filter { it.name == "media-artwork" }
+            go.countDown()
+            // A loader that goes on by mistake gets an answer too, so that the checks below run.
+            ImageDecoder.answers.put(path == "cover")
+            loaders.forEach(Thread::join)
+            Handler.settle()
+            val count = sent.get()
+            server.stop(0)
+            ImageDecoder.answers.clear()
+            if (path == "large") check(count in limit until 4 * limit) { "a file over the limit goes on: $count" }
+            if (path == "old") check(count < limit) { "the old picture goes on loading: $count" }
+            check(loaded == 1 && ImageDecoder.asked.poll() == if (path == "cover") "bytes" else null)
+        }
     }
 
     private fun playAfterTheAppPaused() {

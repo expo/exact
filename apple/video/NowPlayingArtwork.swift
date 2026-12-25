@@ -25,7 +25,7 @@ import MediaPlayer
   @concurrent nonisolated private static func load(_ address: String) async -> MPMediaItemArtwork? {
     let source: CGImageSource?
     if let url = URL(string: address), ["https", "http"].contains(url.scheme?.lowercased()) {
-      guard let (data, _) = try? await URLSession.shared.data(from: url) else { return nil }
+      guard let data = try? await fetch(url) else { return nil }
       source = CGImageSourceCreateWithData(data as CFData, nil)
     } else {
       guard let file = file(address) else { return nil }
@@ -42,6 +42,19 @@ import MediaPlayer
     let picture = UIImage(cgImage: image)
     // The system asks for it on a queue of its own.
     return MPMediaItemArtwork(boundsSize: picture.size) { @Sendable _ in picture }
+  }
+
+  @concurrent nonisolated private static func fetch(_ url: URL) async throws -> Data? {
+    let (bytes, _) = try await URLSession.shared.bytes(from: url)
+    var data = Data()
+    for try await byte in bytes {
+      data.append(byte)
+      if data.count > 16 * 1024 * 1024 {
+        bytes.task.cancel()
+        return nil
+      }
+    }
+    return data
   }
 
   nonisolated private static func file(_ address: String) -> URL? {

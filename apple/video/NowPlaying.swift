@@ -77,8 +77,9 @@ final class StoryPlayback: NSObject {
       if !fields[1].isEmpty { info[MPMediaItemPropertyTitle] = fields[1] }
       info[MPMediaItemPropertyArtist] = fields[2]
       info[MPMediaItemPropertyAlbumTitle] = fields[3]
-      info[MPMediaItemPropertyArtwork] = artwork.at(fields[4]) { [weak self] in self?.update() }
     }
+    let cover = fields.count == 5 ? fields[4] : ""
+    info[MPMediaItemPropertyArtwork] = artwork.at(cover) { [weak self] in self?.update() }
     let elapsed = player.currentTime().seconds
     if elapsed.isFinite { info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed }
     let duration = item.duration.seconds
