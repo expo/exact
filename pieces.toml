@@ -668,6 +668,7 @@ grow = [
   [7, "A web app that uses passkeys carries the adapter, and an open request does not hold up other module calls. An app without the package keeps its bytes."],
   [62, "Restore the focus on a split release page after a reload and Back. A page of a split site can leave its history entry before its router has loaded."],
   [39, "Type exact:modules for an editor and name it in a refused import. An editor marks `import { moduleURL } from \"exact:modules\"` in the `web/index.ts` of a local module as an unknown module."],
+  [50, "The test publication asks the test runner before it calls a function of app.ts or a module operation, so a browser test can answer the call"],
 ]
 
 [[piece]]
@@ -2227,6 +2228,7 @@ grow = [
   [56, "Let a hostless test hold back the reply to an app call. `defer call \"<name>\"` keeps replies to an app source or package operation pending, and `release call \"<name>\" [times N]` delivers them in the order they became ready."],
   [14, "`exact verify` names a limit of its analysis that no edit of the app removes as not proven, apart from what the author can settle (LLP 1194 D2.1)."],
   [89, "Run exact:secrets in hostless tests and refuse disclosed values. An app.ts that imports exact:secrets can now run in exact test and exact verify."],
+  [276, "A browser test answers, fails and holds the calls of the app and of its sign-in, with the table and the deferrals of a hostless test, and its server sends every file of the publication"],
 ]
 
 [[piece]]
