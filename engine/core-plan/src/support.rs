@@ -159,6 +159,7 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         "prop.decorations" if FIELD_PAINT && host == crate::AdmissionHost::UIKit => {
             Some(Column(crate::vocab::PropId::Decorations as u16, K::Str))
         }
+        "style.cursor" if appkit => Some(Paint(crate::vocab::StyleId::Cursor as u16)),
         "style.transition" if !apple => Some(Metadata),
         // The system places UIKit menus, so an app without a panel links no side.
         "style.position_area" if !apple || !POPOVER_SIDE => Some(Metadata),
@@ -169,7 +170,6 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         "handlers.event.toggle" if !appkit => None,
         "command.showPopover" | "command.hidePopover" if !apple => None,
         "style.resize" if !appkit => None,
-        "style.cursor" if appkit => Some(Paint(crate::vocab::StyleId::Cursor as u16)),
         #[cfg(any(not(exact_core_product), exact_vector_clips))]
         "node.SvgDefs" | "node.SvgClipPath" | "node.SvgMask" | "style.clip_path"
         | "style.svg_mask"

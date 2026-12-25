@@ -16,7 +16,7 @@ fn a_computed_cursor_needs_no_other_paint_or_pointer_handler() {
         );
         let plan = contract::compile(&source).unwrap();
         let appkit = exact_core_link::emit_appkit(&plan, false, false, true, false).unwrap();
-        assert!(appkit.contains("BOUND"), "{view}: {appkit}");
+        assert!(appkit.contains("paint: Some("), "{view}: {appkit}");
         // The other hosts keep their own pointer. They take the app and link nothing for it.
         let uikit = |p| exact_core_link::emit_uikit(p, false, false, true, false).unwrap();
         for emit in [
@@ -26,7 +26,7 @@ fn a_computed_cursor_needs_no_other_paint_or_pointer_handler() {
         ] {
             let links: String = emit(&plan);
             assert!(!links.contains("PaintOp"), "{view}: {links}");
-            assert!(!links.contains("paint::BOUND"), "{view}: {links}");
+            assert!(!links.contains("paint: Some("), "{view}: {links}");
         }
     }
 }
