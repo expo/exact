@@ -1040,6 +1040,7 @@ grow = [
   [8, "An app that declares `watch` gets a native Apple Watch app inside its iPhone app, with its own identity, signing inputs and source checks (LLP 1126.002 D9, D10)."],
   [7, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
   [14, "Lets an app with its own Swift module run its app.ts from the prebuilt module SDK, and refuses by name a host pack that cannot."],
+  [7, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
 ]
 
 [[piece]]
@@ -2094,6 +2095,7 @@ grow = [
   [8, "Give the two host builders room for the next change. A source file holds at most 1,500 lines. core_product.rs has 1,452 and 64 changes in two days, links_desktop.rs 1,466 and 42, and the macOS build_tests.rs 1,495 and 25."],
   [198, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [51, "An iOS page can keep its navigation bar clear or opaque while it scrolls, and keep it minimized until the scroll reaches the top."],
+  [434, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
 ]
 
 [[piece]]
@@ -3243,6 +3245,7 @@ grow = [
   [16, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [28, "Every reader of a product's links asks the admitted plan, the one copy the engine keeps."],
   [47, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
+  [83, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
 ]
 
 [[piece]]
@@ -6286,6 +6289,7 @@ grow = [
   [9, "Give the two host builders room for the next change. A source file holds at most 1,500 lines. core_product.rs has 1,452 and 64 changes in two days, links_desktop.rs 1,466 and 42, and the macOS build_tests.rs 1,495 and 25."],
   [1, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [97, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
+  [116, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
 ]
 
 [[piece]]
