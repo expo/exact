@@ -51,8 +51,59 @@ component App
   The optional key is text; the offset is signed CSS pixels into the row on the list's axis.
 - `scrollTop=y` on a scroller moves it only when `y` changes, so a second "top" does
   nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`).
+- To rest on a card or a page, use `scroll-snap-type` and `scroll-snap-align`
+  (`contract vocab snap`).
 
 More: docs/contract-grammar.md#host-commands (`scrollIntoView`)
+
+## snap: a scroller that comes to rest on a card or a page
+names: snapping, scroll-snap, paging, pager, carousel
+
+Put `scroll-snap-type` on the `scroll` and `scroll-snap-align` on each element it can rest on.
+
+```contract
+component App
+  view
+    scroll display="flex" flex-direction="row" gap=12 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" aria-label="Cards"
+      for name in ["Monday", "Tuesday", "Wednesday"] key=name
+        column width="80%" height=160 flex-shrink=0 padding=16 background-color="-exact-fill" scroll-snap-align="center"
+          text name
+```
+
+- `"x mandatory"`, `"y mandatory"` and `"both mandatory"` always rest on an element. `"x"`,
+  `"y"` and `"both"` do so only near one.
+- `scroll-snap-align` is `"start"`, `"center"` or `"end"`. `scroll-padding` moves the edges.
+- `scroll-snap-stop="always"` stops a flick at the next element: the web, iOS and Android.
+  `exact check` refuses it for macOS, Linux and Windows, which take the other two.
+
+## rich-text: a highlighted or pressable word in a paragraph
+names: runs, highlight, attributed-string, inline-link
+
+Put `text` inside a `text`. Each inner one keeps its own font, colour and action, and the
+words wrap as one paragraph. A `button` or `link` cannot go there.
+
+```contract
+component App
+  state shown = false
+  action show
+    shown = !shown
+  view
+    column padding=16 gap=12
+      text
+        text "Read the "
+        text "rules" role="link" color="LinkText" press=show
+        text " and fill in the "
+        text "marked" background-color="light-dark(#ffe58f, #5c4a00)"
+        text " fields."
+      if shown
+        text "No shoes on the mats."
+```
+
+- `press` needs a `role`. With `role="link"` it works on the web, iOS, Android and macOS; macOS
+  ignores a click on a word with `role="button"`. For a location, write `href` in its place.
+- On Linux and Windows a word in a paragraph takes no press. Put a `button` beside the text.
+- macOS and the Linux desktop do not draw a word's `background-color`. Set its `color` or
+  `font-weight` too.
 
 ## loading: what shows before the data, and while it loads
 names: spinner, skeleton, baked, bake, first-frame
@@ -117,8 +168,12 @@ component App
       text `${spots} ${spots == 1 ? "spot" : "spots"} left` testId="spots"
 ```
 
-Contract has no `Intl.PluralRules`: a language with more forms gets its strings from the
-data module.
+With translated text, write each language's forms in its catalog and call `t("due", count=due)`.
+`strings/en.json` has CLDR's categories (`one`, `few`, …) or whole numbers, and `*` for the rest:
+
+```json
+{ "due": ".input {$count :number} .match $count one {{1 card due}} * {{{count} cards due}}" }
+```
 
 ## choice: one value from two to five (a preset, units, a period)
 names: segment, segments, radiogroup, radio, segmented, segmented-control, segmentedcontrol, UISegmentedControl, checklist, multi-select, multiselect
@@ -1776,22 +1831,29 @@ More: docs/recipes/forma.md, docs/recipes/theme.md
 ## media: a layout by width, where CSS has `@media`
 names: @media, responsive, media-query, media-queries, breakpoint, breakpoints, matchMedia, container-query
 
-There is no `@media` rule. Most layouts by width need none, as in CSS: a grid of
+A `style` or an element takes `@media (min-width: 640px):` and `@media (max-width: 480px):` with
+the rows for that window width, bounds included. An element's own attributes win over its style's
+`@media` rows. Many layouts need none, as in CSS: a grid of
 `repeat(auto-fill, minmax(min(100%, 12rem), 1fr))` columns, or flex items that wrap at a basis
-(`flex-wrap="wrap"` and `flex="1 1 280px"`), fit as many columns as the width holds. To choose by
-width, read the viewport and branch: `viewport.width >= 640` is `@media (width >= 640px)`. A
-rendered page that compares it carries the comparison as a media query, so a page waiting for the
-reader wakes where the width differs.
+(`flex-wrap="wrap"` and `flex="1 1 280px"`), fit as many columns as the width holds. To show
+other elements by width, read the viewport and branch: `viewport.width >= 640` is
+`@media (width >= 640px)`. A rendered page that compares it carries the comparison as a media query,
+so a page waiting for the reader wakes where the width differs.
 
 ```contract
 type Viewport = {
   width: number,
 }
 
+style Page
+  gap=16 padding=16
+  @media (max-width: 480px)
+    padding=8
+
 component App
   resource viewport = exactViewport() as shape Viewport
   view
-    column gap=16 padding=16
+    column class=Page
       column display="grid" grid-template-columns="repeat(auto-fill, minmax(min(100%, 12rem), 1fr))" gap=12
         for n in ["Bulbasaur", "Ivysaur", "Venusaur"] key=n
           text n testId=`card-${n}`

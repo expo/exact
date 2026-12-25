@@ -20,7 +20,7 @@ Choose a section by ID prefix.
 - [Imports and blocks](#imports-and-blocks): `contract-*`
 - [First frame](#first-frame): `bake-*`
 - [App manifests](#app-manifests): `manifest-*`, `app-*`, `grant-*`, `intents-*`, `module-*`, `quick-actions-*`, `search-index-*`, `strings-*`
-- [Hosts and targets](#hosts-and-targets): `android-*`, `character-range-*`, `event-stream-*`, `focus-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `screenshot-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
+- [Hosts and targets](#hosts-and-targets): `android-*`, `character-range-*`, `event-stream-*`, `focus-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `screenshot-*`, `send-key-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
 - [Design files](#design-files): `forma-*`
 - [Data and sources](#data-and-sources): `data-*`, `source-*`, `call-*`
 - [Widgets, watch and terminal](#widgets-watch-and-terminal): `snapshot-*`, `watch-*`, `terminal-*`
@@ -175,15 +175,16 @@ component App:
   view:
     column:
       for id in [1, 2] key=id:
-        Row()
+        if id == 1:
+          Row()
 component Row:
-  mutation saved as shape string
+  resource title = read() as shape string
   view:
-    text "Ready"
+    text title
 ```
 
 ```text
-5:9 [syntax-child-request-place] `Row` owns mutation `saved`, which can finish after this use unmounts. Declare it in the root and pass the action that sends it as a prop.
+6:11 [syntax-child-request-place] `Row` cannot own a read here. Keep it mounted for the whole row of one nonvirtualized `for`, or declare the resource in the root and pass its value as a prop.
 ```
 
 ### `syntax-child-request-state`
@@ -635,7 +636,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-expected-string`
@@ -705,6 +706,37 @@ an `…` is a heading of level …: drop its `…`, or write `text … role="hea
 
 ```text
 `Id` carrier must be `string` or `number`, found `…`
+```
+
+### `syntax-inline-copies`
+
+```contract
+component App:
+  state on = false
+  view:
+    column:
+      Wrap(on=on):
+        Wrap(on=on):
+          Wrap(on=on):
+            Wrap(on=on):
+              Wrap(on=on):
+                Wrap(on=on):
+                  Wrap(on=on):
+                    text "leaf"
+component Wrap(on: bool):
+  slot
+  view:
+    column role="group" aria-label="wrap":
+      if on:
+        children
+        children
+      else:
+        children
+        children
+```
+
+```text
+12:21 [syntax-inline-copies] The page holds more than 4096 copies of this, because the calls around it draw `children` at several places: `Wrap`. Draw `children` at one place in each and put the conditions on what surrounds it
 ```
 
 ### `syntax-inline-depth`
@@ -3821,7 +3853,7 @@ component App:
 ```
 
 ```text
-3:43 [type-refreshes-not-resource] `page` is not a resource: `refreshes` names this component's resources
+3:43 [type-refreshes-not-resource] `page` is not a resource of this component. To refresh a root resource, declare the mutation in the root and pass the save action to the child.
 ```
 
 ### `type-refused-idiom`
@@ -4110,6 +4142,16 @@ component App:
 3:20 [type-scroll-into-view] a keyed reveal needs a `list virtualized=true` with `id="feed"`. To reveal an element, use `scrollIntoView("feed")` without a key
 ```
 
+### `type-send-key`
+
+```text
+Declare `…` as `parallel` or remove `key=` from this send.
+Supply `key=` on every send to `…`.
+Use `on failed(e)` or supply `key=` on every parallel send to `…`.
+Use a `…` key for `…` here as on its other sends. This key has type `…`.
+Use a string, number or bool as the key for `…`. This expression has type `…`.
+```
+
 ### `type-send-midi`
 
 ```contract
@@ -4324,6 +4366,7 @@ component A:
 `…` fills in text, so it is a number, string, or bool, not `…`
 `…` is given twice
 a placeholder is filled by name: `t("key", name=value)`
+strings/….json chooses "…" …
 ```
 
 ### `type-strings-key`
@@ -6707,14 +6750,13 @@ component App:
 ### `lower-fn-depth`
 
 ```text
-`…` expands too deeply
+… calls go more than … deep. The most steps so far: …. Give a value that several places read its own `derive`, and move a long calculation to `app.ts` behind a `resource`
 ```
 
 ### `lower-fn-size`
 
 ```text
-`fn` expansion exceeded … steps: move shared work into a `derive`
-`…` expands past … calls: move shared work into a `derive`
+… expands past …. The most steps so far: …. Give a value that several places read its own `derive`, and move a long calculation to `app.ts` behind a `resource`
 ```
 
 ### `lower-font-duplicate`
@@ -8460,6 +8502,7 @@ component App:
 ```text
 `t` needs its key and the app's tables
 a placeholder is filled by name
+give `t` the value it chooses by
 shorten `…` in strings/en.json to at most … bytes
 ```
 
@@ -8581,8 +8624,8 @@ an `svg` or `g` holds SVG elements (svg, g, path, polyline, polygon, circle, ell
 ### `lower-svg-length`
 
 ```text
-`…()` on SVG `…` is refused: use user units (unitless), px, in, cm, mm, pt, pc or %, with no space before the unit
-`…` on SVG `…` is refused: use user units (unitless), px, in, cm, mm, pt, pc or %, with no space before the unit
+`…()` on SVG `…` is refused: use user units (unitless), px, in, cm, mm, Q, pt, pc or %, with no space before the unit
+`…` on SVG `…` is refused: use user units (unitless), px, in, cm, mm, Q, pt, pc or %, with no space before the unit
 ```
 
 ### `lower-svg-use-foreign-object`
@@ -9234,6 +9277,7 @@ Use openBrowser from … on … in a standalone app without ….
 `…` does not support the `…` slice on `…`. …
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` from `launch` in app.json for iOS.
+… cannot load `exact:secrets`. Remove the import from this target's entry.
 … is not supported on `…`: …
 ```
 
@@ -10067,12 +10111,15 @@ Read the full message for this ID in the compiler output for your program.
 ### `strings-placeholder`
 
 ```text
+"…" chooses its text by `$…`, and ….json by `$…`
 "…" has `{…}`, which its ….json text does not
 ```
 
 ### `strings-table`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+rename …: it cannot begin with a message that has arms, and then U+001F
+```
 
 ### `strings-unknown-key`
 
@@ -10166,6 +10213,12 @@ Rebuild the plan for … to read exactPage().platform
 
 ```text
 `…` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`.
+```
+
+### `send-key-target`
+
+```text
+`…` cannot track parallel sends to `…` by `key=`. Use distinct mutations for fixed IDs or an app-owned write store for a dynamic list.
 ```
 
 ### `share-file-target`
@@ -11384,7 +11437,7 @@ a snapshot has no timer or `every`; return dated entries from the refresh functi
 ### `terminal-refused`
 
 ```text
-`…` on `…`: a terminal entry cannot draw `…`
+`…` on `…`: a terminal entry cannot draw `…`…
 ```
 
 ### `terminal-tag`
@@ -11594,10 +11647,6 @@ formatting would change the parsed program; source was not written
 ```
 
 ### `lean-unexpanded`
-
-Read the full message for this ID in the compiler output for your program.
-
-### `migrate-scoped-property`
 
 Read the full message for this ID in the compiler output for your program.
 

@@ -628,6 +628,7 @@ struct TextAreaProbeMain {
 
     checkMixedTextarea(host, s, area)
     checkMixedField(host, s, single)
+    checkSpacing(host, s, single, area)
     check(area.becomeFirstResponder(), "textarea refused focus")
 
     s.hints[2]!.content_sizing = 1
@@ -977,10 +978,17 @@ struct TextAreaProbeMain {
       return host.textView(sourceEditor, editMenuForTextIn: range, suggestedActions: suggested)
     }
     check(menu() == nil, "plain textarea gained a format menu")
+    check(sourceEditor.smartDashesType == .default, "ordinary text lost its smart dashes")
     var hints = ExactSceneFieldHints()
     hints.node = 4
     hints.markdown = 1
     s.hints[4] = hints
+    _ = sourceEditor.resignFirstResponder()
+    check(sourceEditor.becomeFirstResponder(), "source editor did not focus again")
+    check(
+      sourceEditor.smartDashesType == .no && sourceEditor.smartQuotesType == .no,
+      "Markdown source kept smart dashes or quotes")
+    sourceEditor.selectedRange = word
     let actions = menu()?.children ?? []
     check(actions.map { $0.title } == ["Cut", "Copy", "Format"], "system actions must survive")
     func bold(_ actions: [UIMenuElement]) -> UIAction {

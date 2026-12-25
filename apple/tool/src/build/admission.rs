@@ -23,7 +23,7 @@ pub(super) struct Admitted {
     pub(super) origin: Option<origin::Origin>,
     pub(super) haptics: haptics::Patterns,
     pub(super) app_bytecode: Option<Vec<u8>>,
-    pub(super) share_bytecode: Option<Vec<u8>>,
+    pub(super) share_code: Option<share_target::ShareCode>,
     pub(super) standalone_drawers: Vec<String>,
 }
 
@@ -54,7 +54,7 @@ pub(super) fn admit(
     let mut origin = None;
     let mut haptics = haptics::Patterns::default();
     let mut app_bytecode = None;
-    let mut share_bytecode = None;
+    let mut share_code = None;
     let compiled = if reference {
         reject_if!(manifest.json.get("controls").is_some() =>
             Failure::check("Remove controls from the reference app or build a standalone app."));
@@ -70,6 +70,8 @@ pub(super) fn admit(
             | BuildAction::LinkSimulatorApp
             | BuildAction::LinkOwn(core_product::Own::Core | core_product::Own::DynamicCore)
             | BuildAction::LinkObserved(core_product::Own::Core) => origin::Target::Core,
+            #[cfg(test)]
+            BuildAction::ListSwift(..) => origin::Target::Core,
             _ => origin::Target::Standalone(app_dir, compile_only),
         };
         let (compiled, selected) =
@@ -90,7 +92,7 @@ pub(super) fn admit(
         manifest
             .admit_data_actor(standalone, development)
             .map_err(|why| Failure::finding(why, &fix))?;
-        own.config.data_actor = manifest.data_actor().map(str::to_owned);
+        own.config.data_actor = manifest.data_actor();
         let bytes = compiled.0.encode();
         if origin.as_ref().is_none_or(|o| o.account_sources) {
             app_bytecode = app_bytecode::resolve(
@@ -105,7 +107,7 @@ pub(super) fn admit(
         widgets::check(manifest, &compiled.0, standalone && development).map_err(Failure::check)?;
         if resident.is_none() && (!compile_only || manifest.json.get("share_target").is_some()) {
             publication::check_extensions(&manifest.json, &compiled.0, standalone)?;
-            share_bytecode = share_target::handler(&manifest.json, &compiled.1, true, development)
+            share_code = share_target::handler(&manifest.json, &compiled.1, true, development)
                 .map_err(Failure::check)?;
         }
         let has_world = !app_worlds.is_empty();
@@ -179,7 +181,7 @@ pub(super) fn admit(
         origin,
         haptics,
         app_bytecode,
-        share_bytecode,
+        share_code,
         standalone_drawers,
     })
 }

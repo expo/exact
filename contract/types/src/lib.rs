@@ -355,6 +355,7 @@ pub struct Scope {
     write_ids: Vec<(Span, u32)>,
     action_captures: Option<Arc<[usize]>>,
     paginated: Arc<[u32]>,
+    send_keys: Arc<BTreeMap<usize, Ty>>,
 }
 
 impl Scope {
@@ -498,6 +499,8 @@ pub struct ComponentTypes {
     pub resources: Vec<Ty>,
     /// Mutation reply types, `T` (the name reads as `option<T>`).
     pub mutations: Vec<Ty>,
+    /// Scalar send keys by mutation index.
+    pub send_keys: Arc<BTreeMap<usize, Ty>>,
     /// Action parameter types, per action.
     pub actions: Vec<Vec<Ty>>,
     /// The data seam's signatures (LLP 1027 D2): for each source name a
@@ -658,6 +661,7 @@ impl Types {
             component: Arc::from(c.name.as_str()),
             action_captures: calls::captures(c),
             paginated: pages::indices(c),
+            send_keys: ct.send_keys.clone(),
             ..Scope::default()
         };
         scope.push(names);

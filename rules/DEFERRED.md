@@ -116,20 +116,21 @@ than the beta still needs that reason answered.
 
 - **Kept secrets from stateless TypeScript** (LLP 1172.009.000 D1–D6,
   LLP 1209.001 D1). The owner waiver of 2026-12-23 covers `exact:secrets`
-  for the phone and watch entries of an authenticator app. Stateless calls
-  may read declared `secret.keep` names. Only a one-shot `send` may write or
+  for the phone and watch entries of an authenticator app, including
+  compiler checks and hostless testing. Each host refuses the import
+  until qualified under D5. Stateless calls may read eligible `secret.keep`
+  names. Only a one-shot `send` may write or
   remove them. Sign-in and header credentials stay with the account door.
   watchOS allows only reads, and the web is excluded.
 - **Refusing unnamed dialogs on non-web hosts** (LLP 1172.024 V11).
   Web admission checks `dialog` elements and literal `dialog` and `alertdialog`
   roles (LLP 1172.011 E6). Extend the check to each other host once its
   accessibility tree confirms which attributes and alert titles supply a name.
-- **Compile-time selection of `page.platform` branches** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
-  Both arms remain subject to target admission in the beta, except that web
-  admission passes over a `share` that only another host reaches. Reopen selection
-  after beta once every reader shares one resolved tree, both arms pass the
-  language checks now in lowering, and the migration preserves plan bytes,
-  web output and diagnostics across the app corpus.
+- **Compile-time selection of `page.platform` outside a view's `if`** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
+  The owner waiver of 2026-12-23 covers the arms of an `if` in a view: a named target
+  leaves out the arms it never shows. Target admission still covers both alternatives of
+  an attribute, both arms of an `if` in an action, and the images and packages of an arm
+  that is left out. Web admission passes over a `share` that only another host reaches.
 - **Verification-only syntax in ordinary app source** (`Id<T, carrier>`, `parseId`, `formatId`;
   LLP 1196). It stays opt-in until real apps show it earns its place (D6).
 - **A second primary authoring surface.** Contract is the primary surface (LLP 1207 D6).
@@ -207,7 +208,8 @@ than the beta still needs that reason answered.
 - **One TypeScript data actor per session between navigation resets** (LLP 1192 D1,
   LLP 1209.001 D1). The panel granted this beta waiver on 2026-12-19,
   pending owner ratification, for the session client port. It covers one
-  declared source in ordinary standalone iOS and macOS development apps.
+  actor in ordinary standalone iOS and macOS development apps. The owner
+  waiver of 2026-12-23 lets several sources share that actor.
   The Apple worker retains its realm from first use until navigation
   resets, the session ends or code changes. Standalone apps must reset
   navigation on every account change. Changing only the user in state
@@ -241,8 +243,10 @@ than the beta still needs that reason answered.
 - **Inline SVG on Apple hosts** (LLP 1177.019 §2). The owner waiver of
   2026-12-23 covers literal affine transforms on UIKit and AppKit, and
   local static clips and opaque white geometric masks on UIKit. A shipping
-  app port uses 369 clip paths. External references, bounding-box content
-  units and translucent masks remain outside this subset.
+  app port uses 369 clip paths. The owner released local static linear and
+  radial gradients on UIKit on 2026-12-23. External references, bounding-box
+  content units, translucent masks, repeated gradients and focal points
+  remain outside this subset.
 
 - **Computed one-shot delays** (LLP 1172.013 E11, LLP 1217.000 D4).
   The 2026-12-18 beta waiver covers `after(expr, action)` on a task with
@@ -251,7 +255,9 @@ than the beta still needs that reason answered.
   and scheduling options keep their literal rules.
 
 - **Mutation failure handlers** (LLP 1217.000 D4, LLP 1172.013 E11), granted 2026-12-18 under the owner's delegation, pending ratification.
-  The waiver covers only `on failed(e)` on mutations. Answers keep `then`.
+  The waiver covers `on failed(e)` on mutations. Answers keep `then`.
+  The owner waiver of 2026-12-23 also releases `key=` on parallel sends,
+  `pending(m, key)` and the optional second parameter in `on failed(e, key)`.
   Cancellation arms and sending the same mutation from its handler remain deferred.
 
 - **Standalone calendar labels** (LLP 1172.011 E1). The owner waiver of
@@ -267,6 +273,12 @@ than the beta still needs that reason answered.
   app is unnamed and unverified. The Contract reference uses currency and percent
   in its [dashboard pattern](../contract/reference/docs/patterns/dashboard/app.contract)
   and [money recipe](../contract/reference/docs/recipes/money.md).
+
+- **Formats in the app's language on iOS** (LLP 1060 §2). The owner waiver of 2026-12-23
+  covers `formatDate`, `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` with
+  string tables on iOS. A weekly chart names its bars in Japanese with them, and a reading
+  streak its first and last day. All five remain deferred on Android and Linux in other
+  languages than `en-US`.
 
 - **Manual iOS update checks** (LLP 1207 D8, LLP 1172.014 E8), granted 2026-12-18 under the owner's delegation, pending ratification.
   The food log settings screen can call `deliveryCheck()` when the app
@@ -412,7 +424,7 @@ than the beta still needs that reason answered.
   ([LLP 1209.009](../llp/1209.009-authoring-ergonomics-and-ide-tooling.rfc.md) D3): compiler-table
   syntax grammar (`P11`/`P15`), `exact fmt`, and save-time `exact check --json` diagnostics.
   The owner waiver of 2026-12-23 admits `exact lsp` for live Contract checks,
-  symbol navigation, rename, formatting and suggested edits.
+  completion, symbol navigation, rename, formatting and suggested edits.
 - **Reactive documents, server-driven screens, and streamed widgets**
   ([LLP 1210](../llp/1210-server-driven-ui-and-streamed-widgets.research.md),
   [LLP 1210.000](../llp/1210.000-reactive-documents-and-streamed-widgets.rfc.md) D1–D7; owner
@@ -505,8 +517,9 @@ than the beta still needs that reason answered.
   `<audio>` playback, media events, local asset hashing, and gallery/route transition pause/cleanup,
   preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`). Standalone iOS
   `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
-  `currentTime` and `fastSeek`. `fastSeek` also moves a Web `video` or `audio` and a video of a
-  standalone iOS app (owner waiver 2026-12-23).
+  `currentTime` and `fastSeek`. A standalone iOS `video` reports the same events. `fastSeek` also
+  moves a Web `video` or `audio` and a video of a standalone iOS or Mac app (owner waiver
+  2026-12-23).
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)

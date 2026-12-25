@@ -9,10 +9,10 @@ extension SessionView {
   }
 
   private func eligibleKeyView(_ id: UInt32, in snapshot: Snapshot, owner: NSWindow) -> NSView? {
-    guard let node = snapshot.node(id), node.width > 0, node.height > 0,
-      node.flags & SceneFlag.disabled == 0,
+    guard let node = snapshot.node(id), node.flags & SceneFlag.disabled == 0,
       let view = sequentialKeyView(id, kind: node.kind), view.acceptsFirstResponder,
-      view.window === owner, !view.isHiddenOrHasHiddenAncestor
+      view.window === owner, !view.isHiddenOrHasHiddenAncestor,
+      node.width > 0 && node.height > 0 || (view as? SceneLinkTextView)?.inlineBox != nil
     else { return nil }
     return view
   }
@@ -102,8 +102,11 @@ extension SessionView {
   }
 
   // One viewport hit serves both hover and the cursor (LLP 1252 D3).
-  func updatePointerTarget(windowPoint: NSPoint, motion: NSEvent? = nil, resting: Bool = false) {
-    let hit = contentHit(at: windowPoint)
+  func updatePointerTarget(
+    windowPoint: NSPoint, motion: NSEvent? = nil, resting: Bool = false, in pane: NSView? = nil
+  ) {
+    if pane == nil { clearAppPointedPopover(self) }
+    let hit = contentHit(at: windowPoint, in: pane)
     // A list moving under a resting pointer hands hover to its row once it settles.
     if resting, appDefersRestingPointer(hit) { return }
     if let motion { pointerInput.moved(self, motion, hit) }
@@ -128,7 +131,13 @@ extension SessionView {
   }
 
   func refreshPointerTarget() {
-    guard let key = pointerRoot.window, key.isKeyWindow, !routeSheets.transitioning else { return }
+    guard !routeSheets.transitioning else { return }
+    if let (page, screen) = appPointedPopover(self), let window = page.window {
+      updatePointerTarget(
+        windowPoint: window.convertPoint(fromScreen: screen), resting: true, in: page)
+      return
+    }
+    guard let key = pointerRoot.window, key.isKeyWindow else { return }
     updatePointerTarget(windowPoint: key.mouseLocationOutsideOfEventStream, resting: true)
   }
 
@@ -147,30 +156,40 @@ extension SessionView {
     if macosHasHover, event.type == .leftMouseDown, event.belongs(to: sender),
       activePointerRoot(in: sender) != nil, tracksPointer(event)
     {
+      clearAppPointedPopover(self)
       updateHover(contentHit(at: event.locationInWindow))
     }
     return handled
   }
 
+  override func mouseEntered(with event: NSEvent) {
+    guard tracksPointer(event) else { return pointAppPopover(self, event) }
+    guard appPointedPopover(self) != nil else { return }
+    updatePointerTarget(windowPoint: event.locationInWindow)
+    currentCursor.set()
+  }
+
   override func mouseMoved(with event: NSEvent) {
-    guard tracksPointer(event) else { return }
+    guard tracksPointer(event) else { return pointAppPopover(self, event) }
     updatePointerTarget(windowPoint: event.locationInWindow, motion: event)
   }
 
   func leavePointer() {
+    clearAppPointedPopover(self)
     interest.update(self, nil, keyboard: false)
     updateHover(nil)
     currentCursor = pointerInput.cursor(nil) ?? .arrow
   }
 
   override func mouseExited(with event: NSEvent) {
-    guard tracksPointer(event) else { return }
+    guard tracksPointer(event) else { return pointAppPopover(self, event) }
+    guard appPointedPopover(self) == nil else { return }
     leavePointer()
     currentCursor.set()
   }
 
   override func cursorUpdate(with event: NSEvent) {
-    guard tracksPointer(event) else { return }
+    guard tracksPointer(event) else { return pointAppPopover(self, event) }
     updatePointerTarget(windowPoint: event.locationInWindow)
   }
 

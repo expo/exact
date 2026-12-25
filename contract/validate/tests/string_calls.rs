@@ -43,6 +43,7 @@ fn example(f: Stdlib) -> Option<&'static str> {
         "trim" => "body.trim()",
         "join" => r#"words.join(", ")"#,
         "formatDate" => r#"formatDate(n, 0, "medium")"#,
+        "formatDateRange" => r#"formatDateRange(body, body, "medium")"#,
         "formatNumber" => r#"formatNumber(n, "decimal")"#,
         "replaceAll" => r#"body.replaceAll("t", "s")"#,
         "toLowerCase" => "body.toLowerCase()",
@@ -51,6 +52,8 @@ fn example(f: Stdlib) -> Option<&'static str> {
         "formatDecimal" => "formatDecimal(n, 2)",
         "formatDay" => r#"formatDay(n, n, 0, "day")"#,
         "escapeHtml" => "escapeHtml(body)",
+        "formatShortcut" => r#"formatShortcut("Mod+S")"#,
+        "firstGraphemes" => "firstGraphemes(body, 1)",
         "searchParam" | "fragment" | "t" | "encodeRouteSegment" => return None,
         name => panic!("give `{name}`, which returns a string, an example here"),
     })
