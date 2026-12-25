@@ -409,6 +409,10 @@ pub(super) fn archive_command(
             account.is_some_and(|a| a.archive.system_spacing),
             "-spacing",
         ),
+        (
+            account.is_some_and(|a| a.archive.list_selection),
+            "-list-selection",
+        ),
     ])
     .collect();
     // The account archive publishes the scene. Its array IDs must match Scene.swift.
@@ -437,6 +441,7 @@ pub(super) fn archive_command(
                 !(account.archive.system_spacing || development),
                 super::NO_SYSTEM_SPACING,
             ),
+            (account.archive.list_selection, "exact_list_selection"),
         ]));
         let clipboard = app.account_clipboard;
         for feature in selected([

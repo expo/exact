@@ -1085,7 +1085,7 @@ component Panel(shown: bool)
 }
 
 #[test]
-fn origin_archive_selects_the_catalog_reader_and_spacing_from_the_envelope() -> Result<()> {
+fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Result<()> {
     let app = App::new(
         "languages",
         &ORIGIN.replace("    column:", "    column:\n      text t(\"title\")"),
@@ -1098,23 +1098,37 @@ fn origin_archive_selects_the_catalog_reader_and_spacing_from_the_envelope() -> 
             format!(r#"{{"title":"{text}"}}"#),
         )?;
     }
-    let spaced = ORIGIN.replace("    column:", "    column gap=\"-exact-system\":");
+    let spaced = |source: &str| source.replace("    column:", "    column gap=\"-exact-system\":");
+    let cards = ORIGIN
+        .replace("  view:", "  state selected: string[]? = none\n  view:")
+        .replace("list virtualized", "list bind=selected virtualized");
     for (app, selects) in [
-        (App::new("plain-origin", ORIGIN), "plain"),
-        (app, "-localized"),
-        (App::new("spaced-origin", &spaced), "-spacing"),
+        (App::new("plain-origin", ORIGIN), &[][..]),
+        (app, &["-localized"]),
+        (App::new("spaced-origin", &spaced(ORIGIN)), &["-spacing"]),
+        (App::new("cards", &cards), &["-list-selection"]),
+        (
+            App::new("spaced-cards", &spaced(&cards)),
+            &["-list-selection", "-spacing"],
+        ),
     ] {
         let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
-        let ((plan, _), selected) = origin::Origin::select(
+        let ((plan, _), mut selected) = origin::Origin::select(
             &app.source(),
             origin::Target::Standalone(&app.0, false),
             compiled,
             origin::collection_declaration_range,
         )?;
+        let bound = selects.contains(&"-list-selection");
+        selected.account_images = bound;
         let archive = selected.archive;
         let target = catalogue::target(true);
         let typography = crate::selection::typography(&plan);
-        let catalogue = swift_hooks::scene_catalogue(false, false, false, typography, false);
+        let catalogue = swift_hooks::scene_catalogue(bound, bound, false, typography, bound);
+        let hooks = swift_hooks::SwiftHooks {
+            images: bound,
+            ..Default::default()
+        };
         let account = delivery::AccountArchive {
             catalogue: &catalogue,
             archive,
@@ -1128,21 +1142,35 @@ fn origin_archive_selects_the_catalog_reader_and_spacing_from_the_envelope() -> 
             &app.0,
             target,
             (&catalogue, "shown"),
-            (false, archive, &Default::default()),
+            (false, archive, &hooks),
         )?;
         let (_, account) =
             delivery::archive_command(target, "account-origin", Some(account), false)?;
         for args in [origin, account] {
             let dir = args.windows(2).find(|a| a[0] == "--target-dir").unwrap();
-            for (suffix, flag, set) in [
-                ("-localized", "exact_localized", true),
-                ("-spacing", "exact_no_system_spacing", false),
-                ("-spacing", "exact_typography", true),
+            for suffix in ["-localized", "-spacing", "-list-selection"] {
+                assert_eq!(
+                    dir[1].contains(suffix),
+                    selects.contains(&suffix),
+                    "{dir:?}"
+                );
+            }
+            let spacing = selects.contains(&"-spacing");
+            for (flag, set) in [
+                ("exact_localized", selects.contains(&"-localized")),
+                ("exact_no_system_spacing", !spacing),
+                ("exact_typography", spacing || bound),
+                ("exact_list_selection", bound),
+                ("exact_native", bound),
+                ("exact_vectors", bound),
+                ("exact_canvas_images", bound),
+                ("exact_scene_admission", bound),
             ] {
-                let selected = selects == suffix;
-                let has = args.iter().any(|s| s.contains(flag));
-                assert_eq!(has == set, selected, "{selects} {flag}");
-                assert_eq!(dir[1].ends_with(suffix), selected, "{dir:?}");
+                assert_eq!(
+                    args.iter().any(|s| s.contains(flag)),
+                    set,
+                    "{selects:?} {flag}"
+                );
             }
         }
     }

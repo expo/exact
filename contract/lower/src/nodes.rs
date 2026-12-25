@@ -769,7 +769,7 @@ impl Lowerer<'_> {
                 || refused.contains(&a.name.as_str())
                 || a.name == "gesture"
                 || dataset::paint_part(&a.name)
-                || dataset::word(&a.name).is_some()
+                || dataset::authored(tag, &a.name)
             {
                 continue;
             }

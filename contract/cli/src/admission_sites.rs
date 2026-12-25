@@ -5,19 +5,30 @@ use contract_syntax::Span;
 use exact_core_plan::AdmissionSite;
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{
-    bytecode::Instruction, ActionsId, BindingKind, BindingsId, NodesId, Opcode, Plan, StrId,
+    bytecode::Instruction, ActionsId, BindingKind, BindingsId, EventKind, NodesId, Opcode, Plan,
+    StrId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// Uses of `keyframes` that `target` accepts and does not play.
-pub fn resting_animations(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
+/// Uses of `keyframes` and of keyboard events that `target` accepts and does nothing with.
+pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
     use exact_core_plan::BindingKey as _;
     let mut uses = Vec::new();
     if target != "android" {
         return uses;
     }
     for (index, node) in plan.nodes.iter().enumerate() {
+        for id in node.handlers.iter() {
+            let event = match plan.handler(id).event {
+                EventKind::Key => "keydown",
+                EventKind::Keycapture => "keycapture",
+                EventKind::Keyup => "keyup",
+                _ => continue,
+            };
+            let site = AdmissionSite::Handler(NodesId(index as u32), id);
+            uses.push((site, format!("Android does not send `{event}`, so its action never runs, even with a hardware keyboard. Offer the same action as a button, or as `submit` on a field.")));
+        }
         for id in node.bindings.iter() {
             let binding = plan.binding(id);
             let style = [StyleId::Animation, StyleId::ExitAnimation]
@@ -74,6 +85,34 @@ pub fn binding_declarations(
 
 #[path = "press_detail.rs"]
 mod press_detail;
+
+/// A release plan has to supply the raster header. The payload may arrive at runtime.
+pub fn uses_image_data(plan: &Plan) -> bool {
+    use contract_types::url::RASTER_DATA_IMAGE_PREFIXES;
+    use exact_core_plan::BindingKey;
+
+    let raster = |s: &str| {
+        let s = s.trim_start_matches(' ');
+        RASTER_DATA_IMAGE_PREFIXES.iter().any(|prefix| {
+            s.get(..prefix.len())
+                .is_some_and(|h| h.eq_ignore_ascii_case(prefix))
+        })
+    };
+    let mut open = false;
+    for b in plan
+        .bindings
+        .iter()
+        .filter(|b| b.is_prop(PropId::ImageSource))
+    {
+        let mut found = false;
+        open |= !exact_core_plan::closed_string_words(plan, &b, |s| found |= raster(s));
+        if found {
+            return true;
+        }
+    }
+    // A helper or template may supply the header separately from a live payload.
+    open && plan.strings.iter().any(|s| raster(s))
+}
 
 /// The first image that can request a cache-only read, including an inactive choice.
 pub fn cache_only_image(plan: &Plan) -> Option<usize> {
@@ -283,7 +322,10 @@ impl SourceMap {
                 Plan::SPLIT_REMEDY.into(),
             ));
         }
-        if let Some(span) = sites.list_selection.filter(|_| target != "macos") {
+        if let Some(span) = sites
+            .list_selection
+            .filter(|_| !crate::module_targets::can_select_rows(target))
+        {
             errors.push(crate::module_targets::list_selection_refusal(target, span));
         }
         if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
