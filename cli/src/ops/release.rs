@@ -488,7 +488,7 @@ fn build_admitted(request: &Request) -> Outcome {
         .as_ref()
         .ok()
         .filter(|_| request.string("store-input").is_none());
-    if let Some(Err(why)) = packages.map(|m| m.check_icons(&request.cwd, host_str)) {
+    if let Some(Err(why)) = packages.map(|m| m.check_files(&request.cwd, host_str)) {
         return Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, why)]);
     }
     let standalone = contract::Manifest::needs_standalone_build(&manifest, host_str, release);
@@ -1130,7 +1130,7 @@ fn build_macos(
     };
     let (product, packaged) = match build::build_artifacts(&request.cwd, &options, &artifacts) {
         Ok(p) => p,
-        Err(e @ BuildError::AppleSignIn) => {
+        Err(e @ BuildError::ExternalSigning) => {
             let args = ["exact", "build", "macos", "--unsigned"]
                 .into_iter()
                 .chain(release.then_some("--release"));

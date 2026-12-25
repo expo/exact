@@ -8,6 +8,9 @@ import android.content.Intent
 import android.os.Build
 import exact.android.app.Answer
 import exact.android.app.GeneratedLocalCalls
+import exact.modules.exact_notifications.ReminderChannel
+import exact.modules.exact_notifications.ReminderProvider
+import java.util.zip.ZipFile
 import kotlin.coroutines.*
 
 internal typealias CommandTargets = Map<Pair<String, String>, Pair<Any, (String, Map<String, Any?>) -> Unit>>
@@ -28,6 +31,7 @@ private class Session(val android: Activity = Activity()) {
 
     fun send(
         id: String, title: String = "Police", body: String? = null, tapUrl: String? = null, ask: Boolean? = null,
+        channel: String? = null,
     ): Result<ByteArray> {
         val context = ExactModuleContext(androidContext = android)
         context.permission = { name ->
@@ -37,8 +41,9 @@ private class Session(val android: Activity = Activity()) {
         }
         val arguments = Answer().apply {
             list(listOf(Unit), 1) {
-                record(5) {
+                record(6) {
                     option(body, ::text)
+                    option(channel, ::text)
                     text(id)
                     option(ask, ::boolean)
                     option(tapUrl, ::text)
@@ -72,7 +77,16 @@ fun main() {
     first.opens("/alarms/12?from=post")
     check(first.title == "Police" && first.body == "House 12" && first.large == "House 12" && first.icon != 0)
     check(open.asked.isEmpty()) { "asked for a permission that the app has" }
-    check(open.manager.channel?.name == "Ring")
+    check(open.post("a").channel == "default" && open.manager.channels.getValue("default").name == "Ring")
+    open.send("loud", channel = "alarms").getOrThrow()
+    check(open.post("loud").channel == "alarms")
+    val alarms = open.manager.channels.getValue("alarms")
+    check(alarms.name == "Alarms" && alarms.importance == 4)
+    // The build names the sound after the channel's id.
+    check(alarms.sound?.text == "android.resource://dev.exact.ring/raw/exact_sound_423c13f0ca66593d") { "sounds ${alarms.sound}" }
+    val packed = ZipFile("ring/sounds.zip").use { zip -> zip.entries().toList().map { it.name } }
+    check(packed == listOf("raw_exact_sound_423c13f0ca66593d.wav.flat")) { "packed $packed" }
+    open.manager.shown.remove("exact.reminder.loud")
     open.send("b", tapUrl = "/alarms/12?from=post").getOrThrow()
     check(open.post("b").tap.intent.identifier != first.tap.intent.identifier) { "two reminders share one tap" }
     open.send("b", title = "Fire").getOrThrow()
@@ -92,12 +106,22 @@ fun main() {
         check(refused.send("a", ask = true).isFailure) { "a dropped reminder was reported as sent" }
         check(refused.asked.size == 1)
     }
+    val lost = off(true)
+    check(lost.send("a", ask = true, channel = "alarm").isFailure && lost.asked.isEmpty()) { "asked for a post that cannot show" }
     val quiet = off(true)
     check(quiet.send("a").isFailure && quiet.asked.isEmpty()) { "asked without requestPermission" }
     val muted = Session()
     muted.send("a").getOrThrow()
-    muted.manager.channel!!.importance = NotificationManager.IMPORTANCE_NONE
+    muted.manager.channels.getValue("default").importance = NotificationManager.IMPORTANCE_NONE
     check(muted.send("b").isFailure) { "a reminder on a blocked channel was reported as sent" }
+    muted.send("c", channel = "alarms").getOrThrow()
+
+    val own = Session()
+    val provider = ReminderProvider(listOf(ReminderChannel("default", "Notes", 2)))
+    suspend { provider.scheduleLocal(ExactModuleContext(androidContext = own.android), "a", "Read", null, null, null, null) }
+        .startCoroutine(Continuation(EmptyCoroutineContext) { it.getOrThrow() })
+    val notes = own.manager.channels.getValue("default")
+    check(notes.name == "Notes" && notes.importance == 2 && notes.sound == null) { "the app's own default channel lost" }
 
     // Android 12 has no permission to ask for.
     Build.VERSION.SDK_INT = 32
