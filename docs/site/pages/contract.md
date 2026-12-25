@@ -1392,4 +1392,4 @@ When an action succeeds, the page saves its last choice in local storage for thi
 
 If the page reads `clock.resolvedLocale`, keep `resource clock = exactTime()` active. When all clocks are idle, the language switch waits for one to open.
 
-For iOS, Android, Linux and Windows, omit `setLocale` and let the host choose the language. These targets check both arms of `if page.platform == "web"` and reject the command even inside that guard.
+For iOS, Android, Linux and Windows, omit `setLocale` and let the host choose the language. These targets refuse the command. To offer the choice on the web only, put the buttons and their actions in a component of their own and show it under `if page.platform == "web":`.
