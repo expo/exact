@@ -2700,7 +2700,7 @@ component A:
 ```
 
 ```text
-4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, `"weekday"`, `"weekday-narrow"`, written as a string literal; given an expression
+4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, `"weekday"`, `"weekday-narrow"`, `"month"`, `"month-short"`, `"weekday-short"`, written as a string literal; given an expression
 ```
 
 ### `type-frame-command`
@@ -6706,14 +6706,13 @@ component App:
 ### `lower-fn-depth`
 
 ```text
-`…` expands too deeply
+… calls go more than … deep. The most steps so far: …. Give a value that several places read its own `derive`, and move a long calculation to `app.ts` behind a `resource`
 ```
 
 ### `lower-fn-size`
 
 ```text
-`fn` expansion exceeded … steps: move shared work into a `derive`
-`…` expands past … calls: move shared work into a `derive`
+… expands past …. The most steps so far: …. Give a value that several places read its own `derive`, and move a long calculation to `app.ts` behind a `resource`
 ```
 
 ### `lower-font-duplicate`

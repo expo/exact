@@ -310,7 +310,7 @@ fn navigation_helpers(
             ("/*external*/", &external),
             ("/*raw-hash*/", hash(fragments || stack_hash)),
             ("/*stack-hash*/", hash(stack_hash)),
-            ("/*undrawn*/", &crate::regions::skip_undrawn(plan)),
+            ("/*undrawn*/", &crate::regions::skip_undrawn(plan)[0]),
             (
                 "/*fragment*/\n",
                 pick(fragments, "  if(a&&r.contains(a)&&event.cancelable&&windowRepeatFragment(event.destination.url)){event.preventDefault();return true;}\n"),
@@ -782,11 +782,12 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
             selected.facts.transactional.get_or_init(|| true);
         }
         crate::mutation::script(&selected, page, census, census.development, Some(plan))?;
-        let materials = selected.facts.materials.take();
-        plan.facts.materials.borrow_mut().extend(materials);
-        let part_rules = selected.facts.part_rules.take();
-        plan.facts.part_rules.borrow_mut().extend(part_rules);
-        page.route_href |= selected.facts.route_href.get();
+        let (all, route) = (&plan.facts, &selected.facts);
+        let functions = route.printed_fns.take();
+        all.printed_fns.borrow_mut().extend(functions);
+        all.materials.borrow_mut().extend(route.materials.take());
+        all.part_rules.borrow_mut().extend(route.part_rules.take());
+        page.route_href |= route.route_href.get();
         let mut script = std::mem::take(&mut page.activation);
         if !census.refusals.is_empty() {
             page.shape_data.clear();
@@ -886,7 +887,6 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     let view = crate::resource::children(plan, None, None, census)?;
     let runtime = crate::head::simple_patch(plan, &runtime, census)?;
     census.emitted_component_defs.clear();
-    let view_functions = census.view_functions.take();
     let mut runtime = crate::resource::each_runtime(plan, &runtime, false)?;
     crate::projection::nodes::specialize(plan, page, &mut runtime)?;
     js.push_str(&runtime);
@@ -894,14 +894,12 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     if plan.facts.route_href.get() {
         js.push_str(&href_helper(plan)?);
     }
-    if crate::route_window::enabled(plan) {
-        js.push_str(&crate::route_window::runtime(plan, census, false));
-    }
-    js.push_str(&view_functions);
+    js.push_str(&crate::route_window::runtime(plan, census, false));
+    js.push_str(&census.view_functions.take());
     js.push_str("const view=()=>");
     js.push_str(&view);
     js.push_str(";patch(r,view());addEventListener('hashchange',()=>{nav[5]=location.hash.slice(1);patch(r,view());});})();</script>");
-    page.activation = crate::expr::script(plan, js, false, prelude_encodes(plan), census)?;
+    page.activation = crate::expr::script(plan, js, false, prelude_encodes(plan), census, &[])?;
     Ok(())
 }
 // Match exact_location::search_param_url, including form encoding and first match.
@@ -1134,7 +1132,7 @@ pub(crate) fn split_hooks(source: &str, deferred: bool) -> String {
 pub(crate) fn defers_until_stamp(plan: &Plan, data_module: bool) -> bool {
     crate::active::departing_field(plan)
         || !plan.route_guards.is_empty() && operations(plan).reset
-        || crate::commands::selected(plan).queues_window(plan, data_module)
+        || crate::commands::selected(plan).replays_window(plan, data_module)
 }
 
 /// Whether the router keeps more than one stack, so that one can be left.
@@ -1213,14 +1211,17 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     }
     let embed = plan.facts.embed_non_doc.get();
     // The fragment of the page around an embedded app must not decide a guard.
-    let own_hash = embed && !plan.route_guards.is_empty();
+    let guarded = !plan.route_guards.is_empty();
+    let own_hash = embed && guarded;
     let own = format!("const location={{hash:{}}};", requests::OWN_HASH);
     let source = source.replace("/*own-hash*/", pick(own_hash, &own));
     let source = select_template(&source, "embed", embed);
-    let waits = options.data_module && (redirects || !plan.route_guards.is_empty());
+    let waits = options.data_module && (redirects || guarded);
     let source = split_hooks(&source, waits);
     let source = select_template(&source, "keep-arrival", options.has_continuation);
-    let source = select_template(&source, "redirect-link", authored && !redirects);
+    // A guard or an action can answer a link with another page than its address names.
+    let elsewhere = (authored || guarded) && !redirects;
+    let source = select_template(&source, "redirect-link", elsewhere);
     let source = select_template(&source, "commit-blur", redirects);
     let source = select_template(&source, "authored-link", authored);
     let after_history = defers_until_stamp(plan, options.data_module);
@@ -1340,6 +1341,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
             ("/*arrival.pane*/", &pane),
             ("/*arrival.overlay*/", &arrival_overlay),
             ("/*route.blur*/", &blur),
+            ("/*undrawn*/", &crate::regions::skip_undrawn(plan)[1]),
         ],
     )
 }

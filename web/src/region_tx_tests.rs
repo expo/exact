@@ -7,12 +7,7 @@ fn build_app(source: &str) -> (tempfile::TempDir, std::path::PathBuf, exact_op::
     .unwrap();
     std::fs::write(dir.path().join("app.contract"), source).unwrap();
     let out = dir.path().join("out");
-    let built = crate::build(&crate::Build {
-        app: dir.path().into(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let built = crate::build(&crate::tests::options(dir.path(), &out));
     (dir, out, built)
 }
 
@@ -436,12 +431,7 @@ fn seeded_tx_request_resource_tx_split_splits_routes() {
         )
         .unwrap();
     std::fs::write(dir.path().join("app.contract"), &src).unwrap();
-    let built = crate::build(&crate::Build {
-        app: dir.path().into(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let built = crate::build(&crate::tests::options(dir.path(), &out));
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     assert!(
         built.result.get("regions").is_some(),
@@ -494,12 +484,7 @@ fn seeded_tx_request_resource_tx_split_splits_routes() {
     )
     .unwrap();
     let marker = dir.path().join("marker");
-    let built = crate::build(&crate::Build {
-        app: dir.path().into(),
-        out: marker.clone(),
-        development: false,
-        fragment: None,
-    });
+    let built = crate::build(&crate::tests::options(dir.path(), &marker));
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let marked = std::fs::read_to_string(marker.join("index.html")).unwrap();
     let paths = |html: &str| -> serde_json::Value {
@@ -511,12 +496,7 @@ fn seeded_tx_request_resource_tx_split_splits_routes() {
     // Seeded refusal 1: snapshot (`web.url_states`) plans remain excluded from `tx_split`.
     let compiled = contract::compile(&src).unwrap();
     let plan = crate::plan::Plan::new(&compiled);
-    let opts = crate::Build {
-        app: dir.path().into(),
-        out: dir.path().join("out2"),
-        development: false,
-        fragment: None,
-    };
+    let opts = crate::tests::options(dir.path(), &dir.path().join("out2"));
     let census = crate::census::Census::default();
     assert!(
         !super::check_eligible(&plan, &opts, &census, true, false, false),
@@ -1059,5 +1039,57 @@ fn split_routes_keep_the_helpers_their_mutations_call() {
             crate::chunk_api::missing_session_helpers(&template, &["array", "scalar", "urlEncode"])
                 .unwrap();
         assert!(missing.is_empty(), "unbound helpers {missing:?}");
+    }
+}
+
+#[test]
+fn standalone_date_helpers_carry_only_the_names_they_read() {
+    let state = r#"  state day = "2026-12-24"
+  action next:
+    day = "2027-01-01"
+"#;
+    let body = r#"        text "weekday"
+        text formatDate(day, 0, "month")
+        button "Next" press=next
+"#;
+    let plain = format!(
+        "component App:\n{state}  view:\n    column:\n{}",
+        body.replace("        ", "      ")
+    );
+    let split = two_pages("", "", state, body);
+    for (source, tags) in [
+        (&plain, &["de"][..]),
+        (&plain, &["en", "de"]),
+        (&split, &["en", "de"]),
+    ] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
+        let strings = request.app.join("strings");
+        std::fs::create_dir(&strings).unwrap();
+        for tag in tags {
+            std::fs::write(strings.join(format!("{tag}.json")), "{}").unwrap();
+        }
+        std::fs::write(
+            request.app.join("app.json"),
+            format!(
+                r#"{{"app":{{"id":"test.date","name":"Date"}},"strings":{{"base":"{}"}}}}"#,
+                tags[0]
+            ),
+        )
+        .unwrap();
+        let result = crate::build(&request);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let file = if source == &split {
+            result.result["regions"]["templates"]["second"]
+                .as_str()
+                .unwrap()
+                .trim_start_matches('/')
+        } else {
+            "index.html"
+        };
+        let script = std::fs::read_to_string(request.out.join(file)).unwrap();
+        assert!(script.contains("function $dateName("));
+        assert!(script.contains("const $names=") && script.contains("Januar"));
+        assert!(!script.contains("Sonntag"));
     }
 }

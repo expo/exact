@@ -156,7 +156,8 @@ pub use native::{is_module_tag, module_tags, names_tokens_outside_views};
 pub use native_typed::{DeclaredView, EVENT_MARKER};
 pub use selection::{AttributeArms, Selection};
 pub use sites::{
-    ButtonSite, CaptureSites, Declared, EventFields, NodeSite, Origin, Presentation, Sites, Written,
+    ButtonSite, CaptureSites, Declared, EventFields, Expansions, NodeSite, Origin, Presentation,
+    Sites, Written,
 };
 pub use states::PRESS_OPACITY_TO;
 pub use stmts::merge_updates;
@@ -336,7 +337,7 @@ pub(crate) struct Lowerer<'a> {
     /// decided it: `Some(None)` when no table formats otherwise than `en`
     /// (LLP 1054.000.003 D6).
     format: Option<Option<exact_plan::SlotsId>>,
-    narrow_weekdays: bool,
+    date_fields: formats::DateFields,
     /// Only keys read by runtime `t` calls enter the locale tables.
     texts_used: std::collections::BTreeSet<String>,
     /// The surface the plan is for: a terminal entry's block link is not tinted.
@@ -560,7 +561,7 @@ fn lower_with_sites(
         locale: None,
         sets_locale: false,
         format: None,
-        narrow_weekdays: false,
+        date_fields: Default::default(),
         texts_used: Default::default(),
         profile,
         control_parts: Vec::new(),
@@ -590,6 +591,9 @@ fn lower_with_sites(
     *cx = std::mem::take(&mut l.cx);
     match lowered {
         Ok(()) => {
+            if let Some(sites) = &mut l.sites {
+                sites.expansions = std::mem::take(&mut l.b.expansions);
+            }
             let mut plan = std::mem::take(&mut l.b).finish().map_err(|e| LowerError {
                 id: "lower-invalid-plan",
                 message: format!("{e:?}"),
