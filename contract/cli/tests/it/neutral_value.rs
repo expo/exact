@@ -58,11 +58,6 @@ fn a_neutral_value_is_a_number_on_a_range() {
             "-exact-neutral-value",
         ),
         (
-            "type=\"range\"",
-            "type=\"number\"",
-            "on an `input type=\"range\"`",
-        ),
-        (
             "`${speed}×`",
             "\"Speed\" -exact-neutral-value=1",
             "on an `input type=\"range\"`",

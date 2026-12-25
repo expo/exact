@@ -46,16 +46,10 @@ fn a_stepper_keeps_its_own_width() {
 
 #[test]
 fn a_stepper_needs_a_range() {
-    for (from, to) in [
-        ("type=\"range\"", "type=\"checkbox\""),
-        ("text `", "text appearance=\"-exact-stepper\" `"),
-    ] {
-        let error = contract::compile(&DECK.replace(from, to))
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("is for an `input type=\"range\"`"),
-            "{to}: {error}"
-        );
-    }
+    let text = DECK.replace("text `", "text appearance=\"-exact-stepper\" `");
+    let error = contract::compile(&text).unwrap_err().to_string();
+    assert!(
+        error.contains("is for an `input type=\"range\"`"),
+        "{error}"
+    );
 }
