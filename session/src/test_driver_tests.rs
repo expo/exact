@@ -264,9 +264,7 @@ test "fresh":
 
 #[test]
 fn data_wait_does_not_advance_the_virtual_clock() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let outcome = run_fixture(
         r#"component App:
   state phase = "ready"
   action finish:
@@ -276,10 +274,6 @@ fn data_wait_does_not_advance_the_virtual_clock() {
   view:
     text phase testId="phase"
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"test "wait without firing the timer":
   clock data
   clock +99
@@ -287,9 +281,7 @@ fn data_wait_does_not_advance_the_virtual_clock() {
   clock +1
   expect text "phase" == "done"
 "#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+    );
     assert!(outcome.findings.is_empty(), "{:?}", outcome.findings);
     assert_eq!(outcome.text, "1 tests, 0 failed");
 }
@@ -631,6 +623,19 @@ fn request(cwd: &Path, file: &str) -> exact_op::Request {
 
 fn exact_test(cwd: &Path, file: &str) -> exact_op::Outcome {
     crate::cli::authored_test(&request(cwd, file))
+}
+
+fn run_fixture(app: &str, tests: &str) -> exact_op::Outcome {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(dir.0.join("app.contract"), app).unwrap();
+    std::fs::write(dir.0.join("app.test.contract"), tests).unwrap();
+    exact_test(&dir.0, "app.test.contract")
+}
+
+fn run_inline(app: &str) -> exact_op::Outcome {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(dir.0.join("app.contract"), app).unwrap();
+    exact_test(&dir.0, "app.contract")
 }
 
 fn card_app(card: &str) -> Dir {
