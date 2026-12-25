@@ -900,7 +900,7 @@ impl ProtocolCoverage {
         let mut lines: Vec<String> = self.assumptions.iter().map(|a| a.receipt_line()).collect();
         for missing in &self.unmodeled_packages {
             lines.push(format!(
-                "coverage: incomplete (reached unmodeled package `{missing}` without E12 L0/L1 double)"
+                "not modeled: native module `{missing}`; no claim here covers what it answers"
             ));
         }
         lines
