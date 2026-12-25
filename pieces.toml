@@ -2025,6 +2025,7 @@ grow = [
   [16, "A macOS app with a collection keeps the persisted values of its root component in the preference store that other apps use."],
   [94, "Let the actions of an open alert follow the state on iOS. An open iOS alert kept its first actions."],
   [93, "Leave the panic symbolizer out of shipping iOS and Mac apps. The prebuilt standard library links code that names stack frames after a panic."],
+  [185, "A paste is cut before it enters an iOS field, so Undo no longer ends the app."],
 ]
 
 [[piece]]
