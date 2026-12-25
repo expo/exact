@@ -103,6 +103,8 @@ struct StdlibEntry {
     /// string the compiler fills and no call writes (LLP 1054.000.003 D6).
     #[serde(default)]
     locale: bool,
+    #[serde(default)]
+    platform: bool,
     returns: String,
 }
 
@@ -127,7 +129,7 @@ fn fixed_signature(f: &StdlibEntry) -> Option<(String, &'static str)> {
         .params
         .iter()
         .map(String::as_str)
-        .chain(f.locale.then_some("string"));
+        .chain((f.locale || f.platform).then_some("string"));
     for param in params.rev() {
         let pattern = match param {
             "bool" => "(Bool, _)",
@@ -356,10 +358,10 @@ fn validate(schema: &Schema) {
                 i > base_len
                     && !matches!(
                         t.name.as_str(),
-                        "page_targets" | "time_zones" | "scalar_counts"
+                        "page_targets" | "time_zones" | "scalar_counts" | "date_styles"
                     )
             ),
-            "only list_maxima, page_targets, time_zones and scalar_counts extend the base decoder"
+            "only list_maxima, page_targets, time_zones, scalar_counts and date_styles extend the base decoder"
         );
         assert!(!t.component_frames_extension || t.component_extension);
         assert!(
@@ -536,6 +538,7 @@ fn main() {
         zones,
         timeouts,
         scalars,
+        dates,
         ..
     } = product::selected(".");
     if flat {
@@ -550,6 +553,23 @@ fn main() {
     let value: serde_json::Value = serde_json::from_str(&text).expect("format.json parses");
     let mut schema: Schema = serde_json::from_value(value.clone()).expect("format.json shape");
     validate(&schema);
+    // These literals belong to the optional table's digest. The core call keeps
+    // its wire signature so a plan without the table still runs on earlier hosts.
+    let date_table = value["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "date_styles")
+        .unwrap();
+    let styles: Vec<String> = serde_json::from_value(date_table["styles"].clone()).unwrap();
+    let date = schema
+        .stdlib
+        .iter_mut()
+        .find(|f| f.name == "formatDate")
+        .unwrap();
+    for style in &styles {
+        write!(date.params[2], " | {style:?}").unwrap();
+    }
     // Pruning a decoder must preserve the wire IDs of later tables and instructions.
     for (i, t) in schema.tables.iter_mut().enumerate() {
         t.wire_id = i;
@@ -569,6 +589,12 @@ fn main() {
     }
     if !scalars {
         schema.tables.retain(|t| t.name != "scalar_counts");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_date_styles)");
+    if dates {
+        println!("cargo:rustc-cfg=exact_date_styles");
+    } else {
+        schema.tables.retain(|t| t.name != "date_styles");
     }
     if !functions {
         schema.tables.retain(|t| !t.function_extension);
@@ -631,6 +657,8 @@ fn main() {
         schema.format_version
     );
     let _ = writeln!(w);
+    writeln!(w, "/// Additional formatDate styles, in mask order.").unwrap();
+    writeln!(w, "pub const DATE_STYLES: [&str; 3] = {styles:?};").unwrap();
     codec::write_table_ids(&mut w, &schema, &table_digests);
 
     // ---- enums ------------------------------------------------------------
@@ -697,29 +725,38 @@ fn main() {
             let _ = writeln!(w, "            _ => None,\n        }}\n    }}");
             let _ = writeln!(
                 w,
-                "    /// The plan's argument count: the declared parameters, then the\n    /// format locale of a [`Stdlib::localized`] entry."
+                "    /// The plan's argument count: the declared parameters, then the\n    /// format locale or platform when the compiler supplies one."
             );
             let _ = writeln!(
                 w,
-                "    pub fn arity(self) -> usize {{ self.params().len() + usize::from(self.localized()) }}"
+                "    pub fn arity(self) -> usize {{ self.params().len() + usize::from(self.localized() || self.platform()) }}"
             );
-            let _ = writeln!(
-                w,
-                "    /// Whether a call carries the format locale as its last argument, which\n    /// the compiler fills and no call writes (LLP 1054.000.003 D6)."
-            );
-            let _ = writeln!(w, "    pub fn localized(self) -> bool {{ {} }}", {
-                let names: Vec<String> = schema
+            for (method, argument, select) in [
+                (
+                    "localized",
+                    "format locale",
+                    (|f: &StdlibEntry| f.locale) as fn(&StdlibEntry) -> bool,
+                ),
+                ("platform", "platform", |f| f.platform),
+            ] {
+                let names: Vec<_> = schema
                     .stdlib
                     .iter()
-                    .filter(|f| f.locale)
-                    .map(|f| format!("Stdlib::{}", pascal(&f.name)))
+                    .filter(|f| select(f))
+                    .map(|f| format!("Self::{}", pascal(&f.name)))
                     .collect();
-                if names.is_empty() {
-                    "false".to_string()
-                } else {
-                    format!("matches!(self, {})", names.join(" | "))
-                }
-            });
+                writeln!(
+                    w,
+                    "    /// Whether the compiler supplies the {argument} last."
+                )
+                .unwrap();
+                writeln!(
+                    w,
+                    "    pub fn {method}(self) -> bool {{ matches!(self, {}) }}",
+                    names.join(" | ")
+                )
+                .unwrap();
+            }
             let _ = writeln!(
                 w,
                 "    /// Declared parameter types, as the table spells them."

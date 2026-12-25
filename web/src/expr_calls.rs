@@ -90,6 +90,7 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::Trim => Lowered("{0}.trim()"),
         F::ToLowerCase => Lowered("{0}.toLowerCase()"),
         F::ToUpperCase => Lowered("{0}.toUpperCase()"),
+        F::FirstGraphemes => Lowered("$graphemes({0},{1})"),
         F::EncodeURIComponent => Lowered("encodeURIComponent({0})"),
         F::Join => Lowered("{0}.join({1})"),
         F::Concat => Lowered("{0}.concat({1})"),
@@ -117,6 +118,7 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::Push | F::Replace | F::Go | F::Open | F::Reset | F::Stack | F::Top | F::Depth | F::SearchParam | F::EncodeRouteSegment
         | F::Params | F::Fragment | F::Back | F::Select => Elsewhere("a route function, lowered by routes::call where the page carries a router; compared by the routes check"),
         F::UtcOffsetAt => Lowered("$utcOffsetAt({0},{1})"),
+        F::FormatShortcut => Lowered("$shortcut({0},{1})"),
         F::FormatTime => Lowered("$time({0},{1},{2})"),
         F::FormatDate => Lowered("$date({0},{1},{2})"),
         F::FormatDay => Lowered("$day({0},{1},{2},{3})"),
@@ -160,10 +162,11 @@ pub(crate) const fn check(function: Stdlib) -> CallCheck {
         // Route verbs return the previous value and report a declined move
         // through the router, separately from the expression evaluator.
         Open | Push | Replace | Back | Select | Go | Reset | SharedFiles | PerformanceNow
-        | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth
-        | Params | SearchParam | Trim | First | At | FormatDate | StartsWith | EndsWith
-        | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt | FormatDay
-        | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | Fragment => Total,
+        | FormatShortcut | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack
+        | Top | Depth | Params | SearchParam | Trim | First | At | FormatDate | StartsWith
+        | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt
+        | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes
+        | Fragment => Total,
         // Handled by `stdlib_checks_string_extent` / `stdlib_list_stepped` above.
         Join | Concat | Flat | Sum | Split | Range | Slice | Includes | IndexOf
         | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml | ToLowerCase

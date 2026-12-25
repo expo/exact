@@ -824,7 +824,7 @@ impl Pass<'_> {
                 _ => self.unknown_call(Form::Number, args, input),
             },
             Sin | Cos => Value::measured(ONE, Form::Number, input),
-            Trim => Value::measured(first.size, Form::Text, input),
+            Trim | FirstGraphemes => Value::measured(first.size, Form::Text, input),
             Stack => {
                 let size = self.graph.input(Input::RouteStack);
                 let entry = self.opaque(Input::Route);
@@ -852,8 +852,10 @@ impl Pass<'_> {
             IsEmpty | StartsWith | EndsWith => self.other(),
             ToString if self.kind(first) == Some(exact_plan::TypeKind::String) => first,
             ToString | FormatTime | FormatDate | FormatNumber | FormatDecimal | FormatDay
-            | ToFixed | T | EncodeURIComponent | EncodeRouteSegment | ReplaceAll | EscapeHtml
-            | ToLowerCase | ToUpperCase => self.unknown_call(Form::Text, args, input),
+            | FormatShortcut | ToFixed | T | EncodeURIComponent | EncodeRouteSegment
+            | ReplaceAll | EscapeHtml | ToLowerCase | ToUpperCase => {
+                self.unknown_call(Form::Text, args, input)
+            }
             Frame | Measure | RangeFrame | QuerySelectorAll | ElementsFromPoint
             | ElementFromPoint | ScrollMetrics => self.opaque(Input::Geometry),
             SharedFiles => self.opaque(Input::SharedFiles),

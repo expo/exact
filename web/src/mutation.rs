@@ -299,7 +299,7 @@ pub(crate) fn script(
     }
     let texts = crate::texts::runtime(plan, census)?;
     if census.split_regions && crate::texts::loads(plan) {
-        (page.region_edits).extend(crate::texts::continued(&texts, js.len()));
+        (page.region_edits).extend(crate::texts::continued(plan, &texts, js.len()));
     }
     js.push_str(&texts);
     let persisted_slots = crate::web_persist::eligible_slots(plan, census, &reached);
@@ -951,7 +951,7 @@ pub(crate) fn script(
         .unwrap_or_default();
     let sheets = routed && crate::routes::split::declared_sheets(plan);
     if routed {
-        routes.push_str(&crate::route_window::runtime(plan, census, data_module));
+        routes.push_str(&crate::route_window::runtime(plan, census, true));
         if sheets {
             routes.push_str(&crate::routes::split::sheet_runtime(plan));
             inert.push_str("if(row.sheet)routeSheetMount(node,row);");
@@ -1348,7 +1348,10 @@ pub(crate) fn script(
     tail::cold_links(plan, census, &mut head)?;
     let encodes = tail::encodes(plan, page, launch, routed || standalone);
     let head_length = head.len();
-    let mut activation = crate::expr::script(plan, head, !equality.is_empty(), encodes, census)?;
+    let mut activation = {
+        let after = [view.as_str(), js.as_str()];
+        crate::expr::script(plan, head, !equality.is_empty(), encodes, census, &after)?
+    };
     page.boot.root = activation.len() - head_length;
     page.region_edits
         .iter_mut()
