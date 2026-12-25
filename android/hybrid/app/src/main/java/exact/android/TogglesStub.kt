@@ -11,9 +11,8 @@ internal typealias ToggleOwner = ProgressOwner
 internal typealias ToggleHit = CanvasHitState
 
 internal val SceneNode.isToggle get() = false
-internal var CanvasHitResult.first: Int
-    get() = 0
-    set(value) {}
+internal val SceneNode.isToggleLabel get() = false
+internal fun CanvasHitResult.meet(node: SceneNode) {}
 
 internal fun SceneNode.stateWords(context: Context): CharSequence? = null
 internal fun SceneState.trackToggle(node: SceneNode) {}

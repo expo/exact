@@ -7,7 +7,6 @@ import android.graphics.Paint
 import android.widget.CheckBox
 import android.widget.CompoundButton
 import android.widget.Switch
-import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -137,14 +136,30 @@ internal fun Canvas.drawToggle(scene: SceneState, node: SceneNode, w: Float, h: 
     paint.style = Paint.Style.FILL
 }
 
+internal val SceneNode.isToggleLabel get() = kind == KIND_BOX && flags and FLAG_TOGGLE_LABEL != 0
+
 internal open class ToggleHit : CanvasHitState() {
     /** The first node that the touch met. */
     var first = 0
+
+    /** The label around it. */
+    var label = 0
+
+    fun meet(node: SceneNode) {
+        if (first == 0) first = node.id
+        if (label == 0 && node.isToggleLabel) label = node.id
+    }
+}
+
+/** Whether a touch is on a side of a toggle or beside it. No target passes the edge that cuts its toggle off. */
+private fun reaches(at: Float, from: Float, to: Float, size: Float): Boolean {
+    val beside = maxOf(TARGET - size, 0f) / 2f
+    return at >= (if (from > 0f) from else -beside) && at <= (if (to < size) to else size + beside)
 }
 
 /**
- * Gives a touch that no control took to the toggle whose label or touch target it is on. Of two,
- * the nearer one gets it.
+ * Gives a touch that no control took to the toggle whose label it is on, or else to the nearest toggle
+ * whose touch target it is on.
  */
 internal fun CanvasHitResult.pressToggle(
     scene: SceneState,
@@ -154,31 +169,29 @@ internal fun CanvasHitResult.pressToggle(
     transformFor: (Int) -> GestureController.TransformState?,
 ) {
     if (pressableId != 0 || fieldId != 0 || nativeViewId != 0 || videoTap != null) return
+    val holder = if (label != 0) label else first
     var nearest = Float.MAX_VALUE
+    var turned = false
     val place = FieldPlacement()
-    fun SceneNode.shown() = !inert && place.resolve(scene, this, root, 1f, transformFor) && place.alpha > 0f &&
-        place.right > place.left && place.bottom > place.top
-    fun met(box: SceneNode) = first == 0 || first == box.id || scene.isWithin(box.id, first)
     for (toggle in scene.toggles.keys) {
-        if (!toggle.isPressable || toggle.isDisabled || toggle.isPointerNone || !toggle.shown()) continue
-        val left = place.x
-        val top = place.y
-        val fromX = abs((x - left) / place.scale - toggle.shownWidth / 2f)
-        val fromY = abs((y - top) / place.scale - toggle.shownHeight / 2f)
-        val away = hypot(maxOf(fromX - toggle.shownWidth / 2f, 0f), maxOf(fromY - toggle.shownHeight / 2f, 0f))
-        if (away >= nearest) continue
-        val reached = fromX <= maxOf(TARGET, toggle.shownWidth) / 2f &&
-            fromY <= maxOf(TARGET, toggle.shownHeight) / 2f && met(toggle)
-        if (!reached) {
-            val label = generateSequence(scene.nodes[toggle.parentId]) { scene.nodes[it.parentId] }
-                .take(MAX_SCENE_DEPTH).firstOrNull { it.kind == KIND_BOX && it.flags and FLAG_TOGGLE_LABEL != 0 }
-            if (label == null || !label.shown() || !met(label) && !scene.isWithin(first, label.id)) continue
-            val inX = (x - place.x) / place.scale
-            val inY = (y - place.y) / place.scale
-            if (inX < place.left || inX > place.right || inY < place.top || inY > place.bottom) continue
+        if (!toggle.isPressable || toggle.isDisabled || toggle.isPointerNone || toggle.isCovered || toggle.inert) continue
+        if (holder != 0 && !scene.isWithin(toggle.id, holder)) continue
+        turned = false
+        val placed = place.resolve(scene, toggle, root, 1f) { id ->
+            transformFor(id).also { if (it != null && it.rotateDeg != 0f) turned = true }
         }
-        nearest = away
-        press(toggle, left, top, x - left, y - top, toggle.shownHeight)
+        if (!placed || place.alpha <= 0f) continue
+        if (label == 0) {
+            val atX = (x - place.x) / place.scale
+            val atY = (y - place.y) / place.scale
+            val away = hypot(maxOf(-atX, atX - toggle.shownWidth, 0f), maxOf(-atY, atY - toggle.shownHeight, 0f))
+            if (away >= nearest || turned || place.right <= place.left || place.bottom <= place.top ||
+                !reaches(atX, place.left, place.right, toggle.shownWidth) ||
+                !reaches(atY, place.top, place.bottom, toggle.shownHeight)
+            ) continue
+            nearest = away
+        }
+        press(toggle, place.x, place.y, x - place.x, y - place.y, toggle.shownHeight)
     }
 }
 

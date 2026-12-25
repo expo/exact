@@ -134,19 +134,25 @@ private fun touches() {
     val page = listOf(0f, 0f, 300f, 400f)
     val label = FLAG_TOGGLE_LABEL
     val scene = SceneState()
-    fun boxes(cover: Int = 0) = listOf(
-        ToggleBox(1, 0, page, children = listOf(2, 5, 6, 7, 8, 10), ground = WHITE),
-        // A row with a title, a checkbox and a button of its own.
-        ToggleBox(2, 1, listOf(0f, 0f, 300f, 60f), flags = label, children = listOf(3, 4)),
+    fun boxes(cover: Int = 0, first: Int = ON) = listOf(
+        ToggleBox(1, 0, page, children = listOf(2, 5, 6, 7, 8, 11, 13, 10), ground = WHITE),
+        // A row with a title, a checkbox, a button of its own and a painted icon.
+        ToggleBox(2, 1, listOf(0f, 0f, 300f, 60f), flags = label, children = listOf(3, 4, 15)),
         ToggleBox(3, 2, listOf(270f, 21f, 18f, 18f), KIND_CHECKBOX, FLAG_PRESSABLE),
         ToggleBox(4, 2, listOf(100f, 10f, 40f, 40f), KIND_PRESSABLE, FLAG_PRESSABLE),
+        ToggleBox(15, 2, listOf(160f, 10f, 40f, 40f), ground = QUIET),
         // Two rows of switches, each lower than a touch target.
-        ToggleBox(5, 1, listOf(0f, 100f, 52f, 32f), KIND_SWITCH, ON),
+        ToggleBox(5, 1, listOf(0f, 100f, 52f, 32f), KIND_SWITCH, first),
         ToggleBox(6, 1, listOf(0f, 136f, 52f, 32f), KIND_SWITCH, ON),
         ToggleBox(7, 1, listOf(0f, 220f, 18f, 18f), KIND_CHECKBOX, FLAG_PRESSABLE or FLAG_DISABLED),
         ToggleBox(8, 1, listOf(100f, 200f, 100f, 100f), KIND_SCROLL, FLAG_SCROLLS, children = listOf(9)),
         ToggleBox(9, 8, listOf(40f, 90f, 18f, 18f), KIND_CHECKBOX, FLAG_PRESSABLE),
         ToggleBox(10, 1, listOf(0f, 0f, 300f, 60f), ground = cover),
+        // Two low labels, one above the other.
+        ToggleBox(11, 1, listOf(0f, 320f, 300f, 20f), flags = label, children = listOf(12)),
+        ToggleBox(12, 11, listOf(0f, 1f, 18f, 18f), KIND_CHECKBOX, FLAG_PRESSABLE),
+        ToggleBox(13, 1, listOf(0f, 340f, 300f, 20f), flags = label, children = listOf(14)),
+        ToggleBox(14, 13, listOf(60f, 1f, 18f, 18f), KIND_CHECKBOX, FLAG_PRESSABLE),
     )
     scene.publish(1, true, boxes())
     fun expect(id: Int, x: Float, y: Float, name: String) =
@@ -154,6 +160,7 @@ private fun touches() {
     expect(3, 10f, 30f, "the title of a label")
     expect(3, 279f, 30f, "the checkbox itself")
     expect(4, 120f, 30f, "a button in a label")
+    expect(3, 170f, 30f, "the icon of a label")
     expect(0, 10f, 64f, "below the label")
     expect(5, 50f, 95f, "above the first switch")
     expect(0, 50f, 91f, "outside of the target")
@@ -161,7 +168,12 @@ private fun touches() {
     expect(6, 50f, 135f, "nearer to the second switch")
     expect(0, 9f, 229f, "a disabled checkbox")
     expect(0, 9f, 245f, "beside a disabled checkbox")
-    expect(9, 149f, 298f, "in a scroller")
+    expect(9, 162f, 298f, "beside a checkbox in a scroller")
+    expect(0, 149f, 305f, "below the edge that cuts it off")
+    expect(12, 55f, 338f, "in a label, nearer to the checkbox of the next one")
+    val turn = GestureController.TransformState().apply { rotateDeg = 90f }
+    val turned = hitTestScene(scene, 0, { id -> turn.takeIf { id == 5 } }, 50f, 95f)
+    requireHybridEquals(0, turned.pressableId, "beside a switch that is turned")
     val hit = hitTestScene(scene, 0, { null }, 10f, 30f)
     requireHybridEquals(
         listOf(270f, 21f, 18f, 18f), hit.run { listOf(pressableX, pressableY, pressableW, pressableH) }, "the box",
@@ -179,6 +191,8 @@ private fun touches() {
     scene.publish(2, true, boxes(cover = WHITE))
     expect(0, 10f, 30f, "a label under another box")
     expect(0, 279f, 30f, "a checkbox under another box")
+    scene.publish(3, true, boxes(first = ON or FLAG_COVERED))
+    expect(0, 50f, 95f, "beside a covered switch")
 }
 
 /** A screen reader needs the word for "off" as well, which the checked bit alone does not give it. */
