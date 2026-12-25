@@ -1925,6 +1925,7 @@ grow = [
   [1, "Do not leave a link's dim or a lifted row's hold on a fill on iOS. A box with a fill, children and an opacity below one paints its fill inside its own layer."],
   [10, "Shows a title button that a loop or a component repeats in the title bar of a Mac app, and links no title bar code for a control that is never displayed."],
   [81, "A button around an element with a gesture is pressed by a tap, and a drag, a hold or a scroll on that element does not press it."],
+  [51, "iOS writes dates, times and numbers in the app's language and reads the hours a person chose, and only an app that writes times links that reader."],
 ]
 
 [[piece]]
@@ -2963,6 +2964,7 @@ grow = [
   [40, "A list checks that mounted rows fill the viewport where an instant reveal will move the clip, because the clip moves before the next scroll report is answered."],
   [129, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
   [18, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
+  [41, "iOS writes dates, times and numbers in the app's language and reads the hours a person chose, and only an app that writes times links that reader."],
 ]
 
 [[piece]]
