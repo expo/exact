@@ -248,9 +248,37 @@ MainActor.assumeIsolated {
   scene.limits = ExactSceneFormControl(flags: 24, min: 1380, max: 120)
   update("01:30")
   let (night, keep) = open()
-  precondition(night.minDate?.timeIntervalSince1970 == 82800)
-  precondition(night.maxDate?.timeIntervalSince1970 == 93600)
   precondition(night.dateValue.timeIntervalSince1970 == 91800)
   tap(keep)
   precondition(host.events == ["input 3 01:30", "change 3 01:30"])
+  let arrows: [Character: Int] = [
+    "↑": NSUpArrowFunctionKey, "↓": NSDownArrowFunctionKey, "→": NSRightArrowFunctionKey,
+  ]
+  @MainActor func types(_ keys: String, at start: String, sends end: String, line: UInt = #line) {
+    host.events.removeAll()
+    update(start)
+    let (field, done) = open()
+    for key in keys {
+      let text = arrows[key].map { String(UnicodeScalar($0)!) } ?? String(key)
+      field.window!.sendEvent(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: field.window!.windowNumber,
+          context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false,
+          keyCode: 0)!)
+    }
+    tap(done)
+    let sent = host.events
+    precondition(sent == ["input 3 " + end, "change 3 " + end], sent.joined(), line: line)
+  }
+  types("01→", at: "23:30", sends: "01:30")
+  types("02→", at: "23:30", sends: "02:00")
+  types("↑↑↑↑", at: "23:30", sends: "02:00")
+  types("↓↓↓↓", at: "01:30", sends: "23:00")
+  // The field shows AM and PM only with a 12-hour clock. "11" is then the evening hour.
+  let halves = Locale.current.hourCycle == .oneToTwelve
+  types("11→", at: "01:30", sends: halves ? "23:30" : "02:00")
+  // The nearest allowed time is past the gap, but an arrow key stops at the end of the range.
+  scene.limits = ExactSceneFormControl(flags: 24, min: 780, max: 720)
+  types("↑", at: "11:45", sends: "12:00")
 }

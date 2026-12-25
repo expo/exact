@@ -7,6 +7,7 @@ struct PickerValue: Equatable {
   private let initial: Date?
   // The end of an overnight time range. `upper` is that time on the next day.
   private let wrap: Date?
+  var overnight: Bool { wrap != nil }
   let valid: Bool, emptyRange: Bool
 
   private static func formatter(_ format: String, proleptic: Bool = false) -> DateFormatter {
