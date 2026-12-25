@@ -11414,7 +11414,7 @@ a snapshot has no timer or `every`; return dated entries from the refresh functi
 ### `terminal-refused`
 
 ```text
-`…` on `…`: a terminal entry cannot draw `…`
+`…` on `…`: a terminal entry cannot draw `…`…
 ```
 
 ### `terminal-tag`
