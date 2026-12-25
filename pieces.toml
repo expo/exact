@@ -569,6 +569,7 @@ grow = [
   [1, "A route guard counts among the things that lay one page over another, so the page under the login page is hidden."],
   [2, "Start a task that waits for the fragment a page opens with. A task whose `when` reads `fragment(top(nav))` never ran in a release build if the condition was false without a fragment."],
   [15, "A page tells a stream that closed before its first event from one that brought a value."],
+  [431, "Sharing repeated Contract functions reduces the script a web page downloads for calculations such as colour conversion."],
 ]
 
 [[piece]]
