@@ -31,6 +31,7 @@ extension SessionView: UITextPasteDelegate {
         fitting(text.string, $0 - input.textInputText.utf16.count + replaced)
       } ?? text.string
     guard !kept.isEmpty || replaced > 0 else { return range }
+    forgetFieldLength(input)
     input.replace(range, withText: kept)
     return input.textInputRange(NSRange(location: start, length: kept.utf16.count)) ?? range
   }

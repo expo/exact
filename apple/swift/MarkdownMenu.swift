@@ -89,6 +89,8 @@ final class MarkdownTextArea: MarkdownTextAreaBase {
     let before = ranges
     guard let edit = markdownEdit(textStorage, before, command),
       // An edit that the field refuses must not leave an undo step.
+      textInputHost?.fitsFieldLength(
+        self as TextInputView, replacing: edit.span.length, with: edit.text.length) != false,
       delegate?.textView?(
         self, shouldChangeTextIn: edit.span, replacementText: edit.text.string) != false
     else { return false }

@@ -201,7 +201,6 @@ final class SessionView: UIView {
     return UInt32(commands.words.count)
   }
 
-  var refusesEdits = false
   var pending: (ExactSceneTarget, String, FieldPost)?
   var posts: [(ExactSceneTarget, String, FieldPost)] = []
   var focus: [(UInt32, SceneNativeEvent)] = []

@@ -23,6 +23,11 @@ extension SessionView {
     return Int(limit) - 1
   }
 
+  // A command that writes markup changes all of its text or nothing.
+  func fitsFieldLength(_ input: TextInputView, replacing removed: Int, with added: Int) -> Bool {
+    fieldLimit(input).map { input.textInputText.utf16.count - removed + added <= $0 } ?? true
+  }
+
   // With a proposal: whether UIKit may insert it. Without one: whether to report the change.
   func acceptFieldLength(_ input: TextInputView, _ proposal: (NSRange, String)?) -> Bool {
     let edit = objc_getAssociatedObject(input, FieldEdit.key) as? FieldEdit
@@ -67,8 +72,8 @@ extension SessionView {
       // A key that was cut left two steps: the key and the cut. Take both together.
       let back = undo.isUndoing
       DispatchQueue.main.async { [weak self, weak input] in
-        guard let self, let input, let limit = self.fieldLimit(input),
-          input.textInputText.utf16.count > limit
+        guard let self, let input, self.views[UInt32(clamping: input.tag)] === input,
+          let limit = self.fieldLimit(input), input.textInputText.utf16.count > limit
         else { return }
         self.forgetFieldLength(input)
         if back ? undo.canUndo : undo.canRedo {

@@ -137,25 +137,22 @@ pub fn field_without_value(plan: &Plan) -> bool {
 
 /// A field that can refuse an edit: it is read-only, or it shows a value that nothing here changes.
 pub(crate) fn field_refuses(plan: &Plan) -> bool {
-    use exact_plan::Value;
+    use exact_plan::{Opcode as Op, Value};
+    // Contract lowers readonly to editable = !readonly.
+    let editable = [Op::Bool as u8, 0, Op::Not as u8, Op::Return as u8];
+    let edits = [
+        EventKind::Input,
+        EventKind::Change,
+        EventKind::Compositionend,
+    ];
     inputs(plan).any(|node| {
-        let literal = |id| {
-            crate::admit::last_prop(plan, &node, id)
-                .map(|b| exact_core_plan::literal_value(plan, &b))
-        };
-        match literal(PropId::Editable) {
-            Some(editable) => editable != Some(Value::Bool(true)),
-            None => {
-                literal(PropId::Value) == Some(None)
-                    && ![
-                        EventKind::Input,
-                        EventKind::Change,
-                        EventKind::Compositionend,
-                    ]
-                    .into_iter()
-                    .any(|event| handles(plan, &node, event))
-            }
+        let prop = |id| crate::admit::last_prop(plan, &node, id);
+        if let Some(b) = prop(PropId::Editable) {
+            return exact_core_plan::literal_value(plan, &b) != Some(Value::Bool(true))
+                && plan.code_at(b.expr) != editable;
         }
+        prop(PropId::Value).is_some_and(|b| !exact_plan::is_literal(plan, &plan.code_at(b.expr)))
+            && !edits.into_iter().any(|event| handles(plan, &node, event))
     })
 }
 
