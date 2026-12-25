@@ -5784,6 +5784,7 @@ grow = [
   [31, "Show and accept a time after midnight in an overnight range on the Mac. `input type=\"time\" min=\"23:00\" max=\"02:00\"` allows 23:00 through 02:00."],
   [10, "Give a part of three host files at or near the line limit a file of its own; the next changes to them would not fit"],
   [54, "A Mac app can pause its work when its window is covered, minimized or hidden."],
+  [65, "A Mac app can take the options of a pop-up from a list, a condition or a match. An open menu keeps its rows until it closes, and the choice is sent by its value only while that value is still available."],
 ]
 
 [[piece]]
