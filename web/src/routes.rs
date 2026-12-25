@@ -1230,8 +1230,6 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "tx-split", plan.facts.tx_split);
     let source = select_template(&source, "cold-continuation", crate::regions::eligible(plan));
     let source = select_template(&source, "continuation", options.has_continuation);
-    let rows = crate::route_scroll::path_rules(plan).is_some() || !plan.component_uses.is_empty();
-    let source = select_template(&source, "cold-rows", options.has_continuation && rows);
     let source = select_template(&source, "startup", options.startup);
     let source = select_template(&source, "refresh", requests::refreshable(plan));
     let mut source = select_template(&source, "hydrate", options.hydrate);

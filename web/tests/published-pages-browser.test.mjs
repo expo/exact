@@ -1019,10 +1019,25 @@ ${Array.from({length: 12}, (_, line) => `              text "Line ${line} of ${n
   });
 
 // A page with little to run keeps its view asleep until a press, so its markup carries no keys.
-// A page with a request-rendered route starts from a script that spells the keys of rows its own way.
-for (const [what, name, render, buttons] of [
+// The first page and its continuation must give the same key to each copy of a link.
+const docs = 'for slug in ["intro", "guide", "api"] key=slug:';
+const anchor = 'link slug href=path("docs", slug)';
+for (const [what, name, render, buttons, links = `${docs}
+            column:
+              ${anchor}`, extra = ''] of [
   ['a sleeping page', 'back-link-asleep', 'build pages=["intro", "guide", "api"]', 40],
   ['a page beside a request-rendered route', 'back-link-rows', 'request', 1],
+  ['two loops under one parent', 'back-link-nested', 'request', 1, `for group in ["a", "b"] key=group:
+            ${docs}
+              ${anchor}`],
+  ['a repeated slot', 'back-link-slot', 'request', 1, `${docs}
+            Twice():
+              ${anchor}`, `component Twice():
+  slot
+  view:
+    column:
+      children
+      children`],
 ]) published(`every Back returns the focus to the link on ${what}`, name, `routes nav:
   home "/"
   docs "/docs/:slug" render=${render}
@@ -1043,13 +1058,12 @@ ${prose}
 ${Array.from({length: buttons}, (_, i) => `        button "Add ${i}" press=add`).join('\n')}
         text \`\${count}\`
         column:
-          for slug in ["intro", "guide", "api"] key=slug:
-            column:
-              link slug href=path("docs", slug)
+          ${links}
 ${prose}
+${extra}
 `, '/docs/api',
   async page => {
-    const link = name => page.getByRole('link', {name, exact: true});
+    const link = name => page.getByRole('link', {name, exact: true}).last();
     for (let round = 0; round < 2; round++) {
       for (const name of ['intro', 'guide']) {
         await link(name).focus();
@@ -1059,8 +1073,7 @@ ${prose}
       for (const name of ['guide', 'intro']) {
         await page.goBack();
         await page.waitForURL(url => url.pathname === (name === 'guide' ? '/docs/intro' : '/docs/api'));
-        await page.waitForFunction(name => document.activeElement?.textContent === name
-          && document.activeElement.matches('a'), name);
+        await link(name).and(page.locator(':focus')).waitFor();
       }
     }
   });
