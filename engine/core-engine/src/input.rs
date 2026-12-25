@@ -888,6 +888,10 @@ where
             | NativeEvent::DurationChange => {
                 self.dispatch_media(target, event_kind, request, value, writes)
             }
+            #[cfg(all(exact_host_appkit, exact_selection_events))]
+            NativeEvent::RangeReplacement if request == 0 => {
+                self.dispatch_text_edit(target, value, writes)
+            }
             #[cfg(exact_selection_events)]
             NativeEvent::SelectionChange | NativeEvent::RangeReplacement => {
                 self.dispatch_selection(target, event_kind, request, value, writes)

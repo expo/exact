@@ -419,3 +419,5 @@ The build uses the first value it finds in the process environment, `.env.local`
 - A platform feature, such as the camera or a file: a standard package or an [app-owned module](../../@main/modules/AUTHORING.md).
 
 Put logic that every host runs in `app.ts`. [Data answered in Rust](rust-data.md) reaches only some hosts: fixed answers run on the web, iOS and Linux, and live queries on Linux. macOS reads live data from `store.rs`.
+
+An app-owned module can answer its `async` and `read` operations in Rust on [iOS](../../@main/modules/AUTHORING.md#write-an-ios-provider-in-rust), [Linux and Windows](../../@main/modules/AUTHORING.md#implement-the-same-member-on-each-host). On Linux, an app that uses such a module cannot also have an `app.ts`. On Windows, an app can have both, but `app.ts` cannot call the module.
