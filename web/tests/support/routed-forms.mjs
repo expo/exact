@@ -78,12 +78,12 @@ component App:
 
   test('an inspector route is the same page as a modal one', () => {
     const page = word => {
-      const {result,out} = build(`sheet-${word}`, sheetSource.replace(' modal ', ` ${word} `), false, shell);
+      const {result,out} = build(`sheet-${word}`, sheetSource.replace(' modal ', ` ${word} `), false);
       expect(result.exitCode, result.stdout.toString()).toBe(0);
       return readFileSync(join(out,'index.html'),'utf8');
     };
     const modal = page('modal');
-    expect(modal).toContain('routeSheets');
+    expect(modal).toContain('data-route-sheet');
     expect(page('inspector')).toBe(modal);
   });
 
