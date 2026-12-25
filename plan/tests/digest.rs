@@ -184,6 +184,7 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
             first_day: bits & 1024 != 0,
             locale_choice: bits & 2048 != 0,
             route_results: bits & 4096 != 0,
+            file_sizes: bits & 8192 != 0,
             shared_answers: bits & 8192 != 0,
         };
         assert_eq!(Archive::parse(&code.to_string()), Some(code));

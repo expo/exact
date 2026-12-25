@@ -167,6 +167,7 @@ fn readers(plan: &str) -> Selection {
             scalars,
             dates,
             full_dates: dates,
+            file_sizes: true,
             first_day: true,
             locale_choice: true,
             route_results,

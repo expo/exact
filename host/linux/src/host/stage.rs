@@ -316,8 +316,13 @@ impl<
             ("postMessage", Some(text)) => {
                 if let [_, id, _] = arguments {
                     let id = id.as_str().unwrap_or_default();
-                    self.posts.push((id.into(), text.into()));
+                    self.asks.push((id.into(), pages::Ask::Post(text.into())));
                 }
+            }
+            #[cfg(feature = "pages")]
+            ("reload", Some(id)) => {
+                let whole = arguments.get(1) == Some(&Value::Bool(true));
+                self.asks.push((id.into(), pages::Ask::Reload { whole }));
             }
             ("blur", _) => {
                 self.blur = self.editor.as_ref().map(|e| e.field);
