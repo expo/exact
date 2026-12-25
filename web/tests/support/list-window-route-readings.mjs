@@ -311,12 +311,12 @@ export function registerRouteReadings({ engine, withPage, changeDocument }) {
     });
     query('guard takes the place of a refused visit', async page => {
       const before = await offsets(page, [160, 90, 130, 80]);
-      // A replacement cannot change the first page, so no guard is asked.
+      // A replacement cannot change the first page's route, so no guard is asked.
       await click(page, 'guard');
       expect(await offsets(page)).toEqual(before);
       expect(await page.getByTestId('route').textContent()).toBe('/');
       await navigate(page, 'start', results);
-      await offsets(page, before);
+      await offsets(page, [120, 60, 100, 40]);
       expect(await navigate(page, 'guard', '/?next=%2Fprivate')).toEqual(origin);
       expect(await navigate(page, 'back', '/')).toEqual(before);
     });
