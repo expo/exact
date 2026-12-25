@@ -539,6 +539,7 @@ grow = [
   [14, "A persisted state may hold a record, which a page reads back only under the fields it was kept with."],
   [55, "Move blocks out of six web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [8, "Run three web suites in the library's test program. The gate linked four test programs of the web publisher for most changes: the library's own and one each for the data pages, the paint edits and the request states."],
+  [169, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
 ]
 
 [[piece]]
@@ -2800,6 +2801,7 @@ grow = [
   [13, "Move blocks out of three more engine files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [12, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
   [126, "A page that opens in an outlet stands where the page below it stood, and that page keeps its size and scroll positions for the way back."],
+  [20, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
 ]
 
 [[piece]]
