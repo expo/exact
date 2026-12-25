@@ -713,6 +713,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     sources.push(manifest.join("../selection/TextReplacement.swift"));
     sources.push(manifest.join("../selection/MarkdownEdit.swift"));
     sources.push(manifest.join("../selection/BlockMove.swift"));
+    sources.push(manifest.join("../selection/EditMenu.swift"));
     sources.push(dir.join("Scene.swift"));
     sources.push(links);
     sources.push(material_source(dir));

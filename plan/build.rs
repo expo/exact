@@ -59,8 +59,6 @@ struct Table {
     #[serde(default)]
     failure_extension: bool,
     #[serde(default)]
-    send_key_extension: bool,
-    #[serde(default)]
     refusal_extension: bool,
     #[serde(default)]
     live_extension: bool,
@@ -350,7 +348,6 @@ fn validate(schema: &Schema) {
             usize::from(t.component_extension)
                 + usize::from(t.paginated_extension)
                 + usize::from(t.failure_extension)
-                + usize::from(t.send_key_extension)
                 + usize::from(t.refusal_extension)
                 + usize::from(t.live_extension)
                 + usize::from(t.timeout_extension)
@@ -361,10 +358,10 @@ fn validate(schema: &Schema) {
                 i > base_len
                     && !matches!(
                         t.name.as_str(),
-                        "page_targets" | "time_zones" | "scalar_counts" | "date_styles"
+                        "page_targets" | "time_zones" | "scalar_counts" | "date_styles" | "send_keys"
                     )
             ),
-            "only list_maxima, page_targets, time_zones, scalar_counts and date_styles extend the base decoder"
+            "only list_maxima, page_targets, time_zones, scalar_counts, date_styles and send_keys extend the base decoder"
         );
         assert!(!t.component_frames_extension || t.component_extension);
         assert!(
@@ -610,7 +607,7 @@ fn main() {
         schema.tables.retain(|t| t.name != "route_results");
     }
     if !send_keys {
-        schema.tables.retain(|t| !t.send_key_extension);
+        schema.tables.retain(|t| t.name != "send_keys");
     }
     schema.opcodes.retain(|op| {
         op.format_extension
@@ -908,24 +905,8 @@ fn main() {
             .join(", ")
     );
     let _ = writeln!(w, "    /// From the wire byte.");
-    w.push_str("    pub fn from_wire(v: u8) -> Option<Self> { Self::from_wire_for::<true>(v) }\n");
-    w.push_str("    fn from_wire_for<const KEYS: bool>(v: u8) -> Option<Self> { ");
-    if send_keys {
-        w.push_str("match v {\n");
-        for op in &schema.opcodes {
-            let guard = if op.format_extension.as_deref() == Some("send_keys") {
-                " if KEYS"
-            } else {
-                ""
-            };
-            let _ = writeln!(
-                w,
-                "        {}{guard} => Some(Self::{}),",
-                op.wire_id, op.name
-            );
-        }
-        w.push_str("        _ => None } }\n");
-    } else if wire_count == schema.opcodes.len() {
+    w.push_str("    pub fn from_wire(v: u8) -> Option<Self> { ");
+    if wire_count == schema.opcodes.len() {
         let _ = writeln!(w, "Self::ALL.get(v as usize).copied() }}");
     } else {
         let mut by_byte = vec!["None".to_owned(); wire_count];

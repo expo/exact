@@ -219,3 +219,20 @@ fn grouped_labels_choose_switches_and_accept_time_inputs() {
     }
     compile("label:\n          text \"Time\"\n          input type=\"time\"").unwrap();
 }
+
+#[test]
+fn a_selection_action_selects_no_other_menu() {
+    for (menu, action, command) in [
+        ("none", false, false),
+        ("status", false, false),
+        ("selection", true, false),
+        ("app", false, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App\n  state n = 0\n  action act\n    n = 1\n  view\n    column\n      input id=\"word\" aria-label=\"Word\"\n      button \"Act\" aria-controls=\"word\" -exact-menu=\"{menu}\" press=act\n"
+        ))
+        .unwrap();
+        assert_eq!(crate::selection::selection_actions(&plan), action, "{menu}");
+        assert_eq!(crate::selection::menu_commands(&plan), command, "{menu}");
+    }
+}
