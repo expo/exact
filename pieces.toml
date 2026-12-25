@@ -3014,6 +3014,7 @@ grow = [
   [5, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
   [130, "Let an app use an Android iframe as a browser tab: navigate, traverse history and stop loading by command, and receive the page's address, title, history state, pressed links and load errors."],
   [33, "A Mac app can change the cursor of a box with its state."],
+  [14, "A nested list or scroll view on macOS can keep a wheel gesture at its end."],
 ]
 
 [[piece]]
@@ -4160,6 +4161,7 @@ grow = [
   [9, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
   [6, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
   [17, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
+  [27, "A nested list or scroll view on macOS can keep a wheel gesture at its end."],
 ]
 
 [[piece]]
@@ -5893,6 +5895,7 @@ grow = [
   [71, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
   [8, "A Mac dialog with a width in percent follows the window while it is open, so it no longer sticks out of a window made narrower."],
   [20, "A box in a Mac scroll view slides to its new place only when a part of its way is visible, also when it passes through or is interrupted."],
+  [19, "A nested list or scroll view on macOS can keep a wheel gesture at its end."],
 ]
 
 [[piece]]
