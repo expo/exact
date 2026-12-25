@@ -573,7 +573,14 @@ where
                     }
                     #[cfg(any(not(exact_core_product), exact_date_input))]
                     if let Some((k @ (Kind::Date | Kind::Time | Kind::DateTimeLocal), _)) = site {
-                        return self.dispatch_date_or_time_text(id, k, text, writes);
+                        return self.dispatch_date_or_time_text(
+                            id,
+                            k,
+                            text,
+                            writes,
+                            #[cfg(exact_engine_development)]
+                            detail,
+                        );
                     }
                     #[cfg(not(exact_core_product))]
                     if let Some((control, _)) = site.filter(|(kind, _)| *kind != Kind::Field) {
