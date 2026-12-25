@@ -591,6 +591,7 @@ grow = [
   [91, "Web apps can show a password in its login form, draw conditional list rows, read the frames of a divided viewport and update Markdown shared by keyed rows."],
   [2, "A tab that a route table declares under a page has its own stack on the web, in the router and in the documents that load it later."],
   [432, "Sharing repeated Contract functions reduces the script a web page downloads for calculations such as colour conversion."],
+  [82, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
 ]
 
 [[piece]]
@@ -2957,6 +2958,7 @@ grow = [
   [18, "A switch and a checkbox show their state on Android, turn on a tap on them, beside them or on their label, and say the state to a screen reader."],
   [17, "Give a part of four engine files near the line limit a file of its own; the next changes to them would not fit"],
   [40, "A list checks that mounted rows fill the viewport where an instant reveal will move the clip, because the clip moves before the next scroll report is answered."],
+  [129, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
 ]
 
 [[piece]]
