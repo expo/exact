@@ -146,7 +146,7 @@ pub(crate) fn hold_size(plan: &Plan, split: bool) -> String {
     optional(page_in_flow(plan), || {
         format!(
             "if({covered}&&node._box)\
-             row.attrs={{...(row._attrs??=row.attrs),style:row._attrs.style+node._box}};"
+             row.attrs={{...row._attrs??=row.attrs,style:row._attrs.style+node._box}};"
         )
     })
 }
