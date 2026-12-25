@@ -432,6 +432,7 @@ pub(super) fn select_opt_in_hosts(
     hooks.font_lines =
         reloadable || !hooks.app_fonts.is_empty() || link::plan_uses_custom_fonts(plan);
     hooks.custom_fonts = hooks.font_lines || link::plan_uses_font_typography(plan);
+    hooks.middle_ellipsis = reloadable || selection::middle_ellipsis(plan);
     sources.swift(hooks.refresh, "refresh/RefreshHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
     sources.swift(hooks.custom_fonts, "fonts/FontsHost");
