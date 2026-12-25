@@ -578,6 +578,7 @@ grow = [
   [136, "A declared web feed can receive typed WebSocket messages, send a subscription on open and close on silence or retirement."],
   [2, "After a link that a route guard refuses, the page writes the address of the page that shows."],
   [11, "Build no virtual rail for a short list in the source. A virtualized list with a `max-height`, or with a height the page has to measure, built the rail and its script even when its rows are written out in the source and all fit in the first HTML."],
+  [31, "Web apps discard inert presses, receive file choices on each route, preserve percentage offsets during drags and honor the latest playback choice and accepted media errors."],
 ]
 
 [[piece]]
