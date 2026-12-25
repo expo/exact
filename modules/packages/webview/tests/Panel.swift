@@ -96,6 +96,11 @@ import enum ExactModules.ModuleCallError
     try await wait("find") { matches == [true] }
     try a.command("find", args: ["query": "missing", "backwards": true])
     try await wait("no match") { matches == [true, false] }
+    // The second search ends after the first, whose document is gone by then.
+    try a.command("find", args: ["query": "Find this", "backwards": false])
+    web.navigationDelegate!.webView!(web, didCommit: nil)
+    _ = try await web.find("Find this")
+    precondition(matches.count == 2, "A search reported on a replaced document")
     try a.command("focus", args: [:])
     precondition(
       window.firstResponder === web
@@ -103,15 +108,15 @@ import enum ExactModules.ModuleCallError
     _ = try await web.evaluateJavaScript("document.querySelector('a').click()")
     try await wait("popup") { popups == [base + "/new"] }
     precondition(web.url?.path == "/next")
+    _ = try await web.evaluateJavaScript("location.href = '/second'")
+    try await wait("link") { web.title == "/second" && !web.isLoading }
     for src in ["file:///refused", "http://example.org/", "https://user@example.org/"] {
-      do {
-        _ = try factory.create(module: module, props: ["src": src], events: events)
-        fatalError("accepted \(src)")
-      } catch ModuleCallError.invalidArgument {}
       failures.removeAll()
       try a.setProps(["src": src])
-      precondition(failures.count == 1 && web.url?.path == "/next", "\(src): \(failures)")
+      precondition(failures.count == 1 && web.url?.path == "/second", "\(src): \(failures)")
     }
+    try a.setProps(["src": base + "/next"])
+    try await wait("corrected address") { web.title == "/next" && !web.isLoading }
     // `localhost` names the same server and another origin. The server fails if either request
     // reaches it.
     _ = try await web.callAsyncJavaScript(
@@ -132,7 +137,10 @@ import enum ExactModules.ModuleCallError
     precondition(failures.isEmpty)
     try a.setProps(["src": base + "/disconnect"])
     try await wait("load error") { failures.first?.isEmpty == false }
+    try a.command("find", args: ["query": "Find this", "backwards": false])
     a.destroy()
+    _ = try await web.find("Find this")
+    precondition(matches.count == 2, "A search reported on a closed tab")
     precondition(web.navigationDelegate == nil && web.uiDelegate == nil && web.superview == nil)
     do {
       try a.command("reload", args: [:])

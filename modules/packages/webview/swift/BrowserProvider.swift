@@ -12,7 +12,7 @@ final class ExactWebviewModule: ExactModule {
 
 final class BrowserTab: ExactWebview_Browser {
   private let page = BrowserPage(frame: .zero, configuration: webConfiguration(scripts: true))
-  private var requested: String?
+  private var supplied: String?
   private var observations: [NSKeyValueObservation] = []
   private var last: BrowserState?
   private var closed = false
@@ -22,19 +22,17 @@ final class BrowserTab: ExactWebview_Browser {
 
   override func update(_ props: Props) throws {
     guard !closed else { throw ModuleCallError.cancelled(requestId: 0) }
-    guard props.src != requested else { return }
+    guard props.src != supplied else { return }
+    supplied = props.src
+    guard !props.src.isEmpty else { return }
     guard props.src.utf8.count <= 8192, let url = URL(string: props.src),
       let host = url.host, !host.isEmpty,
       let origin = ExactWebViewPolicy.origin(url, httpsOnly: host != "127.0.0.1")
     else {
-      let detail = "Use HTTPS or HTTP on 127.0.0.1 without credentials."
-      guard requested != nil else {
-        throw ModuleCallError.invalidArgument(field: "src", detail: detail)
-      }
-      // Throwing here would refuse the scene and close every tab in the window.
-      return try emitOnfailure(detail)
+      // Throwing here would replace the tab with an error label or refuse the whole scene.
+      return try emitOnfailure("Use HTTPS or HTTP on 127.0.0.1 without credentials.")
     }
-    if requested == nil {
+    if observations.isEmpty {
       page.owner = self
       page.navigationDelegate = page
       func watch<T>(_ key: KeyPath<BrowserPage, T>) -> NSKeyValueObservation {
@@ -46,7 +44,6 @@ final class BrowserTab: ExactWebview_Browser {
         watch(\.url), watch(\.title), watch(\.isLoading), watch(\.canGoBack), watch(\.canGoForward),
       ]
     }
-    requested = props.src
     page.origins.insert(origin)
     page.load(URLRequest(url: url))
   }

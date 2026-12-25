@@ -960,7 +960,8 @@ storage and admits navigation only to origins the app has supplied through
 `canGoForward`. An absent or disallowed icon has an empty URL. Handle
 `onpopup` to offer an allowed link in another tab and `onfailure` to show a
 load error or a `src` that the tab refuses. A refused `src` leaves the page
-in place. The app owns the tab bar.
+in place, or opens an empty tab, and the next address loads. An empty `src`
+does the same without an event. The app owns the tab bar.
 
 All six targets refuse the storage partition operations.
 

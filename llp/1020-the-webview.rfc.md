@@ -53,9 +53,12 @@ browser tab.
 A macOS app with a collection is refused, because that engine has no entry
 for the tab's commands.
 
-Each mount owns one ephemeral store, history and page. A mounted tab
-reports a `src` that it cannot admit as its own failure and keeps its page.
-Refusing the scene would close every tab in the window. App-supplied HTTPS
+Each mount owns one ephemeral store, history and page. A tab reports a
+`src` that it cannot admit as its own failure and keeps its page, which is
+empty before the first admitted address. Refusing the scene would close
+every tab in the window. An empty `src` is no address and no failure. A
+changed `src` navigates, also back to the address that was admitted before a
+refused one. App-supplied HTTPS
 origins and HTTP on 127.0.0.1 authorize navigations, including the final
 response. A browser tab treats a scheme's default port and an omitted
 port as the same origin. A main-frame link requesting a new window reports
@@ -71,4 +74,5 @@ plan, target refusals and zero selected slices without a view. Run
 `cargo test -p exact-apple-tool --test native_views appkit_browser_panel -- --ignored`
 for two loopback tabs, isolated storage, history, page reports, zoom,
 search, focus, a new-window request, a link and a redirect to another
-origin, commands sent through the module host and teardown.
+origin, the origin of one tab in the other, refused and corrected addresses,
+commands sent through the module host and teardown.

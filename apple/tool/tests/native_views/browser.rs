@@ -262,6 +262,7 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
     run_swift(&args, out)?;
     let server = TcpListener::bind("127.0.0.1:0")?;
     let address = server.local_addr()?;
+    let far = TcpListener::bind("127.0.0.1:0")?;
     let serve = std::thread::spawn(move || {
         let mut held = vec![];
         let mut left = false;
@@ -316,9 +317,13 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
         }
         assert!(!left, "a page left its origins");
     });
+    let origins = [
+        format!("http://{address}"),
+        format!("http://{}", far.local_addr()?),
+    ];
     let result = [&bin, &mounts]
         .into_iter()
-        .try_for_each(|bin| run(bin.to_str().unwrap(), &[format!("http://{address}")]).map(drop));
+        .try_for_each(|bin| run(bin.to_str().unwrap(), &origins).map(drop));
     std::net::TcpStream::connect(address)?.write_all(b"quit\n")?;
     serve.join().unwrap();
     result

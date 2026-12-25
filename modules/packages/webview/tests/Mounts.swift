@@ -9,6 +9,8 @@ typealias SceneNativeEvent = ExactNativeAction
   @MainActor static func main() async throws {
     _ = NSApplication.shared
     let base = CommandLine.arguments[1]
+    // Another origin, which accepts a connection and never answers.
+    let far = CommandLine.arguments[2]
     let scene = NSView(frame: NSRect(x: 0, y: 0, width: 480, height: 320))
     let host = AppModuleHost.owned(by: scene)
     let mounts = ["first": NativeMount(), "second": NativeMount()]
@@ -32,11 +34,17 @@ typealias SceneNativeEvent = ExactNativeAction
         try await Task.sleep(for: .milliseconds(50))
       }
     }
-    try show("first", base + "/first")
-    try show("second", base + "/second")
+    // An app may not know the first address yet, or may supply one that the tab refuses.
+    try show("first", "")
+    try show("second", "http://example.org/")
     let instance = mounts["first"]!.instance!
     let first = instance.view as! WKWebView
     let second = mounts["second"]!.instance!.view as! WKWebView
+    try await wait("refused first address") { events["second"] != nil }
+    precondition(events["first"] == nil && events["second"]![0].contains("onfailure"))
+    events.removeAll()
+    try show("first", base + "/first")
+    try show("second", base + "/second")
     try await wait("both pages") { first.title == "/first" && second.title == "/second" }
     try show("second", base + "/next")
     try await wait("next page") { second.title == "/next" && !second.isLoading }
@@ -56,6 +64,31 @@ typealias SceneNativeEvent = ExactNativeAction
     try await wait("forward") { second.title == "/next" }
     try show("first", base + "/next")
     try await wait("next address") { first.title == "/next" }
+
+    // The other tab's origin is closed to this one until the app supplies it here too. The page
+    // clicks a link to that origin and then its own link, and WebKit answers in order.
+    try show("second", far)
+    func offered() async throws -> [String] {
+      let before = events["first"]!.count
+      _ = try await first.callAsyncJavaScript(
+        """
+        const own = document.querySelector("a"), link = own.cloneNode()
+        link.href = far
+        link.click()
+        own.click()
+        """, arguments: ["far": far], in: nil, contentWorld: .page)
+      func links() -> [String] {
+        events["first"]!.dropFirst(before).filter { $0.contains("onpopup") }
+      }
+      try await wait("own link") { links().last?.contains("new") == true }
+      return links()
+    }
+    let closed = try await offered()
+    precondition(closed.count == 1, "A tab used the origin of another: \(closed)")
+    try show("first", far)
+    precondition(send("stop", to: "first"))
+    let open = try await offered()
+    precondition(open.count == 2, "A supplied origin stayed closed: \(open)")
     for mount in mounts.values { mount.teardown() }
     AppModuleHost.detach(from: scene)
   }
