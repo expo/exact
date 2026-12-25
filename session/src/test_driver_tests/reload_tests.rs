@@ -442,3 +442,22 @@ test "a new case starts empty":
         );
     }
 }
+
+#[test]
+fn the_initial_test_window_is_main() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Page = { name: string }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    text page.name testId="name"
+test "first window":
+  expect text "name" == "main"
+"#,
+    )
+    .unwrap();
+    let out = exact_test(&dir.0, "app.contract");
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+}

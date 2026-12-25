@@ -567,6 +567,11 @@ impl CoreEngine {
             }
             result => result?,
         };
+        if !matches!(mode, Mode::Preview)
+            && engine.admitted.used().contains_key("resource.exactPage")
+        {
+            engine.set_window_name("main".into());
+        }
         let mut dev = app.dev.clone();
         dev.authored = test;
         if test {
