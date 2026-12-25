@@ -66,6 +66,7 @@ impl Voice {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// Drain after commit. Keep the table through reload and call [Voices::end] at teardown.
     pub fn take_sounds(&mut self, voices: &mut Voices) -> Vec<Op> {
         let mut ops = Vec::new();
         if let Some(session) = self.session.as_mut() {
@@ -80,6 +81,41 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 }
 
 impl Voices {
+    pub fn end(&mut self, now: f64) -> Vec<Op> {
+        self.voices
+            .drain(..)
+            .filter(|v| v.start > now || v.active(now))
+            .map(|v| Op::End { id: v.id, at: now })
+            .collect()
+    }
+
+    // Slowing a clip can fill a slot previously free at a scheduled start.
+    fn check_waiting(&mut self, now: f64, ops: &mut Vec<Op>) {
+        if self.voices.len() <= 32 {
+            return;
+        }
+        let mut waiting: Vec<_> = self
+            .voices
+            .iter()
+            .filter(|v| v.start > now)
+            .map(|v| (v.start, v.id))
+            .collect();
+        waiting.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
+        for (at, id) in waiting {
+            if self
+                .voices
+                .iter()
+                .filter(|v| (v.start < at || v.id < id) && v.active(at))
+                .count()
+                >= 32
+            {
+                self.voices.retain(|v| v.id != id);
+                ops.push(Op::End { id, at: now });
+                ops.push(Op::Dropped("32 voices sounding"));
+            }
+        }
+    }
+
     fn apply(&mut self, plan: &Plan, now: f64, name: &str, args: &[Value], ops: &mut Vec<Op>) {
         if let ("playSounds", [Value::List(hits)]) = (name, args) {
             for hit in hits.as_slice() {
@@ -135,6 +171,9 @@ impl Voices {
                 });
                 true
             });
+            if rate.is_some() {
+                self.check_waiting(now, ops);
+            }
             return;
         }
         let src = text(0).unwrap_or_default();
@@ -275,6 +314,52 @@ mod tests {
     }
 
     #[test]
+    fn reloading_the_plan_keeps_voices_until_session_end() {
+        let mut voices = Voices::default();
+        let mut ops = vec![];
+        let mut old = exact_plan::builder::PlanBuilder::new(0, 0);
+        old.sound("a", 48000, 48000, 1, "");
+        for t in [0., 100.] {
+            voices.apply(
+                old.plan(),
+                0.,
+                "playSound",
+                &[Value::str("a"), N(t)],
+                &mut ops,
+            );
+        }
+        let new = exact_plan::builder::PlanBuilder::new(0, 0);
+        ops.clear();
+        voices.apply(
+            new.plan(),
+            10.,
+            "setSounds",
+            &[Value::NONE, N(0.)],
+            &mut ops,
+        );
+        assert!(matches!(
+            ops[..],
+            [
+                Set {
+                    id: 1,
+                    ramp: 20.,
+                    ..
+                },
+                Set {
+                    id: 2,
+                    ramp: 0.,
+                    ..
+                }
+            ]
+        ));
+        assert_eq!(
+            voices.end(20.),
+            [End { id: 1, at: 20. }, End { id: 2, at: 20. }]
+        );
+        assert!(voices.end(20.).is_empty());
+    }
+
+    #[test]
     fn clock_bounds_and_bad_values() {
         let mut run = send();
         let mut hit = [Value::str("a"), N(-1.), N(2.), Value::NONE, N(9.), N(-3.)];
@@ -352,6 +437,23 @@ mod tests {
         );
         assert_eq!(run(110., "stopSounds", &[]), [End { id: 4, at: 110. }]);
         assert!(run(111., "stopSounds", &[]).is_empty());
+    }
+
+    #[test]
+    fn slowing_playback_can_fill_a_future_slot() {
+        let mut run = send();
+        for _ in 0..32 {
+            run(0., "playSound", &[Value::str("a")]);
+        }
+        run(0., "playSound", &[Value::str("a"), N(1200.)]);
+        let changes = run(500., "setSounds", &[Value::NONE, Value::NONE, N(0.5)]);
+        assert!(matches!(
+            changes[..],
+            [.., End { id: 33, at: 500. }, Dropped(_)]
+        ));
+        // At the end of the glide 485 ms of file time remains at half rate.
+        assert_eq!(run(1489., "setSounds", &[Value::NONE, N(0.)]).len(), 32);
+        assert!(run(1490., "stopSounds", &[]).is_empty());
     }
 
     #[test]

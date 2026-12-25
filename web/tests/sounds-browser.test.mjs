@@ -42,7 +42,9 @@ test('scheduled group hits, live rate and stop reach Chrome output', async () =>
       writeFileSync(join(app,'app.contract'),text);
       return Bun.spawnSync([cli,'check','web','--json'], {cwd:app});
     };
-    expect(check(source.replace(/^sound .*\n/, '')).stdout.toString()).toContain('type-sound-undeclared');
+    const refused = check(source.replace(/^sound .*\n/, ''));
+    expect(refused.exitCode).toBe(1);
+    expect(refused.stdout.toString()).toContain('type-sound-undeclared');
     const result = check(source);
     expect(result.exitCode, result.stdout.toString()).toBe(0);
     const build = Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
@@ -70,6 +72,7 @@ test('scheduled group hits, live rate and stop reach Chrome output', async () =>
     });
     await page.goto(server.url.href);
     await page.waitForFunction(()=>globalThis.decodes);
+    await page.evaluate(() => document.querySelectorAll('button')[3].click());
     await page.getByText('Hits').click();
     const samples = await page.evaluate(async () => {
       const slide = ctx.suspend(.4), stop = ctx.suspend(.6);
@@ -84,7 +87,7 @@ test('scheduled group hits, live rate and stop reach Chrome output', async () =>
       const left = audio.getChannelData(0), right = audio.getChannelData(1);
       const range = (start,end) => right.slice(start*48,end*48);
       const crossings = data => data.filter((x,i)=>x>=0 && data[i-1]<0).length;
-      return {decodes, hits:[90,215,340].map(t=>range(t-5,t+5).findIndex((x,i,a)=>x>.18 && a[i-1]<.05)/48-5),
+      return {decodes, blocked:range(0,80).every(x=>x===0), hits:[90,215,340].map(t=>range(t-5,t+5).findIndex((x,i,a)=>x>.18 && a[i-1]<.05)/48-5),
         before:crossings(range(350,390)), after:crossings(range(450,490)),
         jump:Math.max(...range(395,430).map((x,i,a)=>Math.abs(x-(a[i-1]??x)))),
         panned:left.slice(480*48,500*48).every(x=>Math.abs(x)<.001),
@@ -92,8 +95,33 @@ test('scheduled group hits, live rate and stop reach Chrome output', async () =>
     });
     console.info(samples);
     for(const delta of samples.hits) expect(Math.abs(delta)).toBeLessThan(3);
-    expect(samples).toMatchObject({decodes:1,before:10,after:20,panned:true,silent:true});
+    expect(samples).toMatchObject({decodes:1,blocked:true,before:10,after:20,panned:true,silent:true});
     expect(samples.jump).toBeLessThan(.025);
+
+    // Also exercise a real gesture and context, with teardown before the last hit.
+    const live = await browser.newPage();
+    await live.addInitScript(() => {
+      const {start, stop} = AudioBufferSourceNode.prototype;
+      globalThis.ends = [];
+      globalThis.cancelled = 0;
+      AudioBufferSourceNode.prototype.stop = function(time) {
+        if (time===0) cancelled++;
+        return stop.call(this,time);
+      };
+      AudioBufferSourceNode.prototype.start = function(...args) {
+        ends.push(new Promise(done => this.addEventListener('ended', () => done())));
+        if (ends.length===3) queueMicrotask(() => document.body.dispatchEvent(new Event('exact-retire')));
+        return start.apply(this,args);
+      };
+    });
+    await live.goto(server.url.href);
+    await live.getByText('Hits').click();
+    await live.waitForFunction(()=>ends.length===3, null, {timeout:5000});
+    const ended = await live.evaluate(async () => {
+      await Promise.all(ends);
+      return cancelled;
+    });
+    expect(ended).toBe(3);
   } finally {
     await browser?.close();
     server?.stop(true);

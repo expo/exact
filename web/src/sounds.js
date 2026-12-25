@@ -5,17 +5,32 @@ const soundCommand = (() => {
   const output = document._exactSounds ??= {buffers:new Map()};
   const voices = r._exactVoices ??= new Set();
   const drop = why => console.warn('Sound dropped', why);
+  let prepared = false;
   function prepare(event) {
     if (events.signal.aborted || !r.isConnected || !globalThis.AudioContext) return;
     const ctx = output.ctx ??= new AudioContext();
     if (event?.isTrusted) {
+      if (event.type === 'pointerdown' || event.type === 'keydown') {
+        output.cancel?.();
+        output.cancel = null;
+      }
       output.activated = true;
-      if (ctx.state !== 'running') ctx.resume().catch(drop);
+      if (ctx.state !== 'running' && navigator.userActivation?.isActive !== false && !output.cancel) {
+        // A trusted click can run before resume resolves. Never replay it on a later press.
+        let cancel;
+        const blocked = new Promise(done => { cancel = () => done(false); });
+        output.cancel = cancel;
+        output.unlock = Promise.race([ctx.resume().then(() => true, () => false), blocked])
+          .finally(() => { if (output.cancel === cancel) output.cancel = null; });
+      }
     }
+    if (prepared) return;
+    prepared = true;
     for (const [url] of files.values()) {
       if (output.buffers.has(url)) continue;
       const decoded = fetch(url).then(response => response.arrayBuffer())
-        .then(bytes => ctx.decodeAudioData(bytes)).catch(drop);
+        .then(bytes => ctx.decodeAudioData(bytes))
+        .then(data => { output.buffers.set(url,data); return data; }).catch(drop);
       output.buffers.set(url, decoded);
     }
   }
@@ -54,6 +69,21 @@ const soundCommand = (() => {
   function active(v, t) {
     return v.start <= t && t < v.cut && remaining(v,t) > 0;
   }
+  function checkWaiting(now) {
+    if (voices.size <= 32) return;
+    const scheduled = [...voices].sort((a,b) => a.start-b.start);
+    for (const [i,v] of scheduled.entries()) {
+      if (v.start<=now) continue;
+      let count = 0;
+      for (let j=0; j<i; j++) {
+        if (active(scheduled[j],v.start) && ++count===32) {
+          stop(v,now);
+          drop('32 voices sounding');
+          break;
+        }
+      }
+    }
+  }
   function full(v) {
     for (const t of [v.start, ...Array.from(voices, w => w.start)]) {
       if (!active(v,t)) continue;
@@ -64,9 +94,10 @@ const soundCommand = (() => {
     return false;
   }
   function play([src,at,gain,group,rate,pan], ctx, now) {
+    if (events.signal.aborted) return;
     const [url, length] = files.get(src) ?? [];
     if (!url) return drop('Declare '+src+' with sound');
-    if (!output.activated || !ctx || ctx.state !== 'running') return drop('Audio is blocked');
+    if (!output.activated || !ctx) return drop('Audio is blocked');
     if (at != null && !Number.isFinite(at)) return drop('Invalid at');
     let start = now;
     if (at != null) {
@@ -76,7 +107,15 @@ const soundCommand = (() => {
         ? stamp.contextTime+(target-stamp.performanceTime)/1000
         : now+(target-performance.now())/1000);
     }
-    const buffer = output.buffers.get(url);
+    let buffer = output.buffers.get(url);
+    if (ctx.state !== 'running') {
+      if (!output.cancel) return drop('Audio is blocked');
+      const decoded = buffer;
+      buffer = output.unlock.then(allowed => {
+        if (allowed && ctx.state === 'running') return decoded;
+        drop('Audio is blocked');
+      });
+    }
     if (!buffer) return drop('Audio is not ready');
     const v = {start,group,cut:Infinity,anchor:start,left:length,
       rate:rate??1,from:rate??1,ramp:0};
@@ -87,7 +126,7 @@ const soundCommand = (() => {
     if (group) for (const w of voices)
       if (w.group===group && w.start<=start && w.cut>start) stop(w,start);
     voices.add(v);
-    buffer.then(data => {
+    function begin(data) {
       if (!voices.has(v) || !data || ctx.state!=='running') return voices.delete(v);
       const source = v.source = ctx.createBufferSource();
       source.buffer = data;
@@ -100,7 +139,9 @@ const soundCommand = (() => {
       v.params = [level.gain, source.playbackRate, stereo.pan];
       source.start(start);
       if (v.cut<Infinity) source.stop(v.cut);
-    });
+    }
+    if (buffer.then) buffer.then(begin);
+    else begin(buffer);
   }
   const clamp = (x,lo,hi) => x == null ? null : Math.max(lo,Math.min(hi,x));
   function command([name,...args]) {
@@ -130,6 +171,7 @@ const soundCommand = (() => {
         v.ramp=duration;
       }
     }
+    if (rate!=null) checkWaiting(now);
   }
   return command;
 })();

@@ -971,7 +971,7 @@ pub(crate) fn wire(
                 )
             })
             .collect();
-        let files = serde_json::to_string(&files).unwrap();
+        let files = crate::sanitize::escape_inline_script(&serde_json::to_string(&files).unwrap());
         script.push_str(&include_str!("sounds.js").replace("SOUND_FILES", &files));
     }
     if selection.haptic {
