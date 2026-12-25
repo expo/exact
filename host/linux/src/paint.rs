@@ -621,7 +621,10 @@ fn node<'scene, const HARDWARE: bool>(
     let meta = view.companion.node(id);
     let menu = meta.is_some_and(|m| m.popover.is_some()) && view.companion.menu_root(id);
     let dialog = meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("dialog"));
-    if navigation.covered(snapshot, id) || (!top_root && (dialog || menu)) {
+    if snapshot.display_none(id)
+        || navigation.covered(snapshot, id)
+        || (!top_root && (dialog || menu))
+    {
         return;
     }
     out.visited += 1;
@@ -900,7 +903,10 @@ fn node<'scene, const HARDWARE: bool>(
         pointer_ignored: meta.is_some_and(|m| m.pointer_ignored),
     };
     let reachable = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
-    if out.rows.is_none() && flags & reachable != 0 && !snapshot.authored_inert(id) {
+    if out.rows.is_none()
+        && flags & reachable != 0
+        && !navigation.inert(snapshot, view.companion, id)
+    {
         out.controls.push(target());
     }
     #[cfg(feature = "toggles")]
@@ -917,7 +923,8 @@ fn node<'scene, const HARDWARE: bool>(
         });
     }
     #[cfg(feature = "pointing")]
-    if let Some(m) = meta.filter(|m| m.has_hover) {
+    if let Some(m) = meta.filter(|m| m.has_hover && !navigation.inert(snapshot, view.companion, id))
+    {
         out.hovers.push(Control {
             node: id,
             rect,

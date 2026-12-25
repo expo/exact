@@ -156,26 +156,29 @@ fn readers(plan: &str) -> Selection {
     Selection::fixed(&links)
 }
 
+/// Set `flag` when the product's links have `marker`. A build without links serves every plan.
+#[allow(dead_code)]
+pub fn marked(flag: &str, marker: &str) -> bool {
+    println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
+    println!("cargo:rustc-check-cfg=cfg({flag})");
+    let enabled = std::env::var_os("EXACT_CORE_LINKS").is_none_or(|path| {
+        let path = std::path::Path::new(&path);
+        println!("cargo:rerun-if-changed={}", path.display());
+        let links = std::fs::read_to_string(path).expect("read the generated core links");
+        links.contains(marker)
+    });
+    if enabled {
+        println!("cargo:rustc-cfg={flag}");
+    }
+    enabled
+}
+
 /// The cascade and the admission table must select the same properties.
 #[allow(dead_code)]
 pub fn style_readers() -> [bool; 3] {
-    println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
-    let links = std::env::var_os("EXACT_CORE_LINKS").map(|path| {
-        let path = std::path::Path::new(&path);
-        println!("cargo:rerun-if-changed={}", path.display());
-        std::fs::read_to_string(path).expect("read the generated core links")
-    });
-    let select = |flag: &str, marker: &str| {
-        println!("cargo:rustc-check-cfg=cfg({flag})");
-        let enabled = links.as_ref().is_none_or(|s| s.contains(marker));
-        if enabled {
-            println!("cargo:rustc-cfg={flag}");
-        }
-        enabled
-    };
     [
-        select("exact_inline_sides", code_links::INLINE_SIDES),
-        select("exact_grid_rows", code_links::GRID_ROWS),
-        select("exact_item_order", code_links::ITEM_ORDER),
+        marked("exact_inline_sides", code_links::INLINE_SIDES),
+        marked("exact_grid_rows", code_links::GRID_ROWS),
+        marked("exact_item_order", code_links::ITEM_ORDER),
     ]
 }
