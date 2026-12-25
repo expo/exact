@@ -58,6 +58,7 @@ exact-plan-observe = { path = "../../plan/observe" }
 exact-plan-observe = { path = "../../plan/observe" }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 contract = { path = "../../contract/cli" }
+contract-types = { path = "../../contract/types" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-vector = { path = "../../vector" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
@@ -93,6 +94,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_wakelock)',
   'cfg(exact_android_open_url)',
   'cfg(exact_android_haptics)',
+  'cfg(exact_android_share)',
   'cfg(exact_video)',
   'cfg(exact_dialogs)',
   'cfg(exact_popovers)',
