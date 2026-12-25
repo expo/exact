@@ -76,7 +76,8 @@ impl Lowerer<'_> {
         } else {
             Vec::new()
         };
-        let grouped_row = self.sites.is_some() && attrs.iter().any(|a| a.name == grouped::ROW);
+        let placed_row = attrs.iter().any(|a| a.name == grouped::ROW);
+        let grouped_row = self.sites.is_some() && placed_row;
         let omitted = self.without_inherited(attrs);
         let attrs = omitted.as_ref().unwrap_or(attrs);
         // Two layout refusals the compiler can make without measuring
@@ -115,13 +116,12 @@ impl Lowerer<'_> {
         let primary = tag == "scroll" && self.nav_place.primary_scroll(attrs);
         let cover = (tag == "list" || primary) && self.nav_place.may_cover(&self.root.view);
         let mut class_choices = std::collections::BTreeMap::new();
-        let (class_label, mut expanded) = if attrs.iter().any(|a| a.name == "class") {
-            // A class choice's side that sets no row leaves it as the node has
-            // it unwritten: its tag's fixed rows, the width of a range or a determinate
-            // `progress`, then a link's colour.
+        // A class choice's side or a media query that sets no row leaves it as the node has
+        // it unwritten: its tag's fixed rows, the width of a range or a determinate
+        // `progress`, then a link's colour.
+        let unwritten = || -> Vec<(exact_kernel_style::StyleId, Expr)> {
             let full = controls::full_width(tag, attrs).then_some(controls::FULL_WIDTH);
-            let unwritten: Vec<(exact_kernel_style::StyleId, Expr)> = t
-                .fixed_styles
+            t.fixed_styles
                 .iter()
                 .chain(full.into_iter().flatten())
                 .map(|(id, v)| (*id, Expr::Str(v.to_string(), *span)))
@@ -129,7 +129,10 @@ impl Lowerer<'_> {
                     self.link_colour(tag, parent_tag, attrs, children)
                         .map(|e| (exact_kernel_style::StyleId::TextColor, e)),
                 )
-                .collect();
+                .collect()
+        };
+        let (class_label, mut expanded) = if attrs.iter().any(|a| a.name == "class") {
+            let unwritten = unwritten();
             crate::class::rows_mapped(
                 attrs,
                 &styles,
@@ -141,6 +144,8 @@ impl Lowerer<'_> {
         } else {
             (None, None)
         };
+        let filled = crate::media_rows::fill(&mut expanded, attrs, &unwritten);
+        let attrs = filled.as_ref().unwrap_or(attrs);
         if primary && cover {
             sheet.extend(crate::class::scroll_sheet(
                 attrs,
@@ -296,6 +301,7 @@ impl Lowerer<'_> {
             grouped::shadow::check_animations(expanded, &self.keyframes)?;
         }
         let expanded = composed.as_deref().unwrap_or(expanded);
+        self.check_required_row(n, attrs, expanded, placed_row, native_button)?;
         let in_svg = svg::in_svg(self.svg_depth > 0, parent_tag);
         svg::check_authored_names(tag, in_svg, expanded)?;
         let lengths = svg::coerce_lengths(tag, in_svg, expanded);

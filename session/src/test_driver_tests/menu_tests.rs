@@ -15,10 +15,7 @@ const PICKER: &str = r#"component App:
 "#;
 
 fn check(app: &str, test: &str) {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(dir.0.join("app.contract"), app).unwrap();
-    std::fs::write(dir.0.join("app.test.contract"), test).unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+    let outcome = run_fixture(app, test);
     assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
 }
 
@@ -414,4 +411,18 @@ fn a_context_gesture_needs_a_reachable_invoker_and_an_unambiguous_menu() {
         assert_eq!(engine.post(Event::ContextMenu { node }), Verdict::Queued);
         assert_eq!(engine.run(), want, "{modifier}");
     }
+}
+
+#[test]
+fn shortcut_labels_use_the_test_hosts_keyboard() {
+    let label = match exact_plan::page::HOST_PLATFORM {
+        "macos" => "⌘O",
+        "windows" => "Windows logo key+O",
+        "linux" => "Super+O",
+        _ => return,
+    };
+    check(
+        "component App:\n  view:\n    text formatShortcut(\"Meta+O\") testId=\"key\"\n",
+        &format!("test \"menu\":\n  expect text \"key\" == \"{label}\"\n"),
+    );
 }

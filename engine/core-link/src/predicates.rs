@@ -297,6 +297,10 @@ pub fn plan_uses_accent_color(p: &Plan) -> bool {
     binds_style(p, &[StyleId::AccentColor])
 }
 
+pub fn plan_uses_head(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| n.node_type == NodeType::Head as u8)
+}
+
 pub fn plan_uses_hit_slop(p: &Plan) -> bool {
     use exact_core_plan::presentation::slop_edge;
     p.bindings
@@ -500,7 +504,11 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
                 }
             }
             Some(K::AccentColor) => return true,
-            Some(K::BoxShadow) if !all_closed::<0>(p, &b, true, &shadow) => return true,
+            Some(K::BoxShadow | K::TextShadow | K::Filter)
+                if !all_closed::<{ exact_core_plan::GUARD_CALLS }>(p, &b, true, &shadow) =>
+            {
+                return true
+            }
             _ => {}
         }
     }
@@ -603,6 +611,13 @@ pub fn android_background_playback(
         return Err("For audiovisualBackgroundPlaybackPolicy to continue on Android, set audio_session to playback in app.json or use pauses.");
     }
     Ok(playback && (video || exact_core_plan::native_tables::uses_audio(plan)))
+}
+
+/// Whether a player can name a picture for the system's controls.
+pub fn plan_uses_media_artwork(p: &Plan) -> bool {
+    p.bindings
+        .iter()
+        .any(|b| b.is_prop(PropId::MediaArtwork) && b.direct_text(p) != Some(""))
 }
 
 pub fn app_background_playback(plan: &Plan, path: &std::path::Path) -> Result<bool, String> {

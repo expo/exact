@@ -326,8 +326,8 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
         selected.radio_strips,
     )] else r#"@inline(__always) func macTabContainer(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 @inline(__always) func macTabContainer(_ role: SceneRole) -> Bool { false }
-@MainActor func cacheMacDisplay(_ host: SessionView, _ view: NSView, _ bitmap: NSBitmapImageRep) {
-  view.cacheDisplay(in: view.bounds, to: bitmap)
+@MainActor func cacheMacDisplay(_ host: SessionView, _ view: NSView, _ area: NSRect, _ bitmap: NSBitmapImageRep) {
+  view.cacheDisplay(in: area, to: bitmap)
 }
 "#);
     hooks! { swift, tabs;
@@ -457,6 +457,12 @@ struct MacSectionHeaders {
 }
 @inline(__always) func applyMacSectionHeaders(_ host: SessionView, _ snapshot: Snapshot, _ ids: [UInt32], changed: Set<UInt32>?) {}
 "#);
+    swift_sources!(swift; orders_items(selected) => [
+        include_str!("../swift/ItemOrder.swift"),
+        &reading_order(selected, "SceneBoxView", "enclosingSessionView()"),
+        &reading_order(selected, "ExactWindow", "sessionView")
+    ]
+        else "@inline(__always) func macReadingOrder(_: SessionView?, _ sorted: [NSAccessibilityElementProtocol]?) -> [NSAccessibilityElementProtocol]? { sorted }\n");
     swift_sources!(swift; selected.scroll && selected.reveal => [include_str!("../swift/Reveal.swift")]
         else "struct MacReveal { @inline(__always) func apply(_ host: SessionView, _ id: UInt32, _ kind: UInt32) {} }
 ");
@@ -475,11 +481,12 @@ struct MacSectionHeaders {
   // A parent gesture must also keep the nested document under the pointer.
   let path = macScrollPath(target)
   guard !path.contains(where: macScrollIsLive) else { return }
+  let (owner, box) = (target as? SceneLinkTextView)?.inlineBox ?? (target, target.bounds)
   for case let scroll as SceneScrollView in path {
     // AppKit counts the clip insets. Only the document's share scrolls away.
     let credit = scroll.documentCredit
     let doc = scroll.flippedDoc
-    var rect = doc.convert(target.bounds, from: target)
+    var rect = doc.convert(box, from: owner)
     rect.origin.x -= credit.left
     rect.origin.y -= credit.top
     rect.size.width += credit.left + credit.right
@@ -535,6 +542,7 @@ struct MacSectionHeaders {
   scroll.host = host
   let extent: ExactSceneScrollExtent? = snapshot.row(id, .scrollextent)
   scroll.reportAxis = extent?.report_axis ?? 0
+  scroll.overscrollY = extent?.overscroll_y ?? 0
 "#,
         optional(selected.refresh, "  MacRefreshControl.sync(scroll, id, snapshot)\n"),
         optional(selected.scroll_policy, r#"  let policy: ExactSceneScrollPolicy? = snapshot.row(id, .scrollpolicy)
@@ -726,6 +734,12 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
 }"#], "false";
     }
     hooks! { swift, selected.dialogs && selected.native_hints;
+        @MainActor "pointAppPopover(_ host: SessionView, _ event: NSEvent)" =>
+            "(host.dialogHostStorage as? MacDialogHost)?.pointPopover(event)";
+        "appPointedPopover(_ host: SessionView) -> (root: NSView, screen: NSPoint)?" =>
+            "(host.dialogHostStorage as? MacDialogHost)?.pointedPopover", "nil";
+        "clearAppPointedPopover(_ host: SessionView)" =>
+            "(host.dialogHostStorage as? MacDialogHost)?.pointedPopover = nil";
         "appDialogRowsChanged(_ revision: Revision) -> Bool" => ["{ !revision.dialogs.isEmpty }"], "false";
         "retireAppPresentations(_ host: SessionView)" => "(host.dialogHostStorage as? MacDialogHost)?.retirePresentations()";
         "appRemovesDialog(_ row: ExactSceneRemoval) -> Bool" => ["{ row.table == SceneTable.dialog.rawValue }"], "false";
@@ -756,6 +770,7 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
         r#"handleAppDialogPress(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ mouseValue: String = "") -> Bool"# =>
             "(host.dialogHostStorage as? MacDialogHost)?.handleInvokerOrPart(id, snapshot, mouseValue) ?? false", "false";
     }
+    let custom_sheet = selected.focus_events || orders_items(selected);
     swift_sources!(swift; selected.dialogs && selected.native_hints => [
         if selected.archive_plan.popover_side {
             include_str!("../swift/PopoverSide.swift")
@@ -797,9 +812,8 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
 }
 "#
         },
-        optional(selected.focus_events, r#"private final class MacDialogSheet: NSWindow {
-  weak var host: SessionView?
-
+        optional(custom_sheet, "private final class MacDialogSheet: NSWindow { weak var host: SessionView? }\n"),
+        optional(selected.focus_events, r#"extension MacDialogSheet {
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
     guard super.makeFirstResponder(responder) else { return false }
     host?.responderChanged(in: self)
@@ -808,15 +822,17 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
 }
 "#),
         "func macDialogWindow(_ host: SessionView, _ frame: NSRect, _ background: Bool) -> NSWindow {\n  let sheet = ",
-        if selected.focus_events { "MacDialogSheet" } else { "NSWindow" },
+        if custom_sheet { "MacDialogSheet" } else { "NSWindow" },
         "(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: background)\n",
-        optional(selected.focus_events, "  sheet.host = host\n"),
+        optional(custom_sheet, "  sheet.host = host\n"),
         "  return sheet\n}\n",
         if selected.material {
             include_str!("../swift/GlassPanel.swift")
         } else {
             "@inline(__always) func macGlassPanel(_ dialogs: MacDialogHost, _ id: UInt32, _ snapshot: Snapshot, _ frame: NSRect) -> NSPanel? { nil }\n"
         },
+        &reading_order(selected, "MacDialogSheet", "host"),
+        optional(selected.material, &reading_order(selected, "MacGlassPanel", "dialogs?.host")),
         optional(selected.material && selected.focus_events, r#"extension MacGlassPanel {
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
     guard super.makeFirstResponder(responder) else { return false }
@@ -861,7 +877,7 @@ func snapshotDialogSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacDialogSpec? {
 @inline(__always) func applyAppDialogCommands<T>(_ host: SessionView, _ commands: [T]) {}
 "#);
     if !selected.worker_engine || !selected.dialogs {
-        swift_sources!(swift; !selected.worker_engine && selected.native_hints && (selected.dialogs || selected.editor_keys) => [r#"func queryAppNativeDecisionAllowed(_ session: UnsafeMutableRawPointer, _ reqId: UInt64, _ nodeId: UInt32) -> Bool? {
+        swift_sources!(swift; !selected.worker_engine && selected.native_hints && (selected.dialogs || selected.editor_keys || selected.keyboard_navigation) => [r#"func queryAppNativeDecisionAllowed(_ session: UnsafeMutableRawPointer, _ reqId: UInt64, _ nodeId: UInt32) -> Bool? {
   var dec = ExactSceneNativeDecision()
   guard exact_session_native_decision(session, &dec), dec.request == reqId, dec.node == nodeId else {
     return true
@@ -870,6 +886,17 @@ func snapshotDialogSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacDialogSpec? {
 }
 "#] else "@inline(__always) func queryAppNativeDecisionAllowed(_ session: UnsafeMutableRawPointer, _ reqId: UInt64, _ nodeId: UInt32) -> Bool { true }\n");
     }
+}
+
+/// AppKit sorts the children of each object a client can ask, including a window.
+pub(crate) fn reading_order(selected: &SelectedPlan, class: &str, host: &str) -> String {
+    let order = "accessibilityChildrenInNavigationOrder()";
+    let source = format!("extension {class} {{\n  override func {order} -> [NSAccessibilityElementProtocol]? {{ macReadingOrder({host}, super.{order}) }}\n}}\n");
+    optional(orders_items(selected), &source).to_owned()
+}
+
+fn orders_items(selected: &SelectedPlan) -> bool {
+    selected.item_order || selected.origin
 }
 
 fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut String) {

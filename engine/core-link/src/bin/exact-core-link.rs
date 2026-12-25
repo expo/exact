@@ -27,6 +27,7 @@ const QUERIES: &[&str] = &[
     "--has-frames",
     "--has-gradients",
     "--has-haptic-commands",
+    "--has-head",
     "--has-hit-slop",
     "--has-hrefs",
     "--has-image-events",
@@ -39,11 +40,13 @@ const QUERIES: &[&str] = &[
     "--has-list-placement",
     "--has-list-reveals",
     "--has-markdown",
+    "--has-media-artwork",
     "--has-page",
     "--has-pan",
     "--has-paragraphs",
     "--has-popovers",
     "--has-press-detail",
+    "--has-press-feedback",
     "--has-progress",
     "--has-reduced-motion",
     "--has-root-settings",
@@ -111,6 +114,7 @@ fn main() {
                     exact_core_link::app_background_playback(&plan, path)
                         .unwrap_or_else(|e| fail(e))
                 }
+                "--has-media-artwork" => exact_core_link::plan_uses_media_artwork(&plan),
                 "--has-audio" => native_tables::uses_audio(&plan),
                 "--has-transforms" => exact_core_link::plan_uses_android_transforms(&plan),
                 "--has-gradients" => exact_core_link::plan_uses_gradient(&plan),
@@ -120,6 +124,7 @@ fn main() {
                 }
                 "--has-box-shadows" => exact_core_link::plan_uses_box_shadow(&plan),
                 "--has-hit-slop" => exact_core_link::plan_uses_hit_slop(&plan),
+                "--has-press-feedback" => exact_core_link::plan_uses_press_feedback(&plan),
                 "--has-scene-overflow" => exact_core_link::plan_uses_android_overflow(&plan),
                 "--has-rounded-clips" => exact_core_link::plan_uses_android_rounded_clips(&plan),
                 "--has-scroll-snap" => native_tables::uses_scroll_snap(&plan),
@@ -147,6 +152,7 @@ fn main() {
                 "--has-color-scheme" => exact_core_link::plan_uses_color_scheme(&plan),
                 "--has-caret-color" => bindings.iter().any(|b| b.is_style(StyleId::CaretColor)),
                 "--has-accent-color" => exact_core_link::plan_uses_accent_color(&plan),
+                "--has-head" => exact_core_link::plan_uses_head(&plan),
                 "--has-colour-roles" => exact_core_link::plan_uses_android_palette(&plan),
                 "--has-progress" => exact_core_link::plan_uses_android_progress(&plan),
                 "--has-select" => exact_core_link::plan_uses_select(&plan),

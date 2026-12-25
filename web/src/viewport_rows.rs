@@ -219,6 +219,7 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
         let field = plan.field(id);
         let name = plan.str(field.name);
         let (sample, default) = match (name, plan.type_(field.ty).kind) {
+            (exact_plan::page::KEYBOARD, TypeKind::String) => (crate::shortcuts::KEYBOARD, "''"),
             ("platform", TypeKind::String) => ("'web'", "'web'"),
             ("visibilityState", TypeKind::String) => ("document.visibilityState", "'visible'"),
             ("navigationType", TypeKind::String) => (
@@ -232,7 +233,8 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
             ("canSharePictures", TypeKind::Bool) => ("false", "false"),
             ("hasFocus", TypeKind::Bool) => ("document.hasFocus()", "true"),
             ("onLine", TypeKind::Bool) => ("navigator.onLine", "true"),
-            _ => return Err(format!("Unsupported exactPage() field or type: {name}")),
+            ("name", TypeKind::String) => ("window.name", "''"),
+            _ => return Err(format!("The web does not answer exactPage().{name}. It answers platform, visibilityState, navigationType, pictureInPictureEnabled, canShare, canSharePictures, hasFocus, onLine and name.")),
         };
         read.push(sample);
         defaults.push(default);
@@ -437,13 +439,13 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
 
 /// Resize can queue a frame before the outgoing panes report their scrolls.
 /// Requeue the same callback so a pending pageshow still refreshes the viewport.
-pub(crate) fn order_scroll(plan: &Plan, runtime: &mut String) -> Checked<&'static str> {
+pub(crate) fn order_scroll(plan: &Plan, runtime: &mut String) -> Checked<bool> {
     if sampled_fields(plan.viewport_reads()).next().is_none() {
-        return Ok("");
+        return Ok(false);
     }
     runtime.after("platformFrame=requestAnimationFrame(", "viewportUpdate=")?;
     runtime.push_str("let viewportUpdate;function viewportAfterScroll(){if(platformFrame!==null){cancelAnimationFrame(platformFrame);platformFrame=requestAnimationFrame(viewportUpdate)}}");
-    Ok("viewportAfterScroll()")
+    Ok(true)
 }
 
 pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String> {

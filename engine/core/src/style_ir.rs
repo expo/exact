@@ -121,15 +121,33 @@ impl StylePropId {
     pub const INSET_INLINE_START: Self = Self(98);
     pub const INSET_INLINE_END: Self = Self(99);
     pub const GRID_ROWS: Self = Self(100);
+    /// The box's place among its flex or grid siblings, a signed integer's bits.
+    pub const ORDER: Self = Self(101);
+    pub const OVERSCROLL_BEHAVIOR_Y: Self = Self(102);
     const INLINE_MASK: u128 =
         (1u128 << Self::INSET_INLINE_END.0) - (1u128 << (Self::PAD_INLINE_START.0 - 1));
-    const LAST: Self = if cfg!(exact_grid_rows) {
+    const LAST_SHARED: Self = if cfg!(exact_item_order) {
+        Self::ORDER
+    } else if cfg!(exact_grid_rows) {
         Self::GRID_ROWS
     } else if cfg!(exact_inline_sides) {
         Self::INSET_INLINE_END
     } else {
         Self::WRITING_MODE
     };
+
+    const LAST: Self = if cfg!(any(not(exact_core_product), exact_host_appkit)) {
+        Self::OVERSCROLL_BEHAVIOR_Y
+    } else {
+        Self::LAST_SHARED
+    };
+
+    // A larger cascade table for AppKit does not enable an unlinked order reader.
+    fn available(self) -> bool {
+        self.0 >= 0x8000
+            || (Self::WIDTH.0..=Self::LAST_SHARED.0).contains(&self.0)
+            || self == Self::LAST
+    }
 
     /// The two sides share a value grammar. Only the cascade needs the actual direction.
     pub fn physical(self, direction: Direction) -> Self {
@@ -291,7 +309,7 @@ impl StylePropId {
             Self::LETTER_SPACING => {
                 matches!(v, Factor(bits) | Rem(bits) if f32::from_bits(bits).is_finite())
             }
-            Self::LINE_CLAMP => matches!(v, Integer(_)),
+            Self::LINE_CLAMP | Self::ORDER => matches!(v, Integer(_)),
             Self::WHITE_SPACE => matches!(v, Keyword(0..=4)),
             Self::TEXT_OVERFLOW => matches!(v, Keyword(0..=1)),
             Self::TEXT_DECORATION => matches!(v, Keyword(0..=3)),
@@ -310,7 +328,10 @@ impl StylePropId {
             },
             Self::SCROLL_SNAP_STOP => matches!(v, Keyword(0..=1)),
             Self::SCROLL_SNAP_ALIGN => matches!(v, Keyword(0..=15)),
-            Self::SCROLLBAR_WIDTH | Self::OVERFLOW_WRAP | Self::HYPHENS => {
+            Self::SCROLLBAR_WIDTH
+            | Self::OVERSCROLL_BEHAVIOR_Y
+            | Self::OVERFLOW_WRAP
+            | Self::HYPHENS => {
                 matches!(v, Keyword(0..=2))
             }
             Self::CONTROL_SIZE => matches!(v, Keyword(1..=4)),
@@ -443,7 +464,7 @@ impl StyleRule {
 }
 impl StylePropId {
     fn validate_operand(self, operand: StyleOperand) -> Result<(), CoreFault> {
-        if !(Self::WIDTH.0..=Self::LAST.0).contains(&self.0) && self.0 < 0x8000 {
+        if !self.available() {
             return Err(MalformedStyle);
         }
         let value = match operand {
@@ -910,6 +931,7 @@ impl ComputedStyle {
                     && self.grid_columns() == other.grid_columns()
                     && self.grid_rows() == other.grid_rows()
                     && self.justify_items() == other.justify_items()
+                    && self.order() == other.order()
                     && self.grid_column() == other.grid_column()
                     && self.grid_row() == other.grid_row()
                     && self.grid_rem().to_bits() == other.grid_rem().to_bits()
@@ -1185,6 +1207,8 @@ impl ComputedStyle {
             (p, v) if p.scroll_spacing() => self.set_extension(p, v)?,
             #[cfg(exact_grid_rows)]
             (P::GRID_ROWS, v) => self.set_extension(p, v)?,
+            #[cfg(exact_item_order)]
+            (P::ORDER, v) => self.set_extension(p, v)?,
             (P::APPEARANCE, StyleValue::Keyword(k)) => self.appearance = k as u8,
             (P::LETTER_SPACING, StyleValue::Points(bits)) => {
                 self.set_extension(p, StyleValue::Factor(bits))?;
@@ -1201,6 +1225,7 @@ impl ComputedStyle {
                 | P::TEXT_DECORATION
                 | P::POINTER_EVENTS
                 | P::SCROLLBAR_WIDTH
+                | P::OVERSCROLL_BEHAVIOR_Y
                 | P::SCROLL_SNAP_TYPE
                 | P::SAFE_AREA
                 | P::SCROLL_SNAP_STOP

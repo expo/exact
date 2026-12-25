@@ -2,6 +2,7 @@
 
 use crate::build::SelectedPlan;
 use crate::links::optional;
+use crate::links_optional::reading_order;
 use exact_apple_tool::swift_sources;
 use std::fmt::Write;
 
@@ -51,6 +52,7 @@ pub(crate) fn emit_router_and_href_links(
             swift.push_str("  default: return nil\n  }\n}\n");
         }
         swift.push_str(include_str!("../swift/RouteSheets.swift"));
+        swift.push_str(&reading_order(selected, "MacRouteSheet", "host"));
         let drops = selected.field || selected.local_drops;
         swift_sources!(swift; drops => [include_str!("../swift/SheetDrops.swift")]);
         swift_sources!(swift; !(selected.nav_chrome && selected.native_hints) => ["@inline(__always) func syncRouteToolbars(_ host: SessionView, _ snapshot: Snapshot) {}\n"]);
@@ -112,8 +114,11 @@ extension SessionView {
         include_str!("../../../apple/swift/LinkOffer.swift"),
         include_str!("../swift/DragLinks.swift")
     ] else "@inline(__always) func bindDragLink(_ view: SceneControlView, _ node: ExactSceneNode?, _ snapshot: Snapshot?) {}\n");
+    swift_sources!(swift; selected.external_links && hrefs => [include_str!("../swift/ExternalLinks.swift")]
+        else "typealias MacLinkControl = SceneControlView\n\
+              @inline(__always) func showAppLinkMenu(_ host: SessionView, _ event: NSEvent) -> Bool { false }\n");
     swift_sources!(swift; selected.spring_links && hrefs => [include_str!("../swift/SpringLinks.swift")]
-        else "typealias AppSceneControl = SceneControlView\n\
+        else "typealias AppSceneControl = MacLinkControl\n\
              @inline(__always) func bindSpringLink(_ view: SceneControlView, _ node: ExactSceneNode, _ snapshot: Snapshot) {}\n");
     swift_sources!(swift; hrefs || selected.open_url => [&r#"struct AppExternalLinks {
   var open: (URL) -> Bool = { NSWorkspace.shared.open($0) }

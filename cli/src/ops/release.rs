@@ -468,6 +468,14 @@ pub fn build(request: &Request) -> Outcome {
     }
     let release = request.flag("release");
     let manifest = contract::Manifest::read_diagnostics(&request.cwd);
+    // A store export takes its icon from `--icon`.
+    let packages = manifest
+        .as_ref()
+        .ok()
+        .filter(|_| request.string("store-input").is_none());
+    if let Some(Err(why)) = packages.map(|m| m.check_icons(&request.cwd, host_str)) {
+        return Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, why)]);
+    }
     let standalone = contract::Manifest::needs_standalone_build(&manifest, host_str, release);
     if standalone {
         let mut target = request.clone();
@@ -825,8 +833,10 @@ fn build_android(
             .arg(app)
             .arg("--out")
             .arg(&apk)
-            .args(["--profile", flavor, "--core"])
+            .args(["--profile", flavor, "--core", "--steps"])
             .envs(exact_android_tool::builder_java()?)
+            // Show the steps as they start. Standard output carries only the result.
+            .stdout(std::io::stderr())
             .output()
             .map_err(|e| format!("Cannot start the Android builder: {e}"))?;
         if !built.status.success() {

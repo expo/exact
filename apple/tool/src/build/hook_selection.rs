@@ -85,7 +85,7 @@ impl SwiftHooks {
         sources.swift(menus, "swift/ButtonMenu");
         sources.swift(menus && contexts, "swift/LinkMenu");
         swift_sources! { out;
-            chrome && menus => ["@MainActor @inline(__always) func settleBarSelection(_ host: SessionView, _ accepted: Bool) { BarPop.settle(host, accepted) }\n"];
+            chrome && menus => ["@MainActor @inline(__always) func settleBarSelection(_ host: SessionView, _ accepted: Bool) {\n  BarPop.settle(host, accepted)\n  refreshBarMenus(host)\n}\n"];
             chrome && !menus => ["@MainActor @inline(__always) func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? { nil }\n"];
             menus => ["@MainActor @inline(__always) func menuHitHook(_ view: UIView, _ hit: UIView?) -> UIView? { menuHit(view, hit) }\n"];
             menus && self.scroll_touch => ["extension ControlMenuButton: SceneTapTarget {}\n"];
@@ -106,14 +106,11 @@ impl SwiftHooks {
         own: &core_product::Selected,
         simulator_checks: bool,
     ) {
-        let shared = self.resident || own.module_host;
-        let reloadable = self.resident || own.is_dynamic_core();
+        let shared = own.links_every_reader(self.resident);
         self.alerts = shared || selection::alerts(plan);
-        self.accessibility = own.config.list_selection
-            || reloadable
-            || self.alerts
-            || selection::accessibility(plan);
-        self.test_identifiers = reloadable || selection::test_identifiers(plan);
+        self.accessibility =
+            own.config.list_selection || shared || self.alerts || selection::accessibility(plan);
+        self.test_identifiers = shared || selection::test_identifiers(plan);
         let appearance = shared || fades_disabled(plan);
         self.visual_effects = appearance || selection::visual_effects(plan);
         self.snap = shared || selection::snap(plan);
@@ -124,7 +121,9 @@ impl SwiftHooks {
         self.field_keys = shared || selection::window_keys(plan);
         self.hover = shared || selection::listens(plan, exact_plan::EventKind::Hover);
         self.context_events = shared || selection::context_events(plan);
-        self.group_opacity = appearance || selection::group_opacity(plan);
+        self.group_opacity = appearance
+            || selection::group_opacity(plan)
+            || (self.alpha_shadow && selection::emits_paint(plan));
         self.spring_links = shared || selection::spring_links(plan);
         self.drag_links = shared || selection::drag_links(plan);
         self.local_drops = shared || selection::local_drops(plan);
