@@ -93,6 +93,12 @@ where
     ) -> Self {
         let clicks = engine.plan().reads_mouse_record().then(Box::default);
         Self {
+            #[cfg(feature = "status-item")]
+            statuses: exact_core_plan::native_tables::plan_uses_menu_placement(
+                engine.plan(),
+                "status",
+            )
+            .then(Vec::new),
             engine,
             #[cfg(all(target_os = "linux", feature = "signed-live"))]
             delivery: None,
