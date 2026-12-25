@@ -9487,6 +9487,12 @@ iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` 
 `…` takes no `with` context
 ```
 
+### `contract-more-errors`
+
+```text
+… not listed (…): repair those above and check again to see the rest
+```
+
 ### `contract-no-imports`
 
 ```contract
@@ -10417,12 +10423,6 @@ Rebuild the plan for … to read exactPage().platform
 
 ```text
 `…` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`.
-```
-
-### `send-key-target`
-
-```text
-`…` cannot track parallel sends to `…` by `key=`. Use distinct mutations for fixed IDs or an app-owned write store for a dynamic list.
 ```
 
 ### `share-file-target`

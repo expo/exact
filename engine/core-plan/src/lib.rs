@@ -734,6 +734,10 @@ impl Links {
             if key == "table.scalar_counts" {
                 return Some(Lower::Metadata);
             }
+            #[cfg(exact_send_keys)]
+            if key == "table.send_keys" {
+                return Some(Lower::Metadata);
+            }
             #[cfg(exact_time_zones)]
             if key == "table.time_zones" {
                 return Some(Lower::Metadata);

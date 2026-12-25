@@ -49,6 +49,7 @@ mod title;
 mod transform;
 mod transform_drag;
 mod unheard_failure;
+pub(crate) mod visits;
 mod width;
 pub(crate) use width::horizontal_flex;
 
@@ -249,7 +250,7 @@ pub(crate) fn with_text_styles(
         },
         &mut out,
     );
-    crate::error::distinct_errors(crate::theme::shown_errors(cx, out), usize::MAX)
+    crate::error::distinct_errors(crate::theme::shown_errors(cx, out))
 }
 
 /// What the one-scheme warning knows of the app's tokens (LLP 1121 D3).
