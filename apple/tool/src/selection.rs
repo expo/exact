@@ -348,9 +348,9 @@ pub(crate) fn menu_commands(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| {
         b.is_prop(PropId::MenuPlacement)
             && literal_string(plan, b.expr).is_none_or(|value| {
-                value
-                    .split_whitespace()
-                    .any(|word| !matches!(word, "none" | "dock" | "status"))
+                value.split_whitespace().any(|word| {
+                    !matches!(word, "none" | "dock" | "status" | "search" | "separator")
+                })
             })
     })
 }

@@ -7,6 +7,12 @@ component App:
   state query = ""
   state all = false
   state searches = ""
+  state recent: string[] = []
+  action again(value: string):
+    query = value
+    searches = searches + "again" + value
+  action forget:
+    recent = []
   action decks:
     all = !all
   state rows = range(80)
@@ -46,6 +52,7 @@ component App:
     events = events + "B"
   action submitSearch:
     events = events + "S"
+    recent = recent.prepend(query, 5)
   action hold:
     query = "server"
   action swap:
@@ -70,6 +77,10 @@ component App:
               input id="q" type="search" -exact-smart-dashes=!literal spellcheck=!literal value=query input=changeQuery compositionend=compose focus=focusSearch blur=blurSearch submit=submitSearch placeholder="Find mail" aria-label="Find mail" testId="search" aria-controls="matches" searchResultsPlacement="detail"
               button aria-label="All decks" aria-pressed=all aria-controls="q" toolbarPlacement="search" press=decks testId="scope":
                 image "symbol:sf/folder" width=20 height=20
+              for past in recent key=past:
+                button past -exact-menu="search" press=again(past)
+              if recent.length > 0:
+                button "Clear Recent Searches" -exact-menu="separator search" press=forget
             text searches testId="searches"
             input value="" input=changeQuery blur=move aria-label="Previous" testId="prior"
             button press=disable testId="block":

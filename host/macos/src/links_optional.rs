@@ -676,6 +676,11 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
   return (nextPart(), nextPart(), nextPart())
 }
 "#]);
+    if selected.nav_chrome {
+        swift_sources!(swift; selected.search_menu => [include_str!("../swift/SearchMenu.swift")]
+            else "@inline(__always) func isMacSearchCommand(_: Snapshot, _: UInt32) -> Bool { false }\n\
+                  @inline(__always) func syncMacSearchMenu(_: SessionView, _: Snapshot, _: NSToolbarItem?) {}\n");
+    }
     if menus {
         swift_sources!(swift; selected.dock => [include_str!("../swift/Dock.swift")]
             else "@inline(__always) func activateMacDock(_ controller: MacMainMenuController, _ owner: MacMenuHost) {}\n");
@@ -717,7 +722,12 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
     let shortcut: ExactSceneShortcut? = snapshot.row(id, .shortcut)
     guard menu != nil || shortcut != nil, let node = snapshot.node(id) else { return nil }
     let enabled = (node.flags & SceneFlag.disabled) == 0 && "#,
-        if selected.menu_shortcuts { "(!snapshot.inert(id) || macBarShortcut(snapshot, node))" } else { "!snapshot.inert(id)" },
+        match (selected.menu_shortcuts, selected.search_menu) {
+            (false, false) => "!snapshot.inert(id)",
+            (true, false) => "(!snapshot.inert(id) || macBarShortcut(snapshot, node))",
+            (false, true) => "(!snapshot.inert(id) || macHeaderSearchCommand(snapshot, node))",
+            (true, true) => "(!snapshot.inert(id) || macBarShortcut(snapshot, node) || macHeaderSearchCommand(snapshot, node))",
+        },
         r#"
       && ((menu?.flags ?? 0) & 1) == 0 && host.hasCommandLayout(node, in: snapshot)
       && snapshotEffectRow(snapshot, id)?.interactive != 0
@@ -731,7 +741,7 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
         menuTitle: destination.title, title: label.isEmpty ? "Command" : label, nodeId: id,
         generation: node.generation, chord: chords.first, enabled: enabled,
         checked: (menu.flags & 2) != 0, startsSection: destination.startsSection,
-        toolTip: macAdvisoryTitle(snapshot, id), inDock: destination.dock)
+        toolTip: macAdvisoryTitle(snapshot, id), inDock: destination.dock, inSearch: destination.search)
     } else if (spec?.0 ?? "").isEmpty && chords.contains(.settings) {
       item = MacProjectedMenuItem(
         menuTitle: "", title: macMenuTitle("Settings…"), nodeId: id,
@@ -743,6 +753,7 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
   }
   if updated { menuHost.publishCommands() }
 "#,
+        optional(selected.search_menu, "  if updated { syncMacSearchMenu(host, snapshot, macInputWindow(host)?.toolbar?.items.last) }\n"),
         optional(selected.status_items, "  syncMacStatusItems(menuHost, host, snapshot, updated || whole || reordered || refresh, changed, removed)\n"),
         "}\n"
     ] else r#"@inline(__always) func activateAppWindowMenus(_ host: SessionView) {}
@@ -1054,6 +1065,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
         enabled: snapshot.acceptsTarget(id, generation: node.generation), leading: false)
       return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item, field: true)
     }
+    if isMacSearchCommand(snapshot, id) { return nil }
     let (title, symbol, label) = decodeLenPrefixed3(snapshot.sideText(id, .chromeitem))
     let scopes = row.flags & 1024 != 0
     let fallback = scopes ? "Search" : "Action"
@@ -1080,6 +1092,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     let actions = source.actions.values
     let activeRoutes = source.routes(activeRoutes, in: snapshot)
     let search = macToolbarSearch(host, snapshot, win, th, activeRoutes, actions)
+    syncMacSearchMenu(host, snapshot, search)
     let items = actions.filter { action in
       if action.item.searchFlags != 0 {
         return actions.contains { $0.field && $0.route == action.route && $0.item.identifier == search?.itemIdentifier.rawValue }

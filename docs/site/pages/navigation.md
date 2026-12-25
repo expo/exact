@@ -112,6 +112,40 @@ The web keeps the header at the top of the page, and Android and Linux draw it a
 - To be told when a refactor takes the bar away, add `requires="navigation-bar"` to the `header`, for example in a component that your screens share. `exact check` then refuses the header with the reason, such as a view that comes before it. The attribute adds nothing to the app.
 - A pushed screen with no `header` still gets a bar with a Back button. The first screen of a stack gets none.
 
+### Offer recent searches on macOS
+
+Write `-exact-menu="search"` on a button to list it in the menu of the search field's magnifying glass. The app keeps the list of queries, so it decides what is worth repeating:
+
+```contract
+routes nav:
+  home "/"
+
+component App:
+  state query = ""
+  state recent: string[10] = []
+  action find(value: string):
+    query = value
+  action search:
+    if query.trim() != "":
+      recent = recent.filter(q => q != query).prepend(query, 10)
+  action forget:
+    recent = []
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationBar="auto":
+          header:
+            h1 "Cards"
+            input type="search" value=query input=find submit=search aria-label="Search cards" placeholder="Search"
+            for q in recent key=q:
+              button q -exact-menu="search" press=find(q)
+            if recent.length > 0:
+              button "Clear Recent Searches" -exact-menu="separator search" press=forget
+          text `Cards matching ${query}`
+```
+
+On macOS, a button in the `header` shows only in that menu, and a button in the page shows in both places. The other hosts draw the buttons where you write them. For an app that also runs on a phone, put them in the page, for example while the query is empty.
+
 ### Put actions and search at the bottom
 
 On iOS, the buttons of a toolbar row at the end of the route become the platform's bottom toolbar. Put an `input type="search"` between them to choose where search goes:

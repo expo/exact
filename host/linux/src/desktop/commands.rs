@@ -228,7 +228,7 @@ fn placement(spec: &str) -> Option<(String, bool)> {
         match part {
             "dock" => dock = true,
             "separator" => separate = true,
-            "none" => {}
+            "none" | "search" => {}
             "app" | "about" => title = Some("Application".into()),
             name => {
                 let mut chars = name.chars();
