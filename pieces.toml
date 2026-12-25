@@ -3325,6 +3325,7 @@ grow = [
   [66, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
   [365, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
   [5, "A button box is sized again when the box around it is covered, shown or given a table's layout, and not only when that box gets another style."],
+  [38, "An app on Windows hears what the web page of an iframe does: its address, title, history, errors and the links that a person follows."],
 ]
 
 [[piece]]
@@ -5201,7 +5202,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1369
+ceiling = 1382
 
 [[piece]]
 path = "host/windows/app"
@@ -5410,6 +5411,7 @@ grow = [
   [134, "Tab enters and leaves the document of an iframe in a packaged Windows app, and the app's shortcuts work while a document has the keyboard."],
   [92, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
   [448, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
+  [339, "An app on Windows hears what the web page of an iframe does: its address, title, history, errors and the links that a person follows."],
 ]
 
 [[piece]]
@@ -5761,6 +5763,7 @@ grow = [
   [1, "Linux opens a page with navigationSource without a zoom instead of refusing the app."],
   [9, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
   [9, "Move three groups out of files near the line limit. Three files stand within 21 lines of the 1,500 that a source file may have, so the next change to any of them would fail the gate."],
+  [32, "An app on Windows hears what the web page of an iframe does: its address, title, history, errors and the links that a person follows."],
 ]
 
 [[piece]]
