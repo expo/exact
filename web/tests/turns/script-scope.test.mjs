@@ -812,9 +812,8 @@ test('a press publishes the fragment written to a link slot', async () => {
     expect(await href(), mode).toBe('/docs');
     await page.getByTestId('set-purpose').click();
     expect(await href(), mode).toBe('/docs#purpose');
-    // The browser follows a link that no route matches, so the slot keeps it as written.
-    await page.getByTestId('leave').click();
-    expect(await href(), mode).toBe('/missing#purpose');
+    await page.getByTestId('refuse').click();
+    expect(await href(), mode).toBe('/docs#purpose');
     if (mode === 'release') {
       await seedPublishedDocument(page, '/', "i=r.indexOf('#')", "i=-1");
       await page.getByTestId('set-purpose').click();

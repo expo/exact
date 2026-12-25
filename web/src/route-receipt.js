@@ -47,7 +47,7 @@ else if(changed)routeBlur.restore=null;
   /*esm-batch{*/appEsmSync();/*}else{*//*}esm-batch*/
   /*refresh{*/forced.clear();/*}else{*//*}refresh*/
   /*gate-sweep{*/if(changed&&++passes>resources.length)throw Error('resource gate cycle');}while(changed);/*}else{*//*}gate-sweep*/
-}/*}else{*//*clear-refresh{*/function routeGates(){forced.clear();}/*}else{*//*}clear-refresh*//*}route-gates*//*}else{*//*}route-delivery*/
+}/*}else{*/function routeGates(){forced.clear();}/*}route-gates*//*}else{*//*}route-delivery*/
 /*native-pop{*/function routePop({key}){
   const request=pending={key,visit:routeTop()};requests.set(key,request);
   const release=()=>{if(pending===request)pending=null;if(requests.get(key)===request)requests.delete(key);};

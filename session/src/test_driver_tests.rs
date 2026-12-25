@@ -36,6 +36,8 @@ mod date_input_tests;
 mod defer_send_tests;
 #[path = "test_driver_tests/expect_no_failures_tests.rs"]
 mod expect_no_failures_tests;
+#[path = "test_driver_tests/focus_tests.rs"]
+mod focus_tests;
 #[path = "test_driver_tests/host_styles_tests.rs"]
 mod host_styles_tests;
 #[path = "test_driver_tests/live_read_tests.rs"]
