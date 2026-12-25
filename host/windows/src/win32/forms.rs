@@ -11,7 +11,7 @@ use crate::{
 use display::Rect;
 use exact_windows_editor::{
     draft::{Draft, Published},
-    tsf::{Line, Parked, Typeface},
+    tsf::{EditTarget, Line, Parked, Typeface},
     Edit, Field,
 };
 use std::{
@@ -32,6 +32,12 @@ use windows::{
 pub(crate) struct Pending {
     last: Option<Shown>,
     next: Option<Shown>,
+}
+
+/// Send the editor again. It takes the person's text size when it is placed.
+#[cfg(feature = "appearance")]
+pub(super) fn renew(targets: &crate::Targets) {
+    targets.forms.lock().unwrap().last = None;
 }
 
 /// Give the window the editor that the frame just shown needs.
@@ -76,6 +82,9 @@ pub(super) struct Editor {
     busy: Cell<bool>,
     /// The last press on the page, in case it gives a field the focus.
     click: Cell<Option<(i32, i32)>>,
+    /// The focused field and its selection when the Edit menu opened.
+    #[cfg(feature = "tray")]
+    target: Cell<Option<(HWND, EditTarget)>>,
 }
 
 struct Window<'a> {
@@ -173,7 +182,8 @@ impl Editor {
             self.busy.set(false);
         }
         Some(result.and_then(|v| {
-            if outer {
+            // A menu over the field can outlast it. Settle the field there now.
+            if let Some(open) = self.current().filter(|_| outer) {
                 self.settle(port, &open)?;
             }
             Ok(v.0)
@@ -215,8 +225,50 @@ impl Editor {
         }
         control.finish_input(&window)?;
         let repeat = msg.lParam & (1 << 30) != 0;
-        port.post_field(port.targets.field_key(control.id, name, held, repeat))?;
+        #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
+        let mut message = port.targets.field_key(control.id, name, held, repeat);
+        // A shortcut presses its button, which can save a file or copy text.
+        #[cfg(feature = "copy-text")]
+        if !repeat {
+            message.press = Some(port.targets.copies.lock().unwrap().interval());
+        }
+        port.post_field(message)?;
         Ok(true)
+    }
+
+    /// The Edit menu's commands, and whether the focused field accepts each one now.
+    #[cfg(feature = "tray")]
+    pub unsafe fn edits(&self, port: &Port) -> Vec<(usize, String, bool)> {
+        self.target.take();
+        let window = Window { port, editor: self };
+        let open = self.current().filter(|open| {
+            let ready = open.control.prepare_command(&window);
+            ready.unwrap_or(false)
+        });
+        if let Some(control) = open.as_ref().map(|open| &open.control) {
+            let target = control.store().edit_target();
+            self.target.set(target.map(|t| (control.hwnd, t)));
+        }
+        let store = open.as_ref().map(|open| open.control.store());
+        let private = open.as_ref().is_some_and(|o| o.control.is_private());
+        let items = Control::edit_items(store.as_ref().map(|s| s.get()), private);
+        // Delete has no key of its own here. The field's menu shows it.
+        let items = items.into_iter().filter(|item| item.0 != WM_CLEAR);
+        items
+            .map(|(id, text, _, on)| (id as usize, text.to_string().unwrap_or_default(), on))
+            .collect()
+    }
+
+    /// Run a command of the Edit menu, if the field is still as the menu showed it.
+    #[cfg(feature = "tray")]
+    pub unsafe fn edit(&self, port: &Port, id: u32) -> Result<()> {
+        let (Some(open), Some((hwnd, target))) = (self.current(), self.target.take()) else {
+            return Ok(());
+        };
+        let (window, control) = (Window { port, editor: self }, &open.control);
+        let same = || control.hwnd == hwnd && control.store().edit_target() == Some(target);
+        control.menu_with(&window, LPARAM(-1), |_, _| if same() { id } else { 0 })?;
+        self.settle(port, &open)
     }
 
     /// The window has already stopped handling messages.
@@ -273,6 +325,11 @@ impl Editor {
             Some(open) => open,
             None => self.open(port, active.clone())?,
         };
+        // The page is laid out for the person's text size, so the editor draws at it.
+        #[cfg(feature = "appearance")]
+        open.control
+            .store()
+            .set_text_scale(port.targets.look.text_scale())?;
         open.place(&active, same)?;
         open.control.set_limit(active.face.max_length);
         open.held.replace(Some(active.published.clone()));
@@ -379,6 +436,7 @@ impl Editor {
         };
         if let Some(written) = written {
             open.control.rewrite(&written.text, written.caret)?;
+            open.control.set_limit(limit);
             if let Some(sent) = written.sent {
                 port.post_field(port.targets.draft(sent))?;
             }

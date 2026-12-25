@@ -147,7 +147,7 @@ fn presentation<const SPARSE: bool>(
     core: &exact_core::CoreSession,
     row: &TextNode,
     style: &exact_core::style_ir::ComputedStyle,
-    field: bool,
+    typed: bool,
     meta: &mut TerminalNodeMeta,
 ) {
     use exact_core::style_ir::literal::{scroll_snap_align_along, scroll_snap_type_axes};
@@ -168,15 +168,16 @@ fn presentation<const SPARSE: bool>(
     meta.text_decoration_line = style.text_decoration_line();
     meta.white_space = style.white_space();
     meta.text_overflow = style.text_overflow();
-    // A field has no text of its own, but its placeholder and editor need its type.
-    if let Some(layout) = row.layout.filter(|_| !SPARSE || field || row.text != "") {
+    // A field needs the type for its placeholder and editor. An empty run can give its
+    // paragraph the line height, and a paragraph of runs its wrapping.
+    if let Some(layout) = row.layout.filter(|_| !SPARSE || typed || row.text != "") {
         let text = layout.text;
         let size = text.size(layout.font_size);
         let typo = style.measurement_typography().unwrap_or_default();
         meta.paragraph = Some(ParagraphFacts {
             size,
             family: text.face.family,
-            weight: text.weight,
+            weight: text.scene_weight(false),
             numeric: text.face.numeric,
             line_height: text.start.line_height(size),
             spacing: f32::from_bits(typo.spacing),
@@ -227,6 +228,7 @@ pub struct TerminalNodeMeta {
     pub aria_busy: bool,
     pub markup_markdown: bool,
     pub has_press: bool,
+    pub mouse_press: bool,
     pub has_hover: bool,
     pub sticky: bool,
     pub has_key: bool,
@@ -235,6 +237,8 @@ pub struct TerminalNodeMeta {
     pub retain_focus: bool,
     pub border_style: [u8; 4],
     pub opacity: f32,
+    /// The author drew the disabled state, so a host does not fade it.
+    pub disabled_styled: bool,
     pub text_decoration_line: u8,
     pub font_slant: u8,
     pub white_space: u8,
@@ -480,6 +484,7 @@ fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> bool {
     meta.dialog_command =
         carried_str(row, PropId::Command).zip(carried_str(row, PropId::Commandfor));
     meta.destructive = carried_bool(row, PropId::Destructive);
+    meta.disabled_styled = carried_bool(row, PropId::DisabledStyled);
     meta.toggle = set.get(PropId::AccessibilityPressed as u16).is_some();
     true
 }
@@ -742,8 +747,8 @@ where
             if let Some(style) = reader.computed_style(row.id) {
                 opacity = style.opacity();
                 let mut next = TerminalNodeMeta::default();
-                let field = kind == exact_scene::Kind::Field;
-                presentation::<SPARSE>(session.core(), row, &style, field, &mut next);
+                let typed = kind == exact_scene::Kind::Field || prev.paragraph.is_some();
+                presentation::<SPARSE>(session.core(), row, &style, typed, &mut next);
                 if next.paragraph != prev.paragraph
                     || next.snap != prev.snap
                     || next.sticky != prev.sticky
@@ -776,6 +781,10 @@ where
                 let (name, args) = match cmd {
                     #[cfg(exact_mac_text_export)]
                     TextExport(..) => continue,
+                    #[cfg(all(exact_native, exact_android_frames))]
+                    ReloadFrame(_) => continue,
+                    #[cfg(any(not(exact_core_product), exact_audio_reports))]
+                    SeekAudio(..) => continue,
                     // The terminal collects its own scroll commands.
                     Share(_) | SetPageZoom(_) | RevealInsets(..) | TextRange(..)
                     | RemoveAllRanges | ScrollBy(..) | Reveal(..) => continue,
@@ -792,6 +801,8 @@ where
                     }
                     SelectText(id) => ("selectText", text(&id)),
                     Blur => ("blur", Vec::new()),
+                    #[cfg(any(exact_modal_blur, not(exact_core_product)))]
+                    BlurBeforeModal(_) => ("blur", Vec::new()),
                     #[cfg(exact_field_commands)]
                     BlurField(id) => ("blur", text(&id)),
                     OpenUrl(url) => ("openURL", text(&url)),
@@ -966,8 +977,10 @@ where
     /// Percentages count as none.
     pub fn terminal_padding(&self, node: u32) -> Option<[f32; 4]> {
         let (session, slot) = self.mounted_node(node)?;
-        let style = session.style_reader().computed_style(slot)?.padding;
-        Some(style.map(|edge| crate::carried::spacing(edge).unwrap_or(0.)))
+        let reader = session.style_reader();
+        let style = reader.computed_style(slot)?;
+        let layout = session.core().layout_driver();
+        Some(crate::carried::padding(&style, layout, slot).map(Option::unwrap_or_default))
     }
 
     /// Resolve one current scene node through its compiled declaration.
@@ -989,8 +1002,13 @@ where
             &session.style_reader(),
             &session.reader(),
             &self.view.numbers,
-            |slot| self.is_list(session, slot),
-            |part| out.push(part),
+            |slot| {
+                self.view
+                    .sites
+                    .site(session.core(), slot)
+                    .map(|(_, site)| site)
+            },
+            |part, _| out.push(part),
         );
         out
     }
@@ -1017,7 +1035,8 @@ where
     ) -> Result<(), String> {
         use EventKind::*;
         match (event, args) {
-            (Swipeleft | Swiperight | Longpress | Dblclick, [])
+            (Swipeleft | Swiperight | Longpress, [])
+            | (Dblclick, [Value::Record(_)])
             | (Transformrelease, [_, _, _, _, _, _])
             | (Detentrelease | Heightrelease | Panrelease, [_, _]) => {
                 self.companion_dispatch(node, event, None, args)
@@ -1036,6 +1055,9 @@ where
     }
 
     pub fn terminal_change(&mut self, node: u32, text: &str) -> Result<(), String> {
+        if (self.mounted_node(node)).is_some_and(|(_, id)| self.locked_field(id)) {
+            return Ok(());
+        }
         self.companion_event(node, EventKind::Change, Some(Value::str(text)))
     }
 
@@ -1189,6 +1211,9 @@ where
         let mut sheets = Vec::new();
         let mut last = BTreeMap::<u32, Arc<TerminalNodeMeta>>::new();
         let plain = TerminalNodeMeta::plain();
+        use exact_scene::Kind;
+        // Items come in preorder, so a paragraph names its runs before they are read.
+        let mut runs = BTreeSet::<u32>::new();
         let mut append = |item: &exact_scene::Item, row: &TextNode| {
             let node_num = item.node.node;
             let box_size = [item.node.width, item.node.height];
@@ -1252,7 +1277,14 @@ where
                     }
                     for h in declaration.handlers.iter() {
                         match self.plan.handler(h).event {
-                            EventKind::Press => meta.has_press = true,
+                            EventKind::Press => {
+                                meta.has_press = true;
+                                meta.mouse_press |= self.plan.takes_record(
+                                    std::iter::once(self.plan.handler(h)),
+                                    0,
+                                    |_| true,
+                                );
+                            }
                             EventKind::Hover => meta.has_hover = true,
                             EventKind::Key => meta.has_key = true,
                             EventKind::Submit => meta.has_submit = true,
@@ -1264,8 +1296,13 @@ where
             if let Some(style) = reader.computed_style(slot_id) {
                 meta.border_style = style.border_style;
                 meta.opacity = style.opacity();
-                let field = item.node.kind == exact_scene::Kind::Field as u32;
-                presentation::<SPARSE>(session.core(), row, &style, field, &mut meta);
+                let run = Kind::of(item.node.kind) == Some(Kind::Text)
+                    && (runs.remove(&node_num) || !item.children.is_empty());
+                if run {
+                    runs.extend(&item.children);
+                }
+                let typed = run || item.node.kind == Kind::Field as u32;
+                presentation::<SPARSE>(session.core(), row, &style, typed, &mut meta);
             }
             let paint =
                 site_info.and_then(|(_, site)| reader.paint(site.declaration, row, box_size));
@@ -1301,7 +1338,7 @@ where
                     companion.insets.insert(node_num, edges);
                 }
             }
-            use exact_scene::{flag, Kind};
+            use exact_scene::flag;
             let active = flag::EDITABLE | flag::FOCUSABLE | flag::PRESSABLE | flag::SCROLLS;
             if SPARSE
                 && Kind::of(item.node.kind) == Some(Kind::Box)

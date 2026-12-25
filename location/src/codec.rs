@@ -237,11 +237,10 @@ fn encode_at<S: Spelling + ?Sized>(
         .as_ref()
         .map(|c| encode_flat(table, c))
         .transpose()?;
-    let outlets = value
-        .outlets
-        .iter()
-        .map(|(name, child)| Ok((name.clone(), encode_at(codec, table, child)?)))
-        .collect::<Result<_, Refusal>>()?;
+    let mut outlets = BTreeMap::new();
+    for (name, child) in &value.outlets {
+        outlets.insert(name.clone(), encode_at(codec, table, child)?);
+    }
     codec.write(
         table,
         Wire {
@@ -284,11 +283,10 @@ fn parse_at<S: Spelling + ?Sized>(
     {
         context = None;
     }
-    let outlets = w
-        .outlets
-        .into_iter()
-        .map(|(name, child)| Ok((name, parse_at(codec, table, &child, depth + 1, count)?)))
-        .collect::<Result<_, Refusal>>()?;
+    let mut outlets = BTreeMap::new();
+    for (name, child) in w.outlets {
+        outlets.insert(name, parse_at(codec, table, &child, depth + 1, count)?);
+    }
     Ok(Location {
         destination,
         context,
@@ -417,7 +415,8 @@ fn own_pairs(pairs: Pairs<'_>) -> BTreeMap<String, String> {
         .map(|(k, v)| (k.into_owned(), v.into_owned()))
         .collect()
 }
-pub(crate) fn split_query(url: &str) -> Result<(String, BTreeMap<String, String>), Refusal> {
+/// Decode every pair, including external parameters that a redirect forwards.
+pub fn split_query(url: &str) -> Result<(String, BTreeMap<String, String>), Refusal> {
     let (p, pairs) = split_query_pairs(url, |_| true)?;
     Ok((p.to_owned(), own_pairs(pairs)))
 }

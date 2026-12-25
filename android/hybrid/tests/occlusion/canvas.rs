@@ -62,8 +62,8 @@ impl Canvas {
             ("transparent", "node.bgColor == 0 && ", ""),
             (
                 "overflow",
-                "if (!inside && (node.isScrollable || node.clipEnabled || node.id !in scene.gestureAncestors)) return false",
-                "if (!inside && !node.isScrollable && (node.clipEnabled || node.id !in scene.gestureAncestors)) return false",
+                "outsideColumn || !inBounds && !allowOverflow &&",
+                "outsideColumn || !inBounds && !allowOverflow && !node.isScrollable &&",
             ),
             ("exposed", "node.isCovered || ", ""),
         ] {
@@ -79,7 +79,9 @@ impl Canvas {
                     mutated = mutated.replacen(check, &check.replace("node.inert", "false"), 1);
                 }
             }
-            let package = format!("package exact.android.{name}\nimport exact.android.*\nimport kotlin.math.*");
+            let package = format!(
+                "package exact.android.{name}\nimport exact.android.*\nimport kotlin.math.*"
+            );
             fs::write(&staged, format!("{package}\n{mutated}")).unwrap();
             compile.arg(staged);
         }

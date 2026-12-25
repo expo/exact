@@ -1,7 +1,7 @@
 //! Simple `position: absolute` child placement and abs-only flex container fast path.
 use super::patch::solve_child_container;
 use super::support::{
-    scroll_axes, simple_childless_box, simple_content_width, SubtreeCheck, ALLOW_BLOCK, ALLOW_GRID,
+    scroll_axes, simple_childless_box, simple_content_width, ALLOW_BLOCK, ALLOW_GRID,
 };
 use crate::alignment::{cross_packing, Packing};
 use crate::geometry::*;
@@ -15,9 +15,8 @@ pub(super) fn abs_child_is_simple(
     tree: &dyn LayoutTree,
     ch: NodeKey,
     cinfo: &NodeInfo<'_>,
-    depth: u8,
     allowed: u8,
-) -> SubtreeCheck {
+) -> bool {
     let cs = cinfo.style;
     let has_kids = !cinfo.children.is_empty();
     let is_grid = cs.display == Display::Grid;
@@ -26,7 +25,7 @@ pub(super) fn abs_child_is_simple(
         || cinfo.has_text
         || cinfo.deps.nan_lengths != 0
     {
-        return SubtreeCheck::No;
+        return false;
     }
     if has_kids {
         let solver_ok = match cs.display {
@@ -42,13 +41,9 @@ pub(super) fn abs_child_is_simple(
                 && (cs.inset[3] == LengthValue::Auto || cs.inset[1] == LengthValue::Auto)
                 && !shrinks_to_max_content(cs))
         {
-            return SubtreeCheck::No;
+            return false;
         }
-        if depth == 0 {
-            SubtreeCheck::TooDeep
-        } else {
-            SubtreeCheck::Yes(1)
-        }
+        true
     } else {
         simple_childless_box(tree, ch, cinfo, allowed)
     }
@@ -93,13 +88,17 @@ pub(super) fn place_simple_abs_children(
         if cs.display == Display::None || cs.position != Position::Absolute {
             continue;
         }
-        let automatic = |side: usize| cs.inset[side] == LengthValue::Auto;
-        let entry = (automatic(3) && automatic(1) || automatic(0) && automatic(2))
-            .then(|| static_entry(parent, ch, cs, content));
-        let mut abs = containing.resolve(cs, entry, tree.calc_table())?;
+        let entry = static_entry(parent, ch, cs, content);
+        // A run that records leaves the parent to the general solver, whose records of its
+        // children let later edits stop at more of them.
+        if cs.margin.contains(&LengthValue::Auto) && cold.recording_obs() {
+            return None;
+        }
+        let mut abs = containing.resolve(cs, entry, tree.calc_table());
+        let abs = abs.as_mut()?;
         let solver = cs.display.child_solver();
         let (id, child_run, child) = if cinfo.children.is_empty() {
-            cold.solve_childless_absolute(ctx, (ch, &cinfo), &mut abs)?
+            cold.solve_childless_absolute(ctx, (ch, &cinfo), abs)?
         } else {
             if abs.shrinks {
                 // The shrink-to-fit width is the max-content width when that fits
@@ -107,9 +106,10 @@ pub(super) fn place_simple_abs_children(
                 if !shrinks_to_max_content(cs) || holds_wrapping_column(tree, ctx.arena, ch) {
                     return None;
                 }
-                let mut w = simple_content_width(ch, env, true, ctx, cold, budget, depth)?;
+                let given = (env, abs.space.percent_basis[0]);
+                let mut w = simple_content_width(ch, given, true, ctx, cold, budget, depth)?;
                 if w > abs.room[0] {
-                    w = simple_content_width(ch, env, false, ctx, cold, budget, depth)?
+                    w = simple_content_width(ch, given, false, ctx, cold, budget, depth)?
                         .max(abs.room[0]);
                 }
                 abs.space.available[0] = Available::Definite(w);
@@ -128,7 +128,6 @@ pub(super) fn place_simple_abs_children(
                         earlier,
                         budget,
                         depth,
-                        false,
                     )?;
                     (id, cold.last_serial())
                 }
@@ -136,7 +135,7 @@ pub(super) fn place_simple_abs_children(
             (id, child_run, ctx.arena.read_child(id, cs)?)
         };
         let answer = (id, child_run, false);
-        let item = cold.place_absolute(&containing, (ch, solver), &abs, answer, child.size);
+        let item = cold.place_absolute(&containing, (ch, solver), abs, answer, child.size);
         placed.push_retained(item);
         if let Some(port) = port {
             bounds.include_reachable(child.overflow, item.offset, port, scroll_axes(parent));
@@ -193,11 +192,7 @@ pub(super) fn solve_abs_only_flex(
     {
         budget.layout_work.child_questions += abs_count as u32;
     }
-    let scroll = bounds.finish(s, size, scroll_axes(s));
-    let overflow = scroll.as_deref().map_or_else(
-        || bounds.border_overflow(size),
-        |sc| sc.border_overflow(size),
-    );
+    let (scroll, overflow) = bounds.finish_box(s, size, scroll_axes(s));
     let definite = c.definite[1] && (c.ratio_axis != Some(1) || c.definite[0]);
     let proof = if definite && c.inner[1] == Some(h_inner) {
         HeightProof::Definite
@@ -237,13 +232,8 @@ fn shrinks_to_max_content(cs: &BoxStyle) -> bool {
 /// reads that alignment's size: it changes one only between opposing insets.
 fn aligned_without_stretch(cs: &BoxStyle) -> bool {
     (cs.inset[0] == LengthValue::Auto || cs.inset[2] == LengthValue::Auto)
-        && cs.position == Position::Absolute
-        && cs.writing == Writing::default()
-        && cs.aspect_ratio.is_none()
-        && cs.block.is_none()
-        && !cs.margin.contains(&LengthValue::Auto)
         && cs.grid_item == GridItemStyle::default()
-        && (0..2).all(|axis| !cs.uses_stretch(axis) && !cs.uses_intrinsic_keyword(axis))
+        && cs.is_simple_absolute_but_for_alignment()
 }
 
 /// The static position of a box with both insets of an axis automatic: the sole item of
@@ -266,7 +256,6 @@ fn static_entry(parent: &BoxStyle, node: NodeKey, cs: &BoxStyle, content: Layout
             x: content.x,
             y: content.y,
         },
-        static_writing: Writing::default(),
         static_rect: Some(StaticPositionRect {
             size: LayoutSize {
                 width: content.width,
@@ -274,6 +263,6 @@ fn static_entry(parent: &BoxStyle, node: NodeKey, cs: &BoxStyle, content: Layout
             },
             align,
         }),
-        containing_block: None,
+        ..Default::default()
     }
 }

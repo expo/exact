@@ -3,8 +3,9 @@ use crate::active::{reads_resource, walk};
 use crate::bindings::constant_value;
 use crate::expr::{lower, Scope};
 use crate::plan::Plan;
+use crate::viewport_pointer::{bake_unused_derives, literal};
 use exact_kernel_style::PropId;
-use exact_plan::{BindingKind, Code, Opcode, Value};
+use exact_plan::{bytecode::instructions, BindingKind, Code, Opcode, Value};
 
 /// Write each `viewport-fit` as a constant where the app declares `document_fit`. A fit that
 /// reads state or a resource takes that value on the root and stays as it is elsewhere, for
@@ -28,16 +29,43 @@ pub(crate) fn settle_fits(compiled: &mut exact_plan::Plan, document_fit: &str) {
             settled.extend(value.filter(|v| v.as_str().is_some()).map(|v| (id, v)));
         }
     }
+    // A derive that only a replaced fit reads leaves with it.
+    let mut unread = vec![None; compiled.derives.len()];
+    let mut replaced = Vec::new();
     for (id, value) in settled {
-        let expr = crate::viewport_pointer::literal(compiled, &value);
+        let expr = literal(compiled, &value);
         let row = &mut compiled.bindings.to_mut()[id.0 as usize];
         let old = std::mem::replace(&mut row.expr, expr);
+        mark_derives(compiled, old, &mut unread);
+        replaced.push(old);
+    }
+    let derives = compiled.derives.iter().zip(&unread);
+    replaced.extend(
+        derives
+            .filter(|(_, value)| value.is_some())
+            .map(|(derive, _)| derive.body),
+    );
+    bake_unused_derives(compiled, unread);
+    for old in replaced {
         let mut shared = false;
         compiled.each_code(&mut |code| shared |= code == old);
         if !shared {
             // Later passes look for resource reads in all the code of a plan.
             let body = old.offset as usize..(old.offset + old.len) as usize;
             compiled.code_mut()[body].fill(Opcode::Return as u8);
+        }
+    }
+}
+
+/// Name a stand-in for each derive that `code` reads, also through another derive.
+fn mark_derives(plan: &exact_plan::Plan, code: Code, unread: &mut [Option<Value>]) {
+    for op in instructions(plan.code(code)).flatten() {
+        if op.op != Opcode::LoadDerive {
+            continue;
+        }
+        let id = op.args[0] as usize;
+        if unread[id].replace(Value::Bool(false)).is_none() {
+            mark_derives(plan, plan.derives[id].body, unread);
         }
     }
 }

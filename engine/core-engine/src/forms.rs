@@ -30,6 +30,13 @@ mod desktop {
         pub multiple: bool,
     }
 
+    impl FileInput {
+        /// Each file has four fields.
+        pub(crate) fn admits(&self, wire: &str) -> bool {
+            self.multiple || wire.split('\0').nth(4).is_none()
+        }
+    }
+
     /// The binding and constraints that must survive while a desktop picker is open.
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct Picker {
@@ -186,9 +193,13 @@ mod desktop {
                     .map_err(|e| format!("option value: {e:?}"))
             };
             let value = prop(StringProperty::Label)?.or(prop(StringProperty::Value)?);
-            if row.text != choice.title.as_str()
-                || value.as_deref().unwrap_or(&choice.title) != choice.value
-            {
+            let transform = (self.session.as_ref().unwrap().core())
+                .computed_style(slot)
+                .map_or(0, |style| style.text_transform());
+            let shown = row.text.with_str(|text| {
+                exact_core::style_ir::apply_text_transform(text, transform) == choice.title
+            });
+            if !shown || value.as_deref().unwrap_or(&choice.title) != choice.value {
                 return Ok(None);
             }
             Ok(Some(Target::new(
@@ -206,7 +217,7 @@ mod desktop {
             };
             if !self
                 .picker(node)
-                .is_some_and(|p| p.kind == Kind::File && !p.read_only)
+                .is_some_and(|p| !p.read_only && p.file.is_some_and(|f| f.admits(value)))
             {
                 return Ok(false);
             }
@@ -264,6 +275,13 @@ mod desktop {
                     .unwrap()
                     .dispatch_at_args(id, kind, &[payload, record], sample)
                     .map_err(|e| format!("control dispatch failed: {e:?}"))?;
+                // Nothing on Android commits window requests and resets after this.
+                #[cfg(exact_native)]
+                {
+                    let windows = self.project_changes(&changed, false);
+                    self.apply_changes(windows);
+                }
+                #[cfg(not(exact_native))]
                 self.after_companion_event(&changed);
                 delivered = true;
             }
@@ -362,14 +380,13 @@ impl FormState {
             }
             exact_scene::Kind::Range => {
                 let (min, max, step) = crate::carried::range_bounds_from_props(properties);
-                let raw_val = properties
-                    .owned(StringProperty::Value)
-                    .ok()
-                    .flatten()
-                    .and_then(|t| t.trim().parse::<f64>().ok())
-                    .filter(|n| n.is_finite())
-                    .unwrap_or(min + (max - min) / 2.0);
-                let shown = crate::carried::sanitize_range_value(min, max, step, raw_val);
+                let text = properties.owned(StringProperty::Value).ok().flatten();
+                let shown = crate::carried::shown_range_value(
+                    min,
+                    max,
+                    step,
+                    text.as_deref().unwrap_or_default(),
+                );
 
                 Some(Self::Range {
                     value: shown,

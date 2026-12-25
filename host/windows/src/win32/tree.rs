@@ -379,6 +379,10 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
         self.read(|e, tree| match id {
             UIA_ControlTypePropertyId => control(e.kind).0.into(),
             UIA_NamePropertyId => BSTR::from(e.name.as_str()).into(),
+            UIA_AcceleratorKeyPropertyId => match &e.keys {
+                Some(keys) => BSTR::from(keys.as_str()).into(),
+                None => VARIANT::default(),
+            },
             UIA_IsControlElementPropertyId => true.into(),
             UIA_IsContentElementPropertyId => true.into(),
             UIA_IsEnabledPropertyId => e.enabled.into(),
@@ -574,8 +578,24 @@ impl ISelectionItemProvider_Impl for Node_Impl {
 }
 
 impl Node_Impl {
+    /// Whether this select's menu is open.
+    fn lists(&self) -> bool {
+        #[cfg(feature = "controls")]
+        return self.root.targets.options.lock().unwrap().open == Some(self.id);
+        #[cfg(not(feature = "controls"))]
+        false
+    }
+
     fn fold(&self, open: bool) -> Result<()> {
-        match self.state(state::EXPANDED)? == open {
+        let expanded = self.state(state::EXPANDED)?;
+        if self.lists() {
+            // This thread owns the menu.
+            if !open {
+                unsafe { EndMenu() };
+            }
+            return Ok(());
+        }
+        match expanded == open {
             true => Ok(()),
             false => self.act(Action::Press),
         }
@@ -592,7 +612,7 @@ impl IExpandCollapseProvider_Impl for Node_Impl {
     }
 
     fn ExpandCollapseState(&self) -> Result<ExpandCollapseState> {
-        Ok(match self.state(state::EXPANDED)? {
+        Ok(match self.state(state::EXPANDED)? || self.lists() {
             true => ExpandCollapseState_Expanded,
             false => ExpandCollapseState_Collapsed,
         })

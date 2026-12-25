@@ -5,7 +5,10 @@ import kotlin.math.sin
 
 internal typealias ListLanding = () -> Pair<Float, Float>?
 
-internal class CanvasHitResult(private val rootOverride: Int = 0) : CanvasHitState() {
+internal class CanvasHitResult(
+    private val rootOverride: Int = 0,
+    private val wheel: Boolean = false,
+) : ToggleHit() {
     var pressableId = 0
     var pressableGen = 0
     var pressableX = 0f
@@ -54,7 +57,8 @@ internal class CanvasHitResult(private val rootOverride: Int = 0) : CanvasHitSta
 
     // The hit unwinds from child to parent. An outer policy cannot revoke an inner pan.
     fun include(node: SceneNode) {
-        val touch = node.motion?.touch ?: 0
+        if (TOGGLES) meet(node)
+        val touch = if (CANVAS_SCROLL && wheel) 0 else node.motion?.touch ?: 0
         axes = axes and when (touch) {
             1 -> 0
             2 -> ExactCanvasView.SCROLL_AXIS_X
@@ -129,11 +133,13 @@ internal fun hitTestScene(
     nativeViewsEnabled: Boolean = EXACT_NATIVE_VIEWS_ENABLED && scene.trackNativeViews,
     hiddenReorderRowId: Int = 0,
     editorId: Int = 0,
+    wheel: Boolean = false,
 ): CanvasHitResult {
     // Android already tested the editor and its viewport clip in pixels.
     // Rounding or a layout transition can put that point outside the scene boxes.
     val fieldPath = if (editorId == 0) null else hashSetOf(editorId).also { scene.markAncestors(editorId, it) }
-    val result = CanvasHitResult(rootOverride = renderRootOverride)
+    if (HIT_SLOP) scene.run { indexHitSlop() }
+    val result = CanvasHitResult(rootOverride = renderRootOverride, wheel = wheel)
     val hasActiveModal = scene.hasActiveModalEntry()
     if (renderRootOverride != 0) {
         val root = scene.nodes[renderRootOverride]
@@ -157,6 +163,7 @@ internal fun hitTestScene(
                 fieldPath = fieldPath,
             )
         }
+        if (TOGGLES && !wheel) result.pressToggle(scene, renderRootOverride, xDp, yDp, transformFor)
         return result
     }
     for (i in scene.roots.size - 1 downTo 0) {
@@ -179,7 +186,22 @@ internal fun hitTestScene(
             break
         }
     }
+    if (TOGGLES && !wheel) result.pressToggle(scene, 0, xDp, yDp, transformFor)
     return result
+}
+
+internal inline fun GestureTransform.localPoint(
+    x: Float, y: Float, width: Float, height: Float, receive: (Float, Float) -> Unit,
+) {
+    val cx = width * 0.5f
+    val cy = height * 0.5f
+    val dx = x - tx - cx
+    val dy = y - ty - cy
+    val rad = -rotateDeg * (Math.PI / 180.0)
+    val c = cos(rad).toFloat()
+    val s = sin(rad).toFloat()
+    val sc = if (EXACT_NATIVE_VIEWS_ENABLED) scale else scale.coerceAtLeast(0.05f)
+    receive((dx * c - dy * s) / sc + cx, (dx * s + dy * c) / sc + cy)
 }
 
 private inline val SceneNode.hitPolicy: Int
@@ -211,24 +233,18 @@ private fun hitTestNode(
     val effH = gt.heightOr(node.shownHeight)
     val column = scene.columnOf(node.id)
     val colX = column?.colX ?: 0f
-    val nx: Float
-    val ny: Float
+    var nx = 0f
+    var ny = 0f
     val sx: Float
     val sy: Float
     val dxNode = node.shownX + scene.transforms.dx(node)
     val dyNode = node.shownY + scene.transforms.dy(node)
     if (gt != null && gt.hasNonIdentity()) {
         if (EXACT_NATIVE_VIEWS_ENABLED && gt.scale <= 0f) return false
-        val cx = node.shownWidth * 0.5f
-        val cy = effH * 0.5f
-        val dx = localX - (dxNode + colX + gt.tx + cx)
-        val dy = localY - (dyNode + gt.ty + cy)
-        val rad = -gt.rotateDeg * (Math.PI / 180.0)
-        val c = cos(rad).toFloat()
-        val s = sin(rad).toFloat()
-        val sc = if (EXACT_NATIVE_VIEWS_ENABLED) gt.scale else gt.scale.coerceAtLeast(0.05f)
-        nx = (dx * c - dy * s) / sc + cx
-        ny = (dx * s + dy * c) / sc + cy
+        gt.localPoint(localX - dxNode - colX, localY - dyNode, node.shownWidth, effH) { x, y ->
+            nx = x
+            ny = y
+        }
         sx = screenOffsetX + dxNode + colX + gt.tx
         sy = screenOffsetY + dyNode + gt.ty
     } else {
@@ -237,8 +253,10 @@ private fun hitTestNode(
         sx = screenOffsetX + dxNode + colX
         sy = screenOffsetY + dyNode
     }
-    val allowOverflow = !node.isScrollable && !node.clipEnabled && node.children.isNotEmpty() && scene.isOverflowAncestor(node.id)
-    val inBounds = effH > 0f && nx >= 0f && ny >= 0f && nx <= node.shownWidth && ny <= effH
+    val allowOverflow = !node.isScrollable && !node.clipEnabled && node.children.isNotEmpty() &&
+        (scene.isOverflowAncestor(node.id) || HIT_SLOP && scene.holdsHitSlop(node))
+    val inBounds = effH > 0f && nx >= 0f && ny >= 0f && nx <= node.shownWidth && ny <= effH ||
+        HIT_SLOP && scene.inHitSlop(node, nx, ny, effH)
     val onFieldPath = fieldPath?.contains(node.id) == true
     val inside = inBounds || onFieldPath
     val outsideColumn = column != null &&
@@ -254,7 +272,7 @@ private fun hitTestNode(
     val childSy = sy - scrollY
     val clipped = outside || ROUNDED_CLIPS && scene.outsideRoundedClip(node, nx, ny, effH) ||
         node.kind == KIND_SVG || !node.isScrollable && node.clipEnabled &&
-        (nx < node.clipX || ny < node.clipY || nx > node.clipX + node.clipW || ny > node.clipY + node.clipH)
+        (nx < node.clipX || ny < node.clipY || nx > node.clipX + node.shownClipW || ny > node.clipY + node.shownClipH)
     for (i in node.children.size - 1 downTo 0) {
         if (clipped && !onFieldPath || INLINE_CONTROLS && node.kind == KIND_TEXT) break
         // Where this node clips its children, only the editor can claim the extra pixel.
@@ -311,7 +329,10 @@ private fun hitTestNode(
             return true
         }
     }
-    if (EXACT_NATIVE_VIEWS_ENABLED && nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW && node.shownWidth > 0f && effH > 0f) {
+    if (((WEB_FRAMES && node.kind == KIND_FRAME) ||
+            (EXACT_NATIVE_VIEWS_ENABLED && nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW)) &&
+        node.shownWidth > 0f && effH > 0f
+    ) {
         if (!pointInsideRoundedNativeNode(node, nx, ny, effH)) return false
         if (!node.isDisabled) out.nativeViewId = node.id
         out.hitAny = true
@@ -320,8 +341,8 @@ private fun hitTestNode(
     }
     if (!node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
         node.bgColor == 0 && (!EXACT_GRADIENTS_ENABLED || !scene.gradients.isPainted(node.id)) &&
-        (!node.isPressable || node.isDisabled) && node.hitPolicy == 0) return false
-    if (EXACT_NATIVE_VIEWS_ENABLED && nativeViewsEnabled &&
+        (!node.isPressable || node.isDisabled) && node.hitPolicy == 0 && !(TOGGLES && node.isToggleLabel)) return false
+    if ((WEB_FRAMES || (EXACT_NATIVE_VIEWS_ENABLED && nativeViewsEnabled)) &&
         !node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
         (!node.isPressable || node.isDisabled) && node.hitPolicy == 0 &&
         node.shownWidth > 0f && effH > 0f && !pointInsideRoundedNativeNode(node, nx, ny, effH)

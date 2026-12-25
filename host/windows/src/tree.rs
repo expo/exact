@@ -67,6 +67,8 @@ pub struct Element {
     pub name: String,
     /// A field's text or a select's option. A password has none.
     pub value: Option<String>,
+    /// The keys that press it, as `aria-keyshortcuts` spells them.
+    pub keys: Option<String>,
     /// A slider's value, least, most, small step and large step.
     pub range: Option<[f64; 5]>,
     /// The visible part in client pixels. It is empty when scrolled away.
@@ -251,18 +253,21 @@ impl Viewport {
     }
 }
 
-/// The text inside a node. Runs of one paragraph join, and paragraphs do not.
+/// The text shown inside a node. Runs of one paragraph join, and paragraphs do not.
 fn words(scene: &Snapshot, node: u32, out: &mut String) {
     let kind = |id: u32| scene.item(id).and_then(|i| SceneKind::of(i.node.kind));
     let text = |id: Option<u32>| id.and_then(kind) == Some(SceneKind::Text);
-    if text(Some(node)) && !text(scene.parent(node)) && !out.is_empty() {
+    if text(Some(node)) && !text(scene.parent(node)) && !out.is_empty() && !out.ends_with(' ') {
         out.push(' ');
     }
     if let Some((_, own)) = scene.row::<Text>(node) {
         out.push_str(own);
     }
     for &child in scene.item(node).map_or(&[][..], |i| &i.children) {
-        words(scene, child, out);
+        let authored = scene.row::<Authored>(child);
+        if authored.is_none_or(|(r, _)| r.state & (state::HIDDEN | state::DISPLAYNONE) == 0) {
+            words(scene, child, out);
+        }
     }
 }
 
@@ -284,7 +289,7 @@ fn build<C: Sources>(
         };
         let authored = scene.row::<Authored>(node).map(|(row, _)| *row);
         let states = authored.map_or(0, |row| row.state);
-        if states & state::HIDDEN != 0 || host.hides(node) {
+        if states & (state::HIDDEN | state::DISPLAYNONE) != 0 || host.hides(node) {
             continue;
         }
         let mut inside = parent;
@@ -308,6 +313,7 @@ fn build<C: Sources>(
             let flags = item.node.flags;
             let usable = !scene.authored_inert(node);
             let reach = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
+            let facts = host.companion().nodes.get(&node);
             tree.items.push(Element {
                 id,
                 kind,
@@ -317,10 +323,8 @@ fn build<C: Sources>(
                 bounds: grid.rect(rect.intersect(*clip)),
                 state: states,
                 enabled: flags & flag::DISABLED == 0 && usable,
-                read_only: host
-                    .companion()
-                    .nodes
-                    .get(&node)
+                keys: facts.and_then(|m| m.aria_keyshortcuts.clone()),
+                read_only: facts
                     .and_then(|m| m.preferences.as_ref())
                     .is_some_and(|p| p.read_only),
                 focusable: flags & reach != 0 && flags & flag::DISABLED == 0 && usable,
@@ -375,6 +379,8 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
         }
         let mut all = String::new();
         words(scene, node, &mut all);
+        // A paragraph with no shown text leaves its separator behind.
+        all.truncate(all.trim_end().len());
         all
     };
     if SceneKind::of(item.kind) == Some(SceneKind::Field) {

@@ -279,3 +279,131 @@ fn a_column_item_with_a_negative_margin_inside_holds_its_widest_text() {
     let wrapping = layout.iter().find(|s| s.0 == wrapping).unwrap();
     assert_eq!(wrapping.1.width, px(40.));
 }
+
+/// An item whose content is smaller than its minimum takes no part in the shrinking (CSS
+/// Flexbox 1 §9.7 step 2), so the others shrink more. That shows where a shrink factor is
+/// less than 1. The sizes are Chromium's.
+#[test]
+fn an_item_under_its_minimum_leaves_the_shrinking_to_the_others() {
+    let px = LengthValue::Px;
+    let auto = LengthValue::Auto;
+    let [row_, column_] = [0, 1];
+    // The axis, the line's size and its items: words, shrink factor, basis, minimum and maximum.
+    let cases = [
+        (
+            row_,
+            80.,
+            [40., 40., 120.],
+            [
+                (4, 0.4, auto, auto, auto),
+                (1, 1., auto, auto, auto),
+                (1, 1., auto, px(120.), auto),
+            ],
+        ),
+        // Content as wide as the minimum takes part.
+        (
+            row_,
+            100.,
+            [72., 40., 120.],
+            [
+                (4, 0.4, auto, auto, auto),
+                (1, 1., auto, auto, auto),
+                (3, 1., auto, px(120.), auto),
+            ],
+        ),
+        (
+            row_,
+            60.,
+            [80., 90., 40.],
+            [
+                (6, 0.4, px(400.), px(30.), px(80.)),
+                (1, 0.4, auto, px(90.), auto),
+                (3, 0.3, px(180.), auto, auto),
+            ],
+        ),
+        (
+            column_,
+            20.,
+            [48., 128., 45.609375],
+            [
+                (3, 0.3, auto, px(48.), auto),
+                (5, 0., px(128.), px(48.), auto),
+                (4, 0.4, px(180.), px(0.), auto),
+            ],
+        ),
+    ];
+    for (case, (a, line, expected, items)) in cases.into_iter().enumerate() {
+        let (fast, reference, took_fast) = solve(|| {
+            let mut tree = SimpleTree::default();
+            let style = flex([FlexDirection::Row, FlexDirection::Column][a], |s| {
+                s.size[0] = px(200.);
+                s.size[a] = px(line);
+            });
+            let root = tree.insert(None, style);
+            for (words, shrink, basis, min, max) in items {
+                let item = column(|s| {
+                    (s.flex_shrink, s.flex_basis) = (shrink, basis);
+                    (s.min_size[a], s.max_size[a]) = (min, max);
+                });
+                let item = tree.insert(Some(root), item);
+                text(&mut tree, item, words, |_| {});
+            }
+            (tree, root)
+        });
+        assert_eq!(shapes(&fast), shapes(&reference), "case {case}");
+        assert_eq!(took_fast, a == 0, "case {case}");
+        let children = &fast.fragments[fast.root.0 as usize].children;
+        let sizes: Vec<_> = (children.iter())
+            .map(|c| fast.fragments[c.fragment.0 as usize].size)
+            .map(|size| [size.width, size.height][a].to_f64())
+            .collect();
+        assert_eq!(sizes, expected, "case {case}");
+    }
+}
+
+/// An item narrower than its content is laid out at that width only, not at its content's first.
+#[test]
+fn a_line_that_shrinks_its_item_costs_what_one_with_room_does() {
+    let px = LengthValue::Px;
+    let work = |width| {
+        declined::check(|| {
+            let mut tree = SimpleTree::default();
+            let root = tree.insert(None, row(|s| s.size[0] = px(width)));
+            let mut at = root;
+            for level in 1..=4 {
+                let limited = row(|s| {
+                    (s.flex_shrink, s.min_size[0]) = (1., LengthValue::Auto);
+                    s.max_size[0] = px(2000.);
+                    if level == 4 {
+                        s.flex_wrap = FlexWrap::Wrap;
+                    }
+                });
+                at = tree.insert(Some(at), limited);
+            }
+            for _ in 0..4 {
+                tree.insert(Some(at), row(|s| s.size = [px(90.), px(10.)]));
+            }
+            (tree, root)
+        })
+    };
+    assert_eq!(work(200.), work(1000.));
+}
+
+/// The width that a line of indefinite width gives an item is indefinite. The column takes the
+/// fast path at it, since nothing in it reads a percentage of that width.
+#[test]
+fn an_item_that_keeps_its_width_in_a_line_of_indefinite_width_takes_the_fast_path() {
+    let steps = |definite| {
+        let mut tree = SimpleTree::default();
+        let line = tree.insert(None, row(|_| ()));
+        let limited = column(|s| s.max_size[0] = LengthValue::Px(2000.));
+        let item = tree.insert(Some(line), limited);
+        tree.insert(Some(item), row(|s| s.size = [LengthValue::Px(90.); 2]));
+        let space = ConstraintSpace {
+            fixed: [Some((px(600.), Definite(definite))), None],
+            ..Default::default()
+        };
+        declined::works_in(space, tree, line, &[])[0].1
+    };
+    assert_eq!(steps(false), steps(true));
+}

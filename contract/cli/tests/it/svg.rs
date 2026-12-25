@@ -296,14 +296,7 @@ fn attribute_lengths_refuse_deferred_units_and_functions() {
                 format!("\"2{unit}\"")
             };
             let error = refused(&source(tag, attr, &value));
-            for expected in [
-                "lower-svg-length",
-                "refused (LLP 1055.000 D4)",
-                unit,
-                attr,
-                "px",
-                "%",
-            ] {
+            for expected in ["lower-svg-length", "refused", unit, attr, "px", "%"] {
                 assert!(
                     error.contains(expected),
                     "{tag} {attr}: missing {expected}: {error}"
@@ -585,6 +578,26 @@ fn attribute_lengths_refuse_finished_bare_exponents() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// A unit apart from its number is no length (CSS Values 4 §6): a browser and
+/// the native hosts draw `x1="3 px"` at 0, so the check names the space.
+#[test]
+fn attribute_lengths_refuse_a_unit_apart_from_its_number() {
+    for (child, unit) in [
+        ("line x1=\"3 px\"", "` px`"),
+        ("line x1=\"3 PX\"", "` PX`"),
+        ("line x2=\"50 %\"", "` %`"),
+        ("line x1=`${n} in`", "` in`"),
+        ("text x=\"10px, 20 %\"", "` %`"),
+    ] {
+        let src = format!("component A\n  state n = 2\n  view\n    svg\n      {child}\n");
+        let error = refused(&src);
+        for expected in ["lower-svg-length", unit, "with no space before the unit"] {
+            assert!(error.contains(expected), "{child}: {error}");
+        }
+    }
+    contract::compile("component A\n  view\n    svg\n      line x1=\" 3px \"\n").unwrap();
+}
+
 #[test]
 fn text_path_refusal_points_to_positioned_svg_text() {
     let svg =
@@ -599,8 +612,8 @@ fn text_path_refusal_points_to_positioned_svg_text() {
     assert_eq!(error.id, "lower-unknown-tag");
     assert_eq!(
         error.message,
-        "unknown tag `textPath`; `textPath` (text on a path) is not in exact3's SVG yet \
-         (LLP 1055.000 §4, stage 11); use `text` with `x` and `y` inside `svg`, \
+        "unknown tag `textPath`; `textPath` (text on a path) is not in exact3's SVG yet; \
+         use `text` with `x` and `y` inside `svg`, \
          with `tspan` for runs"
     );
 }
@@ -975,7 +988,8 @@ component App
       view testId="class-unset" class=(small ? Scaled : Empty)
       view testId="choice-none" transform=(small ? "scale(0.8)" : "none")
       view testId="choice-mixed" transform=(small ? "translate(0px, 25px) scale(0.8)" : "rotate(90deg)")
-      svg testId="svg" transform="scale(0.8)"
+      svg
+        path testId="svg" d="M0 0 L5 5" transform="scale(0.8)"
         foreignObject width=10 height=10
           view testId="foreign" transform="scale(0.8)"
 "#;
@@ -1145,7 +1159,6 @@ component App
                         "lower-attr-tag",
                         "`transform`",
                         "deferred",
-                        "LLP 1055.000 D5",
                         "`translate`",
                         "`rotate`",
                         "`scale`",
@@ -1244,7 +1257,7 @@ fn box_transforms_report_independent_attribute_refusals() {
                 contract_lower::vocab::BOX_TRANSFORM_REFUSAL
             );
             if tag == "step-strip" {
-                message.push_str("; on `step-strip` a name Contract knows binds to the box, not the module (LLP 1024 D1), so give the module prop another name");
+                message.push_str("; on `step-strip` a name Contract knows binds to the box, not the module, so give the module prop another name");
             }
             if transform_error.message != message {
                 failures.push(format!("{tag} {transform}: {}", transform_error.message));

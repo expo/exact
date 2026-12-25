@@ -104,6 +104,10 @@ impl TableColumns {
     }
 
     pub fn caption(&mut self, min: LayoutUnit) {
+        // A caption alone spans one implicit track. No cell starts it.
+        if let [only] = self.columns.as_mut_slice() {
+            only.starts = true;
+        }
         self.floor = self.floor.max(min);
     }
 
@@ -222,7 +226,6 @@ fn preferred(columns: &[Column]) -> i64 {
     for column in columns {
         match column.share {
             Some(share) if share > 0 => widest = widest.max(part(column.max, WHOLE, share)),
-            Some(_) if shares < WHOLE => {}
             _ => rest += column.max,
         }
     }

@@ -213,13 +213,13 @@ impl Parser<'_> {
                 if w == "or" && 1 >= min_prec {
                     return self.err(
                         "syntax-legacy-boolean-op",
-                        "`or` was retired in Contract Slate v1 (LLP 1248): write `||`",
+                        "`or` was retired in Contract Slate v1: write `||`",
                     );
                 }
                 if w == "and" && 2 >= min_prec {
                     return self.err(
                         "syntax-legacy-boolean-op",
-                        "`and` was retired in Contract Slate v1 (LLP 1248): write `&&`",
+                        "`and` was retired in Contract Slate v1: write `&&`",
                     );
                 }
             }
@@ -269,7 +269,7 @@ impl Parser<'_> {
         } else if self.at_ident("not") {
             return self.err(
                 "syntax-legacy-boolean-op",
-                "`not` was retired in Contract Slate v1 (LLP 1248): write `!`",
+                "`not` was retired in Contract Slate v1: write `!`",
             );
         } else {
             return self.postfix();
@@ -401,6 +401,23 @@ impl Parser<'_> {
                 && next.line == span.line
                 && next.col == span.col + field.chars().count() as u32
             {
+                if field == "from" && matches!(&e, Expr::Ident(n, _) if n == "Array") {
+                    let below = self.last;
+                    self.bump();
+                    let args = self.call_args()?;
+                    if args.len() != 1 || !self.eat_punct(".") || !self.at_ident("length") {
+                        return Err(SyntaxError {
+                            id: "syntax-method-call",
+                            message: "Write `Array.from(text).length` with one string to count Unicode scalars.".into(),
+                            span,
+                        });
+                    }
+                    self.bump();
+                    self.built(below.max(self.last), span)?;
+                    e = Expr::Call(ARRAY_FROM_LENGTH.into(), args, span);
+                    self.record_expression(start, &mut e);
+                    continue;
+                }
                 if matches!(
                     field.as_str(),
                     "find"

@@ -150,10 +150,13 @@ impl TableGroup {
     }
 }
 
-/// Give `out` the tracks and the spacing of a table with `columns`.
+/// Give `out` the tracks and the spacing of a table with `columns`. Its cells fill their
+/// slots, so the alignment it has for its items does not apply (CSS Align 3 §5.2, §6.2).
 pub fn set_table_tracks(columns: u32, spacing: [f32; 2], out: &mut BoxStyle) {
     out.display = Display::Table;
     out.gap = spacing.map(LengthValue::Px);
+    out.align_items = AlignItems::Stretch;
+    out.grid_container.justify_items = GridAlignment::default();
     let count = columns.min(MAX_TABLE_COLUMNS) as usize;
     out.grid.columns = vec![GridTrackSize::Auto; count];
 }
@@ -217,6 +220,20 @@ impl TableTracks {
 }
 
 impl GridFrame {
+    /// A top caption covers the table's inline edges and the spacing before the next row.
+    /// Deduct that much during track sizing and restore it when laying out the caption.
+    pub(super) fn caption_extra(&self, item: Item, axis: usize) -> LayoutUnit {
+        if axis == 0 {
+            return self.geometry.as_ref().unwrap().edges[0];
+        }
+        let rows = self.axes[1].as_ref().unwrap();
+        if self.range(item, 1).end < rows.count() {
+            rows.gap()
+        } else {
+            LayoutUnit::ZERO
+        }
+    }
+
     /// Returns whether the item's height still counts towards a table's rows.
     #[cold]
     pub(crate) fn read_table_item(

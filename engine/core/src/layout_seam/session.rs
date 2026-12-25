@@ -1,6 +1,8 @@
 use super::*;
 use crate::{demand::ViewQuery, journal::Write, CoreSession, Turn};
 use alloc::{boxed::Box, collections::LinkedList, rc::Rc};
+#[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+use core::cell::Cell;
 
 #[inline]
 fn style_val_hash(v: StyleValue) -> u64 {
@@ -117,17 +119,38 @@ impl LayoutRow {
                 .as_deref()
                 .map(|[v]| try_box(*v))
                 .transpose()?,
+            #[cfg(exact_inline_atoms)]
+            atoms: self.atoms.clone(),
             ..*self
         })
     }
     pub(super) fn output(&self) -> LayoutOutput {
         self.output_with_style(&self.style.get())
     }
+    fn sticky_flags(&self, style: &ComputedStyle) -> u8 {
+        use StyleValue::{Auto, Calc, Length, Percent, Points};
+        if style.position != 3 {
+            0
+        } else if matches!(style.insets, [Length(0), Auto, Auto, Auto])
+            && matches!(style.margin, [Length(0), _, Length(0), _])
+        {
+            LayoutOutput::STICKY_BOX_TOP
+        } else if cfg!(exact_native)
+            && self.kind == LayoutKind::Field
+            && match style.insets[0] {
+                Length(0) | Percent(0) => true,
+                Points(bits) => f32::from_bits(bits) == 0.,
+                Calc(c) => c.length == 0 && c.basis_points == 0,
+                _ => false,
+            }
+        {
+            LayoutOutput::STICKY_FIELD_TOP
+        } else {
+            LayoutOutput::STICKY
+        }
+    }
     pub(super) fn output_with_style(&self, style: &ComputedStyle) -> LayoutOutput {
-        use crate::style_ir::StyleValue::{Auto, Length};
-        let sticky_top = style.position == 3
-            && matches!(style.insets, [Length(0), Auto, Auto, Auto])
-            && matches!(style.margin, [Length(0), _, Length(0), _]);
+        use StyleValue::Auto;
         let pinned_bottom = cfg!(exact_native)
             && style.position == 2
             && style.insets[0] == Auto
@@ -140,8 +163,7 @@ impl LayoutRow {
             text: style.text,
             appearance: style.appearance
                 | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3)
-                | (u8::from(style.position == 3) << 4)
-                | (u8::from(sticky_top) << 5)
+                | self.sticky_flags(style)
                 | (u8::from(pinned_bottom) * LayoutOutput::PINNED_BOTTOM)
                 | (u8::from(measure && style.needs_image_size()) * LayoutOutput::IMAGE_SIZE),
             relative: style.relative,
@@ -367,7 +389,12 @@ impl CoreSession {
 }
 
 enum HostText {
-    Platform(points::PlatformText),
+    Platform(
+        points::PlatformText,
+        /// The display's pixels to a point.
+        #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+        Option<Rc<Cell<f32>>>,
+    ),
     Custom(Box<dyn TextMeasurer>),
 }
 
@@ -389,6 +416,15 @@ impl TextSource {
         self.buttons.as_ref()
     }
 
+    /// The display's pixels to a point.
+    #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+    pub fn pixels(&self) -> f32 {
+        match self.host.as_deref() {
+            Some(HostText::Platform(_, Some(pixels))) => pixels.get(),
+            _ => 1.,
+        }
+    }
+
     /// The session uses the built-in hostless grid.
     pub fn uses_default_grid(&self) -> bool {
         self.host.is_none()
@@ -405,7 +441,7 @@ impl core::ops::Deref for TextSource {
 
     fn deref(&self) -> &Self::Target {
         match self.host.as_deref() {
-            Some(HostText::Platform(host)) => host,
+            Some(HostText::Platform(host, ..)) => host,
             Some(HostText::Custom(host)) => host.as_ref(),
             None => &MONOSPACE,
         }
@@ -466,6 +502,9 @@ pub struct SessionInputs {
     pub column: named::FontColumn,
     pub body: BodyFont,
     pub border_grid: Option<BorderGrid>,
+    /// The display's pixels to a point. A window can move to another display.
+    #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+    pub pixels: Option<Rc<Cell<f32>>>,
     pub driver: Option<LayoutDriverFactory>,
     /// Opt-in native button caption sizing policy (`LLP 1258.003` D1).
     pub native_button_sizing: bool,
@@ -492,6 +531,8 @@ impl From<u64> for SessionInputs {
             column: Default::default(),
             body: Default::default(),
             border_grid: None,
+            #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+            pixels: None,
             driver: None,
             native_button_sizing: false,
             #[cfg(exact_tier2_text)]
@@ -525,7 +566,13 @@ impl SessionInputs {
             result.layout.markdown_runs = self.markdown_runs;
         }
         result.layout.border_grid = self.border_grid;
-        let platform = |f| Rc::new(HostText::Platform(points::PlatformText(f)));
+        let platform = |f| {
+            Rc::new(HostText::Platform(
+                points::PlatformText(f),
+                #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+                self.pixels,
+            ))
+        };
         result.layout_links.text = TextSource {
             host: self.measure.map(platform),
             #[cfg(exact_button_metrics)]
@@ -675,10 +722,13 @@ impl CoreSession {
     /// layout so subsequent scene publication sees the updated glyph lines even at
     /// an unchanged viewport (`LLP 1236.000` D4).
     pub fn set_layout_env_revision(&mut self, rev: u64) {
-        if let Some(driver) = self.layout_links.driver.as_deref_mut() {
-            driver.set_env_revision(rev);
+        if self.layout_links.driver.is_some() {
             let _ = self.turn(|turn| {
-                turn.session.layout.needs_flush = true;
+                let session = &mut *turn.session;
+                if let Some(driver) = session.layout_links.driver.as_deref_mut() {
+                    driver.set_env_revision(rev);
+                }
+                session.layout.needs_flush = true;
                 Ok(())
             });
         }
@@ -773,7 +823,7 @@ impl CoreSession {
         Ok(())
     }
 
-    /// UIKit can show a raw value. AppKit always presents a menu item.
+    /// UIKit shows an option’s value when it has no label.
     #[cfg(all(exact_select_control, not(exact_host_appkit)))]
     pub(crate) fn reserve_select_value(
         &mut self,
@@ -787,7 +837,7 @@ impl CoreSession {
             return Ok(());
         };
         let parent = row.parent.and_then(|p| self.layout.rows.get(p));
-        if row.kind != LayoutKind::Select && !parent.is_some_and(|p| p.kind == LayoutKind::Select) {
+        if !parent.is_some_and(|p| p.kind == LayoutKind::Select) {
             return Ok(());
         }
         if let Some(driver) = self.layout_links.driver.as_mut() {
@@ -863,6 +913,16 @@ impl Turn<'_> {
             }
             if let Some(driver) = s.layout_links.driver.as_mut() {
                 driver.set_intrinsic_size(id, size)?;
+            }
+            s.layout.needs_flush = true;
+            Ok(())
+        })
+    }
+    /// Set or clear the other titles of a native button, `\n`-separated, on its caption.
+    pub fn set_sizing_titles(&mut self, id: SlotId, titles: Option<&str>) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                driver.set_text_reservation(id, titles)?;
             }
             s.layout.needs_flush = true;
             Ok(())
@@ -1023,6 +1083,16 @@ impl Turn<'_> {
             Ok(())
         })
     }
+    /// Take a covered page out of the flow in the box it has, or put it back.
+    pub fn set_aside(&mut self, page: SlotId, aside: bool) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                driver.set_aside(page, aside)?;
+            }
+            s.layout.needs_flush = true;
+            Ok(())
+        })
+    }
     fn change_kind(
         &mut self,
         id: SlotId,
@@ -1040,6 +1110,13 @@ impl Turn<'_> {
                 s.layout.edit(id, j)?.kind = kind;
                 if let Some(driver) = s.layout_links.driver.as_mut() {
                     driver.set_kind(id, kind)?;
+                    // The driver puts a box that leaves the top layer after its siblings.
+                    if on.is_top_layer() && !enable {
+                        let row = s.layout.row(id)?;
+                        if let Some(parent) = row.parent {
+                            driver.place_before(id, parent, s.layout.in_flow(row.next))?;
+                        }
+                    }
                 }
                 // A computed href can change the alignment inherited by the label.
                 if off == LayoutKind::ButtonBox {
