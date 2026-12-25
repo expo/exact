@@ -1741,8 +1741,9 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `scrollIntoView(id[, block=, inline=, behavior=])` | Scrolls an element into view. `block` and `inline` are `"start"`, `"center"`, `"end"` or `"nearest"`. `behavior` is `"auto"`, `"instant"` or `"smooth"`. | All five, Windows |
-| `scrollIntoView(list, key[, block=, inline=, behavior=, row=, offset=])` | Scrolls a virtualized list (named by its literal `id`) to the row with this key. | All five. The web refuses `row=`. |
+| `scrollIntoView(list, key[, block=, inline=, behavior=, row=, offset=])` | Scrolls a virtualized list to the row with this key. `list` is the list's `id`, written out or computed. | All five. The web refuses `row=`. |
 | `scrollBy(id, x, y)` | Scrolls by a distance in pixels. | Web, iOS, macOS |
+| `scrollBy(x, y)` | Scrolls the page by a distance in pixels. | Web |
 
 ### Dialogs, popovers and windows
 
