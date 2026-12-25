@@ -9379,6 +9379,7 @@ no implementation of `…` declares words for `…` on `…`; the platforms with
 ### `contract-module-declared`
 
 ```text
+Declare the channel `…` in `host.android.notificationChannels` of app.json, or pass the id of a declared channel.
 `…`'s `…` declares `…` twice, differently: an … means one thing in the app, so write it the same way each time: first …, here …
 a notification declares at most four actions
 notification action names must be nonempty, contain neither `,` nor `=`, and be unique within their list

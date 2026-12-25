@@ -2,9 +2,19 @@
 use super::{editor_node, Host};
 use crate::{Calls, Http};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use exact_plan::{EventKind, NodesId};
+use exact_core_plan::{node_bindings, vocab::PropId, BindingKey};
+use exact_plan::NodesId;
 use exact_scene::{Kind, Target};
 use std::{collections::HashMap, sync::Arc};
+
+/// What an action asks of an `iframe`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    /// Give its document a text.
+    Post(String),
+    /// Load it again. `whole` leaves out what the browser has kept.
+    Reload { whole: bool },
+}
 
 /// What one `iframe` shows in the applied revision.
 #[derive(Clone, Debug, PartialEq)]
@@ -14,7 +24,8 @@ pub struct Page {
     /// The number of its declaration. A bundled document is known by it.
     pub declaration: u32,
     pub source: Arc<str>,
-    /// Its `sandbox` allows scripts. The check then asks for a `message` handler.
+    /// Its `sandbox` allows scripts. The check then asks a document of the app for a `message`
+    /// handler.
     pub scripts: bool,
 }
 
@@ -104,10 +115,10 @@ impl<
         let plan = self.engine.plan();
         let page = |node| {
             let (target, declaration, source) = self.engine.webview_grant(node)?;
-            let handlers = plan.node(NodesId(declaration - 1)).handlers;
-            let events = handlers.iter().map(|id| plan.handler(id).event);
+            let node = plan.node(NodesId(declaration - 1));
+            let sandbox = node_bindings(plan, &node).find(|b| b.is_prop(PropId::Sandbox));
             Some(Page {
-                scripts: events.into_iter().any(|event| event == EventKind::Message),
+                scripts: sandbox.and_then(|b| b.direct_text(plan)) == Some("allow-scripts"),
                 session,
                 target,
                 declaration,
@@ -117,13 +128,27 @@ impl<
         nodes.into_iter().map(|node| (node, page(node))).collect()
     }
 
-    /// What actions posted since the last call, in order, each with the one `iframe` that has
+    /// Whether the page is one of the web and not a document of the app.
+    pub fn web_page(&self, page: &Page) -> bool {
+        let plan = self.engine.plan();
+        exact_core_link::reader::web_page(plan, &plan.node(NodesId(page.declaration - 1)))
+    }
+
+    /// What actions asked since the last call, in order, each with the one `iframe` that has
     /// the `id`. The others have nowhere to go.
-    pub fn take_posts(&mut self) -> Vec<(u32, String)> {
-        let posts = std::mem::take(&mut self.posts).into_iter();
+    pub fn take_asks(&mut self) -> Vec<(u32, Ask)> {
+        let asks = std::mem::take(&mut self.asks).into_iter();
         let companion = &self.companion;
-        let sent = posts.filter_map(|(id, text)| Some((editor_node(companion, &id)?, text)));
+        let sent = asks.filter_map(|(id, ask)| Some((editor_node(companion, &id)?, ask)));
         sent.collect()
+    }
+
+    /// A web page has loaded. Its box keeps the size that the app gave it.
+    pub fn page_loaded(&mut self, page: &Page) -> Result<(), String> {
+        let (session, target, declaration) = (page.session, page.target, page.declaration);
+        let engine = &mut self.engine;
+        engine.webview_loaded(session, target, declaration, &page.source)?;
+        self.settle()
     }
 
     /// A shown document sent the app a text, or none when it has ended its messages.
