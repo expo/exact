@@ -157,13 +157,34 @@
   }
 
   /// Whether a scroll view shows any part of the way from `start` to the box's new place.
-  private static func showsPlacement(_ view: NSView, from start: CGRect) -> Bool {
+  private func showsPlacement(_ view: NSView, from start: CGRect, in snapshot: Snapshot) -> Bool {
     guard let parent = view.superview, let clip = view.enclosingScrollView?.contentView,
       parent.isDescendant(of: clip)
     else { return true }
     // The clip's visible part also accounts for any outer scroller.
     let visible = clip.convert(clip.visibleRect, to: parent)
-    return visible.intersects(start.union(box(view)))
+    var path = start.union(Self.box(view))
+    if visible.intersects(path) { return true }
+    // A child can stay still on screen only if its own slide cancels its
+    // parent's. Include the positions the parent would carry it through.
+    var ancestor: NSView? = parent
+    while let box = ancestor, box !== clip {
+      ancestor = box.superview
+      guard let id = (box as? SceneLayerNode)?.nodeId, let old = prior[id],
+        old.view === box, old.parent === ancestor, old.row.transitions & 16 != 0,
+        snapshot.node(id)?.generation == old.generation,
+        let row: ExactSceneTransform = snapshot.row(id, .transform),
+        row.transitions == old.row.transitions,
+        row.layout_timing.duration + row.layout_timing.delay > 0
+      else { continue }
+      let now = Self.box(box).origin
+      guard old.shown.origin != now else { continue }
+      let before = parent.convert(old.shown.origin, from: ancestor)
+      let after = parent.convert(now, from: ancestor)
+      path = path.union(path.offsetBy(dx: before.x - after.x, dy: before.y - after.y))
+      if visible.intersects(path) { return true }
+    }
+    return false
   }
 
   static func clearLayout(_ layer: CALayer?) {
@@ -240,7 +261,7 @@
       let timing = row.layout_timing
       let movingBox =
         layout && !viewportChanged && view.superview === old.parent
-        && timing.duration + timing.delay > 0 && Self.showsPlacement(view, from: old.shown)
+        && timing.duration + timing.delay > 0 && showsPlacement(view, from: old.shown, in: snapshot)
       if layout {
         if !movingBox {
           Self.clearLayout(layer)
