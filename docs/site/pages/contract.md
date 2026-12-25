@@ -1134,6 +1134,8 @@ resource feed = articles(cursor ?? 0)
 - A paginated resource takes no `else`, `with`, `keep` or `for`.
 - A route's screen cannot declare one (`syntax-resource-pages-for`). Declare it in the root component, and pass its pages and actions to the screen as props.
 
+When an answer holds a list of 50 rows or more, or one without a maximum, beside an optional `next`, and nothing reads `next`, `exact check` warns that the rows after the first page are not shown (`lower-first-page-only`).
+
 To load pages as the reader scrolls, call `loadMore` from `reachend` on a [virtualized list](interactions.md#long-and-grouped-lists).
 
 ### Send a mutation

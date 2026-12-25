@@ -269,6 +269,20 @@ component App:
             button press=begin:
               text "Continue"
 ---
+== lower-first-page-only
+type Terms = {
+  rows: string[200],
+  next: string?,
+}
+source termsAfter(cursor: string) -> Terms:
+  url "https://desk.example/terms?after={cursor}"
+component App:
+  resource terms = termsAfter("")
+  view:
+    column:
+      for t in terms.rows key=t:
+        text t
+---
 == lower-stale-answer
 source oneNote(id: string) -> string:
   url "https://notes.example/notes/{id}"

@@ -20,6 +20,7 @@ mod clock;
 mod container;
 mod contrast;
 mod counts;
+mod first_page;
 mod fixed_beside;
 mod geometry;
 mod header_bar;
@@ -192,6 +193,7 @@ pub(crate) fn with_text_styles(
     // @ref LLP 1240.002 D4 — gating a `keep` resource on `!pending(r)` / `r is Ok` hides commit 0.
     launch::keep_gated_by_pending(root, &mut out);
     stale_answer::check(checked, &mut out);
+    first_page::check(checked, &mut out);
     let styles = width::StyleIndex::new(&checked.file.styles);
     width::width_padding(&root.view, &styles, &mut out);
     scroll_bound::scroll_grows(&root.view, &checked.file.styles, &mut out);

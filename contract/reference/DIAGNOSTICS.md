@@ -6733,6 +6733,27 @@ component A:
 `…` is not a resource or mutation
 ```
 
+### `lower-first-page-only`
+
+```contract
+type Terms = {
+  rows: string[200],
+  next: string?,
+}
+source termsAfter(cursor: string) -> Terms:
+  url "https://desk.example/terms?after={cursor}"
+component App:
+  resource terms = termsAfter("")
+  view:
+    column:
+      for t in terms.rows key=t:
+        text t
+```
+
+```text
+8:3 warning [lower-first-page-only] `terms` holds only the first page of `rows`, and nothing reads `terms.next`. When there are more rows, they are not shown and nothing says so. Load them with `pages`, or show that there are more when `terms.next != none`
+```
+
 ### `lower-flex-basis`
 
 ```text
