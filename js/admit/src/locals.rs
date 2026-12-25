@@ -148,6 +148,12 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
                 AstKind::TSTypeAliasDeclaration(_) | AstKind::TSInterfaceDeclaration(_) => {
                     (node.span(), true)
                 }
+                AstKind::ImportDeclaration(d) if d.import_kind.is_type() => (d.span, true),
+                AstKind::ExportNamedDeclaration(d) if d.export_kind.is_type() => (d.span, true),
+                AstKind::ExportFromDeclaration(d) if d.export_kind.is_type() => (d.span, true),
+                AstKind::ExportAllDeclaration(d) if d.export_kind.is_type() => (d.span, true),
+                AstKind::ImportSpecifier(s) if s.import_kind.is_type() => (s.span, false),
+                AstKind::ExportSpecifier(s) if s.export_kind.is_type() => (s.span, false),
                 AstKind::TSTypeAnnotation(_)
                 | AstKind::TSTypeParameterDeclaration(_)
                 | AstKind::TSTypeParameterInstantiation(_) => (node.span(), false),

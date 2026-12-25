@@ -292,6 +292,11 @@ mod tests {
             panic!("type imports do not need the toolchain");
         };
         assert_eq!(bytes, compile_module("app.ts", source).unwrap().bytes);
+        let source = "import type { content } from './types'; export const a = 1;";
+        assert!(matches!(
+            compile_app_entry(source),
+            Ok(AppEntry::Standalone(_))
+        ));
         for source in ["import './data';", "export { load } from './data';"] {
             assert!(
                 matches!(compile_app_entry(source).unwrap(), AppEntry::NeedsBundle(id) if id == "./data")

@@ -1051,6 +1051,11 @@ fn seeded_typescript_types_are_not_runtime_reads() {
             "<Row | { content: string }>p",
         ),
         ("type Rows = string[];", "p as Rows[number]"),
+        ("import type { content } from './types'", "p"),
+        ("import { type content, a } from './types';", "p"),
+        ("export type { content } from './types'", "p"),
+        ("export { type content, a } from './types';", "p"),
+        ("export type * as content from './types'", "p"),
         (
             "function same<T extends { parent: T[] }>(t: T) { return t; }",
             "same<any[]>(p)",
@@ -1072,6 +1077,8 @@ fn seeded_typescript_types_are_not_runtime_reads() {
             assert_eq!(check_entry(&source(&read)), Err(symbol.into()), "{read}");
         }
     }
+    let value = "import { content } from './types';";
+    assert_eq!(check_entry(value), Err("content".into()));
 }
 
 #[test]
