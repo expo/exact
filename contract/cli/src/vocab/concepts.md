@@ -40,7 +40,8 @@ component App
   where it is, and `inline` (`"start"`, `"center"`, `"end"`, default `"nearest"`) places it
   across a horizontal strip: ``scrollIntoView(`icon-${i}`, block="nearest", inline="start")``.
 - A virtualized `list` (rows not built yet) scrolls to a row by its key:
-  `scrollIntoView("list-id", key, block="center")`. A chat opens at its newest row with
+  `scrollIntoView("list-id", key, block="center")`. The list's id is any string, so a component
+  can take it as a prop. A chat opens at its newest row with
   `scroll-start="end"` on a `list virtualized=true` on iOS, and `scrollFollowEnd=true` keeps it
   there as messages arrive, while the reader is at the end (`chat-thread`).
   With `listStyle="inset-grouped"`, `"grouped"` or `"plain"`, repeat one `section` per key.

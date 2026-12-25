@@ -6,7 +6,7 @@
 `contract vocab <name> … | --all`
 
 functions: call -> result
-xs.at(i) -> T?  (-1 is last)
+xs.at(i) -> T?  (-1: last)
 atan2(y, x) -> number
 back(router) -> Router
 calendarAdd(day, n, "days"|"months"|"years") -> string?  (YYYY-MM-DD)
@@ -38,7 +38,7 @@ formatTime(ms, offset, "short"|"2-digit") -> string  (offset: min east of UTC)
 fragment(entry) -> string
 frame(id) -> Geometry  (action)
 go(router, location) -> Router
-s.includes(x) -> bool  (text or list)
+s.includes(x) -> bool  (text|list)
 s.indexOf(x) -> number
 s.isEmpty() -> bool
 xs.join(sep) -> string
@@ -61,6 +61,7 @@ replace(router, location) -> Router
 text.replaceAll(find, with) -> string
 reset(r, url) -> Router
 round(n) -> number  (half up)
+scrollMetrics(id) -> ScrollMetrics?
 searchParam(entry, name) -> string
 select(router, tab) -> Router
 sharedFiles(entry, name) -> SharedFiles
@@ -175,14 +176,14 @@ a timer: `every(ms, act)` repeats. `after(ms, act)` runs once. See `vocab timers
   action step:
     now = performanceNow()
   text(`${now}`)
-keeping a value: Root `state` ≤16 KB (number/string/bool or option/list thereof). Store records in a source (`files-and-grants`).
+keeping a value: Root `state` ≤16 KB (number, string, bool, option, list). Store records in a source (`files-and-grants`).
   state units = "C" persist
 colour: Keep default accents and controls. Prefer `label`, `secondary-label`, `secondary-background`, `secondary-fill`, `system-red` over hex.
   main:
     text("Total", color="-exact-secondary-label")
     view(padding=12, background-color="-exact-secondary-background"):
       text("Over", color="-exact-system-red")
-reading and writing data: Share HTTP via `api`. Draw rows while `current(x)`; `match` (`Ok`, `Pending`, `Failed`, `Idle`) hides them on failure. `then act` runs on success. `added is Pending` guards retries. `parallel` runs both.
+reading and writing data: Share HTTP via `api`. Draw rows while `current(x)`; `match` (`Ok`, `Pending`, `Failed`, `Idle`) hides them on failure. `then act` runs on `Ok`. `added is Pending` guards retries. `parallel` runs both.
   type Reply = { ok: bool }
   api store:
     url "https://api.example/items"
@@ -199,7 +200,7 @@ reading and writing data: Share HTTP via `api`. Draw rows while `current(x)`; `m
       text(items.join(", "))
     if failed(items):
       text("Failed")
-a dated record: Log an `"iso"` day key. `formatDay` says Today/Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Pin `epoch` and `time-zone` in tests.
+a dated record: Log an `"iso"` day key. `formatDay` says Today/Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Tests pin `epoch` and `time-zone`.
   state days = []
   resource time = exactTime()
   action log:
@@ -219,7 +220,7 @@ composing a screen: One primary action: `buttonStyle="filled"`. Put `input(type=
 
 rules
 - Event payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`.
-- Text `input`/`change` handlers can take an `InputEvent` after text.
+- Text `input`/`change` can pass an `InputEvent` after text.
 
 ```contract
 component App:
@@ -237,7 +238,7 @@ component App:
 - `select(value=v, change=set)` holds `option("Label", value="x")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav:`, `tab`, `select(nav, name)`.
 - Numeric `min`/`max`/`step`. A negative `min` adds ± to `inputmode="decimal"`.
 - `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
-- Use `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
+- `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
 - Not in Contract: abs sort reduce contains padStart parseInt.
 idioms (vocab <name>): scroll snap rich-text loading plural choice select screen notfound modal confirm date persist swipe task mutation resource source match for if let fn shape props inject derive action stepper gradients menu search menubar ::placeholder glass bar-buttons haptics status-bar toast titlebar share use members svg env safe-area var media css cache rtl data pages aria
 symbol roles: back close compose add microphone send search copy select-text more delete forward home person messages notifications settings repeat activity bookmark document select reorder list cart sort filter heart reply share ellipsis photo play pause skip-back-15 skip-forward-15 skip-back-30 skip-forward-30 speaker speaker-mute moon pin link checkmark forward-chevron at hashtag follow sign-out quote feeds calendar book layers lock people stop circle alert minus-circle pencil waveform info camera star minus chart sparkles refresh menu adjust chooser download install open-app download-pending package mail emoji translate bag phone smartphone article radio history; with a <role>-fill: bookmark select heart home notifications person play pause stop star alert info bag

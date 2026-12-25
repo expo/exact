@@ -628,6 +628,7 @@ grow = [
   [792, "A large web page keeps the presses that a person makes before its script has arrived: the publisher measures each document, keeps the presses whose action needs only the state that the page shows, and says in the build which buttons wait."],
   [16, "An action can send a mutation in one branch and assign it in another."],
   [8, "A top-level const in app.ts can use the consts declared above it."],
+  [87, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
 ]
 
 [[piece]]
@@ -3086,6 +3087,7 @@ grow = [
   [53, "iOS apps get titled sections, a title that follows the menu's label and the row order they ask for in the menus of page buttons, bar buttons and links."],
   [5, "An app with a document head builds for Android as it does for the other hosts."],
   [57, "Hostless tests can send a native view's own typed events, now or after its mount has gone, through the check that a device applies."],
+  [1, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
 ]
 
 [[piece]]
@@ -4876,7 +4878,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1233
+ceiling = 1234
 
 [[piece]]
 path = "host/windows/app"
@@ -5492,6 +5494,7 @@ grow = [
   [1, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
   [36, "A page of a Windows app can show a picture that the app's own native module saved."],
   [5, "Give one quiet part of three host files near the 1,500-line limit a file of its own; the next changes would not fit"],
+  [1, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
 ]
 
 [[piece]]

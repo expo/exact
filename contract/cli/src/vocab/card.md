@@ -18,7 +18,7 @@ are checked against cli/tables/operations.toml.
 `contract vocab <name> … | --all`
 
 ## functions
-at: xs.at(i) -> T?  (-1 is last)
+at: xs.at(i) -> T?  (-1: last)
 calendarAdd: calendarAdd(day, n, "days"|"months"|"years") -> string?  (YYYY-MM-DD)
 calendarDiff: calendarDiff(from, to, "years"|"months"|"days") -> number?
 concat: xs.concat(ys) -> T[]
@@ -34,7 +34,7 @@ formatDecimal: (cents to "12.34"; literal digits)
 formatNumber: formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
 formatTime: formatTime(ms, offset, "short"|"2-digit") -> string  (offset: min east of UTC)
 frame: (action)
-includes: s.includes(x) -> bool  (text or list)
+includes: s.includes(x) -> bool  (text|list)
 indexOf: s.indexOf(x) -> number
 isEmpty: s.isEmpty() -> bool
 join: xs.join(sep) -> string
@@ -47,6 +47,7 @@ performanceNow: (ms since launch)
 rangeFrame: (action)
 reset: reset(r, url) -> Router
 round: (half up)
+scrollMetrics: scrollMetrics(id) -> ScrollMetrics?
 slice: s.slice(start, end?) -> text|list
 select: select(router, tab) -> Router
 sortBy: sortBy(xs, x => key, "desc"?) -> T[]  (stable)
@@ -75,7 +76,7 @@ dialog | closedby | cancel close
 
 ## rules
 - Event payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`.
-- Text `input`/`change` handlers can take an `InputEvent` after text.
+- Text `input`/`change` can pass an `InputEvent` after text.
 
 ```contract
 component App:
@@ -93,7 +94,7 @@ component App:
 - `select(value=v, change=set)` holds `option("Label", value="x")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav:`, `tab`, `select(nav, name)`.
 - Numeric `min`/`max`/`step`. A negative `min` adds ± to `inputmode="decimal"`.
 - `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
-- Use `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
+- `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
 - Not in Contract: abs sort reduce contains padStart parseInt.
 
 ## how
@@ -147,7 +148,7 @@ action step:
 text(`${now}`)
 ```
 ### keeping a value
-Root `state` ≤16 KB (number/string/bool or option/list thereof). Store records in a source (`files-and-grants`).
+Root `state` ≤16 KB (number, string, bool, option, list). Store records in a source (`files-and-grants`).
 ```contract
 state units = "C" persist
 ```
@@ -160,7 +161,7 @@ main:
     text("Over", color="-exact-system-red")
 ```
 ### reading and writing data
-Share HTTP via `api`. Draw rows while `current(x)`; `match` (`Ok`, `Pending`, `Failed`, `Idle`) hides them on failure. `then act` runs on success. `added is Pending` guards retries. `parallel` runs both.
+Share HTTP via `api`. Draw rows while `current(x)`; `match` (`Ok`, `Pending`, `Failed`, `Idle`) hides them on failure. `then act` runs on `Ok`. `added is Pending` guards retries. `parallel` runs both.
 ```contract
 type Reply = { ok: bool }
 api store:
@@ -180,7 +181,7 @@ column:
     text("Failed")
 ```
 ### a dated record
-Log an `"iso"` day key. `formatDay` says Today/Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Pin `epoch` and `time-zone` in tests.
+Log an `"iso"` day key. `formatDay` says Today/Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Tests pin `epoch` and `time-zone`.
 ```contract
 state days = []
 resource time = exactTime()

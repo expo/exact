@@ -102,7 +102,7 @@ fn scan_required_links(units: &impl exact_plan::units::Units, origin: bool) -> R
                     ) => format = true,
                     Some(
                         Frame | Measure | RangeFrame | ElementFromPoint | ElementsFromPoint
-                        | QuerySelectorAll,
+                        | QuerySelectorAll | ScrollMetrics,
                     ) => geometry = true,
                     _ => {}
                 },

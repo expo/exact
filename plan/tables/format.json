@@ -2316,6 +2316,12 @@
       "_comment": "@ref LLP 1172.013 E3: two `YYYY-MM-DD` keys as Intl.DateTimeFormat.prototype.formatRange prints them with the options of `formatDate`'s style of that name. An invalid key prints `\"\"`. `locale` is `formatDate`'s."
     },
     {
+      "name": "scrollMetrics",
+      "params": ["string"],
+      "returns": "option<ScrollMetrics>",
+      "_comment": "The offsets, extents and visible size of the scroller with this `id`, as its `scroll` event reports them, read in an action. A virtualized list answers its whole extent, measured rows and the estimate for the rest, and mounts none to answer. `none` when no shown element with this `id` scrolls."
+    },
+    {
       "name": "timestampAt",
       "params": ["string", "string", "string"],
       "returns": "option<number>",
