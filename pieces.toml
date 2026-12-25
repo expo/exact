@@ -1028,6 +1028,7 @@ grow = [
   [8, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
   [7, "An app can play, schedule and change its own short sounds on iOS and macOS."],
   [8, "An app that declares `watch` gets a native Apple Watch app inside its iPhone app, with its own identity, signing inputs and source checks (LLP 1126.002 D9, D10)."],
+  [7, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
 ]
 
 [[piece]]
@@ -3208,6 +3209,7 @@ grow = [
   [5, "A reader can select and copy a text on Android. The canvas draws its texts itself, so the word under the finger, the handles, the highlight and the menu need their own code. Only an app with a selectable text carries it."],
   [23, "A header button on iOS and macOS can take the system's Close, Cancel or Done, in the language of the app."],
   [87, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
+  [9, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
 ]
 
 [[piece]]
@@ -4670,6 +4672,7 @@ grow = [
   [5, "An Android app logs the persisted value that is over the size limit in every build that links saved settings."],
   [74, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
   [20, "A reader can select and copy a text on Android. The canvas draws its texts itself, so the word under the finger, the handles, the highlight and the menu need their own code. Only an app with a selectable text carries it."],
+  [74, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
 ]
 
 [[piece]]
