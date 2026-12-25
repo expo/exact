@@ -112,6 +112,7 @@ final class SessionView: SessionViewBase {
   private var localEventMonitor: Any?
   private var rootTrackingArea: NSTrackingArea?
   var pageZoom = MacPageZoom()
+  var videoSeek = MacVideoSeek()
   private(set) var viewport = AppViewport()
   private enum ViewportLayout { case ready, applying, pending }
   private var viewportLayout = ViewportLayout.ready
@@ -577,6 +578,7 @@ final class SessionView: SessionViewBase {
     case 2: focusMacNodeById(arg, notifyEngine: true)
     case 60: selectMacFieldText(self, arg)
     case 66: clearMacDocumentSelection(self)
+    case 80...82: videoSeek.apply(self, kind, arg)
     case 3: blurMacNode(activeFocusedMacNodeId())
     default: applyMacWindowCommand(self, kind, arg)
     }
