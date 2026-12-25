@@ -2022,6 +2022,7 @@ grow = [
   [2, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
   [756, "An app can play, schedule and change its own short sounds on iOS and macOS."],
   [16, "A macOS app with a collection keeps the persisted values of its root component in the preference store that other apps use."],
+  [94, "Let the actions of an open alert follow the state on iOS. An open iOS alert kept its first actions."],
 ]
 
 [[piece]]
@@ -2124,6 +2125,7 @@ grow = [
   [3, "Let a test fail an app call with a specific error code. Use `fail call \"pay\" as error \"card_declined\" times 1` to exercise the same screen as a thrown Error."],
   [197, "Hostless tests can send a native view's own typed events, now or after its mount has gone, through the check that a device applies."],
   [349, "Browser tests share one app publication per file and restore each case’s viewport, media preferences, local time, language and saved state in a fresh context."],
+  [7, "Report test steps that cannot run where the author can act on them. An `emit` at a node that does not listen now fails the test at its line, so `exact verify` reports it as false instead of unknown."],
 ]
 
 [[piece]]
