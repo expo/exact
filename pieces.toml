@@ -2115,6 +2115,7 @@ grow = [
   [114, "Add app actions to the selection menus of iOS and macOS. A button with -exact-menu=\"selection\" joins the menu that the system shows for selected text in the plain input or textarea directly before it."],
   [57, "The iOS development host refuses a page that its engine cannot run before it starts, names the line, and shows the reason when a session still fails."],
   [7, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
+  [297, "URLSession takes a file range only as a stream, so the Apple sender reads the open file in parts, reports progress, fails on a short file and releases the descriptor on cancel; the builders link it only for apps that send files."],
 ]
 
 [[piece]]
@@ -2223,6 +2224,7 @@ grow = [
   [34, "`exact verify` scrolls to a control before it calls it unreachable (LLP 1196 D5b)."],
   [56, "Let a hostless test hold back the reply to an app call. `defer call \"<name>\"` keeps replies to an app source or package operation pending, and `release call \"<name>\" [times N]` delivers them in the order they became ready."],
   [14, "`exact verify` names a limit of its analysis that no edit of the app removes as not proven, apart from what the author can settle (LLP 1194 D2.1)."],
+  [6, "`exact test` and `exact verify` have no app files, so their HTTP transport refuses an upload by name and withholds its reply."],
 ]
 
 [[piece]]
@@ -4493,6 +4495,7 @@ ceiling = 6600
 grow = [
   [48, "Reject path traversal/NUL in body_from_refusal, enforce strict RFC 4648 base64, reject duplicate top-level JSON keys, fail closed on invalid auth callback URLs, and parse whole grant sets."],
   [6, "Report the missing serving origin when the data host resolves a declared request."],
+  [4, "The request record names a byte range of an app file, with its check, beside the whole file."],
 ]
 
 [[piece]]
@@ -6344,6 +6347,7 @@ grow = [
   [1, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
   [102, "Add app actions to the selection menus of iOS and macOS. A button with -exact-menu=\"selection\" joins the menu that the system shows for selected text in the plain input or textarea directly before it."],
   [17, "`exact dev macos` names the line of a page that the development host cannot run, and keeps the running window."],
+  [14, "The macOS builder selects the file sender, its header and the app folder only for bytecode that carries an `fs.read` grant."],
 ]
 
 [[piece]]
