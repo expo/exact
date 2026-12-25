@@ -11,15 +11,20 @@
   // What each moving element still has to cover, and the animations that show it.
   const moving = new Map();
 
+  // The box at the top of a fragment can have a shadow root as its parent.
+  const parentOf = node => node.parentElement ?? root.host;
+
   function measure(node) {
     const css = getComputedStyle(node);
     if (!node.getClientRects().length || css.display === 'inline' && !node.matches(pictures) || node.matches(':modal,:popover-open')) return;
-    let parent = node.parentElement;
+    let parent = parentOf(node);
     while (parent && getComputedStyle(parent).display === 'contents') parent = parent.parentElement;
     let place;
     if (node.offsetWidth === undefined) {
       // An SVG element has no offsets. Take what its own motion still adds out of the shown box.
       const shown = node.getBoundingClientRect(), from = parent.getBoundingClientRect(), left = remaining(node);
+      // A rotated or scaled drawing already has its final size.
+      if (!moving.get(node)?.scales) left[2] = left[3] = 0;
       place = [shown.left - from.left, shown.top - from.top, shown.width, shown.height].map((v, i) => Math.round(v - left[i]));
     } else {
       const from = css.position === 'fixed' || node.offsetParent === parent ? null : parent;
@@ -44,7 +49,7 @@
       const now = measure(node), before = boxes.get(node), timing = timings[node.dataset.exactMove || -1];
       if (!now) continue;
       next.set(node, now);
-      if (!before) for (const box of [node, node.parentElement]) sizes.observe(box);
+      if (!before) for (const box of [node, parentOf(node)]) sizes.observe(box);
       const same = before?.owner === now.owner, change = same ? before.place.map((v, i) => v - now.place[i]) : [0, 0, 0, 0];
       const moved = change.some(v => v);
       if (!same || !timing) stop(node);
@@ -115,7 +120,7 @@
     const painted = css.backgroundColor !== 'rgba(0, 0, 0, 0)' || css.backgroundImage !== 'none' || css.boxShadow !== 'none' ||
       css.backdropFilter !== 'none' || css.outlineStyle !== 'none' || parts.borders.some(v => v);
     // A virtualized list finds a row as the first child of its slot.
-    if (!resizes || !painted || parts.picture/*windows{*/ || node.parentElement.dataset.k?.startsWith('w:')/*}else{*//*}windows*/) return parts;
+    if (!resizes || !painted || parts.picture/*windows{*/ || parentOf(node).dataset.k?.startsWith('w:')/*}else{*//*}windows*/) return parts;
     const box = node.getBoundingClientRect(), plate = motion.plate = document.createElement('div');
     plate.inert = true;
     plate.style.cssText = `position:${css.position === 'fixed' ? 'fixed' : 'absolute'};box-sizing:border-box;contain:strict;margin:0;pointer-events:none;left:${node.offsetLeft}px;top:${node.offsetTop}px;width:${width}px;height:${height}px`;
@@ -128,7 +133,7 @@
 
   function show(node, {css, free, added, width, height, resizes, picture, borders, radii, fit, running}) {
     const motion = moving.get(node), {plate} = motion, px = (...values) => values.map(v => v + 'px').join(' ');
-    const scales = picture && resizes && free && width && height, [ox, oy] = css.transformOrigin.split(' ').map(parseFloat);
+    const scales = motion.scales = picture && resizes && free && width && height, [ox, oy] = css.transformOrigin.split(' ').map(parseFloat);
     const place = ([x, y, w, h]) => {
       if (!free) return {translate: px(x, y)};
       const sx = 1 + w / width, sy = 1 + h / height;
@@ -209,8 +214,10 @@
   options.signal.addEventListener('abort', () => {
     changes.disconnect();
     sizes.disconnect();
+    for (const node of moving.keys()) stop(node);
   });
-  start();
+  // The first boxes are those of the address that the view opens at.
+  queueMicrotask(() => options.signal.aborted || start());
   /*}else{*/
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', start, {once: true});
   else start();

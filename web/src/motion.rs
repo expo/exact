@@ -10,6 +10,10 @@ use std::{
     process::Command,
 };
 
+/// The start of the attribute that names an element's layout timing. Quotes in text are escaped,
+/// so only the attribute can contain it.
+pub(crate) const LAYOUT_MARK: &str = "data-exact-move=\"";
+
 pub(crate) fn check(
     raw: &exact_plan::Plan,
     map: &contract::SourceMap,
@@ -217,6 +221,18 @@ impl Motion {
         let timing = layout_timing(transitions).ok().flatten();
         let at = timing.and_then(|timing| self.layouts.timings.iter().position(|t| *t == timing));
         Some(at.map_or_else(String::new, |at| at.to_string()))
+    }
+
+    /// Removes the marks from a page that no script changes. Only the finished page tells which it is.
+    pub(crate) fn drop_layout_marks(&self, html: &mut String) {
+        if self.layouts.sites.is_empty() {
+            return;
+        }
+        let mark = format!(" {LAYOUT_MARK}");
+        let mut parts = html.split(&mark);
+        let mut kept = parts.next().unwrap_or_default().to_owned();
+        kept.extend(parts.map(|part| part.split_once('"').expect("a closed attribute").1));
+        *html = kept;
     }
 
     /// The same number as an expression over the live state.

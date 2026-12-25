@@ -49,6 +49,7 @@ const app = `component App:
       for key in order key=key:
         box testId=key height=(key == "a" ? 30 : 20) background-color="#ddeeff" ${MOVE}:
           text key
+      box testId="fluid" width="50vw" height=20 background-color="#00aa00" ${MOVE}
 `;
 // Rows of three heights, so a slot that takes another row changes its size.
 const list = `component App:
@@ -82,12 +83,44 @@ component App:
       image "/now.svg" testId="picture" alt="" width=(wide ? 200 : 100) height=(wide ? 80 : 40) -exact-layout-transition="400ms linear"
       svg testId="drawing" width=(wide ? 200 : 100) height=(wide ? 80 : 40) viewBox="0 0 10 4" -exact-layout-transition="400ms linear":
         rect x=0 y=0 width=10 height=4 fill="#cc0000"
+      svg testId="tilted" rotate="90deg" width=(wide ? 200 : 100) height=(wide ? 80 : 40) viewBox="0 0 10 4" -exact-layout-transition="400ms linear":
+        rect x=0 y=0 width=10 height=4 fill="#cc0000"
       box testId="swaying" width=(wide ? 200 : 100) height=20 background-color="#00aa00" animation="sway 10s linear infinite" -exact-layout-transition="400ms linear"
-      column height=60 overflow-y="auto":
+      column testId="port" height=60 overflow-y="auto":
         box testId="risen" width=(wide ? 200 : 100) height=20 flex-shrink=0 background-color="#00aa00" animation="rise linear" animation-timeline="view()" -exact-layout-transition="400ms linear"
         box height=300 flex-shrink=0
       image picture testId="late" alt=""
       text "Under" testId="under" -exact-layout-transition="400ms linear"
+`;
+// The small script of a page that writes only text.
+const scalar = `component App:
+  state words = "One line"
+  action more:
+    words = "One\\nand\\nmore"
+  view:
+    column gap=8:
+      button "More" testId="more" press=more
+      text words white-space="pre" testId="words" -exact-layout-transition="400ms linear"
+      text "Below" testId="below" -exact-layout-transition="400ms linear"
+`;
+const routed = `routes nav:
+  narrow "/"
+  wide "/wide"
+    when "no" == "no" else redirect narrow
+component App:
+  view:
+    column width=600:
+      box testId="routed" width=(top(nav).name == "wide" ? 300 : 100) height=20 background-color="#00aa00" -exact-layout-transition="400ms linear"
+      text top(nav).url
+`;
+// The marked box stands directly below the root of the fragment.
+const fragment = `component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column testId="top" width=(open ? 300 : 100) background-color="#ddeeff" -exact-layout-transition="400ms linear":
+      button "Toggle" testId="toggle" press=toggle
 `;
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="60"><rect width="50" height="60"/></svg>';
 
@@ -96,7 +129,8 @@ let server;
 beforeAll(() => {
   writeFileSync(resolve(dir, 'app.json'), '{"app":{"id":"dev.exact.test.layout-motion","name":"LayoutMotion"},"host":{"web":{}}}');
   const cli = webPublisher(process.env.EXACT_BIN);
-  for (const [site, source, ...flags] of [['app', app], ['embed', app, '--embed'], ['list', list], ['extras', extras]]) {
+  for (const [site, source, ...flags] of [['app', app], ['embed', app, '--embed'], ['list', list], ['extras', extras],
+    ['scalar', scalar], ['routed', routed, '--embed', '--history', 'memory'], ['fragment', fragment, '--fragment', 'host']]) {
     writeFileSync(resolve(dir, 'app.contract'), source);
     const built = Bun.spawnSync([cli, '--static-web', 'build', dir, '--out', resolve(dir, site), ...flags], {cwd: root});
     const output = built.stdout.toString() + built.stderr.toString();
@@ -106,6 +140,10 @@ beforeAll(() => {
   server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
     const {pathname} = new URL(request.url);
     if (pathname === '/mount') return new Response('<!doctype html><div id="host"></div>', {headers: {'Content-Type': 'text/html'}});
+    if (pathname === '/shadow') {
+      const inside = await Bun.file(resolve(dir, 'fragment/index.html')).text();
+      return new Response(`<!doctype html><div id="host"><template shadowrootmode="open">${inside}</template></div>`, {headers: {'Content-Type': 'text/html'}});
+    }
     if (pathname.endsWith('.svg') && pathname !== '/none.svg') return new Response(svg, {headers: {'Content-Type': 'image/svg+xml'}});
     const file = Bun.file(resolve(dir, pathname.slice(1) + (pathname.endsWith('/') ? 'index.html' : '')));
     return await file.exists() ? new Response(file) : new Response(null, {status: 404});
@@ -271,9 +309,12 @@ for (const engine of engines) {
     await page.waitForFunction(() => !document.getAnimations().length);
     expect((await box(page, 'page'))[0]).toBe(100);
     await page.emulateMedia({reducedMotion: 'no-preference'});
-    await page.setViewportSize({width: 500, height: 500});
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-    expect(await count(page)).toBe(0);
+    await press(page, 'toggle');
+    expect(await count(page)).toBeGreaterThan(0);
+    await page.setViewportSize({width: 500, height: 500});
+    await page.waitForFunction(() => !document.getAnimations().length);
+    expect([(await box(page, 'fluid'))[2], (await box(page, 'page'))[0]]).toEqual([250, 300]);
     await page.close();
   });
 
@@ -350,6 +391,79 @@ for (const engine of engines) {
         plates[1]?.inert, getComputedStyle(plates[1] ?? risen).opacity === getComputedStyle(risen).opacity];
     });
     expect(seen).toEqual([0, true, true]);
+    await page.close();
+  });
+
+  test(`${engine}: a page that writes only text moves its boxes`, async () => {
+    const page = await open(await suiteBrowser(engine), 'scalar/');
+    const below = (await box(page, 'below'))[1], height = (await box(page, 'words'))[3];
+    await press(page, 'more');
+    const grown = (await box(page, 'words'))[3] - height;
+    expect(grown).toBeGreaterThan(20);
+    await at(page, 200);
+    expect((await box(page, 'below'))[1]).toBe(below + grown / 2);
+    await page.close();
+  });
+
+  test(`${engine}: a box in a scrolled container keeps its paint in place`, async () => {
+    const page = await open(await suiteBrowser(engine), 'extras/');
+    const scroll = top => page.getByTestId('port').evaluate((port, top) => port.scrollTop = top, top);
+    await scroll(10);
+    await press(page, 'widen');
+    const seen = [];
+    for (const top of [10, 15]) {
+      await scroll(top);
+      seen.push(await page.getByTestId('risen').evaluate(node => {
+        const plate = node.previousElementSibling, port = node.parentElement;
+        return [plate.getBoundingClientRect().y - node.getBoundingClientRect().y, node.getBoundingClientRect().y - port.getBoundingClientRect().y,
+          plate.offsetParent === port];
+      }));
+    }
+    expect(seen).toEqual([[0, -10, true], [0, -15, true]]);
+    await page.close();
+  });
+
+  test(`${engine}: a rotated drawing keeps its clock when the page updates`, async () => {
+    const page = await open(await suiteBrowser(engine), 'extras/');
+    // Reads where the drawing is at a time of its motion.
+    const shown = ms => page.getByTestId('tilted').evaluate((node, ms) => {
+      for (const animation of node.getAnimations()) animation.currentTime = ms;
+      return Math.round(node.getBoundingClientRect().x);
+    }, ms);
+    const from = await shown(0);
+    await press(page, 'widen');
+    expect([await shown(0), await shown(200)]).toEqual([from, from + 15]);
+    await page.getByTestId('widen').evaluate(button => button.title = 'Another update');
+    expect(await shown(300)).toBe(from + 23);
+    await page.close();
+  });
+
+  test(`${engine}: a fragment in a shadow root moves the box at its top`, async () => {
+    const page = await open(await suiteBrowser(engine), 'shadow');
+    await press(page, 'toggle');
+    await at(page, 200);
+    expect((await plate(page, 'top')).box[1]).toBe(200);
+    await page.close();
+  });
+
+  test(`${engine}: an embedded view opens its address in place and ends its motion with its signal`, async () => {
+    const page = await open(await suiteBrowser(engine), 'mount');
+    expect(await page.evaluate(async () => {
+      const {mount} = await import('/routed/index.js');
+      const host = document.querySelector('#host'), stop = new AbortController(), frame = () => new Promise(requestAnimationFrame);
+      const view = mount(host, {initialUrl: '/wide', signal: stop.signal}), tree = host.shadowRoot, seen = [];
+      const look = () => seen.push([tree.querySelector('[data-testid=routed]').offsetWidth, tree.getAnimations().length > 0, tree.querySelectorAll('[inert]').length]);
+      await frame();
+      await frame();
+      look();
+      view.navigate('/');
+      await frame();
+      await frame();
+      look();
+      stop.abort();
+      look();
+      return seen;
+    })).toEqual([[300, false, 0], [100, true, 1], [100, false, 0]]);
     await page.close();
   });
 

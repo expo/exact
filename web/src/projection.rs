@@ -456,6 +456,9 @@ pub(crate) fn project_plan<'p>(
             .script(plan, page.cold, context.census)
             .map_err(unsupported)?;
     }
+    if page.activation.is_empty() {
+        plan.facts.motion.drop_layout_marks(&mut page.html);
+    }
     if context.census.fragment.is_some() {
         crate::embed_build::fragment_focus(&mut page.activation).map_err(unsupported)?;
     }
@@ -943,10 +946,8 @@ fn open(
         attrs.push_str(&format!(" data-exact-exit=\"{exit}\""));
     }
     let transitions = &node.style.rare.layout_transition;
-    if *live {
-        if let Some(mark) = plan.facts.motion.layout_mark(site.0 as usize, transitions) {
-            attrs.push_str(&format!(" data-exact-move=\"{mark}\""));
-        }
+    if let Some(mark) = plan.facts.motion.layout_mark(site.0 as usize, transitions) {
+        attrs.push_str(&format!(" {}{mark}\"", crate::motion::LAYOUT_MARK));
     }
     if let Some((name, paint)) = census.pointer.marker(site.0) {
         page.paired_paint |= paint.paired;

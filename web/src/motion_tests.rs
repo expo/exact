@@ -129,15 +129,56 @@ fn a_dialog_or_a_popover_warns_that_it_moves_immediately() {
 }
 
 #[test]
-fn a_static_embed_does_not_carry_the_layout_script() {
-    let source = format!("component App:\n  view:\n    box height=20 {LAYOUT}=\"1s ease\"\n");
-    let (_dir, mut request) = fixture(&source);
-    request.development = false;
-    let mut census = crate::census::Census::default();
-    census.embed = Some(Default::default());
-    let site = crate::prepare_recorded(&request, &mut census).unwrap();
-    let module = std::str::from_utf8(&site.files["index.js"]).unwrap();
-    assert!(!module.contains("new ResizeObserver("), "{module}");
+fn a_page_has_the_layout_marks_exactly_when_it_has_the_script() {
+    let moving = format!("height=20 {LAYOUT}=\"1s ease\"");
+    let pages = [
+        ("static", format!("  view:\n    box {moving}"), false),
+        (
+            "scalar",
+            format!(
+                r#"  state words = "One"
+  action more:
+    words = "One, two"
+  view:
+    column:
+      box {moving}
+      button "More" press=more
+      text words"#
+            ),
+            true,
+        ),
+        (
+            "live",
+            format!(
+                r#"  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      box {moving}
+      button "Toggle" press=toggle
+      if shown:
+        text "Shown""#
+            ),
+            true,
+        ),
+    ];
+    for (name, body, moves) in pages {
+        let source = format!("component App:\n{body}\n");
+        for (embedded, file) in [(false, "index.html"), (true, "index.js")] {
+            let (_dir, mut request) = fixture(&source);
+            request.development = false;
+            let mut census = crate::census::Census::default();
+            census.embed = embedded.then(Default::default);
+            let site = crate::prepare_recorded(&request, &mut census).unwrap();
+            let page = std::str::from_utf8(&site.files[file]).unwrap();
+            // An embedded page is a string in its module.
+            let mark =
+                page.contains("data-exact-move=\"0") || page.contains("data-exact-move=\\\"0");
+            let script = page.contains("new ResizeObserver(");
+            assert_eq!((mark, script), (moves, moves), "{name} {file}");
+        }
+    }
 }
 
 fn refuses_motion(source: &str, name: &str) {
