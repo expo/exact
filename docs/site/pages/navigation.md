@@ -234,7 +234,7 @@ component App:
 
 The element must be on the screen right below. On iOS, Back returns the screen to it, and a person can also pinch the screen or drag it down. On Android, Back moves as it does everywhere else.
 
-A screen opens as usual when the element is missing or scrolled out of sight, or when the person has asked for less motion. On Android this also goes for a screen with a text field, a video or a native view. On iOS, a `modal` zooms only the screens after its first. The web, macOS, Linux and Windows open every screen as usual.
+A screen opens as usual when the element is missing or when the person has asked for less motion. On Android this also goes for an element that is scrolled out of sight, and for a screen with a text field, a video or a native view. On iOS, a screen whose element is out of sight zooms from the middle, and a `modal` zooms only the screens after its first. The web, macOS, Linux and Windows open every screen as usual.
 
 ### Going back
 
