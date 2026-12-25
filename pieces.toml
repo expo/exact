@@ -4932,6 +4932,7 @@ grow = [
   [370, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
   [11, "Give a part of three host files at or near the line limit a file of its own; the next changes to them would not fit"],
   [334, "A packaged Windows app shows its placed buttons in the window's menu bar, with the focused field's edit commands, and sends the page the keys that its shortcuts name."],
+  [3, "Give one quiet part of three host files near the 1,500-line limit a file of its own; the next changes would not fit"],
 ]
 
 [[piece]]
@@ -5340,6 +5341,7 @@ grow = [
   [1, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
   [21, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
   [1, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
+  [5, "Give one quiet part of three host files near the 1,500-line limit a file of its own; the next changes would not fit"],
 ]
 
 [[piece]]
