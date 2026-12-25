@@ -1255,6 +1255,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `fieldset`, `legend` | A group of controls and its caption. Put `legend` directly inside `fieldset`. The group’s `disabled` setting applies to every control except those inside its first legend. | All five |
 | `input`, `textarea` | A field. `type` chooses its kind. | All five. [Controls on each host](controls.md) lists the types. |
 | `select`, `option` | A choice from a list. | All five |
+| `details`, `summary` | A section that opens and closes. The `summary` comes first, names the section and opens it. Keep the state with `open` and `toggle`, or omit both and the browser keeps it. | Web. On the other hosts, use a `button` that changes a state, and an `if`. |
 | `progress` | A progress bar with `value`, or a spinner without it. | All five. `start` with `end` runs on iOS, macOS and Android. |
 
 ### Media and embedded content
@@ -1311,7 +1312,6 @@ On macOS, Android, Linux and Windows, use an `image` with a PNG of the finished 
 | `heading` | `h1` to `h6` |
 | `br` | A new `text`, or `\n` with `white-space="pre-line"` |
 | `form` | Nothing. Enter in a field is its `submit`, and a `button` has `press`. |
-| `details`, `summary` | A `button` that changes a state, and an `if` |
 | `hstack`, `vstack`, `stack`, `flex` | `row` or `column` |
 | `container`, `card` | `view` (or `column`, `row`), styled with a `style` |
 | `divider` | `hr` |
@@ -1588,6 +1588,7 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 | `close`, `cancel` | `dialog` | | | All five |
 | `close` | `iframe` | | | macOS with a local document, `sandbox="allow-scripts"` and a `message` handler. |
 | `toggle` | An element with `popover` | | `ToggleEvent` | Web, macOS |
+| `toggle` | A `details` with `open` | | `ToggleEvent` | Web |
 | `navigate` | The root with `navigationKey` | `location: string` (optional; no call-site arguments) | | All five |
 | `historyswipe` | The root with `navigationKey` | | `HistorySwipeEvent` | macOS |
 | `beforeunload` | Any element | | | Web |

@@ -743,6 +743,7 @@ fn lint_components(
                             a.name != "class"
                                 && a.name != "delete"
                                 && a.name != "slot"
+                                && !(tag == "details" && a.name == "open")
                                 && a.name != crate::row_look::ROW_LOOK
                                 && a.name != crate::grouped::CARD_INSET
                                 && !native::leftover(tag, a)

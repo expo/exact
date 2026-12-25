@@ -1311,3 +1311,69 @@ fn only_the_style_runner_can_observe_a_computed_outline() {
         .unwrap();
     assert_eq!(outline(runner.kernel()), None);
 }
+
+const DISCLOSURE: &str = r##"component App:
+  state expanded = false
+  state draft = ""
+  state turns = 0
+  action changed(e: ToggleEvent):
+    turns = turns + 1
+    expanded = e.newState == "open"
+  action flip:
+    expanded = !expanded
+  action refuse:
+    turns = turns + 10
+  view:
+    column width=300:
+      details open=expanded toggle=changed id="note":
+        summary id="label":
+          text (draft == "" ? "Add note" : draft) line-clamp=1
+        textarea bind=draft aria-label="Note"
+        text "Deep" id="deep"
+      details open=false toggle=refuse id="shut":
+        summary "Shut"
+        text "Never" id="never"
+      button "Flip" press=flip id="flip"
+      link "Deep" href="#deep" id="to-deep"
+      link "Never" href="#never" id="to-never"
+      text `${turns}` id="turns"
+"##;
+
+#[test]
+fn a_disclosure_publishes_html_that_state_opens_and_closes() {
+    let tags = |html: &str, name: &str| -> Vec<String> {
+        let body = html.split_once("<body").unwrap().1;
+        let document = body.split("<script").next().unwrap();
+        let start = format!("<{name}");
+        let found = document.split(&start).skip(1);
+        found.map(|s| s[..s.find('>').unwrap()].into()).collect()
+    };
+    for (development, name) in [(false, "disclosure"), (true, "disclosure-dev")] {
+        for expanded in [false, true] {
+            let source = DISCLOSURE.replace("expanded = false", &format!("expanded = {expanded}"));
+            let name = format!("{name}{}", if expanded { "-open" } else { "" });
+            let html = publish(&name, &source, development);
+            let open: Vec<bool> = tags(&html, "details")
+                .iter()
+                .map(|tag| tag.contains(" open"))
+                .collect();
+            assert_eq!(open, [expanded, false], "{name}");
+            let summaries = tags(&html, "summary");
+            let state = format!(" data-exact-open=\"{expanded}\"");
+            assert!(summaries[0].contains(&state), "{summaries:?}");
+            // The browser gives the role and tells whether the disclosure is open.
+            assert!(!summaries[0].contains("aria-expanded") && !summaries[0].contains("role="));
+        }
+    }
+    let own =
+        "component App:\n  view:\n    details:\n      summary \"Why?\"\n      text \"Because\"\n";
+    let html = publish("disclosure-own", own, false);
+    assert_eq!(
+        (tags(&html, "details").len(), tags(&html, "summary").len()),
+        (1, 1)
+    );
+    assert!(
+        !html.contains("<script"),
+        "the browser keeps the state: {html}"
+    );
+}

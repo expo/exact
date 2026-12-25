@@ -44,6 +44,45 @@ test('a native select recovers its implicit role after a menu', async () => {
     expect((await ax(send, 'select[aria-label="Format"]'))[0].role).toBe('combobox');
   });
 });
+async function disclosure(e, send) {
+  const label = '#label', space = [' ', 'Space', 32], enter = ['Enter', 'Enter', 13];
+  const see = () => e(`(() => {
+    const note = document.querySelector('#note'), rows = [note, document.querySelector('#shut')];
+    return {open: rows.map(n => n.open), turns: document.querySelector('#turns').textContent,
+      draft: note.querySelector('textarea').value, focus: document.activeElement.id};
+  })()`);
+  // The browser tells of an opened or closed disclosure in a later task.
+  const settle = () => e('new Promise(done => requestAnimationFrame(() => setTimeout(() => requestAnimationFrame(done))))');
+  const expanded = async () => (await send('Accessibility.queryAXTree', {
+    objectId: (await send('Runtime.evaluate', {expression: 'document.body'})).result.objectId, role: 'DisclosureTriangle',
+  })).nodes.map(n => n.properties.find(p => p.name === 'expanded')?.value.value);
+  const after = async (act, state) => { await act(); await settle(); expect(await see()).toEqual(state); };
+  const tap = selector => () => pointer(e, send, selector), press = keys => () => key(send, ...keys);
+  const height = await e(`document.querySelector('#label').offsetHeight`);
+  const draft = 'Milk, eggs, flour, butter and a loaf of bread\nTea';
+  await after(tap(label), {open: [true, false], turns: '1', draft: '', focus: 'label'});
+  expect(await expanded()).toEqual([true, false]);
+  await tap('textarea')();
+  await send('Input.insertText', {text: draft});
+  await after(tap(label), {open: [false, false], turns: '2', draft, focus: 'label'});
+  // The first line of the draft stands beside the marker.
+  expect(await e(`document.querySelector('#label').offsetHeight`)).toBe(height);
+  await after(press(space), {open: [true, false], turns: '3', draft, focus: 'label'});
+  await after(press(enter), {open: [false, false], turns: '4', draft, focus: 'label'});
+  // Another action changes the state, which runs no `toggle`.
+  await after(tap('#flip'), {open: [true, false], turns: '4', draft, focus: 'flip'});
+  await after(tap('#flip'), {open: [false, false], turns: '4', draft, focus: 'flip'});
+  // The browser opens a closed disclosure for a fragment, and the action hears of it.
+  await after(tap('#to-deep'), {open: [true, false], turns: '5', draft, focus: ''});
+  // An action that leaves the state alone keeps the disclosure closed.
+  await after(tap('#shut summary'), {open: [true, false], turns: '15', draft, focus: ''});
+  await after(tap('#to-never'), {open: [true, false], turns: '25', draft, focus: ''});
+}
+test('state opens and closes a disclosure, one action for each activation', () => page('disclosure', disclosure));
+test('a disclosure that the browser toggles, opens in silence or keeps open is refused', async () => {
+  for (const seed of ['event.preventDefault();', 'summary.click();', 'target.open = open();'])
+    await expect(page('disclosure', disclosure, s => once(s, seed, ';'))).rejects.toThrow('toEqual');
+});
 async function select(e,send){
  const read=async()=>({dom:await e(`(()=>{const n=document.querySelector('select');return [n.value,n.selectedIndex,[...n.options].filter(o=>!o.hasAttribute('data-control-blank')).map(o=>[o.text,o.disabled,getComputedStyle(o).display]),document.querySelector('[data-testid=accepted]').textContent,pageErrors]})()`),ax:await ax(send,'select')});
  const rows=[await read()];

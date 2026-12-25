@@ -68,6 +68,7 @@ pub mod expr;
 mod fetches;
 pub use fetches::{header_secrets, send_using};
 mod fields;
+mod disclosure;
 mod fieldset;
 mod font_axes;
 mod fonts;

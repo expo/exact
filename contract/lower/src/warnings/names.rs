@@ -81,6 +81,7 @@ fn classify<'a>(tag: &str, attrs: &'a [Attr]) -> Result<(&'static str, bool), Op
     Ok(match tag {
         "button" => ("button", true),
         "link" => ("link", true),
+        "summary" => ("disclosure", true),
         "option" => ("picker row", true),
         "textarea" => ("text field", false),
         "select" => ("picker", false),

@@ -93,6 +93,24 @@ If the title sits elsewhere, give that `text` an `id` and set `aria-labelledby` 
 
 To disable a group of controls while saving, put them in a `fieldset disabled=saving` block. When `saving` is true, the fieldset disables every `button`, `input`, `textarea` and `select` inside it except those in its first `legend`. Links stay available. A control’s own `disabled` condition and any outer fieldset’s rules still apply.
 
+To let a person open and close a section, use `details` with a `summary` as its first child:
+
+```contract
+component App:
+  state expanded = false
+  state draft = ""
+  action changed(e: ToggleEvent):
+    expanded = e.newState == "open"
+  view:
+    details open=expanded toggle=changed:
+      summary (draft == "" ? "Add note" : draft)
+      textarea bind=draft aria-label="Note"
+```
+
+A click, Space or Enter on the summary runs `toggle` once. So does the browser when it opens the section for a search in the page or a link to a fragment inside it. The section opens and closes with the state, so an action that leaves `expanded` alone keeps it as it is. A change of `expanded` in another action runs no `toggle`. The content stays in the page while it is closed and keeps its text. Without `open` and `toggle`, the browser keeps the state and the section needs no script.
+
+A `text` in the summary stands beside the browser's marker. With `line-clamp=1` it ends in an ellipsis. `display="flex"` on the summary removes the marker.
+
 Quick taps on a row of small buttons, such as a stepper, zoom the page in Safari on iPhone. Set `touch-action="manipulation"` on the row to prevent that on the web; the native iOS host refuses the value.
 
 To let a person show a password, change the field's type between `text` and `password`, as in `input type=(shown ? "text" : "password")`. The field keeps its value and selection.

@@ -81,6 +81,7 @@ pub(crate) struct Page {
     /// The page holds a script that needs nothing from the app (`run_fixed`).
     pub(crate) fixed_script: bool,
     pub(crate) press_haptic: bool,
+    pub(crate) disclosure: bool,
     pub(crate) file_symbol: bool,
     pub(crate) command_key: bool,
     pub(crate) window_baked: bool,
@@ -482,16 +483,16 @@ pub(crate) fn project_plan<'p>(
         let root = crate::embed_build::script_root(fragment);
         page.run_once(&props::slider_paint(&root));
     }
-    // Route templates reuse the opening document's styles and tooltip handler.
-    if live {
-        let shared = plan.facts.tx_split || context.census.shared_region_url;
-        for (site, node) in plan.view_nodes() {
-            if (props::has_prop(plan, site, PropId::Popover) || styles::dialog(plan, site))
-                && (shared || crate::regions::emitted_node(plan, &node))
-            {
-                page.note_popover(plan, site);
-            }
+    // Route templates reuse the opening document's styles, tooltip handler and disclosure listener.
+    let shared = plan.facts.tx_split || context.census.shared_region_url;
+    for (site, node) in plan.view_nodes() {
+        let popover =
+            || live && (props::has_prop(plan, site, PropId::Popover) || styles::dialog(plan, site));
+        let here = || shared || crate::regions::emitted_node(plan, &node);
+        if popover() && here() {
+            page.note_popover(plan, site);
         }
+        page.disclosure |= crate::disclosure::held(plan, site) && here();
     }
     crate::tooltip::publish(plan, &mut page);
     let motion = &plan.facts.motion;
@@ -500,6 +501,10 @@ pub(crate) fn project_plan<'p>(
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {
         crate::press_haptic::publish(&mut page, plan.session_fieldset(context.census));
+    }
+    if page.disclosure && context.census.embed.is_none() {
+        let root = crate::embed_build::script_root(context.census.fragment.as_deref());
+        page.run_once(&crate::disclosure::install(&root));
     }
     page.command_key = plan.facts.command_key.get();
     if page.command_key && context.census.embed.is_none() {
