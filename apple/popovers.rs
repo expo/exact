@@ -513,13 +513,11 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
     };
     // Each link uses the menu in its nearest navigation entry. A loop can
     // have no links, or several links sharing one data-dependent menu.
-    let route_of = |id| {
-        plan.router.as_ref()?;
-        mounts
-            .ancestors(&plan.node(id))
-            .into_iter()
-            .find(|&id| has(id, NavigationKey))
+    let entry_of = |id| {
+        let mut around = mounts.ancestors(&plan.node(id)).into_iter();
+        around.find(|&id| has(id, NavigationKey))
     };
+    let route_of = |id| plan.router.as_ref().and_then(|_| entry_of(id));
     let contextual = |id: NodesId| {
         let n = plan.node(id);
         n.node_type == NodeType::Pressable as u8
@@ -728,14 +726,15 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
     let shared_openers = |root| -> Option<Vec<NodesId>> {
         let above = mounts.ancestors(&plan.node(root));
         return_if!(children(root).chain(above).any(menu) => None);
-        let route = route_of(root);
-        single_mount_scope(plan, &comp_regions, root, route)?;
+        // The engine looks up entries by their key, also in an app without routes.
+        let entry = entry_of(root);
+        single_mount_scope(plan, &comp_regions, root, entry)?;
         let name = open_id_pattern(plan, &prop(root, Id)?);
         return_if!(!name.iter().any(|piece| matches!(piece, IdPiece::Lit(_))) => None);
         let scope = node_scope(plan, root)?;
         // Two entries, neither inside the other, keep their menus apart.
         let elsewhere = |other| {
-            let_or_return!((Some(a), Some(b)) = (route, route_of(other)) => false);
+            let_or_return!((Some(a), Some(b)) = (entry, entry_of(other)) => false);
             let around = |a, b| a == b || mounts.ancestors(&plan.node(a)).contains(&b);
             !around(a, b) && !around(b, a)
         };
@@ -758,12 +757,13 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
         let mounted_with = |id| {
             let under =
                 |goal: &dyn Fn(NodesId) -> bool| !mounts.can_mount_through(id, |at| !goal(at));
-            route.is_none_or(|route| under(&|at| at == route))
+            entry.is_none_or(|entry| under(&|at| at == entry))
                 && under(&|at| node_scope(plan, at).is_some_and(|at| at.1.ends_with(&scope.1)))
         };
         let openers = ids()
             .filter(|&id| {
-                let link = || contextual(id) && names(id, ContextPopover);
+                // A link in a bar is an item that a long press does not open.
+                let link = || contextual(id) && !in_bar(id) && names(id, ContextPopover);
                 let button = || {
                     names(id, Popovertarget)
                         && opens(id)

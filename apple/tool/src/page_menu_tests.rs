@@ -96,6 +96,21 @@ component App:
               button "Later" press=move("Later") popovertarget="rows" popovertargetaction="hide"
 "#;
 
+const KEYED: &str = r#"component App:
+  state last = ""
+  action open:
+    last = "open"
+  view:
+    main:
+      column navigationKey="page":
+        row:
+          button "More" popovertarget="rows"
+        text last
+      column navigationKey="aside":
+        column id="rows" popover="auto" role="menu":
+          button "Open" press=open popovertarget="rows" popovertargetaction="hide"
+"#;
+
 /// Move the menu out of the entries, to the end of `main`.
 fn around_the_entries(source: &str) -> String {
     let (page, menu) = source.split_at(source.find("          column id=\"rows\"").unwrap());
@@ -130,6 +145,12 @@ fn rows_and_a_button_share_a_menu_that_is_mounted_with_them() {
     };
     let menu = "column id=\"rows\"";
     let list = "for item in";
+    let in_header = |tag: &str| {
+        let bar = format!(
+            "{tag}:\n            h1 \"Title\"\n            link href=\"/detail\" contextmenu=aim(\"bar\") contextPopover=\"rows\":\n              text \"Detail\"\n          "
+        );
+        SHARED.replace(list, &format!("{bar}{list}"))
+    };
     let other = "column id=\"rows\" popover=\"auto\" role=\"menu\":\n            button \"Other\" press=open popovertarget=\"rows\" popovertargetaction=\"hide\"\n          ";
     let open = other.replacen("\"rows\"", "last", 1);
     let around = around_the_entries(SHARED);
@@ -188,6 +209,18 @@ fn rows_and_a_button_share_a_menu_that_is_mounted_with_them() {
             true,
         ),
         ("a menu in an entry beside the rows", beside, false),
+        (
+            "a menu outside the keys without routes",
+            KEYED.replace(" navigationKey=\"aside\"", ""),
+            true,
+        ),
+        (
+            "a menu under another key without routes",
+            KEYED.to_owned(),
+            false,
+        ),
+        ("a link in a title bar", in_header("header"), false),
+        ("a link in a plain row of the page", in_header("row"), true),
         (
             "a name that nothing has",
             SHARED.replace("contextPopover=\"rows\"", "contextPopover=\"others\""),
