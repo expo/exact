@@ -2144,6 +2144,7 @@ grow = [
   [11, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
   [7, "Move three groups out of files near the line limit. Three files stand within 21 lines of the 1,500 that a source file may have, so the next change to any of them would fail the gate."],
   [247, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
+  [7, "Move three more groups out of files near the line limit."],
 ]
 
 [[piece]]
@@ -3326,6 +3327,7 @@ grow = [
   [365, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
   [5, "A button box is sized again when the box around it is covered, shown or given a table's layout, and not only when that box gets another style."],
   [5, "Move the book constructor and the route expansion tests out. `engine/core-data/src/lib.rs` has 1,495 of its 1,500 lines."],
+  [3, "Move three more groups out of files near the line limit."],
 ]
 
 [[piece]]
