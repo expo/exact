@@ -104,8 +104,9 @@ impl Extended {
             + usize::from(bits >> 6 & 1) * 4
     }
 }
-#[cfg(not(any(exact_typography, exact_item_order)))]
-const _: () = assert!(core::mem::size_of::<LayoutOutput>() <= 88);
+#[cfg(not(exact_typography))]
+const _: () =
+    assert!(core::mem::size_of::<LayoutOutput>() <= if cfg!(exact_item_order) { 96 } else { 88 });
 
 impl LayoutOutput {
     // Bits 4 and 5 distinguish ordinary sticky boxes, a field at zero top,

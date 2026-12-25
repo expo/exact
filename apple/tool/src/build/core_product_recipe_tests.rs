@@ -314,6 +314,8 @@ fn uikit_release_links_stacking_only_when_the_plan_needs_paint_order() {
                 "{target}"
             );
         }
+        // UIKit reads the ranks in the appearance sources.
+        assert!(!sibling.contains("order") || crate::selection::appearance(&plan));
     }
 }
 

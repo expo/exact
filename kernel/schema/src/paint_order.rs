@@ -167,7 +167,8 @@ pub fn place(children: &[(Own, Potentials)]) -> Vec<Placed> {
 /// Each child's answer when `order` places some of them. Within a stacking level, siblings
 /// paint in order-modified document order (CSS Display 3, "Display Order"). Numbering the
 /// distinct pairs of level and `order` keeps one rank for a host to sort by. A child in flow
-/// with no `order` stays at 0, and the others are even, so none reads as level 0's 1.
+/// with no `order` stays at 0, and none has level 0's 1. As in [`rank`], a rank from a
+/// `z-index` is even. The others are odd, so a host can tell a raised panel from an item.
 pub fn place_by_order(children: &[(Own, Potentials)]) -> Vec<Placed> {
     let mut sorted: Vec<usize> = (0..children.len()).collect();
     sorted.sort_by_key(|&i| children[i].0.order);
@@ -187,7 +188,11 @@ pub fn place_by_order(children: &[(Own, Potentials)]) -> Vec<Placed> {
     levels.dedup();
     let at = |pair| levels.partition_point(|&level| level < pair) as i64;
     for (placed, pair) in out.iter_mut().zip(pairs) {
-        placed.rank = 2 * (at(pair) - at((0, 0)));
+        let from_z = placed.rank & 1 == 0 && placed.rank != 0;
+        placed.rank = match at(pair) - at((0, 0)) {
+            0 => 0,
+            place => 2 * place + i64::from(!from_z),
+        };
     }
     out
 }
