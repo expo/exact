@@ -783,7 +783,13 @@ try {
   const muted = await hud.evaluate(info => window.__exactReload.applyGeneration({
     ...info, gen: 22, wasmUrl: '/gen/22/fixture.wasm',
   }), info);
-  assert.match(muted.error, /exports no messages for onMessage; fix: call exact_game_web::export_messages!/);
+  assert.match(muted.error, /exports no messages for onMessage; fix: call .*export_messages!/);
+  // A game that never set up a bridge has no bridgeWire in its schema either.
+  writeFileSync(join(mute, 'bare.mjs'), counter.schemaSource.replace('export const bridgeWire', 'const bridgeWire'));
+  const bare = await hud.evaluate(info => window.__exactReload.applyGeneration({
+    ...info, gen: 22, wasmUrl: '/gen/22/fixture.wasm', schemaUrl: '/gen/22/bare.mjs',
+  }), info);
+  assert.match(bare.error ?? '', /exports no messages for onMessage; fix: call .*export_bridge!/);
   await move();
   // An event from the first tick must wait for a page that has not asked to read yet.
   await hud.evaluate(() => {

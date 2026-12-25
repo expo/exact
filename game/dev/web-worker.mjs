@@ -218,10 +218,10 @@ const handlers = {
     }
     if (!ptr) throw new Error('session_new returned null');
     const { actions, publications, bridgeWire, messagesOut } = schema;
-    observe = bridgeWire && config.observe?.some(Boolean) ? config.observe : null;
-    if (observe?.[1] && !wasm.messages_attach) {
-      throw new Error('the game exports no messages for onMessage; fix: call exact_game_web::export_messages!() in the game');
+    if (config.observe?.[1] && !(bridgeWire && wasm.messages_attach)) {
+      throw new Error('the game exports no messages for onMessage; fix: call exact_game_web::export_bridge!() and export_messages!() in the game, and declare each topic in examples/schema.rs with schema::Bridge');
     }
+    observe = bridgeWire && config.observe?.some(Boolean) ? config.observe : null;
     const shapes = observe && { publications, bridgeWire, messagesOut };
     return { generation, surface: Boolean(device), actions, shapes };
   },
