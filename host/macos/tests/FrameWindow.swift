@@ -46,7 +46,15 @@ final class SessionView {
   let clock: MacWakeHost
   var leeway = 0.0
   init(framePaced: Bool = true) { clock = MacWakeHost(framePaced: framePaced) }
-  var window: NSWindow?
+  private var attached: NSWindow?
+  var windowReads = 0
+  var window: NSWindow? {
+    get {
+      windowReads += 1
+      return attached
+    }
+    set { attached = newValue }
+  }
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
   var links: [CADisplayLink] = []
   var next: Double? = 0
@@ -204,8 +212,24 @@ MainActor.assumeIsolated {
     window.show(true)
     precondition(leeways.dropFirst(3) == [.milliseconds(100), .milliseconds(100)])
     precondition(clock.activeTimer === source && timerHost.arms == 1 && timerHost.wakes == 0)
+    if macCoreOffMain && !paced {
+      timerHost.next = 0
+      timerHost.take()
+      timerHost.draining = false
+      let deadline = Date().addingTimeInterval(5)
+      while timerHost.wakes == 0 && Date() < deadline {
+        _ = RunLoop.main.run(mode: .default, before: deadline)
+      }
+      window.show(false)
+      window.show(true)
+      precondition(timerHost.wakes == 1 && clock.activeTimer === source && !source.isCancelled)
+      timerHost.draining = true
+    }
     timerHost.next = nil
     timerHost.take()
     precondition(source.isCancelled && timerHost.arms == 0)
+    let reads = timerHost.windowReads
+    timerHost.take()
+    precondition(timerHost.windowReads == reads, "a turn without a deadline looks at the window")
   }
 }
