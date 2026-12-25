@@ -33,6 +33,9 @@ pub struct MutationEffects {
     pub flags: Vec<(usize, bool, Option<Failure>)>,
     pub value: Option<(SlotsId, Value)>,
     pub refresh: Vec<usize>,
+    /// The keys of the sends of a keyed mutation that have not ended.
+    #[cfg(exact_send_keys)]
+    pub keys: Vec<(usize, Value)>,
     prepared: Box<dyn Any>,
 }
 
@@ -45,6 +48,8 @@ impl MutationEffects {
             value: changes.value.take(),
             // Preparation needs every occurrence after demand combines equal targets.
             refresh: changes.refresh.clone(),
+            #[cfg(exact_send_keys)]
+            keys: Vec::new(),
             prepared: Box::new(changes),
         }
     }
@@ -482,14 +487,14 @@ book! {
     }
 
     /// Send `work` for feed `index` without touching what the screen shows. `turn` cancels
-    /// the ask this one replaces, if any, and issues the new one.
+    /// the ask this one replaces, if any, and issues the new one. No work only cancels.
     #[cfg(exact_live_reads)]
     fn ask_feed(
         &mut self,
         index: usize,
-        work: Work,
+        work: Option<Work>,
         now: f64,
-        turn: &mut dyn FnMut(Option<CapabilityRecord>) -> Result<CapabilityRecord, CoreVerdict>,
+        turn: &mut dyn FnMut(Option<CapabilityRecord>) -> Result<Option<CapabilityRecord>, CoreVerdict>,
     ) -> Result<(), CoreVerdict> {
         let next = self.next.checked_add(1).ok_or(CoreVerdict::ResourceExhausted)?;
         let old = self.resources[index].held.active;
@@ -503,18 +508,39 @@ book! {
             self.cancelled.push(ticket);
             self.events.cancelled.push(ticket);
         }
-        let cap = Capability { ticket: self.next, record };
+        let (mut work, mut held) = (work, false);
+        if let Some(Work::Http(work)) = &mut work {
+            let origin = |i: usize| self.resources[i].fetch.as_ref().map(|(row, _)| row.origin);
+            let tag = self.feeds.tag(index, |i| origin(i) == origin(index));
+            #[cfg(exact_timeouts)]
+            let tag = tag.filter(|_| work.timeout.is_none_or(|limit| limit >= feeds::LIMIT_MS));
+            if let Some(tag) = tag {
+                held = true;
+                let headers = [("If-None-Match", tag), ("Prefer", feeds::WAIT)];
+                (work.request.headers).extend(headers.map(|(name, value)| (name.into(), value.into())));
+            }
+        }
+        let cap = record.map(|record| Capability { ticket: self.next, record });
+        self.resources[index].held.active = cap;
+        let Some((cap, work)) = cap.zip(work) else {
+            self.feeds.let_go(index, now);
+            return Ok(());
+        };
         self.next = next;
-        self.resources[index].held.active = Some(cap);
         self.live.insert(cap.ticket, (cap, Target::Resource(index)));
         self.push_work(cap, work, now);
-        self.feeds.asked(index);
+        self.feeds.asked(index, held, now);
         Ok(())
     }
 
     #[cfg(exact_live_reads)]
-    fn feed_hearing(&self, index: usize, body: Option<&[u8]>) -> Option<feeds::Hearing> {
-        self.feeds.hearing(index, body)
+    fn feed_hearing(&self, index: usize, answer: Option<feeds::Tagged<'_>>, same: bool) -> Option<feeds::Hearing> {
+        self.feeds.hearing(index, answer, same)
+    }
+
+    #[cfg(exact_live_reads)]
+    fn feed_held(&self) -> Option<usize> {
+        self.feeds.held()
     }
 
     #[cfg(exact_live_reads)]
@@ -560,6 +586,11 @@ book! {
 
     fn next_failure(&self, index: usize) -> Option<&Value> {
         self.mutations[index].next_failure()
+    }
+
+    #[cfg(exact_send_keys)]
+    fn next_failure_key(&self, index: usize) -> Option<&Value> {
+        self.mutations[index].next_failure_key()
     }
 
     fn finish_follow(&mut self, index: usize, now: f64) {
@@ -977,7 +1008,12 @@ book! {
             }
         }
         let changes = Data::mutations(self, plan, sends, assigned, writes, head, landed)?;
-        Ok(Some(MutationEffects::from_changes::<OWNERS, F>(changes)))
+        #[cfg(exact_send_keys)]
+        let keys = changes.keys(plan, |i| self.declaration(i));
+        let effects = MutationEffects::from_changes::<OWNERS, F>(changes);
+        #[cfg(exact_send_keys)]
+        let effects = MutationEffects { keys, ..effects };
+        Ok(Some(effects))
     }
 
     fn prepare<'a>(

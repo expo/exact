@@ -1,6 +1,6 @@
 use super::{manifest, Libraries, Pin, Requests};
 use crate::native_views::{
-    sdk_tests::{class_file, resource_app, run},
+    sdk_tests::{class_file, finish, resource_app, run},
     stage_android_native_views,
 };
 
@@ -84,6 +84,46 @@ fn seeded_only_a_library_can_name_the_api_it_targets() {
         );
         assert_eq!(errors.len(), refused, "{source}: {errors:?}");
     }
+}
+
+#[test]
+fn seeded_an_override_does_not_lift_the_minimum_of_the_library_it_names() {
+    let library = |package: &str, sdk: &str| {
+        let xml = format!(
+            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools" package="{package}"><uses-sdk {sdk}/></manifest>"#
+        );
+        (format!("{package}.aar!/AndroidManifest.xml"), xml)
+    };
+    let check = |inputs: [(String, String); 2]| {
+        let mut errors = Vec::new();
+        for (source, xml) in inputs {
+            let archive = Some(source.clone());
+            manifest(
+                (source, xml.into(), archive),
+                29,
+                &mut Requests::new(),
+                &mut errors,
+                &mut Default::default(),
+            );
+        }
+        errors
+    };
+    let outer = r#"android:minSdkVersion="21" tools:overrideLibrary="sdk.inner, sdk.absent""#;
+    let inner = |min| library("sdk.inner", &format!(r#"android:minSdkVersion="{min}""#));
+    assert!(check([library("sdk.outer", outer), inner(29)]).is_empty());
+    let errors = check([library("sdk.outer", outer), inner(31)]);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].starts_with("sdk.inner.aar!/")
+            && errors[0].contains("requires API 31 but the app selects API 29"),
+        "{errors:?}"
+    );
+    let (_, own) = library("sdk.module", outer);
+    let errors = check([("AndroidManifest.xml".into(), own), inner(29)]);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("unsupported uses-sdk"), "{errors:?}");
+    let other = outer.replace("overrideLibrary", "node");
+    assert_eq!(check([library("sdk.outer", &other), inner(29)]).len(), 1);
 }
 
 #[test]
@@ -983,7 +1023,7 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
     for rule in [
         "-dontwarn javax.annotation.**",
         "-dontnote dalvik.system.VMStack",
-        "-keepattributes Signature, EnclosingMethod,InnerClasses",
+        "-keepattributes Signature,EnclosingMethod,InnerClasses",
     ] {
         assert!(rules.lines().any(|line| line == rule), "{rules}");
     }
@@ -1075,14 +1115,14 @@ fn seeded_service_descriptors_require_selected_classes_and_valid_names() {
 
 /// The refusals for one archive when `r8` is the only place where the stager can find an R8.
 fn refusals(library: &std::path::Path, r8: &std::path::Path) -> Vec<String> {
-    let output = std::process::Command::new("python3")
-        .args(["-I", "-c", super::STAGE, "", super::KOTLIN, ""])
-        .arg(library)
-        .env("R8_JAR", r8)
-        .env("ANDROID_HOME", library.parent().unwrap())
-        .output()
-        .unwrap();
-    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let report = finish(
+        std::process::Command::new("python3")
+            .args(["-I", "-c", super::STAGE, "", super::KOTLIN, ""])
+            .arg(library)
+            .env("R8_JAR", r8)
+            .env("ANDROID_HOME", library.parent().unwrap()),
+    );
+    let report: serde_json::Value = serde_json::from_slice(&report).unwrap();
     serde_json::from_value(report["refusals"].clone()).unwrap()
 }
 

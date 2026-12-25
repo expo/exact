@@ -257,6 +257,11 @@ pub fn uses_field_length(plan: &Plan) -> bool {
     node_has(plan, NodeType::TextInput, PropId::Maxlength)
 }
 
+/// Whether a `text` of the plan is a popover, which takes no room on the page.
+pub fn uses_text_popover(plan: &Plan) -> bool {
+    node_has(plan, NodeType::Text, PropId::Popover)
+}
+
 pub fn node_has(plan: &Plan, kind: NodeType, prop: PropId) -> bool {
     plan.nodes.iter().any(|n| {
         n.node_type == kind as u8
@@ -613,6 +618,7 @@ native_readers! {
         "scroll-spacing" => [scroll_spacing],
         "web-links" => [web_links],
         "kept-window" => [kept_window],
+        "frame-moves" => [frame_moves],
         "before-unload" => [before_unload],
         "gtk-live" => [live_delivery],
     }
@@ -697,6 +703,10 @@ impl NativeTables {
             "command.openURL" => self.web_links,
             #[cfg(feature = "kept-window")]
             "command.hideWindow" => self.kept_window,
+            #[cfg(feature = "frame-moves")]
+            "command.navigate" | "command.traverseHistory" | "command.stopLoading" => {
+                self.frame_moves
+            }
             _ => false,
         }
     }
@@ -786,6 +796,13 @@ impl NativeTables {
     #[cfg(feature = "kept-window")]
     pub const fn with_kept_window(mut self) -> Self {
         self.kept_window = true;
+        self
+    }
+
+    /// A portable presenter that moves the page of an `iframe`.
+    #[cfg(feature = "frame-moves")]
+    pub const fn with_frame_moves(mut self) -> Self {
+        self.frame_moves = true;
         self
     }
 
