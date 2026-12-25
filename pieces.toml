@@ -874,6 +874,7 @@ grow = [
   [12, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [57, "A Linux app's build compiles each Rust provider into a library beside the program and puts it in the Debian package."],
   [1, "The check of an app without a video or an audio leaves the player events out on Android."],
+  [35, "An app's own Rust provider, with its crates, answers on Windows as it does on the other native hosts."],
 ]
 
 [[piece]]
@@ -4508,6 +4509,7 @@ grow = [
   [81, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [328, "The call's text and the library interface shared by Apple's hosts, Linux and Windows."],
   [44, "The walk over an app's local crates, now shared by module providers and the data crate"],
+  [34, "An app's own Rust provider, with its crates, answers on Windows as it does on the other native hosts."],
 ]
 
 [[piece]]
@@ -5590,6 +5592,7 @@ grow = [
   [145, "The program loads a Rust provider's library from its own folder and refuses one of another build."],
   [342, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
   [39, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
+  [26, "The loader of a Rust provider's library, which Linux and Windows share, opens a DLL."],
 ]
 
 [[piece]]
