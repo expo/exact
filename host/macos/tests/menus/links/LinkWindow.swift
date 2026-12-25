@@ -4,6 +4,7 @@ private final class MiddleClick: NSEvent {
   var down = true
   override var buttonNumber: Int { 2 }
   override var window: NSWindow? { receiver }
+  override var windowNumber: Int { receiver?.windowNumber ?? 0 }
   override var locationInWindow: NSPoint { point }
   override var type: NSEvent.EventType { down ? .otherMouseDown : .otherMouseUp }
 }
@@ -50,10 +51,10 @@ extension ExactMacAppDelegate {
       middle.point = center
       let press = guide.onPress
       guide.onPress = { _ in fatalError("an auxiliary click triggered a primary press") }
-      guide.otherMouseDown(with: middle)
+      window.sendEvent(middle)
       precondition(opened.isEmpty)
       middle.down = false
-      guide.otherMouseUp(with: middle)
+      window.sendEvent(middle)
       precondition(opened == ["https://example.org/guide"], "middle click did not open the guide")
       middle.down = true
       guide.otherMouseDown(with: middle)
@@ -63,7 +64,7 @@ extension ExactMacAppDelegate {
       precondition(opened.count == 1)
 
       let menu = guide.linkMenu()!
-      precondition(menu.items.first?.title == "Copy Link")
+      precondition(menu.items.map(\.title) == ["Copy Link"])
       let board = NSPasteboard.withUniqueName()
       defer { board.releaseGlobally() }
       guide.copyLink(menu.items[0], to: board)

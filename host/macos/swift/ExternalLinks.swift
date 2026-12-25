@@ -128,13 +128,6 @@ class MacLinkControl: SceneControlView, NSDraggingSource {
     item.target = self
     item.representedObject = link
     menu.addItem(item)
-    menu.addItem(.separator())
-    for (title, action) in [
-      ("Cut", #selector(NSText.cut(_:))), ("Copy", #selector(NSText.copy(_:))),
-      ("Paste", #selector(NSText.paste(_:))), ("Select All", #selector(NSText.selectAll(_:))),
-    ] {
-      menu.addItem(withTitle: macMenuTitle(title), action: action, keyEquivalent: "")
-    }
     return menu
   }
 
