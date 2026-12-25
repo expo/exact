@@ -1866,6 +1866,7 @@ grow = [
   [2, "A macOS app names the character under a click from the drawn line, and a menu on a paragraph has to keep what the reader selected."],
   [5, "Tooltips over painted links and the geometry of a shortened line, with a window test."],
   [23, "iOS development builds link Swift modules with UIKit readers and HTTP transport and tell app authors how to supply missing features in older host packs."],
+  [3, "Keep the text of a macOS field that is disabled during an edit. AppKit edits single-line fields in one shared editor."],
 ]
 
 [[piece]]
@@ -5696,6 +5697,7 @@ grow = [
   [3, "Mount private browser tabs from Contract on macOS. Give each Browser its own history and temporary storage."],
   [203, "A macOS app names the character under a click from the drawn line, and a menu on a paragraph has to keep what the reader selected."],
   [132, "Tooltips over painted links and the geometry of a shortened line, with a window test."],
+  [63, "Keep the text of a macOS field that is disabled during an edit. AppKit edits single-line fields in one shared editor."],
 ]
 
 [[piece]]
