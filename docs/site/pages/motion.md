@@ -35,11 +35,12 @@ component Card:
 | `background-color` | Yes | Yes | Yes | Not yet | Refused |
 | `translate` | Yes | Yes | Yes | Yes | Refused |
 | `height` | Yes | Yes | Refused | Not yet | Refused |
-| A bound `rotate` | Yes | Yes | Refused | Refused | Refused |
+| A bound `rotate` | Yes | Yes | Without `scale` or `translate` | Refused | Refused |
 | `color`, `box-shadow` | Yes | Refused | Refused | Not yet | Refused |
 | `steps()` or `linear()` easing | Yes | Refused | Refused | Not yet | Refused |
 
 - macOS animates `scale` only when the box keeps its size.
+- macOS turns a box about its center. `exact check macos` refuses a list that names `rotate` with `scale` or `translate`, or gives `rotate` a spring (`value.style.transition`). Put the other motion on a box around the one that turns. A box that changes size through `-exact-layout-transition` during its turn can leave its center until both end.
 - Android plays `opacity`, `scale` and `translate` transitions. A property such as `color` or an easing such as `steps()` prevents the whole list from playing. A box with a `gesture`, or a photo moved by `transformDragFor`, moves on the gesture's spring instead.
 - Android moves native text fields with a sliding or scaling panel. You can keep typing during the transition.
 - On Android, a box fading to zero stops accepting new touches at once. Video and native views take their final opacity immediately, even inside a fading box. They appear or disappear as soon as the value changes, including during a delay. A separate panel fading in over a video hides it only when the panel becomes opaque.
@@ -76,7 +77,7 @@ component Save:
 - In a web keyframe, `scale="0.4 0.55"` scales width to 40% and height to 55%. One number scales both axes. Use one number on native hosts and outside keyframes.
 - A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on every host.
 - Android accepts keyframes, exit animations and press feedback (`:active` or `-exact-press-opacity`) in checks and builds. It shows the resting styles and runs the press action without playing those effects. `exact check android` warns at each `animation` and `-exact-exit-animation`, except with `--strict`. To animate a change of `opacity`, `scale` or `translate` there, use `transition`. macOS shows the resting style for press feedback too.
-- The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate`, `scale` and planar `rotate` tracks. Scale keyframes on macOS use the layer center. A view with a static scale of zero stays hidden. On macOS, do not run a `scale` transition or a layout transition on a view while its `scale` keyframes play: both move the layer, and the view can leave its center. Linux refuses an app that declares any `keyframes`.
+- The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate`, `scale` and planar `rotate` tracks. Scale keyframes on macOS use the layer center. A view with a static scale of zero stays hidden. On macOS, do not run a `scale` transition or a layout transition on a view while its `scale` keyframes play: both move the layer, and the view can leave its center. A `rotate` transition there hides the `translate`, `scale` and `rotate` keyframes that already play on the same view until the turn ends. Linux refuses an app that declares any `keyframes`.
 
 Android check and build point to `animation` or `-exact-exit-animation` if the product cannot read every possible value. For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`. To vary the delay, choose between complete strings as in the Save example.
 
