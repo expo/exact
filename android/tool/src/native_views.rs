@@ -7,6 +7,7 @@ use exact_pkg_device as device;
 use exact_pkg_in_app_browser as browser;
 use exact_pkg_location as location;
 use exact_pkg_notifications as notifications;
+use exact_pkg_passkeys as passkeys;
 use library::Library;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -259,33 +260,22 @@ fn needs_window_extensions(plan: &exact_plan::Plan) -> bool {
     false
 }
 
-/// The schema of a standard provider that asks for a permission. The app must grant
-/// its capability and explain the request.
-fn permitted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSchema, String)> {
+/// The schema of a standard provider. The app must grant its capability.
+fn standard(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<ModuleSchema> {
     let mut schema = match local::provider_interface(id) {
         device::PACKAGE_ID => local::device_provider(plan, id, device::schema()),
         location::PACKAGE_ID => local::location_provider(plan, id, location::schema()),
         notifications::PACKAGE_ID => local::reminder_provider(plan, id, notifications::schema()),
+        passkeys::PACKAGE_ID => local::passkeys_provider(plan, id, passkeys::schema()),
         _ => local::recording_schema(plan, id, exact_pkg_media::schema(), Target::Android),
     }?;
     let config = crate::hybrid_verify::app_config(root)?;
-    let slice = &schema.slices[0];
-    let permission = slice
-        .contributions
-        .iter()
-        .find_map(|entry| match entry {
-            BundleContribution::AndroidPermission { name } => Some(name.clone()),
-            _ => None,
-        })
-        .ok_or_else(|| format!("Missing permission declaration in {id}"))?;
-    for grant in &slice.grants {
+    for grant in &schema.slices[0].grants {
         if let exact_module_schema::GrantSpec::Capability { name } = grant {
             reject_if!(!config["grants"].as_array().is_some_and(|v| v.iter().any(|g| g == name)) =>
                 "Add {name} to app.json grants for {id}");
         }
     }
-    reject_if!(!config["permissions"][&permission].as_str().is_some_and(|v| !v.trim().is_empty()) =>
-        "Explain {permission} in app.json permissions for {id}");
     // The app call codec represents optional fields as option values.
     let results = schema.shapes.iter_mut().flat_map(|shape| &mut shape.fields);
     let arguments = schema.operations.iter_mut().flat_map(|op| &mut op.args);
@@ -297,6 +287,23 @@ fn permitted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSc
         }
         field.optional = false;
     }
+    Ok(schema)
+}
+
+/// A standard provider that asks for a permission. The app must explain the request.
+fn permitted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSchema, String)> {
+    let schema = standard(plan, id, root)?;
+    let permission = schema.slices[0]
+        .contributions
+        .iter()
+        .find_map(|entry| match entry {
+            BundleContribution::AndroidPermission { name } => Some(name.clone()),
+            _ => None,
+        })
+        .ok_or_else(|| format!("Missing permission declaration in {id}"))?;
+    let config = crate::hybrid_verify::app_config(root)?;
+    reject_if!(!config["permissions"][&permission].as_str().is_some_and(|v| !v.trim().is_empty()) =>
+        "Explain {permission} in app.json permissions for {id}");
     Ok((schema, permission))
 }
 
@@ -313,13 +320,13 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         Default::default()
     };
     for id in packages.into_values().filter(|id| id.starts_with("local/")) {
-        if let local::media::PACKAGE_ID
-        | device::PACKAGE_ID
-        | location::PACKAGE_ID
-        | notifications::PACKAGE_ID = local::provider_interface(id)
-        {
-            permitted(plan, id, &root)?;
-            continue;
+        match local::provider_interface(id) {
+            local::media::PACKAGE_ID
+            | device::PACKAGE_ID
+            | location::PACKAGE_ID
+            | notifications::PACKAGE_ID => drop(permitted(plan, id, &root)?),
+            passkeys::PACKAGE_ID => drop(standard(plan, id, &root)?),
+            _ => {}
         }
         if !local::app_owned(id) {
             continue;
@@ -494,6 +501,11 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             sources += 1;
             prompts.push_str(&prompt(id, location::POSITION, &permission));
             (schema, location::KOTLIN_PACKAGE.into(), vec![permission])
+        } else if local::provider_interface(id) == passkeys::PACKAGE_ID {
+            write(dir, "Passkeys.kt", passkeys::ANDROID_SOURCE)?;
+            sources += 1;
+            let schema = standard(plan, id, &root)?;
+            (schema, passkeys::KOTLIN_PACKAGE.into(), Vec::new())
         } else {
             if ext != id {
                 bail!("invalid local Android binding for {id}");
