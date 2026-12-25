@@ -192,7 +192,9 @@ impl Plan {
             let id = step.args[0] as usize;
             if let (Op::SendKey | Op::PendingKey, Some(found)) = (step.op, key) {
                 let mutation = MutationsId(id as u32);
-                let row = self.send_keys.partition_point(|row| row.mutation < mutation);
+                let row = self
+                    .send_keys
+                    .partition_point(|row| row.mutation < mutation);
                 let ty = self.send_key_type(mutation).ok_or(bad(row, "mutation"))?;
                 if self.type_(ty).kind != found {
                     return Err(bad(row, "key"));
