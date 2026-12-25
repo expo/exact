@@ -5819,6 +5819,7 @@ grow = [
   [1, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [15, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
   [38, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
+  [80, "Let shared components take the actions of a Linux game and a live GTK page. The compiler shares a component that takes an action, such as a control with `press=choose(name)` that a page calls three times."],
 ]
 
 [[piece]]
