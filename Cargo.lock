@@ -3805,6 +3805,7 @@ dependencies = [
  "exact-sdui-wire",
  "exact-static-web",
  "exact-vector",
+ "icu_casemap",
  "serde",
  "serde_json",
  "tempfile",
