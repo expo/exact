@@ -467,10 +467,10 @@ fn a_record_a_nested_option_is_told_to_declare_holds_it() {
             "option<Maybe2>",
         ),
         (
-            "type Maybe = { a: number }\nenum Maybe2 = Yes | No\n",
+            "type Maybe = { a: number }\nenum Maybe2 = Yes | No\nenum Maybe3 = \"a\" | \"b\"\nfn Maybe4() -> number = 1\n",
             "option<option<number>>",
             1,
-            "option<Maybe3>",
+            "option<Maybe5>",
         ),
     ] {
         let (mut declared, mut ty) = (taken.to_owned(), nested.to_owned());
@@ -489,8 +489,8 @@ fn a_record_a_nested_option_is_told_to_declare_holds_it() {
     }
     let e = refused(&row("string??"));
     assert_eq!(e.id, "syntax-nested-optional", "{e}");
-    // `T` stands for the author's type.
-    let declared = declaration(&e.message).replace("T?", "string?");
+    assert!(e.message.contains("write `string?`, or"), "{e}");
+    let declared = declaration(&e.message);
     contract::compile(&(declared + &row("Maybe?"))).unwrap_or_else(|e| panic!("{e}"));
     // What `some(none)` holds cannot be written.
     let e = refused("component App:\n  view:\n    text `${some(none) == none}`\n");
@@ -520,6 +520,7 @@ fn a_shape_a_refusal_writes_out_passes_the_check_that_asked_for_it() {
         notes("key id origin:\n  order (updatedAt desc)"),
     );
     let hit = play("Hit(src=\"hat.wav\", at=0, gain=1, group=\"hat\")");
+    let mode = format!("enum Note = \"a\" | \"b\"\n{by_key}");
     for (id, source, declared, repaired) in [
         (
             "type-collection-shape",
@@ -550,6 +551,12 @@ fn a_shape_a_refusal_writes_out_passes_the_check_that_asked_for_it() {
             &play("1"),
             "type Hit = { src: string, at: number, gain: number, group: string }\n",
             &hit,
+        ),
+        (
+            "type-collection-shape",
+            &mode,
+            "type Row = { id: string }\n",
+            &mode.replace(": Note", ": Row"),
         ),
     ] {
         let e = check(source).unwrap_err();

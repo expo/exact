@@ -8,7 +8,7 @@
 //! runner's `MAX_VALUE_DEPTH` becomes a rule every target checks once.
 
 use crate::{err, Shapes, Ty, TypeError};
-use contract_syntax::{Span, TypeExpr};
+use contract_syntax::{File, Span, TypeExpr};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The deepest a value may nest: the runner's `MAX_VALUE_DEPTH`.
@@ -172,31 +172,32 @@ impl Shapes {
         self.bounded_slow(t, span)
     }
 
-    /// Whether no shape or enum has the name.
+    /// Whether a new type can have the name.
     pub(crate) fn is_free(&self, name: &str) -> bool {
-        !self.map.contains_key(name) && !self.tagged_enums.contains_key(name)
+        !self.map.contains_key(name)
+            && !self.tagged_enums.contains_key(name)
+            && !self.taken.contains(name)
     }
 
-    /// `name`, or the first of `name2`, `name3`, … that no shape or enum has.
+    /// `name`, or the first of `name2`, `name3`, … that a new type can have.
     pub(crate) fn free_name(&self, name: &str) -> String {
-        std::iter::once(name.to_owned())
-            .chain((2..).map(|i| format!("{name}{i}")))
-            .find(|n| self.is_free(n))
+        contract_syntax::free_names(name, |n| !self.is_free(n))
+            .next()
             .expect("more names than declarations")
     }
 
     fn bounded_slow(&self, t: &Ty, span: Span) -> Result<(), TypeError> {
         if let Some(inner) = option_in_option(t) {
             // `some(none)` alone leaves a `?`, which no declaration can write.
-            let declared = if inner.is_complete() {
+            let remedy = if inner.is_complete() {
                 let name = self.free_name("Maybe");
-                format!("; declare `type {name} = {{ value: option<{inner}> }}` and write `{name}` for the inner `option<{inner}>`")
+                format!("hold the inner option in a record field instead; declare `type {name} = {{ value: option<{inner}> }}` and write `{name}` for the inner `option<{inner}>`")
             } else {
-                String::new()
+                "hold the inner option in a record field instead".into()
             };
             return err(
                 "type-option-option",
-                format!("`{t}` holds `option<{inner}>` directly inside an option, and `some(none)` would be `none` on the web: hold the inner option in a record field instead{declared}"),
+                format!("`{t}` holds `option<{inner}>` directly inside an option, and `some(none)` would be `none` on the web: {remedy}"),
                 span,
             );
         }
@@ -212,6 +213,20 @@ impl Shapes {
         }
         Ok(())
     }
+}
+
+/// The names of `file` that share a type's namespace and are no shape or tagged enum:
+/// string enums, `data`, `fn`s, modules, and what each loaded file calls a `use`d name.
+pub(crate) fn taken(file: &File) -> BTreeSet<String> {
+    let vnext = file.names.vnext();
+    let aliases = file.call_scopes.values().flatten();
+    (vnext.iter().flat_map(|v| v.enum_vocabs.keys()))
+        .chain(file.data_decls().iter().map(|d| &d.name))
+        .chain(file.fns.iter().map(|f| &f.name))
+        .chain(file.modules.iter().map(|m| &m.name))
+        .chain(aliases.map(|(local, _)| local))
+        .cloned()
+        .collect()
 }
 
 /// What the innermost option directly inside an option in `t` holds, so that a

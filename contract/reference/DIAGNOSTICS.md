@@ -1042,7 +1042,7 @@ component App:
 ```
 
 ```text
-2:23 [syntax-nested-optional] nested optional `T??` is refused to prevent silent collapse of `none`; write `T?`, or, when two layers of absence are intended, declare a record such as `type Maybe = { value: T? }` and write `Maybe?`
+2:17 [syntax-nested-optional] nested optional `string??` is refused to prevent silent collapse of `none`; write `string?`, or, when two layers of absence are intended, declare `type Maybe = { value: string? }` and write `Maybe?`
 ```
 
 ### `syntax-no-out-member`
