@@ -394,7 +394,7 @@ test.skipIf(process.platform !== 'win32')('owned Chrome refusal preserves live p
       expect(pid).toBe(child.pid); calls++;
       return spawn(process.execPath,['-e','process.stdout.write("x".repeat(5000));process.stderr.write("permission denied");process.exit(5)'],
         {windowsHide:true,stdio:['ignore','pipe','pipe']});
-    }),error=>{
+    },2000),error=>{
       expect(error.message).toContain(`Chrome ${child.pid} did not exit; owned profile retained at ${profile}`);
       const detail=JSON.parse(error.message.split('; shutdown ')[1]);
       expect(detail.cdp.error).toBe('fixture close rejected');
@@ -473,7 +473,7 @@ for (const mode of ['delayed-exit','slow-helper','unconfirmed-helper']) {
             stdout:helper.stdout,stderr:helper.stderr,kill:()=>false});
         }
         return helper;
-      });
+      },2000);
       if(mode==='unconfirmed-helper') {
         await assert.rejects(closing,error=>{
           expect(error.message).toContain(`Chrome termination helper ${helper.pid} did not exit`);
@@ -512,6 +512,12 @@ for (const mode of ['delayed-exit','slow-helper','unconfirmed-helper']) {
     }
   },30000);
 }
+
+test('a browser that the system no longer runs has exited, also before its exit is reported', async () => {
+  const ended=spawnSync(process.execPath,['-e','console.log(process.pid)'],{encoding:'utf8'});
+  const child={pid:Number(ended.stdout),exitCode:null,signalCode:null};
+  await closeWindowsBrowser(child,{send:async()=>{}},new Promise(()=>{}),'retained',()=>{throw new Error('nothing is left to end');},20);
+});
 
 test.skipIf(process.platform !== 'win32')('owned browser profile cleanup retries a real sharing lock and refuses a persistent one', async () => {
   const root=mkdtempSync(resolve(tmpdir(),'exact-browser-cleanup-'));

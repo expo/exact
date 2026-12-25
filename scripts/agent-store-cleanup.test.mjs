@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { resolve } from 'node:path';
@@ -42,6 +43,44 @@ test('exclusiveWebStore removes browser-owner on failed launch once Chrome exit 
     rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('a browser that does not exit after a test leaves the results of the file standing', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-unclean-close-'));
+  const script = resolve(dir, 'check.mjs'), module = name => JSON.stringify(new URL(name, import.meta.url).href);
+  writeFileSync(resolve(dir, 'app.contract'), 'component App\n  view\n    button "Press" testId="p"\n');
+  writeFileSync(resolve(dir, 'app.test.contract'), 'test "first"\n  tap "p"\n\ntest "second"\n  tap "p"\n');
+  writeFileSync(script, `
+    import { mock } from 'bun:test';
+    import * as agent from ${module('./agent.mjs')};
+    let opened = 0;
+    mock.module(${module('./agent.mjs')}, () => ({
+      ...agent,
+      open: async () => {
+        const first = !opened++;
+        return {
+          host: 'web', session: 'main', now: 0,
+          op: async () => ({ clock: 0, lines: [] }), tap: async () => ({ tapped: 1 }),
+          clock: async () => ({ clock: 0, settled: true }), logs: async () => ({ lines: [] }),
+          state: async () => ({ mutationRequests: 0, slots: {}, pending: [], failed: {} }),
+          close: async () => { if (first) throw new Error('Chrome 7 did not exit'); },
+        };
+      },
+    }));
+    const { runTests } = await import(${module('./agent-test.mjs')});
+    const { passed, failed, results, unclean } = await runTests({
+      host: 'web', app: ${JSON.stringify(dir)}, file: ${JSON.stringify(resolve(dir, 'app.test.contract'))}, noCache: true });
+    console.log(JSON.stringify({ passed, failed, names: results.map(r => r.name), unclean }));
+  `);
+  try {
+    const run = spawnSync(process.execPath, [script], { encoding: 'utf8', timeout: 180_000 });
+    expect(run.status, run.stdout + run.stderr).toBe(0);
+    expect(JSON.parse(run.stdout.trim().split('\n').at(-1))).toEqual({
+      passed: 2, failed: 0, names: ['first', 'second'], unclean: ['first: Chrome 7 did not exit'],
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 180_000);
 
 test('sweepTestStores preserves dead-driver stores held by a live browser-owner or SingletonLock and sweeps unheld ones', () => {
   const root = mkdtempSync(resolve(tmpdir(), 'exact-sweep-stores-'));

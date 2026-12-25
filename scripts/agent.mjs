@@ -368,10 +368,11 @@ export async function main(argv, injected = {}) {
             return 1;
           }
           if (flags.json) {
-            const payload = { ...(testFiles.length > 1 ? { file: label } : {}), passed: r.passed, failed: r.failed, skipped: r.skipped ?? 0, ...(r.cached ? { cached: r.cached } : {}), results: r.results };
+            const payload = { ...(testFiles.length > 1 ? { file: label } : {}), passed: r.passed, failed: r.failed, skipped: r.skipped ?? 0, ...(r.cached ? { cached: r.cached } : {}), ...(r.unclean ? { unclean: r.unclean } : {}), results: r.results };
             await writeLine(JSON.stringify(payload));
           } else {
             for (const t of r.results) if (!said.has(t)) report(t);
+            for (const line of r.unclean ?? []) await writeErr(`after the test: ${line}`);
             await writeLine(`${r.passed} passed, ${r.failed} failed${r.skipped ? `, ${r.skipped} skipped` : ''}`);
             if (r.cached) {
               const ran = r.passed + r.failed - r.cached;
@@ -421,7 +422,7 @@ export async function main(argv, injected = {}) {
           return exit;
         } finally {
           clearInterval(beat);
-          await sharedPool?.close();
+          await sharedPool?.close().catch(error => writeErr(`after the tests: ${error.message}`));
           sharedPlanCache?.close();
         }
       },

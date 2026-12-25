@@ -252,14 +252,15 @@ export function whenEnded(kill) {
 const exitStatus = child => child?.exitCode ?? (child?.signalCode ? 128 + constants.signals[child.signalCode] : null);
 const exitReason = child => child.signalCode ? `signal ${child.signalCode}` : `code ${child.exitCode}`;
 
-/** Waits for this launch to answer; a signal exit is a death even though exitCode stays null. */
+/** Waits for this launch to answer; a signal exit is a death even though exitCode stays null. On a busy machine a
+ * server that starts in under a second can need more than ten. */
 async function untilAnswers(server, child, tail, group) {
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + 30_000;
   for (;;) {
     if (group) groupAlive(group);
     const answered = await answering(server.url);
     if (exitStatus(child) != null || !answered && Date.now() >= deadline)
-      return `${server.entry} ${exitStatus(child) != null ? `exited (${exitReason(child)})` : 'did not answer in 10 s'} before it answered at ${server.url}${tail() ? `: ${tail()}` : ''}`;
+      return `${server.entry} ${exitStatus(child) != null ? `exited (${exitReason(child)})` : 'did not answer in 30 s'} before it answered at ${server.url}${tail() ? `: ${tail()}` : ''}`;
     if (answered) { if (group) groupAlive(group); return null; }
     await Bun.sleep(25);
   }
