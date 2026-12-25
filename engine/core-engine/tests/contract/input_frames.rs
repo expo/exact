@@ -204,4 +204,20 @@ fn a_key_says_whether_its_handlers_prevented_the_editors_action() {
         assert_eq!(engine.take_prevented_key(), None);
         present(&mut engine, &mut scene);
     }
+    let node = find(&mut engine, "search").unwrap();
+    let generation = scene.item(node).unwrap().node.generation;
+    for (request, value, verdict) in [
+        (5, "ArrowUp\nArrowUp\nfalse\nfalse", Verdict::Accepted),
+        (6, "", Verdict::AppRefused),
+    ] {
+        let event = Event::Native {
+            target: Target::new(scene.header.revision, node, generation),
+            kind: NativeEvent::Key,
+            request,
+            value: value.into(),
+        };
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), verdict);
+    }
+    assert_eq!(engine.take_prevented_key(), None);
 }

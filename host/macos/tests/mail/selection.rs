@@ -44,12 +44,13 @@ fn selectable_paragraph_menus_on_appkit() {
 }
 
 #[test]
-#[ignore = "checks native editor keys and selection delivery on the worker"]
+#[ignore = "checks native editor keys and selection delivery on both session owners"]
 fn editor_events_on_appkit() {
-    super::exercise_list_fixture(
-        true,
-        "EditorEvents",
-        r#"component App:
+    for worker in [true, false] {
+        super::exercise_list_fixture(
+            worker,
+            "EditorEvents",
+            r#"component App:
   state rows = range(40)
   state draft = ""
   state name = ""
@@ -84,6 +85,7 @@ fn editor_events_on_appkit() {
         for i in rows key=i:
           text `Row ${i}` height=40
 "#,
-        include_str!("EditorEvents.swift"),
-    );
+            include_str!("EditorEvents.swift"),
+        );
+    }
 }

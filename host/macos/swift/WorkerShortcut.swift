@@ -51,8 +51,8 @@ struct AppShortcutInput {
 
   @MainActor static func keyWindow(_ host: SessionView) -> NSWindow? {
     guard let window = macInputWindow(host) else { return nil }
-    if window === host.window { return host.isWindowKey ? window : nil }
-    return window === host.routeSheets.front ? window : nil
+    if window === host.window && !host.isWindowKey { return nil }
+    return window
   }
 
   mutating func waitingForFocus(_ session: UnsafeMutableRawPointer) -> Bool {
@@ -204,6 +204,12 @@ struct AppShortcutInput {
         if macFocusEvents, case .equivalent = input,
           window.performKeyEquivalent(with: event)
             || NSApp.mainMenu?.performKeyEquivalent(with: event) == true
+        {
+          continue
+        }
+        // Sending to an AppKit sheet or popover bypasses the local event monitor.
+        if window !== host.window && window !== host.routeSheets.front,
+          routeAppEditorKey(host, window, event)
         {
           continue
         }

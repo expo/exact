@@ -1129,7 +1129,9 @@ extension ExactWindow {
   }
   @inline(__always) func cancel() {}
   @inline(__always) func hold(_ event: NSEvent, _ host: SessionView) -> Bool { false }
-  @inline(__always) func holdEditorAction(_ host: SessionView, _ event: NSEvent, _ editor: NSTextView, _ target: ExactSceneTarget) -> Bool { false }
+  @inline(__always) func holdEditorAction(_ host: SessionView, _ event: NSEvent, _ editor: NSTextView, _ target: ExactSceneTarget) -> Bool {
+    queryAppNativeDecisionAllowed(host.session!, 0, target.node) == false
+  }
   @inline(__always) func postKey(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ event: NSEvent, composing: Bool = false) -> Bool {
     postAppNativeEvent(session, target, 6, macKeyboardPayload(event, composing: composing), snapshot)
   }

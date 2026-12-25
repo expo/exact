@@ -29,13 +29,15 @@ extension ExactMacAppDelegate {
     }
     func route(_ value: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> Bool {
       let owned = routeAppEditorKey(host, macInputWindow(host)!, stroke(value, code, flags))
-      until("delivery") { !host.shortcutInput.hasPendingKey }
+      if macInputWindow(host) === window {
+        until("delivery") { !host.shortcutInput.hasPendingKey }
+      }
       return owned
     }
     func check(_ ok: Bool, _ name: String) {
       if !ok { fatalError("editor key: \(name)") }
     }
-    check(!route("\t", 48), "collapsed Tab")
+    check(route("\t", 48) == !expectsWorker, "collapsed Tab")
     until("Tab") { text("keys") == "Tab" }
     for flags: NSEvent.ModifierFlags in [.option, .shift, .command, .control] {
       check(!route("\r", 36, flags), "Return with modifier \(flags.rawValue)")
@@ -87,9 +89,9 @@ extension ExactMacAppDelegate {
     check(editor.selectedRange().location == 1, "prevented Up moved the field caret")
 
     check(route("\u{f729}", 115), "Home without a frame")
-    check(route("\u{f72b}", 119), "End")
-    check(route("\u{f72c}", 116), "Page Up")
-    check(route("\u{f72d}", 121), "Page Down")
+    check(route("\u{f72b}", 119) == expectsWorker, "End")
+    check(route("\u{f72c}", 116) == expectsWorker, "Page Up")
+    check(route("\u{f72d}", 121) == expectsWorker, "Page Down")
     check(route("\t", 48, .shift), "backward Tab")
     check(window.firstResponder === editor, "prevented backward Tab changed focus")
     let before = text("keys")!
@@ -103,7 +105,9 @@ extension ExactMacAppDelegate {
     editor.setSelectedRange(NSRange(location: 0, length: 0))
     window.sendEvent(stroke("\u{f701}", 125, arrows))
     window.sendEvent(stroke("y", 16))
-    check(editor.string == "한x" && editor.selectedRange().location == 0, "input overtook Down")
+    if expectsWorker {
+      check(editor.string == "한x" && editor.selectedRange().location == 0, "input overtook Down")
+    }
     until("allowed movement before insertion") { text("keys")?.hasSuffix("xArrowDowny") == true }
     check(editor.string == "한xy", "Down must precede the next letter")
 
@@ -126,7 +130,9 @@ extension ExactMacAppDelegate {
     window.sendEvent(stroke("\u{f701}", 125, arrows))
     window.resignKey()
     until("resigned window") { text("keys")?.hasSuffix("ArrowDownArrowDown") == true }
-    check(original.selectedRange().location == 0, "a resigned window moved its caret")
+    if expectsWorker {
+      check(original.selectedRange().location == 0, "a resigned window moved its caret")
+    }
 
     // Escape closes the suggestions of an editor before the dialog around it.
     precondition(window.makeFirstResponder(area))
@@ -136,14 +142,32 @@ extension ExactMacAppDelegate {
     precondition(answer.window!.makeFirstResponder(answer))
     check(route("\u{1b}", 53), "Escape in a dialog")
     until("closed") { appOpenDialogsCount(host) == 0 }
+    let dialogs = MacDialogHost(background: false)
+    dialogs.host = host
+    host.dialogHostStorage = dialogs
     precondition(window.makeFirstResponder(area))
     _ = route("o", 31)
     until("dialog again") { appOpenDialogsCount(host) == 1 && find("answer") != nil }
     let again = (host.views[find("answer")!] as! SceneTextAreaScroll).textArea
+    until("native sheet") { again.window?.sheetParent === window }
     precondition(again.window!.makeFirstResponder(again))
+    check(route("\u{f700}", 126, arrows), "prevented Up in a sheet")
+    until("sheet key") { text("keys")?.hasSuffix("ArrowUp") == true }
+    if expectsWorker {
+      NSApp.sendEvent(stroke("\u{f700}", 126, arrows))
+      NSApp.sendEvent(stroke("z", 6))
+      until("typing in a sheet") { text("keys")?.hasSuffix("ArrowUpArrowUpz") == true }
+      check(again.string == "z", "sheet input order")
+    } else {
+      let letter = stroke("z", 6)
+      check(!routeAppEditorKey(host, again.window!, letter), "ordinary letter in a sheet")
+      again.window!.sendEvent(letter)
+      check(again.string == "z", "direct sheet input")
+    }
     check(!route("\r", 36), "a plain editor's newline")
     until("dialog suggestions") { text("open") == "true" }
     check(route("\r", 36), "suggestion Return")
+    until("second Return") { text("keys")?.hasSuffix("EnterEnter") == true }
     check(route("\u{1b}", 53), "Escape from suggestions")
     until("suggestions closed") { text("open") == "false" }
     check(appOpenDialogsCount(host) == 1, "the dialog closed with its suggestions")

@@ -1030,7 +1030,16 @@ where
                 #[cfg(exact_host_appkit)]
                 {
                     let session = self.session.as_mut().unwrap();
-                    if !session.drain_named_commands("preventDefault").is_empty() && request != 0 {
+                    let allowed = session.drain_named_commands("preventDefault").is_empty();
+                    if request == 0 {
+                        // Direct windows read the decision before returning to AppKit.
+                        self.view.native_decision = NativeDecision::new(
+                            request,
+                            target.node,
+                            target.generation,
+                            u32::from(allowed),
+                        );
+                    } else if !allowed {
                         self.window.prevented_key = Some(request);
                     }
                     session.restore_commands(prior);
