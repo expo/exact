@@ -6,13 +6,11 @@ final class SceneDateTimePicker: SceneTimePicker {
 
   override var kind: PickerValue.Kind { .dateTime }
   override var symbol: String { "calendar.badge.clock" }
+  override var space: CGFloat { 12 }
 
   override func content(_ picker: UIDatePicker, in panel: UINavigationController) -> UIView {
     picker.datePickerMode = .dateAndTime
     picker.preferredDatePickerStyle = .inline
-    let space: CGFloat = 12  // keeps the time off the lower edge
-    panel.preferredContentSize = picker.sizeThatFits(.zero)
-    panel.preferredContentSize.height += space
     day = picker.calendar.startOfDay(for: picker.date)
     picker.addTarget(self, action: #selector(settle), for: .valueChanged)
     // A phone in landscape is not as tall as the calendar and the time, and far wider: there a
@@ -33,7 +31,7 @@ final class SceneDateTimePicker: SceneTimePicker {
     ])
     let sheet = panel.popoverPresentationController?.adaptiveSheetPresentationController
     sheet?.detents = [
-      .custom { [weak picker, weak panel] _ in
+      .custom { [weak picker, weak panel, space] _ in
         guard let picker, let panel else { return nil }
         return panel.navigationBar.frame.maxY + picker.frame.height + space
       }

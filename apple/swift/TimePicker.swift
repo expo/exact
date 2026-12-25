@@ -9,12 +9,13 @@ class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegat
 
   var kind: PickerValue.Kind { .time }
   var symbol: String { "clock" }
+  /// The room below the picker.
+  var space: CGFloat { 0 }
 
   /// Prepares the picker and returns the view that holds it.
   func content(_ picker: UIDatePicker, in panel: UINavigationController) -> UIView {
     picker.datePickerMode = .time
     picker.preferredDatePickerStyle = .wheels
-    panel.preferredContentSize = picker.sizeThatFits(.zero)
     panel.popoverPresentationController?.adaptiveSheetPresentationController.detents = [.medium()]
     return picker
   }
@@ -65,6 +66,8 @@ class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegat
       barButtonSystemItem: .cancel, target: self, action: #selector(finish))
     page.navigationItem.rightBarButtonItem = UIBarButtonItem(
       barButtonSystemItem: .done, target: self, action: #selector(finish))
+    let size = picker.sizeThatFits(.zero)
+    panel.preferredContentSize = CGSize(width: size.width, height: size.height + space)
     panel.presentationController?.delegate = self
     present(panel, from: owner)
     guard panel.presentingViewController != nil else { return }
