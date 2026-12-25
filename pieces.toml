@@ -1976,6 +1976,7 @@ grow = [
   [4, "Taking a revision opens the run loop's own transaction first, so that Core Animation cannot show a part of the frame before the rest."],
   [12, "A test lists the Swift that a build would link, so an iOS app never loses a feature in the prebuilt device host without a word."],
   [34, "An iOS photo measures both fingers in its own coordinates and still delivers taps and holds to the buttons under them, also in sheets and pagers."],
+  [21, "The title and buttons of a page's header show in the iOS bar of an app that uses no other bar feature."],
 ]
 
 [[piece]]
@@ -2072,7 +2073,6 @@ grow = [
   [140, "Hostless tests read the app’s window, locale and component state, deliver clipboard events in order and locate errors in the test file."],
   [182, "A hostless test can hold back the reply to an HTTP request and deliver it after a newer one, to show that a late read does not overwrite a save."],
   [19, "Exact open ios accepts styles that only iOS draws, such as scroll-snap-stop."],
-  [4, "Give one quiet part of three engine and compiler files near the 1,500-line limit a file of its own; the next changes would not fit"],
 ]
 
 [[piece]]
@@ -3036,7 +3036,7 @@ grow = [
   [33, "A Mac app can change the cursor of a box with its state."],
   [67, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
   [13, "Paints the background of inline text behind its glyphs, with round ends, also in shortened, right-to-left and selectable paragraphs."],
-  [10, "Give one quiet part of three engine and compiler files near the 1,500-line limit a file of its own; the next changes would not fit"],
+  [8, "Move blocks out of two development files near the line limit. Two files near the limit of 1,500 lines change often: development/mod.rs of the engine (1,481) and controls_tests.rs of the session (1,485)."],
 ]
 
 [[piece]]
