@@ -84,7 +84,7 @@ impl Navigation {
                         result.expand.push((scroll, h.node.height.round() as i32));
                     }
                 }
-                "transparent" => {
+                "transparent" | "clear" => {
                     result.transparent.insert(header);
                 }
                 _ => {}

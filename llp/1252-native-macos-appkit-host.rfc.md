@@ -624,7 +624,8 @@ or a gesture.
 #### Confirmation in a native header
 
 In a keyed route, put the native `header` first after any `head` metadata.
-Leave `navigationBar` unset or choose between `auto` and `transparent`.
+Leave `navigationBar` unset or give it any value but `none`. AppKit draws its
+own toolbar for each of them.
 One direct `button` with a `press` handler can take
 `-exact-return-presses="default"`. The button supplies its label, tooltip
 and disabled state. Check a reusable button at each use in a header.

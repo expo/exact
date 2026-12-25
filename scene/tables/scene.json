@@ -2990,10 +2990,8 @@
         [
           "mode",
           "u32",
-          [
-            0,
-            2
-          ]
+          [0, 4],
+          "The route's navigationBar. 0 auto, 1 none, 2 transparent, 3 clear, 4 opaque."
         ],
         [
           "title_mode",
