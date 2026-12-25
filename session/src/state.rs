@@ -791,9 +791,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         let sinks = Some((work, &mut self.cancelled, &mut self.asked));
         self.books.take(&mut self.engine, generation, sinks);
         if self.cancelled.len() > cancelled {
-            for ticket in &self.cancelled[cancelled..] {
-                self.streams.remove(ticket);
-            }
+            self.streams
+                .retain(|ticket, _| self.books.outstanding.contains(ticket));
             self.sends
                 .retain_live(&self.books.outstanding, |ticket, reply| {
                     if self.books.is_call(&ticket) {
@@ -1378,9 +1377,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                     engine.replay_delivery(capability, reply.clone(), arrival);
                     books.outstanding.remove(ticket);
                 }
-                Entry::Stream(ticket, event) => {
-                    books.replay_stream(&mut engine, *ticket, event)?;
-                }
+                Entry::Stream(ticket, event) => books.replay_stream(&mut engine, *ticket, event)?,
                 Entry::Deliver(_, None) | Entry::Edit => {
                     return Err(format!("turn {i}'s input was not recorded"));
                 }
