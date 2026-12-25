@@ -3214,6 +3214,7 @@ grow = [
   [6, "The engine tells the navigation root from its top page, so a header in the root stays visible on iOS."],
   [20, "The check of an app without a video or an audio leaves the player events out on Android."],
   [35, "A sideways scroll opens at its trailing edge on the native hosts and in authored tests."],
+  [37, "An app keeps running when iOS measures a page that a replacement has just retired, and a development build names what refused a measurement."],
 ]
 
 [[piece]]
