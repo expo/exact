@@ -1305,6 +1305,7 @@ elif [ -n "${EXACT_ANDROID_ICON:-}" ]; then
     "$build_tools/aapt2" compile --dir "$icon_res" -o "$stage/icon.zip"
     set -- "$stage/icon.zip"
 fi
+if [ -f "$nv_stage/src/sounds.zip" ]; then set -- "$@" "$nv_stage/src/sounds.zip"; fi
 if [ -n "$version_code" ]; then
     set -- "$@" --version-code "$version_code"
 fi
