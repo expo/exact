@@ -132,6 +132,7 @@
   ]
   private static let allResetKeys = layoutKeys.union(scaleKeys).union([
     "exact.transform.translation.x", "exact.transform.translation.y", "exact.opacity",
+    "exact.rotate",
   ])
 
   // The old correction is expressed in the old box. Settle both channels
@@ -239,6 +240,7 @@
           update("bounds.size.height", old.size.height, size.height, timing, layout: true)
         }
       }
+      if row.transitions & 128 != 0 { turn(layer, old, row, now) }
       if row.transitions & 1 != 0, size == old.size {
         let timing = row.scale_timing
         if old.row.scale != row.scale || timing.duration + timing.delay <= 0 {
@@ -298,5 +300,51 @@
         update("transform.translation.y", y, 0, row.translate_timing, relativeTo: 0)
       }
     }
+  }
+
+  // AppKit places the model at its destination. Turn back through the remaining
+  // angle around the centre, then apply that placement. Each frame holds both
+  // operations so their order is the same in the window and offscreen.
+  private func turn(
+    _ layer: CALayer, _ old: Before, _ row: ExactSceneTransform, _ now: CFTimeInterval
+  ) {
+    let key = "exact.rotate"
+    let timing = row.rotate_timing
+    guard !timing.disabled, timing.duration + timing.delay > 0 else {
+      return layer.removeAnimation(forKey: key)
+    }
+    func degrees(_ pose: ExactSceneTransform) -> CGFloat {
+      CGFloat(pose.axis_z < 0 ? -pose.angle : pose.angle)
+    }
+    var delta = degrees(old.row) - degrees(row)
+    guard delta != 0 || old.row.scale != row.scale || old.size != layer.bounds.size else { return }
+    if let running = layer.animation(forKey: key),
+      let start = running.value(forKey: "exactDegrees") as? CGFloat
+    {
+      let progress = running.timingFunction == nil ? 0 : running.progress(at: now)
+      delta += start * (1 - progress)
+    }
+    guard delta != 0 else { return layer.removeAnimation(forKey: key) }
+
+    let clock = timing.animation("transform", from: 0, to: 0, now: now)
+    let animation = CAKeyframeAnimation(keyPath: "transform")
+    animation.beginTime = timing.duration == 0 ? now : clock.beginTime
+    animation.duration = clock.duration
+    animation.fillMode = clock.fillMode
+    // A delayed step holds its starting angle until removal exposes the model.
+    if timing.duration > 0 { animation.timingFunction = clock.timingFunction }
+    let x = layer.bounds.width * (0.5 - layer.anchorPoint.x)
+    let y = layer.bounds.height * (0.5 - layer.anchorPoint.y)
+    // Keep the work bounded even when the angle comes from an expression.
+    let steps = Int(min(720, max(2, ceil(abs(delta) / 7.5))))
+    animation.values = (0...steps).map { i -> NSValue in
+      let remaining = timing.duration == 0 ? 1 : 1 - CGFloat(i) / CGFloat(steps)
+      var matrix = CATransform3DMakeTranslation(x, y, 0)
+      matrix = CATransform3DRotate(matrix, delta * remaining * .pi / 180, 0, 0, 1)
+      matrix = CATransform3DTranslate(matrix, -x, -y, 0)
+      return NSValue(caTransform3D: CATransform3DConcat(matrix, layer.transform))
+    }
+    animation.setValue(delta, forKey: "exactDegrees")
+    layer.add(animation, forKey: key)
   }
 }
