@@ -80,6 +80,12 @@ private final class UIKitPlacement: AppliedPlacement {
     }
   }
 
+  /// A removal can leave the native start above the first translated row.
+  func holdStart(_ scroll: UIScrollView) {
+    let start = -scroll.adjustedContentInset.top - translation
+    if translation < 0 && scroll.contentOffset.y < start { scroll.contentOffset.y = start }
+  }
+
   func restoreRows() {
     translation = 0
     guard !shifted.isEmpty else { return }
@@ -288,20 +294,16 @@ extension SessionView {
     return moved || (ending && state.moved) || reports.pending[id]?.interactive == true
   }
 
-  /// A removal can leave the native start above the first translated row.
   func boundListDrag(_ scroll: UIScrollView) {
     let id = UInt32(clamping: scroll.tag)
     guard !reports.applying, let snapshot,
-      let state = ListPlacementHost.existing(on: snapshot)?.existingState(id),
-      state.translation < 0
+      let state = ListPlacementHost.existing(on: snapshot)?.existingState(id)
     else { return }
-    let start = -scroll.adjustedContentInset.top - state.translation
-    guard scroll.contentOffset.y < start else { return }
     // Setting the offset can reenter the delegate synchronously. The outer
     // callback owns this movement sample.
     let previous = state.lastY
     reports.applying = true
-    scroll.contentOffset.y = start
+    state.holdStart(scroll)
     reports.applying = false
     state.lastY = previous
   }
@@ -355,6 +357,12 @@ extension SessionView {
         if state.revealingStart { continue }
         if row.sequence > state.sequence && !state.placesEnd(row) {
           state.shiftRows(scroll, self, by: -CGFloat(state.shift(row)))
+          // A still finger reports no step that could bound the drag.
+          if state.gesture {
+            let step = scroll.contentOffset.y - state.lastY
+            state.holdStart(scroll)
+            state.lastY = scroll.contentOffset.y - step
+          }
         }
         continue
       }

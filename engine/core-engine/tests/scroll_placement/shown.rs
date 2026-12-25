@@ -580,6 +580,9 @@ pub fn exercise(command: &mut Command) {
             "grow begin -50 =1600 lift queue",
             9350.,
         ),
+        // Rows go out above a still finger near the start.
+        (100., 200, 40, false, "crop =-160 lift queue", 0.),
+        (100., 200, 40, false, "crop =-160 page =0 lift queue", 0.),
     ] {
         errors.extend(Case::new(start, port, height, follow).run(&mut host, steps, finish));
     }
