@@ -348,6 +348,7 @@ pub(super) fn parse(
     // The vector catalogue bakes these literals, so the scene carries neither.
     // Admission limits a percentage to a gradient, and a reference to a host that draws one.
     let baked = b.direct_text(p).filter(|&t| v.as_str() == Some(t));
+    #[cfg(any(not(exact_core_product), exact_vectors))]
     if let (PaintField::VectorMetric(i @ (0 | 3 | 4)), Some(text)) = (f, baked) {
         let number = text.trim().strip_suffix('%').map(str::parse::<f32>);
         if number.is_some_and(|n| n.is_ok_and(f32::is_finite)) {
