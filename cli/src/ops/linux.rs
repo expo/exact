@@ -448,6 +448,15 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
     packages.join(", ")
 }
 
+/// A photo's place stays empty without a decoder, so the app can go without one.
+fn recommends(images: &api::Images) -> &'static str {
+    if images.photos() {
+        "Recommends: heif-gdk-pixbuf, libheif-plugin-libde265\n"
+    } else {
+        ""
+    }
+}
+
 fn debian(
     dir: &Path,
     app: &api::App,
@@ -486,13 +495,8 @@ fn debian(
     } else {
         Default::default()
     };
-    // The photo's place stays empty without a decoder, so the app can go without one.
-    let decoders = if app.images.photos() {
-        "Recommends: heif-gdk-pixbuf, libheif-plugin-libde265\n"
-    } else {
-        ""
-    };
-    fs::write(control.join("control"),format!("Package: {id}\nVersion: {version}\nArchitecture: amd64\nMaintainer: Exact Linux\nDepends: {dependencies}\n{decoders}Description: {name}{details}\n"))?;
+    let recommended = recommends(&app.images);
+    fs::write(control.join("control"),format!("Package: {id}\nVersion: {version}\nArchitecture: amd64\nMaintainer: Exact Linux\nDepends: {dependencies}\n{recommended}Description: {name}{details}\n"))?;
     let handler = if routed {
         let services = root.join("usr/share/dbus-1/services");
         fs::create_dir_all(&services)?;
