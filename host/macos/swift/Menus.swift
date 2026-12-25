@@ -759,7 +759,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   @objc private func handleProjectedMenuItem(_ sender: NSMenuItem) {
     // A page in a sheet gets the focus without a call to `syncEditorKeys`.
     if let event = NSApp.currentEvent, event.type == .keyDown,
-      MacKeyChord.from(event)?.typesCharacter == true, pageHasFocus(event.window?.firstResponder)
+      let chord = MacKeyChord.from(event), chord.typesCharacter,
+      chord.key == sender.keyEquivalent, chord.modifiers == sender.keyEquivalentModifierMask,
+      pageHasFocus(event.window?.firstResponder)
     {
       return
     }
