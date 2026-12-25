@@ -7171,8 +7171,16 @@ component App:
 
 ### `lower-hit-slop`
 
+```contract
+component App:
+  state on = false
+  view:
+    box -exact-hit-slop=12:
+      input type="checkbox" switch bind=on -exact-hit-slop=12 aria-label="Wi-Fi"
+```
+
 ```text
-`…` on `…`: the web draws a slop as a pseudo-element, which a replaced element has none of. Put it on the box or button that holds the `…`
+5:44 [lower-hit-slop] `-exact-hit-slop` on `input`: a control has no slop, and a box around it does not pass on the taps in its own. Put the `input` and its title in a `label`, which hands it a tap anywhere inside. iOS passes no tap to a `range`, and Android passes one to a checkbox or a switch only
 ```
 
 ### `lower-iframe-partition-message`

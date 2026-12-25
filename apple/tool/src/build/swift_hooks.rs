@@ -580,13 +580,17 @@ impl SwiftHooks {
         let _ = writeln!(
             out,
             "typealias PlatformControl = {}\ntypealias PlatformScroll = {}\ntypealias PlatformBox = {}\ntypealias PlatformLabel = {}",
-            swift(self.press_detail && !self.appearance, "PressControl", swift(self.appearance, "SceneControl", "SceneControlBase")),
+            swift(self.press_detail && !self.appearance, "PressControl", swift(self.appearance, "SceneControl", self.plain_control())),
             swift(self.appearance, "SceneScroll", scroll),
             swift(self.appearance, "SceneBox", "UIView"),
             swift(self.typography, "TypographyLabel", label)
         );
         self.emit_scroll_base(out, scroll);
         self.emit_press_activation(out);
+        out.when(
+            self.switch_control && !self.appearance,
+            include_str!("../../../controls/SwitchHolder.swift"),
+        );
         swift_sources! { out;
             self.account_view && self.back_history => ["let exact_session_traverse = exact_account_view_traverse\n"];
             self.window_host && !self.back_history => [r#"struct HistoryPops {
