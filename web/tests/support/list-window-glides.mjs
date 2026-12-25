@@ -7,25 +7,38 @@ import { suiteBrowser } from '../../../tools/browser/launch.mjs';
 import { once, rejectionMessage } from './differential.mjs';
 
 const blocks = ['start', 'center', 'end', 'nearest'];
-const ports = { element: 'height=480 overflow-y="auto"', document: 'display="block" max-height="none"' };
+const ports = {
+  element: 'height=480 overflow-y="auto"',
+  padded: 'height=480 overflow-y="auto" padding=16',
+  document: 'display="block" max-height="none"',
+};
 const reveal = (row, block, behavior) =>
   `scrollIntoView("rows", ${row}, block="${block}", behavior="${behavior}")`;
+// Rows at the end of the list, where its height limits the scroll.
+const ends = [[159, 'end'], [157, 'end'], [157, 'start']];
 const actions = [
   ...blocks.flatMap(block => [
     [`down-${block}`, reveal(50, block, 'smooth')],
     [`up-${block}`, reveal(60, block, 'smooth')],
   ]),
+  ...blocks.slice(0, 3).map(block => [`at-${block}`, reveal(50, block, 'instant')]),
+  ...ends.map(([row, block]) => [`last-${row}-${block}`, reveal(row, block, 'smooth')]),
   ['far', reveal(110, 'start', 'instant')],
   ['grow', 'before = 3'],
+  ['append', 'after = 3'],
 ];
-const name = id => id.replace('-', '');
-const source = port => `component App
+const name = id => id.replaceAll('-', '');
+const source = (port, { heights = [40, 90, 150], estimate = 60, list = '' } = {}) => `component App
   state before = 0
+  state after = 0
+  state draft = ""
 ${actions.map(([id, body]) => `  action ${name(id)}\n    ${body}\n`).join('')}  view
     column
-${actions.map(([id]) => `      button "${id}" press=${name(id)} testId="${id}"\n`).join('')}      list id="rows" testId="rows" listStyle="none" virtualized=true estimated-item-height=60 ${ports[port]}
-        for n in range(before + 160) key=(n - before)
-          row height=(n % 3 == 0 ? 40 : (n % 3 == 1 ? 90 : 150)) flex-shrink=0 testId=\`row-\${n - before}\`
+      row flex-wrap="wrap"
+${actions.map(([id]) => `        button "${id}" press=${name(id)} testId="${id}"\n`).join('')}      input testId="field" aria-label="Draft" value=draft position="fixed" top=0 left=0
+      list id="rows" testId="rows" listStyle="none" virtualized=true estimated-item-height=${estimate} ${ports[port]} ${list}
+        for n in range(before + 160 + after) key=(n - before)
+          row height=(n % 3 == 0 ? ${heights[0]} : (n % 3 == 1 ? ${heights[1]} : ${heights[2]})) flex-shrink=0 testId=\`row-\${n - before}\`
             text \`\${n - before}\`
 `;
 
@@ -60,10 +73,10 @@ const miss = (page, row, block) => page.evaluate(([row, block]) => {
 }, [row, block]);
 
 export function registerGlides({ cli, engine }) {
-  async function visit(port, mode, run, { change = html => html, ...options } = {}) {
+  async function visit(port, mode, run, { change = html => html, rows, ...options } = {}) {
     const work = mkdtempSync(join(tmpdir(), 'list-window-glides-'));
     writeFileSync(join(work, 'app.json'), '{"name":"Glides","app":{"id":"dev.exact.glides","name":"Glides"}}');
-    writeFileSync(join(work, 'app.contract'), source(port));
+    writeFileSync(join(work, 'app.contract'), source(port, rows));
     const out = join(work, 'out');
     const args = [cli, '--static-web', 'build', work, '--out', out, '--json'];
     if (mode === 'development') args.push('--dev');
@@ -82,7 +95,7 @@ export function registerGlides({ cli, engine }) {
         const page = await context.newPage(), errors = [];
         page.on('pageerror', error => errors.push(error.message));
         await page.goto(server.url.href);
-        await page.getByTestId('row-0').waitFor();
+        await page.locator('[data-testid^=row-]').first().waitFor();
         await run(page);
         expect(errors).toEqual([]);
         await page.close();
@@ -111,7 +124,7 @@ export function registerGlides({ cli, engine }) {
     expect(missed).toEqual({});
   }, options);
 
-  for (const [port, mode] of [['element', 'release'], ['document', 'development']])
+  for (const [port, mode] of [['element', 'release'], ['padded', 'release'], ['document', 'development']])
     test(`${port} ${mode} a smooth reveal rests on its row across unmeasured rows`, () => lands(port, mode));
   test('a smooth reveal rests on its row with reduced motion', () =>
     lands('element', 'release', { reducedMotion: 'reduce' }));
@@ -138,26 +151,131 @@ export function registerGlides({ cli, engine }) {
     expect(await miss(page, 110, 'start')).toBeWithin(-1, 2);
   })));
 
-  const interrupted = (port, input, options) => visit(port, 'release', open => open(async page => {
-    const box = await page.getByTestId('rows').boundingBox();
-    await page.mouse.move(box.x + 100, Math.min(box.y + 100, 600));
-    if (port === 'element') await page.getByTestId('rows').evaluate(list => {
-      list.tabIndex = 0;
-      list.focus({ preventScroll: true });
+  for (const port of Object.keys(ports))
+    test(`${port} an instant reveal rests on its row`, () => visit(port, 'release', async open => {
+      for (const block of blocks.slice(0, 3)) await open(async page => {
+        await press(page, `at-${block}`);
+        await rest(page);
+        expect(await miss(page, 50, block), block).toBeWithin(-1, 2);
+      });
+    }));
+
+  const shorter = change => visit('element', 'release', async open => {
+    for (const [row, block] of ends) await open(async page => {
+      const past = page.getByTestId('rows').evaluate(async list => {
+        let most = 0, last = 0, still = 0;
+        while (still < 30) {
+          await new Promise(requestAnimationFrame);
+          still = last > 0 && list.scrollTop === last ? still + 1 : 0;
+          most = Math.max(most, last = list.scrollTop);
+        }
+        return most - last;
+      });
+      await press(page, `last-${row}-${block}`);
+      // One frame of a fast scroll can cross a few viewports.
+      expect(await past, 'the scroll flies past the end').toBeLessThan(4 * 480);
+      // The end of the list stops the scroll before row 157 reaches the top.
+      const last = block === 'start' ? 159 : row;
+      expect(await miss(page, last, 'end'), `${row} ${block}`).toBeWithin(-1, 2);
     });
-    await press(page, 'down-start');
-    await midway(page);
-    if (input === 'wheel') await page.mouse.wheel(0, -40);
-    else await page.keyboard.press(input);
-    await rest(page);
-    const row = page.getByTestId('row-50');
-    if (await row.count()) expect((await row.boundingBox()).y, 'the reader keeps their place').toBeGreaterThan(700);
-  }), options);
-  for (const port of Object.keys(ports)) for (const input of ['wheel', 'ArrowUp'])
-    test(`${port} a reader who scrolls with ${input} during a smooth reveal keeps their place`, () =>
-      interrupted(port, input));
-  test('seed ignores the reader during a smooth reveal', async () => {
-    const change = html => once(html, "['wheel','pointerdown','keydown']", '[]');
-    expect(await rejectionMessage(interrupted('element', 'wheel', { change }))).toMatch('the reader keeps their place');
+  }, { change, rows: { heights: [40, 40, 40], estimate: 120 } });
+  test('a smooth reveal near the end rests on its row when rows are shorter than the estimate', () => shorter());
+  test('seed keeps a smooth reveal on its way to the first estimate', async () => {
+    const change = html => once(once(html, 'ahead<=-1', 'false'), 'Math.min(left,ahead)', 'left');
+    expect(await rejectionMessage(shorter(change))).toMatch('the scroll flies past the end');
+  });
+
+  test('a smooth reveal leaves the end that a list keeps, and a list keeps the end it reveals', () =>
+    visit('element', 'release', open => open(async page => {
+      await rest(page);
+      expect(await miss(page, 159, 'end')).toBeWithin(-1, 2);
+      await press(page, 'down-start');
+      await rest(page);
+      expect(await miss(page, 50, 'start')).toBeWithin(-1, 2);
+      await press(page, 'last-159-end');
+      await rest(page);
+      expect(await miss(page, 159, 'end')).toBeWithin(-1, 2);
+      await press(page, 'append');
+      await rest(page);
+      expect(await miss(page, 162, 'end')).toBeWithin(-1, 2);
+    }), { rows: { list: 'scroll-start="end" scrollFollowEnd=true' } }));
+
+  /**
+   * Resolves with the distance of row 50 from the top after an input during its reveal. An input that
+   * the page hears after the row arrived says nothing, so the reveal runs again.
+   */
+  const during = async (port, input, { focus, ...options } = {}) => {
+    let distance, late = true;
+    const event = { wheel: 'wheel', press: 'pointerdown', tap: 'pointerdown' }[input] ?? 'keydown';
+    const reveal = async page => {
+      const box = await page.getByTestId('rows').boundingBox();
+      const point = [box.x + 100, Math.min(box.y + 100, 600)];
+      await page.mouse.move(...point);
+      if (focus ?? port === 'element') await page.getByTestId(focus ?? 'rows').evaluate(node => {
+        if (node.tabIndex < 0) node.tabIndex = 0;
+        node.focus({ preventScroll: true });
+      });
+      await press(page, 'down-start');
+      await page.evaluate(event => addEventListener(event, () => {
+        const list = document.querySelector('[data-testid=rows]');
+        const top = list.scrollHeight > list.clientHeight + 1 ? list.getBoundingClientRect().top : 0;
+        const row = document.querySelector('[data-testid=row-50]');
+        window.late = !!row && Math.abs(row.getBoundingClientRect().top - top) <= 1;
+      }, { capture: true, once: true }), event);
+      await midway(page);
+      if (input === 'wheel') await page.mouse.wheel(0, -40);
+      else if (input === 'press') await page.mouse.click(...point);
+      else if (input === 'tap') await page.touchscreen.tap(...point);
+      else await page.keyboard.press(input);
+      await rest(page);
+      distance = await miss(page, 50, 'start');
+      late = await page.evaluate(() => window.late);
+    };
+    await visit(port, 'release', async open => {
+      for (let tries = 0; late && tries < 5; tries++) await open(reveal);
+    }, options);
+    expect(late, 'the input arrives during the reveal').toBe(false);
+    return distance;
+  };
+  const stops = async (port, input, options) => {
+    const distance = await during(port, input, options);
+    if (typeof distance === 'number') expect(Math.abs(distance), 'the reader keeps their place').toBeGreaterThan(1);
+  };
+  const touch = { hasTouch: true };
+  for (const port of ['element', 'document'])
+    for (const [input, options] of [['wheel'], ['press'], ['tap', touch], ['ArrowUp']])
+      test(`${port} a ${input} during a smooth reveal leaves the reader where they are`, () =>
+        stops(port, input, options));
+
+  for (const [port, input, focus] of [
+    // Each engine scrolls at some modified arrows, and then the reader wins. These scroll nowhere.
+    ['element', engine === 'firefox' ? 'Alt+ArrowUp' : 'Control+ArrowUp'],
+    ['element', 'ArrowLeft'],
+    ['document', 'ArrowUp', 'field'],
+    ['document', 'Space', 'grow'],
+  ]) test(`${port} ${input}${focus ? ` in the ${focus} control` : ''} does not end a smooth reveal`, async () =>
+    expect(await during(port, input, { focus })).toBeWithin(-1, 2));
+
+  test('a reader who moves the list back in another way keeps their place', () =>
+    visit('element', 'release', open => open(async page => {
+      await press(page, 'down-start');
+      await midway(page);
+      await page.getByTestId('rows').evaluate(list => list.scrollTo({ top: 200, behavior: 'instant' }));
+      expect(await rest(page)).toBeLessThan(400);
+    })));
+
+  for (const [input, options] of [['wheel'], ['press'], ['tap', touch]])
+    test(`seed ignores a ${input} during a smooth reveal`, async () => {
+      const change = html => once(html, "['wheel','pointerdown']", '[]');
+      expect(await rejectionMessage(stops('element', input, { ...options, change })))
+        .toMatch('the reader keeps their place');
+    });
+  test('seed ends a smooth reveal at a key that a field takes', async () => {
+    const change = html => once(html, 'input:not([type=checkbox]),', '');
+    expect(await during('document', 'ArrowUp', { focus: 'field', change })).not.toBeWithin(-1, 2);
+  });
+  test('seed ignores the padding of the list', async () => {
+    const change = html => once(html, 'const here=()=>port===node?port.scrollTop-state.inset', 'const here=()=>port===node?port.scrollTop');
+    expect(await rejectionMessage(lands('padded', 'release', { change }))).toMatch('down-start');
   });
 }

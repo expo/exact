@@ -25,15 +25,19 @@ function seek([id,item,block,inline,behavior,,offset],key){
     state.glide=null;
     if(state.resize&&(behavior&&behavior!=='auto'?behavior:getComputedStyle(port).scrollBehavior)==='smooth'){
       const {key}=state.next[i];
-      let at=i,to,last,still=0;
-      const here=()=>port===node?port.scrollTop:-rail.getBoundingClientRect().top;
+      let at=i,to,way,last,still=0;
+      const here=()=>port===node?port.scrollTop/*padded{*/-state.inset/*}else{*//*}padded*/:-rail.getBoundingClientRect().top;
       const edges=()=>[offsetAt(at),offsetAt(at+1)-port.clientHeight];
       const aim=()=>{
         const [start,end]=edges();
         const top=(block==='end'?end:block==='center'?(start+end)/2:start)+(offset??0);
         return Math.max(0,Math.min(port.scrollHeight-port.clientHeight,port.scrollTop+top-here()));
       };
-      const go=()=>port.scrollTo({top:to=aim(),behavior:'smooth'});
+      const go=(behavior='smooth')=>{
+        to=aim();
+        way=Math.sign(to-port.scrollTop);
+        port.scrollTo({top:to,behavior});
+      };
       if(block==='nearest'){
         const [start,end]=edges(),y=here(),above=y<Math.min(start,end);
         if(above||y>Math.max(start,end))block=above===start<end?'start':'end';
@@ -46,22 +50,32 @@ function seek([id,item,block,inline,behavior,,offset],key){
           last=y;
           // A scroll that rests elsewhere was interrupted. Rows mounted on arrival need a frame to
           // be measured.
-          if(at<0||still>(left<1?2:9)){state.glide=null;return;}
+          if(at<0||still>(left<1?2:9)){
+            state.glide=null;
+            /*holds-end{*/if(state.hold){state.seenAt=NaN;state.queue();}/*}else{*//*}holds-end*/
+            return;
+          }
           const seen=at>=state.first&&at<state.end&&state.measured(key);
-          if((seen||left<port.clientHeight)&&Math.abs(aim()-to)>=1)go();
+          // Rows shorter than their estimate can bring the place behind the scroll. It ends there, or
+          // it would show the empty space after the list and come back.
+          const ahead=(aim()-y)*way;
+          if(ahead<=-1)go('instant');
+          else if((seen||Math.min(left,ahead)<port.clientHeight)&&Math.abs(aim()-to)>=1)go();
           state.queue();
         };
         go();
+        /*holds-end{*/if(state.hold)windowReveal(state,to);/*}else{*//*}holds-end*/
         state.queue();
         return;
       }
     }
     /*}else{*//*}glides*/function place(){
       const start=offsetAt(i),end=offsetAt(i+1)-port.clientHeight;
-      const y=port===node?port.scrollTop:-rail.getBoundingClientRect().top;
+      const y=port===node?port.scrollTop/*padded{*/-state.inset/*}else{*//*}padded*/:-rail.getBoundingClientRect().top;
       const nearest=Math.max(Math.min(start,end),Math.min(y,Math.max(start,end)));
-      const top=(block==='end'?end:block==='center'?(start+end)/2:block==='nearest'?nearest:start)+(offset??0);
+      const top=(block==='end'?end:block==='center'?(start+end)/2:block==='nearest'?nearest:start)+(offset??0)/*padded{*/+(port===node?state.inset:0)/*}else{*//*}padded*/;
       (port===node?node:window).scrollTo({top:port===node?top:scrollY+top-y,behavior:behavior??'auto'});
+      /*holds-end{*/if(state.hold)windowReveal(state,top);/*}else{*//*}holds-end*/
       windowBand(node,state);
     }
     place();
