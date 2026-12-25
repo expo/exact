@@ -345,7 +345,7 @@ final class MacDialogHost {
   }
 
   /// Handle pressing an invoker (`commandfor` / `command`) or a dialog action part (`part == 4`).
-  func handleInvokerOrPart(_ buttonId: UInt32, _ snapshot: Snapshot, _ mouseValue: String) -> Bool {
+  @MainActor func handleInvokerOrPart(_ buttonId: UInt32, _ snapshot: Snapshot, _ mouseValue: String) -> Bool {
     let row: ExactSceneInvocation? = snapshot.row(buttonId, .invocation)
     let inv = row?.command == 0 ? nil : row
     let part: ExactSceneDialogPart? = snapshot.row(buttonId, .dialogpart)
@@ -409,7 +409,7 @@ final class MacDialogHost {
     openAlerts[presentation.target.node] === presentation
   }
 
-  func finishAlert(_ presentation: MacAlertPresentation, _ response: NSApplication.ModalResponse) {
+  @MainActor func finishAlert(_ presentation: MacAlertPresentation, _ response: NSApplication.ModalResponse) {
     guard ownsAlert(presentation), finishPrompt(presentation) else { return }
     presentation.alert = nil
     let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue

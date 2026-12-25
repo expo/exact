@@ -7,13 +7,14 @@ component App:
   state level = 1
   state dragged = 1
   state heard = "none"
-  mutation reply as shape string then hear
+  mutation reply as shape string then hear on failed(e):
+    heard = "refused"
   action hear:
     match reply:
       some(value):
         heard = value
       none:
-        heard = "refused"
+        heard = "none"
   action flip(next: bool):
     on = next
     send reply = answer(name="switch")
@@ -29,6 +30,8 @@ component App:
   action drag(next: number):
     dragged = next
     send reply = answer(name="drag")
+  action open:
+    send reply = answer(name="dialog")
   view:
     column padding=80:
       text heard testId="heard"
@@ -39,3 +42,6 @@ component App:
       input type="date" value=day change=move aria-label="Day" testId="date"
       input type="range" min=0 max=9 step=1 value=level change=settle width=200 aria-label="Level" testId="level"
       input type="range" min=0 max=9 step=1 value=dragged input=drag width=200 aria-label="Drag" testId="drag"
+      button "Open" press=open commandfor="sheet" command="show-modal"
+      dialog id="sheet" aria-label="Sheet":
+        text "Inside"

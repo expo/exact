@@ -1,6 +1,6 @@
 import AppKit
 
-@discardableResult func postMacControlValue(
+@MainActor @discardableResult func postMacControlValue(
   host: SessionView?, nodeId: UInt32, value: String, emitChange: Bool = true
 ) -> Bool {
   guard let host, let session = host.session, let snapshot = host.snapshot,
