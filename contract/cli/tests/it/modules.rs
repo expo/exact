@@ -432,6 +432,7 @@ fn stream_options_are_named_and_checked_before_target_admission() {
         "modules/meter/web/index.mjs",
         "export function observeDeck() {}",
     );
+    app.write("modules/meter/apple/Meter.swift", "struct MeterModule {}");
     app.write(
         "modules/meter/module.contract",
         "type DeckPage = { title: string }
@@ -457,7 +458,11 @@ component App:
     assert_eq!(wire["schemaWire"]["sort"]["wire"]["kind"], "string");
     assert_eq!(wire["stream"]["kind"], "latest-value");
     let mut session = contract::CompileSession::default();
-    for host in ["ios", "macos", "android", "web", "linux"] {
+    for host in ["ios", "macos"] {
+        let checked = session.check_target(&path, Some(host), &mut Default::default());
+        assert!(checked.is_ok(), "{host}: {:?}", checked.err());
+    }
+    for host in ["android", "web", "linux"] {
         let errors = session
             .check_target(&path, Some(host), &mut Default::default())
             .err()
