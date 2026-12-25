@@ -306,10 +306,8 @@ fn unsupported_window_inset(p: &Plan, b: &BindingsRow, vertical: bool) -> bool {
 
 /// Whether the host reports the padding above and below its rows to the window.
 fn places_vertical_padding(host: AdmissionHost, links: &crate::Links) -> bool {
-    matches!(
-        host.presenter(),
-        AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
-    ) || host.uikit_viewport(links.style_column)
+    use AdmissionHost::{AndroidCanvas, AppKit};
+    matches!(host.presenter(), AppKit | AndroidCanvas) || host.uikit_viewport(links.style_column)
 }
 
 /// Whether a virtualized list uses container insets, a non-block axis, or a window policy
