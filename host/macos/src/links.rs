@@ -164,6 +164,10 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         );
         swift.push_str(include_str!("../swift/MarkdownImages.swift"));
         swift.push_str(include_str!("../swift/MarkdownPaste.swift"));
+        swift_sources!(swift; selected.field_atoms => [
+            include_str!("../../../apple/fonts/FieldAtoms.swift"),
+            include_str!("../swift/AtomTextArea.swift")
+        ]);
     } else {
         swift.push_str(
             "@inline(__always) func macMarkdownCommand(_ key: String) -> String? { nil }\n\
@@ -962,6 +966,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
         } else {
             "    area.applyPlainStyle(font, color)\n"
         },
+        optional(selected.field_atoms, "    area.applyAtoms(snapshot)\n"),
         "    let growing = hints?.contentSizing == 1\n",
         optional(selected.growing_textarea, "    area.growingHeight = growing ? CGFloat(node.height) : nil\n"),
         r#"    applyMacFieldBox(areaScroll, node, snapshot, dark, growing: growing)

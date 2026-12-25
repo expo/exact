@@ -92,7 +92,13 @@ pub const DYNAMIC: Links = Links {
         colour: style::theme_colour_value,
         ..THEME
     })),
+    #[cfg(not(all(exact_core_dynamic, exact_inline_atoms)))]
     columns: Some(&exact_core_plan::TAB_COLUMNS),
+    #[cfg(all(exact_core_dynamic, exact_inline_atoms))]
+    columns: Some(&exact_core_plan::ColumnLink {
+        atoms: crate::atoms::OPENED,
+        ..exact_core_plan::TAB_COLUMNS
+    }),
     native: Some(&NativeTables::DYNAMIC),
 };
 

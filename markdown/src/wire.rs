@@ -7,6 +7,38 @@ pub fn style(source: &str, reveal: Option<Range>) -> String {
     styled(&crate::style(source, reveal))
 }
 
+/// Serialize a field's atoms in the order of its source. Each is its range, the index of what
+/// draws it, its label and its accessible name. The index counts the kinds, then the faces in
+/// the order of their sources. A `plain` field has no other syntax.
+pub fn atoms(source: &str, kinds: &str, faces: &str, plain: bool) -> String {
+    let atoms = crate::Atoms::parse(kinds, faces);
+    let found = if plain {
+        atoms.in_plain_text(source)
+    } else {
+        crate::style_with(source, None, &atoms).atoms
+    };
+    let mut json = String::from("[");
+    for (n, atom) in found.iter().enumerate() {
+        let face = atoms.faces.keys().position(|key| *key == atom.source);
+        let look = face.map_or(atom.kind, |at| atoms.kinds.len() + at);
+        push_range_open(&mut json, n, atom.range);
+        push_comma_u32(&mut json, look as u32);
+        let label = crate::pieces::one_line(&atom.label);
+        let name = atoms
+            .face(&atom.source)
+            .map(|face| face.aria_label.as_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&label);
+        for text in [label.as_str(), name] {
+            json.push(',');
+            json_string(&mut json, text);
+        }
+        json.push(']');
+    }
+    json.push(']');
+    json
+}
+
 #[inline]
 fn push_u32(out: &mut String, mut n: u32) {
     let mut buf = [0u8; 10];

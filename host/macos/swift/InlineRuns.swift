@@ -15,7 +15,7 @@ struct MacInlineRuns: Hashable {
   }
 
   private var runs: [Run] = []
-  private(set) var joined: String?
+  private(set) var joined: MacJoinedText?
 
   init() {}
 
@@ -29,6 +29,7 @@ struct MacInlineRuns: Hashable {
     let children = standalone ? [id] : snapshot.children(id)
     guard !children.isEmpty else { return }
     var content = ""
+    var atoms: MacAtoms = MacAtoms()
     var separator: Int?
     var afterCR = false
     var atStart = true
@@ -51,6 +52,7 @@ struct MacInlineRuns: Hashable {
       let spacing = style?.spacing ?? 0
       let markdown = standalone ? direct : macMarkdownRuns(host, snapshot, child, source, &fonts)
       var spans = markdown.makeIterator()
+      openAtoms(&atoms, host, snapshot, child, source, content)
       var remaining = 0
       var current = runs.count
       let mode = style?.whitespace ?? 0
@@ -64,6 +66,7 @@ struct MacInlineRuns: Hashable {
           remaining = span?.length ?? Int.max
           current = runs.count
           let font = span?.font ?? fonts.textFont(host, snapshot, child, row, style)
+          nextAtom(&atoms, remaining, current)
           runs.append(
             Run(
               font: font, spacing: spacing, decoration: span?.decoration ?? style?.decoration ?? 0,
@@ -95,13 +98,14 @@ struct MacInlineRuns: Hashable {
         runs[current].length += scalar.utf16.count
         atStart = false
       }
+      closeAtoms(&atoms, content)
     }
-    joined = content
+    joined = joinAtoms(content, atoms) { runs.map(\.length) }
   }
 
   func attributed(_ style: NSParagraphStyle, _ fallback: Any, _ dark: Bool) -> NSAttributedString? {
     guard let joined else { return nil }
-    let result = NSMutableAttributedString(string: joined)
+    let result = NSMutableAttributedString(string: shownText(joined))
     var start = 0
     for run in runs where run.length > 0 {
       var attrs = macTextDecoration(run.decoration)
@@ -113,9 +117,20 @@ struct MacInlineRuns: Hashable {
       result.setAttributes(attrs, range: NSRange(location: start, length: run.length))
       start += run.length
     }
+    markAtoms(result, joined)
     return result
   }
 
   var hasLinks: Bool { runs.contains { $0.link != nil } }
   static let linkKey = NSAttributedString.Key("MacInlineLink")
 }
+
+// A paragraph with inline atoms links the concrete overloads.
+@inline(__always) private func openAtoms<T>(
+  _: inout T, _: SessionView, _: Snapshot, _: UInt32, _: String, _: String
+) {}
+@inline(__always) private func nextAtom<T>(_: inout T, _: Int, _: Int) {}
+@inline(__always) private func closeAtoms<T>(_: inout T, _: String) {}
+@inline(__always) private func joinAtoms<T, U>(_ text: T, _: U, _: () -> [Int]) -> T { text }
+@inline(__always) private func shownText<T>(_ text: T) -> T { text }
+@inline(__always) private func markAtoms<T>(_: NSMutableAttributedString, _: T) {}

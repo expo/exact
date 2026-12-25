@@ -47,6 +47,8 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
   return area.isEditable && area.formatting != nil
 }
 
+@inline(__always) private func markAtoms<T>(_: T) {}
+
 @MainActor final class MacMarkdownEditor: NSObject, SceneAreaFormatting {
   private weak var area: SceneTextAreaView?
   private var paragraphs = false
@@ -115,6 +117,7 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
 
   // Coalesce typing and selection notifications. Keep only one parser job in flight.
   func refresh() {
+    markAtoms(self)
     generation &+= 1
     guard !pending else { return }
     pending = true
