@@ -105,11 +105,17 @@ Put `#fill { width: var(--slider-progress, 0%) }` in `assets/slider.css` and add
 - Choose the value on the element. Keep the declaration outside `style`, `@media`, state blocks such as `:hover` and parts such as `::backdrop`.
 - Give one CSS value with balanced quotes and brackets. Functions, parentheses, brackets and braces can nest up to 64 levels. Omit `<` and top-level `;`, `}` and `!`. The compiler refuses an invalid literal. The page omits an invalid computed value, including text with a NUL character.
 
-If a component writes `box --badge=tint`, passing `tint="var(--ink)"` leaves `var(--ink)` for the browser to resolve. This also works through an imported component. In a Contract style row, `var(--name)` still names a [design token](forma.md).
+If a component writes `box --badge=tint`, passing `tint="var(--ink)"` leaves `var(--ink)` for the browser to resolve. This also works through an imported component.
 
-Native hosts check the declaration and omit it from the plan.
+To draw the fill on every host, give the inner box `width="var(--slider-progress, 0%)"`. The same declaration on the outer box supplies the percentage. You can omit the stylesheet and its link.
 
-`contract migrate` preserves declarations in current-format Slate files. In both current and older files it replaces local `var()` reads in Contract styles with the declared literals. It removes the declarations only when converting older syntax to Slate.
+A style row reads the nearest declaration on its element or an ancestor, through components and slots. Write the read in the row, or pass `"var(--slider-progress)"` as a component argument or prop default for the row that uses the prop. A `derive`, state, function, `let` or `for` has no element to read from, so Exact refuses a row that gets the reference from one. Text that no style row uses is left as written.
+
+To refer to another property in a declaration, write the reference in a string literal, as in `--fill="var(--slider-progress)"` or `--fill="calc(var(--slider-progress) + 1px)"`. The reference reads the value where `--fill` is declared. Exact refuses cycles, and a reference inside a computed value such as `? :` when a style row reads the property.
+
+When a value is `none` or `""`, Exact tries the next declaration outward, then a [design token](forma.md) of that name, then the fallback. If none supplies a value, the row clears. If the property is declared only in another branch, provide a fallback or a token. A name the app never declares is an error even with a fallback.
+
+`contract migrate` preserves declarations in current-format Slate files. It inlines local literals and leaves computed reads for the compiler. It removes the declarations only when converting older syntax to Slate.
 
 ## States
 
