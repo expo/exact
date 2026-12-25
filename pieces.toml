@@ -2051,6 +2051,7 @@ grow = [
   [10, "An app with a date input shows its calendar beside the field on an iPhone, and closes it when the field is disabled."],
   [52, "Scale each axis in iOS and macOS keyframes. A keyframe such as `to scale=\"0.4 0.55\" opacity=0` played only on the web. iOS and macOS now play it too, in `animation` and in `-exact-exit-animation`."],
   [123, "Paints the background of inline text on iOS with round ends, and not over an ellipsis or the space at a wrap."],
+  [35, "A page with a few rows starts below its navigation bar in an iOS app with `viewport-fit=\"cover\"`, as a long page does."],
 ]
 
 [[piece]]
