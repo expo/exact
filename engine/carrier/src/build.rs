@@ -292,6 +292,8 @@ impl Inputs {
         env: BTreeMap<OsString, OsString>,
         supply: Supply,
     ) -> Result<Self, String> {
+        // Cargo also runs in the folder without links, so the paths from it start there.
+        let data = &real(data);
         let folder = rust::lock_folder(data)?;
         let named = &named_tree(data, tree)?;
         let mut patched = vec![(read(&tree.join("Cargo.toml"))?, named.as_path())];
