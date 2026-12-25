@@ -669,6 +669,7 @@ grow = [
   [62, "Restore the focus on a split release page after a reload and Back. A page of a split site can leave its history entry before its router has loaded."],
   [39, "Type exact:modules for an editor and name it in a refused import. An editor marks `import { moduleURL } from \"exact:modules\"` in the `web/index.ts` of a local module as an unknown module."],
   [3, "Build a web list without a window in an app of build routes. A web release refused an app whose routes are all `render=build` when it held a virtualized list that the page draws whole."],
+  [99, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
 ]
 
 [[piece]]
@@ -2119,6 +2120,7 @@ grow = [
   [57, "The iOS development host refuses a page that its engine cannot run before it starts, names the line, and shows the reason when a session still fails."],
   [7, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
   [17, "Publish Apple archives when Cargo's registry is a link."],
+  [9, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
 ]
 
 [[piece]]
@@ -3282,6 +3284,7 @@ grow = [
   [21, "An Android app can play, schedule and change its own short sounds."],
   [120, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
   [21, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
+  [168, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
 ]
 
 [[piece]]
