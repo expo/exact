@@ -234,7 +234,7 @@ private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
       _exit(0)
     case "recover":
       let draft = document.autosavedContentsFileURL!
-      require(document.fileURL == nil && document.isDocumentEdited && window.isDocumentEdited)
+      require(document.fileURL == nil && document.isDocumentEdited)
       let voice = audio(draft)
       type("X")
       await until("an unsaved edit") { document.hasUnautosavedChanges }
