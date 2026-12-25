@@ -641,6 +641,8 @@ grow = [
   [208, "A live page writes numbers, dates and times in the reader's language from the core's own locale records, and only a page that shows a localized value carries the functions and the forms."],
   [5, "Read an inherited design colour again at a mode or scheme boundary. A design's colour can have another value in a dark subtree or below a mode pin."],
   [130, "Place popovers by writing direction and name a web anchor. A date picker can open under the whole field on the web."],
+  [205, "A web app keeps a typed draft, the focus, the selection, the scroll position and an open popover when a turn that removes them is refused."],
+  [4, "Fetch an app's own modules once its page is idle, so their views work if it goes offline later (LLP 1272)."],
 ]
 
 [[piece]]
@@ -854,6 +856,7 @@ grow = [
   [1, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
   [20, "An app that declares `watch` gets a native Apple Watch app inside its iPhone app, with its own identity, signing inputs and source checks (LLP 1126.002 D9, D10)."],
   [14, "A refused build names the app that an earlier build left in its output folder, and a changing direction on a native control has a remedy."],
+  [2, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
 ]
 
 [[piece]]
@@ -3159,6 +3162,8 @@ grow = [
   [2, "Say which element makes a control refuse a computed direction or appearance (LLP 1272)."],
   [229, "Resources that ask a live stream the same question read one provider call, with typed arguments and errors on Apple hosts, and an app without such a stream leaves the sharing out."],
   [59, "An app with a language setting keeps the chosen language for its next launch, and only an app that sets one has the code."],
+  [11, "A line height in em or percent is a length of the element's own font size that children inherit, as on the web."],
+  [38, "The engine counts a choice as an act of a person, and a development build remembers which action issued a call."],
 ]
 
 [[piece]]
@@ -4438,6 +4443,7 @@ grow = [
   [4, "A native module on macOS can put its document into the Tab order, also after it replaced the page."],
   [605, "An Android app can answer the calls of its own module from Rust, and both phones build it by the same rules."],
   [18, "Resources that ask a live stream the same question read one provider call, with typed arguments and errors on Apple hosts, and an app without such a stream leaves the sharing out."],
+  [3, "The runtime names the refusal of a presentation once, so the notice can recognise it."],
 ]
 
 [[piece]]
@@ -4969,7 +4975,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1242
+ceiling = 1289
 
 [[piece]]
 path = "host/windows/app"
@@ -4982,6 +4988,7 @@ grow = [
   [2, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
   [5, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
   [3, "A page of a Windows app can show a picture that the app's own native module saved."],
+  [27, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
 ]
 
 [[piece]]
@@ -5169,6 +5176,7 @@ grow = [
   [65, "A packaged Windows app shows HEIC and AVIF photos with the codecs installed in Windows."],
   [3, "Give one quiet part of three host files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [8, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
+  [689, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
 ]
 
 [[piece]]
@@ -5496,6 +5504,7 @@ grow = [
   [48, "Linux apps keep recent reminder destinations across exits and discard expired tickets without displacing actions in portable windows."],
   [1, "Linux and Windows apps can shrink a line of text to fit its box."],
   [6, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
+  [131, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
 ]
 
 [[piece]]
@@ -6127,6 +6136,8 @@ grow = [
   [35, "Place popovers by writing direction and name a web anchor. A date picker can open under the whole field on the web."],
   [41, "A typed letter on macOS stays with a focused web page and does not press a button in a closed popover."],
   [1, "Resources that ask a live stream the same question read one provider call, with typed arguments and errors on Apple hosts, and an app without such a stream leaves the sharing out."],
+  [23, "A Mac app draws its first window sooner: one background task reads the glyph metadata of the three system font weights before the menu bar and the window ask for it on several threads."],
+  [18, "The Mac's controls start a presenting call, and a window test drives them."],
 ]
 
 [[piece]]
