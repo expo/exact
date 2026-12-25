@@ -6379,6 +6379,7 @@ grow = [
   [17, "`exact dev macos` names the line of a page that the development host cannot run, and keeps the running window."],
   [22, "A popover finds the title bar button that opens it, and an app with one page shows its subtitle."],
   [30, "An app on macOS can send texts to a local document in an `iframe` and start it again. Only an app with these commands links the code."],
+  [8, "A box with a border and a clip on macOS keeps its border visible: its children move into a view that carries the clip, through reuse, scaling, pinned headers and clicks."],
 ]
 
 [[piece]]
