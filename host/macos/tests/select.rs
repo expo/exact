@@ -902,6 +902,20 @@ fn only_an_app_with_controls_links_the_first_click() {
 }
 
 #[test]
+fn only_a_plan_that_cuts_a_line_in_its_middle_says_so() {
+    let config = MacosAppConfig::defaults_for("Middle");
+    for (cut, middle) in [("ellipsis", false), ("-exact-middle", true)] {
+        let source = format!(
+            "component App:\n  view:\n    text \"01.pdf\" white-space=\"nowrap\" text-overflow=\"{cut}\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
+        let says = format!("macosHasMiddleEllipsis: Bool = {middle}");
+        assert!(links.contains(&says), "{cut}");
+    }
+}
+
+#[test]
 fn wall_clock_follows_the_resource_even_without_a_timer() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/select");
     let config = MacosAppConfig::load(&app).unwrap();
