@@ -212,12 +212,14 @@ impl Selected {
         manifest: &serde_json::Value,
         standalone: bool,
     ) -> std::result::Result<(), String> {
-        self.config.vector_clips = plan.nodes.iter().any(|n| {
-            matches!(
-                exact_schema::NodeType::from_wire(n.node_type),
-                Some(exact_schema::NodeType::SvgClipPath | exact_schema::NodeType::SvgMask)
-            )
-        });
+        use exact_schema::NodeType::{SvgClipPath, SvgLinearGradient, SvgMask, SvgRadialGradient};
+        for node in plan.nodes.iter() {
+            match exact_schema::NodeType::from_wire(node.node_type) {
+                Some(SvgClipPath | SvgMask) => self.config.vector_clips = true,
+                Some(SvgLinearGradient | SvgRadialGradient) => self.config.vector_gradients = true,
+                _ => {}
+            }
+        }
         self.config.timer_delays = plan.has_timer_delays();
         self.config.button_hints = selection::control_hints(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
@@ -881,6 +883,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.slider_text, "exact_slider_text"),
             (plan.bound_path, "exact_bound_path"),
             (plan.vector_clips, "exact_vector_clips"),
+            (plan.vector_gradients, "exact_vector_gradients"),
             (plan.field_length, "exact_field_length"),
             (plan.field_decorations, "exact_field_decorations"),
             (plan.inline_atoms, "exact_inline_atoms"),
@@ -936,6 +939,10 @@ fn ios_dynamic_recipe(
         (true, "exact_localized"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
         (catalogue.starts_with("rust-vectors"), "exact_vector_clips"),
+        (
+            catalogue.starts_with("rust-vectors"),
+            "exact_vector_gradients",
+        ),
         (true, IOS_DEVELOPMENT),
         (true, "exact_modal_blur"),
         (true, "exact_share_html"),
@@ -1079,6 +1086,7 @@ pub struct CoreArchivePlan {
     pub slider_text: bool,
     pub bound_path: bool,
     pub vector_clips: bool,
+    pub vector_gradients: bool,
     pub sizing_titles: bool,
     pub date_picker: bool,
     pub control_label: bool,

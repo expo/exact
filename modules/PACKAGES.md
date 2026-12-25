@@ -964,6 +964,28 @@ load error or a `src` that the tab refuses. A refused `src` leaves the page
 in place, or opens an empty tab, and the next address loads. An empty `src`
 does the same without an event. The app owns the tab bar.
 
+A `Browser` tab cancels downloads, including a response that the server
+marks as an attachment. To save files, show the page in a macOS
+[native view of your own](AUTHORING.md#build-a-widget). Import
+`ExactWebview` in its Swift provider and pass a `WKDownloadDelegate` to
+`makeBrowser`:
+
+```swift
+let events = ExactNativeEvents(
+  emit: { _, text in print(text) }, onIntrinsicSize: { _ in })
+let browser = try makeBrowser(src: props.src, events: events, downloads: files)
+```
+
+- Add `browser.page`, a `WKWebView`, to your view.
+- Handle the tab's own events, such as `onstate` and `onfailure`, in `emit`.
+  Each arrives as JSON text. Do not pass your view's `events` here.
+- `files` is your delegate. Keep a strong reference to it for as long as the
+  tab accepts downloads. It receives them only from the main frame and only
+  from origins supplied through `src`.
+- Keep `browser.instance` and call its `destroy()` when your view closes.
+- Show a `Browser` in the app's Contract too, so that the build links the
+  package before your provider. An unused import does not link it.
+
 All six targets refuse the storage partition operations.
 
 | Operation | Options | Result | Grants |
