@@ -117,3 +117,36 @@ fn a_scroll_among_children_is_bounded_by_the_boxes_of_the_component() {
         }
     }
 }
+
+/// Eight uses let the checker keep a component shared. A component that draws no `children`
+/// drops them there too.
+#[test]
+fn children_that_a_component_drops_compile_at_any_number_of_uses() {
+    for uses in [3, 8, 20] {
+        let calls = "      Fold():\n        Discard():\n          Ask()\n".repeat(uses);
+        let src = format!(
+            "component App:
+  view:
+    column:
+{calls}component Fold:
+  slot
+  view:
+    column:
+      children
+component Discard:
+  slot
+  view:
+    text \"kept\"
+component Ask:
+  view:
+    text \"dropped\"
+"
+        );
+        let [shared, inline] =
+            [contract::compile(&src), contract::compile_inline(&src)].map(|plan| {
+                let plan = plan.unwrap_or_else(|e| panic!("{uses} uses: {e}"));
+                snap_tree(&boot(plan.redecode().unwrap()).unwrap())
+            });
+        assert_eq!(shared, inline, "{uses} uses");
+    }
+}
