@@ -61,11 +61,14 @@ mod startup;
 mod state;
 pub mod test_driver;
 mod test_faults;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod test_http;
 mod test_value;
 mod waiting;
 
 pub use carried::{
-    built as built_carrier, AppCarriers, CarrierChannel, CarrierStarts, Carrying, Starts,
+    built as built_carrier, AppCarriers, CarrierChannel, CarrierStarts, Carrying, Issued,
+    ModuleWorker, Starts,
 };
 use directories::{canonical_destination, ignore_session_root, socket_at, under_session_root};
 pub use directories::{default_dir, id, socket};
@@ -597,7 +600,7 @@ impl<E: Carries + Resolved + Provenance> SessionEngine for Local<E> {
         }
     }
     fn settle(&mut self, faults: Option<&test_faults::Faults>) -> bool {
-        ask(&mut self.state, &mut self.carried, &mut self.key, faults);
+        carried::ask(&mut self.state, &mut self.carried, &mut self.key, faults);
         if let Some(faults) = faults {
             if let Some(command) = self.state.engine.read_engine().unpresented_command() {
                 faults
@@ -1328,57 +1331,6 @@ fn carry(starts: Result<Starts, String>, tell: mpsc::Sender<Msg>) -> carried::Ho
     let carrier = carried::Hostless::new(starts, CarrierStarts::default());
     carried::arm_session(&carrier, tell);
     carrier
-}
-
-/// Hand the calls the engine released to the carrier, and deliver what fails at once, until
-/// nothing more is released.
-fn ask<E: Carries + Resolved + Provenance>(
-    state: &mut state::State<E>,
-    carried: &mut Option<carried::Hostless>,
-    key: &mut u64,
-    faults: Option<&test_faults::Faults>,
-) {
-    use test_faults::Release;
-    loop {
-        let fetched = faults.is_some_and(|f| state.serve_fetches(f));
-        let asked = state.take_asked();
-        if asked.is_empty() && !fetched {
-            return;
-        }
-        let replies: Vec<_> = asked
-            .into_iter()
-            .flat_map(|asked| {
-                let capability = (asked.epoch, asked.ticket);
-                if let Some(reply) = asked.saved {
-                    return vec![(capability, reply)];
-                }
-                if let Some(faults) = faults {
-                    if !state.test_live(asked.ticket) {
-                        return vec![];
-                    }
-                    let mut table = faults.lock();
-                    if table.deliver(Release::Call(&asked.source), |reply, fixture| {
-                        state.test_delivery(asked.ticket, reply, fixture)
-                    }) {
-                        return vec![];
-                    }
-                    if table.hold_browser && asked.source == "openBrowser" && state.hold_browser(asked.ticket) {
-                        return vec![];
-                    }
-                    table.carrier_asks += usize::from(carried.is_some());
-                }
-                let Some(carrier) = carried.as_mut() else {
-                    let why = "no app carrier is configured; start the session with the app's data carrier";
-                    return vec![(capability, carried::failed(&asked.source, why))];
-                };
-                *key += 1;
-                carrier.ask(*key, capability, asked.source, asked.args)
-            })
-            .collect();
-        for ((epoch, ticket), reply) in replies {
-            state.called(epoch, ticket, reply);
-        }
-    }
 }
 
 /// Ask a session to close, by its directory: what its end left unsaved of the edits the app

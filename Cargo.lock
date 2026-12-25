@@ -3974,6 +3974,7 @@ dependencies = [
  "exact-diag",
  "exact-engine-api",
  "exact-engine-carrier",
+ "exact-js-ibex-compile",
  "exact-module-door",
  "exact-module-doubles",
  "exact-module-schema",
@@ -3990,6 +3991,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
 ]
 
 [[package]]
