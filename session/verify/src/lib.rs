@@ -378,13 +378,13 @@ fn walked(
         let sources = Vec::from_iter(world.unanswered).join(", ");
         props.push(Claim::authored(
             "native-calls".into(),
-            Outcome::Unknown {
-                obligation: format!("a build for the target platform that runs {sources}"),
+            Outcome::NotProven {
+                reason: format!("the walk runs no native code, so it left the calls to {sources} waiting for an answer"),
             },
             if streams {
-                "the walk left these calls waiting. Use `answer events` for streams and `answer call` for single replies in authored tests."
+                "tests in app.test.contract cover the replies: `answer events` for streams and `answer call` for single replies. Run the app on its platform to check the native code"
             } else {
-                "the walk left these calls waiting for an answer. Tests cover their replies with `answer call`"
+                "tests in app.test.contract cover the replies with `answer call`. Run the app on its platform to check the native code"
             }.into(),
         ));
     }
@@ -478,13 +478,14 @@ fn walked(
         if !cov.coverage_complete {
             props.push(Claim::authored(
                 "protocol-coverage".into(),
-                Outcome::Unknown {
-                    obligation: format!(
-                        "provide qualified E12 L0/L1 doubles for unmodeled native package(s): {}",
+                // `modeled_protocols` comes from the caller of the verifier: an app cannot add to it.
+                Outcome::NotProven {
+                    reason: format!(
+                        "the walk has no model of these native modules, and an app cannot supply one: {}",
                         cov.unmodeled_packages.join(", ")
                     ),
                 },
-                "reached native module package(s) lack E12 doubles".into(),
+                "nothing here covers these modules. Tests in app.test.contract cover the replies to their calls with `answer call`".into(),
             ));
         }
     }

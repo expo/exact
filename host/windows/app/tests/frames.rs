@@ -212,7 +212,7 @@ fn seeded_a_document_with_scripts_talks_with_the_app() {
 }
 
 #[test]
-fn seeded_reload_loads_a_web_page_or_a_document_again() {
+fn seeded_the_app_loads_a_page_again_and_moves_it() {
     let mut app = open("pages");
     let page = shown(&mut app, "page");
     assert_eq!(page.content, Content::Web("https://pages.test/one".into()));
@@ -228,6 +228,15 @@ fn seeded_reload_loads_a_web_page_or_a_document_again() {
     assert_eq!(shown(&mut app, "page"), page);
     hear(&mut app, Heard::Loaded(page.document));
     assert!(says(&mut app, "Loaded 2"));
+
+    // Only the web page moves, and only to an address of the web.
+    for name in ["go", "far", "halt"] {
+        click(&mut app, name);
+    }
+    let to = Ask::Navigate("https://pages.test/two".into());
+    let moves = [to, Ask::Traverse(-2), Ask::Stop].map(|ask| (page.document, ask));
+    assert_eq!(app.asks(), moves);
+    assert_eq!(shown(&mut app, "page"), page);
 
     click(&mut app, "second");
     let next = shown(&mut app, "page");

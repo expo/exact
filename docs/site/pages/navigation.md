@@ -106,7 +106,7 @@ Put a `header` first in the route's component, after an optional `head`. Give it
 | Other buttons and links before the heading | Items on the leading side |
 | The same after the heading | Items on the trailing side |
 | `role="status"` text | An item on the corresponding side on iOS. The Mac toolbar skips it. |
-| The first other text after the heading | The subtitle on iOS 26 and later |
+| The first other text after the heading | The subtitle, on macOS and on iOS 26 and later |
 | The first `input type="search"` | The search field |
 | The first `role="tablist"` | A segmented control in place of the title |
 
@@ -223,6 +223,8 @@ component Albums:
 ### Going back
 
 Back removes the top screen and does nothing on the first one. iOS adds the edge swipe, macOS a toolbar button, Android its system gesture, and Linux the Back key, Alt+Left and Escape.
+
+A screen under another one stays mounted and its values stay up to date. Nobody can press or type there, but a [module's view](../../@main/modules/AUTHORING.md#build-a-widget) on it can still send its events.
 
 `navigationBack="back"` on the root names a control by its `id`. While that control is on screen, Back presses it instead, so Back and Cancel do the same thing in the example's compose screen. The value is an `id`, not the name of an action: `lower-navigation-back-id` warns when nothing has it.
 
