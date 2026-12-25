@@ -922,6 +922,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
   let policy = node.flags & SceneFlag.fieldPolicy != 0
   let enabled = !disabled && !inert
   let editable = enabled && macFieldAllowsEditing(node.flags)
+  let hasValue = macFieldHasValue(node.flags)
   draft.changeOnly = policy && node.flags & SceneFlag.fieldInput == 0
   let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
   let font = fonts.textFont(host, snapshot, id, ts, ts.map(snapshotTextStyleExtra))
@@ -943,7 +944,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     (field as? SceneTextField)?.fieldHints = hints
 "#,
         recipient("    (field as? SceneRecipientField)?.configure(snapshot, hints: hints)\n"),
-        r#"    if macFieldSettled(host, node) { draft.applyControlledValue(snapshot.text(id)) }
+        r#"    if hasValue, macFieldSettled(host, node) { draft.applyControlledValue(snapshot.text(id)) }
   } else if let areaScroll = scroll {
     let area = areaScroll.textArea
     area.isEditable = editable
@@ -960,7 +961,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
         "    let growing = hints?.contentSizing == 1\n",
         optional(selected.growing_textarea, "    area.growingHeight = growing ? CGFloat(node.height) : nil\n"),
         r#"    applyMacFieldBox(areaScroll, node, snapshot, dark, growing: growing)
-    if macFieldSettled(host, node) { area.applyControlledValue(snapshot.text(id)) }
+    if hasValue, macFieldSettled(host, node) { area.applyControlledValue(snapshot.text(id)) }
     if area.alignment != alignment { area.alignment = alignment }
     areaScroll.writingSettings = MacWritingSettings(hints)
     area.applyPlaceholder(hints?.placeholder ?? "", colour: phColor, dark: dark)

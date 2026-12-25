@@ -60,6 +60,9 @@ pub mod maps;
 #[path = "../../packages/translation/src/schema.rs"]
 pub mod translation;
 pub use maps::PACKAGE_ID as MAPS;
+#[path = "../../packages/webview/src/schema.rs"]
+pub mod webview;
+pub const BROWSER_PROVIDER: &str = "local/@exact/webview";
 pub const MAPS_PROVIDER: &str = "local/@exact/maps";
 
 /// A stored plan may reach staging without source admission. An unbound browser
@@ -91,7 +94,7 @@ pub fn refuses_local_push(target: &str) -> bool {
 
 /// Map a local export to a host tag without collisions between hyphenated slugs.
 pub fn view_tag(id: &str, declared: &str) -> String {
-    if id == MAPS_PROVIDER {
+    if matches!(id, MAPS_PROVIDER | BROWSER_PROVIDER) {
         return format!("exact-{}", declared.to_ascii_lowercase());
     }
     let slug = id.strip_prefix("local/").unwrap_or(id);
@@ -755,6 +758,7 @@ pub fn provider_interface(id: &str) -> &str {
             name @ (media::PACKAGE_ID
             | NOTIFICATIONS
             | MAPS
+            | webview::PACKAGE_ID
             | browser::PACKAGE_ID
             | location::PACKAGE_ID
             | translation::PACKAGE_ID),
@@ -814,6 +818,7 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             | (browser::PACKAGE_ID, browser::CORE, browser::OPEN) => {
                 matches!(target, "ios" | "macos" | "android")
             }
+            (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
             (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
                 matches!(target, "ios" | "android")
             }

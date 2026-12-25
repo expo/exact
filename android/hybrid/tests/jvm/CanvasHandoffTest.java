@@ -1275,6 +1275,8 @@ final class CanvasHandoffTest {
 
     static void run() {
         FrameDocumentTest.mount(new CanvasHandoffTest(false).canvas);
+        var focused = new CanvasHandoffTest(false);
+        focused.expect(!focused.canvas.getDefaultFocusHighlightEnabled(), "a focused canvas darkens the page");
         new CanvasHandoffTest().detachBreaksClickCount();
         rippleHostReportsItsFrames();
         new CanvasHandoffTest(false).rippleWhileItsPanelMoves();
