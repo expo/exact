@@ -15,6 +15,22 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
     } else if modules {
         header.push_str(HEADER);
     }
+    if selected.file_drops {
+        swift_sources!(swift; selected.picked_files => [r#"@_spi(Picker) import ExactAppModules
+@MainActor func registerMacFiles(_ view: SessionView, _ files: PickedFiles, _ count: Int) -> Bool {
+  let host = AppModuleHost.owned(by: view)
+  let services = host.services as? ExactSDKHost ?? ExactSDKHost(anchor: view)
+  host.services = services
+  services.registerPickedFiles(files.directory, count: count, remove: removeMacFiles)
+  return true
+}
+@MainActor func forgetMacFiles(_ view: SessionView, _ files: PickedFiles) {
+  (AppModuleHost.attached(to: view)?.services as? ExactSDKHost)?.forgetPickedFiles(files.directory)
+}
+"#] else r#"@inline(__always) func registerMacFiles(_ view: SessionView, _ files: PickedFiles, _ count: Int) -> Bool { false }
+@inline(__always) func forgetMacFiles(_ view: SessionView, _ files: PickedFiles) {}
+"#);
+    }
     crate::document::emit(selected, header, swift);
     let offers = selected.native_views || modules;
     let controls = selected.form_controls && selected.native_hints;
@@ -59,6 +75,12 @@ struct MacImageOriginal {
             if modules { "extension SessionView { func disposeAllNativeViews() { AppModuleHost.detach(from: self) } }\n" }
             else { "extension SessionView { @inline(__always) func disposeAllNativeViews() {} }\n" },
             r#"
+struct MacNativeKeyViews {
+  @inline(__always) func changed(_ resolve: (UInt32) -> NSView?) -> Bool { false }
+  @inline(__always) func reset() {}
+  @inline(__always) func record(_ id: UInt32, in host: SessionView, target: NSView?) {}
+}
+@inline(__always) func macNativeKeyView(_ view: NSView) -> NSView? { nil }
 @inline(__always) func macNativeView(_ kind: UInt32, _ old: NSView?) -> NSView? { nil }
 @inline(__always) func placeNewMacNativeView(_ view: NSView, _ frame: CGRect, _ id: UInt32, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func configureMacNativeView(_ view: NSView, _ host: SessionView, _ node: ExactSceneNode, _ blocked: Bool) throws -> Bool { false }

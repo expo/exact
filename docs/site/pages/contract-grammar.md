@@ -372,10 +372,10 @@ color-profile = "color-profile" "--" NAME row ;
 - `theme` names colours for the app. [Name colours, lengths and modes](forma.md) covers `app.forma`, which does more.
 - A `font` names a TTF or OTF file. A face starts with its whole-number weight (`1` to `1000`), or the lighter and heavier ends of a variable font's weight range (`syntax-font-weight`).
 - `sound` registers a WAV file under `assets/` (16-bit int or 32-bit float PCM, 1 or 2 channels, 8 to 96 kHz, up to 10 seconds).
-  On the web, declare `sound "assets/kick.wav"` and call `playSound("assets/kick.wav", group="drums")` on a press. A new hit in the group ends the previous one when it starts. Omit the group to let hits overlap.
+  On the web, iOS and macOS, declare `sound "assets/kick.wav"` and call `playSound("assets/kick.wav", group="drums")` on a press. A new hit in the group ends the previous one when it starts. Omit the group to let hits overlap.
   In a drag action, `setSounds(group="drums", playbackRate=x)` changes pitch without restarting the clip. Gain ranges from 0 to 1, rate from 0.25 to 4, and pan from −1 to 1. Waiting hits take changes immediately.
-  The web drops a hit that the browser blocks, one that is ready more than 100 ms late, and any beyond 32 playing or 256 waiting.
-  iOS, Android, macOS, Linux and Windows refuse `sound` declarations and these commands. For timed samples on standalone iOS, Android and web, [install the audio module](../../@main/modules/AUTHORING.md#schedule-short-sounds).
+  An app can have 32 sounds playing and 256 waiting. Further hits are dropped, as are hits that a browser blocks and hits that are ready more than 100 ms late. On iOS, `audio_session` in `app.json` decides whether sounds follow the silent switch and mix with other apps.
+  Android, Linux and Windows refuse `sound` declarations and these commands, as do iOS and macOS apps with `worlds`, and the shared iOS development host. For timed samples on standalone Android, [install the audio module](../../@main/modules/AUTHORING.md#schedule-short-sounds).
 - `timeline Beat` names an animation clock. The compiler reads `animation-timeline=Beat` as `-exact-clock(Beat)`. All five hosts refuse that clock. The web accepts [CSS scroll and view timelines](../../@main/web/ELEMENTS-AND-STYLES.md) such as `animation-timeline="--feed"`, `animation-timeline="scroll()"` and `animation-timeline="view()"`. On iOS, give the scroller a name with `scroll-timeline="--feed y"` and set `animation-timeline="--feed"` on the animated view.
 - `decoration` [colours a range](#decorations) in a plain `textarea` on iOS.
 - `atom` shows part of a text as an inline label. On iOS and macOS a [`textarea` or a Markdown `text`](#atoms) draws it, and on the web a [`textarea`](../../@main/web/DATA.md#edit-plain-text-with-mentions) does. It takes `prefix="@"`, or `link="user:"` or `link="relative"` with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. The web takes an atom's colours from `atomFaces` and refuses style rows on the declaration.
@@ -1120,11 +1120,13 @@ A program can follow the grammar and still be refused. These rules cover names, 
 | `persist`, `tool`, `sequence`, list `resource … for …` | The root component (`type-persist-child`, `tool-root`, `type-child-resource`, `syntax-child-request-place`). Host-owned resources other than device facts (`exactViewport`, `exactPage`) are also root-only or on a route screen rendered only through `outlet`. |
 | `routes`, `app`, `collection` | Once in an app (`type-collection-count` for a second collection). |
 | A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. An option `match` arm, a tab panel or a use with its own `key=` cannot own it (`syntax-child-request-place`). On a route screen, its arguments and `when` can read the screen’s own state, so each visit asks with its own draft. There it cannot use `pages`, `keep` or `for` (`syntax-resource-pages-for`, `type-route-resource-keep`). |
-| A child's `mutation` | At a fixed use, under `if` or any view `match` arm, in a keyed `for` row, on a component with `key=` or on a route screen. A tab panel cannot own it (`syntax-child-request-place`). |
-| A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row, a child that keeps its own state in a component frame can own `after`, `every`, `every(frame)` or `change`, without scheduling options. A virtualized list accepts the call directly. On hosts that accept `listStyle="none"` (all except Windows), a non-virtualized list with that style can wrap the call in a `column`, `row` or `view`. Keep tasks outside option `match` arms, tab panels and route screens. |
+| A child's `mutation` | At a fixed use, under `if` or any view `match` arm, in a keyed `for` row, on a component with `key=` or on a route screen that `outlet` draws. A screen in a `for` loop over `stack(nav)` cannot own it (`syntax-child-request-place`). Neither can a tab panel outside the `outlet` screens when the root element has `navigationKey` or a route names its component. |
+| A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row or with `key=`, a child that keeps its own state in a component frame can own `after`, `every`, `every(frame)` or `change`, without scheduling options. A virtualized list accepts the call directly. On hosts that accept `listStyle="none"` (all except Windows), a non-virtualized list with that style can wrap the call in a `column`, `row` or `view`. Keep tasks outside option `match` arms, tab panels and route screens. |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
 
 Closing an editor leaves accepted saves running, including saves waiting in a `queue`. A successful save still triggers its declared `refreshes`. Name resources declared in the same component as the mutation. The closed editor receives no answer and runs neither `then` nor `on failed(e)`. Reopening it starts with no pending save, answer or failure. To refresh a root resource, show a toast or navigate after the editor closes, declare the mutation in the root and pass the save action to the editor.
+
+In a keyed `for` row or with `key=`, a child that owns a task cannot also own a mutation or a data resource (`syntax-child-request-place`).
 
 If a child cannot own a request or task, declare it in the root and pass the value or action as a prop.
 
@@ -1194,7 +1196,7 @@ These limits apply each time the app evaluates an action, a derived value or a p
 | Values in one list, record or option, counting nested ones | 16,777,216 |
 | Length of one string, or total string bytes inside one list, record or option | 64 MiB |
 
-An evaluation that passes a limit stops, and its result is discarded. The compiler warns when it cannot prove that the list steps stay within the limit (`lower-termination-bound`). Give the list a maximum, as in `state items: Item[256] = []`, or cut it with `slice` first. [Evaluation limits](contract.md#evaluation-limits) in the guide has an example.
+An evaluation that passes a limit stops, and its result is discarded. A published web page does not count the list steps of most evaluations, but a development page does and stops where the other hosts stop. The compiler warns when it cannot prove that the list steps stay within the limit (`lower-termination-bound`). Give the list a maximum, as in `state items: Item[256] = []`, or cut it with `slice` first. [Evaluation limits](contract.md#evaluation-limits) in the guide has an example.
 
 ## Built-in tags
 
@@ -1273,9 +1275,33 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | Tags | Hosts |
 | --- | --- |
 | `svg`, `g`, `path`, `line`, `rect`, `circle`, `ellipse`, `polyline`, `polygon` | All five |
-| `text` in an `svg`, `tspan`, `defs`, `linearGradient`, `radialGradient`, `stop`, `use`, `symbol`, `mask`, `pattern`, `marker`, `foreignObject` | Web |
-| `clipPath` | Web, which refuses a `clip-path="url(#id)"` reference to it |
+| `linearGradient`, `radialGradient`, `stop` | Web, iOS. On iOS, omit `fx`, `fy` and `fr`, use only `"pad"` for `spreadMethod`, and write stops as literals. |
+| `mask` | Web, iOS. On iOS, a mask takes only shapes with solid white fills and no strokes, and the masked drawing cannot have a stroke. |
+| `clipPath` | Web, iOS. The web refuses a `clip-path="url(#id)"` reference to it, and iOS refuses a `clipPath` without one. For both hosts, use a `mask` of solid white shapes. |
+| `defs` | Web, iOS. On iOS, it holds only `clipPath`, `mask` and gradient definitions that the same `svg` uses. |
+| `text` in an `svg`, `tspan`, `use`, `symbol`, `pattern`, `marker`, `foreignObject` | Web |
 | `filter`, `feBlend`, `feColorMatrix`, `feComponentTransfer`, `feComposite`, `feConvolveMatrix`, `feDiffuseLighting`, `feDisplacementMap`, `feDistantLight`, `feDropShadow`, `feFlood`, `feFuncA`, `feFuncB`, `feFuncG`, `feFuncR`, `feGaussianBlur`, `feMerge`, `feMergeNode`, `feMorphology`, `feOffset`, `fePointLight`, `feSpecularLighting`, `feSpotLight`, `feTile`, `feTurbulence` | Web |
+
+To fill or stroke a shape with a gradient on the web and iOS, define the gradient in the same `svg` and name its `id`:
+
+```contract
+component App:
+  view:
+    svg width=48 height=48 viewBox="0 0 48 48":
+      defs:
+        linearGradient id="mark" x1="0" y1="0" x2="0" y2="1":
+          stop offset="0" stop-color="#0088FF"
+          stop offset="1" stop-color="#6600FF"
+      rect x=4 y=4 width=40 height=40 fill="url(#mark)"
+```
+
+On iOS, also follow these rules:
+
+- Write the gradient's attributes and the painted shape's geometry as literals. For a gradient stroke, write `stroke-width` and `stroke-opacity` as literals too.
+- Write `url(#id)` alone, without a fallback colour after it.
+- In place of `spreadMethod="repeat"` or `"reflect"`, repeat the stops.
+
+On macOS, Android, Linux and Windows, use an `image` with a PNG of the finished drawing.
 
 ### HTML names with another spelling
 
@@ -1348,11 +1374,11 @@ component App:
         text("Remember me")
 ```
 
-Android refuses the range in this example, and Linux refuses its `::slider-track`.
+Linux refuses the `::slider-track` in this example. Android accepts it and keeps the look of its own slider.
 
 | Part | Element | Rows | Hosts |
 | --- | --- | --- | --- |
-| `::placeholder` | `input`, `textarea` | `color` | All five, with a literal colour |
+| `::placeholder` | `input`, `textarea` | `color` | All five |
 | `::selection` | A field, `text`, or a container | `color`, `background-color` | Web, iOS, macOS, Android (Android refuses `user-select="text"`, not `::selection`) |
 | `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web |
 | `::slider-track` | A range `input` | `height`, `background-color` | Web, iOS, macOS |
@@ -1415,7 +1441,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `press` | A control or a hidden mark | | `MouseEvent` | Web, iOS, Android, macOS, Linux and Windows supply the [local point and click count](motion.md#locate-a-press). On iOS and Android, use an ordinary button. Native actions such as alert buttons have neither. |
-| `input`, `change` | A text field, `textarea` or `select` | `value: string` | `InputEvent` | All five |
+| `input`, `change` | A text field, `textarea` or `select` | `value: string`, or `value: Id<T>` from a [`select` with an ID as its value](controls.md#choose-one-entity-by-its-id) | `InputEvent` | All five |
 | `input`, `change` | A range `input` | `value: number` | `InputEvent` | Web, iOS, macOS, Linux |
 | `change`, `input` | A checkbox or switch | `checked: bool` | `InputEvent` | All five for a switch (`input type="checkbox" switch`). iOS refuses a plain checkbox. |
 | `change`, `input` | A radio `input` | `value: string` | `InputEvent` | None. Every host refuses the control. |
@@ -1545,6 +1571,8 @@ These events end a drag that resizes or moves an element:
 | `delete` | A `list` row (swipe to delete) | | `ListActionEvent` | iOS, macOS, Android. Android refuses the record. |
 
 On iOS and macOS, a button’s `press` or a row’s `delete` in a list keyed by strings can call `action archive(e: ListActionEvent)`. Pass no arguments at the call site. The action receives the row key in `e.keys`.
+
+On macOS, put `dropAccept="x-exact/file"` and a `drop` action on a view to receive regular files from Finder. During a drag, `event.types` contains `"Files"`. On drop, `event.files` contains paths to temporary copies in order, such as `app:/tmp/picked/…/0`. A local module needs `fs.read app:/tmp` to read them. The session removes the copies when it closes. A folder or an unreadable file prevents the entire drop. While the pointer is over the target, only the first 200 items are checked for folders. A larger selection can therefore look accepted and still be refused on release, which sends `dragleave` instead of `drop`.
 
 ### Clipboard
 
@@ -1741,8 +1769,9 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `scrollIntoView(id[, block=, inline=, behavior=])` | Scrolls an element into view. `block` and `inline` are `"start"`, `"center"`, `"end"` or `"nearest"`. `behavior` is `"auto"`, `"instant"` or `"smooth"`. | All five, Windows |
-| `scrollIntoView(list, key[, block=, inline=, behavior=, row=, offset=])` | Scrolls a virtualized list (named by its literal `id`) to the row with this key. | All five. The web refuses `row=`. |
+| `scrollIntoView(list, key[, block=, inline=, behavior=, row=, offset=])` | Scrolls a virtualized list to the row with this key. `list` is the list's `id`, written out or computed. | All five. The web refuses `row=`. |
 | `scrollBy(id, x, y)` | Scrolls by a distance in pixels. | Web, iOS, macOS |
+| `scrollBy(x, y)` | Scrolls the page by a distance in pixels. | Web |
 
 ### Dialogs, popovers and windows
 
@@ -1805,8 +1834,8 @@ and returns immediately.
 | `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web, standalone iOS. Standalone macOS on a `video`. |
 | `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
 | `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. For an `image`, the grammar accepts `presentation="window"` or `"panel"`. The other options require `presentation=`. | Web on a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
-| `playSound(src[, at=, gain=, group=, playbackRate=, pan=])`, `playSounds(hits)` | Plays one or more declared WAV files after a user gesture. `at` is in milliseconds on the `performanceNow()` clock. | Web |
-| `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Glides to a new gain, playback rate or pan over `ramp` milliseconds (default 20), or stops playing and waiting voices. Omit `group` for all voices. | Web |
+| `playSound(src[, at=, gain=, group=, playbackRate=, pan=])`, `playSounds(hits)` | Plays one or more declared WAV files. On the web they need a user gesture first. `at` is in milliseconds on the `performanceNow()` clock. | Web, iOS and macOS |
+| `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Glides to a new gain, playback rate or pan over `ramp` milliseconds (default 20), or stops playing and waiting voices. Omit `group` for all voices. | Web, iOS and macOS |
 | `requestMIDIAccess()`, `sendMIDI(output, bytes[, at=])` | Asks for MIDI devices, and sends to one. Both need the `device.midi` grant. | None yet |
 
 ### The app and its updates

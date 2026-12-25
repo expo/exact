@@ -38,6 +38,29 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 `exact check` refuses a `class=` that names no style in the file or its imports (`lower-unknown-class`), a parameterized style without arguments or a plain one with parentheses (`syntax-style-args`), a computed row in a style without parameters (`contract-style-literal`), a row written as CSS, such as `padding: 8` (`syntax-expected-attr`), `@media (prefers-color-scheme: dark)` in place of `light-dark()` (`syntax-media-unsupported`), and an attribute in `with style(...)` that children do not inherit (`syntax-with-style-non-inherited`).
 
+### Leave a property to the class
+
+Pass a `number?` or `string?` to a CSS property that takes that kind of value. With `some(64)`, the card below is 64 pixels wide. With `none`, the class supplies its width of 120 pixels. If neither a class nor an earlier declaration sets the property, the element keeps its usual value.
+
+```contract
+style Card:
+  width=120
+
+component App:
+  state maybeWidth: number? = none
+  action narrow:
+    maybeWidth = some(64)
+  action reset:
+    maybeWidth = none
+  view:
+    column:
+      column class=Card width=maybeWidth height=8 background-color="blue"
+      button "Narrow" press=narrow
+      button "Reset" press=reset
+```
+
+You can also write `top=(open ? some("3px") : none)`. Use one kind of present value, either numbers or strings. A quoted `"none"` is a CSS keyword, as in `display="none"`. Each host's limits on computed values still apply.
+
 ### Size a component where it is used
 
 A component can let each use set its size. It declares `style: sizing?` and writes `style=[style]` on its one outer element. The use passes a named style.
@@ -67,6 +90,20 @@ The first title fills the space beside the count and ends in an ellipsis when it
 - A component that starts with another component passes the style on: `Title(value=name, style=[style])`.
 - No style of the app can be named `style` (`syntax-sizing-name`).
 - `style` goes on one element that is always there (`syntax-sizing-place`). Put a `column` around a view that starts with an `if`, a loop or several elements.
+
+### Keep the end of a long file name
+
+On iOS, macOS, Android and Linux, `-exact-middle` puts the ellipsis in the middle of a line that is too long, so names that differ at the end stay apart.
+
+```contract
+component App:
+  view:
+    column width=200:
+      text "https://example.org/courses/2026/autumn/lesson-01.pdf" white-space="nowrap" overflow="hidden" text-overflow="-exact-middle"
+      text "https://example.org/courses/2026/autumn/lesson-02.pdf" white-space="nowrap" overflow="hidden" text-overflow="-exact-middle"
+```
+
+The `text` needs a literal `white-space="nowrap"` and no elements inside it. Screen readers and copied text have the whole line. The web, Windows and the terminal refuse the value: give the file name a `text` of its own there.
 
 ### Change a style with the width of the window
 
@@ -117,6 +154,29 @@ component App:
 ```
 
 The room follows the reader's text size, a `line-height` that the element sets, and a font that changes under the same text. `min-height="calc(2lh + 4px)"` adds to it. `line-clamp` stays a limit of its own: without it a longer text takes the lines it needs. In a terminal app `lh` is one row of cells. In other properties, such as `gap`, `1lh` is 16 px.
+
+### Cast a shadow from text or artwork
+
+`box-shadow` follows the box of an element. To follow the letters of a label, use `text-shadow`. To follow everything that an element draws, including its children, use `filter` with `drop-shadow()`.
+
+```contract
+component App:
+  view:
+    column gap=16 padding=16:
+      text "12" font="-exact-title1" text-shadow="0 1px 3px light-dark(#00000066, #000000cc)"
+      row gap=8 filter="drop-shadow(0 2px 4px #00000066)":
+        image "symbol:add" alt=""
+        text "New"
+```
+
+The web and iOS draw both shadows. `exact check` refuses them on macOS, Android, Linux and Windows, and a terminal app cannot draw them. On macOS and Android, put a `box-shadow` on a box instead. On Linux, Windows and in a terminal, set the text on a contrasting `background-color`.
+
+iOS draws one of these shadows for each element:
+
+- Put `text-shadow` on a `text` that is not inside another `text` and has no elements inside it. For a button, a container or a `text` with elements inside it, put `drop-shadow()` on the outer element. iOS refuses both shadows on a `text` inside another `text`.
+- To stack two shadows, put a `drop-shadow()` on an element around the one that has the first shadow.
+- To combine a shadow with `blur()`, put the `blur()` on the inner element and the `drop-shadow()` on an element around it. iOS refuses a `blur()` around an element that has a shadow.
+- An element that clips or scrolls cannot cast either shadow. This includes `scroll`, `list` and any `overflow` other than `visible`. Put a `drop-shadow()` on an element around it.
 
 ## Publish a value to a web stylesheet
 
@@ -230,6 +290,8 @@ component App:
         ::selection:
           background-color="light-dark(#bfdbfe, #1e3a8a)"
 ```
+
+A placeholder colour can follow state, such as `color=(invalid ? "#bc002d" : "#6b7280")` for an empty field that fails a check.
 
 This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses `::selection`.
 

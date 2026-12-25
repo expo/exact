@@ -7,7 +7,9 @@ use super::{
     shadows, strings, ComponentTypes, Ref, Scope, Shapes, Stdlib, Ty, TypeError, Types,
 };
 use contract_syntax::inline::calls::{shown, MARK};
-use contract_syntax::{one_spelling_edit, Action, Component, Expanded, Expr, Span, Stmt, UnOp};
+use contract_syntax::{
+    one_spelling_edit, Action, Component, Expanded, Expr, Node, Span, Stmt, UnOp,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// An internal call cannot be captured by an authored function or action.
@@ -160,7 +162,7 @@ pub(super) fn infer_call(
     } else if let Some(f) = op {
         routes::not_the_router(f, args, scope, shapes, span)?;
         routes::require_table(f, shapes, span)?;
-        geometry::check_call(f, args, scope, span)?;
+        geometry::check_call(f, args, scope, shapes, span)?;
         // Trailing optional parameters (`slice`'s `end`) may be
         // omitted from a call the roster resolved; lowering fills
         // their defaults (LLP 1088 D2).
@@ -455,12 +457,15 @@ pub(super) fn argument_type(
     } else {
         String::new()
     };
+    let hint = match scope.probing {
+        true => String::new(),
+        false => super::enums::rejection(pt, arg),
+    };
     err(
         "type-argument",
         format!(
-            "`{}` expects `{pt}`, given `{t}`{}{note}",
-            shown(callee),
-            super::enums::rejection(pt, arg)
+            "`{}` expects `{pt}`, given `{t}`{hint}{note}",
+            shown(callee)
         ),
         arg.span(),
     )
@@ -648,9 +653,18 @@ pub(super) struct Handlers<'a> {
     pub(super) actions: HashMap<&'a str, usize>,
     instances: &'a [u32],
     siblings: BTreeMap<u32, Vec<(usize, usize, &'a Expr)>>,
+    /// A `select` was passed whose value, or whose place in the view, had no type yet.
+    pub(super) late_select: std::cell::Cell<bool>,
 }
 
 impl<'a> Handlers<'a> {
+    /// Note a body that cannot be refined until its subject has a type.
+    pub(super) fn skip(&self, body: &[Node]) {
+        if Node::walk(body).any(|n| matches!(n, Node::Element { tag, .. } if tag == "select")) {
+            self.late_select.set(true);
+        }
+    }
+
     pub(super) fn new(c: &'a Component, expanded: Option<&'a Expanded>) -> Self {
         let mut actions = HashMap::with_capacity(c.actions.len());
         let mut siblings = BTreeMap::<_, Vec<_>>::new();
@@ -672,6 +686,7 @@ impl<'a> Handlers<'a> {
             actions,
             instances: inputs.map_or(&[], |e| &e.action_instances),
             siblings,
+            late_select: Default::default(),
         }
     }
 
@@ -999,7 +1014,7 @@ pub(super) fn unknown_function(
 }
 
 fn similar_function<'a>(name: &str, scope: &'a Scope, shapes: &'a Shapes) -> Option<&'a str> {
-    if !name.is_ascii() || !(3..=64).contains(&name.len()) {
+    if scope.probing || !name.is_ascii() || !(3..=64).contains(&name.len()) {
         return None;
     }
     let global = |candidate: &str| {

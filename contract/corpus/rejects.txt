@@ -1887,6 +1887,13 @@ component A
 ---
 == type-geometry-outside-action
 component A:
+  derive over = scrollMetrics("feed") == none
+  view:
+    scroll id="feed" height=80:
+      text over ? "short" : "long"
+---
+== type-geometry-outside-action
+component A:
   derive hits = elementsFromPoint(10, 10)
   view:
     text hits.length.toString()
@@ -4976,3 +4983,28 @@ component Wrap(on: bool):
       else:
         children
         children
+---
+== type-id-mismatch
+type Deck = { id: Id<Deck> }
+type Card = { id: Id<Card> }
+component A:
+  state deck = parseId<Deck>("a")
+  view:
+    select bind=deck aria-label="Deck":
+      option "Inbox" value=parseId<Deck>("a")
+      option "Travel" value=parseId<Card>("b")
+---
+== type-id-raw
+type Deck = { id: Id<Deck> }
+component A:
+  state deck = parseId<Deck>("a")
+  view:
+    select bind=deck aria-label="Deck":
+      option "Inbox"
+---
+== lower-hit-slop
+component App:
+  state on = false
+  view:
+    box -exact-hit-slop=12:
+      input type="checkbox" switch bind=on -exact-hit-slop=12 aria-label="Wi-Fi"

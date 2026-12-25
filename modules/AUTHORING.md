@@ -118,6 +118,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
+| [`screen-capture`](https://exact.expo.dev/docs/platforms/windows#take-a-picture-of-every-display) | Windows | `device.screen-capture` | None |
 | `speech` | iOS, macOS | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription` |
 | [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
 | [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
@@ -801,8 +802,7 @@ The first page now shows “blue jay”. Changing an operation from `async`
 to `read` changes the module interface and requires a new app build.
 
 Android, the web and Linux use their own [provider entries](#implement-the-same-member-on-each-host)
-with the same Contract. Linux supports required scalar arguments and
-scalar results or records of scalars.
+with the same Contract. Linux supports required scalar arguments.
 
 ## Cancel a thumbnail read when its key changes
 
@@ -923,8 +923,8 @@ import against its own `packages` list in `app.json` and its own
 |---|---|---|
 | Web | Export operations from one `web/index.mjs`, `index.js` or `index.ts`. Each receives an options object and a context with an abort signal. Export `implementation(context)` for per-session state. | Use statically resolvable imports within the app. The publisher bundles lazy imports into the same content-addressed module. A second output such as an extracted CSS file requires separate packaging. |
 | iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation, stream or published value named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used to name arguments, record types and fields, view properties or view commands, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a Swift package under `SDK/<Product>/Package.swift` in the platform directory. Use the product name for its directory. [Pin Swift dependencies](#pin-swift-dependencies) in `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. Put Metal shaders (`.metal`) and their headers beside the Swift files. A shader in `ios/` or `macos/` includes a shared header as `"../apple/Name.h"`. The build compiles the shaders of all selected modules into the app's default library, which [`makeDefaultLibrary()`](https://developer.apple.com/documentation/metal/mtldevice/makedefaultlibrary()) and SwiftUI's [`ShaderLibrary.default`](https://developer.apple.com/documentation/swiftui/shaderlibrary) open, so give each function a name of its own. An iOS module without Swift sources can [answer its operations in Rust](#write-an-ios-provider-in-rust). |
-| Android | Put Kotlin sources under `android/` in the generated package. Implement a suspending function with `ExactModuleContext` first, followed by the declared arguments in order. | Place JARs and AARs alongside the Kotlin provider. Give resource libraries distinct namespaces. A byte-identical shared archive is packaged once. |
-| Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. Use GTK from `exact_linux::desktop::views::gtk`. Operation arguments and view props must be required `bool`, `number`, `string` or `Id<T>` values, and view events take no payload or one of those types. A result can also be `unit` or a record of such fields. A Linux module can require at most one capability: `clipboard.write` or `media.camera`. With a capability, it needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. Streams and published values are refused. An app that uses Linux modules cannot also use an `app.ts` worker, a Rust query worker or custom protocol handlers. |
+| Android | Put Kotlin sources under `android/` in the generated package. Implement a suspending function with `ExactModuleContext` first, followed by the declared arguments in order. The class path holds Kotlin's standard library without `kotlinx.coroutines`: to wait, use `suspendCoroutine` with an Android callback or a `Handler`. | Place JARs and AARs alongside the Kotlin provider. Give resource libraries distinct namespaces. A byte-identical shared archive is packaged once. |
+| Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. Use GTK from `exact_linux::desktop::views::gtk`. Operation arguments and view props must be required `bool`, `number`, `string` or `Id<T>` values, and view events take no payload or one of those types. A result can be `unit`, one of those types or a record, and a record can hold lists, optional fields and other records. A Linux module can require at most one capability: `clipboard.write` or `media.camera`. With a capability, it needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. Streams and published values are refused. An app that uses Linux modules cannot also use an `app.ts` worker, a Rust query worker or custom protocol handlers. |
 | Windows | Put the provider in one `windows/lib.rs`, written as for Linux. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. Any other file or directory in `windows/` is refused. | Call Win32 through `super::api::windows_sys`, the [`windows-sys`](https://docs.rs/windows-sys) crate. The provider can use no other crate. Arguments and results are those of a Linux operation. A module can require `clipboard.write` and `device` grants that the app lists. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. For a stream, the function also takes a `Sender`, and a stream can have arguments. `present` operations, published values and views are refused. The app can also have an `app.ts`, though `app.ts` cannot call the module. |
 
 For a Swift package that returns records, see [Reuse a Swift package
@@ -1007,9 +1007,8 @@ with the message `native provider declined the request`. After a panic, the
 module’s later calls in that session fail too. Save files under
 `context.data_dir()`. Create the directory first.
 
-Arguments are those of a Linux operation. A result can also hold lists,
-optional fields and other records, as in
-`type Page = { rows: Row[], best: Row? }`, but no bytes or enums. Views,
+Arguments and results are those of a Linux operation, as in
+`type Page = { rows: Row[], best: Row? }`. A result has no bytes or enums. Views,
 streams, published values and `present` operations need Swift. The build needs
 [Rust](https://rustup.rs) and the target `aarch64-apple-ios`, or
 `aarch64-apple-ios-sim` for the simulator. Each module in Rust brings its
@@ -1029,9 +1028,11 @@ the same platform. Keep nested executable code out of the bundle.
 The simulator and macOS builders sign the embedded code before the app.
 A device build needs a provisioning profile and a signature before installation.
 
-An Android AAR can supply compiled classes, resources and permissions
-you approve in `app.json` under `android.permissions`. The builder compiles
-resources with `aapt2`. Check resource names for conflicts across packages.
+An Android AAR can supply compiled classes, resources and native libraries.
+Approve the permissions it requests in `app.json` under `android.permissions`
+and [its native code](#approve-native-code-in-an-android-library) under
+`android.contributions`. The builder compiles resources with `aapt2`. Check
+resource names for conflicts across packages.
 Files in `res/raw` can also have no extension or end in `.binarypb`.
 
 The builder collects nonempty `third_party_licenses.txt` files from AARs
@@ -1157,10 +1158,43 @@ Run `exact check android` or `exact build android --plan` to check selected
 module manifests and adjacent AARs and JARs. Archive inspection requires
 `python3`. Neither command runs Gradle. A full build also checks the libraries
 Gradle produces and resolves any remaining removals. Choose libraries
-without native shared objects, embedded assets or Prefab files. An AAR can
-hold AIDL files that only declare its own classes as parcelable, not
-interfaces. The builder leaves out a library’s baseline profile, which
-speeds up launches but changes no behavior.
+without embedded assets. An AAR can hold AIDL files that only declare its
+own classes as parcelable, not interfaces. The builder leaves out a
+library’s baseline profile, which speeds up launches but changes no behavior.
+
+### Approve native code in an Android library
+
+An AAR can carry compiled C or C++ code under `jni/`. Approve each file for
+`arm64-v8a` in `app.json`. Name a library from Gradle by its Maven coordinate
+with the version, and an AAR in the module by its path there.
+
+```json
+{
+  "android": {
+    "contributions": {
+      "org.maplibre.gl:android-sdk-opengl:13.6.1": [
+        "jni/arm64-v8a/libmaplibre.so"
+      ],
+      "android/meter.aar": ["jni/arm64-v8a/libmeter.so"]
+    }
+  }
+}
+```
+
+If an approval is missing, `exact check android` or the build prints the name
+and the entry to add. Native code runs with every permission of the app.
+
+Android apps from Exact run on 64-bit Arm. The builder skips the files for
+other processors, and `prefab/`, which only C++ builds use. Each approved file
+must support [16 KB pages](https://developer.android.com/guide/practices/page-sizes).
+It can load the [NDK libraries](https://developer.android.com/ndk/guides/stable_apis)
+of Android 10 and other approved files. Two libraries can include the same
+file, such as `libc++_shared.so`, only if the bytes match.
+
+In an app with approved native code, the shrinker keeps `native` methods and
+everything marked `@Keep` from `androidx.annotation` in all Android libraries,
+as Android's default rules do. If native code finds another class or method by
+name, keep it with a consumer rule.
 
 ### Keep Android classes used through reflection
 

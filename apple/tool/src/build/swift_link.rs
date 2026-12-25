@@ -46,6 +46,13 @@ impl swift_hooks::SwiftHooks {
         }
     }
 
+    pub(super) fn link_background_layers(&self, bridge: &mut String, sources: &mut Vec<PathBuf>) {
+        if self.background_layers {
+            *bridge += "#define EXACT_BACKGROUND_LAYERS 1\n";
+            sources.swift(!self.canvas, "gradient/BackgroundLayers");
+        }
+    }
+
     pub(super) fn emit_media_hooks(&self, out: &mut String) {
         use std::fmt::Write;
         if self.video || self.playback.audio {
@@ -212,8 +219,10 @@ pub(super) fn text_sources(
                     .all(|&id| plan.node(id).node_type != text)
         });
     sources.swift(standalone, "controls/TextControl");
-    if inline {
-        sources.push(root().join("apple/selection/InlineControls.swift"));
+    let pills = reloadable || selection::appkit::inline_pills(plan);
+    sources.swift(pills, "fonts/InlinePill");
+    sources.swift(inline, "selection/InlineControls");
+    if inline || pills {
         link_label_layout(sources);
     }
     (inline, standalone)
@@ -346,6 +355,7 @@ pub(super) fn select_opt_in_hosts(
         video,
         playback: own.config.playback,
         popover_side: own.config.popover_side,
+        background_layers: own.config.background_layers,
         button,
         app_accent,
         window_tint: reloadable || app_accent.is_some(),
@@ -372,6 +382,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.slider, "swift/Slider");
     hooks.slider_text = hooks.slider && (reloadable || exact_core_plan::needs_slider_text(plan));
     sources.swift(hooks.switch_control, "swift/Switch");
+    sources.swift(hooks.switch_control, "controls/SwitchSurround");
     sources.swift(
         hooks.file_picker || hooks.date_picker.any(),
         "swift/PickerButton",
@@ -423,6 +434,7 @@ pub(super) fn select_opt_in_hosts(
     hooks.font_lines =
         reloadable || !hooks.app_fonts.is_empty() || link::plan_uses_custom_fonts(plan);
     hooks.custom_fonts = hooks.font_lines || link::plan_uses_font_typography(plan);
+    hooks.middle_ellipsis = reloadable || selection::middle_ellipsis(plan);
     sources.swift(hooks.refresh, "refresh/RefreshHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
     sources.swift(hooks.custom_fonts, "fonts/FontsHost");
@@ -640,6 +652,7 @@ pub(super) fn compile_and_link(
         bridge += "#define EXACT_NO_FIELD_LENGTH\n";
     }
     hooks.link_popover_side(&mut bridge, &mut sources);
+    hooks.link_background_layers(&mut bridge, &mut sources);
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
     }
@@ -1195,7 +1208,7 @@ fn link_and_finalize(
         hooks.slider, "a range control", "Slider.swift" => ["SceneSlider"];
         hooks.field_decorations, "field decorations", "DecoratedTextArea.swift" => ["DecoratedTextArea", "ExactSceneFieldSpan", "ExactSceneFieldDecorations"];
         ctx.own.config.inline_atoms, "atom faces", "AtomText.swift and AtomCopy.swift" => ["AtomPill"];
-        hooks.switch_control, "a switch", "Switch.swift" => ["SceneSwitch"];
+        hooks.switch_control, "a switch", "Switch.swift and SwitchSurround.swift" => ["SceneSwitch", "SwitchSurround", "SwitchHolder"];
         hooks.file_picker, "file inputs", "FilePicker.swift" => ["SceneFilePicker"];
         hooks.date_picker.day, "date inputs", "DatePicker.swift" => ["SceneDatePicker"];
         hooks.date_picker.time, "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
@@ -1273,6 +1286,7 @@ fn link_and_finalize(
     if !entitlements.application_groups.is_empty() {
         share_target::package(ctx, &opts, &entitlements)?;
     }
+    watch::package(ctx, &opts)?;
     let product = publication::finalize_bundle(
         ctx.out,
         ctx.bundle.to_path_buf(),

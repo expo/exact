@@ -28,7 +28,7 @@ first(xs) -> T?
 firstGraphemes(text, n) -> string
 xs.flat() -> T[]
 floor(n) -> number
-formatDate(msOrDay, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short") -> string
+formatDate(msOrDay, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short"|"full") -> string
 formatDateRange(from, to, "medium"|"month-year"|"month-day") -> string
 formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string
 formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
@@ -38,11 +38,11 @@ formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min eas
 fragment(entry) -> string
 frame(id) -> Geometry  (action)
 go(router, location) -> Router
-s.includes(x) -> bool  (text or list)
+s.includes(x) -> bool  (text|list)
 s.indexOf(x) -> number
 s.isEmpty() -> bool
 xs.join(sep) -> string
-s.length -> number  (text or list)
+s.length -> number  (text|list)
 log(x) -> number
 xs.map(x => U) -> U[]
 max(a, b) -> number
@@ -61,6 +61,7 @@ replace(router, location) -> Router
 text.replaceAll(find, with) -> string
 reset(r, url) -> Router
 round(n) -> number  (half up)
+scrollMetrics(id) -> ScrollMetrics?
 searchParam(entry, name) -> string
 select(router, tab) -> Router
 sharedFiles(entry, name) -> SharedFiles
@@ -73,6 +74,7 @@ stack(router) -> Entry[]
 text.startsWith(prefix) -> bool
 sum(xs) -> number
 t("key", name=value) -> string
+timestampAt(day, "05:00", timeZone) -> number?
 n.toFixed(digits) -> string  (literal digits)
 text.toLowerCase() -> string
 top(router) -> Entry
@@ -134,7 +136,7 @@ ops: exact <verb> [web|ios] (target = test ID)
   no host: checkpoint · verify [--depth <n>] [--states <n>]
 
 how (snippets compile)
-a second screen, a sheet: Set `navigationPresentation="modal"`. Bind Cancel to `navigationBack` (`pattern list-detail`).
+a second screen, a sheet: Bind Cancel to `navigationBack` (`pattern list-detail`).
   routes nav:
     home "/":
       edit "/edit"
@@ -159,7 +161,7 @@ a second screen, a sheet: Set `navigationPresentation="modal"`. Bind Cancel to `
             text("New", role="heading")
             button(press=save, buttonStyle="bordered-prominent", aria-label="Save"):
               image("symbol:checkmark")
-a confirmation: Confirm via `aria-label`. Use `press` + `command="close"`, omit `press` for Cancel. Open via `command="show-modal"` or `showModal(id)`.
+a confirmation: Or open with `showModal(id)`. Cancel needs no `press`.
   state n = 1
   action remove:
     n = 0
@@ -174,9 +176,9 @@ a timer: `every(ms, act)` repeats. `after(ms, act)` runs once. `vocab timers`: `
   action step:
     now = performanceNow()
   text(`${now}`)
-keeping a value: Root `state` ≤16 KB (number/string/bool or option/list thereof). Store records in a source (`files-and-grants`).
+keeping a value: Root `state` ≤16 KB (number, string, bool, option or list). Store records in a source (`files-and-grants`).
   state units = "C" persist
-colour: Keep default accents and controls. Prefer `label`, `secondary-label`, `secondary-background`, `secondary-fill`, `system-red` over hex.
+colour: Keep default accents and controls. Prefer roles over hex: `label`, `secondary-fill`.
   main:
     text("Total", color="-exact-secondary-label")
     view(padding=12, background-color="-exact-secondary-background"):
@@ -206,7 +208,7 @@ a dated record: Log an `"iso"` day key. `formatDay` says Today/Yesterday, `utcOf
   action log:
     let at = time.epochAtZero + performanceNow()
     days = days.concat([formatDate(at, time.utcOffset, "iso")])
-a test, and verify: Tests start empty. `clock data`/`settle` land replies/transitions; `reload` keeps storage. `exact test` runs them; `exact verify` walks screens, URLs, replies (`--depth`, `--states`).
+a test, and verify: Tests start empty. `clock data`/`settle` land replies/transitions; `reload` keeps storage. `exact verify` walks screens, URLs, replies (`--depth`, `--states`).
   test "a pick stays":
     tap "pick"
     clock data
@@ -220,7 +222,7 @@ composing a screen: One primary action: `buttonStyle="filled"`. Put `input(type=
 
 rules
 - Event payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`.
-- Text `input`/`change` handlers can take an `InputEvent` after text.
+- Text `input`/`change` can pass an `InputEvent` after text.
 
 ```contract
 component App:
@@ -236,7 +238,7 @@ component App:
       input(type="checkbox", checked=on, change=setOn, aria-label="On")
 ```
 - `select(value=v, change=set)` holds `option("Label", value="x")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav:`, `tab`, `select(nav, name)`.
-- Numeric `min`/`max`/`step`. A negative `min` adds ± to `inputmode="decimal"`.
+- A negative `min` adds ± to `inputmode="decimal"`.
 - `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
 - `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
 - Not in Contract: abs sort reduce contains padStart parseInt.
