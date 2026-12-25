@@ -2892,6 +2892,7 @@ grow = [
   [226, "Apps can test typed HTTP and local module streams on a virtual clock and check that leaving a page cancels pending events."],
   [10, "Run app tests again when an svg is turned or a box is clipped. `exact test` runs an app without a host and accepts styles that only a host paints."],
   [37, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
+  [34, "A list whose window shrinks back shows the rows of its old reading position at once instead of a blank area."],
 ]
 
 [[piece]]
@@ -5142,6 +5143,7 @@ grow = [
   [15, "A source's `timeout` replaces the transfer's shorter limits, on Linux and Windows."],
   [6, "A button or context menu on a page opens a menu that sits beside the navigation stack on Linux and Windows."],
   [172, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
+  [8, "A list whose window shrinks back shows the rows of its old reading position at once instead of a blank area."],
 ]
 
 [[piece]]
