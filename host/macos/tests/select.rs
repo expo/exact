@@ -930,6 +930,17 @@ fn only_a_plan_that_cuts_a_line_in_its_middle_says_so() {
 }
 
 #[test]
+fn only_a_plan_with_room_between_lines_links_it() {
+    let config = MacosAppConfig::defaults_for("Room");
+    for (height, room) in [("1.5", false), ("\"-exact-gap(4px)\"", true)] {
+        let source = format!("component App:\n  view:\n    text \"One\" line-height={height}\n");
+        let plan = contract::compile(&source).unwrap();
+        let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(links.contains("func lineRoom("), room, "{height}");
+    }
+}
+
+#[test]
 fn wall_clock_follows_the_resource_even_without_a_timer() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/select");
     let config = MacosAppConfig::load(&app).unwrap();
