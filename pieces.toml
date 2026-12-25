@@ -861,6 +861,7 @@ grow = [
   [14, "A refused build names the app that an earlier build left in its output folder, and a changing direction on a native control has a remedy."],
   [2, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
   [10, "Show HEIC and AVIF photos on the Linux desktop with the decoders installed on the computer, and recommend their packages in a Debian package that holds such a photo (LLP 1231.000 D3)."],
+  [3, "`exact dev web` prints the warnings of the build (LLP 1272)."],
 ]
 
 [[piece]]
