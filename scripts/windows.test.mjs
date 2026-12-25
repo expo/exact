@@ -864,6 +864,31 @@ test('a launcher takes the pinned Bun installed beside the one that started it',
   } finally { rmSync(home,{recursive:true,force:true}); }
 });
 
+test.skipIf(process.platform !== 'win32')('an app server and the type check share a hidden console with the programs they start', async () => {
+  const dir=mkdtempSync(resolve(tmpdir(),'exact-console-')), found=resolve(dir,'console.json'), program=resolve(dir,'program.mjs');
+  writeFileSync(program,`import {dlopen} from 'bun:ffi';
+import {spawnSync} from 'node:child_process';
+import {renameSync,writeFileSync} from 'node:fs';
+const {GetConsoleProcessList,GetStartupInfoW}=dlopen('kernel32.dll',{GetConsoleProcessList:{args:['ptr','u32'],returns:'u32'},GetStartupInfoW:{args:['ptr'],returns:'void'}}).symbols;
+if(process.argv.includes('child')) { process.stdout.write(String(GetConsoleProcessList(new Uint32Array(16),16))); process.exit(0); }
+const started=new DataView(new ArrayBuffer(104)); GetStartupInfoW(started);
+const child=spawnSync(process.execPath,[import.meta.path,'child'],{encoding:'utf8'});
+// STARTF_USESHOWWINDOW with SW_HIDE.
+writeFileSync('console.part',JSON.stringify({hidden:(started.getUint32(60,true)&1)===1 && started.getUint16(64,true)===0,shared:Number(child.stdout)>1}));
+renameSync('console.part',${JSON.stringify(found)});
+`);
+  try {
+    for (const args of [['processes.mjs','supervise','1',dir,'console-test',process.execPath,program],['check-supervise.mjs',String(process.pid),program,'app']]) {
+      rmSync(found,{force:true});
+      const run=spawn(process.execPath,[resolve(import.meta.dir,args[0]),...args.slice(1)],{cwd:dir,detached:args[0]==='processes.mjs',stdio:['pipe','ignore','inherit']});
+      const ended=new Promise(done=>run.once('exit',done));
+      while(!existsSync(found) && run.exitCode===null) await new Promise(done=>setTimeout(done,20));
+      run.stdin.end(); await ended;
+      expect({program:args[0],...JSON.parse(readFileSync(found,'utf8'))}).toEqual({program:args[0],hidden:true,shared:true});
+    }
+  } finally { await removeBrowserProfile(dir); }
+},30000);
+
 test('setup selects supported pinned Binaryen archives on Windows and Unix', () => {
   expect(binaryenArchive('version_132','win32','x64')).toBe('binaryen-version_132-x86_64-windows.tar.gz');
   expect(binaryenArchive('version_132','darwin','arm64')).toBe('binaryen-version_132-arm64-macos.tar.gz');
