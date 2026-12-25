@@ -541,6 +541,7 @@ grow = [
   [8, "Run three web suites in the library's test program. The gate linked four test programs of the web publisher for most changes: the library's own and one each for the data pages, the paint edits and the request states."],
   [14, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
   [16, "A declared source can limit how long its requests take, and the page ends one that reaches its limit."],
+  [174, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
 ]
 
 [[piece]]
@@ -2808,6 +2809,7 @@ grow = [
   [7, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
   [17, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
   [128, "A declared source can limit how long its requests take. The engine ends one that reaches its limit, on every native host."],
+  [20, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
 ]
 
 [[piece]]
