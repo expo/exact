@@ -196,10 +196,19 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
     }
 }
 
+/// A value that a host refuses when it draws. It moves no box.
+pub(crate) fn drawing_value(key: &str) -> bool {
+    matches!(
+        key,
+        "value.style.clip_path" | "value.style.svg_mask" | "value.style.transform"
+    )
+}
+
 /// A style that moves no box in a session with no presenter, which measures every font alike.
 /// A style that would move one stays refused, because an authored test can measure it.
 pub(crate) fn moves_no_box(key: &str) -> bool {
     key == "value.style.outline_style"
+        || drawing_value(key)
         || key
             .strip_prefix("style.")
             .and_then(crate::vocab::StyleId::from_name)

@@ -11,6 +11,7 @@ fn seeded_route_request_templates_refuse_missing_and_duplicate_hooks() {
         "/*request.grant*/",
         "/*request.send*/",
         "/*request.decode*/",
+        "/*request.limit*/",
         "/*request.retire*/",
     ] {
         for seed in ["".to_owned(), anchor.repeat(2)] {
