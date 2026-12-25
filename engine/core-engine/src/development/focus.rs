@@ -76,7 +76,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::Accepted;
         }
         if let Some((old, _)) = self.live_focus() {
-            let verdict = self.dispatch_focus(old, false, writes, Verdict::Accepted);
+            let verdict = self.dispatch_focus(old, false, None, writes, Verdict::Accepted);
             if verdict != Verdict::Accepted {
                 return verdict;
             }
@@ -88,7 +88,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         self.inspect.dev.as_mut().unwrap().focused = None;
         if let Some((id, _)) = target {
-            let verdict = self.dispatch_focus(id, true, writes, Verdict::Accepted);
+            let verdict = self.dispatch_focus(id, true, None, writes, Verdict::Accepted);
             if verdict != Verdict::Accepted {
                 return verdict;
             }

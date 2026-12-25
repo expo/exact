@@ -802,7 +802,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         return verdict;
                     }
                 }
-                self.dispatch_focus(id, check, writes, Verdict::Accepted)
+                // Other hosts send no related control.
+                let related = if check || cfg!(all(exact_core_product, not(exact_host_appkit))) {
+                    None
+                } else {
+                    value.split_once(' ').and_then(|(node, generation)| {
+                        let next = Target::new(
+                            target.revision,
+                            node.parse().ok()?,
+                            generation.parse().ok()?,
+                        );
+                        self.live_native_slot(next, true)
+                            .filter(|other| *other != id)
+                    })
+                };
+                self.dispatch_focus(id, check, related, writes, Verdict::Accepted)
             }
             NativeEvent::LocalDrop
             | NativeEvent::LocalDropPreviewed
