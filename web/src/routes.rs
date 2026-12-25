@@ -781,6 +781,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
             selected.facts.transactional.get_or_init(|| true);
         }
         crate::mutation::script(&selected, page, census, census.development, Some(plan))?;
+        let functions = selected.facts.printed_fns.take();
+        plan.facts.printed_fns.borrow_mut().extend(functions);
         let materials = selected.facts.materials.take();
         plan.facts.materials.borrow_mut().extend(materials);
         let part_rules = selected.facts.part_rules.take();

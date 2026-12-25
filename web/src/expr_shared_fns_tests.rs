@@ -353,6 +353,30 @@ component App:
 }
 
 #[test]
+fn an_inlined_call_reads_its_resource_argument_once() {
+    let source = format!(
+        r#"{SOURCES}
+fn describe(items: Row[]) -> string =
+  `The list has ${{items.length}} entries and ${{items.length}} rows in total`
+component App:
+  resource rows = load() as shape Row[] else empty()
+  derive one = describe(rows.length > 10 ? rows : [Row(id="fallback")])
+  derive two = describe([Row(id=rows.length.toString())])
+  derive three = describe([Row(id=(rows.length + 1).toString())])
+  view:
+    column:
+      text one
+      text two
+      text three
+"#
+    );
+    let html = build(&source).unwrap();
+    assert_eq!(shared(&html).len(), 1);
+    let (_, script) = html.split_once("<script").unwrap();
+    assert_eq!(script.matches("fallback").count(), 1);
+}
+
+#[test]
 fn a_function_called_from_three_derives_is_printed_once() {
     let source = r#"fn label(name: string, n: number) -> string =
   n > 10 ? `${name} has more than ten items in the list` : `${name} has ${n.toFixed(2)} items in the list`
@@ -411,6 +435,7 @@ fn a_colour_page_prints_each_long_function_once() {
         .map(|shown| {
             let source = colors(shown);
             let (before, after) = (in_place(&source).unwrap(), build(&source).unwrap());
+            println!("{shown}: {} to {} bytes", before.len(), after.len());
             assert!(after.len() < before.len(), "{shown}");
             (before.len(), after.len())
         })

@@ -503,7 +503,7 @@ fn lower_ops(
                     if !scope.alternatives
                         && value.value.is_none()
                         && !value.simple_read()
-                        && reused(plan, &ops[at + 1..], calls, locals.len())
+                        && reused(&ops[at + 1..], locals.len())
                     {
                         if ordered {
                             materialize(format!("l{}", i.pc), &mut value, &mut statements);

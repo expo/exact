@@ -100,30 +100,11 @@ pub(super) fn hint_values(entry: &Entry, hints: &mut BTreeSet<String>) {
 
 // Function arguments and lexical values are strict, kept values. A use inside
 // a callback is repeated even when it occurs only once in the bytecode.
-pub(super) fn reused(
-    plan: &Plan,
-    ops: &[exact_plan::bytecode::Instruction],
-    calls: &[super::fns::Call],
-    id: usize,
-) -> bool {
+pub(super) fn reused(ops: &[exact_plan::bytecode::Instruction], id: usize) -> bool {
     let (mut depth, mut reads) = (0, 0);
     let mut callbacks = Vec::new();
-    let mut after = 0;
-    for i in ops.iter() {
-        if i.pc < after {
-            continue;
-        }
+    for i in ops {
         callbacks.retain(|end| *end > i.pc);
-        // A shared body reads its argument once, at the call.
-        if let Some(call) = super::fns::Call::at(plan, calls, i.pc) {
-            after = call.end;
-            let local = (Opcode::LoadLocal, id as u64);
-            reads += call.args.iter().filter(|arg| **arg == local).count();
-            if reads > 1 || reads == 1 && !callbacks.is_empty() {
-                return true;
-            }
-            continue;
-        }
         match i.op {
             Opcode::BindLocal => depth += 1,
             Opcode::DropLocal if depth == 0 => break,

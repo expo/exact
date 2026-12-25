@@ -365,9 +365,9 @@ For a distance, write `sqrt(x * x + y * y)`. To place a point on a circle, use `
 
 Use `cbrt(x)` for a real cube root, including when `x` is negative. Use `pow(x, y)` for other powers, `exp(-rate * time)` for exponential decay and `log(x)` for a natural logarithm. These functions work in a package’s `fn` and in a live `derive`. The web prints the same digits as the native hosts, including after a state change.
 
-A `fn` can call other `fn`s, up to 32 deep. Every call counts the steps of the body it calls, and all the calls in an app can count 32,768 steps. Past a limit, the error names the chain of calls and the three `fn`s with the most steps. To stay below it, give a value that several places read its own `derive`, or move a long calculation to `app.ts` behind a `resource`.
+A `fn` can call other `fn`s, up to 32 deep. Every call counts the steps of the body it calls, and all the calls from one expression can count 32,768 steps. Past a limit, the error names the chain of calls and the three `fn`s with the most steps. To stay below it, give a value that several places read its own `derive`, or move a long calculation to `app.ts` behind a `resource`.
 
-A web page writes a long `fn` once and calls it, when that is shorter than a copy at each place. The values are the same either way.
+A web page can write a long `fn` once and call it when that takes fewer bytes. Pages that use only simple scalar state and expressions that count list steps for paged resources keep the body at each call.
 
 To check a function each time the app compiles, add an [assertion](testing.md#check-values-when-the-app-compiles).
 

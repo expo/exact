@@ -88,6 +88,7 @@ impl FnBudget {
         self.chain.push(name.to_owned());
         if depth > MAX_FN_DEPTH {
             let (chain, largest) = self.spenders();
+            self.chain.pop();
             return err(
                 "lower-fn-depth",
                 format!("{chain} calls go more than {MAX_FN_DEPTH} deep. The most steps so far: {largest}. Give a value that several places read its own `derive`, and move a long calculation to `app.ts` behind a `resource`"),
@@ -95,7 +96,9 @@ impl FnBudget {
             );
         }
         if self.expansions >= MAX_FN_EXPANSIONS {
-            return self.too_large(&format!("{MAX_FN_EXPANSIONS} calls"), span);
+            let error = self.too_large(&format!("{MAX_FN_EXPANSIONS} calls"), span);
+            self.chain.pop();
+            return error;
         }
         self.expansions += 1;
         self.spent.entry(name.to_owned()).or_default().1 += 1;
