@@ -118,6 +118,32 @@ fn recipe_app(blocks: &[Block], block: &Block, source: &str) -> Scratch {
         manifest["packages"] = serde_json::json!(["@exact/clipboard"]);
         manifest["grants"] = serde_json::json!(["clipboard.write"]);
     }
+    if block.doc.ends_with("sentry.md") {
+        // Exercise the recipe against its real module contract without installing the SDKs.
+        // The checkout browser test runs the full web provider.
+        manifest["packages"] = serde_json::json!(["local/reporter"]);
+        let app: String = blocks
+            .iter()
+            .filter(|b| b.info == "ts app.ts")
+            .map(|b| b.body.as_str())
+            .collect();
+        examples::write(&dir.0, "app.ts", app);
+        let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/sentry");
+        for file in [
+            "report.ts",
+            "build-id.ts",
+            "modules/reporter/module.contract",
+            "modules/reporter/apple/Reporter.swift",
+            "modules/reporter/android/Reporter.kt",
+        ] {
+            examples::write(&dir.0, file, fs::read(sample.join(file)).unwrap());
+        }
+        examples::write(
+            &dir.0,
+            "modules/reporter/web/index.mjs",
+            "export function implementation() { return { async initialize() {}, async captureException() { return 'test'; } }; }",
+        );
+    }
     if block.doc.ends_with("combobox.md") {
         manifest["web_mounted_references"] = true.into();
     }
@@ -146,4 +172,47 @@ fn recipe_app(blocks: &[Block], block: &Block, source: &str) -> Scratch {
     }
     fs::write(dir.0.join("app.json"), manifest.to_string()).unwrap();
     dir
+}
+
+#[test]
+fn translated_text_guide_distinguishes_launch_from_switching() {
+    let guide = include_str!("../../../docs/site/pages/contract.md");
+    let (_, section) = guide.split_once("### Translated text\n").unwrap();
+    let block = |text: &'static str, tag: &str| {
+        let (_, code) = text.split_once(&format!("```{tag}\n")).expect(tag);
+        code.split_once("\n```").unwrap().0.as_bytes()
+    };
+    let app = Scratch::new(&[
+        ("app.json", block(guide, "json app.json")),
+        ("app.contract", block(section, "contract")),
+        ("strings/en.json", block(section, "json strings/en.json")),
+        ("strings/de.json", block(section, "json strings/de.json")),
+    ]);
+    let check = |host: &str| exact_cli::run(&["check".into(), host.into()], &app.0);
+    let hosts = [
+        "ios", "android", "macos", "linux", "windows", "web", "--strict",
+    ];
+    for host in hosts {
+        let out = check(host);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+
+    let switch = block(section, "contract app.contract");
+    std::fs::write(app.0.join("app.contract"), switch).unwrap();
+    for host in hosts {
+        let out = check(host);
+        if matches!(host, "web" | "macos" | "--strict") {
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+            continue;
+        }
+        assert_eq!(out.exit_code, 1, "{host}");
+        assert!(
+            out.findings
+                .iter()
+                .any(|d| d.message.contains("setLocale")
+                    && d.message.contains("let the host choose")),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
 }

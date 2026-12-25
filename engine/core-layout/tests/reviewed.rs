@@ -462,36 +462,6 @@ fn refused(verdict: Result<SlotId, CoreVerdict>) -> Option<&'static str> {
     }
 }
 
-/// An absolutely positioned box with `align-self: end` and automatic insets, in a
-/// positioned block: the block solver has no positioned alignment and says so. The
-/// box is not published at its static position as if the property were absent.
-#[test]
-fn a_positioned_boxs_own_alignment_reaches_the_solver_and_is_refused_by_name() {
-    let mut s = session();
-    let verdict = s.turn(|t| {
-        let space = Constraints::new(800 * 64, 600 * 64);
-        let parent = site(&[
-            (StylePropId::POSITION, StyleValue::Keyword(1)),
-            (StylePropId::WIDTH, px(400)),
-            (StylePropId::HEIGHT, px(200)),
-        ]);
-        let parent = t.layout_node("", None, LayoutKind::Container, space, parent)?;
-        let child = site(&[
-            (StylePropId::POSITION, StyleValue::Keyword(2)),
-            (StylePropId::WIDTH, px(30)),
-            (StylePropId::HEIGHT, px(40)),
-            (StylePropId::ALIGN_SELF, StyleValue::Keyword(3)),
-        ]);
-        let child = t.layout_node("", Some(parent), LayoutKind::Container, NONE, child)?;
-        t.into_view(|q| q.layout(child).map(|_| child))
-    });
-    assert_eq!(refused(verdict), Some("layout.positioned-block-alignment"));
-    assert_eq!(
-        LayoutRefusalKey::PositionedBlockAlignment.key(),
-        "layout.positioned-block-alignment"
-    );
-}
-
 /// `flex-basis` applies only to flex items (CSS Flexbox 1 §7.2.3): a block's child
 /// fills its width whatever the basis says.
 #[test]
@@ -547,6 +517,18 @@ fn only_a_written_stretch_stretches_an_image_in_a_grid() {
     assert_eq!(image(&[]), in_px(0, 0, 100, 10));
     let stretch = (StylePropId::ALIGN, StyleValue::Align(Align::Stretch));
     assert_eq!(image(&[stretch]), in_px(0, 0, 600, 60));
+}
+
+/// A row caps an image's automatic minimum at its maximum width. The maximum does not first
+/// go through the ratio to a height and back, which rounds 96 px to 95.94.
+#[test]
+fn an_image_in_a_row_is_as_wide_as_its_maximum() {
+    let style = [
+        (StylePropId::MAX_WIDTH, px(96)),
+        (StylePropId::FLEX_BASIS, px(0)),
+    ];
+    let image = only_child(&[FLEX], LayoutKind::Image, &style, Some((100., 10.)));
+    assert_eq!(image.width, 96 * 64);
 }
 
 const COLUMN: (StylePropId, StyleValue) = (
@@ -734,17 +716,15 @@ fn a_grid_past_its_track_limit_is_refused_by_name() {
     );
 }
 
-/// A grid that declares a column template on a driver with no template resolver is
-/// refused as malformed, not laid out with no declared columns.
+/// Both axes need a template resolver even when the grid has only one child.
 #[test]
 fn a_grid_template_without_a_resolver_is_refused() {
-    let grid = |columns: Option<u32>| {
+    let grid = |property: Option<StylePropId>| {
         let mut s = session();
         s.turn(|t| {
             let space = Constraints::new(800 * 64, 600 * 64);
             let mut rules = vec![(StylePropId::DISPLAY, StyleValue::Display(Display::Grid))];
-            rules
-                .extend(columns.map(|id| (StylePropId::GRID_COLUMNS, StyleValue::GridColumns(id))));
+            rules.extend(property.map(|p| (p, StyleValue::GridTracks(1))));
             let grid = t.layout_node("", None, LayoutKind::Container, space, site(&rules))?;
             let cell = site(&[(StylePropId::HEIGHT, px(1))]);
             t.layout_node("", Some(grid), LayoutKind::Container, NONE, cell)?;
@@ -752,16 +732,14 @@ fn a_grid_template_without_a_resolver_is_refused() {
         })
     };
     assert!(grid(None).is_ok());
-    assert!(
-        matches!(
-            grid(Some(1)),
+    for axis in [StylePropId::GRID_COLUMNS, StylePropId::GRID_ROWS] {
+        assert!(matches!(
+            grid(Some(axis)),
             Err(CoreVerdict::Refused(RefusalCause::Fault(
                 CoreFault::MalformedStyle
             )))
-        ),
-        "{:?}",
-        grid(Some(1)).map(|_| ())
-    );
+        ));
+    }
 }
 
 /// A field's sample is measured at the width it is offered: with the monospace grid and

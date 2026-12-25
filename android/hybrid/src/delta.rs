@@ -1,7 +1,7 @@
 //! Scene delta wire encoding for [`Session`].
 
 use exact_scene::{
-    flag, ClipRect, Font, Heading, Kind, Label, Paint, Revision, Role, Snapshot, Table, Text,
+    flag, ClipRect, Font, Heading, Kind, Label, Node, Paint, Revision, Role, Snapshot, Table, Text,
     TextColour, TextStyle,
 };
 #[cfg(exact_native)]
@@ -37,6 +37,11 @@ pub(crate) const MASK_TEXT_STR: u8 = 1 << 6;
 pub(crate) const MASK_META_STR: u8 = 1 << 7;
 pub(crate) const MASK_ALL: u8 = 0xFF;
 
+/// What `Session::sent_nodes` keeps of a node.
+fn sent_state(n: &Node) -> (u32, bool) {
+    (n.generation, n.flags & flag::DISABLED != 0)
+}
+
 #[inline]
 fn child_authored_inert(
     snapshot: &Snapshot,
@@ -59,6 +64,52 @@ fn update_inert(sent: &mut BTreeSet<u32>, id: u32, inert: bool) -> bool {
 }
 
 impl Session {
+    #[cfg(all(exact_native, exact_android_frames))]
+    fn encode_frames(&mut self, buf: &mut Vec<u8>, entries: &[(u32, u8)]) {
+        use exact_core_engine::HostCommand::ReloadFrame;
+        use exact_core_plan::{node_bindings, vocab::PropId, BindingKey};
+        use exact_scene::{Target, WebViewSource};
+
+        let plan = self.engine.plan();
+        let header = &self.snapshot.header;
+        for &(id, mask) in entries {
+            if mask & MASK_META_STR == 0 {
+                continue;
+            }
+            let Some((_, source)) = self.snapshot.row::<WebViewSource>(id) else {
+                continue;
+            };
+            let target = Target::new(
+                header.revision,
+                id,
+                self.snapshot.item(id).unwrap().node.generation,
+            );
+            let Some(site) = self.engine.webview_policy(header.session, target) else {
+                continue;
+            };
+            let node = plan.node(exact_plan::NodesId(site - 1));
+            let scripts = node_bindings(plan, &node).any(|b| {
+                b.is_prop(PropId::Sandbox) && b.direct_text(plan) == Some("allow-scripts")
+            });
+            buf.extend_from_slice(b"EXWF");
+            push_u32(buf, id);
+            let load = node
+                .handlers
+                .iter()
+                .any(|id| plan.handler(id).event == exact_plan::EventKind::Load);
+            buf.push(u8::from(scripts) | (u8::from(load) << 1));
+            push_str(buf, source);
+        }
+        self.host_commands.retain(|command| {
+            if let ReloadFrame(id) = command {
+                buf.extend_from_slice(b"EXWR");
+                push_u32(buf, *id);
+                return false;
+            }
+            true
+        });
+    }
+
     fn rebuild_sent_inert(&mut self) {
         self.sent_inert.clear();
         self.sent_entry_nodes.clear();
@@ -103,15 +154,6 @@ impl Session {
         }
     }
 
-    #[inline]
-    fn placeholder_role_argb(&self, _dark: bool) -> Option<u32> {
-        #[cfg(exact_dynamic_colours)]
-        if let Some(p) = self.dynamic_colours.palette {
-            return Some(p.role(dynamic_colours::MaterialRole::OnSurfaceVariant, _dark));
-        }
-        None
-    }
-
     // A theme refresh and a full revision use the same scene order and metadata.
     fn whole_entries(&mut self, _gestures: &mut Vec<(u32, String)>) -> Vec<(u32, u8)> {
         self.sent_nodes.clear();
@@ -154,7 +196,7 @@ impl Session {
         let mut gestures = Vec::new();
         let ids = self.whole_entries(&mut gestures);
         #[cfg(all(exact_native, exact_dialogs))]
-        let _ = self.dialogs.update_hidden_roots(&self.snapshot, None, true);
+        self.follow_all_windows();
         self.encode_nodes(rev, generation, true, None, &[], &[], &ids, &gestures, &[]);
     }
 
@@ -249,11 +291,10 @@ impl Session {
             }
         }
 
-        let covered = self.snapshot.cover_roots().collect();
+        #[allow(unused_mut)]
+        let mut covered = self.snapshot.cover_roots().collect();
         #[cfg(all(exact_native, exact_dialogs))]
-        let flipped_dialogs = self
-            .dialogs
-            .update_hidden_roots(&self.snapshot, Some(rev), whole);
+        let flipped_dialogs = self.follow_windows(Some(rev), whole, &mut covered);
         let snapshot = &self.snapshot;
         let mut masks: HashMap<u32, u8> = HashMap::with_capacity(rev.nodes.len() + 16);
         let mut order: Vec<u32> = Vec::with_capacity(rev.nodes.len() + 16);
@@ -278,6 +319,13 @@ impl Session {
             #[cfg(all(exact_native, exact_date_input))]
             if _item.node.kind == Kind::Date as u32 && bit & (MASK_TEXT_STR | MASK_META_STR) != 0 {
                 *entry |= MASK_META_STR | MASK_TEXT_STR;
+            }
+            #[cfg(all(exact_native, exact_select_control))]
+            if let Some(select) = crate::fields::changed_select(snapshot, id, bit) {
+                *masks.entry(select).or_insert_with(|| {
+                    order.push(select);
+                    0
+                }) |= MASK_META_STR | MASK_TEXT_STR;
             }
         };
 
@@ -352,6 +400,10 @@ impl Session {
             self.prev_quiet = feedback;
             for n in &rev.nodes {
                 add_mask(n.node, MASK_GEOM | MASK_CHILDREN);
+                #[cfg(all(exact_native, exact_dynamic_colours))]
+                if n.kind == Kind::Button as u32 && snapshot.row::<ButtonFace>(n.node).is_some() {
+                    add_mask(n.node, MASK_PAINT | MASK_TEXT_STYLE);
+                }
             }
             if !inert_toggled.is_empty() {
                 let mut visited: BTreeSet<u32> = inert_toggled.keys().copied().collect();
@@ -417,7 +469,7 @@ impl Session {
             #[cfg(exact_native)]
             mark_rows!(materials, MASK_PAINT);
             #[cfg(exact_native)]
-            mark_rows!(button_faces, MASK_PAINT | MASK_META_STR);
+            mark_rows!(button_faces, MASK_PAINT | MASK_META_STR | MASK_TEXT_STYLE);
             #[cfg(all(exact_native, exact_scene_admission))]
             let track_scopes =
                 had_sent_scopes || !self.sent_scopes.is_empty() || !rev.scopes.is_empty();
@@ -450,7 +502,9 @@ impl Session {
                             };
                             if !retained
                                 && snapshot.item(id).is_some_and(|item| {
-                                    self.sent_nodes.get(&id) == Some(&item.node.generation)
+                                    self.sent_nodes
+                                        .get(&id)
+                                        .is_some_and(|s| s.0 == item.node.generation)
                                 })
                             {
                                 moved.push(id);
@@ -485,6 +539,8 @@ impl Session {
                 );
                 #[cfg(exact_caret_color)]
                 for id in inv.caret {
+                    #[cfg(exact_dynamic_colours)]
+                    dynamic_colours::update_surface_chain(snapshot, id, &mut self.dynamic_colours);
                     add_mask(id, MASK_META_STR);
                 }
                 for &id in &inv.scheme {
@@ -523,6 +579,8 @@ impl Session {
             mark_rows!(clips, MASK_CLIP);
             mark_rows!(texts, MASK_TEXT_STR);
             mark_rows!(labels, MASK_META_STR);
+            #[cfg(all(exact_native, exact_android_frames))]
+            mark_rows!(webview_sources, MASK_META_STR);
             #[cfg(exact_native)]
             mark_rows!(fields, MASK_META_STR);
             #[cfg(exact_native)]
@@ -569,7 +627,7 @@ impl Session {
                     #[cfg(exact_native)]
                     Some(Table::Material) => MASK_PAINT,
                     #[cfg(exact_native)]
-                    Some(Table::ButtonFace) => MASK_PAINT | MASK_META_STR,
+                    Some(Table::ButtonFace) => MASK_PAINT | MASK_META_STR | MASK_TEXT_STYLE,
                     #[cfg(exact_dynamic_colours)]
                     Some(Table::ColourRoles) => MASK_PAINT | MASK_TEXT_STYLE,
                     #[cfg(exact_canvas_images)]
@@ -611,7 +669,9 @@ impl Session {
                     continue;
                 };
                 let mut mask = masks.get(&id).copied().unwrap_or(0);
-                let is_new = self.sent_nodes.get(&id) != Some(&item.node.generation);
+                let (generation, disabled) = sent_state(&item.node);
+                let sent = self.sent_nodes.get(&id);
+                let is_new = sent.map(|s| s.0) != Some(generation);
                 if force_full || is_new {
                     mask = MASK_ALL;
                 } else {
@@ -624,13 +684,20 @@ impl Session {
                     if item.node.flags & flag::SCROLLS != 0 {
                         mask |= MASK_SCROLL;
                     }
+                    // A disabled box's fade is in its opacity.
+                    if sent.is_some_and(|s| s.1 != disabled) {
+                        mask |= MASK_TEXT_STYLE;
+                    }
                     #[cfg(exact_native)]
                     if (mask & MASK_GEOM) != 0
                         && self
                             .snapshot
                             .row::<ButtonFace>(id)
                             .is_some_and(|(face, _)| {
-                                face.corner_style == 5 && (face.flags & (1 << 5)) == 0
+                                (face.corner_style == 5
+                                    || cfg!(exact_dynamic_colours)
+                                        && matches!(face.style, 2..=4 | 6..=8))
+                                    && (face.flags & (1 << 5)) == 0
                             })
                     {
                         mask |= MASK_PAINT;
@@ -745,7 +812,7 @@ impl Session {
                 continue;
             };
             let n = &item.node;
-            self.sent_nodes.insert(id, n.generation);
+            self.sent_nodes.insert(id, sent_state(n));
             if mask & MASK_CHILDREN != 0 {
                 self.sent_children.insert(id, item.children.clone());
             }
@@ -819,7 +886,7 @@ impl Session {
                     if let Some((a, _)) = self.snapshot.row::<SnapArea>(id) {
                         buf[flags_at] |= 1 << 6;
                         push_u32(&mut buf, a.owner);
-                        buf.extend([a.x_align as u8, a.y_align as u8]);
+                        buf.extend([a.x_align as u8, a.y_align as u8, a.stop_always as u8]);
                         push_floats(&mut buf, [a.x, a.y, a.width, a.height]);
                     }
                 }
@@ -940,7 +1007,7 @@ impl Session {
                 #[allow(unused_mut)]
                 let mut text_flags = 0u8;
                 #[allow(unused_mut)]
-                let mut opacity = 1.0f32;
+                let (mut opacity, mut styled) = (1.0f32, false);
                 #[allow(unused_mut)]
                 let (mut line_height, mut font_family, mut spacing, mut max_lines) = (0., 0, 0., 0);
                 #[cfg(exact_canvas_images)]
@@ -960,8 +1027,17 @@ impl Session {
                     is_symbol,
                     &mut text_color_opt,
                 );
+                #[cfg(exact_dynamic_colours)]
+                let caption = (is_symbol || n.kind == Kind::Text as u32)
+                    && self
+                        .snapshot
+                        .parent(id)
+                        .and_then(|pid| self.snapshot.item(pid))
+                        .is_some_and(|item| item.node.kind == Kind::Button as u32);
+                #[cfg(not(exact_dynamic_colours))]
+                let caption = false;
                 #[cfg(exact_canvas_images)]
-                if text_color_opt.is_none() && is_symbol {
+                if !caption && text_color_opt.is_none() && is_symbol {
                     text_color_opt = Some(self.default_on_surface_argb(dark));
                 }
                 #[cfg(not(exact_canvas_images))]
@@ -1002,12 +1078,17 @@ impl Session {
                 #[cfg(exact_native)]
                 if let Some((ef, _)) = self.snapshot.row::<Effect>(id) {
                     opacity = ef.opacity;
+                    styled = ef.disabled_styled != 0;
                     if ef.interactive == 0 {
                         text_flags |= 1 << 5;
                     }
                 }
-                if text_color_opt.is_none()
-                    && (n.kind == Kind::Text as u32 || crate::fields::field_surface(n.kind))
+                let opacity = n.drawn_opacity(opacity, styled);
+                if !caption
+                    && text_color_opt.is_none()
+                    && (n.kind == Kind::Text as u32
+                        || crate::fields::field_surface(n.kind)
+                        || cfg!(exact_dynamic_colours) && n.kind == Kind::Button as u32)
                 {
                     text_color_opt = Some(self.default_on_surface_argb(dark));
                 }
@@ -1059,7 +1140,14 @@ impl Session {
             }
 
             if mask & MASK_TEXT_STR != 0 {
-                push_row_str(&mut buf, self.snapshot.row::<Text>(id));
+                #[cfg(all(exact_native, exact_select_control))]
+                let chosen = crate::fields::chosen_title(&self.snapshot, id);
+                #[cfg(not(all(exact_native, exact_select_control)))]
+                let chosen = None::<String>;
+                match chosen {
+                    Some(title) => push_str(&mut buf, &title),
+                    None => push_row_str(&mut buf, self.snapshot.row::<Text>(id)),
+                }
             }
 
             if mask & MASK_META_STR != 0 {
@@ -1120,19 +1208,27 @@ impl Session {
                         }
                     }
                 }
+                #[cfg(all(exact_native, any(feature = "hit-slop", not(target_os = "android"))))]
+                if let Some((s, _)) = self.snapshot.row::<exact_scene::Slop>(id) {
+                    buf.push(0x20);
+                    push_floats(&mut buf, [s.top, s.right, s.bottom, s.left]);
+                }
                 crate::fields::encode_field_hints(
                     &mut buf,
                     &self.snapshot,
                     id,
                     dark,
                     false,
-                    self.placeholder_role_argb(dark),
+                    #[cfg(exact_dynamic_colours)]
+                    host_dark,
+                    #[cfg(exact_dynamic_colours)]
+                    self.dynamic_colours.palette.as_ref(),
                 );
             }
         }
 
         #[cfg(exact_native)]
-        encode_motion(
+        motion::encode_motion(
             &mut buf,
             &self.snapshot,
             if whole { None } else { _rev },
@@ -1162,7 +1258,7 @@ impl Session {
             );
             #[cfg(all(exact_native, exact_dialogs))]
             for r in &mut entry_rows {
-                if r.node_id != 0 && self.dialogs.hidden_roots.contains(&r.node_id) {
+                if r.node_id != 0 && self.dialogs.has_own_window(r.node_id) {
                     r.is_back_top = false;
                 }
             }
@@ -1186,7 +1282,7 @@ impl Session {
             );
             #[cfg(all(exact_native, exact_dialogs))]
             for r in &mut entry_rows {
-                if r.node_id != 0 && self.dialogs.hidden_roots.contains(&r.node_id) {
+                if r.node_id != 0 && self.dialogs.has_own_window(r.node_id) {
                     r.is_back_incoming = false;
                 }
             }
@@ -1214,6 +1310,10 @@ impl Session {
             &node_entries,
             &mut self.live_videos,
         );
+        #[cfg(all(exact_native, exact_audio))]
+        self.encode_audio_tail(&mut buf, whole);
+        #[cfg(all(exact_native, exact_android_frames))]
+        self.encode_frames(&mut buf, node_entries);
         #[cfg(exact_vectors)]
         crate::vectors::encode_vector_tail(
             &mut buf,
@@ -1236,6 +1336,8 @@ impl Session {
         );
         #[cfg(all(exact_native, exact_gradients))]
         self.encode_gradient_tail(&mut buf, whole, _rev, node_entries, ignore_colour_scope);
+        #[cfg(all(exact_native, exact_backdrop_blur))]
+        self.encode_backdrop_tail(&mut buf, whole);
         #[cfg(all(exact_native, exact_dialogs))]
         crate::dialogs::encode_dialog_tail(
             &self.engine,
@@ -1283,7 +1385,6 @@ impl Session {
                 }
             }
         }
-
         self.delta_buf = buf;
     }
 }
@@ -1372,99 +1473,16 @@ fn push_row_str<R>(buf: &mut Vec<u8>, row: Option<&(R, String)>) {
 }
 
 #[inline]
-fn push_str(buf: &mut Vec<u8>, s: &str) {
+pub(crate) fn push_str(buf: &mut Vec<u8>, s: &str) {
     let bytes = s.as_bytes();
     push_u32(buf, bytes.len() as u32);
     buf.extend_from_slice(bytes);
-}
-
-// LLP 1215.005.000 D1. A height handle has an empty DSL. Keep its event
-// identity and ancestor distance independent of the optional string table.
-#[cfg(exact_native)]
-fn encode_motion(
-    buf: &mut Vec<u8>,
-    snapshot: &Snapshot,
-    patch: Option<&Revision>,
-    nodes: &[(u32, u8)],
-) {
-    use exact_scene::{NativeEvent, Transform};
-
-    let mut keys = BTreeSet::new();
-    if let Some(rev) = patch {
-        keys.extend(rev.transforms.iter().map(|row| row.node));
-        keys.extend(rev.gestures.iter().map(|row| row.node));
-        for r in &rev.removals {
-            if r.table == Table::Transform as u32 || r.table == Table::Gesture as u32 {
-                keys.insert(r.key as u32);
-            }
-        }
-    }
-    for &(id, mask) in nodes {
-        if (patch.is_none() || mask == MASK_ALL)
-            && (snapshot.row::<Transform>(id).is_some()
-                || snapshot
-                    .row::<Gesture>(id)
-                    .is_some_and(|(g, _)| g.target_depth > 0))
-        {
-            keys.insert(id);
-        }
-    }
-    keys.retain(|id| snapshot.item(*id).is_some());
-    if keys.is_empty() {
-        return;
-    }
-    buf.extend_from_slice(b"MOTN");
-    push_u32(buf, keys.len() as u32);
-    for id in keys {
-        let (kind, depth) = match snapshot.row::<Gesture>(id) {
-            Some((g, spec)) if g.target_depth > 0 => {
-                let kind = if spec.is_empty() {
-                    NativeEvent::HeightRelease
-                } else {
-                    NativeEvent::TransformGeometry
-                };
-                (kind as u32, g.target_depth)
-            }
-            _ => (0, 0),
-        };
-        let t = snapshot.row::<Transform>(id).map(|(t, _)| t);
-        let transform = t.map_or([0., 0., 1.], |t| [t.tx, t.ty, t.scale]);
-        let timing = t.filter(|t| t.transitions & 1 != 0).map(|t| t.scale_timing);
-        let curve = timing.unwrap_or_default();
-        for word in [id, kind, depth, t.map_or(0, |t| t.touch_action)] {
-            push_u32(buf, word);
-        }
-        push_floats(buf, transform);
-        #[cfg(exact_layout_motion)]
-        let layout = t
-            .filter(|t| t.transitions & 16 != 0)
-            .map(|t| t.layout_timing);
-        #[cfg(not(exact_layout_motion))]
-        let layout: Option<exact_scene::TransitionTiming> = None;
-        push_u32(
-            buf,
-            u32::from(timing.is_some()) | (u32::from(layout.is_some()) << 1),
-        );
-        encode_timing(buf, curve);
-        if let Some(curve) = layout {
-            encode_timing(buf, curve);
-        }
-    }
-}
-
-#[cfg(exact_native)]
-fn encode_timing(buf: &mut Vec<u8>, curve: exact_scene::TransitionTiming) {
-    push_u32(buf, curve.curve);
-    push_floats(buf, [curve.duration, curve.delay]);
-    if curve.curve == 6 {
-        push_floats(buf, [curve.x1, curve.y1, curve.x2, curve.y2]);
-    } else {
-        push_floats(buf, [curve.stiffness, curve.damping, curve.mass]);
-    }
 }
 
 #[cfg(any(exact_android_child_order, not(target_os = "android")))]
 mod children;
 #[cfg(any(exact_list_reveals, exact_field_commands))]
 mod commands;
+#[cfg(exact_native)]
+mod motion;
 mod positions;

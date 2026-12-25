@@ -199,7 +199,7 @@ impl Writer {
 
     fn store(&mut self, record: &Value) -> Result<(), String> {
         let bytes = serde_json::to_vec(record).map_err(|e| e.to_string())?;
-        self.record.write(&bytes)
+        self.record.write(bytes)
     }
 
     fn clear(&mut self) {
@@ -322,12 +322,11 @@ impl Sends {
             uncertain: false,
         };
         let ticket = work.capability.ticket();
-        // No pool reuse on the write path. A new connection makes one attempt.
         let result = thread::Builder::new()
             .name("exact-submit".into())
             .spawn(move || {
                 attempt.uncertain = true;
-                let result = reads::send(&reads::agent(), &work.method, &work.url, &work.body);
+                let result = reads::send(&work, answer.limit);
                 attempt.uncertain = match &result {
                     Ok(Reply::Response { status, .. }) => {
                         !matches!(status, 200..=299 | 400..=407 | 409..=499)
@@ -435,7 +434,7 @@ impl Http for Sends {
                 })
             {
                 request.answer.give(reads::refused("unbound HTTP source"));
-            } else if !write && work.method == "GET" {
+            } else if (!write || cfg!(feature = "web-writes")) && work.method == "GET" {
                 self.service.reads.submit(work, request.answer);
             } else if !write && work.method == "POST" && work.cacheable {
                 self.service

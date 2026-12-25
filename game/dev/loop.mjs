@@ -2,38 +2,22 @@
 // superseding, immutable generation directories, live O8/O14 whole-instance transactions,
 // post-commit O9 witness diffing, `restart`/`back`/`quit`, and loopback web+tune server
 // (LLP 1183.009 O6–O17, LLP 1229 D4 Slice 4).
-import { existsSync, mkdirSync, readFileSync, rmdirSync, watch as fsWatch, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmdirSync, watch as fsWatch, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { basename, join, posix, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { scanPaths } from '../scripts/determinism.mjs';
 import * as builds from './build-cache.mjs';
-import { Refusal } from './line.mjs';
+import { parseDevArgs, Refusal } from './line.mjs';
 import { pageHeaders } from './place.mjs';
-import { captureSnapshot, copyGenerationArtifacts } from './snapshot.mjs';
+import { captureSnapshot, copyGenerationArtifacts, engineHead, ignoredPreview, previewJSON } from './snapshot.mjs';
 
-const IGNORE_WATCH = /(?:^|\/)(?:target|dist|dist-kept|node_modules|\.git|engine)(?:\/|$)|\.DS_Store$/;
-const DEV_USAGE = 'game dev [--window] [--port N] [--once]';
-
-/** Parses `game dev` CLI arguments; refuses unknown flags with usage. */
-export function parseDevArgs(args = []) {
-  const opts = { window: false, port: 8000, once: false };
-  for (let i = 0; i < args.length; i += 1) {
-    const flag = args[i];
-    if (flag === '--window') opts.window = true;
-    else if (flag === '--once') opts.once = true;
-    else if (flag === '--port') {
-      const next = Number(args[++i]);
-      if (!Number.isInteger(next) || next < 0 || next > 65535) {
-        throw new Refusal(`--port requires an integer 0..65535`, DEV_USAGE);
-      }
-      opts.port = next;
-    } else {
-      throw new Refusal(`game dev has no option "${flag}"`, DEV_USAGE);
-    }
-  }
-  return opts;
+function watchGame(game, snapshotDir, edit) {
+  return fsWatch(game.dir, { recursive: true }, (_, filename) => {
+    if (!filename || !ignoredPreview(String(filename).replace(/\\/g, '/'), game.dir, snapshotDir)) edit();
+  });
 }
+export { parseDevArgs };
 
 /**
  * Spawns a compiled desktop binary with `--reload-stdio` and exposes an async JSONL `O14` client.
@@ -569,13 +553,7 @@ export function createLoopController({
 
   /** Event-driven filesystem watch (zero polling, Law 10). */
   function startWatching() {
-    if (watcher || closed) return watcher;
-    watcher = fsWatch(game.dir, { recursive: true }, (_event, filename) => {
-      if (!filename || closed) return;
-      const rel = String(filename).replace(/\\/g, '/');
-      if (IGNORE_WATCH.test(rel)) return;
-      notifyChange().catch(() => {});
-    });
+    if (!closed) watcher ??= watchGame(game, snapshotDir, () => notifyChange().catch(() => {}));
     return watcher;
   }
 
@@ -618,7 +596,7 @@ export function createLoopController({
 
 // Serve immutable web generations and stream updates on loopback (LLP 1183.009 O7).
 export function startWebReloadServer({
-  game,
+  descriptor,
   cacheRoot,
   port = 0,
   tuneHandler = null,
@@ -656,13 +634,14 @@ export function startWebReloadServer({
   };
   // Importing the host reserves startup for the author, even if play waits
   // for a button. The default for a bare canvas imports it only as needed.
-  const pageHost = `import { mountReloadShell } from '/dev/web-shell.mjs';
+  const pageHost = `import { mountReloadShell, parsePreview } from '/dev/web-shell.mjs';
 import { decode } from '/dev/bridge-read.mjs';
+const settings = parsePreview(${JSON.stringify(previewJSON({ keyMap, defaultArgs }))});
 const mounted = Promise.withResolvers();
 window.__exactReloadReady = mounted.promise;
 export async function open(canvas, options = {}) {
   if (window.__exactReload?.canvas === canvas) return window.__exactReload.ready;
-  const shell = mountReloadShell(canvas, options, ${JSON.stringify({ keyMap, defaultArgs })}, bind, publish);
+  const shell = mountReloadShell(canvas, options, settings, bind, publish);
   window.__exactReload = shell;
   mounted.resolve(shell);
   window.__exactReloadReady = Promise.resolve(shell);
@@ -687,7 +666,7 @@ function publish({ bridgeWire, publications, messagesOut }, options, data, repor
   const session = crypto.randomUUID();
   const broadcast = (eventName, payload) => {
     if (eventName === 'generation') payload = { ...payload, session };
-    let chunk = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    let chunk = `event: ${eventName}\ndata: ${previewJSON(payload)}\n\n`;
     if (eventName === 'generation') {
       chunk = `id: ${crypto.randomUUID()}\n${chunk}`;
       generation = chunk;
@@ -743,11 +722,8 @@ function publish({ bridgeWire, publications, messagesOut }, options, data, repor
         if (await body.exists()) return new Response(body, { headers: pageHeaders(body) });
       }
       if (pathname === '/' || pathname === '/index.html') {
-        const htmlPath = join(game.dir, 'web/index.html');
-        const useDefault = !htmlFile && (page || !resources.size);
-        const entry = page?.get(htmlFile)?.toString('utf8') ??
-          (useDefault && existsSync(htmlPath) ? readFileSync(htmlPath, 'utf8') : '');
-        const rawHtml = entry.trim() ? entry :
+        const entry = page?.get(htmlFile ?? 'web/index.html')?.toString('utf8');
+        const rawHtml = entry?.trim() ? entry :
           '<!doctype html><meta charset="utf-8"><canvas id="game" width="640" height="360"></canvas>';
         const html = rawHtml + `
 <meta name="exact-page" content="${pageDigest ?? ''}">
@@ -773,7 +749,7 @@ window.addEventListener('load', async () => {
         let name;
         try { name = decodeURIComponent(pathname.slice(1)); }
         catch { return new Response('Bad URL', { status: 400 }); }
-        if (page.has(name) && (name !== htmlFile || resources.has(name))) {
+        if (resources.has(name) && page.has(name)) {
           const headers = { ...pageHeaders(Bun.file(name)), 'Cache-Control': 'no-store' };
           return new Response(page.get(name), { headers });
         }
@@ -786,7 +762,7 @@ window.addEventListener('load', async () => {
   return {
     url: `http://127.0.0.1:${server.port}`,
     port: server.port,
-    pageFiles: htmlFile ? new Set(resources).add(htmlFile) : resources,
+    pageInputs: { descriptor, pageFiles: resources, htmlFile, keyMap, defaultArgs },
     setPage(next, digest) {
       page = next;
       pageDigest = digest;
@@ -806,13 +782,15 @@ window.addEventListener('load', async () => {
 
 export async function loadPageShellOptions(gameDir) {
   const pageFile = join(gameDir, 'page.mjs');
-  if (!existsSync(pageFile)) return { keyMap: {}, defaultArgs: undefined };
-  const mod = await import(`${pathToFileURL(resolve(pageFile)).href}?t=${Date.now()}`);
-  const desc = mod?.default ?? {};
+  const info = lstatSync(pageFile, { throwIfNoEntry: false });
+  if (!info) return { descriptor: null };
+  if (!info.isFile()) throw new Refusal('cannot snapshot page.mjs', 'replace page.mjs with an ordinary file');
+  const descriptor = readFileSync(pageFile, 'utf8');
+  const desc = (await import(`${pathToFileURL(pageFile).href}?t=${Date.now()}`)).default ?? {};
   const keyMap = desc.keys && typeof desc.keys === 'object' ? desc.keys : {};
   const defaultArgs =
     typeof desc.start === 'function' ? desc.start({}) : desc.defaultArgs;
-  return { keyMap, defaultArgs, files: desc.files, htmlFile: desc.html && posix.normalize(desc.html) };
+  return { descriptor, keyMap, defaultArgs, files: desc.files, htmlFile: desc.html && posix.normalize(desc.html) };
 }
 
 // Coalesce edits while the compilers share one snapshot. Publish the Wasm and schema together.
@@ -827,16 +805,19 @@ export function createWebBuildLoop({
   generateSchema,
   signal,
   singleBuild = false,
+  manual = false,
+  output = console,
   env = process.env,
 }) {
   const jobs = Number(env.CARGO_BUILD_JOBS ?? builds.DEFAULT_BUILD_JOBS);
   let currentRun = null;
   let pending = false;
   let published = null;
-  let starting = !singleBuild;
+  let starting = !singleBuild && !manual;
 
   async function runOnce() {
     let stage = 'snapshot';
+    let sourceChanged;
     const timings = {};
     async function timed(run, key, limit) {
       const started = performance.now();
@@ -851,15 +832,20 @@ export function createWebBuildLoop({
         return result;
       } finally {
         timings[key] = (timings[key] ?? 0) + (result?.[key] ?? Math.round(performance.now() - started));
+        // An edit can beat the first watch notification during either compiler.
+        if (sourceChanged && !pending && !signal?.aborted) pending = sourceChanged();
       }
     }
     try {
-      const { digest, snapshotMs, page, pageDigest, sourceChanged } = captureSnapshot(game, snapshotDir, {
-        engineCommit, env, pageFiles: webServer.pageFiles, verifySource: starting,
+      const snapshot = captureSnapshot(game, snapshotDir, {
+        engineCommit, env, ...webServer.pageInputs, verifySource: starting,
       });
+      const { digest, snapshotMs, page, pageDigest } = snapshot;
+      sourceChanged = snapshot.sourceChanged;
       starting = false;
       if (page && !published) webServer.setPage(page, pageDigest);
       if (digest === published?.digest) {
+        if (manual) output.log(`game dev: gen ${published.result.gen} unchanged`);
         webServer.broadcast('retry');
         if (published.failedEdit) webServer.broadcast('diagnostic', { message: null });
         published.failedEdit = false;
@@ -882,12 +868,7 @@ export function createWebBuildLoop({
         }
         built = wasm.value;
       } else {
-        try {
-          built = await timed(compileWasm, 'compileMs');
-        } finally {
-          // An edit can precede the first watch notification, even on a failed compile.
-          if (sourceChanged && !pending && !signal?.aborted) pending = sourceChanged();
-        }
+        built = await timed(compileWasm, 'compileMs');
       }
       if (pending || signal?.aborted) return;
       // The schema runs game code. Only run it for a current, successful build.
@@ -902,6 +883,7 @@ export function createWebBuildLoop({
         gen: id,
         digest,
         pageDigest,
+        defaultArgs: webServer.pageInputs?.defaultArgs ?? null,
         wasmUrl: `/gen/${id}/fixture.wasm`,
         schemaUrl: `/gen/${id}/schema.mjs`,
         snapshotMs,
@@ -910,7 +892,7 @@ export function createWebBuildLoop({
       if (page) webServer.setPage(page, pageDigest);
       webServer.broadcast('generation', info);
       published = { digest, result: { ok: true, ...info } };
-      console.log(`game dev: gen ${id} ready (snapshot ${snapshotMs} ms, compile ${timings.compileMs} ms, schema ${timings.schemaMs} ms)`);
+      output.log(`game dev: gen ${id} ready (snapshot ${snapshotMs} ms, compile ${timings.compileMs} ms, schema ${timings.schemaMs} ms)`);
       return published.result;
     } catch (error) {
       if (pending || signal?.aborted) return;
@@ -919,8 +901,8 @@ export function createWebBuildLoop({
       const ms = stage === 'build' ? timings.compileMs : stage === 'schema' ? timings.schemaMs : undefined;
       const problem = `${stage} failed${ms == null ? '' : ` (${ms} ms)`}: ${detail}`;
       if (singleBuild) throw new Refusal(problem, 'correct the error and run ./game dev --once again');
-      const message = `${problem}\nfix: correct the error and save again to retry`;
-      console.error(`game dev: ${message}`);
+      const message = `${problem}\nfix: correct the error and ${manual ? 'send reload' : 'save again'} to retry`;
+      output.error(`game dev: ${message}`);
       webServer.broadcast('diagnostic', { stage, message, ...timings });
       return { ok: false, stage, message, ...timings };
     }
@@ -983,13 +965,29 @@ export async function dev(game, args = [], seams = {}) {
   }
 }
 
-async function runDev(game, opts, seams, env, cacheRoot, buildRoot, signal) {
-  const commit =
-    game.line ??
-    Bun.spawnSync(['git', '-C', game.engine, 'rev-parse', 'HEAD'], { stdout: 'pipe' })
-      .stdout.toString()
-      .trim();
+// Keep a chunk's complete commands together so adjacent reloads share one snapshot.
+async function* commandBatches(signal, input = Bun.stdin.stream()) {
+  const reader = input.getReader();
+  const cancel = () => reader.cancel();
+  signal.addEventListener('abort', cancel);
+  const decoder = new TextDecoder();
+  let pending = '';
+  try {
+    while (!signal.aborted) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      const lines = (pending + decoder.decode(value, { stream: true })).split('\n');
+      pending = lines.pop();
+      if (lines.length) yield lines.map(line => line.trim());
+    }
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    reader.releaseLock();
+  }
+}
 
+async function runDev(game, opts, seams, env, cacheRoot, buildRoot, signal) {
+  const commit = game.line ?? engineHead(game.engine);
   const shared = { game, cacheRoot, snapshotDir: join(buildRoot, 'snapshot'), engineCommit: commit, env };
   const forTarget = (target, compile) => {
     const key = builds.buildCacheKey({ engineCommit: commit, target });
@@ -998,7 +996,7 @@ async function runDev(game, opts, seams, env, cacheRoot, buildRoot, signal) {
   };
 
   if (opts.window) {
-    const compile = forTarget('host', builds.compileNativeCandidate);
+    const compile = seams.compileNative ?? forTarget('host', builds.compileNativeCandidate);
     const loop = createLoopController({
       ...shared,
       build: async ({ snapshotDir, genDir }) => {
@@ -1007,10 +1005,9 @@ async function runDev(game, opts, seams, env, cacheRoot, buildRoot, signal) {
         const copied = copyGenerationArtifacts([{ from: res.artifactPath, to: basename(res.artifactPath) }], genDir);
         return { ok: true, compileMs: res.compileMs, artifact: copied.files[0] };
       },
-      spawnInstance: ({ artifact }) => spawnNativeInstance(artifact, { env }),
+      spawnInstance: seams.spawnInstance ?? (({ artifact }) => spawnNativeInstance(artifact, { env })),
       onRecord: rec => console.log(JSON.stringify(rec)),
     });
-    let input;
     signal.addEventListener('abort', () => loop.close());
     try {
       const first = await loop.start();
@@ -1019,13 +1016,8 @@ async function runDev(game, opts, seams, env, cacheRoot, buildRoot, signal) {
       if (opts.once) return first;
       loop.startWatching();
       console.log('game dev: watching (commands: restart | back | quit)');
-      const decoder = new TextDecoder();
-      input = Bun.stdin.stream().getReader();
-      signal.addEventListener('abort', () => input.cancel());
-      while (!signal.aborted) {
-        const { value, done } = await input.read();
-        if (done) return;
-        for (const word of decoder.decode(value).split('\n').map(s => s.trim())) {
+      for await (const batch of commandBatches(signal, seams.input)) {
+        for (const word of batch) {
           if (word === 'quit' || signal.aborted) return;
           if (word === 'restart') await loop.restart();
           else if (word === 'back') await loop.back();
@@ -1033,18 +1025,20 @@ async function runDev(game, opts, seams, env, cacheRoot, buildRoot, signal) {
       }
     } finally {
       await loop.close();
-      input?.releaseLock();
     }
     return;
   }
 
   const page = await loadPageShellOptions(game.dir);
-  const webServer = startWebReloadServer({ game, cacheRoot, port: opts.port, ...page });
+  const webServer = startWebReloadServer({ cacheRoot, port: opts.port, ...page });
+  const output = seams.output ?? console;
   const buildLoop = createWebBuildLoop({
     ...shared,
     signal,
     webServer,
+    output,
     singleBuild: opts.once,
+    manual: opts.stdin,
     compileWasm: seams.compileWasm ?? forTarget('wasm32', builds.compileWasmCandidate),
     compileSchema: seams.compileSchema ?? forTarget('host', builds.compileSchemaCandidate),
     generateSchema: seams.generateSchema ?? forTarget('host', builds.generateSchemaSource),
@@ -1052,13 +1046,21 @@ async function runDev(game, opts, seams, env, cacheRoot, buildRoot, signal) {
 
   let watcher;
   try {
-    if (opts.once) return await buildLoop.trigger();
-    watcher = fsWatch(game.dir, { recursive: true }, (_ev, filename) => {
-      if (!filename || !IGNORE_WATCH.test(String(filename).replace(/\\/g, '/'))) buildLoop.trigger();
-    });
-    console.log(`game dev: serving ${webServer.url}`);
-    await buildLoop.trigger();
-    if (!signal.aborted) await (seams.stopped ?? once(signal, 'abort'));
+    if (opts.once || signal.aborted) return await buildLoop.trigger();
+    if (!opts.stdin) watcher = watchGame(game, shared.snapshotDir, buildLoop.trigger);
+    output.log(`game dev: serving ${webServer.url}`);
+    const first = buildLoop.trigger();
+    if (opts.stdin) {
+      for await (const batch of commandBatches(signal, seams.input)) {
+        for (const word of batch) {
+          if (word === 'reload') buildLoop.trigger();
+          else if (word) output.error('game dev: send reload on its own line');
+        }
+      }
+    } else {
+      await first;
+      if (!signal.aborted) await (seams.stopped ?? once(signal, 'abort'));
+    }
   } finally {
     watcher?.close();
     webServer.stop();

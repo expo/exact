@@ -31,6 +31,43 @@ async function publications(source, manifest, run, files = {}) {
   } finally { await browser?.close(); server?.stop(true); rmSync(app,{recursive:true,force:true}); }
 }
 
+test('a derive refuses a comparison when a saved zero makes its slot infinite on reload', async () => {
+  const source = `type Device = { width: number }
+component App:
+  resource device = exactViewport() as shape Device
+  state denom = 1 persist
+  state rate = 10 / denom
+  state compared = false
+  state high = false
+  derive reading = rate
+  action decrement:
+    denom = denom - 1
+  action compare:
+    compared = true
+    high = reading > 100
+  view:
+    column:
+      text \`\${device.width} / \${denom}\`
+      text (compared ? (high ? "High" : "Low") : "Unchecked") testId="result"
+      button "Decrement" press=decrement
+      button "Compare" press=compare
+`;
+  await publications(source, {}, async (page, url) => {
+    const compare = page.getByRole('button', {name:'Compare'});
+    const result = page.getByTestId('result');
+    const zero = page.getByText(`${page.viewportSize().width} / 0`, {exact:true});
+    await page.goto(url);
+    await compare.click();
+    expect(await result.textContent()).toBe('Low');
+    await page.getByRole('button', {name:'Decrement'}).click();
+    await zero.waitFor();
+    await page.reload();
+    await zero.waitFor();
+    await compare.click();
+    expect(await result.textContent()).toBe('Unchecked');
+  });
+}, 30000);
+
 test('a routed TypeScript read follows a viewport declared after it', async () => {
   const appTs = 'export async function label(width: number, url: string) { return url + " at " + width }';
   await publications(fixture('routed-source'), {}, async (page, url) => {
@@ -43,6 +80,51 @@ test('a routed TypeScript read follows a viewport declared after it', async () =
     await link('/ at 720').click();
     await link('/detail at 720').waitFor();
   }, {'app.ts': appTs});
+}, 30000);
+
+test('a resize keeps the final scroll before removing a pane and a virtualized list', async () => {
+  await publications(`type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  state offset = 0
+  state first = ""
+  state reports = 0
+  action moved(x: number, y: number):
+    offset = y
+    reports = reports + 1
+  action listed(x: number, y: number, e: ScrollEvent):
+    first = \`\${e.firstVisibleKey ?? "-"} at \${e.firstVisibleOffset}\`
+    reports = reports + 1
+  view:
+    column:
+      if viewport.width >= 640:
+        scroll id="pane" height=100 scrollTop=offset scroll=moved:
+          box height=500 flex-shrink=0
+        list id="items" virtualized=true listStyle="none" height=100 scroll=listed:
+          for i in range(32) key=i:
+            row height=20:
+              text i.toString()
+      else:
+        text \`\${first} (\${reports})\` id="narrow"
+`, {}, async (page, url) => {
+    const wide = {width:800, height:600};
+    await page.setViewportSize(wide);
+    await page.goto(url);
+    await page.locator('#items [aria-posinset="1"]').waitFor();
+    const resize = async (target, y) => {
+      await page.locator(target).evaluate((node, y) => {
+        addEventListener('resize', () => node.scrollTop = y, {once:true});
+      }, y);
+      await page.setViewportSize({width:480, height:600});
+      const report = await page.locator('#narrow').textContent();
+      await page.setViewportSize(wide);
+      return report;
+    };
+    // A move under 35% of the list height waits for the next band update.
+    expect(await resize('#items', 25)).toBe('1 at 5 (1)');
+    expect(await resize('#pane', 75)).toBe('1 at 5 (2)');
+    expect(await page.locator('#pane').evaluate(node => node.scrollTop)).toBe(75);
+  });
 }, 30000);
 
 test('world and platform observations stay mounted alongside a declared fetch', async () => {

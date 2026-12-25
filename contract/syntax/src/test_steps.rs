@@ -1,6 +1,17 @@
 //! Authored tests: a `test` block and its steps (LLP 1017 P7).
 use crate::{Expr, Span, TapForm};
 
+/// A delivery to one subscription in an authored test.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamEvent {
+    /// JSON checked by the issuing source when the event arrives.
+    Value(String),
+    /// The provider finished normally.
+    Close,
+    /// The connection failed.
+    Error,
+}
+
 /// An assertion on HTTP releases since the first launch of a test.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FetchAssertion {
@@ -100,6 +111,18 @@ impl Step {
         let leading = steps.iter().take_while(|s| crate::is_launch(s)).count();
         steps.split_at(leading)
     }
+
+    /// The URL, or the start of one, that a fetch or request step matches.
+    pub fn address_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Step::AnswerFetch { prefix, .. }
+            | Step::FailFetch { prefix, .. }
+            | Step::PassFetch { prefix, .. } => Some(prefix),
+            Step::ExpectFetch { assertion, .. } => Some(&mut assertion.prefix),
+            Step::ExpectRequest { url, .. } => Some(url),
+            _ => None,
+        }
+    }
 }
 
 /// The right side of a comparison in viewport points.
@@ -122,6 +145,13 @@ steps! {
 /// One step of a `test`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
+    /// Inputs committed in order before the test lets replies land.
+    Burst {
+        /// Plain taps, edits and key presses.
+        steps: Vec<Step>,
+        /// The block's opening line.
+        span: Span,
+    },
     /// `tap "testId"`, or one of the driver's other forms of it
     /// (`modifiers "Shift"` for a press with keys held).
     Tap {
@@ -245,6 +275,15 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// One schedule per subscription to a declared stream.
+    AnswerEvents {
+        /// Resource selected by the app.
+        resource: String,
+        /// Milliseconds after opening, in delivery order.
+        events: Vec<(u32, StreamEvent)>,
+        /// Where.
+        span: Span,
+    },
     /// An immediate HTTP response supplied by the test at request delivery.
     AnswerFetch {
         /// Prefix of the released request URL.
@@ -292,6 +331,20 @@ pub enum Step {
         kind: CallFailure,
         /// How many matching calls fail.
         times: u32,
+        /// Where.
+        span: Span,
+    },
+    /// Keep a mutation's replies pending until `release send`.
+    DeferSend {
+        /// The mutation name in the app.
+        slot: String,
+        /// Where.
+        span: Span,
+    },
+    /// Resume delivery and land the slot's live replies in readiness order.
+    ReleaseSend {
+        /// The mutation name in the app.
+        slot: String,
         /// Where.
         span: Span,
     },
@@ -456,6 +509,19 @@ pub enum Step {
     Screenshot {
         /// The file.
         path: String,
+        /// Where.
+        span: Span,
+    },
+    /// Save a crop for this test or compare it with a saved one.
+    ScreenshotRegion {
+        /// The node whose top left anchors the crop.
+        target: String,
+        /// Left, top, width and height in logical pixels.
+        rect: [u32; 4],
+        /// The reference local to this test.
+        name: String,
+        /// None saves the reference. Some compares each channel with this tolerance.
+        within: Option<u8>,
         /// Where.
         span: Span,
     },

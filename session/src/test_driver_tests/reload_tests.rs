@@ -48,6 +48,33 @@ test "fresh install":
 }
 
 #[test]
+fn a_record_survives_reload_and_can_be_stored_before_a_test() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Game = { title: string, by: option<string> }
+component App:
+  state games: Game[4] = [] persist
+  derive told = games.map(g => `${g.title} ${g.by ?? "nobody"}`).join(",")
+  action add:
+    games = games.concat([Game(title="new", by=none)]).slice(0, 4)
+  view:
+    button "Add" press=add testId="add"
+
+test "records":
+  stored games [["old", "me"]]
+  expect state told == "old me"
+  tap "add"
+  reload
+  expect state told == "old me,new nobody"
+"#,
+    )
+    .unwrap();
+    let out = exact_test(&dir.0, "app.contract");
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
 fn seeded_invalid_settings_fail_before_open_instead_of_taking_the_default() {
     let dir = Dir::fresh().unwrap();
     let limit = 256 * 1024;
@@ -108,7 +135,7 @@ pub(super) fn single_test_reload(app: &Path, items: &str, build: crate::cli::App
 "#;
     std::fs::write(app.join("app.test.contract"), reload).unwrap();
     let tests = parse(app, reload, mode).unwrap();
-    let plan = crate::startup::ordinary(app, mode).unwrap();
+    let plan = crate::startup::suite_source(app, mode).unwrap();
     let mut uncached = SuitePlan::new(plan, true, Some(build));
     uncached.build.cache = None;
     let (at, error) = TestApp {
@@ -134,7 +161,10 @@ fn seeded_launch_time_survives_reload_and_resolves_each_tests_zone_at_its_instan
 component App:
   resource wall = exactTime() as shape Clock
   view:
-    text `${wall.epochAtZero} ${wall.utcOffset} ${wall.timeZone}` testId="clock"
+    column:
+      text `${wall.epochAtZero} ${wall.utcOffset} ${wall.timeZone}` testId="clock"
+      text `${utcOffsetAt(1772944200000, wall.timeZone) ?? 0} ${utcOffsetAt(1772955000000, wall.timeZone) ?? 0}` testId="history"
+      text formatDate(1772944200000, utcOffsetAt(1772944200000, wall.timeZone) ?? 0, "iso") testId="day"
 
 test "winter":
   epoch "2026-12-06T15:00:00Z"
@@ -152,9 +182,13 @@ test "cross the spring transition":
   epoch "2026-03-08T06:59:59Z"
   time-zone "America/New_York"
   expect text "clock" == "1772953199000 -300 America/New_York"
+  expect text "history" == "-300 -240"
+  expect text "day" == "2026-03-07"
   clock +1000
   reload
   expect text "clock" == "1772953200000 -240 America/New_York"
+  expect text "history" == "-300 -240"
+  expect text "day" == "2026-03-07"
 test "summer":
   time-zone "America/St_Johns"
   epoch 1782864000000
@@ -329,4 +363,82 @@ test "unknown name":
     assert_eq!(launch.lost.as_deref(), Some("Nothing ran."));
     assert!(launch.actual.is_none());
     assert_eq!(out.findings[3].lost.as_deref(), Some("The test failed."));
+}
+
+fn notes_app() -> Dir {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.json"),
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+component Notes:
+  action add:
+    write added = notes.add(Note(title="Saved"))
+  derive ready = current(notes) && !pending(added)
+  view:
+    column:
+      text "Notes" user-select="text" testId="heading"
+      button "Add" press=add testId="add"
+      list virtualized=true height=200 estimated-item-height=40:
+        for n in notes:
+          text n.title testId=n.title
+"#,
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn collection_tests_mount_selectable_text() {
+    let dir = notes_app();
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        r#"test "read the heading":
+  expect text "heading" == "Notes"
+"#,
+    )
+    .unwrap();
+    let outcome = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
+}
+
+#[test]
+fn collection_cases_and_reloads_share_the_compilation() {
+    let dir = notes_app();
+    let tests = contract::tests(
+        r#"test "a reload keeps the note":
+  clock until state ready == true within 10000
+  tap "add"
+  clock until state ready == true within 10000
+  expect text "Saved" == "Saved"
+  reload
+  clock until state ready == true within 10000
+  expect text "Saved" == "Saved"
+test "a new case starts empty":
+  clock until state ready == true within 10000
+  expect tree missing "Saved"
+"#,
+    )
+    .unwrap();
+    let plan = crate::startup::suite_source(&dir.0, CompileMode::Authored).unwrap();
+    std::fs::write(dir.0.join("app.contract"), "invalid").unwrap();
+    let suite = SuitePlan::new(plan, true, None);
+    let carrier = crate::built_carrier();
+    let app = TestApp {
+        suite: Some(&suite),
+        ..TestApp::new(&dir.0, &carrier)
+    };
+    for test in tests {
+        let (run, _) = app.authored(&test).unwrap();
+        assert!(
+            run.failures.is_empty() && run.assertions.is_empty() && run.unknown.is_none(),
+            "{run:?}"
+        );
+    }
 }

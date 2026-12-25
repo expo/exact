@@ -39,7 +39,6 @@ pub(crate) fn try_answer_simple_flex(
         cold,
         budget,
         cold.depth(),
-        false,
     )?;
     Some(Ok(FrameAnswer::Layout(id)))
 }
@@ -54,7 +53,6 @@ pub(super) fn solve_simple_flex(
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
     depth: u8,
-    validated: bool,
 ) -> Option<FragmentId> {
     let tree = ctx.tree;
     let s = info.style;
@@ -70,7 +68,7 @@ pub(super) fn solve_simple_flex(
         return None;
     }
     if let Some(pf) = cold.prev {
-        if kids.len() >= 16 && s.aspect_ratio.is_none() {
+        if kids.len() >= 16 && !s.uses_ratio() {
             let mark = cold.obs_mark();
             let patched =
                 try_patch_prev_flex(node, s, space, key, info, pf, ctx, cold, budget, depth);
@@ -88,13 +86,9 @@ pub(super) fn solve_simple_flex(
     let a = usize::from(s.flex_direction.is_column());
     let b = 1 - a;
 
-    let allowed = if validated {
-        0
-    } else {
-        (u8::from(cold.has_builtin(Solver::Block)) * ALLOW_BLOCK)
-            | (u8::from(cold.has_builtin(Solver::Grid)) * ALLOW_GRID)
-            | (u8::from(cold.has_builtin_leaf()) * ALLOW_LEAF)
-    };
+    let allowed = (u8::from(cold.has_builtin(Solver::Block)) * ALLOW_BLOCK)
+        | (u8::from(cold.has_builtin(Solver::Grid)) * ALLOW_GRID)
+        | (u8::from(cold.has_builtin_leaf()) * ALLOW_LEAF);
     let (mut sole_flex, visible_kids, abs_count, has_container, any_explicit_flex_basis) =
         validate_flex_children(
             tree,
@@ -103,11 +97,8 @@ pub(super) fn solve_simple_flex(
             s,
             a,
             kids,
-            cold.prev,
-            depth,
             allowed,
-            validated,
-            cold.answers_generally(),
+            cold.recording_obs(),
         )?;
     // A container with no in-flow item is sized by its own style alone. Validation has
     // refused an absolute child whose containing block is not this box.
@@ -128,64 +119,20 @@ pub(super) fn solve_simple_flex(
         }
         return res;
     }
-    if s.aspect_ratio.is_some() {
+    if s.uses_ratio() {
         return None;
     }
 
     let calc = tree.calc_table();
-    let c_pad = if all_zero_edges(&s.padding) {
-        [ZERO; 4]
-    } else {
-        resolve_nonneg_edges(&s.padding, space.padding_basis(), calc).ok()?
-    };
-    let c_border = s.border;
-    let c_edges = [
-        c_pad[3] + c_pad[1] + c_border.left + c_border.right,
-        c_pad[0] + c_pad[2] + c_border.top + c_border.bottom,
-    ];
-    let mut c_min = c_edges;
-    let mut c_max = [None; 2];
-    let mut c_size = [None; 2];
-    for axis in 0..2 {
-        if !space.ignore_own_bounds[axis] {
-            if s.min_size[axis] != LengthValue::Auto && !s.min_size[axis].is_zero_px() {
-                c_min[axis] = resolve_border_axis(
-                    s.min_size[axis],
-                    space.percent_basis[axis].or(Some(ZERO)),
-                    s.box_sizing,
-                    c_edges[axis],
-                    calc,
-                )?
-                .unwrap_or(c_edges[axis]);
-            }
-            if s.max_size[axis] != LengthValue::Auto {
-                cold_path();
-                c_max[axis] = resolve_border_axis(
-                    s.max_size[axis],
-                    space.percent_basis[axis],
-                    s.box_sizing,
-                    c_edges[axis],
-                    calc,
-                )?;
-            }
-        }
-        if s.size[axis] != LengthValue::Auto {
-            c_size[axis] = resolve_border_axis(
-                s.size[axis],
-                space.percent_basis[axis],
-                s.box_sizing,
-                c_edges[axis],
-                calc,
-            )?;
-        }
-    }
-    let c_clamp = |axis: usize, v: U| v.min(c_max[axis].unwrap_or(U::MAX)).max(c_min[axis]);
+    let mut bounds = SimpleBox::default();
+    bounds.resolve_container(s, space, calc)?;
+    let c_edges = bounds.edges;
     let mut c_definite = [false; 2];
     let mut c_inner = [0, 1].map(|axis| {
-        let specified = c_size[axis].filter(|_| !space.ignore_own_size[axis]);
+        let specified = bounds.size[axis].filter(|_| !space.ignore_own_size[axis]);
         let used = space.fixed[axis]
             .map(|p| p.0)
-            .or_else(|| specified.map(|n| c_clamp(axis, n)))?;
+            .or_else(|| specified.map(|n| bounds.clamp(axis, n)))?;
         c_definite[axis] = space.fixed[axis].is_none_or(|p| p.1 .0);
         Some((used - c_edges[axis]).max(ZERO))
     });
@@ -195,7 +142,7 @@ pub(super) fn solve_simple_flex(
             if space.ignore_own_size[0] {
                 fit_offer = Some(offer);
             } else {
-                c_inner[0] = Some(c_clamp(0, offer) - c_edges[0]);
+                c_inner[0] = Some(bounds.clamp(0, offer) - c_edges[0]);
                 c_definite[0] = true;
             }
         }
@@ -203,7 +150,7 @@ pub(super) fn solve_simple_flex(
     let height = c_inner[1].map(|_| Definite(c_definite[1]));
     if s.flex_wrap == FlexWrap::Wrap
         && a == 1
-        && !(c_definite[0] && height_sets_lines(tree, info, c_size[1], height))
+        && !(c_definite[0] && height_sets_lines(tree, info, bounds.size[1], height))
     {
         return None;
     }
@@ -230,13 +177,8 @@ pub(super) fn solve_simple_flex(
             return None;
         }
     }
-    let c_gap = if s.gap[0].is_zero_px() && s.gap[1].is_zero_px() {
-        [ZERO; 2]
-    } else {
-        let gap = |i: usize| used_gap(s.gap[i], c_inner[i].filter(|_| c_definite[i]), calc).ok();
-        [gap(0)?, gap(1)?]
-    };
     let item_basis = [c_inner[0], c_inner[1].filter(|_| c_definite[1])];
+    let c_gap = gaps(s, item_basis, calc).ok()?;
     if !(c_inner[a].is_some() && c_definite[a] && s.flex_wrap == FlexWrap::Nowrap) {
         sole_flex = None;
     }
@@ -245,11 +187,11 @@ pub(super) fn solve_simple_flex(
         node,
         a,
         b,
-        c_pad,
-        c_border,
+        c_pad: bounds.padding,
+        c_border: s.border,
         c_edges,
-        c_min,
-        c_max,
+        c_min: bounds.min,
+        c_max: bounds.max,
         c_inner,
         c_definite,
         fit_offer,
@@ -258,6 +200,7 @@ pub(super) fn solve_simple_flex(
         item_basis,
         sole_flex,
         abs_count,
+        reads_height: info.hints.intrinsic_depends_on_block != 0,
     };
     let obs_mark = cold.obs_mark();
     macro_rules! run_buf {
@@ -333,7 +276,8 @@ fn solve_simple_flex_buf<I: AsMut<[SimpleItem]>, F: AsMut<[Option<FragmentId>]>>
         &mut guard,
     );
     if id.is_none() {
-        guard.keep(ctx.tree, cold);
+        // Its solved children stay for the solver that answers it.
+        cold.keep_children(ctx.tree, guard.ids.iter().flatten().copied());
     }
     id
 }
@@ -355,7 +299,7 @@ fn height_sets_lines(
         None => {
             own.is_none()
                 && info.style.max_size[1] == LengthValue::Auto
-                && !has_percentage_minimum(tree, info.children)
+                && !percentages_shorten_items(tree, info.children)
         }
     }
 }

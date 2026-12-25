@@ -73,6 +73,43 @@ fn apk_contract_build_selects_android_package_admission() {
 
 #[cfg(unix)]
 #[test]
+fn document_activity_selection_follows_the_staged_manifest() {
+    let script = include_str!("../build.sh");
+    let (_, cases) = script.split_once("case \"$base\" in").unwrap();
+    let (cases, _) = cases.split_once("esac").unwrap();
+    let stage = std::env::temp_dir().join(format!("exact-document-{}", std::process::id()));
+    let probe = format!(
+        r#"host_dir=host
+base=ExactDocumentActivityStub.kt
+f="$host_dir/$base"
+case "$base" in{cases}esac
+printf '%s' "$f""#
+    );
+    let select = || {
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-eu", "-c", &probe])
+            .env("nv_stage", &stage)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    std::fs::create_dir(&stage).unwrap();
+    std::fs::create_dir(stage.join("src")).unwrap();
+    let plain = select();
+    std::fs::write(stage.join("src/document-activity"), "").unwrap();
+    let document = select();
+    std::fs::remove_dir_all(stage).unwrap();
+    assert_eq!(plain, "host/ExactDocumentActivityStub.kt");
+    assert_eq!(document, "host/window/ExactDocumentActivity.kt");
+}
+
+#[cfg(unix)]
+#[test]
 fn hybrid_link_keeps_the_version_script_path_in_one_argument() {
     let script = include_str!("../build.sh");
     let helper = &script[script.find("run_locked_cdylib_build() {").unwrap()..];
@@ -168,10 +205,14 @@ fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
     use std::process::Command;
 
     let script = include_str!("../build.sh");
-    let stage = script[script.find("out_dir=$(dirname").unwrap()..]
-        .split_once("\n\n")
-        .unwrap()
-        .0;
+    let block = |start| {
+        script[script.find(start).unwrap()..]
+            .split_once("\n\n")
+            .unwrap()
+            .0
+    };
+    let prepare = block("out_dir=$storage");
+    let stage = block("out_dir=$(CDPATH");
     let (_, publish) = script
         .rsplit_once("host_tool exact-android-tool \"$@\"\n")
         .unwrap();
@@ -187,6 +228,7 @@ storage="$root/target/android"
 export_kit=""
 ln -s . alias
 out_apk=alias/rel/sub/app.apk
+{prepare}
 {stage}
 printf x > "$stage/classes/A.class"
 (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
@@ -289,36 +331,53 @@ printf '%s' "$out_apk"
 
 #[cfg(unix)]
 #[test]
-fn development_compilers_keep_release_and_unsupported_jvms_unchanged() {
+fn kotlin_launchers_preserve_the_classpath_and_development_jvm_flags() {
     let script = include_str!("../build.sh");
-    let start = script
-        .find("app_java() {")
-        .expect("app compiler JVM selection");
-    let end = script[start..].find("\n}\n").unwrap();
-    let launch = &script[start..start + end + 2];
+    let function = |name: &str| {
+        let body = &script[script.find(name).unwrap()..];
+        &body[..body.find("\n}\n").unwrap() + 2]
+    };
+    let launch = function("app_java() {");
+    let compile = function("compile_kotlin() {");
     let probe = format!(
         r#"set -eu
 {launch}
+{compile}
 java() {{
     if [ "$3" = -version ]; then return "$unsupported"; fi
     printf '<%s>' "$@"
 }}
+installed() {{ printf '<%s>' kotlinc "$@"; }}
+kotlinc=installed
+kotlin_compiler_jar=""
+args() {{ compile_kotlin "$1" -classpath 'library path' 'App file.kt'; }}
+common='<-jvm-target><17><-no-stdlib><-no-reflect><-classpath><library path><App file.kt>'
+test "$(args java)" = "<kotlinc>$common"
+test "$(args app_java)" = "<kotlinc>$common"
+# Bash runs a launcher that lacks the executable bit.
+launcher=$(mktemp)
+echo '[ -n "$BASH_VERSION" ] && printf "<%s>" kotlinc "$@"' > "$launcher"
+test "$(kotlinc=$launcher; args java)" = "<kotlinc>$common"
+rm "$launcher"
+
+kotlin_compiler_jar='compiler path'
+kotlin_compiler_cp="$kotlin_compiler_jar:library path"
+plain="<-cp><$kotlin_compiler_cp><org.jetbrains.kotlin.cli.jvm.K2JVMCompiler>$common"
+test "$(args java)" = "$plain"
 profile=host-dev
 has_native_views=1
 has_local_calls=0
 unsupported=0
-args() {{ app_java -cp 'jar with spaces' Main; }}
-plain='<-cp><jar with spaces><Main>'
 fast="<-XX:TieredStopAtLevel=1><-XX:+UseSerialGC>$plain"
-test "$(args)" = "$fast"
+test "$(args app_java)" = "$fast"
 has_native_views=0
-test "$(args)" = "$plain"
+test "$(args app_java)" = "$plain"
 has_local_calls=1
-test "$(args)" = "$fast"
+test "$(args app_java)" = "$fast"
 unsupported=1
-test "$(args)" = "$plain"
+test "$(args app_java)" = "$plain"
 unsupported=0
-for profile in release web; do test "$(args)" = "$plain"; done
+for profile in release web; do test "$(args app_java)" = "$plain"; done
 "#
     );
     assert!(std::process::Command::new("/bin/sh")
@@ -330,37 +389,42 @@ for profile in release web; do test "$(args)" = "$plain"; done
 
 #[cfg(unix)]
 #[test]
-fn missing_android_tools_are_refused_with_their_install_command() {
+fn android_build_selects_matching_tools_or_reports_the_install_command() {
     let script = include_str!("../build.sh");
     let start = script.find("require_build_tools() {").expect("tool checks");
     let end = start + script[start..].find("\nrequire_build_tools\n").unwrap();
     let checks = &script[start..end];
+    let selection =
+        include_str!("../kotlin.sh").replace("/Applications/Android Studio.app", "$root/Studio");
+    let tools = script.find("\nrequire_kotlin\n").expect("Kotlin check");
+    assert!(
+        tools < script.find("\nhost_tool exact").unwrap(),
+        "check Kotlin before Cargo compiles anything"
+    );
     let tmp = std::env::temp_dir().join(format!("exact-hybrid-tools-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
     // Use only paths in this fixture, even on hosts with Android Studio installed.
     let probe = format!(
         r#"set -eu
-root=$PWD
+root=$(pwd -P)
 sdk="$root/sdk"
 api_level=29
 build_tools="$sdk/build-tools"
 clang="$sdk/ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
-kotlinc="$root/Android Studio/kotlinc/bin/kotlinc"
-kotlin_compiler_jar=""
-kotlin_stdlib="$root/Android Studio/kotlinc/lib/kotlin-stdlib.jar"
 {checks}
 refused() {{
     if ("$1") 2> err; then exit 1; else test $? = 2; fi
-    grep -qF "$2" err
+    if ! grep -qF "$2" err; then
+        echo "$1 did not report '$2' on stderr" >&2
+        exit 1
+    fi
 }}
 refused require_build_tools "sdkmanager 'build-tools;37.0.0'"
 refused require_ndk "sdkmanager 'ndk;27.1.12297006'"
 api_level=36 refused require_ndk "host.android.minSdkVersion"
-refused require_kotlin "put kotlinc on PATH"
 mkdir tools
 for tool in aapt2 clang kotlinc; do printf '#!/bin/sh\n' > "tools/$tool"; chmod +x "tools/$tool"; done
-touch stdlib.jar compiler.jar
 build_tools="$root/tools"
 refused require_build_tools "zipalign"
 cp tools/aapt2 tools/zipalign
@@ -372,15 +436,102 @@ refused require_d8 "d8"
 cp tools/aapt2 tools/d8
 require_d8
 clang="$root/tools/clang"
-kotlinc="$root/tools/kotlinc"
-refused require_kotlin "set KOTLINC and KOTLIN_STDLIB"
-kotlin_stdlib="$root/stdlib.jar"
 require_build_tools
 require_ndk
+
+select_kotlin() {{
+    {selection}
+}}
+HOME="$root/cache only"
+unset KOTLINC KOTLIN_STDLIB
+studio="$root/Studio/Contents/plugins/Kotlin/kotlinc"
+pinned="$root/pinned Kotlin"
+for dist in "$studio" "$pinned"; do
+    mkdir -p "$dist/bin" "$dist/lib"
+    cp tools/kotlinc "$dist/bin/"
+    touch "$dist/lib/kotlin-stdlib.jar"
+done
+select_kotlin
+test "$kotlin_stdlib" = "$studio/lib/kotlin-stdlib.jar"
+ln -s "$pinned/bin/kotlinc" pinned
+KOTLINC="$root/pinned"
+select_kotlin
+test "$kotlin_stdlib" = "$pinned/lib/kotlin-stdlib.jar"
+KOTLIN_STDLIB="$studio/lib/kotlin-stdlib.jar"
+select_kotlin
+test "$kotlin_stdlib" = "$KOTLIN_STDLIB"
+
+cache="$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin"
+compiler=kotlin-compiler-embeddable
+cached_jar() {{
+    mkdir -p "$cache/$1/$2/hash"
+    touch "$cache/$1/$2/hash/$1-$2$3.jar"
+}}
+cached_jar "$compiler" 2.2.9 ""
+cached_jar "$compiler" 2.2.10 ""
+cached_jar "$compiler" 2.3.0 "-sources"
+cached_jar kotlin-stdlib 2.2.10 "-sources"
+cached_jar kotlin-stdlib 2.3.0 ""
+mkdir bin
+for tool in sort head grep mkdir touch chmod; do
+    ln -s "$(command -v "$tool")" "bin/$tool"
+done
+PATH="$root/bin"
+KOTLINC="$root/absent"
+select_kotlin
 require_kotlin
-kotlinc="$root/absent"
-kotlin_compiler_jar="$root/compiler.jar"
+test "$kotlin_compiler_jar" = "$cache/$compiler/2.2.10/hash/$compiler-2.2.10.jar"
+test "$kotlin_stdlib" = "$KOTLIN_STDLIB"
+unset KOTLIN_STDLIB
+select_kotlin
+refused require_kotlin "put kotlinc on PATH"
+PATH="$root/tools:$root/bin"
+select_kotlin
+refused require_kotlin "set KOTLINC and KOTLIN_STDLIB"
+
+cached_jar kotlin-stdlib 2.2.9 ""
+# A shim on PATH has no library of its own.
+for PATH in "$root/bin" "$root/tools:$root/bin"; do
+    select_kotlin
+    require_kotlin
+    test "$kotlin_compiler_jar" = "$cache/$compiler/2.2.9/hash/$compiler-2.2.9.jar"
+    test "$kotlin_stdlib" = "$cache/kotlin-stdlib/2.2.9/hash/kotlin-stdlib-2.2.9.jar"
+    test "$kotlin_compiler_cp" = "$kotlin_compiler_jar:$kotlin_stdlib"
+done
+# Android Studio's launcher needs no executable bit. An executable one still comes first.
+(
+    unset KOTLINC KOTLIN_STDLIB
+    chmod -x "$studio/bin/kotlinc"
+    PATH="$root/bin"
+    select_kotlin
+    require_kotlin
+    test "$kotlinc" = "$studio/bin/kotlinc"
+    test "$kotlin_stdlib" = "$studio/lib/kotlin-stdlib.jar"
+    test -z "$kotlin_compiler_jar"
+    PATH="$pinned/bin:$root/bin"
+    select_kotlin
+    test "$kotlinc" = "$pinned/bin/kotlinc"
+)
+# A shim can redirect compilation to a cache shared with older projects.
+cached_jar kotlin-script-runtime 1.6.10 ""
+cached_jar kotlin-reflect 1.0.0 ""
+cached_jar kotlin-reflect 1.6.10 ""
+cached_jar kotlin-reflect 2.2.9 "-sources"
+select_kotlin
+pair="$kotlin_compiler_jar:$kotlin_stdlib"
+test "$kotlin_compiler_cp" = "$pair:$cache/kotlin-reflect/1.6.10/hash/kotlin-reflect-1.6.10.jar"
+cached_jar kotlin-script-runtime 2.2.9 ""
+cached_jar kotlin-reflect 2.2.9 ""
+cached_jar kotlin-reflect 2.2.10 ""
+select_kotlin
+runtime="$cache/kotlin-script-runtime/2.2.9/hash/kotlin-script-runtime-2.2.9.jar"
+test "$kotlin_compiler_cp" = "$pair:$runtime:$cache/kotlin-reflect/2.2.9/hash/kotlin-reflect-2.2.9.jar"
+KOTLIN_STDLIB="$pinned/lib/kotlin-stdlib.jar"
+select_kotlin
 require_kotlin
+test -z "$kotlin_compiler_jar"
+test "$kotlinc" = "$root/tools/kotlinc"
+test "$kotlin_stdlib" = "$KOTLIN_STDLIB"
 "#
     );
     let result = std::process::Command::new("/bin/sh")
@@ -416,7 +567,7 @@ stage="$root/with space"
 nv_stage="$root/modules"
 mkdir -p target/android android/hybrid "$stage" "$nv_stage" jdk/bin jdk/lib
 export JAVA_HOME="$root/jdk" PATH="$root/jdk/bin:$PATH"
-touch jdk/bin/java jdk/bin/javac jdk/lib/modules android/hybrid/build.sh
+touch jdk/bin/java jdk/bin/javac jdk/lib/modules android/hybrid/build.sh android/hybrid/plan-features.sh
 chmod +x jdk/bin/java jdk/bin/javac
 world_game=""
 kotlin_compiler_cp="$root/compiler.jar"
@@ -436,7 +587,7 @@ miss() {{
 miss cold
 host_product classes save
 mkdir -p "$stage/dex" android/hybrid/app
-touch r8.jar android/hybrid/app/proguard-rules.pro android/hybrid/app/proguard-ibex.pro android/hybrid/app/proguard-hrefs.pro
+touch r8.jar android/hybrid/app/proguard-rules.pro android/hybrid/app/proguard-ibex.pro android/hybrid/app/proguard-hrefs.pro android/hybrid/app/proguard-delivery.pro
 printf dex > "$stage/dex/classes.dex"
 if host_product dex load; then exit 1; fi
 host_product dex save
@@ -450,7 +601,7 @@ printf old > "$nv_stage/exact-native-api.jar"
 host_product classes load
 test "$(cat "$stage/app-classes.jar")" = host
 test "$(cat "$nv_stage/exact-native-api.jar")" = api
-for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/hybrid/build.sh; do
+for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/hybrid/build.sh android/hybrid/plan-features.sh; do
     printf changed > "$file"
     miss "$file"
     : > "$file"
@@ -509,6 +660,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 app_dir=$stage
 use_core=1
+has_delivery=0
 has_ibc=0
 has_pan=0
 has_native_views=0
@@ -517,6 +669,12 @@ has_color_scheme=0
 has_accent_color=0
 has_caret_color=0
 has_images=0
+has_image_events=0
+case "$3" in
+    image) has_images=1 ;;
+    signed) has_images=1; has_delivery=1 ;;
+    image-events) has_images=1; has_image_events=1 ;;
+esac
 has_fonts=0
 has_font_typography=0
 has_text_box=0
@@ -527,18 +685,25 @@ has_tier2=0
 force_tier2=0
 has_markdown=0
 host_tool() {{ :; }}
-printf '%s\n' single_line_inputs=0 child_order=0 "$1" "$2" "$4" > "$stage/providers.meta"
+delivery_assets() {{ :; }}
+printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 image_data=0 tap_positions=0 field_length=0 viewport_scheme=0 "$1" "$2" "$4" > "$stage/providers.meta"
 {metadata}
 if [ "$3" = font ]; then
     mkdir -p "$stage/assets/fonts"
     touch "$stage/assets/fonts/Book.ttf"
 fi
 if [ "$3" = caret ]; then has_caret_color=1; fi
+case "$3" in
+    field|scoped) has_keyboard=1 ;;
+esac
+case "$3" in
+    scheme|scoped) has_color_scheme=1 ;;
+esac
 {fonts}
 links=""
 stub_gestures=0
 {selection}
-echo "$stub_gestures $rustflags"
+echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data $rustflags"
 "#
     );
     let select = |profile, root, gestures, assets, backdrop| {
@@ -555,26 +720,31 @@ echo "$stub_gestures $rustflags"
             "release",
             "",
             plain,
-            [true, true, true, false, false, false, false],
+            [true, true, true, false, false, false, false, false],
         ),
-        ("host-dev", "", plain, [false; 7]),
+        (
+            "host-dev",
+            "",
+            plain,
+            [false, false, false, false, false, false, false, true],
+        ),
         (
             "release",
             "font",
             plain,
-            [false, true, true, true, false, false, false],
+            [false, true, true, true, false, false, false, false],
         ),
         (
             "release",
             "caret",
             plain,
-            [true, true, true, false, false, true, true],
+            [true, true, true, false, false, true, true, false],
         ),
         (
             "host-dev",
             "",
             glass,
-            [false, false, false, false, true, false, false],
+            [false, false, false, false, true, false, false, true],
         ),
     ] {
         let out = select(profile, "text_root=1", "gestures=0", assets, backdrop);
@@ -585,6 +755,11 @@ echo "$stub_gestures $rustflags"
         );
         let flags = String::from_utf8(out.stdout).unwrap();
         assert_eq!(flags.starts_with("1 "), expected[2], "{flags}");
+        assert_eq!(
+            flags.contains("tap_positions=1"),
+            profile == "host-dev",
+            "{profile} {flags}"
+        );
         let names = [
             "exact_text_root",
             "exact_no_markdown",
@@ -593,12 +768,48 @@ echo "$stub_gestures $rustflags"
             "exact_material_backdrop",
             "exact_scene_admission",
             "exact_caret_color",
+            "exact_field_length",
         ];
         assert_eq!(
             names.map(|name| flags.split_whitespace().any(|arg| arg == name)),
             expected,
             "{profile} {assets}"
         );
+    }
+    for (profile, assets, decoder) in [
+        ("host-dev", "image", true),
+        ("release", "image", false),
+        ("release", "signed", false),
+    ] {
+        let out = select(profile, "text_root=0", "gestures=0", assets, plain);
+        assert!(out.status.success(), "{out:?}");
+        let flags = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(
+            flags.contains("image_data=1"),
+            decoder,
+            "{profile} {assets}"
+        );
+    }
+    for assets in ["image", "image-events"] {
+        let out = select("release", "text_root=0", "gestures=0", assets, plain);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let flags = String::from_utf8(out.stdout).unwrap();
+        assert!(flags.contains("--cfg exact_core_product "));
+        assert!(flags.contains("--cfg exact_canvas_images "));
+        assert_eq!(
+            flags.contains("--cfg exact_android_image_events "),
+            assets == "image-events"
+        );
+    }
+    for assets in ["field", "scheme", "scoped"] {
+        let out = select("release", "text_root=1", "gestures=0", assets, plain);
+        assert!(out.status.success());
+        let flags = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(flags.contains("exact_field_scheme"), assets == "scoped");
     }
     for (root, gestures, backdrop, key) in [
         ("text_root=1", "", plain, "gestures"),
@@ -609,4 +820,142 @@ echo "$stub_gestures $rustflags"
         assert!(!out.status.success());
         assert!(String::from_utf8_lossy(&out.stderr).contains(key));
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn gesture_keyboard_and_tap_position_sources_follow_their_own_flags() {
+    let script = include_str!("../build.sh");
+    let (_, choices) = script.split_once("case \"$base\" in").unwrap();
+    let choices = choices.split_once("esac").unwrap().0;
+    let select = format!(
+        r#"set -eu
+host_dir=host
+f=$host_dir/$base
+case "$base" in {choices} esac
+echo "$f"
+"#
+    );
+    for (base, flag, alternate) in [
+        (
+            "TapPositionsStub.kt",
+            "tap_positions",
+            "gestures/TapPositions.kt",
+        ),
+        (
+            "GestureController.kt",
+            "stub_gestures",
+            "gestures/GestureControllerStub.kt",
+        ),
+        (
+            "KeyboardMotionStub.kt",
+            "has_keyboard",
+            "keyboard/KeyboardMotion.kt",
+        ),
+    ] {
+        for (value, expected) in [("0", base), ("1", alternate)] {
+            let output = std::process::Command::new("/bin/sh")
+                .args(["-c", &select])
+                .env("base", base)
+                .env(flag, value)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{flag}={value}");
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap().trim(),
+                format!("host/{expected}")
+            );
+        }
+    }
+}
+
+/// The script asks about the plan once and reads the answers in the same order.
+#[cfg(unix)]
+#[test]
+fn a_plan_with_sizing_titles_selects_their_layout() {
+    let script = include_str!("../build.sh");
+    assert!(script.contains("\n. \"$root/android/hybrid/plan-features.sh\"\n"));
+    let questions = include_str!("../plan-features.sh");
+    let flags = &script[script.find("for option in").unwrap()..];
+    let flags = &flags[..flags.find("\ndone").unwrap()];
+    let stage = std::env::temp_dir().join(format!("exact-plan-flags-{}", std::process::id()));
+    std::fs::create_dir(&stage).unwrap();
+    let build = |asked: &str| {
+        let probe = format!(
+            r#"set -eu
+plan_answers() {{
+    for question in "$@"; do
+        case "$question" in --*) [ "$question" = "{asked}" ] && printf '1 ' || printf '0 ' ;; esac
+    done
+    echo
+}}
+rustflags= app_dir=app
+{questions}
+{flags}
+done
+printf '%s' "$rustflags""#
+        );
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", &probe])
+            .env("stage", &stage)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let built = ["--has-sizing-titles", "--has-select", ""].map(build);
+    std::fs::remove_dir_all(&stage).unwrap();
+    assert_eq!(
+        built,
+        [
+            "--cfg exact_sizing_titles ",
+            "--cfg exact_select_control ",
+            ""
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn play_debug_metadata_uses_each_selected_unstripped_library() {
+    let script = include_str!("../build.sh");
+    let start = script.find("play_debug_metadata() {").unwrap();
+    let end = script[start..].find("\n}\n").unwrap();
+    let helper = &script[start..start + end + 2];
+    let probe = format!(
+        r#"set -eu
+{helper}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+stage="$tmp/stage"
+play_input="$tmp/play input"
+ndk="$tmp/ndk"
+ndk_host=fixture
+tools="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin"
+mkdir -p "$stage/lib/arm64-v8a" "$stage/unstripped" "$tools"
+cat > "$tools/llvm-objcopy" <<'SH'
+#!/bin/sh
+set -eu
+test "$1" = --only-keep-debug
+cat "$2" > "$3"
+SH
+chmod +x "$tools/llvm-objcopy"
+for name in libexact_android.so libexact_surface.so libexact_delivery.so; do
+    printf stripped > "$stage/lib/arm64-v8a/$name"
+    printf '%s' "$name" > "$stage/unstripped/$name"
+done
+printf stale > "$stage/unstripped/unused.so"
+play_debug_metadata
+for name in libexact_android.so libexact_surface.so libexact_delivery.so; do
+    cmp "$stage/unstripped/$name" "$play_input/debug/arm64-v8a/$name.dbg"
+done
+test ! -e "$play_input/debug/arm64-v8a/unused.so.dbg"
+test "$(cat "$stage/lib/arm64-v8a/libexact_android.so")" = stripped
+"#
+    );
+    assert!(std::process::Command::new("/bin/sh")
+        .args(["-c", &probe])
+        .status()
+        .unwrap()
+        .success());
 }

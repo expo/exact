@@ -9,6 +9,8 @@ enum SceneTable: UInt32 {
   case paint = 4
   case textcolour = 5
   case shortcut = 7
+  case menucommand = 8
+  case authored = 9
 }
 
 struct ExactSceneTextColour {
@@ -47,7 +49,7 @@ struct ExactSceneChrome {
   var node: UInt32
   var bar: UInt32
   var mode: UInt32
-  var large: UInt32
+  var title_mode: UInt32
   var scroll: UInt32
   var header: UInt32
   var back: UInt32 = 0
@@ -173,9 +175,11 @@ final class Snapshot {
     case .covered: return covered[id] as? T
     case .textcolour: return colours[id] as? T
     case .paint: return paints[id] as? T
-    case .shortcut: return nil
+    case .menucommand: return menu[id] as? T
+    case .shortcut, .authored: return nil
     }
   }
+  var menu = [UInt32: ExactSceneMenuCommand]()
 }
 
 func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool {
@@ -194,8 +198,17 @@ final class FakeModals {
   var navigation: [UInt32: UINavigationController] = [:]
 }
 
+@MainActor
+func arrangementOwnsBar(_ host: SessionView, _ controller: UIViewController) -> Bool {
+  host.arrangementOwner === controller
+}
+
 final class SessionView: UIView {
-  let editor = UITextField()
+  weak var arrangementOwner: UIViewController?
+  let editor = BarEditor()
+  var identity: UInt64 = 1
+  var menuWindow: MenuWindow?
+  var dialogues: MenuDialogs?
   var snapshot: Snapshot?
   var mountedRoots: [UInt32] = []
   func mount(
@@ -230,6 +243,9 @@ final class SessionView: UIView {
   )] { modal.map { [(9, 1, 0, [$0])] } ?? [] }
   func splitColumnNav(_ outlet: UInt32, _ col: UInt32) -> UINavigationController? { nil }
   func allowZeroScrollSeed() -> Bool { false }
+  func attachStack(_ nav: UINavigationController, to target: UIView) {
+    target.addSubview(nav.view)
+  }
   func worked(_ name: String, _ id: UInt32) {}
   func dispatchPress(_ node: UInt32, generation: UInt32, snapshot: Snapshot) {
     pressed.append((node, generation))
@@ -247,6 +263,7 @@ final class SessionView: UIView {
 @MainActor func tabBarOwnsOutletHook(_ host: SessionView, _ outlet: UInt32) -> Bool { false }
 @MainActor func layoutTabBarHostHook(_ host: SessionView) {}
 @MainActor func restoreExitOrderHook(_ host: SessionView) {}
+@MainActor func updateFormSheetHeights(_ host: SessionView) {}
 @MainActor func columnContainer(_ nav: UINavigationController) -> UIViewController { nav }
 
 extension SessionView {
@@ -273,6 +290,54 @@ struct ChromeBarItemsMain {
     let snap = Snapshot()
     session.snapshot = snap
 
+    #if BUTTON
+      checkBarItems(session, snap)
+    #else
+      checkConfirmation(session, snap)
+      print("CONFIRMATION_PASSED")
+    #endif
+  }
+
+  static func checkConfirmation(_ session: SessionView, _ snap: Snapshot) {
+    let sheet = UIViewController()
+    session.controllers[3] = sheet
+    session.modals.navigation[9] = UINavigationController(rootViewController: sheet)
+    session.modal = ExactSceneEntry(visit: 3, node: 30, outlet: 1, column: 0)
+    snap.entries.append(session.modal!)
+    snap.chromes[30] = ExactSceneChrome(
+      node: 30, bar: 0, mode: 0, title_mode: 0, scroll: 0, header: 32)
+    snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 34] = "4:Done0:0:"
+    // The last edit replaces Cancel without changing either label or disabling Done.
+    for (cancel, enabled) in [(UInt32(33), false), (33, true), (35, true)] {
+      snap.kids[32] = [cancel, 34]
+      snap.chromeItems[33] = nil
+      snap.chromeItems[cancel] = ExactSceneChromeItem(
+        node: cancel, route: 30, header: 32, ordinal: 0, flags: 0)
+      snap.chromeItems[34] = ExactSceneChromeItem(
+        node: 34, route: 30, header: 32, ordinal: 0, flags: (1 << 12) | (enabled ? 1 : 3))
+      snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | UInt64(cancel)] =
+        "6:Cancel0:0:"
+      session.applyModalChrome()
+      check(session.projectedModal === sheet, "module missed a modal route")
+      guard let done = sheet.navigationItem.rightBarButtonItem else {
+        fatalError("missing confirmation")
+      }
+      check(done.isEnabled == enabled && done.title == "Done", "stale confirmation")
+      if #available(iOS 26, *) {
+        check(done.style == .prominent, "missing confirmation prominence")
+      }
+    }
+    snap.chromes[30] = nil
+    snap.kids[32] = nil
+    snap.chromeItems[35] = nil
+    snap.chromeItems[34] = nil
+    snap.entries.removeLast()
+    session.modal = nil
+    session.modals.navigation[9] = nil
+    session.controllers[3] = nil
+  }
+
+  static func checkBarItems(_ session: SessionView, _ snap: Snapshot) {
     let rootVC = UIViewController()
     let detailVC = UIViewController()
     let nav = UINavigationController(rootViewController: rootVC)
@@ -303,7 +368,8 @@ struct ChromeBarItemsMain {
       session.identifiedContainer(21, forAutomation: true, children: automationChildren) == nil,
       "a build without test identifiers must omit automation markers")
     snap.kids[21] = [22, 23, 24]
-    snap.chromes[20] = ExactSceneChrome(node: 20, bar: 0, mode: 0, large: 0, scroll: 0, header: 21)
+    snap.chromes[20] = ExactSceneChrome(
+      node: 20, bar: 0, mode: 0, title_mode: 0, scroll: 0, header: 21)
     snap.covered[21] = ExactSceneCovered(node: 21, whole: 1)
     snap.store.texts[(UInt64(SceneTable.chrome.rawValue) << 32) | 20] = "Detail"
     snap.chromeItems[22] = ExactSceneChromeItem(
@@ -377,18 +443,9 @@ struct ChromeBarItemsMain {
     snap.store.texts[shortcut] = nil
     _ = screen.perform(restore.action, with: restore)
     check(session.pressed.isEmpty, "disabled, rebound or removed shortcut fired")
+    checkPlacedShortcut(screen, session, snap)
 
-    let sheet = UIViewController()
-    session.controllers[3] = sheet
-    session.modals.navigation[9] = UINavigationController(rootViewController: sheet)
-    session.modal = ExactSceneEntry(visit: 3, node: 30, outlet: 1, column: 0)
-    snap.entries.append(session.modal!)
-    session.applyModalChrome()
-    check(session.projectedModal === sheet, "module missed a modal route")
-    snap.entries.removeLast()
-    session.modal = nil
-    session.modals.navigation[9] = nil
-    session.controllers[3] = nil
+    checkConfirmation(session, snap)
 
     // Trailing items preserve left-to-right visual order via UIKit rightBarButtonItems reversal:
     // index 0 is rightmost (Settings gear), index 1 is to its left (Restore).
@@ -764,7 +821,8 @@ struct ChromeBarItemsMain {
       !chromeOwnsReadoutView(session, 27, spinner), "removed readout must release view ownership")
 
     // Hiding the bar removes its projected buttons and reveals the header.
-    snap.chromes[20] = ExactSceneChrome(node: 20, bar: 2, mode: 1, large: 0, scroll: 0, header: 0)
+    snap.chromes[20] = ExactSceneChrome(
+      node: 20, bar: 2, mode: 1, title_mode: 0, scroll: 0, header: 0)
     snap.covered.removeValue(forKey: 21)
     session.applyNavigationChrome(changed: true, coverage: [21])
     check(!headerView.isHidden, "header view must unhide when Covered row is removed")

@@ -3,12 +3,13 @@
 
 #[cfg(test)]
 mod interactive_tests;
+mod ios;
 mod server;
 mod terminal;
 pub(super) mod watch;
 
 use exact_apple_tool::{
-    build::resident::{Publication, Resident},
+    build::resident::{InteractiveHost, Publication, Resident},
     interactive::{self, HumanSimulator, Selection},
 };
 use exact_diag::{ids, Diagnostic};
@@ -193,9 +194,13 @@ pub fn run(request: &Request) -> Outcome {
             last_poll = Instant::now();
             let mut scan = last_poll;
             inputs.rebuild(manual, |inputs| {
-                eprintln!("exact dev: rebuilding...");
+                // A log of this output can be one of the watched files.
+                if interactive || server.is_none() {
+                    eprintln!("exact dev: rebuilding...");
+                }
                 if let Some(s) = server.as_mut() {
-                    report_build(inputs, s.rebuild());
+                    let built = if manual { s.rebuild() } else { s.refresh() };
+                    report_build(inputs, built);
                 }
                 if let Err(err) = ios.reload() {
                     report_ios_error(&app, err);
@@ -281,17 +286,20 @@ fn run_id() -> String {
 
 fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
     if host == Some("ios") {
-        if let Err(error) = Resident::preflight_interactive(DEV_SESSION, app) {
-            return Outcome::refused(vec![launch_refusal(app, error)]);
-        }
+        let mut runner = IosRunner::new(app.to_owned());
+        let host = match runner.preflight(io::stderr()) {
+            Ok(host) => host,
+            Err(error) => return Outcome::refused(vec![launch_refusal(app, error)]),
+        };
         let choice = resolve_simulator(app, sim_arg, false, &mut None)
             .and_then(|sim| sim.ok_or_else(|| "no iOS Simulator selected".into()));
         let (sim, remember) = match choice {
             Ok(choice) => choice,
             Err(err) => return Outcome::refused(vec![refused(err, Some("--sim <udid|name>"))]),
         };
-        return stamp_ios_once(app, &sim, remember, |out| {
-            Resident::launch(DEV_SESSION, out, app).map(drop)
+        return stamp_ios_once(app, &sim, remember, |out| match host {
+            InteractiveHost::Resident => Resident::launch_live(DEV_SESSION, out, app).map(drop),
+            InteractiveHost::Modules => runner.modules.build(app, out).map(drop),
         });
     }
     if host == Some("macos") {
@@ -312,13 +320,10 @@ fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
     });
     let _ = fs::remove_dir_all(&out_dir);
     if envelope.verdict != Verdict::Pass {
-        let details: Vec<String> = envelope.findings.iter().map(exact_diag::render).collect();
-        let message = if details.is_empty() {
-            envelope.text
-        } else {
-            details.join("\n")
-        };
-        return Outcome::refused(vec![refused(message, None)]);
+        if envelope.findings.is_empty() {
+            return Outcome::refused(vec![refused(envelope.text, None)]);
+        }
+        return Outcome::refused(envelope.findings);
     }
 
     let text = "exact dev --once: web build passed\n";
@@ -379,8 +384,10 @@ struct IosRunner {
     run_root: PathBuf,
     generation: u64,
     current: Option<Publication>,
+    modules: ios::Modules,
     current_dir: Option<PathBuf>,
     active_sim: Option<HumanSimulator>,
+    warned_split: bool,
     launched_pid: Option<u32>,
     log_child: Option<Child>,
     logs_enabled: bool,
@@ -394,12 +401,31 @@ impl IosRunner {
             run_root,
             generation: 0,
             current: None,
+            modules: ios::Modules::default(),
             current_dir: None,
             active_sim: None,
+            warned_split: false,
             launched_pid: None,
             log_child: None,
             logs_enabled: false,
         }
+    }
+
+    fn preflight(&mut self, mut warnings: impl Write) -> exact_apple_tool::Result<InteractiveHost> {
+        let preview = Resident::preflight_interactive(DEV_SESSION, &self.app)?;
+        if preview.omits_split && !self.warned_split {
+            let source =
+                exact_diag::render_argv(&[self.app.join("app.contract").display().to_string()]);
+            writeln!(
+                warnings,
+                "exact dev (iOS) warning: The prebuilt host lacks the split presenter. \
+                 Even a wide iPad will show one column.\n\
+                 To preview the split, run this command from the root of an Exact checkout.\n\
+                 cargo run --locked -p exact-apple-tool -- build simulator --app {source} core"
+            )?;
+        }
+        self.warned_split = preview.omits_split;
+        Ok(preview.host)
     }
 
     fn launch(
@@ -408,7 +434,7 @@ impl IosRunner {
         force_pick: bool,
         term: &mut Option<TerminalGuard>,
     ) -> exact_apple_tool::Result<()> {
-        Resident::preflight_interactive(DEV_SESSION, &self.app)?;
+        let host = self.preflight(io::stderr())?;
         let Some((chosen, remember)) = resolve_simulator(&self.app, sim_arg, force_pick, term)?
         else {
             eprintln!("exact dev: simulator selection cancelled");
@@ -418,18 +444,18 @@ impl IosRunner {
             let _ = interactive::write_remembered(&self.app, &chosen.udid);
         }
         self.active_sim = Some(chosen);
-        self.stamp_and_launch()
+        self.stamp_and_launch(host)
     }
 
     fn reload(&mut self) -> exact_apple_tool::Result<()> {
         if self.active_sim.is_none() {
             return Ok(());
         }
-        Resident::preflight_interactive(DEV_SESSION, &self.app)?;
-        self.stamp_and_launch()
+        let host = self.preflight(io::stderr())?;
+        self.stamp_and_launch(host)
     }
 
-    fn stamp_and_launch(&mut self) -> exact_apple_tool::Result<()> {
+    fn stamp_and_launch(&mut self, host: InteractiveHost) -> exact_apple_tool::Result<()> {
         let Some(sim) = self.active_sim.clone() else {
             return Err("no iOS Simulator selected".into());
         };
@@ -439,18 +465,34 @@ impl IosRunner {
         self.generation += 1;
         let gen_dir = self.run_root.join(format!("gen-{}", self.generation));
         eprintln!(
-            "exact dev (iOS): stamping and launching on {} ({})...",
+            "exact dev (iOS): building and launching on {} ({})...",
             sim.name,
             sim.os_label()
         );
-        let publication = Resident::launch(DEV_SESSION, &gen_dir, &self.app)?;
-        interactive::boot_and_raise(&sim)?;
-        let pid = interactive::launch_interactive(&sim, &publication, DEFAULT_IOS_URL)?;
+        let (publication, pid) = match host {
+            InteractiveHost::Resident => {
+                let publication = Resident::launch_live(DEV_SESSION, &gen_dir, &self.app)?;
+                interactive::boot_and_raise(&sim)?;
+                let pid = interactive::launch_interactive(&sim, &publication, DEFAULT_IOS_URL)?;
+                (Some(publication), pid)
+            }
+            InteractiveHost::Modules => {
+                let product = self.modules.build(&self.app, &gen_dir)?;
+                interactive::boot_and_raise(&sim)?;
+                let pid = interactive::launch_bundle(
+                    &sim,
+                    &product.bundle,
+                    &product.identifier,
+                    DEFAULT_IOS_URL,
+                )?;
+                (None, pid)
+            }
+        };
 
         // Swap the live publication only after stamp, install, and launch succeed so the
         // previous generation stays locked until replaced and no directory deadlock occurs.
         let previous_dir = self.current_dir.replace(gen_dir);
-        self.current = Some(publication);
+        self.current = publication;
         if let Some(old) = previous_dir {
             let _ = fs::remove_dir_all(old);
         }
@@ -665,15 +707,13 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
         .chain(["--plan", "--json"])
         .map(String::from)
         .collect();
-    // An app can select the same provider and lose its link by adding an image.
-    let can_link =
-        crate::parse::parse(&crate::grammar(), &inspect[1..], app).is_ok_and(|(op, request)| {
-            if !request.flag("plan") {
-                return false;
-            }
-            let plan = (op.handler)(&request).result;
-            plan["module_link"] == true || plan["state"] == "prepared"
-        });
+    // An app can select the same provider and lose its link by adding a video.
+    let plan = crate::parse::parse(&crate::grammar(), &inspect[1..], app)
+        .ok()
+        .filter(|(_, request)| request.flag("plan"))
+        .map(|(op, request)| (op.handler)(&request).result)
+        .unwrap_or(Value::Null);
+    let can_link = plan["module_link"] == true || plan["state"] == "prepared";
     let mut guidance =
         String::from("The prebuilt iOS development host cannot load this Swift provider.");
     let diagnostic = |message| {
@@ -682,7 +722,20 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
             .lost("The development launcher did not complete.")
     };
     if !can_link {
-        guidance.push_str(" The standalone build cannot link this app for the simulator. Check the plan for native requirements.");
+        guidance.push_str(" The standalone build cannot link this app for the simulator.");
+        if let Some(reasons) = plan["native_reasons"].as_array() {
+            for reason in reasons {
+                if reason["kind"]
+                    .as_str()
+                    .is_some_and(|kind| kind.ends_with("_unsupported"))
+                {
+                    if let Some(detail) = reason["detail"].as_str() {
+                        guidance.push(' ');
+                        guidance.push_str(detail);
+                    }
+                }
+            }
+        }
         return diagnostic(guidance).fix(Fix::command(
             "Check the standalone simulator build",
             Applicability::None,
@@ -860,6 +913,9 @@ fn open_browser(url: &str) {
 
 fn report_build(inputs: &mut InputWatch, outcome: server::BuildOutcome) {
     inputs.observe(SourceTarget::Web, outcome.source_paths, outcome.passed);
+    if outcome.repeated {
+        return;
+    }
     if outcome.passed {
         eprintln!("exact dev (web): built ({})", outcome.revision);
         for warning in &outcome.warnings {

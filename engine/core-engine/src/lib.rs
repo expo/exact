@@ -15,6 +15,8 @@ use alloc::{
 pub mod app;
 #[cfg(not(exact_core_no_std))]
 pub use app::{ExactApp, NavSnapshot, WindowWaker, NAV_SNAPSHOT_SCHEMA};
+#[cfg(any(exact_native, exact_engine_development))]
+mod bar;
 mod border;
 pub use border::inset_rgba;
 mod carried;
@@ -52,7 +54,9 @@ mod dialogs;
 #[cfg(not(exact_core_no_std))]
 pub use clock_arm::PostedInputs;
 #[cfg(exact_engine_development)]
-pub use development::{Compiled, Declaration, Detail, Exclusion, Place, SelectionMount};
+pub use development::{
+    Compiled, Declaration, Detail, Exclusion, Place, SelectionMount, TestStream,
+};
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::{
     app_sources, back_guards_required, deferred_evaluation_order, derive_evaluation_order,
@@ -86,6 +90,8 @@ pub use host_commands::{
     EditorCommand, HostCommand, RangeMode, ReplacementSelection, RevealPosition, ShareRequest,
     TextRange, TextReplacement,
 };
+#[cfg(exact_live_reads)]
+mod feeds;
 mod input;
 mod journal;
 #[cfg(not(exact_core_no_std))]
@@ -115,8 +121,13 @@ mod transfer;
 #[cfg(all(feature = "development", not(exact_core_no_std)))]
 pub use carried::Offered;
 #[cfg(not(exact_core_no_std))]
-pub use reorder::{ListAnchor, ReorderPart};
-#[cfg(any(exact_orientationlock, exact_wakelock, feature = "development"))]
+pub use reorder::{ListAnchor, ListDestination, ReorderPart};
+#[cfg(any(
+    not(exact_core_product),
+    exact_orientationlock,
+    exact_wakelock,
+    feature = "development"
+))]
 mod screen;
 #[cfg(all(test, exact_engine_development))]
 mod screen_tests;
@@ -125,6 +136,7 @@ mod stacking;
 mod state;
 #[cfg(exact_native)]
 mod tab_bar;
+mod taken;
 mod viewport;
 #[cfg(any(exact_wakelock, feature = "development"))]
 mod wake;
@@ -133,7 +145,7 @@ use state::*;
 pub use viewport::KeyboardPolicy;
 use viewport::{after, layout_refusal, release_room, sample};
 mod routing;
-pub use routing::checked as session_routes;
+pub use routing::{checked as session_routes, link as link_routes};
 #[cfg(not(exact_core_no_std))]
 mod sites;
 #[cfg(not(exact_core_no_std))]
@@ -162,9 +174,9 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use exact_core::layout_seam::{Constraints, LayoutRefusalKey, LayoutRetirement, SessionInputs};
 use exact_core::scene_delta::{StringProperty, TextNode};
 use exact_core::style_ir::BodyFont;
-use exact_core::{CoreFault, CoreVerdict, RefusalCause, SlotId};
+use exact_core::{CoreVerdict, RefusalCause, SlotId};
 use exact_core_plan::vocab::{NodeType, PropId};
-use exact_core_plan::{ActionError, Admitted, IntoPlan, Links, Session};
+use exact_core_plan::{Admitted, IntoPlan, Links, Session};
 use exact_engine_api::*;
 use exact_location::Reason;
 use exact_plan::{EventKind, Plan, SlotsId, Value};
@@ -204,7 +216,7 @@ pub type Counters = (
 struct QueuedInput {
     arrival_ms: Option<f64>,
     event: Event,
-    #[cfg(exact_native)]
+    #[cfg(any(exact_native, exact_engine_development))]
     secure: bool,
     #[cfg(not(exact_core_no_std))]
     captured: bool,
@@ -268,8 +280,6 @@ pub struct CoreEngine<
     orientation: orientation::Holders,
     #[cfg(not(exact_core_no_std))]
     calls: CallMetrics,
-    #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
-    module_samples: std::collections::BTreeMap<usize, (u64, u64)>,
     #[cfg(not(exact_core_no_std))]
     inspect: InspectionState,
     #[cfg(test)]
@@ -415,13 +425,22 @@ where
     ) -> Result<Self, String> {
         // Explicit product metrics can differ from the host's typography.
         links.style_column.get_or_insert(host.column);
-        let column = exact_core_plan::vocab::column_index(host.column);
         routing::link::<ROUTES>(&mut links);
+        Self::with_admission(|| admit(shared, links), id, host)
+    }
+
+    /// Open an engine for a plan and links that were admitted before.
+    pub fn with_admission(
+        admit: impl FnOnce() -> Result<Admitted<DATA, SELECT>, String>,
+        id: u64,
+        host: HostInputs,
+    ) -> Result<Self, String> {
+        let column = exact_core_plan::vocab::column_index(host.column);
         let sample = sample(host.viewport)
             .map_err(LayoutRefusalKey::key)?
             .ok_or("use a representable viewport and body font")?;
         Self::build_shell(
-            admit(shared, links)?,
+            admit()?,
             id,
             |used| {
                 let points = (DATA && used.contains_key("resource.exactViewport"))
@@ -458,13 +477,21 @@ where
             true => scene.fold_behind(),
             false => scene,
         };
-        let choices = SELECT & links.property_mask;
-        if ROUTES && choices & exact_core_plan::TABS == 0 && exact_core_plan::tabs(plan) != 0 {
+        let tabs = links.property_mask & exact_core_plan::TABS != 0;
+        if ROUTES && !tabs && exact_core_plan::tabs(plan) != 0 {
             return Err("routes.tab: regenerate the product links with its tabs".into());
         }
         let window = make_window(used);
         let reply_epoch = (DATA && exact_core_plan::uses_data(plan, used)).then_some(epoch.clone());
         let sites = publication::Sites::new(shared.clone(), used, links)?;
+        let log = TurnLog {
+            #[cfg(any(exact_native, exact_engine_development))]
+            passwords: match input::fields::typed(SELECT) && used.contains_key("prop.type") {
+                true => input::fields::declared::<SELECT>(plan),
+                false => None,
+            },
+            ..TurnLog::default()
+        };
         Ok(Self {
             plan: shared.clone(),
             links,
@@ -488,7 +515,7 @@ where
             reply_epoch,
             window,
             host,
-            log: TurnLog::default(),
+            log,
             timing: ClockState::default(),
             view: PublicationState::new(scene, generation, sites),
             kept: None,
@@ -498,8 +525,6 @@ where
             orientation: orientation::Holders::of(plan),
             #[cfg(not(exact_core_no_std))]
             calls: CallMetrics::default(),
-            #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
-            module_samples: Default::default(),
             #[cfg(not(exact_core_no_std))]
             inspect: InspectionState::default(),
             #[cfg(test)]
@@ -530,7 +555,7 @@ where
             if self.queue.len() == QUEUE_BOUND {
                 return Verdict::QueueFull;
             }
-            #[cfg(exact_native)]
+            #[cfg(any(exact_native, exact_engine_development))]
             let secure = _secure || self.secure(&event);
             let arrival_ms = if DATA
                 && self.links.data.is_some_and(|links| links.has_schedule())
@@ -543,7 +568,7 @@ where
             self.queue.push_back(QueuedInput {
                 arrival_ms,
                 event,
-                #[cfg(exact_native)]
+                #[cfg(any(exact_native, exact_engine_development))]
                 secure,
             });
             Verdict::Queued
@@ -691,65 +716,6 @@ where
         Ok(canonical)
     }
 
-    /// The refusal of the last resize, by the solver's name and with its fix, if it was
-    /// refused so: as `open` refuses the same layout at boot.
-    pub fn resize_refusal(&self) -> Option<Refusal> {
-        self.log.resize_refusal()
-    }
-
-    /// The diagnostic key for a recorded action or layout refusal.
-    pub fn refusal(&self, turn: u64) -> Option<&'static str> {
-        self.log.refusal::<SELECT>(turn)
-    }
-
-    /// The mounted handler and its original refusal, for a host to display.
-    pub fn action_refusal(&self, turn: u64) -> Option<&ActionRefusal> {
-        self.log.action_refusal(turn)
-    }
-
-    /// The last recorded turn's inset repair, when the host links it.
-    pub fn inset_error(&self) -> Option<String> {
-        let CoreFault::LayoutRefused(insets) = LayoutRefusalKey::UNSTABLE_INSETS else {
-            return None;
-        };
-        let key = self.refusal(self.recorded().checked_sub(1)?)?;
-        (key == insets.key()).then(|| {
-            let error = format!("turn CommitRefused ({key}). {}", insets.fix());
-            exact_core::layout_diagnostics! {
-                let mut error = error;
-                if let Some(session) = &self.session {
-                    refusal::describe_insets(&mut error, session);
-                }
-            }
-            error
-        })
-    }
-
-    /// Display a refused input after rollback, even when the host has no turn inspector.
-    pub fn turn_error(&self, verdict: Verdict) -> String {
-        let styles = SELECT & (exact_core_plan::MOUNTED_STYLE | exact_core_plan::BOUND_STYLE) != 0;
-        if verdict == Verdict::CommitRefused {
-            if let Some(error) = self.inset_error() {
-                return error;
-            }
-        }
-        if (styles || cfg!(not(exact_literal_timers))) && verdict == Verdict::CommitRefused {
-            let last = self.action_refusal(self.recorded().saturating_sub(1));
-            match last.map(|r| &r.error) {
-                Some(ActionError::MalformedStyle { binding }) if styles => {
-                    let detail = exact_core_plan::style_refusal(&self.plan, *binding);
-                    return format!("turn {verdict:?}. {detail}");
-                }
-                #[cfg(not(exact_literal_timers))]
-                Some(ActionError::TaskInterval) => {
-                    return "TaskInterval: use a whole delay from 1 through 4294967295 ms".into();
-                }
-                _ => {}
-            }
-        }
-        format!("turn {verdict:?}; inspect the engine record")
-    }
-
     /// The index the next recorded turn takes.
     fn recorded(&self) -> u64 {
         self.log.next_index()
@@ -762,7 +728,7 @@ where
     /// Sample Unix milliseconds, UTC offset and place at open and on host refresh.
     #[cfg(any(exact_wall_clock, feature = "development"))]
     pub fn set_wall_clock(&mut self, sample: WallClock) {
-        if !self.plan.texts.is_empty()
+        if self.plan.locale.is_some()
             || (DATA && self.admitted.used().contains_key("resource.exactTime"))
         {
             self.timing.wall_clock = Some(sample);
@@ -785,11 +751,13 @@ where
                     reason: Reason::UnknownRoute,
                     detail: url.into(),
                     fix: "open / for a plan without routes",
-                })
+                });
             }
         };
         if self.session.is_some() {
             if routed {
+                #[cfg(any(exact_native, exact_engine_development))]
+                self.start_password_turn();
                 let mut writes = Vec::new();
                 let root = self.view.sites.roots.first().copied();
                 let handler = root.and_then(|id| {
@@ -904,6 +872,8 @@ where
         self.wake.open();
         #[cfg(any(exact_orientationlock, feature = "development"))]
         self.orientation.open();
+        #[cfg(exact_live_reads)]
+        session.hide_feeds(self.window_page().hidden);
         self.session = Some(session);
         #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
         {
@@ -917,8 +887,6 @@ where
             if let Some(dev) = &mut self.inspect.dev {
                 dev.opened();
             }
-            #[cfg(feature = "app-modules")]
-            self.module_samples.clear();
         }
         #[cfg(all(exact_native, not(exact_core_no_std)))]
         self.sync_dialog_open();
@@ -980,6 +948,14 @@ where
         let Some(mut queued) = self.queue.pop_front() else {
             return Verdict::Idle;
         };
+        #[cfg(all(exact_native, exact_host_appkit))]
+        if let Event::Native {
+            kind: exact_scene::NativeEvent::Key,
+            ..
+        } = &queued.event
+        {
+            self.window.prevented_key = None;
+        }
         #[cfg(exact_dispatch_receipt)]
         {
             self.receiver.dispatched = Verdict::Idle;
@@ -1047,10 +1023,16 @@ where
         } else {
             &mut event
         };
-        #[cfg(exact_native)]
+        #[cfg(any(exact_native, exact_engine_development))]
         let secure = queued.secure || self.secure(input);
+        // A masked key cannot reproduce the action when the test reopens this turn.
         #[cfg(exact_engine_development)]
-        let dev_aimed = self.dev_aim_input(input);
+        if secure && matches!(input, Event::Key { .. }) {
+            self.finish_timed_arrival(false);
+            return Verdict::AppRefused;
+        }
+        #[cfg(exact_engine_development)]
+        let mut dev_aimed = self.dev_aim_input(input);
         #[cfg(exact_back_fence_active)]
         if let Some(want) = back_fence {
             #[cfg(exact_native)]
@@ -1077,28 +1059,60 @@ where
                 #[cfg(exact_native)]
                 Event::Native {
                     target,
-                    kind: exact_scene::NativeEvent::Submit,
+                    kind,
+                    ref value,
                     ..
-                } => Some(ContentOwnerId {
-                    node: target.node,
-                    generation: target.generation,
-                }),
+                } if kind == exact_scene::NativeEvent::Submit
+                    || cfg!(exact_press_detail)
+                        && kind == exact_scene::NativeEvent::Activate
+                        && !value.is_empty() =>
+                {
+                    Some(ContentOwnerId {
+                        node: target.node,
+                        generation: target.generation,
+                    })
+                }
                 _ => None,
             }
         } else {
             None
         };
         let mut writes = Vec::new();
-        let verdict = self.dispatch(input, &mut writes);
+        #[cfg(any(exact_native, exact_engine_development))]
+        self.start_password_turn();
+        let verdict = self.dispatch_event(
+            input,
+            &mut writes,
+            #[cfg(exact_engine_development)]
+            dev_aimed.as_mut().map(|(detail, _)| detail),
+        );
         #[cfg(exact_dispatch_receipt)]
         {
             self.receiver.dispatched = verdict;
         }
         #[cfg(not(exact_core_no_std))]
         self.finish_timed_arrival(verdict == Verdict::Accepted);
-        #[cfg(exact_native)]
+        #[cfg(any(exact_native, exact_engine_development))]
         if secure {
-            input::mask(&mut event, &mut writes);
+            let edit = input::mask(&mut event);
+            if const { input::fields::typed(SELECT) } {
+                let passwords = self.log.passwords.get_or_insert_default();
+                passwords.edit = Some(edit);
+                #[cfg(exact_engine_development)]
+                if let (input::SecureEdit::Text, Some((_, old))) = (edit, &dev_aimed) {
+                    passwords.records.extend(
+                        old.iter()
+                            .filter(|(name, value)| {
+                                value.starts_with('[') && writes.iter().any(|w| w.slot == *name)
+                            })
+                            .cloned(),
+                    );
+                }
+            } else {
+                for write in &mut writes {
+                    write.value = format!("\"{}\"", input::MASKED);
+                }
+            }
         }
         #[cfg(not(exact_core_no_std))]
         let arrival = queued.arrival;
@@ -1113,12 +1127,8 @@ where
                 .extend(turn.released.iter().map(|&ticket| (ticket, origin)));
         }
         #[cfg(exact_engine_development)]
-        if let Some((target, handler, old)) = dev_aimed {
-            #[cfg(exact_native)]
-            let dev_secure = secure;
-            #[cfg(not(exact_native))]
-            let dev_secure = false;
-            self.describe_last_turn(target, handler, old, dev_secure);
+        if let Some((input, old)) = dev_aimed {
+            self.describe_last_turn(input, old, secure);
         }
         if due_verdict != Verdict::Accepted {
             due_verdict
@@ -1303,168 +1313,6 @@ where
     }
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
-{
-    fn take_revision_observing_edits(
-        &mut self,
-        observe: impl FnOnce(&Self),
-    ) -> Result<Option<Revision>, String> {
-        // A timer or a data reply can request a distant row without changing
-        // any visible state. Mount it before testing whether a scene is due.
-        #[cfg(not(exact_core_no_std))]
-        if Self::HOST_REVEALS && !self.view.status.in_flight() {
-            self.prepare_host_commands();
-        }
-        #[cfg(all(exact_native, not(exact_core_no_std)))]
-        let dialog_ready = self.has_pending_dialog_commands() && !self.view.status.in_flight();
-        #[cfg(not(all(exact_native, not(exact_core_no_std))))]
-        let dialog_ready = false;
-        let Some(session) = &mut self.session else {
-            return Ok(None);
-        };
-        session.prepare_geometry(&mut self.view.status, || self.window.geometry())?;
-        #[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
-        let offer_end = self.window.reveals_element();
-        #[cfg(all(exact_native, any(not(exact_host_appkit), exact_core_no_std)))]
-        let offer_end = false;
-        // An answer or reveal can retire placement without changing the core.
-        // Leave the withdrawal pending until the next frame can carry it.
-        #[cfg(exact_native)]
-        let placing = self.view.places_lists.is_some()
-            && !self.view.status.in_flight()
-            && session.placements_moved(offer_end);
-        #[cfg(not(exact_native))]
-        let placing = false;
-        if !self.view.status.ready(session.core()) && !dialog_ready && !placing {
-            #[cfg(test)]
-            if self.tests.seed == Seed::BlockedWalk {
-                let _ = self.view.project::<EDITS>(&session.style_reader());
-            }
-            #[cfg(any(exact_orientationlock, feature = "development"))]
-            self.refresh_orientation();
-            // A turn can change the wake result and nothing the scene shows.
-            #[cfg(any(exact_wakelock, feature = "development"))]
-            {
-                let wake = self.wake_change();
-                self.refresh_wake(wake);
-            }
-            return Ok(None);
-        }
-        if ROUTES {
-            self.expire_placements();
-        }
-        #[cfg(exact_native)]
-        let moved = self
-            .place_lists(offer_end)
-            .map_err(|v| format!("list viewport measurement refused: {v:?}"))?;
-        #[cfg(any(exact_orientationlock, feature = "development"))]
-        self.refresh_orientation();
-        // Include rows prepared by list placement before the walk consumes them.
-        observe(self);
-        #[cfg(any(exact_wakelock, feature = "development"))]
-        let wake = self.wake_change();
-        #[cfg(exact_native)]
-        let next = self.walk_native(!moved)?;
-        #[cfg(not(exact_native))]
-        let next = {
-            let next = self.delta(true)?;
-            self.freeze_revision(next.as_ref())?;
-            next
-        };
-        #[cfg(any(exact_wakelock, feature = "development"))]
-        self.refresh_wake(wake);
-        #[cfg(any(exact_orientationlock, feature = "development"))]
-        if next.is_some() {
-            self.orientation.seen.clear();
-        }
-        Ok(next)
-    }
-}
-
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> Calls
-    for CoreEngine<true, EDITS, ROUTES, SELECT>
-{
-    fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {
-        self.map_calls(|_, call, _| call)
-    }
-}
-
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    CoreEngine<true, EDITS, ROUTES, SELECT>
-{
-    fn map_calls<T>(&mut self, project: impl Fn(&Self, Call<Capability>, bool) -> T) -> Vec<T> {
-        let calls = self
-            .session
-            .as_mut()
-            .map_or_else(Vec::new, Session::take_calls);
-        let projected = calls
-            .into_iter()
-            .map(|issued| {
-                let call = Call {
-                    capability: self.capability(issued.capability),
-                    target: issued.call.target,
-                    source: issued.call.source,
-                    args: issued.call.args,
-                };
-                project(self, call, issued.call.forced)
-            })
-            .collect();
-        #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
-        self.calls.activated.clear();
-        projected
-    }
-}
-
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> Deadlines
-    for CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
-{
-    fn live_clock(&mut self, clock: Box<dyn FnMut() -> f64>) -> Verdict {
-        if self.retired {
-            return Verdict::Ended;
-        }
-        #[cfg(not(exact_core_no_std))]
-        {
-            return self.lend_clock(clock);
-        }
-        #[cfg(exact_core_no_std)]
-        {
-            self.timing.clock = Some(clock);
-            Verdict::Accepted
-        }
-    }
-
-    fn deadline(&self) -> Option<Deadline> {
-        self.issued_deadline()
-    }
-
-    fn armed_deadline(&mut self) -> Option<ArmedDeadline> {
-        #[cfg(not(exact_core_no_std))]
-        {
-            return self.capture_arm();
-        }
-        #[cfg(exact_core_no_std)]
-        None
-    }
-
-    /// Mutation deadlines resume through a posted clock interval or armed deadline wake.
-    fn post_deadline(&mut self, arm: ArmedDeadline, now_ms: f64) -> Verdict {
-        #[cfg(not(exact_core_no_std))]
-        {
-            return self.queue_deadline(arm, now_ms);
-        }
-        #[cfg(exact_core_no_std)]
-        {
-            let _ = (arm, now_ms);
-            Verdict::AppRefused
-        }
-    }
-}
-
 #[cfg(test)]
 mod seed_tests;
 #[cfg(test)]
@@ -1480,11 +1328,15 @@ mod fuzz_tests;
 mod kept_answers_tests;
 #[cfg(test)]
 mod kept_tests;
+#[cfg(all(test, exact_live_reads))]
+mod live_read_tests;
 #[cfg(test)]
 mod routing_tests;
 #[cfg(all(test, exact_native))]
 mod scene_wide_tests;
 #[cfg(all(test, exact_native))]
 mod selection_tests;
+#[cfg(all(test, exact_timeouts))]
+mod timeout_tests;
 #[cfg(all(test, debug_assertions))]
 mod work_tests;

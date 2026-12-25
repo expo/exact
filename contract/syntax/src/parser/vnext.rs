@@ -18,6 +18,8 @@ use crate::ast::vnext::{
     EnumVocab, OutcomeVariant, RefinementKind, RefinementTarget, ScalarRefinement, STYLE_LIST_ATTR,
 };
 
+const NESTED_OPTIONAL: &str = "nested optional `T??` is refused to prevent silent collapse of `none`; write `T?`, or, when two layers of absence are intended, declare a record such as `type Maybe = { value: T? }` and write `Maybe?`";
+
 /// Format a float cleanly without trailing `.0` for CSS unit strings (`14px`, `1.5rem`).
 pub(super) fn format_unit_number(n: f64) -> String {
     if n.fract() == 0.0 && n.abs() < 1e15 {
@@ -151,7 +153,7 @@ impl Parser<'_> {
             if self.at_punct("??") {
                 return Err(SyntaxError {
                     id: "syntax-nested-optional",
-                    message: "nested optional `T??` is refused to prevent silent collapse of `none`; write `option<option<T>>` explicitly when two layers of absence are intended".into(),
+                    message: NESTED_OPTIONAL.into(),
                     span: self.peek().span,
                 });
             }
@@ -161,7 +163,7 @@ impl Parser<'_> {
             if matches!(ty, TypeExpr::Option(..)) {
                 return Err(SyntaxError {
                     id: "syntax-nested-optional",
-                    message: "nested optional `T??` is refused to prevent silent collapse of `none`; write `option<option<T>>` explicitly when two layers of absence are intended".into(),
+                    message: NESTED_OPTIONAL.into(),
                     span: self.tokens[self.pos - 1].span,
                 });
             }
@@ -561,7 +563,7 @@ impl Parser<'_> {
                     | TokenKind::Indent
                     | TokenKind::Dedent
                     | TokenKind::Eof
-                    | TokenKind::Punct("," | ")" | "]" | "}" | ";" | "{"),
+                    | TokenKind::Punct("," | ")" | "]" | "}" | ";" | "{" | ":"),
                 ),
                 _,
             ) => true,
@@ -855,13 +857,13 @@ impl Parser<'_> {
         } else if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `{ ... }` sections were retired in Contract Slate v1 (LLP 1248): use a trailing `:` and an indented body",
+                "braced `{ ... }` sections were retired in Contract Slate v1: use a trailing `:` and an indented body",
             );
         } else {
-            self.eat_block_colon_newline()?;
+            let colon = self.eat_block_colon();
+            self.newline()?;
             let body = self.view_block()?;
-            if body.is_empty() && attrs.is_empty() && when.is_none() {
-                // Slot placeholder `@header` inside a component definition!
+            if !colon && body.is_empty() && attrs.is_empty() && when.is_none() {
                 out.push(Node::Slot {
                     name: Some(sec_name),
                     span,
@@ -890,7 +892,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `with style(...) { ... }` was retired in Contract Slate v1 (LLP 1248): write `with style(...):` with an indented body",
+                "braced `with style(...) { ... }` was retired in Contract Slate v1: write `with style(...):` with an indented body",
             );
         }
         self.eat_block_colon_newline()?;
@@ -1041,7 +1043,7 @@ impl Parser<'_> {
         if kw == "in-out" {
             return Err(SyntaxError {
                 id: "syntax-no-two-way-binding",
-                message: "`in-out` two-way bindings violate single-owner state (`P12`): declare `in` prop plus an `event` callback instead".into(),
+                message: "`in-out` two-way bindings violate single-owner state: declare `in` prop plus an `event` callback instead".into(),
                 span,
             });
         }
@@ -1095,7 +1097,7 @@ impl Parser<'_> {
             "out" => {
                 return Err(SyntaxError {
                     id: "syntax-no-out-member",
-                    message: "`out` has been retired (`LLP 1223.001` D5): use `derive` for internal computed values, or an `event` / `action(...)` callback prop to notify a parent".into(),
+                    message: "`out` has been retired: use `derive` for internal computed values, or an `event` / `action(...)` callback prop to notify a parent".into(),
                     span,
                 });
             }

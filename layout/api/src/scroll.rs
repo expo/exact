@@ -46,13 +46,13 @@ impl BoxStyle {
             return None;
         }
         let mut low = self.writing.reversed_physical_axes();
-        if self.display == Display::Flex {
+        if matches!(self.display, Display::Flex | Display::InlineFlex) {
             use FlexDirection::{Column, ColumnReverse, RowReverse};
-            let vertical = self.writing.mode != WritingMode::HorizontalTb;
+            let vertical = self.writing.mode.is_vertical();
             let main =
                 usize::from(matches!(self.flex_direction, Column | ColumnReverse) != vertical);
             low[main] ^= matches!(self.flex_direction, RowReverse | ColumnReverse);
-            low[1 - main] ^= self.flex_wrap == FlexWrap::WrapReverse;
+            low[1 - main] ^= self.flex_wrap.is_reverse();
         }
         Some(low)
     }
@@ -70,6 +70,13 @@ impl BoxStyle {
             bottom: b.bottom + g.bottom.max(Z),
             left: b.left + g.left.max(Z),
         }
+    }
+
+    /// Whether a scrollbar gutter takes room in either axis.
+    #[inline]
+    pub fn has_gutter(&self) -> bool {
+        let g = self.scrollbar_gutter;
+        self.is_scroll_container() && [g.top, g.right, g.bottom, g.left].iter().any(|&g| g > Z)
     }
 
     pub fn gutter_extent(&self, axis: usize) -> U {
@@ -320,12 +327,25 @@ impl ScrollContent {
         self
     }
 
+    /// [`Self::finish`], and what a box of `size` shows outside itself.
+    pub fn finish_box(
+        self,
+        style: &BoxStyle,
+        size: LayoutSize,
+        reverse: [bool; 2],
+    ) -> (Option<alloc::rc::Rc<ScrollGeometry>>, LayoutRect) {
+        let scroll = self.finish(style, size, reverse);
+        let content = || self.border_overflow(size);
+        let overflow = (scroll.as_deref()).map_or_else(content, |s| s.border_overflow(size));
+        (scroll, overflow)
+    }
+
     pub fn finish(
         self,
         style: &BoxStyle,
         size: LayoutSize,
         reverse: [bool; 2],
-    ) -> Option<alloc::boxed::Box<ScrollGeometry>> {
+    ) -> Option<alloc::rc::Rc<ScrollGeometry>> {
         if !style.is_scroll_container() {
             return None;
         }
@@ -360,7 +380,7 @@ impl ScrollContent {
                 height: port.height,
             }
         };
-        Some(alloc::boxed::Box::new(ScrollGeometry { port, overflow }))
+        Some(alloc::rc::Rc::new(ScrollGeometry { port, overflow }))
     }
 }
 

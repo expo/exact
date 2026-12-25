@@ -3,12 +3,22 @@
 use exact_layout::*;
 use std::rc::Rc;
 
+#[path = "cold_and_general/calculations.rs"]
+mod calculations;
+#[path = "cold_and_general/captions.rs"]
+mod captions;
+#[path = "cold_and_general/column_items.rs"]
+mod column_items;
 #[path = "cold_and_general/flex_bases.rs"]
 mod flex_bases;
+#[path = "cold_and_general/implicit_column.rs"]
+mod implicit_column;
 #[path = "cold_and_general/keyword_heights.rs"]
 mod keyword_heights;
 #[path = "cold_and_general/lanes.rs"]
 mod lanes;
+#[path = "cold_and_general/nests.rs"]
+mod nests;
 #[path = "cold_and_general/positioned.rs"]
 mod positioned;
 #[path = "cold_and_general/ratios.rs"]
@@ -17,6 +27,10 @@ mod ratios;
 mod scroll;
 #[path = "cold_and_general/tracks.rs"]
 mod tracks;
+#[path = "cold_and_general/unread_ratios.rs"]
+mod unread_ratios;
+#[path = "cold_and_general/widths_from_heights.rs"]
+mod widths_from_heights;
 
 fn px(n: f32) -> LengthValue {
     LengthValue::Px(n)
@@ -113,10 +127,11 @@ fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node) -> NodeKe
 }
 
 fn registry() -> SolverRegistry {
-    let mut registry =
-        SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves_and_alignment);
+    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
     registry.flex = exact_layout_flex::flex_factory;
     exact_layout_grid::register_grid(&mut registry);
+    registry.table = registry.grid;
+    exact_layout_columns::register_columns(&mut registry);
     registry.register_measured_leaves();
     registry
 }
@@ -131,34 +146,64 @@ fn viewport() -> ConstraintSpace {
     }
 }
 
-/// `calc(10% + 6px)`, once it is the first expression of a tree's table.
-fn tenth_and_six(table: &mut CalcTable) -> LengthValue {
-    LengthValue::Calc(table.insert(CalcExpression {
-        px: 6.,
-        percent: "10".parse().unwrap(),
-        ..Default::default()
-    }))
+/// `calc(10% + 6px)` and `calc(30px - 10%)`, once they are the first expressions of a tree's table.
+fn calculations(table: &mut CalcTable) -> [LengthValue; 2] {
+    [(6., "10"), (30., "-10")].map(|(px, percent)| {
+        LengthValue::Calc(table.insert(CalcExpression {
+            px,
+            percent: percent.parse().unwrap(),
+            ..Default::default()
+        }))
+    })
 }
 
 fn solve(root: &Node, budget: u32) -> CanonicalTree {
+    solve_and_charge(root, budget).0
+}
+
+/// [`solve`], and what its last step charged.
+fn solve_and_charge(root: &Node, budget: u32) -> (CanonicalTree, u32) {
     let mut tree = SimpleTree::default();
-    tenth_and_six(&mut tree.calc);
+    calculations(&mut tree.calc);
     let key = insert(&mut tree, None, root);
     let solver = tree.style(key).display.child_solver();
     let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
     job.start(key, viewport(), solver).unwrap();
     loop {
-        match job.step(&mut Budget::new(budget)) {
+        let mut step = Budget::new(budget);
+        match job.step(&mut step) {
             Poll::Yielded => {}
-            Poll::Done(answer) => return canonicalize_fragment_tree(job.arena(), answer.root),
+            Poll::Done(answer) => {
+                let tree = canonicalize_fragment_tree(job.arena(), answer.root);
+                return (tree, budget - step.remaining);
+            }
             _ => panic!("the layout was refused"),
         }
     }
 }
 
-/// Checks each box's `[x, y, width, height]` in its parent, in tree order, on both paths.
-#[track_caller]
-fn assert_boxes(root: Node, expected: &[[f32; 4]]) {
+/// The layout that a product's synchronous turn makes, whose cold path may have the general
+/// solver answer a child.
+fn solve_in_turn(root: &Node) -> CanonicalTree {
+    let mut tree = SimpleTree::default();
+    calculations(&mut tree.calc);
+    let key = insert(&mut tree, None, root);
+    let solver = tree.style(key).display.child_solver();
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+    job.begin_txn();
+    let slices = LayoutCheckpoints::default();
+    let roots = [(key, viewport(), solver)];
+    let mut task = job.txn_revalidate_roots(&roots, &slices);
+    slices
+        .run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+        .unwrap();
+    drop(task);
+    while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+    canonicalize_fragment_tree(job.arena(), job.accepted_fragment(key).unwrap())
+}
+
+/// Each box's `[x, y, width, height]` in its parent, in tree order.
+fn boxes(tree: &CanonicalTree) -> Vec<[f32; 4]> {
     fn walk(tree: &CanonicalTree, id: FragmentId, at: LayoutPoint, out: &mut Vec<[f32; 4]>) {
         let f = &tree.fragments[id.0 as usize];
         let value = |v: LayoutUnit| v.raw() as f32 / 64.;
@@ -167,11 +212,21 @@ fn assert_boxes(root: Node, expected: &[[f32; 4]]) {
             walk(tree, child.fragment, child.offset, out);
         }
     }
-    for (path, budget) in [("cold", u32::MAX), ("general", 1)] {
-        let tree = solve(&root, budget);
-        let mut boxes = vec![];
-        walk(&tree, tree.root, LayoutPoint::default(), &mut boxes);
-        assert_eq!(boxes, expected, "{path}");
+    let mut out = vec![];
+    walk(tree, tree.root, LayoutPoint::default(), &mut out);
+    out
+}
+
+/// Checks the [`boxes`] on every path.
+#[track_caller]
+fn assert_boxes(root: Node, expected: &[[f32; 4]]) {
+    let layouts = [
+        ("cold", solve(&root, u32::MAX)),
+        ("general", solve(&root, 1)),
+        ("turn", solve_in_turn(&root)),
+    ];
+    for (path, tree) in layouts {
+        assert_eq!(boxes(&tree), expected, "{path}");
     }
 }
 
@@ -243,8 +298,12 @@ fn a_childless_grid_has_the_size_of_its_tracks() {
 /// Checks `read` of the root's fragment on both paths.
 #[track_caller]
 fn assert_root<T: PartialEq + std::fmt::Debug>(root: Node, read: fn(&Fragment) -> T, expected: T) {
-    for (path, budget) in [("cold", u32::MAX), ("general", 1)] {
-        let tree = solve(&root, budget);
+    let layouts = [
+        ("cold", solve(&root, u32::MAX)),
+        ("general", solve(&root, 1)),
+        ("turn", solve_in_turn(&root)),
+    ];
+    for (path, tree) in layouts {
         assert_eq!(
             read(&tree.fragments[tree.root.0 as usize]),
             expected,
@@ -811,7 +870,7 @@ fn an_item_over_min_content_columns_has_no_automatic_minimum() {
 /// 26px and 46px here. Lanes do not.
 #[test]
 fn a_calc_gap_keeps_its_pixels_while_the_size_is_indefinite() {
-    let gap = [tenth_and_six(&mut CalcTable::default()); 2];
+    let gap = [calculations(&mut CalcTable::default())[0]; 2];
     let boxes = |display, second| {
         let mut item = style(Display::Block);
         item.size[1] = px(10.);
@@ -1136,23 +1195,6 @@ fn an_absolute_text_wraps_in_the_room_its_insets_leave() {
     }
 }
 
-#[test]
-fn an_absolute_text_wraps_again_after_an_edit_or_a_resize() {
-    for display in [Display::Block, Display::Flex, Display::Grid] {
-        for inset in [[Some(0.), None, None, Some(0.)], [None; 4]] {
-            let root = || absolute_texts(style(display), &[inset]);
-            for width in [60., 300.] {
-                let mut resized = root().0;
-                resized.size[0] = px(width);
-                assert_edit(root(), &[], resized);
-            }
-            let mut moved = root().2[0].0.clone();
-            moved.inset = [px(0.), px(30.), LengthValue::Auto, LengthValue::Auto];
-            assert_edit(root(), &[0], moved);
-        }
-    }
-}
-
 /// An item's containing block has the container's height in the stacking axis
 /// (CSS Grid 3 §4.4), and a percentage needs that height to be definite.
 #[test]
@@ -1198,87 +1240,6 @@ fn a_grid_lanes_item_resolves_percentages_against_a_definite_height() {
         (LengthValue::Auto, px(120.)),
     ] {
         assert_edit(lanes(from), &[], lanes(to).0);
-    }
-}
-
-/// The first lane is at the start edge, which is the right one in right-to-left text.
-#[test]
-fn right_to_left_grid_lanes_start_at_the_right_edge() {
-    fn right_to_left(mut root: Node) -> Node {
-        root.0.writing.direction = Direction::Rtl;
-        root.2 = root.2.into_iter().map(right_to_left).collect();
-        root
-    }
-    let item = |width, height| {
-        let mut s = style(Display::Block);
-        s.size = [width, px(height)];
-        s
-    };
-    let mut spanning = item(LengthValue::Auto, 10.);
-    spanning.grid_item.placement[0] = [GridLine::Span(2), GridLine::Auto];
-    spanning.position = Position::Relative;
-    spanning.inset[3] = px(5.);
-    let mut container = columns(Display::GridLanes, &[50., 50.]);
-    container.grid_container.flow_tolerance = GridFlowTolerance::Length(px(0.));
-    let root = || {
-        let items = [
-            item(LengthValue::Auto, 20.),
-            item(LengthValue::Auto, 30.),
-            item(px(20.), 10.),
-            spanning.clone(),
-        ];
-        let items = items.map(|s| node(s, vec![])).into();
-        node(
-            style(Display::Block),
-            vec![right_to_left(node(container.clone(), items))],
-        )
-    };
-    assert_boxes(
-        root(),
-        &[
-            [0., 0., 320., 40.],
-            [0., 0., 320., 40.],
-            [270., 0., 50., 20.],
-            [220., 0., 50., 30.],
-            [300., 20., 20., 10.],
-            [225., 30., 100., 10.],
-        ],
-    );
-    let mut narrower = root().2.remove(0).0;
-    narrower.size[0] = px(200.);
-    assert_edit(root(), &[0], narrower);
-    let mut taller = root().2.remove(0).2.remove(0).0;
-    taller.size[1] = px(45.);
-    assert_edit(root(), &[0, 0], taller);
-}
-
-/// Content past the left edge can be scrolled to, as the inline end is there.
-#[test]
-fn right_to_left_grid_lanes_scroll_to_the_left() {
-    let mut container = columns(Display::GridLanes, &[70., 70.]);
-    container.grid_container.flow_tolerance = GridFlowTolerance::Length(px(0.));
-    container.writing.direction = Direction::Rtl;
-    container.size = [px(100.), px(40.)];
-    container.padding = [px(5.); 4];
-    container.overflow = [Overflow::Hidden; 2];
-    let mut first = style(Display::Block);
-    first.writing = container.writing;
-    first.size[1] = px(20.);
-    let mut second = first.clone();
-    second.size[1] = px(60.);
-    second.margin = [px(3.); 4];
-    let items = vec![node(first, vec![]), node(second, vec![])];
-    let root = node(style(Display::Block), vec![node(container, items)]);
-    for budget in [u32::MAX, 1] {
-        let tree = solve(&root, budget);
-        let scroll = tree.fragments.iter().find_map(|f| f.scroll.as_deref());
-        let expected = LayoutRect {
-            x: units(-40),
-            y: units(0),
-            width: units(150),
-            height: units(76),
-        };
-        assert_eq!(scroll.unwrap().overflow, expected);
     }
 }
 

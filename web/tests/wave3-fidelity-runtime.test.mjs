@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { modules } from '../src/modules.js';
 import { engine } from '../src/motion-runtime.js';
+import { implementation as pageBrowser } from '../../modules/packages/in-app-browser/web/in-app-browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const hoverJs = readFileSync(resolve(root, 'web/src/hover.js'), 'utf8');
@@ -223,6 +224,65 @@ test('modules.js serializes concurrent calls in order and retries transient load
   const [r1, r2] = await Promise.all([p1, p2]);
   expect([r1, r2]).toEqual(['a', 'b']);
   expect(order).toEqual(['start:a', 'end:a', 'start:b', 'end:b']);
+  host.destroy();
+});
+
+function readerPage() {
+  const tab = {
+    location: { replace(url) { tab.url = url; } },
+    close() { tab.closed = true; },
+  };
+  const defaultView = {
+    document: {},
+    navigator: {},
+    open: () => tab,
+    setInterval(callback) { tab.poll = callback; },
+    clearInterval() {},
+  };
+  const reader = pageBrowser({ root: { ownerDocument: { defaultView } } });
+  const open = () => reader.openBrowser({ url: 'https://example.org/' });
+  return { reader, open, tab };
+}
+
+test('the inline reader opens the tab inside the first press', async () => {
+  const { reader, open, tab } = readerPage();
+  const pending = open();
+  expect(tab.url).toBe('https://example.org/');
+  tab.close();
+  tab.poll();
+  expect(await pending).toEqual({ dismissed: true });
+  reader.destroy();
+});
+
+test('destroying the page reader cancels pending and later calls', async () => {
+  const { reader, open, tab } = readerPage();
+  const pending = open();
+  reader.destroy();
+  expect(tab.closed).toBe(true);
+  await expect(pending).rejects.toThrow('Cancelled');
+  await expect(open()).rejects.toThrow('Cancelled');
+});
+
+test('modules.js drops a queued call that its caller gave up on, and passes the signal to one that runs', async () => {
+  const ran = [];
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const host = modules({}, {
+    ext: async () => ({implementation: () => ({
+      wait: () => gate,
+      post: (args, signal) => { ran.push([args.id, signal?.aborted]); },
+    })}),
+  });
+  const first = host.call('ext', 'wait', [{}]);
+  const lease = new AbortController();
+  const dropped = host.call('ext', 'post', [{id: 'dropped'}], lease.signal);
+  const kept = host.call('ext', 'post', [{id: 'kept'}], new AbortController().signal);
+  lease.abort();
+  release();
+  await first;
+  await expect(dropped).rejects.toThrow();
+  await kept;
+  expect(ran).toEqual([['kept', false]]);
   host.destroy();
 });
 

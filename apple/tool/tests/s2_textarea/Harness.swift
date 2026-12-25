@@ -97,6 +97,7 @@ func searchKeyboardDefaults(
   _ correction: inout UITextAutocorrectionType
 ) {}
 final class Snapshot {
+  var extent: ExactSceneScrollExtent?
   var hintReads = 0
   var raw: Snapshot { self }
   var header = ExactSceneHeader()
@@ -138,6 +139,7 @@ final class Snapshot {
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func node(_ id: Int64) -> ExactSceneNode? { UInt32(exactly: id).flatMap { nodes[$0] } }
   func parent<T>(_ id: T) -> Int64 { -1 }
+  func displayNone(_ id: UInt32) -> Bool { false }
   func text(_ id: UInt32) -> String { texts[id] ?? "" }
   func font(_ id: UInt32) -> Float? { fonts[id] }
   func inert(_ id: UInt32) -> Bool { inertIds.contains(id) }
@@ -153,6 +155,7 @@ final class Snapshot {
   }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .scrollextent: return extent?.node == id ? extent as? T : nil
     case .chromeitem: return ExactSceneChromeItem() as? T
     case .fieldhints:
       hintReads += 1
@@ -424,25 +427,7 @@ struct TextAreaProbeMain {
         && area.effectiveUserInterfaceLayoutDirection == expected, "editor direction mismatch")
     check(area.font?.pointSize == 18, "textarea font size must sync to 18pt")
 
-    s.hints[2]!.content_sizing = 1
-    area.setNeedsLayout()
-    area.layoutIfNeeded()
-    check(!area.isScrollEnabled, "a fitting composer must leave scrolling to its parent")
-    area.text = Array(repeating: "line", count: 14).joined(separator: "\n")
-    area.setNeedsLayout()
-    area.layoutIfNeeded()
-    check(area.isScrollEnabled, "an overflowing composer must scroll to keep its caret visible")
-    area.contentOffset.y = 24
-    area.text = ""
-    area.setNeedsLayout()
-    area.layoutIfNeeded()
-    check(
-      !area.isScrollEnabled && area.contentOffset == .zero,
-      "a cleared composer must return to its origin")
-    s.hints[2]!.content_sizing = 0
-    area.setNeedsLayout()
-    area.layoutIfNeeded()
-    check(area.isScrollEnabled, "a fixed textarea keeps native scrolling")
+    checkScrolling(host, s, area)
 
     let placeholderLabel = area.subviews.compactMap { $0 as? UILabel }.first
     check(placeholderLabel != nil, "SceneTextArea must host placeholder UILabel")
@@ -1336,15 +1321,22 @@ struct TextAreaProbeMain {
       (area.textStorage.attribute(.paragraphStyle, at: 4, effectiveRange: nil) as? NSParagraphStyle)?
         .minimumLineHeight
     }
+    func kerns() -> [CGFloat?] {
+      let stored = area.textStorage.attribute(.kern, at: 4, effectiveRange: nil)
+      return [stored as? CGFloat, area.typingAttributes[.kern] as? CGFloat]
+    }
     let markedHeight = lineHeight()
     s.header.revision += 1
     s.texts[2] = host.posts.last?.1
     s.styles[2]!.line_height_set = 1
     s.styles[2]!.line_height = 36
+    s.styles[2]!.spacing = 2
     host.fieldFace(2)
     host.settleFields()
     checkBidi("after echo")
-    check(markedHeight != 36 && lineHeight() == markedHeight, "restyled marked textarea text")
+    check(
+      markedHeight != 36 && lineHeight() == markedHeight && kerns() == [nil, nil],
+      "restyled marked textarea text")
     area.unmarkText()
     host.textViewDidChangeSelection(area)
     host.textViewDidChange(area)
@@ -1366,9 +1358,11 @@ struct TextAreaProbeMain {
     host.fieldFace(2)
     checkCommittedArea()
     check(lineHeight() == 36, "the next style pass missed the new line height")
+    check(kerns() == [2, 2], "the editor missed its letter-spacing")
     s.styles[2] = nil
     s.nodes[2]!.flags &= ~SceneFlag.layoutRtl
     host.fieldFace(2)
+    check(kerns() == [nil, nil], "the editor kept its old letter-spacing")
   }
 
   private static func checkMixedField(_ host: SessionView, _ s: Snapshot, _ single: UITextField) {

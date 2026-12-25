@@ -23,10 +23,11 @@ pub struct AbsoluteBox {
     pub shrinks: bool,
     insets: [Option<U>; 4],
     margin: [U; 4],
+    auto_margin: [bool; 4],
     padding: LayoutSides,
     /// Padding and border together, in each axis.
     edges: [U; 2],
-    static_entry: Option<OutOfFlow>,
+    static_entry: OutOfFlow,
 }
 
 impl AbsoluteParent {
@@ -52,43 +53,39 @@ impl AbsoluteParent {
     }
 
     /// Resolves a child whose sizing is simple
-    /// ([`BoxStyle::has_simple_absolute_sizing`]). Returns `None` when both insets of an
-    /// axis are automatic and there is no `static_entry` to place it by.
+    /// ([`BoxStyle::has_simple_absolute_sizing`]). `static_entry` places it where both insets
+    /// of an axis are automatic.
     #[inline(never)]
     pub fn resolve(
         &self,
         style: &BoxStyle,
-        static_entry: Option<OutOfFlow>,
+        static_entry: OutOfFlow,
         calc: &CalcTable,
     ) -> Option<AbsoluteBox> {
         let cb = self.containing_block;
         let [width, height] = [cb.width, cb.height].map(Some);
         let (mut insets, mut margin) = ([Some(U::ZERO); 4], [U::ZERO; 4]);
+        let mut auto_margin = [false; 4];
         let mut room = [cb.width.max(U::ZERO), cb.height.max(U::ZERO)];
         if !all_zero_edges(&style.inset) || !all_zero_edges(&style.margin) {
             insets = resolve_lengths(style.inset, [height, width, height, width], calc).ok()?;
             margin = resolve_signed_edges(&style.margin, width, calc).ok()?;
+            auto_margin = style.margin.map(|m| m == LengthValue::Auto);
             room = simple_positioned_room(cb, insets, margin);
         }
-        let padding = resolve_nonneg_edges(&style.padding, width, calc).ok()?;
+        let (padding, edges) = pad_and_edges(&style.padding, style.border, width, calc).ok()?;
         let mut space = ConstraintSpace {
             percent_basis: [width, height],
             new_formatting_context: true,
             env: self.env,
             ..Default::default()
         };
-        let edges = [
-            padding[3] + padding[1] + style.border.left + style.border.right,
-            padding[0] + padding[2] + style.border.top + style.border.bottom,
-        ];
         let ends = [(3, 1, cb.x, cb.width), (0, 2, cb.y, cb.height)];
         for (axis, (low, high, origin, extent)) in ends.into_iter().enumerate() {
             match (insets[low], insets[high]) {
                 (None, None) => {
                     // A box at its static position fits the space that position leaves.
-                    let offer = static_entry?
-                        .static_offer(axis, origin, extent)
-                        .max(U::ZERO);
+                    let offer = static_entry.static_offer(axis, origin, extent).max(U::ZERO);
                     room[axis] = (offer - margin[low] - margin[high]).max(U::ZERO);
                 }
                 (Some(_), Some(_)) if style.size[axis] == LengthValue::Auto => {
@@ -106,6 +103,7 @@ impl AbsoluteParent {
             room,
             insets,
             margin,
+            auto_margin,
             padding: physical_sides(padding),
             edges,
             static_entry,
@@ -125,14 +123,24 @@ impl AbsoluteParent {
         let at = |axis, low: usize, high: usize, origin: U, extent: U, size: U| match (
             insets[low],
             insets[high],
-            child.static_entry,
         ) {
-            (Some(inset), ..) => origin + inset + margin[low],
-            (None, Some(inset), _) => origin + extent - inset - size - margin[high],
-            (None, None, Some(entry)) => {
-                entry.static_offset(axis, size, physical_sides(*margin), containing)
+            (Some(start), Some(end)) if child.auto_margin != [false; 4] => {
+                let spare = (extent - start - end).max(U::ZERO) - size - margin[low] - margin[high];
+                // Between two insets, automatic margins share the space that is left.
+                let shift = match [child.auto_margin[low], child.auto_margin[high]] {
+                    [true, true] if axis == 1 || spare >= U::ZERO => {
+                        abspos_margin_share(spare, false)
+                    }
+                    [true, false] => spare,
+                    _ => U::ZERO,
+                };
+                origin + start + margin[low] + shift
             }
-            (None, None, None) => unreachable!("`resolve` asks for a static position"),
+            (Some(inset), _) => origin + inset + margin[low],
+            (None, Some(inset)) => origin + extent - inset - size - margin[high],
+            (None, None) => {
+                (child.static_entry).static_offset(axis, size, physical_sides(*margin), containing)
+            }
         };
         LayoutPoint {
             x: at(0, 3, 1, cb.x, cb.width, size.width),
@@ -175,8 +183,11 @@ impl ColdContext<'_> {
         };
         let mut out = ChildSummary::default();
         if info.has_leaf {
-            let source = tree.leaf_source(node).flatten()?;
-            let source = source.as_ref();
+            let source = tree.leaf_source(node).flatten()?.as_ref();
+            // The baseline of any other leaf can follow a height that its style sets.
+            if !source.natural_block_is_final() {
+                return None;
+            }
             let memos = &mut *self.leaf_memos;
             if child.shrinks {
                 let (height, given) = used(1, U::ZERO)?;
@@ -204,7 +215,9 @@ impl ColdContext<'_> {
             } else {
                 HeightProof::Measured
             };
-            out.bfc_block_offset = (style.display == Display::Block).then_some(U::ZERO);
+            // The block solver also lays out a box whose `display` is still inline.
+            let in_block = style.display.child_solver() == Solver::Block;
+            out.bfc_block_offset = in_block.then_some(U::ZERO);
             if child.shrinks {
                 space.available[0] = Available::Definite(width);
             }

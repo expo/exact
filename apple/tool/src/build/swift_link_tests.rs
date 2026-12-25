@@ -35,17 +35,17 @@ fn macos_release_passes_options_to_the_right_driver_stage() {
     for unsigned in [true, false] {
         let compile = super::macos_release_swift_flags(false);
         let link = super::macos_release_link_flags(unsigned, &[]).unwrap();
-        for flag in [
-            "-internalize-at-link",
-            "-conditional-runtime-records",
-            "-mergeable-traps",
-        ] {
+        for flag in ["-internalize-at-link", "-mergeable-traps"] {
             assert!(
                 compile.windows(2).any(|pair| pair == ["-Xfrontend", flag]),
                 "{compile:?}"
             );
         }
         assert!(!compile.iter().any(|arg| arg == "-mergeable-symbols"));
+        let own_swift = super::macos_release_swift_flags(true);
+        for flags in [&compile, &own_swift] {
+            assert!(!flags.contains(&"-conditional-runtime-records".into()));
+        }
         assert!(link.iter().any(|arg| arg == "-no-stdlib-rpath"));
         let passes = |flag: &str| link.windows(2).any(|pair| pair == ["-Xlinker", flag]);
         for flag in [
@@ -1020,7 +1020,6 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
         &notes.name,
         false,
         false,
-        false,
         Vec::new(),
         &notes,
     )
@@ -1061,7 +1060,6 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
     let mut local_opts = super::publication::plist_options(
         "org.exact.localfoo",
         &resolved.product,
-        false,
         false,
         false,
         Vec::new(),
