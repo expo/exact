@@ -214,6 +214,39 @@ assert Row():
     compile(src).unwrap();
 }
 
+#[test]
+fn a_scenarios_arguments_read_only_file_scope() {
+    let src = "data title: string = \"file\"
+component App
+  view
+    Row()
+component Row(name: string = \"default\")
+  state title = \"own\"
+  state n = 0
+  action max
+    n = 9
+  action set(text: string, value)
+    requires text != title
+    title = text
+    n = value
+  view
+    column
+      button `${name} ${title} ${n}` press=max
+      button \"Set\" press=set(\"other\", 3)
+assert Row(name=title):
+  expect name == \"file\"
+  expect title == \"own\"
+  do set(title, max(2, 1))
+  expect title == \"file\"
+  expect n == 2
+assert Row():
+  expect name == \"default\"
+";
+    compile(src).unwrap();
+    let recursive = src.replace("      button \"Set\"", "      Row()\n      button \"Set\"");
+    assert_eq!(compile(&recursive).unwrap_err().id, "syntax-inline-depth");
+}
+
 const FILE_LEVEL: &str = "enum Size = \"sm\" | \"lg\"
 data names: string[] = [\"ann\", \"bo\"]
 data x: string = \"!\"

@@ -385,7 +385,7 @@ fn eval_one(checked: &Checked<'_>, sc: &AssertScenarioDecl) -> Result<(), Compil
                 let mut arg_vals = Vec::with_capacity(args.len());
                 for arg_idx in 0..args.len() {
                     let dname = format!("__assert_arg_{step_idx}_{arg_idx}");
-                    let val = runner.derive(&dname).cloned().ok_or_else(|| {
+                    let val = runner.slot(&dname).cloned().ok_or_else(|| {
                         assert_err(
                             "assert-eval",
                             format!("failed to evaluate argument {arg_idx} of `do {action}`"),
@@ -863,13 +863,22 @@ fn build_wrapper_file(
     host.requires.clear();
     host.properties.clear();
 
-    // In this single-use harness, explicit arguments and defaults both read file scope.
-    for arg in &sc.args {
-        wrapper.names.vnext_mut().prop_defaults.insert(
-            (target_ref.name.clone(), arg.name.clone()),
-            arg.value.clone(),
-        );
-    }
+    // A root inject reads its default in file scope, so the component's names cannot
+    // capture a scenario argument.
+    let host_name = host.name.clone();
+    let mut input = |name: &str, ty: Option<TypeExpr>, value: &Expr| {
+        host.injects.push(Param {
+            name: name.to_owned(),
+            ty,
+            span: value.span(),
+        });
+        wrapper
+            .names
+            .vnext_mut()
+            .prop_defaults
+            .insert((host_name.clone(), name.to_owned()), value.clone());
+        Expr::Ident(name.to_owned(), value.span())
+    };
 
     let mut prop_states = Vec::new();
     for (pi, p) in orig_props.iter().enumerate() {
@@ -905,9 +914,16 @@ fn build_wrapper_file(
                 span: sc.span,
             });
         } else {
-            let expr = wrapper
-                .filled_default(&target_ref.name, &p.name)
-                .expect("checked scenario supplies all required props");
+            let expr = match sc.args.iter().find(|arg| arg.name == p.name) {
+                Some(arg) => {
+                    let name = format!("__assert_prop_{}", p.name);
+                    input(&name, p.ty.clone(), &arg.value)
+                }
+                None => checked
+                    .file
+                    .filled_default(&target_ref.name, &p.name)
+                    .expect("checked scenario supplies all required props"),
+            };
             let expr = match &p.ty {
                 Some(ty) => Expr::Typed(Box::new(expr), ty.clone(), p.span),
                 None => expr,
@@ -923,18 +939,32 @@ fn build_wrapper_file(
     prop_states.extend(host.states);
     host.states = prop_states;
 
-    // Attach synthetic `do` arg derives, pre-step `Action.requires` derives, and `expect` derives.
+    // Attach synthetic `do` arg states, pre-step `Action.requires` derives, and `expect` derives.
     for (step_idx, step) in sc.steps.iter().enumerate() {
         match step {
             AssertStep::Do { action, args, .. } => {
-                for (arg_idx, arg_expr) in args.iter().enumerate() {
-                    host.derives.push(Binding {
-                        name: format!("__assert_arg_{step_idx}_{arg_idx}"),
-                        expr: arg_expr.clone(),
-                        span: arg_expr.span(),
-                    });
-                }
-                if let Some(act) = target_ref.actions.iter().find(|a| a.name == *action) {
+                let found = target_ref.actions.iter().position(|a| a.name == *action);
+                if let Some(ai) = found {
+                    let act = &target_ref.actions[ai];
+                    let types = &target_ct.actions[ai];
+                    // A state holds each argument, so it is evaluated once.
+                    let args: Vec<_> = args
+                        .iter()
+                        .zip(act.params.iter().zip(types))
+                        .enumerate()
+                        .map(|(arg_idx, (arg, (param, inferred)))| {
+                            let name = format!("__assert_arg_{step_idx}_{arg_idx}");
+                            let ty = param.ty.clone();
+                            let ty = ty.or_else(|| Some(ty_to_type_expr(inferred, arg.span())));
+                            let read = input(&format!("{name}_input"), ty, arg);
+                            host.states.push(Binding {
+                                name: name.clone(),
+                                expr: read,
+                                span: arg.span(),
+                            });
+                            Expr::Ident(name, arg.span())
+                        })
+                        .collect();
                     if !act.requires.is_empty() {
                         req_counts.insert(step_idx, act.requires.len());
                         let subst: BTreeMap<&str, &Expr> = act
