@@ -151,12 +151,12 @@ fn an_empty_outline_still_clips_its_target() {
 #[test]
 fn a_zero_width_stroke_does_not_affect_masks() {
     let source = include_str!("clips/masks.contract");
-    for (from, unpainted, painted) in [
-        ("fill=\"#fff\"", "fill=\"#fff\" stroke=\"red\" stroke-width=0", "opaque white"),
-        ("fill=\"lime\"", "fill=\"lime\" stroke=\"red\" stroke-width=0", "stroke inside"),
-    ] {
-        let bake = |to: &str| exact_vector::bake_uikit(&contract::compile(&source.replace(from, to)).unwrap());
-        assert_eq!(bake(unpainted), exact_vector::bake_uikit(&contract::compile(source).unwrap()));
-        assert!(bake(&unpainted.replace("width=0", "width=1")).unwrap_err().contains(painted));
+    let bake = |text: &str| exact_vector::bake_uikit(&contract::compile(text).unwrap());
+    let baseline = bake(source).unwrap();
+    for (shape, reason) in [("path ", "opaque white"), ("rect x=5 ", "stroke inside")] {
+        assert_eq!(source.matches(shape).count(), 1, "{shape}");
+        let stroked = |width| bake(&source.replace(shape, &format!("{shape}stroke=\"red\" stroke-width={width} ")));
+        assert_eq!(stroked(0).unwrap(), baseline);
+        assert!(stroked(1).unwrap_err().contains(reason));
     }
 }

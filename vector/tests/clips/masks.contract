@@ -10,10 +10,10 @@ component App:
             rect width=12 height=10 fill=(hot ? "red" : "blue")
             rect x=5 width=9 height=9 fill="lime" mask="url(#slot)"
         defs:
-          mask id="window":
-            path fill="#fff" fill-rule="evenodd" transform="matrix(2 0 0 2 2 0)" d="M0 0H12V9H0Z M2 2H9V7H2Z"
-        mask id="slot" maskContentUnits="userSpaceOnUse":
-          rect x=8 y=1 width=4 height=6 fill="white"
+          mask id="window" color="white" fill="currentColor":
+            path color="#fff" fill-rule="evenodd" transform="matrix(2 0 0 2 2 0)" d="M0 0H12V9H0Z M2 2H9V7H2Z"
+        mask id="slot" color="black" fill="currentColor" maskContentUnits="userSpaceOnUse":
+          rect x=8 y=1 width=4 height=6 color="white"
           rect x=10 y=1 width=4 height=6 fill="white"
       button testId="change" press=change:
         text "Change"

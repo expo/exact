@@ -233,12 +233,11 @@ struct Inherited {
 }
 
 impl Inherited {
-    fn strokes(&self) -> bool {
-        self.shape.width > 0.0 && self.shape.stroke != Paint::None
-    }
-
     fn into_shape(mut self, geometry: Geometry) -> Shape {
         self.shape.geometry = geometry;
+        let resolve = |ink| if ink == Paint::Current { self.current } else { ink };
+        self.shape.fill = resolve(self.shape.fill);
+        self.shape.stroke = resolve(self.shape.stroke);
         if self.shape.width <= 0.0 {
             self.shape.stroke = Paint::None;
         }
@@ -823,10 +822,10 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 if !transform.iter().all(|v| v.is_finite()) {
                     return self.refuse(site, "overflowing clip transform", "Reduce the transform");
                 }
-                let even_odd = if kind == SvgMask {
-                    let s = &paint.shape;
+                let (geometry, even_odd) = if kind == SvgMask {
+                    let s = paint.into_shape(geometry);
                     if s.fill != (Paint::Color { light: u32::MAX, dark: u32::MAX })
-                        || paint.strokes()
+                        || s.stroke != Paint::None
                         || s.fill_opacity != 1.0
                         || opacity != 1.0
                     {
@@ -836,9 +835,9 @@ impl<'a, const META: bool> Lowering<'a, META> {
                             "Use solid white shapes without strokes or supply an image",
                         );
                     }
-                    s.even_odd
+                    (s.geometry, s.even_odd)
                 } else {
-                    paint.clip_even_odd
+                    (geometry, paint.clip_even_odd)
                 };
                 outlines.push(Outline { geometry, transform, even_odd });
             }
@@ -859,11 +858,11 @@ impl<'a, const META: bool> Lowering<'a, META> {
             // A shape with no area renders nothing (SVG 2 §10), as in a browser.
             return;
         }
-        // The default mask region encloses the fill, but a wide stroke can extend beyond it.
-        if paint.masked && geometry.is_some() && paint.strokes() {
-            return self.refuse(site, "a stroke inside a masked drawing", "Use clip-path for a stroked target");
-        }
-        if let Some(geom) = geometry.as_ref().filter(|_| paint.strokes()) {
+        if let Some(geom) = geometry.as_ref().filter(|_| paint.shape.width > 0.0 && paint.shape.stroke != Paint::None) {
+            // The default mask region encloses the fill, but a wide stroke can extend beyond it.
+            if paint.masked {
+                return self.refuse(site, "a stroke inside a masked drawing", "Use clip-path for a stroked target");
+            }
             if let Err(msg) = crate::record::check_dash_budget(geom, &paint.shape.dashes) {
                 self.refuse(site, msg, "Use a larger dash period or fewer dashes (at most 1,000 computed dashes)");
                 return;
@@ -923,7 +922,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
         Paint::Row(next)
     }
 
-    fn color(&mut self, site: u32, what: Dynamic, v: Value, current: Paint) -> Option<Paint> {
+    fn color(&mut self, site: u32, what: Dynamic, v: Value) -> Option<Paint> {
         let s = match v {
             Value::Bound => return Some(self.row(site, what)),
             Value::Str(s) => s,
@@ -942,7 +941,8 @@ impl<'a, const META: bool> Lowering<'a, META> {
         let is_role = |v: &str| svg::COLOR_ROLES.contains(&v.strip_prefix("-exact-").unwrap_or(v));
         match (paint, token) {
             (Some(KPaint::None), _) => return Some(Paint::None),
-            (Some(KPaint::CurrentColor), _) => return Some(current),
+            // Only color itself inherits the parent's colour. Fill and stroke inherit the keyword.
+            (Some(KPaint::CurrentColor), _) => return (what != Dynamic::Color).then_some(Paint::Current),
             (Some(KPaint::Color(ParsedColor::Fixed(c))), _) => return Some(Paint::Color { light: c, dark: c }),
             (Some(KPaint::Color(ParsedColor::LightDark(a, b))), _) => return Some(Paint::Color { light: a, dark: b }),
             (Some(KPaint::Url(..)), _) => self.refuse(
@@ -970,16 +970,10 @@ impl<'a, const META: bool> Lowering<'a, META> {
     fn paint(&mut self, site: u32, b: &Bindings, inherited: &Inherited) -> Inherited {
         let mut p = inherited.clone();
         let get = |s: StyleId| b.styles.binary_search_by_key(&(s as u16), |&(k, _)| k).ok().map(|i| b.styles[i].1);
-        if let Some(c) = get(StyleId::TextColor).and_then(|v| self.color(site, Dynamic::Color, v, inherited.current)) {
-            p.current = c;
-        }
-        // currentColor resolves where it is specified, to that node's color.
-        if let Some(c) = get(StyleId::Fill).and_then(|v| self.color(site, Dynamic::Fill, v, p.current)) {
-            p.shape.fill = c;
-        }
-        if let Some(c) = get(StyleId::Stroke).and_then(|v| self.color(site, Dynamic::Stroke, v, p.current)) {
-            p.shape.stroke = c;
-        }
+        let mut ink = |style, what, parent| get(style).and_then(|v| self.color(site, what, v)).unwrap_or(parent);
+        p.current = ink(StyleId::TextColor, Dynamic::Color, p.current);
+        p.shape.fill = ink(StyleId::Fill, Dynamic::Fill, p.shape.fill);
+        p.shape.stroke = ink(StyleId::Stroke, Dynamic::Stroke, p.shape.stroke);
         let number = |s: StyleId, slot: &mut f32, min: f32, this: &mut Self| match get(s) {
             None => {}
             Some(Value::Bound) => this.dynamic_style(site, s, "Write a literal number"),
