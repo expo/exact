@@ -7,7 +7,7 @@
 use crate::block::{self, BlockKind, B};
 use crate::inline::Construct;
 use crate::offsets::Offsets;
-use crate::style::analyze_selection;
+use crate::style::{analyze_selection, Analysis};
 use crate::{Range, BOLD, CODE, ITALIC, LINK, STRIKE};
 
 /// What a toolbar button, a shortcut or the Return key asks for.
@@ -242,6 +242,70 @@ fn code_span(content: &str, ticks: usize, padded: bool) -> (String, String) {
     }
 }
 
+/// Parts the literal tildes at either end of `range` from the `~~` that goes there: `~~~` strikes
+/// nothing, and at the start of a line it opens a code block. Returns what follows each marker.
+fn part_tildes(
+    source: &str,
+    analysis: &Analysis,
+    range: &B,
+    reps: &mut Vec<(B, String)>,
+) -> [&'static str; 2] {
+    let bytes = source.as_bytes();
+    let code = analysis.constructs.iter().filter(|c| c.kind == CODE);
+    let raw: Vec<_> = code.map(|c| &c.outer).chain(&analysis.hidden).collect();
+    let is_hidden = |at: usize| raw.iter().any(|r| r.contains(&at));
+    let literal = |&at: &usize| {
+        let escaped = at > 0 && bytes[at - 1] == b'\\' && is_hidden(at - 1);
+        bytes.get(at) == Some(&b'~') && !escaped && !is_hidden(at)
+    };
+    let mut tildes = Vec::new();
+    for end in [range.start, range.end] {
+        tildes.extend((0..end).rev().take_while(literal));
+        tildes.extend((end..bytes.len()).take_while(literal));
+    }
+    tildes.sort_unstable();
+    tildes.dedup();
+    let after = [range.start, range.end].map(|at| if tildes.contains(&at) { "\\" } else { "" });
+    tildes.retain(|at| ![range.start, range.end].contains(at));
+    reps.extend(tildes.into_iter().map(|at| (at..at, "\\".into())));
+    after
+}
+
+/// Removes markers, and the backslashes that parted literal tildes from them if the text stays.
+fn unwrap_inline(source: &str, blocks: &[block::Block], kind: u8, reps: Vec<(B, String)>) -> Draft {
+    let plain = Draft {
+        reps,
+        selection: None,
+    };
+    if kind != STRIKE {
+        return plain;
+    }
+    let mut reps = plain.reps.clone();
+    for (marker, _) in &plain.reps {
+        let (mut left, mut right) = (marker.start, marker.end);
+        while source[..left].ends_with("\\~") {
+            left -= 2;
+            reps.push((left..left + 1, String::new()));
+        }
+        while source[right..].starts_with("\\~") {
+            reps.push((right..right + 1, String::new()));
+            right += 2;
+        }
+    }
+    reps.sort_unstable_by_key(|(r, _)| (r.start, r.end));
+    reps.dedup();
+    let scope = around(blocks, reps[0].0.start..reps[reps.len() - 1].0.end);
+    let bare = Draft {
+        reps,
+        selection: None,
+    };
+    if shown(source, scope.clone(), &bare) == shown(source, scope, &plain) {
+        bare
+    } else {
+        plain
+    }
+}
+
 fn inline(source: &str, sel: B, kind: u8, marker: &str) -> Draft {
     let analysis = analyze_selection(source, &sel);
     let formats = || analysis.constructs.iter().filter(|c| c.kind == kind);
@@ -265,23 +329,25 @@ fn inline(source: &str, sel: B, kind: u8, marker: &str) -> Draft {
             reps.push((c.outer.start..c.inner.start, String::new()));
             reps.push((c.inner.end..c.outer.end, String::new()));
         }
-        return Draft {
-            reps,
-            selection: None,
-        };
+        return unwrap_inline(source, &analysis.blocks, kind, reps);
     }
     let m = marker.len();
     if sel.is_empty() {
         // A pair just made and left empty is taken back.
         if source[..sel.start].ends_with(marker) && source[sel.start..].starts_with(marker) {
-            return Draft {
-                reps: vec![(sel.start - m..sel.start + m, String::new())],
-                selection: Some(sel.start - m..sel.start - m),
-            };
+            let pair = vec![(sel.start - m..sel.start + m, String::new())];
+            return unwrap_inline(source, &analysis.blocks, kind, pair);
         }
+        let mut reps = Vec::new();
+        let mut after = "";
+        if kind == STRIKE {
+            [after, _] = part_tildes(source, &analysis, &sel, &mut reps);
+        }
+        let caret = shift(&reps, sel.start, false) + m;
+        reps.push((sel, format!("{marker}{marker}{after}")));
         return Draft {
-            reps: vec![(sel.clone(), format!("{marker}{marker}"))],
-            selection: Some(sel.start + m..sel.start + m),
+            reps,
+            selection: Some(caret..caret),
         };
     }
     // Trim each selected line before joining so block prefixes stay outside.
@@ -325,7 +391,7 @@ fn inline(source: &str, sel: B, kind: u8, marker: &str) -> Draft {
             formats().filter(|c| extent.start <= c.outer.start && c.outer.end <= extent.end),
         );
     }
-    let wrap = |runs, joined| wrap_inline(source, runs, marker, kind, joined);
+    let wrap = |runs, joined| wrap_inline(source, &analysis, runs, marker, kind, joined);
     if joined.is_empty() {
         return wrap(runs, &[]);
     }
@@ -344,13 +410,7 @@ fn inline(source: &str, sel: B, kind: u8, marker: &str) -> Draft {
         return wrap(runs, &joined);
     }
     let joined = wrap(runs.clone(), &joined);
-    let scope = analysis
-        .blocks
-        .iter()
-        .filter(|b| b.range.start < extent.end && extent.start < b.range.end)
-        .fold(extent.clone(), |r, b| {
-            r.start.min(b.range.start)..r.end.max(b.range.end)
-        });
+    let scope = around(&analysis.blocks, extent);
     let preserves =
         |draft: &Draft| preserves_inline_text(source, scope.clone(), &analysis.hidden, draft);
     if !preserves(&joined) {
@@ -362,27 +422,43 @@ fn inline(source: &str, sel: B, kind: u8, marker: &str) -> Draft {
     joined
 }
 
-// Reparse only the affected blocks. Compare the bytes outside syntax with
-// the original analysis, including any delimiters that were literal text.
-fn preserves_inline_text(source: &str, scope: B, hidden: &[B], draft: &Draft) -> bool {
-    fn visible<'a>(source: &'a str, range: B, hidden: &'a [B]) -> impl Iterator<Item = u8> + 'a {
-        let mut hidden = hidden.iter().peekable();
-        range
-            .filter(move |&at| {
-                while hidden.next_if(|r| r.end <= at).is_some() {}
-                hidden.peek().is_none_or(|r| at < r.start)
-            })
-            .map(|at| source.as_bytes()[at])
-    }
+/// The range of the blocks that `extent` touches.
+fn around(blocks: &[block::Block], extent: B) -> B {
+    blocks
+        .iter()
+        .filter(|b| b.range.start < extent.end && extent.start < b.range.end)
+        .fold(extent.clone(), |r, b| {
+            r.start.min(b.range.start)..r.end.max(b.range.end)
+        })
+}
+
+fn visible<'a>(source: &'a str, range: B, hidden: &'a [B]) -> impl Iterator<Item = u8> + 'a {
+    let mut hidden = hidden.iter().peekable();
+    range
+        .filter(move |&at| {
+            while hidden.next_if(|r| r.end <= at).is_some() {}
+            hidden.peek().is_none_or(|r| at < r.start)
+        })
+        .map(|at| source.as_bytes()[at])
+}
+
+/// The bytes outside syntax after `draft`. Reparses only the affected blocks.
+fn shown(source: &str, scope: B, draft: &Draft) -> Vec<u8> {
     let reps = draft.reps.iter().map(|(r, t)| (r.clone(), t.as_str()));
-    let edited = replace(source, scope.clone(), reps);
+    let edited = replace(source, scope, reps);
     let all = 0..edited.len();
     let after = analyze_selection(&edited, &all);
-    visible(source, scope, hidden).eq(visible(&edited, all, &after.hidden))
+    visible(&edited, all, &after.hidden).collect()
+}
+
+// Compare with the original analysis, including any delimiters that were literal text.
+fn preserves_inline_text(source: &str, scope: B, hidden: &[B], draft: &Draft) -> bool {
+    visible(source, scope.clone(), hidden).eq(shown(source, scope, draft))
 }
 
 fn wrap_inline(
     source: &str,
+    analysis: &Analysis,
     mut runs: Vec<B>,
     marker: &str,
     kind: u8,
@@ -405,18 +481,18 @@ fn wrap_inline(
         while let Some(next) = runs.next_if(|next| next.start <= run.end) {
             run.end = run.end.max(next.end);
         }
-        let (open, close) = if kind == CODE {
-            code_span(&source[run.clone()], marker.len(), false)
-        } else {
-            (marker.to_string(), marker.to_string())
+        let (open, close) = match kind {
+            CODE => code_span(&source[run.clone()], marker.len(), false),
+            STRIKE => part_tildes(source, analysis, &run, &mut reps)
+                .map(|after| format!("{marker}{after}"))
+                .into(),
+            _ => (marker.to_string(), marker.to_string()),
         };
         reps.push((run.start..run.start, open));
         reps.push((run.end..run.end, close));
         ends = Some((ends.map_or(run.start, |(first, _)| first), run.end));
     }
-    if !joined.is_empty() {
-        reps.sort_unstable_by_key(|(r, _)| (r.start, r.end));
-    }
+    reps.sort_unstable_by_key(|(r, _)| (r.start, r.end));
     let selection = ends.map(|(open, close)| shift(&reps, open, true)..shift(&reps, close, false));
     Draft { reps, selection }
 }
