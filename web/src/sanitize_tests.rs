@@ -159,6 +159,7 @@ fn record_statement(scopes: &mut [Scope], stmt: &[TokenTree]) {
 
 fn visit_tokens(
     stream: TokenStream,
+    block: bool,
     scopes: &mut Vec<Scope>,
     check: &mut impl FnMut(&str, &[&[TokenTree]], &[Scope]) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -187,15 +188,19 @@ fn visit_tokens(
                 }
             }
         }
-        let block = group.delimiter() == Delimiter::Brace;
-        if block {
+        let nested = group.delimiter() == Delimiter::Brace;
+        if nested {
+            record_statement(scopes, before);
             scopes.push(Scope::new());
         }
-        visit_tokens(group.stream(), scopes, check)?;
-        if block {
+        visit_tokens(group.stream(), nested, scopes, check)?;
+        if nested {
             scopes.pop();
             start = i + 1;
         }
+    }
+    if block {
+        record_statement(scopes, &tokens[start..]);
     }
     Ok(())
 }
@@ -313,34 +318,22 @@ fn lint_publisher_source(path: &std::path::Path, text: &str) -> Result<(), Strin
         let style_bodies = raw_text_tag_bodies(template, "style");
         let mut pos_index = 0usize;
         for (at, slot) in template_placeholders(template) {
-            let (name_raw, spec_opt) = match slot.split_once(':') {
-                Some((n, s)) => (n, Some(s)),
-                None => (slot.as_str(), None),
-            };
+            let (name_raw, spec) = slot.split_once(':').unwrap_or((&slot, ""));
             let name = name_raw.trim();
             // Skip optional fill+align prefix (`[fill](<|^|>)`) before checking for dynamic
             // precision (`.*`), which consumes one extra positional argument in Rust `format_args!`.
-            let star_prec = if let Some(spec) = spec_opt {
-                let mut chars = spec.chars();
-                let after_align = match (chars.next(), chars.next()) {
-                    (Some(_), Some('<' | '^' | '>')) => chars.as_str(),
-                    _ => spec,
-                };
-                if after_align.contains(".*") {
-                    true
-                } else if after_align.contains('*') {
-                    return Err(format!(
-                        "{}: unsupported dynamic format spec {{{slot}}}",
-                        path.display()
-                    ));
-                } else {
-                    false
-                }
-            } else {
-                false
+            let mut chars = spec.chars();
+            let after_align = match (chars.next(), chars.next()) {
+                (Some(_), Some('<' | '^' | '>')) => chars.as_str(),
+                _ => spec,
             };
-            if star_prec {
+            if after_align.contains(".*") {
                 pos_index += 1;
+            } else if after_align.contains('*') {
+                return Err(format!(
+                    "{}: unsupported dynamic format spec {{{slot}}}",
+                    path.display()
+                ));
             }
             let this_pos = if name.is_empty() {
                 let cur = pos_index;
@@ -422,7 +415,7 @@ fn lint_publisher_source(path: &std::path::Path, text: &str) -> Result<(), Strin
         }
         Ok(())
     };
-    visit_tokens(tokens, &mut vec![Scope::new()], &mut check)
+    visit_tokens(tokens, false, &mut vec![Scope::new()], &mut check)
 }
 
 #[test]
@@ -524,6 +517,14 @@ fn publisher_lint_has_zero_unguarded_href_or_raw_script_or_style_writes() {
         (
             "shadowed_binding.rs",
             "let user = escape_inline_script(a);\nlet user = raw;\nformat!(\"<script>{user}</script>\")",
+        ),
+        (
+            "block_initializer.rs",
+            "let user = quote(a);\nlet user = { raw };\nformat!(\"<script>{user}</script>\")",
+        ),
+        (
+            "block_tail.rs",
+            "let mut user = quote(a);\nif cond { user = raw }\nformat!(\"<script>{user}</script>\")",
         ),
         (
             "reassigned_binding.rs",
