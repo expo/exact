@@ -11,7 +11,7 @@ pub(crate) struct Navigation {
     pub expand: Vec<(u32, i32)>,
     pub visit: u64,
     pub back: bool,
-    sheet: Option<std::num::NonZeroU32>,
+    modal: bool,
     pub panels: Vec<(u32, u32)>,
 }
 
@@ -22,10 +22,14 @@ impl Navigation {
         let active = entries.iter().rfind(|(entry, _)| entry.stack().is_some());
         if let Some((entry, _)) = active.or_else(|| entries.last()) {
             result.visit = entry.visit;
-            if entry.modal_group != 0 && !entry.presenter_live() {
-                result.sheet = std::num::NonZeroU32::new(entry.node);
-            }
         }
+        let stack = entries.iter().map(|(entry, _)| entry);
+        let mut stack = stack.filter(|e| e.stack().is_some() == active.is_some());
+        // A modal route can wait for its node. It blocks once there is a page below it.
+        result.modal = stack
+            .clone()
+            .any(|e| e.modal_group != 0 && !e.presenter_live())
+            && stack.any(|e| e.node != 0);
         result.hidden.extend(scene.cover_roots());
 
         // An inactive panel can still cover the editor before any of its
@@ -138,12 +142,12 @@ impl Navigation {
         if scene.authored_inert(node) {
             return true;
         }
-        let Some(sheet) = self.sheet else {
+        if !self.modal {
             return false;
-        };
+        }
         // A dialog or menu lifted above the sheet has its own input scope.
         !std::iter::successors(Some(node), |&n| scene.parent(n)).any(|n| {
-            n == sheet.get()
+            scene.modal_root(n)
                 || companion.node(n).is_some_and(|m| {
                     m.semantic_tag.as_deref() == Some("dialog")
                         || m.popover.is_some() && companion.menu_root(n)
