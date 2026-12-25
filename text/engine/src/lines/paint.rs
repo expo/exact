@@ -959,7 +959,11 @@ impl PaintJob {
         {
             self.share = spare / self.spaces as f64;
         }
-        self.aligned = self.origin
+        // Measurement includes the indent for tab stops. The available width
+        // already reserves it on the right of a right-to-left line.
+        let left =
+            self.origin - super::line_indent(p.settings.indent, base == 1 && self.start == 0);
+        self.aligned = left
             + match align {
                 TextAlign::Center => spare / 2.,
                 TextAlign::Right => spare,
