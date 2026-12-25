@@ -171,27 +171,30 @@ test "An explicit refresh retries a failed subscription":
 fn a_local_module_stream_uses_the_same_schedule_and_its_own_type() {
     let dir = Dir::fresh().unwrap();
     let app = &dir.0;
-    std::fs::create_dir_all(app.join("modules/meter/web")).unwrap();
+    std::fs::create_dir_all(app.join("modules/meter/apple")).unwrap();
     std::fs::write(
         app.join("app.json"),
         r#"{"app":{"id":"test.meter","name":"Meter"},"packages":["local/meter"]}"#,
     )
     .unwrap();
     std::fs::write(
-        app.join("modules/meter/web/index.mjs"),
-        "export function samples() {}",
+        app.join("modules/meter/apple/Meter.swift"),
+        "struct Meter {}",
     )
     .unwrap();
     std::fs::write(
         app.join("modules/meter/module.contract"),
-        "module:\n  stream samples: number latest-value\n",
+        "module:\n  stream samples(sensor: string): number latest-value\n",
     )
     .unwrap();
     std::fs::write(
         app.join("app.contract"),
         r#"use samples from "local/meter"
 component Meter:
-  resource reading = samples() as shape number else empty()
+  state sensor = "left"
+  resource reading = samples(sensor=sensor) as shape number else empty()
+  action change:
+    sensor = "right"
   action retry:
     refresh reading
   view:
@@ -199,6 +202,7 @@ component Meter:
       text reading testId="value"
       text (failed(reading) ? "failed" : current(reading) ? "current" : "waiting") testId="status"
       button "Retry" testId="retry" press=retry
+      button "Change" testId="change" press=change
 "#,
     )
     .unwrap();
@@ -220,7 +224,20 @@ component Meter:
   clock +1
   expect text "value" == "43"
   expect text "status" == "failed"
+test "Changing sensors retires pending samples and errors":
+  answer events "reading" with [at 99 10, at 100 20] error at 101
+  clock +99
+  tap "change"
+  expect sent samples times == 2
+  clock +98
+  expect text "status" == "waiting"
+  clock +1
+  expect text "value" == "10"
+  clock +1
+  expect text "value" == "20"
+  clock +1
+  expect text "status" == "failed"
 "#,
-        "1 tests, 0 failed",
+        "2 tests, 0 failed",
     );
 }
