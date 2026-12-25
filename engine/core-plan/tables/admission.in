@@ -17,7 +17,6 @@ admission! {
         Id => Property(StrField(S::Id)),
         NavigationBar => Property(StrField(S::NavigationBar)),
         NavigationScroll => Property(StrField(S::NavigationScroll)),
-        NavigationSource => Property(StrField(S::NavigationSource)),
         SemanticTag => Property(StrField(S::SemanticTag)),
         NavigationKey => Property(StrField(S::NavigationKey)),
         NavigationBack => Property(StrField(S::NavigationBack)),

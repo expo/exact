@@ -98,7 +98,7 @@ fn each_schema_property_reaches_its_wire_disposition() {
         assert!(stated, "{name} is refused for no stated reason");
     }
     assert_eq!(
-        carried + refused.len() + 17,
+        carried + refused.len() + 16,
         props.len() - usize::from(catalog::IMAGE_NODES)
     );
 }

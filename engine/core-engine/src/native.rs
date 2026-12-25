@@ -231,12 +231,7 @@ impl Navigation {
         let name = owned(StringProperty::Id)?;
         let key = owned(StringProperty::NavigationKey)?;
         let scroll_selector = owned(StringProperty::NavigationScroll)?;
-        let source_selector = owned(StringProperty::NavigationSource)?;
-        let route = if key.is_some()
-            || bar.is_some()
-            || scroll_selector.is_some()
-            || source_selector.is_some()
-        {
+        let route = if key.is_some() || bar.is_some() || scroll_selector.is_some() {
             let mode = bar.as_deref().unwrap_or("auto");
             let mode = Properties::navigation_mode(mode).map_err(|_| {
                 format!("navigationBar `{mode}` is unknown; use auto, none or transparent")
@@ -248,7 +243,12 @@ impl Navigation {
                 back,
                 mode,
                 scroll_selector,
-                source_selector,
+                source_selector: props_read.carried().and_then(|columns| {
+                    match columns.get(PropId::NavigationSource as u16) {
+                        Some(Value::Str(name)) => Some(name.with_str(str::to_owned)),
+                        _ => None,
+                    }
+                }),
             })
         } else {
             None
