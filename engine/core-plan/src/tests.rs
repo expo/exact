@@ -742,13 +742,12 @@ component App:
         if host != AdmissionHost::AppKit {
             assert!(expected.remove("stdlib.rangeFrame"));
             assert!(lookup("stdlib.rangeFrame").is_none());
-            let appkit_only = ["handlers.event.toggle", "handlers.event.resize"];
-            let missing = if host == AdmissionHost::UIKit {
-                &appkit_only[..]
-            } else {
-                &apple_keys[..]
+            let reads = |key: &str| match host {
+                AdmissionHost::UIKit => key != "handlers.event.toggle",
+                AdmissionHost::AndroidCanvas => key == "handlers.event.resize",
+                _ => false,
             };
-            for &key in missing {
+            for key in apple_keys.into_iter().filter(|key| !reads(key)) {
                 assert!(expected.remove(key), "{key}");
                 assert!(lookup(key).is_none(), "{key}");
             }
