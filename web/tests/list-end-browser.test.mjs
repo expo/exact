@@ -72,7 +72,7 @@ component App:
 // Row 52 is the one above a reader who is 30 pixels from the end.
 const growing = measured.slice(0, -1) + ' + (i + first == 52 ? tall : 0))';
 const apps = {
-  born: thread(both, measured, 60).replace('          else:', '          else if hidden:'),
+  born: thread(both, measured, 60).replace('          else:', '          elif hidden:'),
   growing: thread(both, growing, 60),
   hiding: thread(both, measured, 60).replace(/^ {12}list[^]*/m, list =>
     '            column display=(hidden ? "none" : "flex"):\n' + list.replace(/^ +/gm, '$&  ')),
@@ -120,6 +120,12 @@ afterAll(async () => {
 });
 
 /** The rows on screen and the distances in CSS pixels that a reader sees. */
+const visitAgain = async page => {
+  await page.getByTestId('open').click();
+  await page.getByTestId('detail').waitFor();
+  await page.locator('[data-testid=again]:visible').last().click();
+  await frames(page);
+};
 const read = page => page.evaluate(() => window.readThread());
 const frames = page => page.evaluate(() => new Promise(done => {
   let n = 6;
@@ -232,7 +238,8 @@ test('a short list starts at the top, and follows once it overflows', async () =
     for (let i = 0; i < 6; i++) await press(page, 'send');
     atEnd(await read(page), 8);
   });
-  for (const name of ['short', 'follow-short']) await open(name, 'release', async page => {
+  for (const name of ['short', 'follow-short']) for (const again of [false, true]) await open(name, 'release', async page => {
+    if (again) await visitAgain(page);
     await press(page, 'load');
     atEnd(await read(page), 59);
   });
@@ -261,7 +268,7 @@ test('a row that grows above a reader near the end does not pin them', () => ope
   await scrollTo(page, (await read(page)).y - 30);
   const { key, top } = (await read(page)).rows[0];
   expect(key).toBe(53);
-  for (const id of ['grow', 'send']) {
+  for (const id of ['grow', 'send', 'send']) {
     await press(page, id);
     expect(Math.abs(place(await read(page), key) - top), `row ${key} after ${id}`).toBeLessThanOrEqual(1);
   }
@@ -275,7 +282,8 @@ test('a reveal wins over the end, and one that lands there stays', () => open('f
   atEnd(await read(page), 60);
   await press(page, 'send');
   atEnd(await read(page), 61);
-  await press(page, 'find');
+  // Another row arrives before the smooth scroll has moved.
+  await page.evaluate(() => { for (const id of ['find', 'send']) document.querySelector(`[data-testid=${id}]`).click(); });
   await page.waitForFunction(() => Math.abs(window.readThread().rows.find(row => row.key === 20)?.top) <= 1, null, { timeout: 10000 });
   await press(page, 'send');
   expect(Math.abs(place(await read(page), 20))).toBeLessThanOrEqual(1);
@@ -312,10 +320,7 @@ test('Back restores the reader’s place, and a new visit opens at the end', () 
   await page.goBack();
   await frames(page);
   expect(Math.abs(place(await read(page), key) - top)).toBeLessThanOrEqual(1);
-  await page.getByTestId('open').click();
-  await page.getByTestId('detail').waitFor();
-  await page.locator('[data-testid=again]:visible').last().click();
-  await frames(page);
+  await visitAgain(page);
   atEnd(await read(page), 59);
 }));
 

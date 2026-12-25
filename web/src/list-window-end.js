@@ -1,19 +1,8 @@
 // Bit 1 of `hold` opens the list at its end. Bit 2 keeps a reader who is at the end there.
 const windowEnd=({port})=>port.scrollHeight-port.clientHeight;
-// A new offset comes from the reader, a reveal or a restored visit, unless a shorter list clamped it
-// or the browser dropped it while the list was hidden.
+// A new offset comes from the reader, a reveal or a restored visit, unless a shorter list clamped it.
 function windowMoved(state){
-  const {port,hold}=state;
-  if(!port.clientHeight){
-    state.seenAt=undefined;
-    return;
-  }
-  const y=port.scrollTop,end=windowEnd(state);
-  if(state.seenAt===undefined){
-    state.seenAt=y;
-    state.seenEnd=undefined;
-  }
-  const {seenAt,seenEnd}=state;
+  const {port,hold,seenAt,seenEnd}=state,y=port.scrollTop,end=windowEnd(state);
   if(y===seenAt||y<seenAt&&end<seenEnd&&y>=end-1)return;
   state.seenAt=y;
   state.opened=true;
