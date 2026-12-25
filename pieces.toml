@@ -618,6 +618,7 @@ grow = [
   [425, "Sites can publish metadata, styles, analytics, structured data and imports on every web page while the server checks script hashes and route module integrity."],
   [56, "Web pages can restore each repeated scroll box on Back and preserve scrolling before activation even when equal rows share a key."],
   [3, "Give one quiet part of six busy files near the 1,500-line limit a file of its own; the next changes would not fit"],
+  [198, "An app can show local images by name on the web, with their size, a tint and tints chosen by the window, as on the other hosts."],
 ]
 
 [[piece]]
