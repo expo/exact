@@ -5962,6 +5962,7 @@ grow = [
   [28, "A row in a Mac scroll view stays in place while its parent slides, also when the parent is still on its way from an earlier change."],
   [65, "A Mac app can take the options of a pop-up from a list, a condition or a match. An open menu keeps its rows until it closes, and the choice is sent by its value only while that value is still available."],
   [19, "A nested list or scroll view on macOS can keep a wheel gesture at its end."],
+  [171, "An external link on macOS opens on a middle click, can be dragged, and offers to copy its address."],
 ]
 
 [[piece]]
