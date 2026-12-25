@@ -3156,6 +3156,7 @@ grow = [
   [5, "A resize also skips that measurement for accented Latin, and for text in any script that has a set line height."],
   [5, "A turn records which boxes use a calculation, so a commit frees the ones that no box uses and a rollback puts them back."],
   [117, "Place popovers by writing direction and name a web anchor. A date picker can open under the whole field on the web."],
+  [38, "The engine counts a choice as an act of a person, and a development build remembers which action issued a call."],
 ]
 
 [[piece]]
@@ -4434,6 +4435,7 @@ grow = [
   [213, "A packaged Windows app takes a still of every display with a ready-made module, and modules in Rust answer with lists and nested records."],
   [4, "A native module on macOS can put its document into the Tab order, also after it replaced the page."],
   [605, "An Android app can answer the calls of its own module from Rust, and both phones build it by the same rules."],
+  [3, "The runtime names the refusal of a presentation once, so the notice can recognise it."],
 ]
 
 [[piece]]
@@ -6121,6 +6123,7 @@ grow = [
   [80, "Each single-line field and the toolbar search field of a Mac app keeps its own undo steps, although AppKit shares one editor among them. A draft that the app replaces, a password field that is left and each visit to a field start fresh, and the app hears of every undo and redo. Shift-Command-V pastes plain text unless the app has its own menu item with that shortcut."],
   [44, "A native module on macOS can put its document into the Tab order, also after it replaced the page."],
   [35, "Place popovers by writing direction and name a web anchor. A date picker can open under the whole field on the web."],
+  [18, "The Mac's controls start a presenting call, and a window test drives them."],
 ]
 
 [[piece]]
