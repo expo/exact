@@ -1,11 +1,18 @@
 let sheetPage;
 function routeSheet(visit,row){
-  // The initial stack may include the parent of a deep link or a restored visit.
-  if(!published)sheetPage=routeTop()[0];
   const spec=visit&&visit[0]!==sheetPage&&routeSheets['$'+visit[1]];
   if(!spec)return row;
   const [stops,width]=spec;
-  const attrs=row.attrs;
+  /*submit{*/if(row.tag==='form'){
+    const attrs={};
+    for(const name in row.attrs)if(name.startsWith('data-')){
+      attrs[name]=row.attrs[name];
+      delete row.attrs[name];
+    }
+    row={key:row.key,attrs,inert:row.inert??row.children[0].inert,children:[row]};
+  }
+  /*}else{*//*}submit*/const attrs=row.attrs;
+  if(stops.length)delete attrs.navigationdetent;
   attrs['data-route-sheet']=visit[0];
   attrs['data-route-modal']=visit[0];
   attrs.navigationpresentation='modal';

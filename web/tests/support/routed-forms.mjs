@@ -157,6 +157,74 @@ component SettingsSheet(routeKey: string, onOther: action(string)):
     });
   });
 
+  test('a sheet keeps its submit form inside the dialog', async () => {
+    const source = sheetApp.replace('component Settings:', `component Settings:
+  state saved = false
+  action save:
+    saved = true`) + '    input submit=save aria-label=(saved ? "Saved" : "Draft")\n';
+    await open('sheet-submit',source,false,shell,async (page,url) => {
+      await page.setViewportSize({width:412,height:823});
+      await page.goto(url.href);
+      await page.getByText('Open settings').click();
+      const dialog = page.locator('dialog:modal');
+      const field = dialog.locator('input');
+      await field.press('Enter');
+      expect(await dialog.evaluate(node => ({
+        form:!!node.querySelector('form > input'),
+        contents:node.style.display==='contents',
+        height:node.getBoundingClientRect().height,
+        label:node.querySelector('input').getAttribute('aria-label'),
+      }))).toEqual({form:true,contents:false,height:411.5,label:'Saved'});
+    });
+  });
+
+  for (const form of [false,true]) {
+    test(`a sheet keeps its selected height after an edit (form=${form})`, async () => {
+      const source = sheetApp.replace('medium,large" Settings',
+        form ? 'large,medium" sizing="form" width=640 Settings' : 'medium,large" Settings')
+        .replace('component Settings:\n  view:\n', `component Settings:
+  state edits = 0
+  action edit:
+    edits = edits + 1
+  view:
+    column navigationPresentation="modal"${form ? '' : ' navigationDetent="medium large"'}:
+      button "Edit" press=edit
+      text edits.toString() testId="edits"
+`);
+      await open('sheet-edit-' + form,source,false,shell,async (page,url) => {
+        await page.setViewportSize({width:412,height:823});
+        await page.goto(url.href);
+        await page.getByText('Open settings').click();
+        const dialog = page.getByRole('dialog');
+        await dialog.getByRole('button',{name:'Resize'}).click();
+        const height = form ? 411.5 : 811;
+        expect((await dialog.boundingBox()).height).toBe(height);
+        await dialog.getByText('Edit').click();
+        expect(await dialog.getByTestId('edits').textContent()).toBe('1');
+        expect((await dialog.boundingBox()).height).toBe(height);
+      });
+    });
+  }
+
+  test('a direct sheet visit stays a page after a guard reply', async () => {
+    const source = `type Auth = { ok: bool }
+source check() -> Auth:
+  origin serving
+  url "/check"
+` + sheetSource.replace('routes nav:', 'routes nav pending=Waiting:')
+      .replace('large" Settings', 'large" Settings\n      when auth.ok else redirect home')
+      .replace('component App:', 'component App:\n  resource auth = check() as shape Auth else empty()')
+      + 'component Waiting:\n  view:\n    text "Checking"\n';
+    await open('sheet-guard-reply',source,false,shell,async (page,url) => {
+      await page.setViewportSize({width:412,height:823});
+      await page.route('**/check', route => route.fulfill({json:{ok:true}}));
+      await page.goto(new URL('/settings',url).href);
+      const pane = page.getByTestId('sheet');
+      expect((await pane.boundingBox()).height).toBe(823);
+      expect(await page.getByRole('dialog').count()).toBe(0);
+    });
+  });
+
   test('split routes share sheet stops and omit unused resizing', () => {
     const others = Array.from({length:5}, (_,i) => `    more${i} "/more${i}" Home`).join('\n');
     const source = sheetSource.replace('medium,large" Settings', `medium" Settings

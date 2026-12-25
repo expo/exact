@@ -381,6 +381,12 @@ pub(crate) fn sheet_runtime(plan: &Plan) -> String {
     let specs =
         crate::sanitize::escape_inline_script(&serde_json::Value::Object(sheets).to_string());
     let runtime = sheet_template(plan, include_str!("route-sheet.js"));
+    let submit = plan
+        .nodes
+        .iter()
+        .enumerate()
+        .any(|(site, node)| crate::events::form(plan, &node) && pane(plan, site));
+    let runtime = super::select_template(&runtime, "submit", submit);
     format!("const routeSheets={specs};{runtime}")
 }
 
