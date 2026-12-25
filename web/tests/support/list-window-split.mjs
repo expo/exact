@@ -87,6 +87,16 @@ const paged = once(list(names('r', 40)), 'height=200', 'max-height="none"');
 const plain = counted(once(
   list('(top(nav).name == "item" ? ["new", "r3", "r2"] : ["r0", "r1", "r2", "r3"])', editor),
   'list virtualized=true height=200', 'list'));
+// From 48 views on, the compiler can choose a row writer that has no `adopt`.
+const large = plain + Array.from({ length: 48 }, (_, i) => `      text "Line ${i}"\n`).join('');
+const called = counted(once(list('[]'), /      list [^]*?(?=      if )/, `      for name in (top(nav).name == "item" ? ["new"] : []) key=name:
+        text name testId="long-row"
+      Field(label="r3")
+      Field(label="r2")
+`)) + `component Field(label: string):
+  view:
+    ${editor.replace(/^ {6}/gm, '').replaceAll('name', 'label')}
+`;
 const events = `${routes}
 component App:
   state starts = 0
@@ -128,7 +138,8 @@ export function registerSplitLists({ cli, root, frames, browser }) {
         return route.fulfill({ contentType: 'text/html', body: html(pathname === '/' ? 'index.html' : 'routes/1.html') });
       });
       // A link opens a new document until the page's scripts listen for navigation.
-      await page.addInitScript(() => {
+      const listens = html(path === '/' ? 'index.html' : 'routes/1.html').includes('navigation');
+      if (listens) await page.addInitScript(() => {
         const add = navigation.addEventListener;
         globalThis.listening = new Promise(resolve => {
           navigation.addEventListener = function (type, ...rest) {
@@ -138,7 +149,7 @@ export function registerSplitLists({ cli, root, frames, browser }) {
         });
       });
       await page.goto('https://window.example' + path);
-      await page.evaluate(() => listening);
+      if (listens) await page.evaluate(() => listening);
       const rows = async list => {
         await frames(page);
         return page.getByTestId(list + '-row').allTextContents();
@@ -274,11 +285,12 @@ export function registerSplitLists({ cli, root, frames, browser }) {
     const reload = `<script>${readFileSync(join(root, 'web/src/back-reload.js'), 'utf8')}</script>`;
     for (const count of [0, 6]) {
       const short = list(`range(${count})`, 'text `r${name}` height=40 testId="long-row"');
-      await publish(short, 'release', read => {
+      await publish(short, 'release', async read => {
         const html = read('index.html');
         expect(html.match(/data-testid="long-row"/g) ?? []).toHaveLength(count);
         expect(html.match(/role="listitem"/g) ?? []).toHaveLength(count);
         expect(once(html, reload, '')).not.toContain('<script');
+        await visit(read, '/', async ({ page }) => expect(await page.getByRole('listitem').count()).toBe(count));
       });
     }
   }, 60000);
@@ -291,8 +303,25 @@ export function registerSplitLists({ cli, root, frames, browser }) {
         expect(await rows('long')).toEqual(JSON.parse(names('r', 40)));
       })), 60000);
 
-  test('a split site keeps a draft in a plain list when navigation reorders its rows', () =>
-    publish(plain, 'release', async read => {
+  const empty = once(counted(list('range(0)', 'text `r${name}`')), 'height=200', 'max-height="none" padding=20');
+  test('a split site publishes an empty list whole beside a button', () =>
+    publish(empty, 'release', async read => {
+      expect(read('index.html'), 'the first script only changes text').not.toContain('function patch(');
+      await visit(read, '/', async ({ page, navigate }) => {
+        const port = await page.getByRole('list').elementHandle();
+        const padding = () => port.evaluate(node => node.isConnected && getComputedStyle(node).padding);
+        expect(await padding()).toBe('20px');
+        await navigate();
+        expect(await padding()).toBe('20px');
+      });
+    }), 60000);
+
+  for (const [kind, contract] of [
+    ['a plain list', plain],
+    ['a plain list of a larger app', large],
+    ['a component called twice', called],
+  ]) test(`a split site keeps a draft in ${kind} when navigation adds a row`, () =>
+    publish(contract, 'release', async read => {
       const draft = async ({ page, rows, navigate }) => {
         await page.getByText('Add').click();
         const field = page.getByLabel('r2');

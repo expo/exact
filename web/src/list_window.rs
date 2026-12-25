@@ -507,6 +507,7 @@ pub(crate) fn unfinished(plan: &Plan, runner: &DevStyleSnapshot, view: u32, live
         Some(window) => !window.complete(list),
         None => list.is_some_and(|list| {
             let blank = live
+                && list.count > 0
                 && !visit_list(plan, site)
                 && !crate::routes::split::pane(plan, site.0 as usize);
             blank || list.rows.len() < list.count
