@@ -272,7 +272,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .flatten();
         let operation = |turn: &mut Turn<'_>| {
             let ActionIntents {
-                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                #[cfg(exact_list_selection)]
                 boot_questions,
                 mut writes,
                 mut journal,
@@ -384,9 +384,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 state,
                 candidate: Candidate::default(),
                 affected: state.graph.clock_readers(clock_changed),
-                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                #[cfg(exact_list_selection)]
                 questions: boot_questions,
-                #[cfg(all(exact_core_product, not(exact_list_selection)))]
+                #[cfg(not(exact_list_selection))]
                 questions: BTreeMap::new(),
             };
             #[cfg(feature = "app-modules")]
@@ -526,7 +526,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
             // Settle independent derives before route guards (LLP 1212.001 D1).
             // The same evaluator then settles the rest against the admitted route.
-            #[cfg(any(not(exact_core_product), exact_list_selection))]
+            #[cfg(exact_list_selection)]
             let mut selection_passes = 0;
             let mut guarding = !self.plan.route_guards.is_empty();
             let router = self.plan.router.map(|s| s.0 as usize);
@@ -679,7 +679,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                 }
                 if !guarding {
-                    #[cfg(any(not(exact_core_product), exact_list_selection))]
+                    #[cfg(exact_list_selection)]
                     if SELECT & crate::WINDOWS != 0 {
                         // A collection can itself read the keys being ordered.
                         let reordered = staging

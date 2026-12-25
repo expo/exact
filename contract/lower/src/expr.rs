@@ -751,7 +751,6 @@ fn compile_call(
         return Ok(Ty::Bool);
     }
     if name == "pending" {
-        // Typed already: one name, a resource or a mutation.
         let Some(Expr::Ident(target, _)) = args.first() else {
             return err(
                 "lower-pending",
@@ -762,7 +761,13 @@ fn compile_call(
         match scope.lookup(target) {
             Some((Ref::Resource(i), _)) => asm.pending_resource(l.resources[i as usize]),
             Some((Ref::Mutation(i), _)) => {
-                l.mutation_read(asm, l.mutations[i as usize], Opcode::PendingMutation)
+                let mutation = l.mutations[i as usize];
+                if let Some(key) = args.get(1) {
+                    compile(l, asm, key, scope, locals)?;
+                    asm.op(Opcode::PendingKey, &[exact_plan::asm::Arg::Idx(mutation.0)])
+                } else {
+                    l.mutation_read(asm, mutation, Opcode::PendingMutation)
+                }
             }
             _ => {
                 return err(
