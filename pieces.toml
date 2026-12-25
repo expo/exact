@@ -1835,7 +1835,7 @@ grow = [
   [27, "Continues a dialog's solid surface through its iOS sheet."],
   [1, "An iOS app that scrolls and has no list or scroll handler builds, and a check finds the next call that some app does not link."],
   [34, "A simulator build of an iOS app with navigation works with an SDK before 27.1, and a hatch that needs a newer SDK says so by name."],
-  [153, "Keep visible list rows under the reader’s finger as edits, height measurements and viewport changes arrive during a drag on iOS and Android."],
+  [31, "Answer an iOS press with the turn that carries its event. `exact press ios <link>` could answer \"Dropped\" although the link had pushed its page."],
 ]
 
 [[piece]]
@@ -2835,7 +2835,6 @@ grow = [
   [10, "A button or context menu on a page opens a menu that sits beside the navigation stack on Linux and Windows."],
   [20, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
   [6, "Let the shipping iOS app read a request's limit. The Apple session asks the engine for the `timeout` of a request's source, so that the host waits as long as the source allows."],
-  [125, "Keep visible list rows under the reader’s finger as edits, height measurements and viewport changes arrive during a drag on iOS and Android."],
 ]
 
 [[piece]]
@@ -5743,11 +5742,11 @@ path = "engine/list-index"
 check = "cargo test -p exact-list-index"
 seeded = "cargo test -p exact-list-index seeded_measurement_for_a_replaced_row_is_refused"
 interface = "engine/list-index/src/lib.rs"
-ceiling = 905
+ceiling = 900
 
 [[piece]]
 path = "engine/scroll-placement"
 check = "cargo test -p exact-scroll-placement"
 seeded = "cargo test -p exact-scroll-placement seeded_"
 interface = "engine/scroll-placement/src/lib.rs"
-ceiling = 371
+ceiling = 329
