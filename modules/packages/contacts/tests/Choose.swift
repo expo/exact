@@ -42,7 +42,9 @@ final class Observe: XCTestCase {
     shows("1 chosen")
     app.buttons["Write to one"].tap()
     XCTAssertTrue(cancel.waitForExistence(timeout: 15), app.debugDescription)
-    app.navigationBars.firstMatch.swipeDown(velocity: .fast)
+    let bar = app.navigationBars.firstMatch.coordinate(
+      withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    bar.press(forDuration: 0.05, thenDragTo: bar.withOffset(CGVector(dx: 0, dy: 600)))
     shows("0 chosen")
   }
 }

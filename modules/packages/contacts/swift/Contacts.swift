@@ -60,12 +60,15 @@ final class ExactContactsModule: ExactModule {
         picker.predicateForEnablingContact = NSPredicate(
           format: addresses.joined(separator: " OR "))
       }
-      presenter.present(picker, animated: true)
-      guard picker.presentingViewController != nil else {
-        throw ModuleCallError.busy(resource: "presentation")
+      // UIKit presents this picker after `present` returns, once its own process is ready. A call
+      // that ends before that closes the picker when it arrives.
+      var ended = false
+      presenter.present(picker, animated: true) { [weak picker] in
+        if ended { picker?.dismiss(animated: false) }
       }
       // Both delegates are weak. The presentation lease retains them until retirement.
       return { [weak picker, delegate] in
+        ended = true
         withExtendedLifetime(delegate) { picker?.dismiss(animated: false) }
       }
     }
