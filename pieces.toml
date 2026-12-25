@@ -2913,6 +2913,7 @@ grow = [
   [16, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
   [279, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [57, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
+  [18, "A switch and a checkbox show their state on Android, turn on a tap on them, beside them or on their label, and say the state to a screen reader."],
 ]
 
 [[piece]]
@@ -4313,6 +4314,7 @@ grow = [
   [96, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
   [269, "An Android app can run a linked Rust source on a worker and wake an idle session to display its reply or start a dependent request."],
   [1, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
+  [62, "A switch and a checkbox show their state on Android, turn on a tap on them, beside them or on their label, and say the state to a screen reader."],
 ]
 
 [[piece]]
@@ -4369,6 +4371,7 @@ grow = [
   [74, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
   [3, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
   [3, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
+  [2, "A switch and a checkbox show their state on Android, turn on a tap on them, beside them or on their label, and say the state to a screen reader."],
 ]
 
 [[piece]]
