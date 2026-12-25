@@ -314,31 +314,38 @@ fn first_line_indent_measures_from_inline_start() {
         (Direction::Rtl, "שלום"),
         (Direction::Rtl, "سلام"),
     ] {
-        let mut shaper = DeterministicShaper { em: 1. };
-        let p = Prepared::new(
-            &Items::plain(&format!("{word}\n{word}")),
-            &[TextStyle {
-                white_space: WhiteSpace::Pre,
-                ..Default::default()
-            }],
-            Settings {
-                direction,
-                width: px(200.),
-                indent: px(24.),
-                ..Default::default()
-            },
-            &mut shaper,
-        )
-        .unwrap();
-        let lines = p.layout(&mut shaper, None);
-        let offsets = lines
-            .iter()
-            .map(|line| match direction {
-                Direction::Rtl => px(200.) - line.origin - line.used,
-                _ => line.origin,
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(offsets, [px(24.), px(0.)], "{word}");
+        let offsets = |text: &str, white_space| {
+            let mut shaper = DeterministicShaper { em: 1. };
+            let p = Prepared::new(
+                &Items::plain(text),
+                &[TextStyle {
+                    white_space,
+                    ..Default::default()
+                }],
+                Settings {
+                    direction,
+                    width: px(200.),
+                    indent: px(24.),
+                    ..Default::default()
+                },
+                &mut shaper,
+            )
+            .unwrap();
+            let lines = p.layout(&mut shaper, None);
+            lines
+                .iter()
+                .map(|line| match direction {
+                    Direction::Rtl => px(200.) - line.origin - line.used,
+                    _ => line.origin,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(offsets(word, WhiteSpace::Normal), [px(24.)], "{word}");
+        assert_eq!(
+            offsets(&format!("{word}\n{word}"), WhiteSpace::Pre),
+            [px(24.), px(0.)],
+            "{word}"
+        );
     }
 }
 
