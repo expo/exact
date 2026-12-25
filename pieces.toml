@@ -3013,6 +3013,7 @@ grow = [
   [26, "Leave list selection out of the shared mobile engines. An iOS app whose list binds a selection builds an engine of its own, and Android has no such list."],
   [5, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
   [130, "Let an app use an Android iframe as a browser tab: navigate, traverse history and stop loading by command, and receive the page's address, title, history state, pressed links and load errors."],
+  [33, "A Mac app can change the cursor of a box with its state."],
 ]
 
 [[piece]]
