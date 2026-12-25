@@ -901,7 +901,7 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
 - `refreshes name` on each mutation that changes what the source returns.
 - `refresh name` in an action, such as the one behind a **Try again** button.
 
-Until the new answer arrives, `name` still reads the last one, which answered the earlier arguments. Where that would be wrong, as when one game opens after another, show the value only if `current(name)` is true:
+Until the new answer arrives, `name` still reads the last one, which answered the earlier arguments. (If another resource already holds the new answer, [`name` starts from that one](#keep-a-preview-while-the-selected-day-loads).) Where that would be wrong, as when one game opens after another, show the value only if `current(name)` is true:
 
 ```contract
   resource game = store.game(id)
@@ -1165,32 +1165,24 @@ test "A post that leaves the first page stays in the list":
 
 ### Keep a preview while the selected day loads
 
-When selecting a date removes it from a keyed resource, the resource
-drops that answer. Copy the matching day before changing the date.
-Include the account in the key so two accounts cannot share a preview.
+A diary loads the days beside the selected one. Call one function for both resources:
 
 ```contract
-  state preview: Day? = none
-  resource near = loadNear(account, d) for d in dates key=`${account}:${d}` as shape Day
+component App:
+  state date = "2026-12-23"
+  resource near = loadDay(account, d) for d in beside(date) key=`${account}:${d}` as shape Day
   resource selected = loadDay(account, date) as shape Day
-  action pick(next: string):
-    preview = near.find(d => d.account == account && d.date == next)
-    date = next
+  view:
+    column:
+      if current(selected):
+        text selected.title
+      else:
+        text "Loading"
 ```
 
-Use the selected answer as soon as it is current. A miss clears the
-preview. Clear it on sign-out or account change too. Only the selected
-answer should supply values for edits.
+When `date` moves to a neighbour, `selected` takes the answer that `near` holds for that day, in the same update. `current(selected)` is true at once. `pending(selected)` is also true, because `selected` still asks, and the new answer replaces the one it took. The day that was selected passes to `near` the same way.
 
-```contract
-if current(selected):
-  text selected.title
-else:
-  if pending(selected) && preview?.account == some(account) && preview?.date == some(date):
-    text (preview?.title ?? "Loading")
-  else:
-    text "Loading"
-```
+A resource takes an answer only from another resource of its component that calls the same function with equal arguments and has not failed. The answer must be on hand when the arguments change: Exact keeps no answers that no resource holds. Pass the account as an argument, as here, so that one account never shows the answer of another.
 
 ### Load more pages
 
