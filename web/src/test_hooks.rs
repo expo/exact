@@ -3,8 +3,8 @@ use crate::sanitize::escape_inline_script;
 use crate::{app_data::esm::encode_arg, plan::Plan, resource::quote};
 use std::{borrow::Cow, collections::BTreeMap};
 
-/// `entry` is the page's record of the send, `{resource,seq,live}` for a read, `{imported:true}`
-/// for a call that `app.ts` makes, or empty.
+/// `entry` is the page's record of the send, `{read,live}` with the identity of a read, or
+/// `{imported:true}` for a call that `app.ts` makes.
 pub(crate) fn source_call<'a>(
     plan: &Plan,
     name: &str,

@@ -1132,7 +1132,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         ("", "", "settle(true,v)")
     };
     let call = choose(owned, "$sourceCall(fn,args)", "fn(...args)");
-    let live = "{resource:i,seq,live:()=>resources[i]?.seq===seq&&resources[i].pending}";
+    let live = "{read:seq,live:()=>resources[i]?.seq===seq&&resources[i].pending}";
     let call = crate::test_hooks::source_call(plan, "fnName", "args", call, live);
     let id = request_id(plan);
     let counter = pick(!account, "$appSeq=0,");
@@ -1288,7 +1288,8 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
                     "$sourceCall(mod[source],entry.request.pageArgs,mod)",
                     original,
                 );
-                let call = crate::test_hooks::source_call(plan, "source", args, call, "");
+                let read = "{read:entry,live:current}";
+                let call = crate::test_hooks::source_call(plan, "source", args, call, read);
                 runtime.patch(original, &call)?;
             }
             if runtime.contains("async function appMutationStart(") {

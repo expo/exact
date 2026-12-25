@@ -109,8 +109,8 @@ function holdRequests(){
     },
     live:()=>[...requests(),...rows.filter(r=>r.caller?.live())].map(w=>w.ticket),
     // The runner knows a call by the ticket of its row.
-    failed:found=>found.map(({seq,...f})=>({...f,ticket:rows.find(({caller})=>caller&&
-      (f.ticket?caller.ticket===f.ticket:seq&&caller.seq===seq))?.ticket??f.ticket})),
+    failed:found=>found.map(({read,...f})=>({...f,ticket:rows.find(({caller})=>caller&&
+      (f.ticket?caller.ticket===f.ticket:read&&caller.read===read))?.ticket??f.ticket})),
   };
   self.fetch=(url,options)=>new Promise((resolve,reject)=>{
     const {method='GET',headers,body='',signal}=options??{},given=[...new Headers(headers)];

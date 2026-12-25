@@ -1,12 +1,11 @@
 // `entry` is the app's record of the send or read that makes the call, or says how to ask whether
 // the read still waits.
 function $testCall(name, args, run, entry) {
-  const hook = globalThis.__exactSourceCall, send = entry?.mutation, read = entry?.resource;
+  const hook = globalThis.__exactSourceCall, send = entry?.mutation;
   return hook ? hook(name, structuredClone(args), run, {
-    target: send !== undefined ? hostTargets[1][mutations[send].base ?? send] :
-      read !== undefined ? hostTargets[0][resources[read].family ?? read] : '',
+    target: send === undefined ? '' : hostTargets[1][mutations[send].base ?? send],
     ticket: entry?.capability?.ticket,
-    seq: entry?.seq,
+    read: entry?.read,
     live: entry?.live ?? (() => entry?.status !== 'Cancelled'),
     imported: !!entry?.imported,
   }) : run();
@@ -28,12 +27,12 @@ function $testOperation(module, operation, args, run, entry) {
   const text = value => JSON.stringify(value, (_, v) =>
     v === undefined ? null : typeof v === 'number' && !Number.isFinite(v) ? String(v) : v) ?? 'null';
   const read = name => has(name) ? structuredClone(values[name]()) : undefined;
-  function fail(send, rows, names) {
+  function fail(send, rows, names, active = []) {
     rows.forEach((row, i) => {
       for (const kind of ['failure', 'failureMore']) {
         const key = [send, i, kind].join(), why = row[kind] ?? null;
         if (why && failed.get(key) !== why)
-          failures.push({ticket: landing, seq: row.seq, target: names[i] ?? names[row.base ?? row.family], send, message: why[1] || 'failed'});
+          failures.push({ticket: landing, read: row.seq ?? active[i], target: names[i] ?? names[row.base ?? row.family], send, message: why[1] || 'failed'});
         failed.set(key, why);
       }
     });
@@ -42,6 +41,8 @@ function $testOperation(module, operation, args, run, entry) {
   turn = (...body) => {
     // The handler of a focus that this turn moves runs its own turn inside this one.
     const outer = sending, own = sending = [];
+    // A page of a read forgets its request when it fails.
+    const active = typeof resources === 'undefined' ? [] : resources.map(row => row.active);
     const result = run(...body);
     sending = outer;
     if (result === 'CommitRefused') refusals.push(String(turn.error?.message ?? turn.error));
@@ -53,20 +54,20 @@ function $testOperation(module, operation, args, run, entry) {
       row[0]++;
       if (!(order < row[2])) row.splice(1, 2, args.map(text), order);
     }
-    if (typeof resources !== 'undefined') fail(false, resources, hostTargets[0]);
+    if (typeof resources !== 'undefined') fail(false, resources, hostTargets[0], active);
     if (typeof mutations !== 'undefined') fail(true, mutations, hostTargets[1]);
     return result;
   };
   if (typeof prepareSend === 'function') {
     const start = prepareSend;
-    prepareSend = (index, source, args) => {
-      start(index, source, args);
+    prepareSend = (index, source, args, ...key) => {
+      start(index, source, args, ...key);
       sending.push([source, args, ++serial]);
     };
   } else if (typeof send === 'function') {
     const start = send;
-    send = (index, source, args) => {
-      start(index, source, args);
+    send = (index, source, args, ...key) => {
+      start(index, source, args, ...key);
       sending.push([source, args, ++serial]);
     };
   }

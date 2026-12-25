@@ -140,7 +140,8 @@ fn decode(plan: &Plan, ty: TypesId, text: &str) -> Option<Value> {
             (TypeKind::Record, Json::Object(mut fields)) => (row.fields.iter())
                 .map(|id| {
                     let field = plan.field(id);
-                    positional(plan, field.ty, fields.remove(plan.str(field.name))?)
+                    let value = fields.remove(plan.str(field.name)).unwrap_or_default();
+                    positional(plan, field.ty, value)
                 })
                 .collect::<Option<_>>()?,
             (TypeKind::Record, Json::Array(items)) => (row.fields.iter().zip(items))

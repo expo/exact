@@ -378,7 +378,8 @@ impl Requests {
         if !std::mem::take(&mut self.faults.lock().before_data) {
             return Ok(());
         }
-        for held in std::mem::take(&mut self.held) {
+        let live = live(browser)?;
+        for held in std::mem::take(&mut self.held).into_iter().filter(live) {
             self.pass(browser, journal, held)?;
         }
         self.serve(browser, journal, true)
@@ -391,8 +392,7 @@ impl Requests {
         step: &Step,
     ) -> Result<(), Problem> {
         use Problem::Failed;
-        let live = (browser.live()).map_err(|e| Problem::browser("requests", e))?;
-        let live = |(work, _): &Answered| live.contains(&work.capability.ticket);
+        let live = live(browser)?;
         let held = match step {
             Step::DeferSend { slot, .. } | Step::ReleaseSend { slot, .. } => {
                 let plan = browser.plan().map_err(Problem::Incomplete)?;
@@ -409,7 +409,7 @@ impl Requests {
                     self.faults.lock().defers(selector, step.span());
                     return Ok(());
                 };
-                self.replies.retain(live);
+                self.replies.retain(&live);
                 self.replies.release(&selector, times)
             }
         };
@@ -522,6 +522,12 @@ fn ask_clock(browser: &mut dyn Browser, request: Value) -> Result<Clock, Problem
     found
         .and_then(|found| serde_json::from_value(found).map_err(|why| why.to_string()))
         .map_err(|why| Problem::browser("clock", why))
+}
+
+/// Whether the app still waits for a reply.
+fn live(browser: &mut dyn Browser) -> Result<impl Fn(&Answered) -> bool, Problem> {
+    let live = (browser.live()).map_err(|e| Problem::browser("requests", e))?;
+    Ok(move |(work, _): &Answered| live.contains(&work.capability.ticket))
 }
 
 /// The reply that the app took, if it still waited for one.
