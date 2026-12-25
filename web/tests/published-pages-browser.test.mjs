@@ -1217,6 +1217,8 @@ component App:
       await page.getByRole('link', {name}).evaluate(link => link.click());
       await heading(page, name.toLowerCase());
     }
+    // The page places its boxes in the frame after it opens. A scroll by script does not stop that.
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     await page.getByTestId('third').evaluate(box => box.scrollTo({top: 400, behavior: 'instant'}));
     for (const [step, name] of [[-1, 'second'], [-1, 'home'], [2, 'third']]) {
       await page.evaluate(step => history.go(step), step);
