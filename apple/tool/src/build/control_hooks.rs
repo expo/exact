@@ -216,6 +216,12 @@ impl SwiftHooks {
             } else {
                 base
             };
+            let base = if self.field_atoms {
+                let _ = writeln!(out, "typealias AtomTextAreaBase = {base}");
+                "AtomTextArea"
+            } else {
+                base
+            };
             if self.textarea && self.markdown {
                 let _ = writeln!(out, "typealias MarkdownTextAreaBase = {base}");
             }
@@ -271,12 +277,17 @@ pub(crate) fn markdown_source(plan: &exact_plan::Plan, textarea: bool, reloadabl
 
 pub(crate) fn link_markdown(
     markdown: bool,
+    moves: bool,
     sources: &mut Vec<std::path::PathBuf>,
     header: &mut String,
 ) {
     if markdown {
         sources.push(crate::root().join("apple/selection/MarkdownEdit.swift"));
         sources.push(crate::root().join("apple/swift/MarkdownMenu.swift"));
+        if moves {
+            sources.push(crate::root().join("apple/selection/BlockMove.swift"));
+            sources.push(crate::root().join("apple/swift/BlockMoves.swift"));
+        }
         header.push_str(include_str!("../../../include/Markdown.h"));
     }
 }
