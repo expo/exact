@@ -363,7 +363,7 @@ For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, or a sta
 | Show an empty state | [`use EmptyState from "exact:content"`](controls.md#content-helpers) in a Contract file |
 | Animate a loading indicator | [Contract keyframes](motion.md#play-a-sequence-with-keyframes). No host plays the shared clock from `exact:motion` yet. |
 
-The `fetch` URL must match a `net.fetch` grant in `app.ts`. Module initialization cannot send requests. The sources that `dataActor` names can send one on any call. Any other function can send one only for a non-durable mutation that a Contract action issued with `send`. A resource read cannot, even when it calls the same function as the mutation.
+The `fetch` URL must match a `net.fetch` grant in `app.ts`. Module initialization cannot send requests. In development builds, the sources that `dataActor` names can send one on any one-shot call. Any other function can send one only for a non-durable mutation that a Contract action issued with `send`. A resource read cannot, even when it calls the same function as the mutation.
 
 Use `fetch(url, method?, body?)` to send text and read the response as text. To set headers, send bytes or read the status, pass an options object. An app with `dataActor` has only the options form, and every function in its `app.ts` must `await` the result.
 
