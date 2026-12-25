@@ -4259,6 +4259,7 @@ grow = [
   [3, "Send the size a text was measured at. The compiler's style sheet gives some texts their size, among them a grouped footer and the second line of a subtitle row."],
   [9, "Apps can fit dialogs inside calculated padding and height limits, draw precise rectangle outlines and measure list rows again when they return before publication."],
   [82, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
+  [8, "Split the layout seam's output and tree code into modules. A source file holds at most 1,500 lines, and layout_seam.rs has 1,489 while several layout changes are being written."],
 ]
 
 [[piece]]
