@@ -52,7 +52,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         }
         if DATA
             && !p.fetches.is_empty()
-            && needs_failure_records(&a.used)
+            && needs_failure_records::<SELECT>(p, &a.used)
             && links.fetches.is_some_and(|fetch| fetch.failure.is_none())
         {
             a.count_str("fetches.failure-unlinked", 1, false);
@@ -597,6 +597,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         && !(matches!(rule, Lower::Metadata)
                             && b.kind == BindingKind::Style
                             && (b.id == exact_schema::StyleId::RotateAxis as u16
+                                || b.id == StyleId::Cursor as u16
                                 || theme::contextual(links)
                                 || (SELECT & COMPONENTS != 0 && !p.component_defs.is_empty())))
                         && !(matches!(rule, Lower::ControlType) && theme::contextual(links))
@@ -1108,7 +1109,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 site(at, key);
                 a.count_str(key, usize::from(count), true);
             };
-            if let Some(reason) = selected::style_refusal::<SELECT>(p, &n, &b, rule.is_some()) {
+            if let Some(reason) =
+                selected::style_refusal::<SELECT>(p, &n, &b, rule.is_some(), host == UIKit)
+            {
                 mark(location, reason, true);
             }
             if (b.is_style(StyleId::FieldSizing) || b.is_style(StyleId::Resize))

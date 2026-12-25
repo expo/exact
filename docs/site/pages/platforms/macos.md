@@ -38,6 +38,8 @@ The development copy keeps its data where the built app does, in `$HOME/Library/
 
 In `app.json`, set `width` and `height` under `host.macos.window` to choose the main window's opening content size in points. The main window and windows opened by name share `minWidth` and `minHeight`. In this example, each window leaves at least 320 by 420 points for content below the title bar.
 
+Buttons in a page's `header` go in the window's toolbar. If the first of them appears after the page has opened, the window keeps its size and the content gets shorter by the height of the toolbar. To keep the content still, show the buttons from the start and disable them until they apply.
+
 Set the oldest macOS the app supports in `host.macos.minimumOS`. The default is macOS 14.0.
 
 ```json
@@ -50,6 +52,59 @@ Set the oldest macOS the app supports in `host.macos.minimumOS`. The default is 
   }
 }
 ```
+
+### What a relaunch opens
+
+A relaunch opens the main window and no other. It does so whether or not **Close windows when quitting an application** is on in System Settings.
+
+- A window opened with `openWindow` or `window="new"` does not return, and its place is not saved.
+- A [named window](../windows.md#window-size-and-relaunch), such as Settings, does not return by itself. When the app opens it again, it has its last position and size.
+- The main window opens centered at `width` by `height`. With [`host.macos.workspace`](#lay-out-a-window-with-panes-and-a-table), it has its last position and size.
+
+### Tell a quit from a closed window
+
+A quit calls `destroy()` on the [Swift module](../../../@main/modules/AUTHORING.md#choose-the-public-interface) of each open window and then closes the windows, as if a person had closed each one. A module that remembers which windows were open has to tell the two apart.
+
+Add the module's name to [`launch`](#give-each-window-one-subscription) in `app.json` and conform its launch type to `ExactQuitDelay`. The host calls `quitDelay()` once the quit can no longer be cancelled, before the first `destroy()`. Post a notification there, and return 0 to add no wait.
+
+```swift modules/desk/apple/launch/DeskLaunch.swift
+import Foundation
+
+enum DeskLaunch: ExactQuitDelay {
+  static func launch() throws -> () -> Void { {} }
+
+  static func quitDelay() -> TimeInterval {
+    NotificationCenter.default.post(name: Notification.Name("DeskWillQuit"), object: nil)
+    return 0
+  }
+}
+```
+
+The module compiles apart from the launch type, so they share only the notification's name.
+
+```swift modules/desk/macos/Desk.swift
+import ExactAppModules
+import Foundation
+
+final class DeskModule: ExactModule {
+  private var quitting = false
+
+  required init(context: ExactModuleContext) {
+    super.init(context: context)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(willQuit), name: Notification.Name("DeskWillQuit"), object: nil)
+  }
+
+  @objc private func willQuit() { quitting = true }
+
+  override func destroy() {
+    guard !quitting else { return }
+    // A person closed this window. Forget it here.
+  }
+}
+```
+
+`NSApplication.willTerminateNotification` arrives between the two steps, too late for `destroy()` but before each window's `NSWindow.willCloseNotification`. Closing the last window also quits the app, and `quitDelay()` runs after that window has closed.
 
 ## Lay out a window with panes and a table
 
@@ -161,14 +216,14 @@ Run the executable in a built app with these flags to press, type and resize wit
 
 | Flag | What it does |
 | --- | --- |
-| `--exact-probe <report.json>` | Writes a report when the script ends: the `texts` in the page, `focused_test_id`, `dialogs_open`, the window size and the script's result. The other flags in this table except `--exact-background` need it. |
+| `--exact-probe <report.json>` | Writes a report when the script ends: the `texts` in the page, `focused_test_id`, `dialogs_open`, the window size and the script's result. The other flags in this table except `--exact-background` need it. Without it they make the app exit with status 1. |
 | `--exact-script '<steps>'` | Runs the [steps](#script-steps) in order. |
 | `--exact-snapshot-png <image.png>` | Saves a picture of the page before the report is written, with any open dialog. |
 | `--exact-background` | Runs without showing a window. |
 | `--exact-exit-after-probe` | Quits after the report is written. |
 | `--exact-settings-dir <dir>` | Keeps `persist` state in [a directory you choose](../data.md#isolate-a-packaged-macos-probe). |
 
-If a flag that starts with `--exact-` is misspelled, the app names the nearest one on stderr and exits with status 1.
+If a flag that starts with `--exact-` is misspelled, the app names the nearest one on stderr and exits with status 1. When it cannot write the report or the picture, or runs with `--exact-background` and cannot open its page, it says why on stderr and exits with status 1.
 
 ### Wait for a control
 
@@ -252,6 +307,10 @@ Send one JSON object per connection, on one line. The reply is one line of JSON.
 | `{"op":"layout","testId":"notes"}` | Returns the frame of each element with that `testId`, from the top left corner of its window or sheet. A search field in the toolbar can have a negative `y`. Leave `testId` out for every element that has one. A scroll view adds `offsetX`, `offsetY`, `contentWidth`, `contentHeight`, `viewportWidth` and `viewportHeight`. |
 | `{"op":"scroll","testId":"notes","deltaY":240}` | Scrolls by a distance in points. A positive number shows content further down, or further right in a horizontal list. Use `offset` in place of `deltaY` to go to a position. |
 | `{"op":"metrics"}` | Returns the counts and timings that `--exact-probe` writes. |
+| `{"op":"trace","action":"start","dir":"/abs/trace","width":720}` | Records a small gray picture now, after each update of the window and after each `scroll`. Without `width`, it is 720 pixels wide. |
+| `{"op":"trace","action":"stop"}` | Ends the trace and returns the number of `frames` and of `dropped` updates. |
+
+A trace writes two files. `frames.gray` holds one picture after another, one byte for each pixel and `width` × `height` bytes for each picture. `frames.json` appears when the trace ends, or when the app closes. It has `width`, `height`, `frames`, `dropped`, `startWallMs` in Unix milliseconds and `times`, the milliseconds from there to each picture. The app draws a picture before it goes on and writes it in the background. If four pictures are waiting, or the pictures would take more than a gigabyte, it skips the next one and counts it in `dropped`. Updates that the window shows together make one picture. All pictures show the area that the window had at the start, also after a `resize`. A game canvas is blank in a trace, and a sheet does not show in it.
 
 ## Share a Swift store across Mac windows
 

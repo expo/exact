@@ -5,7 +5,7 @@ let macAccessory = false
 let macosHasHiddenTitle = true
 let macosHasWindowBackground = true
 let macosUsesOrigin = false
-let macosHasMultiWindow = false
+let macosHasMultiWindow = CommandLine.arguments.contains("--fail-app")
 let macOpensStore = false
 let readsWindowContent = false
 let readsScreen = false
@@ -77,6 +77,7 @@ struct MacKeptWindow { var active: Bool { false } }
 
 final class ExactWindow: NSWindow {
   weak var sessionView: SessionView?
+  let restored: NSRect? = nil
 }
 
 @MainActor func openingViewportCover(_ raw: UnsafeMutableRawPointer) -> Bool { false }
@@ -140,6 +141,7 @@ func loadBundledPlan(_ data: NSData) -> NSData? {
 }
 
 final class SessionView: NSView {
+  let firstFrameTime: Double? = nil
   let viewport = AppViewport()
   let pageZoom = MacPageZoom()
   func updateWindowTextScale() {}

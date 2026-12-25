@@ -41,6 +41,9 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 
 - `a11y-merge=true` joins the text and `alt` into one label. With `role="group"` the first message appears in the browser's accessibility tree as a group named "Garden club, Picnic on Sunday, Unread". The button stays a separate stop.
 - Use a literal `true` or `false` for `a11y-merge`. Keep it inside the `for` and omit `aria-label` on the same element.
+- A child stays out of the label while its own `display` or `aria-hidden` attribute, or one on an element around it inside the group, hides it. With `text "Answer" display=(shown ? "flex" : "none")`, a screen reader reads the answer only while `shown` is true. `aria-hidden=(!shown)` does the same for the label but leaves the text on screen.
+- Write that `display` as an attribute (or in a `style` with parameters). Text hidden by `visibility`, `opacity`, `@media` or a `style` without parameters stays in the label.
+- A `label` around a field also leaves out a title that a `display` or `aria-hidden` attribute hides. If the whole title can be hidden, add an `aria-label` to the field. Without one, the field has no name while the title is hidden.
 - Each Archive button names its message. Six buttons called "Archive" are hard to tell apart.
 - The symbol inside the button is hidden, because the button already has a name.
 - The status text is always on the page and starts empty. [Announce a result](#announce-a-result) explains why.
@@ -134,7 +137,7 @@ Contract has no announce command. A screen reader speaks when the text of a live
 | `aria-live="polite"` alone | Browser decides | Silent | Speaks | Speaks | Speaks |
 | Both | Browser decides | Speaks | Speaks | Speaks | Speaks |
 
-When an unfinished polite text changes several times in quick succession, iOS and Android announce about three changes a second. The last text is announced if it is still visible and differs from the one announced before it. A finished sentence is announced at once. On Android, that is a text that ends with `.`, `!`, `?` or a line break; iOS knows the marks of every script.
+When an unfinished polite text changes several times in quick succession, iOS and Android announce about three changes a second. The last text is announced if it is still visible and differs from the one announced before it. A finished sentence is announced at once: a text that ends with the sentence mark of any script, such as `.`, `。` or `؟`, or with a line break.
 
 Show the result on screen as well. For an error, use `role="alert" aria-live="assertive"`, which interrupts what the screen reader is saying:
 
@@ -161,7 +164,7 @@ component App:
 
 - **Keep the region on the page and change its text.** On Linux and macOS, a region that an `if` adds is silent until its text changes, except that macOS speaks a new alert at once. iOS is the opposite: it also speaks a region that already has text when the screen opens.
 - **Put `role="status"` on the `text`,** not on a `column` around it. iOS reads only the element's own text. A `role="alert"` can hold several texts.
-- **End each message with a full stop.** iOS holds back quick changes until a sentence ends or the text rests for about a third of a second.
+- **End each message with a full stop,** or your language's own mark. iOS and Android hold back quick changes until a sentence ends or the text rests for about a third of a second.
 - **`aria-live="off"`** silences a region on iOS, Android, Linux and macOS.
 - **In a region with only `aria-live`,** such as a chat history, Linux and macOS speak just the texts that are new or changed. Android reads the whole region.
 - **On Android, a region inside another region** is spoken by itself and left out of the outer one.
@@ -178,6 +181,8 @@ The hosts move the screen reader themselves when a screen changes:
 - **Web:** the browser handles dialogs and popovers.
 
 `tabindex` works on the web and macOS. On iOS it can also make a separator with a `keydown` handler adjustable. `inert` hides a part of the page from input and from the screen reader on every host but Linux, which refuses both attributes.
+
+On macOS, buttons and form controls without text, such as a checkbox or a select, follow the system Keyboard Navigation setting. Set `host.macos.keyboardNavigation` to `true` in `app.json` to include them even when that setting is off. Tab and Shift-Tab then leave a text area. An explicit `tabindex=-1` still skips a control.
 
 On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. For a [composite widget](controls.md#press-a-widget-on-the-web), give the group one Tab stop. Move `tabindex=0` with the active member, or keep focus on the group and set `aria-activedescendant` to that member’s ID. In the second case, handle activation on the group because the member never gets keyboard focus.
 

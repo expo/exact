@@ -20,7 +20,7 @@ mod appkit;
 pub use appkit::appkit_workspace_refusal;
 pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes};
 mod atoms;
-pub use atoms::check_uikit_atoms;
+pub use atoms::check_atoms;
 mod decorations;
 pub use decorations::check_uikit_decorations;
 mod development;
@@ -493,7 +493,7 @@ fn link_product<const EMIT: bool>(
             format!("Some(exact_core_plan::{link})")
         };
     }
-    let link = match exact_core_plan::needs_failure_records(used) {
+    let link = match exact_core_plan::needs_failure_records::<{ u32::MAX }>(p, used) {
         true if !p.refusals.is_empty() => "exact_core_fetch::REFUSAL_FIELDS",
         true => "exact_core_fetch::FAILURE_RECORDS",
         false => "exact_core_fetch::FETCHES",
@@ -549,18 +549,15 @@ fn link_product<const EMIT: bool>(
     };
     // The text and field paint that only this plan's own link can hold.
     let mut own = String::new();
-    if host == AdmissionHost::UIKit {
-        if plan::field_decorations(p) {
-            own += &decorations::field(p)?;
-        }
-        if plan::atom_faces(p) {
-            own += &atoms::field(p)?;
-        }
-        if !own.is_empty() {
-            let base = if panels { "TAB_COLUMNS" } else { "COLUMNS" };
-            own =
-                format!("Some(&exact_core_plan::ColumnLink {{ {own}..exact_core_plan::{base} }})");
-        }
+    if host == AdmissionHost::UIKit && plan::field_decorations(p) {
+        own += &decorations::field(p)?;
+    }
+    if matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) && plan::atom_faces(p) {
+        own += &atoms::field(p)?;
+    }
+    if !own.is_empty() {
+        let base = if panels { "TAB_COLUMNS" } else { "COLUMNS" };
+        own = format!("Some(&exact_core_plan::ColumnLink {{ {own}..exact_core_plan::{base} }})");
     }
     let columns = match (columns, panels) {
         _ if !own.is_empty() => own.as_str(),
@@ -606,7 +603,7 @@ fn link_product<const EMIT: bool>(
     select(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
-            || android && plan::any_command(p, |name, n| name == "reload" && n == 2)
+            || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
             || (android || apple) && (plan_uses_element_scroll(p) || leaves_app)
             || apple && has("command.fastSeek")
             || host == AdmissionHost::AppKit && has("command.saveFile.text"),
@@ -869,6 +866,7 @@ fn style_entries<const EMIT: bool>(
                             format!("press_background_color({p:?})")
                         }
                         (F::ScrollEdgeHidden, V::Fit(c)) => format!("scroll_edge_hidden({c})"),
+                        (F::Cursor, V::Fit(c)) => format!("cursor({c})"),
                         _ => unreachable!("a paint operand has its field's type"),
                     };
                     format!("Paint(exact_core_plan::paint::PaintOp::{constructor})")
@@ -913,7 +911,8 @@ fn style_entries<const EMIT: bool>(
         {
             continue;
         }
-        if exact_core_plan::unread_style(id)
+        let pointer = id == StyleId::Cursor && host == AdmissionHost::AppKit;
+        if !pointer && exact_core_plan::unread_style(id)
             || exact_core_plan::implicit_control_size(&b)
             || exact_core_plan::visibility::declaration(&b)
         {

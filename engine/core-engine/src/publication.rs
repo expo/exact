@@ -631,6 +631,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                 crate::native::field(sides, node, margins, site, control, row, linked)?;
                 #[cfg(exact_field_decorations)]
                 crate::native::decorations::publish(sides, node, &row.properties, self.columns)?;
+                #[cfg(exact_inline_atoms)]
+                self.atoms.publish_field(&self.plan, row, node, sides);
             }
             if kind == Kind::Box && SELECT & exact_core_plan::STYLE_MASK != 0 {
                 helpers::mount_view_reader(core, row.id, node, sides);
@@ -1191,7 +1193,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(all(exact_native, exact_host_appkit))]
         if self.pointer {
-            crate::carried::pointer_target(&self.plan, site, node, sides);
+            let cursor = paint.as_ref().map(|p| p.cursor).unwrap_or_default();
+            crate::carried::pointer_target(&self.plan, site, node, cursor, sides);
         }
         #[cfg(exact_inline_atoms)]
         let labelled = fields.label.is_some();
@@ -1317,9 +1320,9 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         if let Some(text) = fields.typography {
-            // Android draws text on a canvas and needs the size layout measured.
+            // Android draws text and sets up its editors with the size layout measured.
             // Native headings keep their own size, even with an app-defined root.
-            let resolved = (cfg!(all(exact_native, target_os = "android")) && kind == Kind::Text)
+            let resolved = cfg!(exact_android_canvas)
                 || (SELECT & exact_core_plan::ROOT_FONT != 0 && self.root_font);
             let size = text.font.or_else(|| {
                 row.layout
