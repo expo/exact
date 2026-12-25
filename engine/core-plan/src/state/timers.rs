@@ -180,13 +180,12 @@ pub(super) fn transition<const DATA: bool>(
             let Value::Number(ms) = run(&delay, p, scope).map_err(ActionError::Trap)? else {
                 return Err(ActionError::TaskInterval);
             };
-            if !ms.is_finite()
-                || !(1.0..=u32::MAX as f64).contains(&ms)
-                || ms != crate::vocab::float::floor(ms)
-            {
+            // Rounding up keeps a timer from firing early (LLP 1172.013 step 7).
+            let whole = crate::vocab::float::ceil(ms).max(1.0);
+            if !ms.is_finite() || whole > u32::MAX as f64 {
                 return Err(ActionError::TaskInterval);
             }
-            ms
+            whole
         } else {
             interval
         };
