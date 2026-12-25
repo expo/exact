@@ -142,6 +142,7 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
         include_str!("../../../apple/selection/GlyphLayout.swift"),
         include_str!("../swift/GlyphText.swift"),
         include_str!("PaintFixture.swift"),
+        include_str!("../../../apple/selection/ParagraphStorage.swift"),
         include_str!("IdleLayerParity.swift"),
     ]);
 }
