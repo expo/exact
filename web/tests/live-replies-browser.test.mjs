@@ -320,7 +320,7 @@ test('publication checks callbacks and ships no unused reader',()=>{
   }finally{rmSync(app,{recursive:true,force:true});}
 },30000);
 
-test('a standalone state edit updates the selected preview without a stream',async()=>{
+for(const keyed of [false,true])test('a standalone state edit updates the selected preview without a stream, keyed='+keyed,async()=>{
   const app=mkdtempSync(join(tmpdir(),'exact-selected-preview-'));
   const out=join(app,'site');
   let browser;
@@ -332,7 +332,10 @@ test('a standalone state edit updates the selected preview without a stream',asy
     body = "*another*"
   view:
     column:
-      text body markup="markdown" testId="doc"
+${keyed?`      for page in [body.length] key=page:
+        column:
+          if body!="":
+            text body markup="markdown" testId="doc"`:`      text body markup="markdown" testId="doc"`}
       button "Replace" press=changeText
 `);
     const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
