@@ -274,10 +274,30 @@ preparing the request. For a mutation named `saved`, writing `saved = none`
 in its handler acknowledges only that failure. It preserves the last answer
 and any newer send.
 
-A child component can own a mutation at a fixed use, under an `if` or in a
-view `match` arm for an enum, a string or the outcome of a resource or
-mutation. Keep the mutation outside `for` rows, option `match` arms (`some`
-and `none`), tab panels, route screens and components with `key=`.
+A child component can own a mutation in any of these places:
+
+- at a fixed use, under an `if` or in any view `match` arm, including `some`
+  and `none`;
+- in a keyed `for` row, such as `Editor(id=id)` under
+  `for id in ["one", "two"] key=id:`;
+- on a component with `key=`, such as `Editor(id=selected) key=selected`;
+- on a route screen that `outlet` draws.
+
+Each row, key, option arm or route visit has its own pending state, reply and
+failure.
+
+A child that also owns a data resource or a task has fewer places:
+
+- With a data resource, do not use a component `key=` or a `some` or `none`
+  arm. In a row, use one `for` that is not virtualized, and put no `if`,
+  `match` or second `for` around the loop or around the child in its row.
+- With a task, use the child only at a fixed place, under an `if` or in a
+  `match` arm other than `some` and `none`.
+
+A component in a `for` loop over `stack(nav)` cannot own a mutation. Neither can
+a component in a tab panel outside the `outlet` screens when the root element
+has `navigationKey` or a route names its component. Declare the mutation in the
+root and pass the action that sends it as a prop.
 
 If the child unmounts during a send, the session keeps the accepted write
 until it finishes or the session ends. Unmounting clears the mutation's
