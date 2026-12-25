@@ -1,3 +1,16 @@
+class PageApplication: NSApplication {
+  var hiddenForTest = false
+  override var isHidden: Bool { hiddenForTest }
+}
+
+class PageWindow: NSWindow {
+  var covered = true
+  var minimized = false
+  override var isVisible: Bool { !minimized }
+  override var isMiniaturized: Bool { minimized }
+  override var occlusionState: NSWindow.OcclusionState { covered ? [] : [.visible] }
+}
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
@@ -74,6 +87,37 @@ extension ExactMacAppDelegate {
       }
     }
     page("visible live 0 idle")
+    let center = NotificationCenter.default
+    let occlusion = NSWindow.didChangeOcclusionStateNotification
+    // A newly ordered window can report no visible pixels until its first presentation.
+    host.isWindowKey = true
+    page("visible live 0 key")
+    window.covered = false
+    center.post(name: occlusion, object: window)
+    window.covered = true
+    center.post(name: occlusion, object: window)
+    page("hidden live 0 idle")
+    window.covered = false
+    center.post(name: occlusion, object: window)
+    page("visible live 0 key")
+    window.minimized = true
+    center.post(name: NSWindow.didMiniaturizeNotification, object: window)
+    page("hidden live 0 idle")
+    host.isWindowKey = false
+    window.minimized = false
+    center.post(name: NSWindow.didDeminiaturizeNotification, object: window)
+    page("visible live 0 idle")
+    let app = NSApp as! PageApplication
+    app.hiddenForTest = true
+    center.post(name: NSApplication.didHideNotification, object: app)
+    until("both windows hidden") {
+      [host, detail].allSatisfy { label("page", in: $0) == "hidden live 0 idle" }
+    }
+    app.hiddenForTest = false
+    center.post(name: NSApplication.didUnhideNotification, object: app)
+    until("both windows visible") {
+      [host, detail].allSatisfy { label("page", in: $0) == "visible live 0 idle" }
+    }
     let original = host.session
     press("hide", in: host)
     until("command-only hide") { keptWindow.active && window.alphaValue == 0.375 }

@@ -360,10 +360,17 @@ where
     }
 
     /// A kept window can report several restores in one sample after a retry.
-    pub fn set_window_page(&mut self, focused: bool, kept: bool, restores: u16) -> Verdict {
+    pub fn set_window_page(
+        &mut self,
+        focused: bool,
+        hidden: bool,
+        kept: bool,
+        restores: u16,
+    ) -> Verdict {
+        let hidden = hidden || kept;
         let page = Page {
-            has_focus: focused && !kept,
-            hidden: kept,
+            has_focus: focused && !hidden,
+            hidden,
             persisted: kept,
             restores,
             ..self.window_page()
