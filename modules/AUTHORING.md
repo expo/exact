@@ -137,8 +137,9 @@ call fails or the user declines.
   saves an alarm on the default list and returns its identifier. Use a
   named time zone. A local time skipped by a clock change fails.
 - `startListening(locale="en-US")` needs on-device recognition for that
-  locale. If it returns true, use `stopListening()` to release the microphone
-  and read the latest transcript. The last phrase can still be partial.
+  locale. If it returns true, `stopListening()` releases the microphone and
+  returns the words spoken until then. It waits up to five seconds for the
+  recognizer to finish, and returns the words heard so far if it does not.
 
 Run `exact check ios` or the corresponding host check, then rebuild the
 app. Exercise the prompt and denial paths on a device with the hardware
