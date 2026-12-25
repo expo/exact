@@ -86,11 +86,7 @@ pub fn run(plan: Plan) -> Result<(), String> {
 pub fn run_program(program: Program) -> Result<(), String> {
     #[cfg(feature = "directwrite")]
     let program = program.with_directwrite();
-    launch(App {
-        program,
-        calls: (),
-        animation: None,
-    })
+    launch(program, (), None)
 }
 
 /// Launch the plan built into a product with the provider for this window.
@@ -98,23 +94,24 @@ pub fn run_with_calls<C: crate::Sources>(plan: Plan, calls: C) -> Result<(), Str
     let program = Program::checked(plan, "/", &calls)?;
     #[cfg(feature = "directwrite")]
     let program = program.with_directwrite();
-    launch(App {
-        program,
-        calls,
-        animation: None,
-    })
+    launch(program, calls, None)
 }
 
 #[cfg(feature = "quads")]
 pub fn run_animated(plan: Plan, animation: Animation) -> Result<(), String> {
-    launch(App {
-        program: Program::admit(plan, "/")?,
-        calls: (),
-        animation: Some(animation),
-    })
+    launch(Program::admit(plan, "/")?, (), Some(animation))
 }
 
-fn launch<C: crate::Sources>(app: App<C>) -> Result<(), String> {
+fn launch<C: crate::Sources>(
+    program: Program,
+    calls: C,
+    animation: Option<Animation<C>>,
+) -> Result<(), String> {
+    let app = App {
+        program,
+        calls,
+        animation,
+    };
     let style = if cfg!(feature = "warp") {
         WS_EX_NOREDIRECTIONBITMAP
     } else {

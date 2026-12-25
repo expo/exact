@@ -730,11 +730,7 @@ where
         } else {
             self.wake_ready();
         }
-        #[cfg(debug_assertions)]
-        let force_layout = self.draws.seed_scan;
-        #[cfg(not(debug_assertions))]
-        let force_layout = false;
-        if force_layout || !self.observe.laid_out {
+        if !self.observe.laid_out {
             let core = &self.core;
             self.draws.laid_out(core.platform_dark(), |key| {
                 Self::drawing_inputs_for(core, key, self.platform_accent)
@@ -793,16 +789,6 @@ where
     #[cfg(debug_assertions)]
     pub fn draw_counts(&self) -> [usize; 7] {
         self.draws.counts
-    }
-
-    #[cfg(debug_assertions)]
-    pub fn draw_visits(&self) -> [usize; 3] {
-        self.draws.visits
-    }
-
-    #[cfg(debug_assertions)]
-    pub fn seed_retained_draw_scan(&mut self) {
-        self.draws.seed_scan = true;
     }
 
     /// Apply native placement before drawing the committed frame.
@@ -1066,6 +1052,17 @@ where
                             }
                         }
                     }
+                }
+                #[cfg(any(exact_native, target_os = "ios"))]
+                Event::Traverse { shown, .. } => {
+                    // An obsolete canvas stamp can equal the current core revision.
+                    let Some(inner) = translate(shown.revision) else {
+                        self.core.queue.pop_front();
+                        #[cfg(exact_back_fence_active)]
+                        let _ = self.core.advance_back_fence_on_pop();
+                        return Verdict::Dropped;
+                    };
+                    shown.revision = inner;
                 }
                 Event::Observed { record, .. }
                     if record.session == session && record.generation == generation =>

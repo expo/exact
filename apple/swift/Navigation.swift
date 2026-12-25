@@ -63,6 +63,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   private func clearModalInteractiveState(_ group: UInt32, _ nav: UINavigationController) {
     let id = ObjectIdentifier(nav)
     postedPops[id] = nil
+    historyPops[id] = nil
     (interactiveDivergedNavs[id], interactiveChromeCoords[id]) = (nil, nil)
     if modals.navigation[group] == nil || modals.navigation[group] === nav {
       (interactiveReconcileModals[group], pendingModalBarHidden[group]) = (nil, nil)
@@ -91,6 +92,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     pendingBarHidden[outlet] = nil
     interactiveReconcileOutlets[outlet] = nil
     postedPops[id] = nil
+    historyPops[id] = nil
     interactiveDivergedNavs.removeValue(forKey: id)
     interactiveChromeCoords[id] = nil
   }
@@ -385,7 +387,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   private func pendingBar(_ modal: Bool) -> ReferenceWritableKeyPath<SessionView, [UInt32: Bool]> {
     modal ? \.pendingModalBarHidden : \.pendingBarHidden
   }
-  private func reconcileEntriesWithoutAnimation() {
+  func reconcileEntriesWithoutAnimation() {
     UIView.performWithoutAnimation {
       try? presentEntries(animatePush: false)
       #if BACK_GUARDS
@@ -402,9 +404,10 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     let pending = modal ? pendingModalPops.contains(key) : pendingPops[key] != nil
     let nav = modal ? modals.navigation[key] : navigation[key]
     let coordinator = pending ? nil : nav?.transitionCoordinator
+    let history = nav.flatMap { historyPops[ObjectIdentifier($0)] }
     // A native Back tap can also overlap a revision that still names the departing page.
     guard
-      pending || isInteractiveTransition(coordinator)
+      pending || history != nil || isInteractiveTransition(coordinator)
         || transitionAwaitsBack(
           nav, from: coordinator?.viewController(forKey: .from),
           to: coordinator?.viewController(forKey: .to))
@@ -566,12 +569,10 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       retry: { [weak self] in self?.presentWaitingModals() })
     scheduleModalBoundsSyncHook(self)
     for item in desired where item.presentation != .fullscreen {
-      if let coordinator = modals.navigation[item.group]?.transitionCoordinator,
-        coordinator.isAnimated
-      {
-        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
-          if let self { scheduleModalBoundsSyncHook(self) }
-        }
+      guard let change = modals.navigation[item.group]?.transitionCoordinator, change.isAnimated
+      else { continue }
+      change.animate(alongsideTransition: nil) { [weak self] _ in
+        if let self { scheduleModalBoundsSyncHook(self) }
       }
     }
   }
@@ -1271,8 +1272,12 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     if let posted = postedPops[id], change.map(ObjectIdentifier.init) != posted {
       postedPops[id] = nil
     }
-    guard !installing else { return }
+    if installing {
+      historyPops[id] = nil
+      return
+    }
     let stack = popStack(nav)
+    historyPops[id] = stack.flatMap { HistoryPop(self, $0, page, change, animated) }
     #if NAV_CHROME
       preparePopChrome(nav, page, stack: stack, animated: animated)
     #endif
@@ -1293,14 +1298,16 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   ) {
     // A later revision may have replaced the stack before this transition completed.
     guard navigationController.topViewController === viewController else { return }
-    let posted = postedPops.removeValue(forKey: ObjectIdentifier(navigationController)) != nil
+    let id = ObjectIdentifier(navigationController)
+    let posted = postedPops.removeValue(forKey: id) != nil
+    let history = historyPops.removeValue(forKey: id)
     #if BACK_GUARDS
       let guardedNavigation = navigationController as? GuardedNavigationController
       guardedNavigation?.updatePopGuard()
       defer { guardedNavigation?.expectCompletion(nil) }
     #endif
     guard !installing else { return }
-    if let diverged = interactiveDivergedNavs[ObjectIdentifier(navigationController)] {
+    if let diverged = interactiveDivergedNavs[id] {
       guard let active = navigationController.transitionCoordinator,
         ObjectIdentifier(active) != diverged
       else { return }
@@ -1309,6 +1316,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     guard !posted, let (outlet, entries) = popStack(navigationController) else { return }
     // Compare the shown platform destination with the entries; the native array is never the stack.
     guard let top = entries.last, controllers[top.visit] !== viewController else { return }
+    if let history { return history.finish(self, outlet, entries, viewController) }
     let previous = entries.dropLast().last
     let result = searchDetailBase(viewController)
     if result == top.visit { return }
@@ -1316,6 +1324,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       previous.map({ controllers[$0.visit] === viewController }) == true
         || result == (previous?.visit ?? 0)
     else {
+      if HistoryPop.isAncestor(self, entries, viewController) { return }
       refuse("pop destination differs from the previous scene entry; request a whole snapshot")
       return
     }
@@ -1347,7 +1356,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     return (owner.outlet, entriesForPop(owner.outlet, column: owner.column))
   }
 
-  func postBack(_ outlet: UInt32, dismissModal: (UInt64, UInt32)? = nil) {
+  func interceptBack(_ outlet: UInt32, count: UInt32 = 1) -> Bool {
     #if BACK_GUARDS && DEVELOPMENT
       operationWork["back-deliveries", default: 0] += 1
     #endif
@@ -1361,11 +1370,14 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         ])
       }
       if let sink = backSink {
-        let count = Int(dismissModal?.1 ?? 1)
         for _ in 0..<max(1, count) { sink(outlet) }
-        return
+        return true
       }
     #endif
+    return false
+  }
+  func postBack(_ outlet: UInt32, dismissModal: (UInt64, UInt32)? = nil) {
+    if interceptBack(outlet, count: dismissModal?.1 ?? 1) { return }
     guard let session = session else {
       refuse("pop needs an event sink; attach a session")
       return

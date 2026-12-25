@@ -122,6 +122,19 @@ fn sim_target() -> String {
     format!("{swift_arch}-apple-ios16.0-simulator")
 }
 
+fn simulator_swiftc(sdk: &str, target: &str) -> Command {
+    let mut command = Command::new("xcrun");
+    command.args([
+        "swiftc",
+        "-parse-as-library",
+        "-sdk",
+        sdk,
+        "-target",
+        target,
+    ]);
+    command
+}
+
 fn run_on_sim(sim: &SimulatorLease, bin: &Path) -> std::process::Output {
     Command::new("xcrun")
         .args(["simctl", "spawn", &sim.udid, bin.to_str().unwrap()])
@@ -382,14 +395,8 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
         let bin_path = dir.join(name);
         fs::write(&style_path, src).unwrap();
         fs::write(&harness_path, STYLE_HARNESS_SWIFT).unwrap();
-        let out = Command::new("xcrun")
+        let out = simulator_swiftc(&sdk, &triple)
             .args([
-                "swiftc",
-                "-parse-as-library",
-                "-sdk",
-                &sdk,
-                "-target",
-                &triple,
                 "-swift-version",
                 "5",
                 style_path.to_str().unwrap(),
@@ -668,14 +675,8 @@ fn viewport_cover_applies_keyboard_avoidance_and_refuses_bypass_seed() {
         let bin_path = dir.join(name);
         fs::write(&app_path, src).unwrap();
         fs::write(&harness_path, &harness).unwrap();
-        let out = Command::new("xcrun")
+        let out = simulator_swiftc(&sdk, &triple)
             .args([
-                "swiftc",
-                "-parse-as-library",
-                "-sdk",
-                &sdk,
-                "-target",
-                &triple,
                 "-swift-version",
                 "5",
                 "-D",
@@ -771,14 +772,8 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
         fs::write(&anim_path, &anim_helpers).unwrap();
         fs::write(&dialogs_path, src).unwrap();
         fs::write(&harness_path, DIALOGS_HARNESS_SWIFT).unwrap();
-        let out = Command::new("xcrun")
+        let out = simulator_swiftc(&sdk, &triple)
             .args([
-                "swiftc",
-                "-parse-as-library",
-                "-sdk",
-                &sdk,
-                "-target",
-                &triple,
                 "-swift-version",
                 "5",
                 "-D",
@@ -862,6 +857,8 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
 const DISPOSE_HARNESS_SWIFT: &str = r#"
 import Foundation
 import UIKit
+
+struct HistoryPops { func removeAll() {} }
 
 enum SceneTable: UInt32 { case dialog = 1, dialogpart = 2, invocation = 3 }
 enum SceneKind: UInt32 { case box = 1, text = 2, button = 3, field = 4 }
@@ -1023,14 +1020,8 @@ fn session_view_dispose_clears_held_state_and_refuses_leak_seed() {
         let bin_path = dir.join(name);
         fs::write(&applier_path, src).unwrap();
         fs::write(&harness_path, DISPOSE_HARNESS_SWIFT).unwrap();
-        let out = Command::new("xcrun")
+        let out = simulator_swiftc(&sdk, &triple)
             .args([
-                "swiftc",
-                "-parse-as-library",
-                "-sdk",
-                &sdk,
-                "-target",
-                &triple,
                 "-swift-version",
                 "5",
                 "-D",
@@ -1225,29 +1216,19 @@ fn compile_tab_bar_host(
     let bin_path = dir.join(name);
     fs::write(&tab_path, src).unwrap();
     fs::write(&harness_path, harness).unwrap();
-    let (sdk, triple) = (sim_sdk(), sim_target());
-    let mut args = vec![
-        "swiftc",
-        "-parse-as-library",
-        "-sdk",
-        &sdk,
-        "-target",
-        &triple,
-        "-swift-version",
-        "5",
-    ];
-    for define in defines {
-        args.extend(["-D", define]);
+    let mut swiftc = simulator_swiftc(&sim_sdk(), &sim_target());
+    swiftc.args(["-swift-version", "5"]);
+    for &define in defines {
+        swiftc.args(["-D", define]);
     }
-    args.extend([
-        tab_path.to_str().unwrap(),
-        stubs.to_str().unwrap(),
-        harness_path.to_str().unwrap(),
-        "-o",
-        bin_path.to_str().unwrap(),
-    ]);
-    let out = Command::new("xcrun")
-        .args(&args)
+    let out = swiftc
+        .args([
+            tab_path.to_str().unwrap(),
+            stubs.to_str().unwrap(),
+            harness_path.to_str().unwrap(),
+            "-o",
+            bin_path.to_str().unwrap(),
+        ])
         .output()
         .expect("compile a TabBarHost harness");
     assert!(
@@ -1463,15 +1444,7 @@ fn check_simulator_probe(source: &str, success: &str) {
     let harness = tmp.path().join("Probe.swift");
     let bin = tmp.path().join("probe");
     fs::write(&harness, source).unwrap();
-    let out = Command::new("xcrun")
-        .args([
-            "swiftc",
-            "-parse-as-library",
-            "-sdk",
-            &sim_sdk(),
-            "-target",
-            &sim_target(),
-        ])
+    let out = simulator_swiftc(&sim_sdk(), &sim_target())
         .arg(&harness)
         .arg("-o")
         .arg(&bin)
