@@ -209,6 +209,7 @@ fn swift_files_are_formatted() {
         "fonts",
         "frame-health",
         "worker",
+        "watch",
     ];
     for path in (folders.iter().chain(OPTIONAL_HOSTS)).flat_map(|folder| swift_files(folder)) {
         let source = fs::read_to_string(&path).unwrap();
@@ -367,7 +368,7 @@ fn production_seeded_faults_do_not_grow() {
 fn retired_swift_seeds_have_full_out_of_band_parity() {
     use std::collections::{BTreeMap, BTreeSet};
 
-    const EXPECTED_RETIRED_SEED_COUNT: usize = 244;
+    const EXPECTED_RETIRED_SEED_COUNT: usize = 249;
 
     fn verify_parity(table: &serde_json::Value, swift_dir: &Path) -> Result<usize, String> {
         let retired: Vec<String> = table["retired_seeds"]
