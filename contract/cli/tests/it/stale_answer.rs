@@ -64,38 +64,38 @@ fn an_action_a_field_and_a_request_that_take_the_earlier_answer_are_named() {
             PRESS,
             "`save` then sends the earlier answer (through `now`): put this under `if current(note):`",
         ),
+        // A test of the draft is no test of the answer.
+        (
+            "state draftOf = \"\"\nderive title = draftOf == openId ? draft : note.title\naction save:\n  send saved = rename(openId, title)",
+            PRESS,
+            "`save` then sends the earlier answer (through `title`): put this under `if current(note):`",
+        ),
         (
             "",
             "input value=note.title input=edit aria-label=\"Title\"",
-            "This field then offers the earlier answer for editing: write `readonly=(!current(note))` on it",
+            "This field then offers the earlier answer for editing: make it `readonly` while `current(note)` is false",
         ),
         (
             "derive busy = pending(saved)",
             "input value=note.title input=edit readonly=busy aria-label=\"Title\"",
-            "This field then offers the earlier answer for editing: add `|| !current(note)` to its `readonly`",
+            "This field then offers the earlier answer for editing: make it `readonly` while `current(note)` is false",
         ),
         // `!pending` alone lets the answer back in once the request has failed.
         (
             "resource owner = person(note.owner) when !pending(note)",
             "text owner",
-            "`owner` is then asked with the earlier answer: add `&& current(note)` to the `when` of `owner`",
+            "`owner` is then asked with the earlier answer: add `current(note)` to its `when`",
         ),
         (
             "resource owner = person(note.owner)",
             "text owner",
-            "`owner` is then asked with the earlier answer: end `resource owner = …` with `when current(note)`",
+            "`owner` is then asked with the earlier answer: add `current(note)` to its `when`",
         ),
         // A task that runs once acts on whatever answer is there.
         (
             "state adopted = false\naction adopt:\n  adopted = true\n  draft = note.title\ntask begin when openId != \"\" && !adopted:\n  after(10, adopt)",
             "text draft",
-            "`adopt` then writes the earlier answer: add `&& current(note)` to the `when` of `task begin`",
-        ),
-        // The state it fills is edited next.
-        (
-            "action begin:\n  draft = note.title",
-            "button \"Edit\" press=begin\ninput value=draft input=edit aria-label=\"Title\"",
-            "`begin` then writes the earlier answer: put this under `if current(note):`",
+            "`adopt` then writes the earlier answer: add `current(note)` to the `when` of `task begin`",
         ),
         // The worst use is the one named.
         (
@@ -109,7 +109,7 @@ fn an_action_a_field_and_a_request_that_take_the_earlier_answer_are_named() {
 }
 
 #[test]
-fn a_field_in_a_component_is_told_where_the_resource_is() {
+fn a_field_in_a_row_component_that_edits_under_the_new_question_is_named() {
     let source = r#"type Line = { n: number, text: string }
 source linesOf(doc: string, scope: string) -> Line[]:
   url "https://desk.example/{scope}/{doc}"
@@ -138,7 +138,7 @@ component Sentence(line: Line, draft: Draft?, edit: action(number, string)):
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(
         found[0].1.ends_with(
-            "for editing: write `readonly=(!current(lines))` on it. `Desk` declares `lines`, so pass `current(lines)` from there"
+            "This field then offers the earlier answer (through `l`) for editing: make it `readonly` while `current(lines)` is false"
         ),
         "{found:?}"
     );
@@ -212,4 +212,50 @@ fn an_answer_whose_question_never_changes_is_quiet() {
         "source oneNote(id: string, seen: string)",
     );
     assert_eq!(stale(&context), []);
+}
+
+#[test]
+fn an_answer_that_a_sign_out_drops_is_quiet() {
+    let source = r#"type Session = { token: string }
+source login(code: string) -> Session:
+  url "https://desk.example/login"
+  method "POST"
+  body json
+source person(token: string) -> string:
+  url "https://desk.example/me"
+  header "Authorization" "Bearer {token}"
+source greet(token: string, name: string) -> string:
+  url "https://desk.example/hello"
+  method "POST"
+  header "Authorization" "Bearer {token}"
+  body json
+component Desk:
+  state token = ""
+  state code = ""
+  resource me = person(token) when token != ""
+  mutation signedIn as shape Session then keep
+  mutation greeted as shape string
+  action type(text: string):
+    code = text
+  action signIn:
+    send signedIn = login(code)
+  action keep:
+    match signedIn:
+      case some(s):
+        token = s.token
+      case none:
+        token = ""
+  action signOut:
+    token = ""
+  action hello:
+    send greeted = greet(token, me)
+  task begin when me != "":
+    after(10, hello)
+  view:
+    column:
+      input value=code input=type aria-label="Code"
+      button "Sign in" press=signIn
+      button "Sign out" press=signOut
+"#;
+    assert_eq!(stale(source), []);
 }
