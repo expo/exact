@@ -2820,6 +2820,7 @@ grow = [
   [18, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
   [7, "A host can ask how long the source of a request allows it."],
   [14, "A field's caret still reaches the app when a newer scene shows the same text."],
+  [10, "A button or context menu on a page opens a menu that sits beside the navigation stack on Linux and Windows."],
 ]
 
 [[piece]]
@@ -5059,6 +5060,7 @@ grow = [
   [25, "Move blocks out of five host files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [1, "An app with a `timeout` on a source links the code that keeps it."],
   [15, "A source's `timeout` replaces the transfer's shorter limits, on Linux and Windows."],
+  [6, "A button or context menu on a page opens a menu that sits beside the navigation stack on Linux and Windows."],
 ]
 
 [[piece]]
