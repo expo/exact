@@ -178,6 +178,7 @@ final class Snapshot {
   var placements: [UInt32: ExactSceneScrollPlacement] = [:]
   var scrollEdges: [UInt32: ExactSceneScrollEdge] = [:]
   var boxShadows: [UInt32: ExactSceneBoxShadow] = [:]
+  var effects: [UInt32: ExactSceneEffect] = [:]
   var vectorPaints: [UInt32: ExactSceneVectorPaint] = [:]
   var subtreeCalls = 0
   var shadowReads = 0
@@ -203,6 +204,7 @@ final class Snapshot {
       shadowReads += 1
       return boxShadows[id] as? T
     case .vectorpaint: return vectorPaints[id] as? T
+    case .effect: return effects[id] as? T
     default: return nil
     }
   }
@@ -662,6 +664,29 @@ final class TrackCompletion: NSObject, CAAnimationDelegate {}
     "a 1px inset must leave a 7px hole radius")
   require(mask?.contentsScale == 3, "inset mask missed the display scale")
   require(abs(outer0.shadowOpacity - Float(0x80) / 255) < 0.001, "light outer opacity")
+  // A box that lets its shadow show through cuts it off at the border.
+  let outside = outer0.mask as? CAShapeLayer
+  func shows(_ x: CGFloat, _ y: CGFloat) -> Bool {
+    let rule: CGPathFillRule = outside?.fillRule == .evenOdd ? .evenOdd : .winding
+    return outside?.path?.contains(CGPoint(x: x, y: y), using: rule) == true
+  }
+  require(!shows(100, 40) && !shows(1, 40) && shows(100, 90) && shows(1, 1),
+    "an outer shadow must show only outside its rounded box")
+  require(outside?.contentsScale == 3, "outer mask missed the display scale")
+  snap.paints[7]?.background_light = 0xffff_ffff
+  snap.paints[7]?.background_dark = 0x0000_00ff
+  host.syncBoxShadow(7)
+  require(outer0.mask == nil, "an opaque box needs no mask")
+  snap.effects[7] = ExactSceneEffect(node: 7, opacity: 0.5, interactive: 1, disabled_styled: 0)
+  host.syncBoxShadow(7)
+  require(outer0.mask != nil, "a faded box shows the shadow behind it")
+  snap.effects[7] = nil
+  snap.paints[7]?.background_dark = 0x0000_0080
+  host.syncBoxShadow(7)
+  require(outer0.mask != nil, "a box that is translucent in dark needs its mask")
+  snap.paints[7] = paint
+  host.syncBoxShadow(7)
+  snap.shadowReads = 2
   let savedOuterPath = outer0.shadowPath!
   let savedInsetPath = inset0.shadowPath!
   let savedClip = mask!.path!
