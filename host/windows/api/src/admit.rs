@@ -22,16 +22,19 @@ pub enum Runner {
     Plain,
     Standard,
     Script,
+    /// Everything in `Script`, and WebView2 for an `iframe` (LLP 1271.009).
+    Web,
 }
 
 impl Runner {
-    pub const ALL: [Self; 3] = [Self::Plain, Self::Standard, Self::Script];
+    pub const ALL: [Self; 4] = [Self::Plain, Self::Standard, Self::Script, Self::Web];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Plain => "plain",
             Self::Standard => "standard",
             Self::Script => "script",
+            Self::Web => "web",
         }
     }
 
@@ -294,13 +297,34 @@ const FIELD: &[PropId] = {
 const NODES: &[NodeType] = {
     use NodeType::*;
     &[
-        View, Text, List, ScrollView, Pressable, Control, TextInput, Head, Image, Svg,
+        View, Text, List, ScrollView, Pressable, Control, TextInput, Head, Image, Svg, WebView,
     ]
 };
 
 /// What only an image or a drawing reads.
 const IMAGE: &[PropId] = &[PropId::ImageSource, PropId::Loading];
 const VECTOR: &[PropId] = &[PropId::ViewBox, PropId::PreserveAspectRatio];
+
+/// What only an `iframe` reads. [`crate::Art`] checks their values.
+const FRAME: &[PropId] = &[PropId::Src, PropId::Sandbox];
+
+/// What an `iframe` does not draw. Its web view is a square window over the page.
+const UNFRAMED: &[StyleId] = {
+    use StyleId::*;
+    &[
+        Opacity,
+        BorderRadiusTopLeft,
+        BorderRadiusTopRight,
+        BorderRadiusBottomLeft,
+        BorderRadiusBottomRight,
+        PaddingTop,
+        PaddingRight,
+        PaddingBottom,
+        PaddingLeft,
+        PaddingInlineStart,
+        PaddingInlineEnd,
+    ]
+};
 
 /// What a button outside the page and its menu read (LLP 1271.005 D7 and D8).
 const STATUS: &[PropId] = {
@@ -353,14 +377,14 @@ const GRANTS: &[(&str, &str)] = &[
     ("saveFile", "fs.write doc:/"),
 ];
 
-/// Each rule for the standard program that no list above holds. A program built
-/// before the rule then has another digest.
-const STANDARD: &[&str] = &["translated", "menu bar", "shortcuts", "overlay"];
+/// Each rule that no list above holds. A program built before the rule then has
+/// another digest.
+const STANDARD: &[&str] = &["translated", "menu bar", "shortcuts", "overlay", "text-fit"];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
 pub(crate) fn digest() -> String {
     let lists =
-        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{STATUS:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{STANDARD:?}");
+        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{FRAME:?}{UNFRAMED:?}{STATUS:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{STANDARD:?}");
     Sha256::digest(lists)[..8]
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -462,6 +486,12 @@ impl Report<'_> {
                 }
             }
             let site = AdmissionSite::NodeBinding(id, index);
+            if binding.kind == BindingKind::Style && binding.id == StyleId::Fit as u16 {
+                if !exact_core_plan::shrinks_one_line(self.plan, id, &binding) {
+                    self.refuse(FIT.into(), Some(site));
+                }
+                continue;
+            }
             match STATUS.iter().find(|p| binding.is_prop(**p)) {
                 Some(prop) => self.status(node, *prop, site),
                 None => self.binding(kind, &binding, site),
@@ -529,6 +559,7 @@ impl Report<'_> {
                 Some(prop) if on == NodeType::TextInput && FIELD.contains(&prop) => (),
                 Some(prop) if on == NodeType::Image && IMAGE.contains(&prop) => (),
                 Some(prop) if on == NodeType::Svg && VECTOR.contains(&prop) => (),
+                Some(prop) if on == NodeType::WebView && FRAME.contains(&prop) => (),
                 Some(prop) => self.refuse(
                     match prop.widget_aria() {
                         Some(attr) => {
@@ -551,16 +582,17 @@ impl Report<'_> {
         let drawn = |(nodes, styles): &(&[NodeType], &[StyleId])| {
             styles.contains(&style).then(|| nodes.contains(&on))
         };
+        let unframed = on == NodeType::WebView && UNFRAMED.contains(&style);
         match ONLY.iter().find_map(drawn) {
+            found if found == Some(false) || unframed => {
+                let message = format!("Windows does not draw `{name}` on this element.");
+                return self.refuse(message, Some(site));
+            }
             None if !ANY.contains(&style) => {
                 let mut message = format!("Windows does not draw the style `{name}` yet.");
                 if matches!(style, StyleId::Rotate | StyleId::RotateAxis) {
                     message.push_str(" Remove `rotate` from the Windows entry.");
                 }
-                return self.refuse(message, Some(site));
-            }
-            Some(false) => {
-                let message = format!("Windows does not draw `{name}` on this element.");
                 return self.refuse(message, Some(site));
             }
             _ => (),
@@ -646,6 +678,9 @@ fn draws_family(plan: &Plan, value: &Value) -> bool {
 
 const FONT: &str =
     "Windows draws the generic font families, such as `sans-serif`, `serif` and `monospace`. Write one of them, or a list in `font-family` itself that starts with `system-ui` or `sans-serif`.";
+
+const FIT: &str =
+    "Put `text-fit` on a `text` that has a literal `white-space=\"nowrap\"` and no elements inside it. Windows keeps the font size of any other text. To cut a long line off, use `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"`.";
 
 const HEAD: &str =
     "Windows shows the title of one `head`, directly under the root view and outside any `if`.";
@@ -759,6 +794,14 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             report.refuse(format!("Windows does not supply `{name}()` yet."), None);
         }
     }
+    let framed = app.window.kind == crate::WindowKind::Framed;
+    let frames = exact_core_link::reader::selected(plan);
+    if frames && !framed {
+        report.refuse(
+            "An `iframe` needs a window with a frame on Windows. Remove `kind` from host.windows.window in app.json.".into(),
+            None,
+        );
+    }
     let calls = exact_core_plan::has_app_sources(plan);
     for name in exact_core_plan::app_source_names(plan).filter(|_| !app.script) {
         report.refuse(
@@ -871,17 +914,17 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let art = plan.nodes.iter().any(drawn);
     let saved = plan.root_settings_required();
     let controls = report.controls;
-    let page = !plan.fetches.is_empty() || fields || art || controls;
+    let page = !plan.fetches.is_empty() || fields || art || controls || frames;
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();
     let translated = plan.locales.len() > 1 && (!plan.texts.is_empty() || plan.format.is_some());
-    let framed = app.window.kind == crate::WindowKind::Framed;
     let plain = framed && !page && !saved && !outside && !translated && !app.window.keep_running;
     if plain && supported(bare.admit_selected::<false>(plan)).is_ok() {
         return Ok(Runner::Plain);
     }
     let links = exact_core_link::dynamic_desktop(StyleColumn::Neutral).with_clipboard_writer(true);
     match supported(links.admit_selected::<true>(plan)) {
+        Ok(()) if frames => Ok(Runner::Web),
         Ok(()) if calls => Ok(Runner::Script),
         Ok(()) => Ok(Runner::Standard),
         Err(message) => {

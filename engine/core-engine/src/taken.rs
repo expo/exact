@@ -109,7 +109,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> Calls
     for CoreEngine<true, EDITS, ROUTES, SELECT>
 {
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {
-        self.released_calls()
+        self.map_calls(|_, call, _| call)
     }
 }
 

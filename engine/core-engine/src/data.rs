@@ -2,7 +2,7 @@ use super::*;
 #[cfg(not(exact_core_no_std))]
 pub mod stream;
 #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
-mod subscriptions;
+pub(crate) mod subscriptions;
 use crate::input::WindowCommit;
 use exact_core::door::DoorVerdict;
 use exact_core::CoreVerdict;
@@ -58,6 +58,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !DATA {
             return Verdict::UnknownCapability;
         }
+        #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+        if let Some(verdict) = self.end_stream(cap, &reply) {
+            return verdict;
+        }
         #[cfg(not(exact_core_no_std))]
         let arrival = (cap.info.session == self.view.scene.session()
             && (self.session.as_ref())
@@ -83,29 +87,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.record(Cause::Deliver(cap.record.ticket()), verdict, writes)
     }
     pub fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict> {
-        if cap.info.session != self.view.scene.session() {
-            return Err(Verdict::WrongSession);
-        }
-        if !DATA {
-            return Err(Verdict::UnknownCapability);
-        }
-        let (Some(session), Some(epoch)) = (&self.session, &self.reply_epoch) else {
-            return Err(Verdict::StaleGeneration);
-        };
-        let verdict = epoch.admit(self.view.scene.session(), &cap.info, &cap.stamp, |ticket| {
-            let verdict = match session.work_state(cap.record) {
-                TicketState::Live => Verdict::Queued,
-                TicketState::Consumed => Verdict::Consumed,
-                TicketState::Cancelled => Verdict::Cancelled,
-                TicketState::Unknown => return None,
-            };
-            Some((ticket, verdict))
-        });
-        if verdict == Verdict::Queued {
-            Ok(())
-        } else {
-            Err(verdict)
-        }
+        #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+        let stream = self.stream_state(cap);
+        #[cfg(not(all(feature = "app-modules", not(exact_core_no_std))))]
+        let stream = None;
+        self.admit(cap, stream)
     }
 
     /// Check the owner before handing queued HTTP work to a transport in the same turn.
@@ -172,6 +158,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !DATA {
             return Vec::new();
         }
+        #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+        if subscriptions::SHARED {
+            let calls = self.take_module_calls(false).into_iter();
+            return calls.map(|(call, ..)| call).collect();
+        }
         self.map_calls(|_, call, _| call)
     }
     pub fn cancelled_work(&mut self) -> Vec<Ticket> {
@@ -182,6 +173,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .session
             .as_mut()
             .map_or_else(Vec::new, |s| s.take_cancelled());
+        #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+        let cancelled = self.cancelled_streams(cancelled);
         if let Some(store) = self.kept.as_deref_mut() {
             for ticket in &cancelled {
                 store.conditional.remove(ticket);
@@ -798,6 +791,33 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// `stream` is the state of a shared provider call, which no resource's ticket tells.
+    fn admit(&self, cap: &Capability, stream: Option<TicketState>) -> Result<(), Verdict> {
+        if cap.info.session != self.view.scene.session() {
+            return Err(Verdict::WrongSession);
+        }
+        if !DATA {
+            return Err(Verdict::UnknownCapability);
+        }
+        let (Some(session), Some(epoch)) = (&self.session, &self.reply_epoch) else {
+            return Err(Verdict::StaleGeneration);
+        };
+        let verdict = epoch.admit(self.view.scene.session(), &cap.info, &cap.stamp, |ticket| {
+            let verdict = match stream.unwrap_or_else(|| session.work_state(cap.record)) {
+                TicketState::Live => Verdict::Queued,
+                TicketState::Consumed => Verdict::Consumed,
+                TicketState::Cancelled => Verdict::Cancelled,
+                TicketState::Unknown => return None,
+            };
+            Some((ticket, verdict))
+        });
+        if verdict == Verdict::Queued {
+            Ok(())
+        } else {
+            Err(verdict)
+        }
+    }
+
     /// A read-only check for hosts cancelling work as its owning screen retires.
     /// Delivery checks the capability again before applying a reply.
     pub fn accepts_reply(&self, cap: &Capability) -> bool {
@@ -929,7 +949,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> (Verdict, Vec<Write>) {
         let mut writes = Vec::new();
         let empty = |verdict| (verdict, Vec::new());
-        if let Err(verdict) = self.check_reply_admitted(cap) {
+        if let Err(verdict) = self.admit(cap, None) {
             return empty(verdict);
         }
         #[cfg(any(exact_native, exact_engine_development))]
@@ -949,6 +969,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .ticket_visits
                 .set(self.calls.ticket_visits.get() + 1 + extra);
             self.calls.settled.set(self.calls.settled.get() + 1);
+            #[cfg(exact_names_issuers)]
+            self.calls.issuers.remove(&cap.ticket());
         }
         use exact_core_plan::WorkFailure;
         #[cfg(not(exact_core_no_std))]

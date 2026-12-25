@@ -95,7 +95,7 @@ others are called as functions.
 | `searchParam(entry, name)` | String | `searchParam(top(push(nav, "/item/7?tab=notes")), "tab")` is `"notes"` |
 | `fragment(entry)` | String: what the entry's location had after `#`, fragment-encoded as the browser's `hash` is, `""` when none. It is no part of the screen: `/item/7#moves` is the visit to `/item/7`, and a `push`, `replace` or `go` that changes only the fragment changes it on that visit. Written as `path("item", id) + "#moves"`, or `href="#moves"` on a `link` to the screen shown. On the web, a session that reads `fragment(entry)` looks for the matching `id` as content arrives. A missing target leaves the reader in place on the same visit. Native hosts fall back to the top of the route. | `fragment(top(push(nav, "/item/7#moves")))` is `"moves"` |
 | `sharedFiles(entry, name)` | `SharedFiles`: `{files: Picked[], dropped, pending}`, the files a received share carried, by the token in the entry's `name` parameter; `pending` counts those still being copied, and a token the host did not set this launch answers no files | `sharedFiles(top(nav), "files").files.length` is the count of shared files that have landed |
-| `t("key", name=value, …)` | Looks up text in the selected table. A web page opens with the base text and changes it once the table has loaded. An entry can give one text for each plural form (`contract vocab plural`). On macOS and live standalone web pages, an action can select another table with [`setLocale`](#formatting-by-locale). | `t("greeting", name=user.name)` is the `greeting` string of the app's locale with `{name}` filled |
+| `t("key", name=value, …)` | Looks up text in the selected table. A web page opens with the base text and changes it once the table has loaded. An entry can give one text for each plural form (`contract vocab plural`). On iOS, macOS and live standalone web pages, an action can select another table with [`setLocale`](#formatting-by-locale). | `t("greeting", name=user.name)` is the `greeting` string of the app's locale with `{name}` filled |
 | `frame(id)` | `Geometry`, actions only; last layout where the viewer sees it, as `getBoundingClientRect`: in the viewport, every scroll offset and transform applied | `frame("card").height`, in an action, is the card's height as drawn |
 | `rangeFrame(id, start, end)` | `Geometry` (actions only). The web host reads `start` and `end` as UTF-16 offsets in a text control such as a `textarea` and returns the range's bounding rectangle. Equal offsets give the caret's rectangle. A missing control or a range past the text sets `unavailable`. Browsers without `createValueRange` measure a temporary text node and set `provisional`. | `rangeFrame("composer", caret, caret)`, in an action, is where a mention popover goes |
 | `measure("id")` | `Geometry`, actions only; literal id, the border box as if `height` were `auto`, other styles kept (padding, border, `min-height`, `max-height`, insets): 0 for a bare box whose children are all absolutely positioned (a navigation root). The web measures this natural height. The other hosts and `exact test` give the height the element has now, as `frame` does | `measure("note").height`, in an action, is the note's natural height on the web |
@@ -182,6 +182,8 @@ makes at most n·⌈log₂ n⌉ of them, which is the cost the budget does not c
 So 5,000 rows filtered and then sorted take 10,000 of the 65,536 steps, and
 the sort of 30,000 is about 450,000 comparisons on every evaluation that reads
 it, which a `derive` makes once per change of what it reads.
+A component's `derive` that a callback reads is charged again for each item.
+Pass its value as an argument of a `fn` to charge it once.
 
 To count the selected rows on a page, keep the selected IDs in list state and
 write `derive count = visible.filter(id => selected.includes(id)).length`.
@@ -276,10 +278,30 @@ preparing the request. For a mutation named `saved`, writing `saved = none`
 in its handler acknowledges only that failure. It preserves the last answer
 and any newer send.
 
-A child component can own a mutation at a fixed use, under an `if` or in a
-view `match` arm for an enum, a string or the outcome of a resource or
-mutation. Keep the mutation outside `for` rows, option `match` arms (`some`
-and `none`), tab panels, route screens and components with `key=`.
+A child component can own a mutation in any of these places:
+
+- at a fixed use, under an `if` or in any view `match` arm, including `some`
+  and `none`;
+- in a keyed `for` row, such as `Editor(id=id)` under
+  `for id in ["one", "two"] key=id:`;
+- on a component with `key=`, such as `Editor(id=selected) key=selected`;
+- on a route screen that `outlet` draws.
+
+Each row, key, option arm or route visit has its own pending state, reply and
+failure.
+
+A child that also owns a data resource or a task has fewer places:
+
+- With a data resource, do not use a component `key=` or a `some` or `none`
+  arm. In a row, use one `for` that is not virtualized, and put no `if`,
+  `match` or second `for` around the loop or around the child in its row.
+- With a task, use the child only at a fixed place, under an `if` or in a
+  `match` arm other than `some` and `none`.
+
+A component in a `for` loop over `stack(nav)` cannot own a mutation. Neither can
+a component in a tab panel outside the `outlet` screens when the root element
+has `navigationKey` or a route names its component. Declare the mutation in the
+root and pass the action that sends it as a prop.
 
 If the child unmounts during a send, the session keeps the accepted write
 until it finishes or the session ends. Unmounting clears the mutation's
@@ -344,10 +366,9 @@ Exact 3 runtimes do not yet execute all of them:
   `elementsFromPoint` and `sharedFiles`. For `params`, pass the literal name
   of a path parameter, as in `params(nav, "id")`.
   Live `formatNumber` calls support all four styles, including an optional
-  fraction digit count for `"decimal"` and `"percent"`. Standalone month and
-  weekday names follow the selected table. Other date styles, date ranges,
-  times, day labels and numbers require the default `en-US` format locale,
-  including for constant arguments when a strings table formats differently.
+  fraction digit count for `"decimal"` and `"percent"`. Live formats use the selected
+  table. Times keep the hour cycle of the language, because a browser does not tell a
+  page about the person's 24-hour setting.
 
 `calendarAdd` and `calendarDiff` work on every host and in published pages.
 Both operate on day keys without reading a clock, time zone or locale.
@@ -365,11 +386,13 @@ iOS apps with a collection, macOS and Linux apps with an account collection, and
 Linux apps with `app.ts`, HTTP data, native modules or signed updates. Their
 texts and formats use the base table.
 
-On macOS and live standalone web pages, `setLocale("de-AT")` chooses the first
-available table among `de-AT`, `de` and the base table. On macOS the switch
-takes effect when the action commits and lasts for the session. A web page
-saves the tag when local storage is available and switches when the table is
-ready. Use `setLocale("")` to follow the system or browser language again.
+On iOS, macOS and live standalone web pages, `setLocale("de-AT")` chooses the
+first available table among `de-AT`, `de` and the base table. On iOS and macOS
+the switch takes effect when the action commits, and the app keeps the tag in its
+preferences under `app.id`, so the first frame of the next launch is in that
+language. In an app that keeps a collection for each signed-in account, the choice
+lasts for the session. A web page saves the tag when local storage is available
+and switches when the table is ready. Use `setLocale("")` to follow the system or browser language again.
 Other targets reject `setLocale`.
 
 The compiler prepares locale data for `formatTime`, `formatDate`, `formatDateRange`,
