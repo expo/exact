@@ -855,7 +855,7 @@ fn hostless_test_runs_type_and_request_assertions_on_notes() {
         "apps/notes tests must pass under exact test: {:?}",
         outcome.findings
     );
-    assert_eq!(outcome.text, "5 tests, 0 failed");
+    assert_eq!(outcome.text, "6 tests, 0 failed");
 }
 
 #[test]
