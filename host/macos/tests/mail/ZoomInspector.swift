@@ -80,7 +80,7 @@ extension ExactMacAppDelegate {
             && abs(row - (expected - offset) * factor) < 1 && abs(CGFloat(local) - expected) < 1
             && port.automaticallyAdjustsContentInsets && abs(clip.top - expected) < 0.01
             && abs(safe.top - rawTop) < 0.01
-            && raw == native && abs(frame.maxX - host.bounds.maxX) < max(1, pixel + 0.01)
+            && raw == native && abs(frame.maxX - host.bounds.maxX) < max(1, pixel + 1e-6)
             && abs(clip.left - extra.left) < 0.01 && abs(clip.right - right) < 0.01
             && abs(clip.bottom - inherited.bottom - extra.bottom) < 0.01
         }, "\(observed) \(unitReading)")
