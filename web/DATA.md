@@ -69,7 +69,7 @@ A keyed read can use a declared HTTP source or a pure TypeScript export. Members
 
 On a page without account operations, a web action can keep `copyText(value)` when `app.json` declares the `clipboard.write` grant.
 
-Use `openURL(url)` to open a new tab or `share(title=, text=, url=)` to ask the browser to share a link. Both need an active user gesture. URLs must use HTTP or HTTPS, or start with a single `/`. The web host rejects credentials in URLs, file shares, and completion handlers for `openURL`.
+Use `openURL(url)` to open a new tab or `share(title=, text=, url=)` to ask the browser to share a link. Both need an active user gesture. URLs must use HTTP or HTTPS, or start with a single `/`. The web host rejects credentials in URLs and completion handlers for `openURL`.
 
 ### Trusted browser sources
 
@@ -99,7 +99,7 @@ Use one filename directly under `fs.directories.data` or `fs.directories.cache`.
 
 `writeFile` and `atomicWriteFile` replace one file. `appendFile` creates it if absent and serializes concurrent appends. Each accepts an `ArrayBuffer` or `Uint8Array` and resolves after its transaction commits. Keep queues bounded because appending copies the current file. Handle quota and permission failures before reporting success. Browser storage can be cleared or evicted. Keep credentials out of them.
 
-To supply a separate web implementation, export `implementation()` from `modules/web/index.mjs` and return an object with a method for each app source. The presence of `modules/web` disables the `app.ts` bundle. An `index.js` page module alone cannot provide app sources. Return any `pickFiles` and `saveFile` handlers on the same object as the source methods. To use the TypeScript bundle instead, move `modules/web` outside the app and export the handlers and sources by name from `app.ts`.
+To supply a separate web implementation, export `implementation()` from `modules/web/index.mjs` and return an object with a method for each app source. The presence of `modules/web` disables the `app.ts` bundle. An `index.js` page module alone cannot provide app sources. Return any `pickFiles`, `saveFile` and `shareFiles` handlers on the same object as the source methods. To use the TypeScript bundle instead, move `modules/web` outside the app and export the handlers and sources by name from `app.ts`.
 
 To receive each choice, bind `change=receive` to an `input type="file"` and declare `action receive(files: Picked[])`. The picker clears after each choice so a person can choose the same file twice. The browser then says that no file is chosen. Show the file name in the app.
 
@@ -112,6 +112,54 @@ Set `fn.pure = true` on a source method only if it computes its result from its 
 Methods take positional arguments and may return promises. Contract checks the reply shape. An ordinary read may also return a `ReadableStream` of replies. Its reader stays live until the stream ends, the request changes, its gate closes or the page retires. Implement `cancel()` to release the underlying connection. `current(read)` stays true while refreshing the same arguments, including changes to trailing `with` values.
 
 A committed reply can feed a new read, even when the two reads change roles after navigation. Exact checks each key again before dispatch. Include the team or grant in the request key and check `current(read)` and the grant in the reply before using private data. Keep each chain of requests finite. A cycle through pending flags, page gates or derives still fails the order check. See [the stream and file tests](tests/app-data-browser.test.mjs).
+
+### Share a file
+
+Export `shareFiles(paths)` from `app.ts` to answer `share(files=[path])`. Return a `File` for each path, in order. The receiver sees the `name` of the `File`. The other fields of `share` go with the files.
+
+```contract
+type Page = { canShareFiles: bool }
+component App:
+  resource page = exactPage() as shape Page
+  resource report = openReport("7") as shape string
+  action send:
+    if page.canShareFiles:
+      share(title="Report", files=[report])
+    else:
+      saveFile("report", report, "Report.pdf")
+  view:
+    column:
+      if current(report):
+        button (page.canShareFiles ? "Share" : "Download") press=send
+```
+
+```ts
+const held = new Map<string, File>()
+
+export async function openReport(id: string) {
+  const reply = await fetch(`/reports/${id}.pdf`)
+  if (!reply.ok) throw Error(`Report ${id}: ${reply.status}`)
+  const path = `app:/data/${id}`
+  held.set(path, new File([await reply.blob()], "Report.pdf", { type: "application/pdf" }))
+  return path
+}
+
+export function shareFiles(paths: string[]) {
+  return paths.map(path => held.get(path))
+}
+
+export function saveFile(path: string, name: string) {
+  const link = document.createElement("a")
+  link.href = URL.createObjectURL(held.get(path)!)
+  link.download = name
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
+}
+```
+
+A browser opens its share sheet only [shortly after a press](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/share). Read the bytes first, as `openReport` does, and show the button once they are ready. `shareFiles` can also return a promise. If it takes too long, the browser refuses the share.
+
+`canShareFiles` is true where the browser shares a text file. It can still refuse another type or a large file. When it does, nothing opens and the console says why.
 
 ### Offline data on the web
 

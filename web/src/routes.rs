@@ -75,7 +75,7 @@ pub(crate) fn external_test(paths: &contract_syntax::ExternalPaths) -> Option<St
 
 // Map and filter skip their callback bodies in these origin analyses.
 // The fragment proof also needs to know whether every target was reached.
-fn forward<T: Clone + Default>(
+pub(crate) fn forward<T: Clone + Default>(
     code: impl Iterator<Item = Option<exact_plan::bytecode::Instruction>>,
     join: impl Fn(&mut T, T) -> Option<()>,
     mut visit: impl FnMut(&mut T, &exact_plan::bytecode::Instruction) -> Option<()>,

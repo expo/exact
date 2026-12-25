@@ -1676,8 +1676,12 @@ names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker
 `share(title=, text=, html=, url=, files=)` opens the system share sheet. Pass
 `text=` for a message or `url=` for a link. On iOS and macOS, each
 `"#id"` in `files=` shares a picture of that element as it appears on
-screen. The web and Android reject `files=` outside
+screen. The web and Android reject a picture outside
 `if page.canSharePictures`, where `page` is an `exactPage()` resource.
+On the web, `files=` takes the `app:/` paths of files that the app holds:
+enable `app-sources` in `app.json` and export `shareFiles(paths)` from
+`app.ts`, which returns a `File` for each path. Its `name` is what the
+receiver sees. Share files only where `page.canShareFiles` is true.
 `html=` beside `text=` is a formatted version of the same text, for
 receivers such as Mail and Notes. The web and Android share `text=` only.
 
@@ -1700,10 +1704,10 @@ of `exactPage()` is true, and a `copyText` button elsewhere. When a host
 refuses a share, nothing opens and its log says why. Closing the sheet is
 not an error.
 
-On iOS and macOS, `exactPage().canShareFiles` is false even with an
-`fs.read` grant. The host check rejects a literal `app:/` path in
-`files=`. If a computed entry is a path, the host refuses the whole
-request at run time.
+On iOS, macOS and Android, `exactPage().canShareFiles` is false even with
+an `fs.read` grant. The host check rejects a literal `app:/` path in
+`files=` outside `if page.canShareFiles`. If a computed entry is a path,
+iOS and macOS refuse the whole request at run time.
 
 ## use: an app in several `.contract` files
 names: import, imports, export, exports, require, include, multiple files, several files, split, by platform, platform-specific file
