@@ -1980,6 +1980,7 @@ grow = [
   [34, "An iOS photo measures both fingers in its own coordinates and still delivers taps and holds to the buttons under them, also in sheets and pagers."],
   [21, "The title and buttons of a page's header show in the iOS bar of an app that uses no other bar feature."],
   [6, "A host library that opens its own plain sessions can report scrolling to them on macOS and iOS."],
+  [17, "Run every app.ts source that dataActor names in one retained realm, so that a read sees what a write stored, and report a failed call under its own source name (LLP 1192 D1)."],
 ]
 
 [[piece]]
