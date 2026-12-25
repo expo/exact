@@ -155,7 +155,7 @@ impl CoreLayoutDriver {
             return Ok(());
         };
         let stale = core::mem::take(&mut spacing.stale);
-        let scale = text.pixels.as_ref().map_or(1., |p| p.get());
+        let scale = text.pixels();
         for column in stale {
             let Some(meta) = self.nodes.find(&slot_key(column)) else {
                 continue;
