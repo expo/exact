@@ -1,6 +1,7 @@
 //! Interruptible transport for private, non-replayable browser tests.
 use super::*;
-use exact_session::cli::web_test::{Browser, Problem, Unset};
+use exact_session::cli::web_test::{Browser, PageRequest, Problem, Unset};
+use exact_session_host::{Completion as Reply, Ticket};
 use rustix::{
     event::{poll, PollFd, PollFlags},
     fs::{fcntl_getfl, fcntl_setfl, OFlags},
@@ -48,9 +49,33 @@ impl Browser for Web {
         self.at = Revisions::default();
         Ok(())
     }
+    fn next_request(&mut self, rest: bool) -> Result<Option<PageRequest>, String> {
+        let mut reply = self.ask(&serde_json::json!({"next_request":{"rest":rest}}))?;
+        let request = &mut reply["request"];
+        if request.is_null() {
+            return Ok(None);
+        }
+        Ok(Some(PageRequest {
+            live: request["live"] == true,
+            stream: request["stream"] == true,
+            work: serde_json::from_value(request["work"].take()).map_err(|e| e.to_string())?,
+        }))
+    }
+    fn answer(&mut self, ticket: Ticket, reply: &Reply) -> Result<(), String> {
+        let answer = serde_json::json!({"answer_request":{"ticket":ticket,"reply":reply}});
+        self.ask(&answer).map(drop)
+    }
 }
 
 impl Web {
+    fn ask(&mut self, record: &serde_json::Value) -> Result<serde_json::Value, String> {
+        let reply = self.transact(format!("{record}\n").as_bytes())?;
+        match reply["error"].as_str() {
+            Some(why) => Err(why.trim_start_matches("Error: ").into()),
+            None => Ok(reply),
+        }
+    }
+
     pub fn launch_test(app: &Path, dir: &Path, cancel: Arc<AtomicBool>) -> Result<Self, String> {
         if cancel.load(Ordering::Relaxed) {
             return Err("Test interrupted".into());

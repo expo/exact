@@ -26,7 +26,7 @@ mod calls;
 mod clock;
 mod drag;
 mod emit;
-mod fetch;
+pub(crate) mod fetch;
 mod input;
 pub(crate) mod launch;
 pub use launch::stored;
@@ -289,7 +289,7 @@ pub fn check_calls(
     Ok(())
 }
 
-type Request = (String, String, Vec<u8>);
+pub(crate) type Request = (String, String, Vec<u8>);
 type CaseResult<T> = Result<(T, Vec<String>), (Span, String)>;
 
 #[derive(Debug, Default)]

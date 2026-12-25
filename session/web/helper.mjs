@@ -25,16 +25,51 @@ async function settle(){
   await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   return evaluate(surface+'.frame()');
 }
-function coldDocument(held,authored){
+function coldDocument(held){
   if(held)self.exactSessionHeld=true;
   self.exactSessionDocument=crypto.randomUUID();
   self.exactSessionCold=true;
-  const load=self.fetch;
+  self.fetch=(url,options)=>new Promise((resolve,reject)=>{
+    options?.signal?.addEventListener('abort',()=>reject(new DOMException('Cancelled','AbortError')));
+  });
+}
+// Runs in the page of an authored test. A request stays here, in the order the app made it,
+// until the test has its reply. Only then does the browser send it.
+function holdRequests(){
+  const load=self.fetch,rows=[],href=url=>new URL(url,location).href;
+  let next=0;
+  const frame=()=>document.body.sessionHost.frame();
+  const painted=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  self.exactRequests={
+    // The oldest request the test has not read. The app's own record names the source.
+    next(){
+      const row=rows[next];
+      if(!row)return null;
+      const work=frame().requests.find(w=>w.method===row.method&&href(w.url)===href(row.url)&&
+        !rows.some(r=>r.ticket===w.ticket));
+      row.ticket=work?.ticket;
+      const {live,ticket=0}=row,stream=row.headers.some(([name,value])=>name==='accept'&&value==='text/event-stream');
+      next++;
+      return {live,stream,work:{ticket,target:work?.target??'',method:row.method,url:work?.url??row.url,
+        body:row.body,headers:row.headers,forced:!!work?.forced}};
+    },
+    // The app has the reply once the request leaves its list.
+    async send(ticket,failure){
+      const row=rows.find(r=>r.ticket===ticket);
+      if(failure)document.body.sessionHost.reply(ticket,failure);
+      else row.send();
+      do await painted();while(frame().requests.some(w=>w.ticket===ticket));
+    },
+  };
   self.fetch=(url,options)=>{
-    if(authored&&typeof url==='string'&&/^\/exact-texts\/[a-zA-Z0-9-]+\.json$/.test(url)&&!options)
-      return load(url);
+    if(typeof url==='string'&&/^\/exact-texts\/[a-zA-Z0-9-]+\.json$/.test(url)&&!options)return load(url);
+    const {method='GET',headers,body,signal}=options??{};
     return new Promise((resolve,reject)=>{
-      options?.signal?.addEventListener('abort',()=>reject(new DOMException('Cancelled','AbortError')));
+      signal?.throwIfAborted();
+      const row={url:String(url),method,headers:[...new Headers(headers)],body:body??'',live:true,
+        send:()=>load(url,options).then(resolve,reject)};
+      signal?.addEventListener('abort',()=>{row.live=false;reject(signal.reason);});
+      rows.push(row);
     });
   };
 }
@@ -47,7 +82,8 @@ async function fresh(){
   await call('Runtime.enable');
   await call('Runtime.addBinding',{name:'exactSessionRestore'});
   const held=!!process.env.EXACT_SESSION_HOLD_PRESENTATION;
-  await call('Page.addScriptToEvaluateOnNewDocument',{source:`(${coldDocument})(${held},${authored})`});
+  await call('Page.addScriptToEvaluateOnNewDocument',{source:`(${coldDocument})(${held})`+
+    (authored?`;(${holdRequests})()`:'')});
   booted=false;documentId=undefined;at={applied:0,presented:0};
   awaitingEdit=undefined;selectedFrame=undefined;parkedDecisions=new Map();recoveryDocument=undefined;
 }
@@ -439,9 +475,51 @@ async function keepEdit(op,value){
   if(op==='set_token'){return {token_set:'kept'};}
   return {style_set:'kept'};
 }
+const released=w=>({capability:{session,generation,owner:0,ticket:w.ticket,kind:'OneShot'},target:w.target,method:w.method,url:w.url,body:[...Buffer.from(w.body)],headers:w.headers,forced:w.forced});
 function position(frame){
-  const work=frame.requests.map(w=>({capability:{session,generation,owner:0,ticket:w.ticket,kind:'OneShot'},target:w.target,method:w.method,url:w.url,body:[...Buffer.from(w.body)],headers:w.headers,forced:w.forced}));
-  return {at:frame.at,url:frame.url,work};
+  return {at:frame.at,url:frame.url,work:frame.requests.map(released)};
+}
+async function nextRequest({rest}){
+  const read=()=>evaluate('exactRequests.next()');
+  let found=await read();
+  if(!found&&rest){
+    await observe('requests');
+    found=await read();
+  }
+  return found&&{...found,work:released(found.work)};
+}
+// The browser receives a response or a lost connection from the network. No network gives the
+// other failures, so the app's record of the request takes them.
+async function answerRequest({ticket,reply:{Response:response,Failed:failure}}){
+  const send=own=>evaluate(`exactRequests.send(${ticket},${JSON.stringify(own)})`);
+  if(failure&&failure.kind!=='Network')return send(failure);
+  let refused;
+  const paused=async({sessionId,method,params})=>{
+    if(sessionId!==page||method!=='Fetch.requestPaused')return;
+    const {requestId,request:{method:verb,headers}}=params;
+    const own=Object.fromEntries(Object.entries(headers).map(([name,value])=>[name.toLowerCase(),value]));
+    // The test's reply stands for a server that admits the page's origin.
+    const admit=(name,value)=>({name:'Access-Control-'+name,value});
+    const cors=own.origin?[admit('Allow-Origin',own.origin),admit('Allow-Credentials','true')]:[];
+    const fulfil=(responseCode,responseHeaders,body)=>call('Fetch.fulfillRequest',{requestId,responseCode,responseHeaders,body});
+    if(verb==='OPTIONS'&&own['access-control-request-method'])
+      return fulfil(204,[...cors,admit('Allow-Methods',own['access-control-request-method']),
+        admit('Allow-Headers',own['access-control-request-headers']??'')]);
+    if(failure)return call('Fetch.failRequest',{requestId,errorReason:'ConnectionFailed'});
+    const given=response.headers.filter(([name])=>!/^access-control-/i.test(name)).map(([name,value])=>({name,value}));
+    const names=given.map(({name})=>name).join(', ');
+    return fulfil(response.status,[...cors,admit('Expose-Headers',names),...given],Buffer.from(response.body).toString('base64'));
+  };
+  const listen=message=>paused(message).catch(error=>{refused=error;});
+  cdp.listeners.push(listen);
+  try{
+    await call('Fetch.enable',{patterns:[{urlPattern:'*',resourceType:'Fetch'},{urlPattern:'*',resourceType:'Preflight'}]});
+    await send();
+    if(refused)throw refused;
+  }finally{
+    cdp.listeners.splice(cdp.listeners.indexOf(listen),1);
+    await call('Fetch.disable');
+  }
 }
 async function readPosition(selection){
   if(!booted)return {at,url:'/',work:[]};
@@ -917,6 +995,15 @@ try{
       if(authored&&record.launch){
         await configure(record.launch);
         emit({configured:true});
+        continue;
+      }
+      if(authored&&record.next_request){
+        emit({request:booted?await nextRequest(record.next_request):null});
+        continue;
+      }
+      if(authored&&record.answer_request){
+        await answerRequest(record.answer_request);
+        emit({answered:true});
         continue;
       }
       if(record?.reload_edit){

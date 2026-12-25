@@ -1,12 +1,21 @@
 //! One development publication per file. Each case opens in an isolated browser context.
 use super::*;
-use crate::test_driver::{launch as launching, TestResult};
+use crate::hosts::journal::TestJournal;
+use crate::test_driver::{fetch::mismatch, launch as launching, Request as Issued, TestResult};
+use crate::test_faults::{Faults, Release};
 use contract_syntax::{Span, Step, TapForm, TestDecl};
+use exact_engine_api::{CapabilityInfo, Reply, Ticket, Work};
 use exact_session_host::Host;
 use std::collections::BTreeMap;
 
+/// Enough for a page that asks again after each reply, which would never come to rest.
+const REQUESTS_PER_STEP: usize = 1000;
+
 enum Action<'a> {
     Open(&'a str),
+    /// Sets the replies to later requests.
+    Reply(&'a Step),
+    Requests(&'a Step),
     Input(Record, String),
     Text(&'a str, &'a str),
     Tree(&'a str, bool),
@@ -17,6 +26,19 @@ pub trait Browser: Host {
     /// The storage key of a persisted state, whether it belongs to the window, and its text.
     fn stored(&self, name: &str, value: &str) -> Result<(String, bool, String), Problem>;
     fn configure(&mut self, launch: &Value) -> Result<(), Unset>;
+    /// The oldest request the case has not read. With `rest`, wait for the page to settle first.
+    fn next_request(&mut self, rest: bool) -> Result<Option<PageRequest>, String>;
+    /// Give the page a reply and wait until the app has it.
+    fn answer(&mut self, ticket: Ticket, reply: &Reply) -> Result<(), String>;
+}
+
+/// A request that the app made and the browser has not sent.
+pub struct PageRequest {
+    pub work: Work<CapabilityInfo>,
+    /// The app still waits for the reply.
+    pub live: bool,
+    /// Asks for a stream of events, which `answer fetch` cannot give.
+    pub stream: bool,
 }
 
 /// Why a case has no page. `setting` is the `Step::kind` of the launch line that the browser refused.
@@ -49,13 +71,21 @@ fn preflight<'a>(source: &str, test: &'a TestDecl) -> Result<Vec<(Span, Action<'
         )));
     }
     let (launch, _) = Step::split_launch(&test.steps);
-    let mut steps = vec![(test.span, Action::Open("/"))];
+    let mut open = (test.span, Action::Open("/"));
+    let mut opening = 0;
+    let mut steps = Vec::new();
     for (index, step) in test.steps.iter().enumerate() {
         let action = match step {
             Step::At { location, span } => {
-                steps[0] = (*span, Action::Open(location));
+                open = (*span, Action::Open(location));
                 continue;
             }
+            Step::AnswerFetch { .. } | Step::FailFetch { .. } | Step::PassFetch { .. } => {
+                Action::Reply(step)
+            }
+            Step::ExpectFetch { .. }
+            | Step::ExpectRequest { .. }
+            | Step::ExpectNoRequests { .. } => Action::Requests(step),
             Step::Size { .. }
             | Step::BeforeData { .. }
             | Step::Epoch { .. }
@@ -136,8 +166,94 @@ fn preflight<'a>(source: &str, test: &'a TestDecl) -> Result<Vec<(Span, Action<'
             }
         };
         steps.push((step.span(), action));
+        if index < launch.len() {
+            opening = steps.len();
+        }
     }
+    steps.insert(opening, open);
     Ok(steps)
+}
+
+/// The replies that one case sets, and the requests its page made since the last input.
+struct Requests {
+    faults: Faults,
+    batch: Vec<Issued>,
+    /// Whether the case has a step about requests. Without one they all stay withheld.
+    used: bool,
+}
+
+impl Requests {
+    fn new(test: &TestDecl, steps: &[(Span, Action)]) -> Self {
+        let faults = Faults::watching(test);
+        faults.lock().before_data = (test.steps.iter()).any(|s| matches!(s, Step::BeforeData { .. }));
+        Self {
+            faults,
+            batch: Vec::new(),
+            used: (steps.iter()).any(|(_, a)| matches!(a, Action::Reply(_) | Action::Requests(_))),
+        }
+    }
+
+    /// Reply to each request in order, including those that a reply leads to.
+    fn serve(
+        &mut self,
+        browser: &mut dyn Browser,
+        journal: &mut TestJournal,
+        mut rest: bool,
+    ) -> Result<(), Problem> {
+        if !self.used {
+            return Ok(());
+        }
+        let lost = |what: &str, why| Problem::Incomplete(format!("Browser {what}: {why}"));
+        for _ in 0..REQUESTS_PER_STEP {
+            let found = browser.next_request(rest).map_err(|e| lost("requests", e))?;
+            let Some(PageRequest { work, live, stream }) = found else {
+                return Ok(());
+            };
+            rest = true;
+            self.batch
+                .push((work.method.clone(), work.url.clone(), work.body.clone()));
+            let mut table = self.faults.lock();
+            if stream || !live {
+                table.observe_fetch(&work);
+                continue;
+            }
+            let before_data = table.before_data;
+            let mut failed = Ok(());
+            table.deliver(Release::Fetch(&work), |reply, _| {
+                if before_data && matches!(reply, Reply::Response { .. }) {
+                    return Ok(None);
+                }
+                failed = browser.answer(work.capability.ticket, &reply);
+                journal.answered(work.capability.ticket, reply);
+                Ok(failed.is_ok().then(|| work.clone()))
+            });
+            failed.map_err(|e| lost(&format!("reply to {} {}", work.method, work.url), e))?;
+        }
+        Err(Problem::Incomplete(format!(
+            "The app made {REQUESTS_PER_STEP} requests in one step and still asks for more"
+        )))
+    }
+
+    fn check(&mut self, step: &Step) -> Result<(), Problem> {
+        let why = if let Step::ExpectFetch { assertion, .. } = step {
+            self.faults.lock().check_fetch(assertion)
+        } else {
+            let issued = std::mem::take(&mut self.batch);
+            let labels = vec![String::new(); issued.len()];
+            mismatch(step, &self.faults, &issued, &labels).map_err(Problem::Failed)?
+        };
+        why.map_or(Ok(()), |why| Err(Problem::Failed(why)))
+    }
+
+    /// Put what the replies themselves found before the step that failed.
+    fn report(&self, finished: bool, result: &mut TestResult) {
+        let mut table = self.faults.lock();
+        let mut found = if finished { table.unmet() } else { Vec::new() };
+        found.append(&mut table.errors);
+        found.append(&mut result.failures);
+        result.failures = found;
+        result.hits = std::mem::take(&mut table.hits);
+    }
 }
 
 fn settings(browser: &dyn Browser, launch: &[Step]) -> Result<Value, (Span, Problem)> {
@@ -240,21 +356,38 @@ pub(super) fn run(
             continue;
         }
         let mut screenshots = BTreeMap::new();
-        let mut journal = crate::hosts::journal::TestJournal::new(&config);
+        let mut journal = TestJournal::new(&config);
+        let mut requests = Requests::new(test, &steps);
+        let mut finished = true;
         for (span, step) in steps {
-            match step.execute(
-                &mut **browser,
-                &mut journal,
-                &mut row.inputs,
-                &mut screenshots,
-            ) {
-                Ok(()) => {}
-                Err(problem) => {
-                    problem.record(span, result);
-                    break;
-                }
+            requests.faults.lock().active_step = span;
+            let browser = &mut **browser;
+            let input = matches!(step, Action::Open(_) | Action::Input(..));
+            let done = requests
+                .serve(browser, &mut journal, false)
+                .and_then(|()| {
+                    if input {
+                        requests.batch.clear();
+                    }
+                    step.execute(
+                        browser,
+                        &mut journal,
+                        &mut requests,
+                        &mut row.inputs,
+                        &mut screenshots,
+                    )
+                })
+                .and_then(|()| match input {
+                    true => requests.serve(browser, &mut journal, true),
+                    false => Ok(()),
+                });
+            if let Err(problem) = done {
+                problem.record(span, result);
+                finished = false;
+                break;
             }
         }
+        requests.report(finished, result);
         if result.unknown.is_none() {
             result.checkpoint = Some(journal.checkpoint());
         }
@@ -305,7 +438,8 @@ impl<'a> Action<'a> {
     fn execute(
         self,
         browser: &mut dyn Browser,
-        journal: &mut crate::hosts::journal::TestJournal,
+        journal: &mut TestJournal,
+        requests: &mut Requests,
         inputs: &mut Vec<String>,
         screenshots: &mut BTreeMap<&'a str, Vec<u8>>,
     ) -> Result<(), Problem> {
@@ -326,6 +460,10 @@ impl<'a> Action<'a> {
             Ok(result)
         };
         match self {
+            Self::Reply(step) => {
+                requests.faults.lock().arm(step);
+            }
+            Self::Requests(step) => requests.check(step)?,
             Self::Open(url) => match send(Record::Open(url.into()), "open")? {
                 Hosted::Opened(Ok(actual)) if same_location(url, &actual) => {
                     inputs.push(format!("open {url}"))
