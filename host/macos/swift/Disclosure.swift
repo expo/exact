@@ -38,16 +38,16 @@ private func macExpanded(_ snapshot: Snapshot, _ id: UInt32) -> Bool? {
 }
 
 /// AppKit moves the focus out of a view that hides to the next control in the window. Content
-/// that closes gives it to the button before it, which opens the content again.
+/// that closes gives it to the button right before it, which opens the content again.
 @MainActor func returnMacDisclosureFocus(_ host: SessionView, _ snapshot: Snapshot) {
   guard var node = host.activeFocusedMacNodeId() else { return }
   var target: UInt32?
   while let parent = UInt32(exactly: snapshot.parent(node)) {
     // Sections can close together, and only the summary of the outermost one still shows.
     if snapshot.displayNone(node) {
-      target = snapshot.firstChild(parent).flatMap {
-        macExpanded(snapshot, $0) == false ? $0 : nil
-      }
+      let siblings = snapshot.children(parent)
+      let button = siblings.firstIndex(of: node).flatMap { $0 > 0 ? siblings[$0 - 1] : nil }
+      target = button.flatMap { macExpanded(snapshot, $0) == false ? $0 : nil }
     }
     node = parent
   }

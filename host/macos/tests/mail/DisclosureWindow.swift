@@ -53,6 +53,7 @@ extension ExactMacAppDelegate {
     let expanded = #selector(NSView.isAccessibilityExpanded)
     check(label.isAccessibilitySelectorAllowed(expanded), "the summary has no expanded state")
     check(!box("flip").isAccessibilitySelectorAllowed(expanded), "a plain button has the state")
+    check(box("shut").isAccessibilitySelectorAllowed(expanded), "no state on a second summary")
     check(label.accessibilityRole() == .button && !label.isAccessibilityExpanded(), "closed")
     check(label.accessibilityLabel() == "Add note", "name \(label.accessibilityLabel() ?? "")")
     check(!shown("field"), "closed content is shown")
@@ -76,6 +77,7 @@ extension ExactMacAppDelegate {
     check(label.bounds.height < 60, "the preview is one line")
 
     // Content that closes while it has the focus returns it to the summary.
+    editor.setSelectedRange(NSRange(location: 4, length: 4))
     click(label)
     open(label, false)
     check(window.firstResponder === label, "focus went to \(window.firstResponder as Any)")
@@ -83,6 +85,8 @@ extension ExactMacAppDelegate {
     stroke(" ", 49)
     open(label, true)
     check(editor.string == "Oat milk\nand bread", "draft \(editor.string)")
+    check(editor.selectedRange() == NSRange(location: 4, length: 4), "the selection is lost")
+    check(editor.undoManager?.canUndo == true, "the undo is lost")
     check(window.firstResponder === label, "Space moved the focus")
     stroke("\r", 36)
     open(label, false)

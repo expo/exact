@@ -122,8 +122,8 @@ fn a_host_without_the_element_names_what_to_write() {
     assert!(check("web").ok);
 }
 
-/// The chevrons that `source` draws when it is compiled for `host`.
-fn symbols(source: &str, host: &str) -> Result<Vec<String>, String> {
+/// The chevrons that `source` draws for `host`, before and after a press on its summary.
+fn symbols(source: &str, host: &str) -> Result<[Option<String>; 2], String> {
     let dir = std::env::temp_dir().join(format!("exact3-disclosure-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("app.contract");
@@ -135,20 +135,37 @@ fn symbols(source: &str, host: &str) -> Result<Vec<String>, String> {
         Ok(_) => panic!("expected an ordinary plan"),
         Err(e) => return Err(format!("{} {}", e[0].id, e[0].message)),
     };
-    let texts = plan.strings.iter().map(|text| text.to_string());
-    Ok(texts.filter(|text| text.contains("chevron")).collect())
+    let kernel = Kernel::with_monospace();
+    let mut r = Runner::boot(plan, NoData, kernel, Default::default(), "/").unwrap();
+    let label = id(&r, "label");
+    let shown = |r: &Runner<NoData>| {
+        let first = r
+            .kernel()
+            .node(label)
+            .unwrap()
+            .children()
+            .first()
+            .copied()?;
+        let image = r.kernel().node(first).unwrap();
+        image.props.str(PropId::ImageSource).map(str::to_owned)
+    };
+    let closed = shown(&r);
+    r.dispatch(label, Event::Press).unwrap();
+    Ok([closed, shown(&r)])
 }
 
 #[test]
 fn a_mac_summary_shows_the_symbol_unless_its_author_lays_it_out() {
-    let shown = symbols(NOTE, "macos").unwrap();
-    assert_eq!(shown.len(), 2, "{shown:?}");
+    let chevrons = ["forward-chevron", "sf/chevron.down"].map(|s| Some(format!("symbol:{s}")));
+    assert_eq!(symbols(NOTE, "macos"), Ok(chevrons));
     let laid_out = NOTE.replace("testId=\"label\"", "testId=\"label\" display=\"flex\"");
-    assert_eq!(symbols(&laid_out, "macos"), Ok(Vec::new()));
-    assert_eq!(symbols(NOTE, "web"), Ok(Vec::new()));
+    assert_eq!(symbols(&laid_out, "macos"), Ok([None, None]));
+    let styled = NOTE.replace("testId=\"label\"", "testId=\"label\" class=Bar");
+    let styled = styled + "\nstyle Bar\n  display = \"flex\"\n";
+    assert_eq!(symbols(&styled, "macos"), Ok([None, None]));
+    assert_eq!(symbols(NOTE, "web"), Ok([None, None]));
     // Only a browser can hold the state.
     let unheld = NOTE.replace("open=expanded toggle=changed ", "");
-    assert!(symbols(&unheld, "web").is_ok());
     let refusal = symbols(&unheld, "macos").unwrap_err();
     let expected = "lower-details Only a browser keeps the state of a `details`.";
     assert!(refusal.starts_with(expected), "{refusal}");

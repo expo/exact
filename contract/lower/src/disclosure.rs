@@ -34,7 +34,7 @@ fn attr(name: &str, value: Expr, span: Span) -> Attr {
 /// The platform's indicator: a chevron that points along the line and turns down when the
 /// content shows. The symbol mirrors by writing direction. As in a browser, a summary that its
 /// author lays out with `display` shows none. AppKit's form draws the same symbol at this size,
-/// and its label starts 2 points after it, whatever `gap` the other children keep.
+/// and its label starts 2 points after it, closer than the `gap` that the row sets.
 fn indicator(open: &Expr, gap: f64, span: Span, instance: u32) -> Node {
     let word = |s: &str| Expr::Str(s.into(), span);
     let number = |name: &str, value| attr(name, Expr::Number(value, span), span);
@@ -173,6 +173,9 @@ impl Lowerer<'_> {
         }
         let expanded = attr(EXPANDED, open.value.clone(), open.span);
         let press = Expr::Call(name.to_owned(), args, toggle.span);
+        let class = self.class_rows(label)?;
+        let mut own = class.iter().flat_map(|(_, rows)| rows).chain(label);
+        let laid_out = own.any(|a| a.name == "display");
         let mut children = children.to_vec();
         if let Node::Element { attrs, .. } = &mut children[0] {
             attrs.push(expanded);
@@ -189,8 +192,7 @@ impl Lowerer<'_> {
                     let itself = Expr::Str("descendants".into(), span);
                     attrs.push(attr("-exact-return-presses", itself, span));
                 }
-                let drawn =
-                    host.is_some_and(|h| h != "web") && !attrs.iter().any(|a| a.name == "display");
+                let drawn = host.is_some_and(|h| h != "web") && !laid_out;
                 let gap = grouped::summary(attrs, drawn, span);
                 if drawn {
                     children.insert(0, indicator(&open.value, gap, open.span, instance));
