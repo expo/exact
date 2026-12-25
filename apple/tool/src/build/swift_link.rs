@@ -103,6 +103,7 @@ impl swift_hooks::SwiftHooks {
             || self.context_events
             || self.material
             || self.transform
+            || self.gestures
             || selection::appearance(plan);
         sources.swift(enabled, "swift/Style");
         sources.swift(enabled && self.scroll_edge, "scroll-edge/ScrollGround");
