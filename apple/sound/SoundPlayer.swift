@@ -116,6 +116,7 @@ final class SoundPlayer: @unchecked Sendable {
         return (Double(mine.sampleTime) + wait * pace, Double(mine.sampleTime))
       }
       guard let first = read() else { return nil }
+      guard speed.rate >= 2 else { return first }
       // A reading between two parts of a slice comes out early.
       usleep(100)
       guard let second = read(), second.due > first.due else { return first }
