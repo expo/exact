@@ -1075,11 +1075,13 @@ fn covered_members_fixture_publishes() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The document with a fixed name for each module, in the order of its import map. A name is a
-/// digest of the module, whose letters alone move the Brotli size of the scripts that list it.
+/// The document with a fixed name for each module, in the order in which its scripts load them. A
+/// name is a digest of the module, whose letters alone move the Brotli size of the scripts that
+/// list it. The import map is in the order of the digests, so it is sorted again.
 fn with_fixed_module_names(root: &Path, file: &str) -> String {
     let mut html = script_bytes::activation::document(root, file);
     let map = html.find("importmap").unwrap_or(0);
+    let scripts = map + html[map..].find("</script>").unwrap_or(0);
     let mut modules: Vec<_> = std::fs::read_dir(root.join("regions"))
         .into_iter()
         .flatten()
@@ -1090,13 +1092,21 @@ fn with_fixed_module_names(root: &Path, file: &str) -> String {
             let integrity = name.replace('-', "+").replace('_', "/");
             let place = |text: &str| text.find(&name).or_else(|| text.find(&integrity));
             place(&html)?;
-            Some((place(&html[map..]), name, integrity))
+            let loaded = place(&html[scripts..]).unwrap_or(usize::MAX);
+            Some((loaded, place(&html[map..]), name, integrity))
         })
         .collect();
     modules.sort();
-    for (index, (_, name, integrity)) in modules.iter().enumerate() {
+    for (index, (_, _, name, integrity)) in modules.iter().enumerate() {
         let fixed = fixed_name(index, name.len());
         html = html.replace(name, &fixed).replace(integrity, &fixed);
+    }
+    if let Some((_, rest)) = html.split_once("\"importmap\">") {
+        type ImportMap =
+            std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>;
+        let map = rest.split_once("</script>").unwrap().0.to_owned();
+        let sorted: ImportMap = serde_json::from_str(&map).unwrap();
+        html = html.replace(&map, &serde_json::to_string(&sorted).unwrap());
     }
     html
 }
