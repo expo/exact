@@ -5,7 +5,7 @@ final class Observe: XCTestCase {
     let app = XCUIApplication(bundleIdentifier: "BUNDLE_ID")
     app.launch()
     defer { app.terminate() }
-    let switches = ["Wi-Fi", "Above", "Below", "Close", "Passive"]
+    let switches = ["Wi-Fi", "Above", "Below", "Close", "Passive", "Under"]
     guard app.switches["Wi-Fi"].waitForExistence(timeout: 5) else {
       return XCTFail(app.debugDescription)
     }
@@ -16,20 +16,26 @@ final class Observe: XCTestCase {
         .withOffset(
           CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY + dy))
     }
+    let end = app.staticTexts["End of the list"].frame.minY
     var on = Set<String>()
     var count = 0
     func tap(_ name: String, _ dy: CGFloat, toggles: Bool, presses: Int = 0) {
       let label = "\(name) at \(dy)"
-      point(name, dy).tap()
+      let spot = point(name, dy)
+      // The scroller clips what lies outside it, and a tap there would test nothing.
+      XCTAssertLessThan(spot.screenPoint.y, end, "\(label) is out of view")
+      spot.tap()
       if toggles { on.formSymmetricDifference([name]) }
       count += presses
-      let state = "Count \(count), row \(on.contains("Row") ? "on" : "off")"
+      let inner = ["Row", "Cover"].map { on.contains($0) ? "on" : "off" }
+      let state = "Count \(count), row \(inner[0]), cover \(inner[1])"
       XCTAssertTrue(app.staticTexts[state].waitForExistence(timeout: 5), label)
       for item in switches {
         XCTAssertEqual(
           app.switches[item].value as? String, on.contains(item) ? "1" : "0", "\(label): \(item)")
       }
     }
+    XCTAssertLessThan(app.switches["Wi-Fi"].frame.height, 44, "VoiceOver keeps the bounds")
     // The switch presses once for a tap on its bounds and for one around them.
     for dy: CGFloat in [0, -20, 20] { tap("Wi-Fi", dy, toggles: true, presses: 1) }
     for dy: CGFloat in [-24, 24] { tap("Wi-Fi", dy, toggles: false) }
@@ -51,7 +57,10 @@ final class Observe: XCTestCase {
     tap("Passive", -20, toggles: false)
     // A switch goes before the row that holds it, unless it is disabled.
     tap("Row", -20, toggles: true)
+    tap("Row", -27, toggles: false, presses: 1)
     tap("Locked row", -20, toggles: false, presses: 1)
+    // This point is 16 points from the switch under the box and 20 from the one on it.
+    tap("Cover", -23, toggles: true)
 
     // A drag that starts beside the switch scrolls and leaves it alone.
     let before = app.switches["Wi-Fi"].frame.midY

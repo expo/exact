@@ -29,6 +29,10 @@ final class SceneSwitch: UISwitch {
     }
   }
 
+  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+    super.point(inside: point, with: event) || takesBeside(point, with: event)
+  }
+
   /// UIKit's own switch traits read the state as on or off, and dimmed while disabled.
   override var accessibilityTraits: UIAccessibilityTraits {
     get { super.accessibilityTraits }

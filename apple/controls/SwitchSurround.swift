@@ -9,18 +9,34 @@ extension SceneSwitch {
   }
 
   @objc private func tappedBeside() {
+    // Unlike the switch's own gesture, this one goes on when the switch is disabled or its page
+    // leaves between the touch and its end.
+    guard isEnabled, let node, host?.views[node] === self else { return }
     setOn(!isOn, animated: true)
     sendActions(for: .valueChanged)
     sendActions(for: .touchUpInside)
   }
 
+  /// Whether a touch beside the switch belongs to it. UIKit's own hit test asks a view before its
+  /// subviews, and an app without appearance styles has no other.
+  func takesBeside(_ point: CGPoint, with event: UIEvent?) -> Bool {
+    subviews.contains {
+      $0 is SwitchSurround && $0.point(inside: convert(point, to: $0), with: event)
+    }
+  }
+
   /// The distance from the centre to a point in the target, which is at least 44 points each way
   /// (https://developer.apple.com/design/human-interface-guidelines/accessibility#Mobility).
+  /// A switch that takes no tap on its centre has no target: it is disabled, inert or covered.
   fileprivate func reach(_ point: CGPoint) -> CGFloat? {
     let target = bounds.insetBy(
       dx: min(0, (bounds.width - 44) / 2), dy: min(0, (bounds.height - 44) / 2))
-    guard target.contains(point), isEnabled, cssCanReceive(self) else { return nil }
-    return hypot(point.x - bounds.midX, point.y - bounds.midY)
+    guard target.contains(point), isEnabled, let window else { return nil }
+    let centre = CGPoint(x: bounds.midX, y: bounds.midY)
+    guard let front = window.hitTest(convert(centre, to: nil), with: nil),
+      front.isDescendant(of: self)
+    else { return nil }
+    return hypot(point.x - centre.x, point.y - centre.y)
   }
 }
 

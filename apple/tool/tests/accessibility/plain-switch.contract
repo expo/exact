@@ -1,0 +1,5 @@
+component App:
+  state wifi = false
+  view:
+    column padding=80:
+      input type="checkbox" switch bind=wifi aria-label="Wi-Fi"

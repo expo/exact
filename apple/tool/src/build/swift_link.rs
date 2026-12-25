@@ -1284,7 +1284,7 @@ fn link_and_finalize(
         hooks.slider, "a range control", "Slider.swift" => ["SceneSlider"];
         hooks.field_decorations, "field decorations", "DecoratedTextArea.swift" => ["DecoratedTextArea", "ExactSceneFieldSpan", "ExactSceneFieldDecorations"];
         ctx.own.config.inline_atoms, "atom faces", "AtomText.swift and AtomCopy.swift" => ["AtomPill"];
-        hooks.switch_control, "a switch", "Switch.swift" => ["SceneSwitch"];
+        hooks.switch_control, "a switch", "Switch.swift" => ["SceneSwitch", "SwitchSurround"];
         hooks.file_picker, "file inputs", "FilePicker.swift" => ["SceneFilePicker"];
         hooks.date_picker.day, "date inputs", "DatePicker.swift" => ["SceneDatePicker"];
         hooks.date_picker.time, "time inputs", "TimePicker.swift" => ["SceneTimePicker"];

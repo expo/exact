@@ -135,6 +135,18 @@ fn a_switch_takes_a_tap_in_its_44_points() -> Result<()> {
 }
 
 #[test]
+#[ignore = "taps around a UIKit switch in an app without appearance styles through XCTest"]
+fn a_plain_app_gives_its_switch_the_same_target() -> Result<()> {
+    observe_controls(
+        "plain-switch",
+        "apple/tool/tests/accessibility/plain-switch.contract",
+        false,
+        include_str!("accessibility/PlainSwitch.swift"),
+        "PlainSwitch",
+    )
+}
+
+#[test]
 #[ignore = "scrolls from the title of a grouped control through XCTest"]
 fn scrolling_a_label_cancels_its_press() -> Result<()> {
     observe_controls(
